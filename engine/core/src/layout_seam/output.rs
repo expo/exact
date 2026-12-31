@@ -85,10 +85,10 @@ pub(super) const IGNORES_BOTTOM: u8 = 1 << 6;
 // These bits belong to typography and pointer events on the layout wire.
 // Keep the vertical boundary policy here only for native change detection.
 pub(super) const OVERSCROLL_Y: u8 = 3 << 2;
-// Republish a native row when its caption direction or scroll spacing changes at
-// identical bounds. This bit belongs to the border on the layout wire.
-const RESPACED: u8 = 1;
-const EXTRA_EDGES: u8 = HORIZONTAL_SCROLL | IGNORES_BOTTOM | OVERSCROLL_Y | RESPACED;
+// Republish a row whose host paint changed at identical bounds.
+// This bit belongs to the border on the layout wire.
+const REPAINT: u8 = 1;
+const EXTRA_EDGES: u8 = HORIZONTAL_SCROLL | IGNORES_BOTTOM | OVERSCROLL_Y | REPAINT;
 
 /// Windows whose fields have margins of their own. The other hosts start from none.
 pub const FIELD_MARGINS: bool = cfg!(any(
@@ -342,10 +342,10 @@ impl LayoutRow {
     ) -> Option<Extended> {
         self.extended_with_style(&self.style.get(), borders, seam)
     }
-    fn spacing_change(&self) -> u8 {
-        #[cfg(exact_native)]
-        return u8::from(self.respaced) * RESPACED;
-        #[cfg(not(exact_native))]
+    fn paint_change(&self) -> u8 {
+        #[cfg(any(exact_native, exact_platform_paint))]
+        return u8::from(self.repaint) * REPAINT;
+        #[cfg(not(any(exact_native, exact_platform_paint)))]
         0
     }
     pub(super) fn extended_with_style(
@@ -430,7 +430,7 @@ impl LayoutRow {
             snap: style.snap(),
             edge_flags: self.edge_flags(style)
                 | u8::from(waivers & 4 != 0) * IGNORES_BOTTOM
-                | self.spacing_change(),
+                | self.paint_change(),
         };
         (e.bits() != 0 || e.has_extra()).then_some(e)
     }

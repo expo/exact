@@ -6,6 +6,8 @@ pub mod activity;
 #[cfg(feature = "app-code")]
 pub mod app_code;
 mod artwork;
+#[cfg(feature = "app-code")]
+pub mod bg_names;
 #[cfg(feature = "facts")]
 pub mod delivery;
 #[cfg(feature = "documents")]
@@ -227,8 +229,6 @@ pub enum Provider {
     MotionWindow(MotionWindow),
     Local,
     Reads,
-    #[cfg(feature = "picture-cache")]
-    CachedReads,
     Sends,
     LocalCommands,
     ReadsCommands,
@@ -245,19 +245,18 @@ pub use window::{
 use window::{command_control, interactions, key_routes, Interactions};
 
 pub use presenter::{
-    clock, context_menus, context_part, context_presenter, field_groups, menus, module_commands,
-    popover_actions, reads_formats, sidebar, unsupported, DataWindow, MotionWindow, CLOCK,
-    CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR, DECORATIONS, DECORATIONS_REPAIR, DROP_REPAIR,
-    HIDE_REPAIR, LINKS, LINKS_REPAIR, OPEN_REPAIR, ORIENTATION, ORIENTATION_REPAIR, POPOVERS,
-    POPOVERS_REPAIR, READER, READER_REPAIR, SIDEBAR, SIDEBAR_REPAIR, TRAY, TRAY_REPAIR,
+    clock, context_menus, context_part, context_presenter, field_groups, keeps_pictures, menus,
+    module_commands, popover_actions, reads_formats, sidebar, unsupported, DataWindow,
+    MotionWindow, CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR, DECORATIONS, DECORATIONS_REPAIR,
+    DROP_REPAIR, HIDE_REPAIR, LINKS, LINKS_REPAIR, OPEN_REPAIR, ORIENTATION, ORIENTATION_REPAIR,
+    PICTURES, PICTURES_REPAIR, POPOVERS, POPOVERS_REPAIR, READER, READER_REPAIR, SIDEBAR,
+    SIDEBAR_REPAIR, TRAY, TRAY_REPAIR,
 };
 use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;
 
-/// The folder for an installed app or development session below the Exact data root.
-pub fn app_dir(root: &Path, id: &str, dev: bool) -> std::path::PathBuf {
-    root.join(if dev { "dev" } else { "apps" }).join(id)
-}
+mod folders;
+pub use folders::{app_dir, desktop_app_dir, xdg_root};
 
 pub fn describe(root: &Path, plan: &Plan, dev: bool) -> Result<App, Refusals> {
     describe_inner(root, plan, dev, None)
@@ -478,10 +477,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         if app.id == "local.exact.app" {
             return Err("Set a unique app.id in app.json for pictureCache.".into());
         }
-        cache.check(p)?;
-        if presenter != Provider::CachedReads {
-            return Err("host.linux.pictureCache needs a single window with declared GET sources. Remove pictureCache for other presenters.".into());
-        }
+        app.keeps(cache, p, presenter)?;
     }
     if exact_core_plan::native_tables::root_before_unload(p).map_err(|e| format!("Linux {e}"))? {
         let ordinary = presenter.before_unload();
@@ -655,7 +651,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     let linked = presenter == Provider::Providers;
     #[cfg(not(feature = "providers"))]
     let linked = false;
-    let shows_remote = linked || presenter.query_window();
+    let shows_remote = linked || presenter.query_window() || presenter.signs_in();
     if app.payload.is_some()
         && (app.id != p.app_id || app.binding.is_some() || (!shows_remote && app.images.remote()))
     {

@@ -49,6 +49,18 @@ pub fn ios_header(collection: bool) -> String {
     header
 }
 
+/// Bind the names that the host calls to the entries of a collection's archive.
+pub fn mac_collection(header: &mut String, swift: &mut String) {
+    header.push_str(&session_calls!().replace("exact_app_modules_", "exact_origin_modules_"));
+    for op in ["take", "live", "issuer", "publish", "reply"] {
+        writeln!(
+            swift,
+            "let exact_app_modules_{op} = exact_origin_modules_{op}"
+        )
+        .unwrap();
+    }
+}
+
 #[test]
 fn collection_bridge_declares_only_the_six_session_operations() {
     let header = ios_header(true);

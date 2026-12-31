@@ -4,8 +4,12 @@
 
 use super::{Calls, Host, Http};
 use crate::keys::{Held, Keys};
+#[cfg(any(feature = "pointer-events", feature = "shortcut-menu"))]
+use crate::paint::Corner;
 use crate::paint::Target;
-use exact_engine_api::{Engine, Event, MouseRelease, Verdict};
+#[cfg(any(feature = "pointer-events", feature = "shortcut-menu"))]
+use exact_engine_api::MenuRequest;
+use exact_engine_api::{Engine, Event, MouseRelease, PointerType, Verdict};
 use exact_scene::flag;
 use std::time::{Duration, Instant};
 
@@ -42,7 +46,8 @@ impl Clicks {
 }
 
 impl Held {
-    #[cfg(feature = "pointer-events")]
+    #[cfg(any(feature = "pointer-events", feature = "shortcut-menu"))]
+    /// The bits of a pointer event, which have Scroll Lock in place of the pointer.
     pub(crate) fn pointer_bits(self) -> u8 {
         self.bits() | (self.locks & exact_core_plan::POINTER_SCROLL_LOCK)
     }
@@ -104,22 +109,84 @@ impl<
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
 {
-    /// A secondary press never activates the control's primary action.
-    /// Keyboard requests require a visible part of the focused control.
-    pub fn context_menu(&mut self, at: Option<(f32, f32)>) -> Result<(), String> {
+    /// Without pointer events, only an action that takes no record is admitted.
+    #[cfg(not(any(feature = "pointer-events", feature = "shortcut-menu")))]
+    pub fn context_menu(
+        &mut self,
+        at: Option<[(f32, f32); 2]>,
+        _keys: Held,
+        _pointer: PointerType,
+    ) -> Result<(), String> {
         self.pointer_leave();
         let target = match at {
-            Some((x, y)) => self.hit(x, y),
+            Some([(x, y), _]) => self.hit(x, y),
             None => self.focus.filter(|&id| {
-                self.presented
-                    .iter()
-                    .flat_map(|frame| &frame.controls)
-                    .any(|c| c.node == id && !c.rect.intersect(c.clip).is_empty())
+                let mut controls = self.presented.iter().flat_map(|frame| &frame.controls);
+                controls.any(|c| c.node == id && !c.rect.intersect(c.clip).is_empty())
             }),
         };
+        if let Some(node) = target.filter(|&n| !self.inert(n) && self.enabled(n)) {
+            self.engine.terminal_context_menu(node)?;
+            self.settle()?;
+        }
+        Ok(())
+    }
+
+    /// A secondary press never activates the control's primary action.
+    /// `at` is the painted cell under the pointer and the point in it. A key has neither, and
+    /// requires a visible part of the focused control.
+    #[cfg(any(feature = "pointer-events", feature = "shortcut-menu"))]
+    pub fn context_menu(
+        &mut self,
+        at: Option<[(f32, f32); 2]>,
+        keys: Held,
+        pointer: PointerType,
+    ) -> Result<(), String> {
+        self.pointer_leave();
+        let shown = |id: &u32| {
+            let mut controls = self.presented.iter().flat_map(|frame| &frame.controls);
+            controls.find_map(|c| {
+                let r = c.rect.intersect(c.clip);
+                (c.node == *id && !r.is_empty()).then_some(r)
+            })
+        };
+        let focus = self.focus.filter(|_| at.is_none());
+        let focus = focus.and_then(|id| Some((id, shown(&id)?)));
+        let middle = |r: crate::frame::Rect| {
+            let half = |from: i32, size: i32| from as f32 + size as f32 / 2.;
+            (half(r.x, r.w), half(r.y, r.h))
+        };
+        let (target, client, keys) = match at {
+            Some([hit, at]) => (self.menu_hit(hit), Some(at), keys),
+            // A browser reports no modifier for Shift+F10 either.
+            None => {
+                let locks = keys.locks;
+                let client = focus.map(|(_, r)| middle(r));
+                (
+                    focus.map(|(id, _)| id),
+                    client,
+                    Held {
+                        locks,
+                        ..Held::NONE
+                    },
+                )
+            }
+        };
         let target = target.filter(|&n| !self.inert(n));
-        #[cfg(not(feature = "shortcut-menu"))]
-        let target = target.filter(|&n| self.enabled(n));
+        #[cfg(all(feature = "pointer-events", not(feature = "shortcut-menu")))]
+        let target = target.and_then(|n| {
+            let mut around = std::iter::successors(Some(n), |&n| self.snapshot.parent(n));
+            around.find(|&n| self.enabled(n) && self.handlers(n).menu)
+        });
+        #[cfg(all(feature = "pointer-events", not(feature = "shortcut-menu")))]
+        let target = target.filter(|&n| {
+            let asked = match at {
+                Some([(x, y), _]) => self.hit(x, y),
+                None => self.focus,
+            };
+            // A field inside the element keeps its own menu.
+            !asked.is_some_and(|f| self.editable(f) && self.inside(f, n))
+        });
         #[cfg(feature = "shortcut-menu")]
         let (target, opener) = {
             self.shortcut = None;
@@ -129,8 +196,18 @@ impl<
             let owner = menu.and_then(|n| self.shortcut_owner(n));
             (action, owner.zip(target))
         };
-        if let Some(node) = target {
-            self.engine.terminal_context_menu(node)?;
+        if let Some((node, (x, y))) = target.zip(client) {
+            let border = self.corner_of(node).map(|corner| corner.offset(x, y));
+            let mut at = keys.release([x, y], border, 1);
+            at.modifiers = keys.pointer_bits();
+            let request = MenuRequest {
+                at,
+                pointer,
+                // The system asks when the button comes up.
+                buttons: 0,
+                focus: focus.map(|(id, _)| id),
+            };
+            self.engine.terminal_menu_request(node, &request)?;
             self.settle()?;
         }
         #[cfg(feature = "shortcut-menu")]
@@ -138,6 +215,30 @@ impl<
             self.shortcut = self.read_shortcut(owner, asked).map(std::sync::Arc::new);
         }
         Ok(())
+    }
+
+    /// What a secondary press at a point is on.
+    #[cfg(any(feature = "pointer-events", feature = "shortcut-menu"))]
+    fn menu_hit(&self, (x, y): (f32, f32)) -> Option<u32> {
+        #[cfg(all(feature = "pointer-events", not(feature = "shortcut-menu")))]
+        return self.pointer_target(x, y, |p| p.menu).map(|(node, _)| node);
+        #[cfg(feature = "shortcut-menu")]
+        self.hit(x, y)
+    }
+
+    /// The corner of an element in the frame presented.
+    #[cfg(any(feature = "pointer-events", feature = "shortcut-menu"))]
+    fn corner_of(&self, node: u32) -> Option<Corner> {
+        let frame = self.presented()?;
+        #[cfg(feature = "pointer-events")]
+        if let Some((at, (c, _))) =
+            (frame.pointers.iter().enumerate()).find(|(_, (c, _))| c.node == node)
+        {
+            return Some(frame.corner(Target::Pointer(at), c.rect));
+        }
+        let mut controls = frame.controls.iter().enumerate();
+        let (at, c) = controls.find(|(_, c)| c.node == node)?;
+        Some(frame.corner(Target::Control(at), c.rect))
     }
 
     /// Press `node` as the frame shows it.

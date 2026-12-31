@@ -45,8 +45,12 @@ impl DoorWork {
         &self.capability
     }
     pub fn picture(&self) -> Option<&exact_core_engine::Picture> {
+        self.engine_capability()?.picture.as_ref()
+    }
+    /// What names the request to the engine, unless a source of the origin made it.
+    pub fn engine_capability(&self) -> Option<&exact_core_engine::Capability> {
         match &self.work.capability {
-            Capability::Engine(cap) => cap.picture.as_ref(),
+            Capability::Engine(cap) => Some(cap),
             Capability::Source(_) => None,
         }
     }

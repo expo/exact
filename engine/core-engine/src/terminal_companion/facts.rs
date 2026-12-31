@@ -293,9 +293,6 @@ pub struct TerminalNodeMeta {
     pub context_popover: Option<String>,
     #[cfg(feature = "shortcut-menu")]
     pub auto_menu: bool,
-    /// A `contextmenu` action.
-    #[cfg(feature = "shortcut-menu")]
-    pub has_context: bool,
     pub dialog_command: Option<(String, String)>,
     pub toggle: bool,
     pub value: Option<String>,
@@ -364,6 +361,8 @@ pub struct PointerHandlers {
     pub keeps_touch: bool,
     /// Its `hover` action takes a `PointerEvent`.
     pub crosses: bool,
+    /// It has a `contextmenu` action.
+    pub menu: bool,
     /// It handles `pan`, which no condition has turned off.
     pub pan: bool,
     /// The directions of [`exact_core_plan::presentation::open_pans`], from which a drag of a

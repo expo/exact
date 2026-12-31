@@ -291,6 +291,11 @@ pub struct CompileError {
     /// Other authored declarations or bindings involved in this rejection.
     pub related: Box<[RelatedLocation]>,
 }
+impl contract_syntax::inline::Refusal for CompileError {
+    fn names(&self, id: &str) -> bool {
+        self.id == id
+    }
+}
 impl CompileError {
     /// A warning (LLP 1116 D6): lowering's non-fatal diagnostic, which fails
     /// no build and no test and is reported after the refusals.

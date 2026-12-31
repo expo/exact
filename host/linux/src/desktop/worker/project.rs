@@ -448,12 +448,14 @@ pub(super) fn project<const MOTION: bool>(
             };
             #[cfg(feature = "context-menus")]
             let nearest = |hears: fn(&exact_core_engine::TerminalNodeMeta) -> bool| {
-                let node = (!hears(&meta)).then_some(path.clone())?;
-                named({ node }.find(|&id| companion.node(id).is_some_and(hears))?)
+                let mut path = path.clone();
+                named(path.find(|&id| companion.node(id).is_some_and(hears))?)
             };
             let around = Around {
                 #[cfg(feature = "commands")]
-                pointer: nearest(layers::hears_pointer)
+                pointer: (!layers::hears_pointer(&meta))
+                    .then(|| nearest(layers::hears_pointer))
+                    .flatten()
                     .and_then(|t| Some((t, companion.node(t.node)?.pointer))),
                 #[cfg(feature = "context-menus")]
                 context: nearest(layers::asks_context),

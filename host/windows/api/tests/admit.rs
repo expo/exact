@@ -527,7 +527,13 @@ fn seeded_pointer_events_need_the_standard_program() {
     };
     let runner = |events: &str| admit(&page(events), &App::default()).unwrap();
     assert_eq!(runner(""), Runner::Plain);
-    for event in ["pointerdown", "pointermove", "pointerup", "pointercancel"] {
+    for event in [
+        "pointerdown",
+        "pointermove",
+        "pointerup",
+        "pointercancel",
+        "contextmenu",
+    ] {
         assert_eq!(runner(&format!(" {event}=at")), Runner::Standard, "{event}");
         for (element, why) in [
             (r#"text "Outer" {event}=at"#, None),

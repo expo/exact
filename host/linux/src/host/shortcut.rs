@@ -1,12 +1,51 @@
 //! Resolve a flat shortcut menu in the opener's visit or the window (LLP 1197 D1).
 use super::*;
 use exact_core_engine::terminal_menus::{Binding, Occurrence};
+use exact_engine_api::MenuRequest;
 
 #[derive(Clone, PartialEq)]
 pub(super) struct Owner {
     opener: Occurrence,
     root: Occurrence,
     name: String,
+}
+
+/// What a window that draws the menu itself is asked with.
+#[derive(Clone)]
+pub struct Ask {
+    /// The place and the size in the window that the menu opens at.
+    pub anchor: [i32; 4],
+    pub request: MenuRequest,
+    /// Where the border boxes of the element asked and of those around it start, from the corner
+    /// of the page.
+    pub corners: Vec<(u32, [f32; 2])>,
+}
+
+impl Ask {
+    /// The request as the action of `node` gets it.
+    pub fn of(&self, node: u32) -> MenuRequest {
+        let mut request = self.request;
+        let corner = self.corners.iter().find(|(n, _)| *n == node);
+        let [x, y] = request.at.client;
+        request.at.border = corner.map(|(_, [left, top])| [x - left, y - top]);
+        request
+    }
+
+    /// A right click at the first two numbers of `anchor`.
+    #[cfg(test)]
+    pub fn at(anchor: [i32; 4]) -> Self {
+        let client = [anchor[0] as f32, anchor[1] as f32];
+        Self {
+            anchor,
+            request: MenuRequest {
+                at: crate::Held::NONE.release(client, None, 1),
+                pointer: exact_engine_api::PointerType::Mouse,
+                buttons: 2,
+                focus: None,
+            },
+            corners: Vec::new(),
+        }
+    }
 }
 
 #[derive(PartialEq)]
@@ -48,25 +87,25 @@ impl<
     }
 
     /// Ask for the context menu of `hit` in a window that draws the menu itself.
-    /// The menu opens at `anchor` unless the action calls `preventDefault()`. Returns
+    /// The menu opens at its anchor unless the action calls `preventDefault()`. Returns
     /// whether the window can offer its own menu instead: `hit` names none, and the action
     /// leaves it within reach.
-    pub fn ask_context(&mut self, hit: u32, anchor: [i32; 4]) -> Result<bool, String> {
+    pub fn ask_context(&mut self, hit: u32, ask: &Ask) -> Result<bool, String> {
         if self.inert(hit) {
             return Ok(false);
         }
         let (action, owner) = self.companion.context_owners(&self.snapshot, hit);
-        let asked = owner.and_then(|n| self.context_binding(n, anchor));
+        let asked = owner.and_then(|n| self.context_binding(n, ask.anchor));
         if let Some(node) = action {
             self.prevented = false;
-            self.engine.terminal_context_menu(node)?;
+            self.engine.terminal_menu_request(node, &ask.of(node))?;
             self.settle()?;
             if self.prevented {
                 return Ok(false);
             }
         }
         // The action can rename the opener or take the menu away.
-        let shown = owner.and_then(|n| self.context_binding(n, anchor));
+        let shown = owner.and_then(|n| self.context_binding(n, ask.anchor));
         if let Some(menu) = shown.filter(|menu| asked.as_ref().is_some_and(|a| a.same_menu(menu))) {
             self.menus.replace_context(&menu);
             self.activate_menu(menu);

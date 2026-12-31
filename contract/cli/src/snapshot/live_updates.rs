@@ -259,7 +259,9 @@ fn path(href: &Expr, file: &File, plan: &Plan) -> Option<Vec<PathPart>> {
             continue;
         }
         match values.next()? {
-            Expr::Str(value, _) => text.push_str(&exact_route::encode_route_segment(value).ok()?),
+            Expr::Str(value, _) | Expr::EnumVariant { variant: value, .. } => {
+                text.push_str(&exact_route::encode_route_segment(value).ok()?)
+            }
             Expr::Ident(name, _) if field_kind(plan, name) == Some(TypeKind::String) => {
                 parts.push(PathPart::Text(std::mem::take(&mut text)));
                 parts.push(PathPart::Field(name.clone()));
@@ -393,6 +395,10 @@ mod tests {
             let path: Vec<_> = path.into_iter().map(|p| PathPart::Text(p.into())).collect();
             assert_eq!(shown(link, json!({})).unwrap()[0].path, path, "{link}");
         }
+        let sized = "    sized \"/orders/in/:size: Size\"\nenum Size = Small | Large\n";
+        let link = "link place href=path(\"sized\", Size.Large)";
+        let path = [PathPart::Text("/orders/in/Large".into())];
+        assert_eq!(shown_beside(sized, link, json!({})).unwrap()[0].path, path);
         for link in [
             "link place href=path(\"orders\", `${done}`)",
             "link place href=`/orders/${done}`",

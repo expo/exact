@@ -72,6 +72,41 @@ impl<C> Drop for Live<C> {
     }
 }
 
+/// AppKit can post both input and change before it reports one activation.
+/// Keep only the tickets issued by those inputs. A timer can run before either.
+#[derive(Default)]
+pub struct InputTickets {
+    released: Vec<exact_engine_api::Ticket>,
+    /// The prefix already authorized while the collection was opening.
+    pressed: usize,
+}
+
+impl InputTickets {
+    pub fn record(&mut self, engine: &CoreEngine) {
+        use exact_engine_api::{Cause, Event};
+        let Some(turn) = engine.latest_turn() else {
+            return;
+        };
+        if turn.verdict == Verdict::Accepted
+            && matches!(&turn.cause, Cause::Event(event) if !matches!(event, Event::Clock { .. }))
+        {
+            self.released.extend_from_slice(&turn.released);
+        }
+    }
+
+    pub fn take(&mut self, activated: bool, opening: bool) -> Vec<exact_engine_api::Ticket> {
+        if !activated {
+            self.released.truncate(self.pressed);
+        }
+        if opening {
+            self.pressed = self.released.len();
+            return Vec::new();
+        }
+        self.pressed = 0;
+        std::mem::take(&mut self.released)
+    }
+}
+
 pub struct Pending<C> {
     next: u64,
     #[cfg(feature = "ibex-carrier")]
@@ -396,6 +431,25 @@ impl Pending<Ticket> {
     }
 
     pub fn collect(&mut self, engine: &mut CoreEngine, activated: bool) -> Vec<Notice> {
+        self.collect_matching(engine, activated, None)
+    }
+
+    /// A collection may hold its calls until its first read completes.
+    #[cfg(exact_host_appkit)]
+    pub fn collect_input(
+        &mut self,
+        engine: &mut CoreEngine,
+        tickets: &[exact_engine_api::Ticket],
+    ) -> Vec<Notice> {
+        self.collect_matching(engine, false, Some(tickets))
+    }
+
+    fn collect_matching(
+        &mut self,
+        engine: &mut CoreEngine,
+        activated: bool,
+        tickets: Option<&[exact_engine_api::Ticket]>,
+    ) -> Vec<Notice> {
         let mut changes = Vec::new();
         // Taking the calls can replace the call of a shared stream.
         let calls = engine.take_module_calls(activated);
@@ -416,11 +470,12 @@ impl Pending<Ticket> {
                 self.ordinary.push(call);
                 continue;
             };
-            let gesture = activated
-                && plan
-                    .mutations
-                    .iter()
-                    .any(|m| plan.str(m.name) == call.target);
+            let gesture = tickets.map_or(activated, |issued| {
+                issued.contains(&CoreEngine::info(&call.capability).ticket)
+            }) && plan
+                .mutations
+                .iter()
+                .any(|m| plan.str(m.name) == call.target);
             ready.push((call.capability, row, call.args, None, gesture, origin));
         }
         #[cfg(feature = "script-streams")]
