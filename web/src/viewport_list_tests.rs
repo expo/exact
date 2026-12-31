@@ -400,9 +400,14 @@ if(removed.length!==2||removed[0]!==stale||removed[1]!==duplicate)throw Error('w
 
 #[test]
 fn navigation_lists_compare_a_shared_version_only_at_the_outer_list() {
-    for (key, extra) in [
-        ("t.name", false),
-        (r#"(shown ? t.name : "alternate")"#, true),
+    let changed_key = r#"(shown ? t.name : "alternate")"#;
+    let single = "[t.stack.at(0) ?? top(nav)]";
+    for (key, visits, extra) in [
+        ("t.name", "t.stack", false),
+        (changed_key, "t.stack", true),
+        ("t.name", single, false),
+        (changed_key, single, true),
+        ("t.name", "(shown ? t.stack : [top(nav)])", false),
     ] {
         let source = r#"type Screen = { width: number }
 type Group = { rows: number[] }
@@ -417,12 +422,14 @@ component App:
     shown = !shown
   action open:
     nav = push(nav, "/next")
+  action close:
+    nav = back(nav)
   view:
     main navigationKey=top(nav).url:
       button "Open" press=open
       button "Toggle" press=toggle
       for t in nav.tabs key=KEY:
-        for visit in t.stack key=visit.id:
+        for visit in VISITS key=visit.id:
           column navigationKey=visit.url:
             text `${visit.id} ${screen.width}`
       for i in range(48) key=INDEX:
@@ -434,8 +441,10 @@ component App:
           for i in group.rows key=i:
             button press=toggle:
               text `${i} of ${screen.width}`
+      button "Close" press=close
 "#
         .replace("KEY", key)
+        .replace("VISITS", visits)
         .replace("INDEX", if extra { "(shown ? i : i + 1)" } else { "i" });
         let (_dir, mut request) = crate::regressions_tests::fixture(&source);
         request.development = false;
@@ -446,7 +455,7 @@ component App:
             .filter_map(|b| std::str::from_utf8(b).ok())
             .find(|s| s.contains("function viewportList("))
             .unwrap();
-        assert!(scripts.contains("viewport-list:1"));
+        assert_eq!(scripts.contains("viewport-list:1"), visits != single);
         assert!(scripts.contains("viewportList(0,"));
         assert_eq!(scripts.contains("viewportList(1,"), extra);
         // A change to the key alone can leave each button unchanged.

@@ -288,13 +288,30 @@ pub(crate) fn region(
     };
     let compute = format!("const {children};return {{group:true,key:'viewport-list:{id}'+k,inert:children.every(row=>{inert}){top}{metadata},children}};");
     if scope.flat {
-        let name = census.view_functions.compute(plan, scope, &compute);
         // The inner frame contains the outer items. If the same version
         // guards both lists, a miss outside is already a miss inside.
-        if plan.regions[id].parent.is_none()
-            && scope.enclosing_list.as_ref() == Some(&inputs)
+        let nested = plan.regions[id].parent.is_none()
             && metadata.is_empty()
+            && scope.enclosing_list.is_some();
+        let shared = nested && scope.enclosing_list.as_ref() == Some(&inputs);
+        // The enclosing range can patch a single row by its qualified key.
+        // Keep its cache when the outer list can miss without it changing.
+        if nested
+            && scope.qualified_keys
+            && crate::list_hint::literal_list_count(plan, plan.regions[id].subject) == Some(1)
+            && crate::list_window::single_row(plan, &plan.regions[id])
+                .is_some_and(|(arm, _, _)| plan.regions_at(None, Some(arm)).next().is_none())
         {
+            if shared {
+                return Ok(value);
+            }
+            let name = census
+                .view_functions
+                .compute(plan, scope, &format!("return {rows}"));
+            return Ok(format!("...viewportList({id},k,{inputs},{name})"));
+        }
+        let name = census.view_functions.compute(plan, scope, &compute);
+        if shared {
             if scope.uses_route_frames(plan) && !scope.root_text {
                 return Ok(format!("{name}(items,k)"));
             }
