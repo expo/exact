@@ -612,6 +612,7 @@ for option in \
     "$has_video_start:--cfg exact_video_start" \
     "$has_background_playback:--cfg exact_now_playing" \
     "$has_frame_forms:--cfg exact_android_frame_forms" \
+    "$has_status_bar:--cfg exact_android_bar_styles" \
     "$has_frames:--cfg exact_android_frames" \
     "$has_video:--cfg exact_video" \
     "$has_audio:--cfg exact_audio" \
@@ -683,18 +684,14 @@ for option in \
     "$has_sheet_stops:--cfg exact_sheet_stops" \
     "$has_native_slots:--cfg exact_native_slots" \
     "$has_page_keyframes:--cfg exact_page_keyframes" \
-    "$has_context:--cfg exact_context_events"
+    "$has_context:--cfg exact_context_events" \
+    "$has_dialogs:--cfg exact_dialogs" \
+    "$has_route_sheets:--cfg exact_route_sheets"
 do
     if [ "${option%:*}" = 1 ]; then
         rustflags="${option#*:} $rustflags"
     fi
 done
-if [ "$has_dialogs" = "1" ]; then
-    rustflags="--cfg exact_dialogs $rustflags"
-fi
-if [ "$has_route_sheets" = 1 ]; then
-    rustflags="--cfg exact_route_sheets $rustflags"
-fi
 if [ "$has_popovers" = 1 ]; then
     rustflags="--cfg exact_popovers $rustflags"
 fi
@@ -1480,7 +1477,7 @@ else
     if [ -f "$r8_jar" ]; then
         set -- --release --min-api "$api_level" --lib "$android_jar" \
             --pg-conf "$root/android/hybrid/app/proguard-rules.pro" --output "$stage/dex" "$@"
-        for option in "$has_ibc:ibex" "${has_data_actor:-0}:data-actor" "$has_app_code:app-code" "$app_code_dev:app-code-dev" "$app_code_kotlin:app-code-kotlin" "$app_code_kotlin_dev:app-code-kotlin-dev" "$has_hrefs:hrefs" "$has_delivery:delivery" "$has_widgets:widgets"; do
+        for option in "$has_ibc:ibex" "${has_data_actor:-0}:data-actor" "$has_app_code:app-code" "$app_code_dev:app-code-dev" "$app_code_kotlin:app-code-kotlin" "$app_code_kotlin_dev:app-code-kotlin-dev" "$has_hrefs:hrefs" "$has_delivery:delivery" "$has_widgets:widgets" "$has_world_models:world-models"; do
             if [ "${option%%:*}" = 1 ]; then
                 set -- "$@" --pg-conf "$root/android/hybrid/app/proguard-${option#*:}.pro"
             fi

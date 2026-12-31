@@ -367,6 +367,7 @@ fn main() {
     product::marked("exact_out_of_flow", product::code_links::OUT_OF_FLOW);
     println!("cargo:rustc-check-cfg=cfg(exact_box_transforms)");
     println!("cargo:rustc-check-cfg=cfg(exact_android_frames)");
+    println!("cargo:rustc-check-cfg=cfg(exact_android_bar_styles)");
     println!("cargo:rustc-check-cfg=cfg(exact_hover_look)");
     println!("cargo:rustc-check-cfg=cfg(exact_focus_look)");
     println!("cargo:rustc-check-cfg=cfg(exact_modal_blur)");
@@ -540,7 +541,9 @@ fn main() {
     }
     println!("cargo:rustc-check-cfg=cfg(exact_list_selection)");
     println!("cargo:rustc-check-cfg=cfg(exact_list_primary)");
+    println!("cargo:rustc-check-cfg=cfg(exact_list_text)");
     if opens_any_plan() {
+        println!("cargo:rustc-cfg=exact_list_text");
         println!("cargo:rustc-cfg=exact_list_selection");
         println!("cargo:rustc-cfg=exact_list_primary");
     }
@@ -658,6 +661,9 @@ fn main() {
     }
     if !selected.restoration_state {
         tables.retain(|t| t["name"] != "restoration_state");
+    }
+    if !selected.kept_mutations {
+        tables.retain(|t| t["name"] != "kept_mutations");
     }
     if !selected.surface_colors {
         tables.retain(|t| t["name"] != "surface_colors");

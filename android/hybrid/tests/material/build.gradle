@@ -91,6 +91,8 @@ android {
                 inputs.file(System.getenv('EXACT_ANDROID_JNI'))
             }
             maxHeapSize = '2400m'
+            // DocumentsTest passes a pipe channel’s file descriptor to Android.
+            jvmArgs '--add-opens=java.base/sun.nio.ch=ALL-UNNAMED'
             // Robolectric's Android 16 and later sandboxes reach into these JDK packages.
             jvmArgs '--add-opens=java.base/jdk.internal.access=ALL-UNNAMED', '--add-opens=java.base/java.io=ALL-UNNAMED'
         }

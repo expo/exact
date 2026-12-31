@@ -839,6 +839,7 @@ pub(crate) fn compile_rust(
         (features.key_shortcuts, "--cfg=exact_android_shortcuts"),
         (features.select, "--cfg=exact_select_control"),
         (features.option_groups, "--cfg=exact_option_groups"),
+        (features.status_bar, "--cfg=exact_android_bar_styles"),
         (features.option_lines, "--cfg=exact_option_lines"),
         (features.toggles, "--cfg=exact_android_toggles"),
         (features.toggles, "--cfg=exact_control_label"),

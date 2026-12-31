@@ -51,6 +51,35 @@ final class Remote {
     try check(exact_session_press(session, &input) && exact_session_run(session))
   }
 
+  #if GAME
+    func record(_ json: String) throws {
+      let accepted = Array("world".utf8).withUnsafeBufferPointer { name in
+        Array(json.utf8).withUnsafeBufferPointer { bytes in
+          exact_session_set_surface_record(
+            session, name.baseAddress, name.count, bytes.baseAddress, bytes.count)
+        }
+      }
+      try check(accepted)
+    }
+
+    func commands() throws -> [String] {
+      var result: [String] = []
+      var target: UnsafePointer<UInt8>?
+      var text: UnsafePointer<UInt8>?
+      var targetSize = 0
+      var textSize = 0
+      while exact_session_take_surface_message(session, &target, &targetSize, &text, &textSize) {
+        // The next read invalidates both slices.
+        let name = String(
+          decoding: UnsafeBufferPointer(start: target, count: targetSize), as: UTF8.self)
+        guard name == "world" else { throw Refusal(description: "Unknown surface \(name)") }
+        result.append(
+          String(decoding: UnsafeBufferPointer(start: text, count: textSize), as: UTF8.self))
+      }
+      return result
+    }
+  #endif
+
   func presented(_ receipt: ExactSceneAcknowledgement) throws {
     var ack = receipt
     try check(exact_session_acknowledge(session, &ack))
@@ -68,9 +97,16 @@ final class Remote {
     visible: for id in scene.order {
       guard let node = scene.node(id) else { throw Refusal(description: "Missing scene node") }
       let kind = SceneKind(rawValue: node.kind)
+      #if GAME
+        if kind == .canvas { continue }
+      #endif
       if kind == .box { continue }
-      guard kind == .text || kind == .button else {
-        throw Refusal(description: "Use only text and buttons in this trial")
+      let button = kind == .button || kind == .pressable
+      guard kind == .text || button else {
+        throw Refusal(
+          description:
+            "Unsupported \(kind.map { String(describing: $0) } ?? "node"). Use text and buttons in the HUD."
+        )
       }
       var frame = node.frame
       var parent = scene.parent(id)
@@ -78,17 +114,21 @@ final class Remote {
         guard let ancestor = scene.node(parent) else {
           throw Refusal(description: "Missing parent in snapshot")
         }
-        if ancestor.kind == SceneKind.button.rawValue { continue visible }
+        if ancestor.kind == SceneKind.button.rawValue
+          || ancestor.kind == SceneKind.pressable.rawValue
+        {
+          continue visible
+        }
         frame = frame.offsetBy(dx: CGFloat(ancestor.x), dy: CGFloat(ancestor.y))
         parent = scene.parent(ancestor.node)
       }
       let text = scene.subtree([id]).map { scene.text($0) }.filter { !$0.isEmpty }
-      let enabled = kind == .button && scene.acceptsTarget(id, generation: node.generation)
+      let enabled = button && scene.acceptsTarget(id, generation: node.generation)
       items.append(
         Panel.Item(
           key: Panel.Key(node: id, generation: node.generation), frame: frame,
           title: text.joined(separator: " "), name: scene.name(id),
-          size: CGFloat(scene.font(id) ?? font), button: kind == .button,
+          size: CGFloat(scene.font(id) ?? font), button: button,
           target: enabled
             ? ExactSceneTarget(revision: header.revision, node: id, generation: node.generation)
             : nil))

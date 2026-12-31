@@ -643,7 +643,7 @@ component Recipients:
       text draft
 ```
 
-Here the first edit draws a person symbol beside “Ada”. With `role="none"` the label reads inline. Pressing the pill selects its source. Copying that selection writes `@ada` as plain text. The field's `select` handler receives a `MarkdownSelection` with that source in `atom` and all formatting commands unavailable.
+Here the first edit draws a person symbol beside “Ada”. With `role="none"` the label reads inline. Pressing the pill selects its source. When you select the pill, Copy, Cut and drag give other apps `Ada` as plain text and HTML. Another field with `atoms` gets `@ada` when the browser keeps the source, and `Ada` when it keeps only plain text. The field's `select` handler receives a `MarkdownSelection` with that source in `atom` and all formatting commands unavailable.
 
 For a Markdown field, add `markup="markdown"`. This also allows link atoms. Both kinds of field use the styled editor automatically on the web. Keep the source, declarations and face keys within 128 KiB combined. If the editor cannot load, the field shows the source. Use `color` and `backgroundColor` on each face to style the label and pill. Both take the name of a fixed theme color, as in [read text](#open-something-from-a-label-in-a-message).
 

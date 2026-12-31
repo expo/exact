@@ -44,6 +44,49 @@ impl LocalCall {
 }
 
 impl Invocation {
+    /// A generator queues return behind a pending next. Reject the outstanding module
+    /// promises so it can leave an await, even when a catch then yields another value.
+    /// Cleanup has one turn's budget and cannot start more provider work.
+    pub(super) fn close_reader(&mut self) -> Result<(), RuntimeFault> {
+        let root = self.reader.take().unwrap().iterator;
+        let _bound = self
+            .engine
+            .turn_host
+            .as_ref()
+            .unwrap()
+            .bind(self.host.clone());
+        let deadline = self.engine.deadline();
+        let vm = self.engine.pooled_vm.as_mut().unwrap();
+        vm.set_deadline(deadline);
+        let iterator = vm.root_at(root);
+        let close = self.property(iterator, "return")?;
+        let vm = self.engine.pooled_vm.as_mut().unwrap();
+        if !is_callable(vm, close) {
+            return Ok(());
+        }
+        let iterator = vm.root_at(root);
+        let end = vm
+            .call_value(close, iterator, &[])
+            .map_err(|e| thrown(vm, e, &self.engine.config, |_| {}))?;
+        vm.roots.handles[self.promise] = end;
+        let pending: Vec<_> = self.host.borrow().pending.keys().copied().collect();
+        let mut ids = pending.into_iter();
+        loop {
+            if let Some(id) = ids.next() {
+                let failure = Host::unavailable("module-cancelled".into());
+                let _ = self.host.borrow_mut().complete(id, Err(failure));
+            }
+            self.engine
+                .pooled_vm
+                .as_mut()
+                .unwrap()
+                .set_deadline(deadline);
+            if self.pump(|_| {})?.is_some() || ids.len() == 0 {
+                return Ok(());
+            }
+        }
+    }
+
     /// Whether the call waits for [`LocalCall::pull`].
     pub(super) fn holds(&self) -> bool {
         self.reader.as_ref().is_some_and(|reader| reader.holds)
@@ -113,10 +156,9 @@ impl Invocation {
     /// [`IbexAppCarrier::reply`] gives it.
     fn answer(&mut self, value: JsValue) -> Result<Vec<u8>, RuntimeFault> {
         match self.encode(value) {
-            Err(ReplyDecodeErr::Shape(why)) if self.streams => Ok(crate::carrier::refused_reply(
-                self.result.as_ref(),
-                why.to_string(),
-            )),
+            Err(ReplyDecodeErr::Shape(why)) if self.streams.is_some() => Ok(
+                crate::carrier::refused_reply(self.result.as_ref(), why.to_string()),
+            ),
             encoded => encoded.map_err(Host::encode_fault),
         }
     }
@@ -132,7 +174,7 @@ impl Invocation {
         // A getter can collect garbage.
         let vm = self.engine.pooled_vm.as_mut().unwrap();
         vm.roots.handles[self.promise] = settled;
-        if !self.streams || !settled.is_object() {
+        if self.streams.is_none() || !settled.is_object() {
             return Ok(false);
         }
         let next = self.property(settled, "next")?;

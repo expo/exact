@@ -293,14 +293,27 @@ fn indefinite_flex_row(p: &Plan, id: NodesId) -> bool {
         && !fixed_height(p, id)
 }
 
-pub(super) fn single_row_template(
+/// Check the rows of a windowed list and call `row` with the root element of its loop. The list
+/// of a shared body has the loop of each call instead.
+pub(super) fn each_row<const COMPONENTS: bool>(
     p: &Plan,
     port: NodesId,
-) -> Result<(ArmsId, NodesId), &'static str> {
-    filled_row_template(p, port, &[])
+    mut row: impl FnMut(NodesId),
+) -> Result<(), &'static str> {
+    let own = filled_row_template(p, port, &[]);
+    let slot = || p.component_slots.iter().find(|s| s.parent == Some(port));
+    let Some(slot) = (COMPONENTS && own.is_err()).then(slot).flatten() else {
+        return own.map(|(_, root)| row(root));
+    };
+    for call in calls_of(p, p.component_def(slot.def).arm, &[]) {
+        let fill = p.use_frame(call).and_then(|frame| frame.slot_arm);
+        row(filled_row_template(p, port, &[fill])?.1);
+    }
+    Ok(())
 }
 
-/// The same where the list also holds the `children` of calls ([`directly`]).
+/// The arm and the root element of the rows of a windowed list, which can also hold the
+/// `children` of calls ([`directly`]).
 fn filled_row_template(
     p: &Plan,
     port: NodesId,
@@ -1049,4 +1062,33 @@ fn rows_are_found_whatever_the_order_of_the_nodes() {
         },
     );
     assert_eq!(found, [1, 4].map(|i| AdmissionSite::Node(NodesId(i))));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Admission reads the rows of a list with its own loop without collecting them.
+    #[test]
+    fn the_rows_of_each_call_are_read_in_place() {
+        let list = "listStyle=\"none\" height=90 virtualized=true estimated-item-height=30";
+        let rows = "for item in range(9) key=item:";
+        let own = format!(
+            "component App:\n  view:\n    list {list}:\n      {rows}\n        text \"a\" height=30\n"
+        );
+        let call = format!("      Feed():\n        {rows}\n          text \"a\" height=30\n");
+        let supplied = format!(
+            "component App:\n  view:\n    column:\n{call}{call}component Feed:\n  slot\n  view:\n    column:\n      list {list}:\n        children\n"
+        );
+        for (source, calls) in [(own, 1), (supplied, 2)] {
+            let p = contract::compile(&source).unwrap();
+            let list = (0..p.nodes.len() as u32).map(NodesId);
+            let list = list.filter(|&id| crate::lists::enabled(&p, id)).next();
+            let mut seen = 0;
+            let allocated = crate::state::work_tests::allocations(|| {
+                each_row::<true>(&p, list.unwrap(), |_| seen += 1).unwrap();
+            });
+            assert_eq!((seen, allocated), (calls, 0));
+        }
+    }
 }

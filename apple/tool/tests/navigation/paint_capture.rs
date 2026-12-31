@@ -137,8 +137,8 @@ pub(super) fn read_presented_pixels(shot: &Path, scale: f64, state: &mut Value) 
 
 pub(super) struct Screenshot {
     pixels: Vec<u8>,
-    width: usize,
-    height: usize,
+    pub(super) width: usize,
+    pub(super) height: usize,
     channels: usize,
 }
 

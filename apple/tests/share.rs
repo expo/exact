@@ -1,6 +1,6 @@
 //! Exercise the share inbox from the shared item to the route that the app opens.
 #![cfg(target_os = "macos")]
-mod screen;
+use crate::screen;
 
 /// The inbox and its delivery, with a private directory in place of the App Group.
 fn inbox_and_delivery() -> [String; 2] {
