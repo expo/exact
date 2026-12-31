@@ -680,8 +680,10 @@ pub(super) fn select_opt_in_hosts(
         sources.swift(hooks.view_timelines, "motion/ViewTimeline");
         sources.swift(hooks.view_timelines, "motion/UIKitTimeline");
         sources.swift(hooks.drag_timelines, "motion/DragTimeline");
+        hooks.exits = reloadable || link::plan_uses_exits(plan);
+        sources.swift(hooks.exits, "motion/ExitReturn");
         sources.swift(
-            (reloadable || link::plan_uses_exits(plan))
+            hooks.exits
                 && (hooks.box_shadow || hooks.scroll_edge || selection::scroll_edge_bar(plan)),
             "motion/ShadowExit",
         );

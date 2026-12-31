@@ -23,6 +23,46 @@ fn a_limit_cuts_every_edit_and_a_committed_composition() {
 }
 
 #[test]
+fn hint_sizes_keep_the_editor_baseline() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("app.contract");
+    let config = exact_macos::MacosAppConfig::defaults_for("fields");
+    for sized in [false, true] {
+        let part = if sized {
+            ":\n      ::placeholder:\n        font-size=16"
+        } else {
+            ""
+        };
+        std::fs::write(&path, format!("component App:\n  view:\n    input placeholder=\"Find\" aria-label=\"Search\"{part}\n")).unwrap();
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&path, "macos").unwrap()
+        else {
+            unreachable!()
+        };
+        let selected = exact_macos::build::select_for_plan(&plan, &config, true);
+        let (_, links) = exact_macos::build::emit_links(&selected);
+        assert_eq!(selected.archive_plan.hint_size, sized);
+        assert_eq!(links.contains("func alignHint("), sized);
+        assert_eq!(links.contains("size: hints?.hintSize"), sized);
+    }
+
+    let script = [
+        include_str!("FieldInput.swift")
+            .split("NSApplication.shared")
+            .next()
+            .unwrap(),
+        include_str!("FieldGlyphs.swift")
+            .split("@MainActor func checkGlyphs")
+            .next()
+            .unwrap(),
+        include_str!("../../swift/HintSize.swift"),
+        include_str!("HintSize.swift"),
+    ]
+    .join("\n");
+    run(include_str!("fields.contract"), &script);
+}
+
+#[test]
 fn a_field_shows_the_whole_glyphs_of_taller_scripts() {
     let common = include_str!("FieldInput.swift")
         .split("NSApplication.shared")
