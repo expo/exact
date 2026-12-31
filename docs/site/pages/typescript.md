@@ -505,7 +505,7 @@ When the resource leaves the page, its arguments change or navigation resets, Ex
 
 ### Use Convex
 
-`@exact/convex` keeps queries of a [Convex](https://docs.convex.dev/) deployment live on the web, on Linux and in standalone macOS apps and standalone iOS development apps. The package comes with Exact and runs the `convex` package of your app, so install that one:
+`@exact/convex` keeps queries of a [Convex](https://docs.convex.dev/) deployment live on the web, on Linux, in standalone macOS apps and in Android and standalone iOS development apps. The package comes with Exact and runs the `convex` package of your app, so install that one:
 
 ```sh
 bun add convex
@@ -572,7 +572,7 @@ component App:
 - **For a long list or a file,** see [Load a Convex list page by page](#load-a-convex-list-page-by-page) and [Send a file to Convex](#send-a-file-to-convex).
 - **`client.connection()`** has the state of the connection. After a drop, `code` and `reason` say why it closed, as the server gave them. A lost network has code 1006 and no reason. The lists keep their last answers while the client connects again.
 
-On Linux, iOS and macOS, the client times its retries with the `clock` grant and draws its session ID with `crypto.random`. A function that `dataActor` does not name cannot call the client.
+On Linux, Android, iOS and macOS, the client times its retries with the `clock` grant and draws its session ID with `crypto.random`. A function that `dataActor` does not name cannot call the client.
 
 #### Let Exact write the shapes
 

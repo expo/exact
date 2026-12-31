@@ -40,6 +40,7 @@ for f in "$host_dir"/*.kt; do
         LibrarySocketsStub.kt)
             if [ "${has_library_sockets:-0}" = 1 ]; then
                 set -- "$@" "$host_dir/appcode/LibrarySocketsCodec.kt"
+                [ "${has_library_http:-0}" = 1 ] || set -- "$@" "$host_dir/appcode/LibraryHttpUnused.kt"
                 f="$host_dir/appcode/LibrarySockets.kt"
             fi
             ;;

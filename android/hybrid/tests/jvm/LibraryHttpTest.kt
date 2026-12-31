@@ -23,6 +23,9 @@ import kotlin.concurrent.thread
 internal const val ROOT_SETTINGS = true
 internal fun android.content.Context.flushSettings() = Unit
 
+/** `DataActorStub.kt` names it, and `Native.kt` has it in an app. */
+interface AuthFenceWaker
+
 object LibraryHttpTest {
     private val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
     private val emptyBuf = ByteBuffer.allocate(0)

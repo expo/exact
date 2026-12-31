@@ -1,9 +1,10 @@
 //! The network of `dataActor` is Kotlin (LLP 1192 D1).
-use super::app_http::http_client;
+use super::app_http::step;
 use super::app_library_sockets::{routed_sockets, WsPoolState};
 use super::raw::{new_byte_array, throw_refusal};
-use super::window::owner_wake;
+use super::window::{owner_wake, JniCallback};
 use super::{try_read_jstring, JBoolean, JByteArray, JClass, JLong, JNIEnv, JObject, JString};
+use crate::app_http::Step;
 use crate::data_actor::ActorNetwork;
 use crate::Session;
 use std::net::{IpAddr, ToSocketAddrs};
@@ -26,14 +27,18 @@ fn resolve(host: &str) -> Result<Vec<IpAddr>, String> {
 session_jni!(Java_exact_android_DataActorNative_install(
     env, session: &mut Session, http: JObject, sockets: JObject, waker: JObject, now_ms: JLong,
 ) -> (), fallback(()) {
-    let (Some(http), Some(sockets)) = (http_client(env, http), routed_sockets(env, sockets)) else {
+    let Some(client) = JniCallback::new(env, http, b"step\0", b"(IJLjava/nio/ByteBuffer;)[B\0") else {
+        return throw_refusal(env, "provide an Android HTTP client");
+    };
+    let http = move |kind: Step, id: u64, data: &[u8]| step(&client, kind, id, data);
+    let Some(sockets) = routed_sockets(env, sockets) else {
         return;
     };
     let Some(wake) = owner_wake(env, waker) else {
         return;
     };
     let network = ActorNetwork {
-        http,
+        http: Arc::new(http),
         resolve: Arc::new(resolve),
         sockets: Arc::new(sockets),
         silence: Duration::from_secs(60),

@@ -66,9 +66,3 @@ internal fun decodeAddresses(found: ByteArray): Array<InetAddress> {
     }
     return addresses.toTypedArray()
 }
-
-/** For `LibrarySockets.kt`. `LibraryHttp.kt`, which has another, is only in apps of compiled code. */
-internal fun copyByteBuffer(buf: ByteBuffer): ByteArray {
-    val from = buf.duplicate()
-    return ByteArray(from.remaining()).also(from::get)
-}
