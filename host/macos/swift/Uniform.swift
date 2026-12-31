@@ -21,10 +21,20 @@ let uniformDisplayChanges = [
 
 extension UniformPages {
   /// A Mac app draws whether its windows are covered or not.
-  func watch() {}
+  func watch() {
+    #if UNIFORM_CARDS
+      bordersSetting = observeMacBorders { [weak self] in self?.settingsChanged() }
+    #endif
+  }
 
   /// Has the page drawn with the system's colours as they are now.
   func readColours() {
+    #if UNIFORM_SELECTION
+      for (top, part) in parts { exact_uniform_idle(view, top, uniformIsIdle(part.view?.window)) }
+    #endif
+    #if UNIFORM_CARDS
+      exact_uniform_bordered(view, macShowsBorders())
+    #endif
     #if MAC_SYSTEM_BACKGROUNDS || VECTOR_SYSTEM_COLOURS
       // Its name also says whether the contrast is raised.
       let appearance = NSApp.effectiveAppearance.name.rawValue
@@ -36,7 +46,8 @@ extension UniformPages {
 }
 
 #if MAC_SYSTEM_BACKGROUNDS || VECTOR_SYSTEM_COLOURS
-  private let uniformSystemColour: @convention(c) (UInt32, Bool) -> UInt32 = { role, dark in
+  private let uniformSystemColour: @convention(c) (UInt32, Bool, Bool) -> UInt32 = {
+    role, dark, idle in
     MainActor.assumeIsolated {
       var appearance = NSApp.effectiveAppearance
       if macAppearanceIsDark(appearance) != dark {
@@ -44,7 +55,12 @@ extension UniformPages {
       }
       var rgba: UInt32 = 0
       appearance.performAsCurrentDrawingAppearance {
-        guard let colour = systemColour(role)?.usingColorSpace(.sRGB) else { return }
+        #if UNIFORM_SELECTION
+          let own = idle ? uniformIdleColour(role) : nil
+        #else
+          let own: NSColor? = nil
+        #endif
+        guard let colour = (own ?? systemColour(role))?.usingColorSpace(.sRGB) else { return }
         let opaque = uniformColour(
           colour.redComponent, colour.greenComponent, colour.blueComponent)
         rgba = opaque & ~255 | UInt32((colour.alphaComponent * 255).rounded())

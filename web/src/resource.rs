@@ -1190,6 +1190,7 @@ impl<'a> NodeContext<'a> {
                 && shell_children.is_none()
                 && range_rows::own_site(plan, scope, row_plan.as_ref());
             let mut fields = range_rows::fields(census, scope, id, level, own_site, &attrs);
+            fields.push_if(props::moves(plan, &node), ",offsets:1");
             fields.push_str(&plan.facts.motion.exit_row(
                 plan,
                 scope,

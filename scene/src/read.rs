@@ -211,6 +211,11 @@ impl Snapshot {
         self.name_in(node, true, &mut String::new()).map(Cow::into_owned)
     }
 
+    /// As `name`, without the content below `node` that the presenter hides itself.
+    pub fn name_without(&self, node: u32, hides: impl Fn(u32) -> bool) -> Option<String> {
+        self.name_hiding(node, true, hides, &mut String::new()).map(Cow::into_owned)
+    }
+
     /// Borrow a label or single caption from this revision. Only a name
     /// assembled from several parts needs the caller's buffer.
     pub fn name_with<'a>(&'a self, node: u32, buffer: &'a mut String) -> Option<&'a str> {
@@ -229,6 +234,16 @@ impl Snapshot {
     }
 
     fn name_in(&self, node: u32, live: bool, name: &mut String) -> Option<Cow<'_, str>> {
+        self.name_hiding(node, live, |_| false, name)
+    }
+
+    fn name_hiding(
+        &self,
+        node: u32,
+        live: bool,
+        hides: impl Fn(u32) -> bool,
+        name: &mut String,
+    ) -> Option<Cow<'_, str>> {
         if let Some((_, label)) = self.row::<Label>(node) {
             return Some(Cow::Borrowed(label));
         }
@@ -242,7 +257,7 @@ impl Snapshot {
             let id = item.node.node;
             let hidden =
                 |(r, _): &(Authored, _)| r.state & (state::HIDDEN | state::DISPLAYNONE) != 0;
-            if id != node && self.row::<Authored>(id).is_some_and(hidden) {
+            if id != node && (self.row::<Authored>(id).is_some_and(hidden) || hides(id)) {
                 return false;
             }
             let text = item.node.kind == Kind::Text as u32;
