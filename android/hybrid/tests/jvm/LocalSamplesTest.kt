@@ -76,6 +76,7 @@ private val finishes = LinkedBlockingQueue<Int>()
 fun main() {
     reader(false)
     reader(true)
+    reader(true, teardown = true)
     yieldWaitsForPage()
     samples()
     commands()
@@ -293,7 +294,7 @@ private fun samples() {
     }
 }
 
-private fun reader(cancel: Boolean) {
+private fun reader(cancel: Boolean, teardown: Boolean = false) {
     val posts = LinkedBlockingQueue<() -> Unit>()
     val seen = mutableListOf<Int>()
     var ended = false
@@ -328,6 +329,10 @@ private fun reader(cancel: Boolean) {
             send()
             receive()
             check(!ended && seen.size == index + 1) { "a value arrived before the next read" }
+            if (teardown) {
+                calls.closeCalls()
+                return@repeat
+            }
             frame = if (cancel) ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN).putInt(8).putLong(-42).array()
                 else ByteBuffer.allocate(20).order(ByteOrder.LITTLE_ENDIAN).putInt(16).putLong(-42).putLong(2).array()
             send()
@@ -337,7 +342,7 @@ private fun reader(cancel: Boolean) {
         check(finishes.poll(20, TimeUnit.SECONDS) == (if (cancel) 1 else 3))
         check(finishes.isEmpty())
     } finally {
-        calls.closeCalls()
+        if (!teardown) calls.closeCalls()
     }
 }
 

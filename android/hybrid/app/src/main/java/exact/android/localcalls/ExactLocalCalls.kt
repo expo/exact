@@ -76,14 +76,21 @@ class ExactPromptSlot internal constructor(
     fun allow(names: Set<String>) = calls.permit(id, activation, observed, lease, names)
 }
 
-/** Only the owner touches the held emission. A pull may arrive during the drain that delivered it. */
+/** Activity teardown can race the worker posting a value or the owner asking for another. */
 private class ScriptReader(
     private val send: suspend (ByteArray) -> Unit,
 ) : suspend (ByteArray) -> Unit {
     override suspend fun invoke(bytes: ByteArray) = send(bytes)
-    var held: Continuation<Unit>? = null
+    private var held: Continuation<Unit>? = null
+    private var closed = false
 
-    fun release(worker: java.util.concurrent.Executor, read: Boolean) {
+    @Synchronized fun hold(reply: Continuation<Unit>) {
+        check(!closed && held == null) { "Subscription retired or already emitting" }
+        held = reply
+    }
+
+    @Synchronized fun release(worker: java.util.concurrent.Executor, read: Boolean) {
+        if (!read) closed = true
         val reply = held ?: return
         held = null
         worker.execute { reply.resumeWith(runCatching { check(read) { "Subscription retired" } }) }
@@ -337,19 +344,19 @@ internal class LocalCalls(context: Activity) {
             // Back pressure crosses the owner lane. Resume the adapter only on its worker.
             val publish: suspend (ByteArray) -> Unit = { bytes ->
                 suspendCoroutine { continuation ->
+                    val reader = if (activation == -1L) checkNotNull(leases[id]?.publish as? ScriptReader) else null
+                    reader?.hold(continuation)
                     val posted = owner.post {
                         val live = handle() == h && leases.containsKey(id)
                         val result = if (live) sample(h, id, sequence + 1, bytes, now()) else 0
                         val ok = result > 0
                         if (ok) sequence++
-                        val reader = leases[id]?.publish as? ScriptReader
-                        if (ok && reader != null) {
-                            reader.held = continuation
-                            drain()
+                        // A pull can arrive during drain. A negative result leaves a timer's work.
+                        if (result != 0) drain()
+                        if (reader != null) {
+                            if (!ok) reader.release(worker, false)
                             return@post
                         }
-                        // A negative result refuses the sample but leaves a timer's work to drain.
-                        if (result != 0) drain()
                         try {
                             worker.execute {
                                 continuation.resumeWith(runCatching { check(ok) { "Subscription retired" } })
@@ -358,7 +365,10 @@ internal class LocalCalls(context: Activity) {
                             // Session teardown already released the observer.
                         }
                     }
-                    if (!posted) continuation.resumeWith(Result.failure(IllegalStateException("Session closed")))
+                    if (!posted) {
+                        if (reader != null) reader.release(worker, false)
+                        else continuation.resumeWith(Result.failure(IllegalStateException("Session closed")))
+                    }
                 }
             }
             val lease = ExactModuleContext(
