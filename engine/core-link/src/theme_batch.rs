@@ -67,8 +67,29 @@ pub(crate) fn bind(plan: &Plan) -> theme::ThemeScope {
     })
 }
 
+/// The original spelling of a platform colour. Other readers of the kernel table
+/// still need the fallback, including the individual stops of a gradient.
+pub(super) fn platform<'a>(plan: &'a Plan, word: &'a str) -> Option<&'a str> {
+    if word.starts_with("-exact-platform-color(") {
+        return Some(word);
+    }
+    let row = plan
+        .theme
+        .iter()
+        .find(|r| r.kind == 0 && plan.str(r.name) == word)?;
+    #[cfg(exact_theme_modes)]
+    let text = exact_core_plan::modes::slice(plan, row, now(plan).0);
+    #[cfg(not(exact_theme_modes))]
+    let text = plan.str(row.value);
+    if !text.starts_with("-exact-platform-color(") {
+        return None;
+    }
+    theme::note(word);
+    Some(text)
+}
+
 /// The tuple of modes that the pass over `plan` reads now, and how it reads a dial.
-#[cfg(exact_dials)]
+#[cfg(exact_theme_modes)]
 pub(super) fn now(plan: &Plan) -> (usize, Read) {
     ACTIVE.with_borrow(|active| {
         let batch = active.as_ref().filter(|b| std::ptr::eq(b.plan, plan));

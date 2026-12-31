@@ -68,7 +68,7 @@ fn a_range_that_splits_a_surrogate_pair_keeps_the_whole_field() {
         let mut data = data.map(Vec::from);
         let segment = data.as_mut().map_or(ptr::null_mut(), ptr::from_mut);
         unsafe {
-            Java_exact_android_CompositionNative_report(
+            element::Java_exact_android_CompositionNative_report(
                 &table.as_ptr(),
                 ptr::null_mut(),
                 ptr::addr_of_mut!(session) as JLong,

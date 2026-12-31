@@ -794,6 +794,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // The status bar's text over this node's screen, from state (LLP 1105).
         "-exact-defer-system-gestures" => Prop(DeferredGestureEdges),
         "status-bar-style" => Prop(StatusBarStyle),
+        "-exact-navigation-bar-style" => Prop(NavigationBarStyle),
         "status-bar-animation" => Prop(StatusBarAnimation),
         // The status bar and the home indicator give way to this node's screen.
         "system-bars-hidden" => Prop(SystemBarsHidden),

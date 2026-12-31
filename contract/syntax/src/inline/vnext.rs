@@ -37,6 +37,13 @@ pub(super) fn root_defaults(
     for b in root.states.iter_mut().chain(&mut root.derives) {
         replace(&mut b.expr);
     }
+    for owner in root
+        .mutations
+        .iter_mut()
+        .filter_map(|m| m.keep.as_mut()?.owner.as_mut())
+    {
+        replace(owner);
+    }
     for action in &mut root.actions {
         let mut subst = Subst::values(&defaults, ctx.records).into_calls(&defaults);
         for p in &action.params {

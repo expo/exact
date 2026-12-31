@@ -93,6 +93,15 @@ impl crate::spans::VisitSpans for SourceWord {
 }
 
 impl super::SourceDecl {
+    /// The reserved operation marker is available only without a parameter of that name.
+    pub fn uses_operation(&self) -> bool {
+        !self.params.iter().any(|p| p.name == "operation")
+            && self.lines.iter().any(|line| {
+                matches!(line.key.as_str(), "url" | "header")
+                    && line.words.iter().any(|w| matches!(w, SourceWord::Quoted(t) | SourceWord::Bare(t) if t.contains("{operation}")))
+            })
+    }
+
     /// A message names the source of the connection, independent of its URL.
     pub fn socket_target(&self) -> Option<&str> {
         let line = self

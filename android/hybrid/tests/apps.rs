@@ -803,7 +803,10 @@ fn notes_takes_the_safe_area_and_a_cover_plan_the_window() {
     };
     let mut notes = Session::boot(&plan("notes").unwrap(), 1, window, bars, FixedMeasure).unwrap();
     assert!(!notes.viewport_cover());
-    assert!(notes.resize(safe, SafeAreaInsets::default(), 0));
+    assert!(
+        !notes.resize(safe, SafeAreaInsets::default(), 0),
+        "the first layout already has the size inside the bars"
+    );
     let mut m = Mirror::default();
     let mut first = None;
     while let Some(bytes) = notes.take_and_acknowledge_delta() {

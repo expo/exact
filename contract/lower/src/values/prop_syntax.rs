@@ -73,7 +73,7 @@ pub(crate) fn prop_syntax(name: &str, prop: PropId) -> PropSyntax {
         PropId::BackgroundMaterial => PropSyntax::Material,
         PropId::AccessibilityRole => PropSyntax::Role,
         PropId::Target => PropSyntax::Target,
-        PropId::StatusBarStyle => PropSyntax::StatusBarStyle,
+        PropId::StatusBarStyle | PropId::NavigationBarStyle => PropSyntax::StatusBarStyle,
         PropId::NavigationDetent => PropSyntax::Detent,
         PropId::ParagraphDirs => PropSyntax::ParagraphDirs,
         PropId::NavigationSplit => PropSyntax::SplitWidth,

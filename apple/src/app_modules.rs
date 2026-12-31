@@ -9,6 +9,9 @@ use exact_plan::{Plan, Value};
 use std::collections::BTreeMap;
 use std::ffi::c_void;
 
+#[cfg(feature = "script-streams")]
+pub(crate) const YIELD: &str = "@yield";
+
 pub(crate) type ModuleResult = Result<Vec<u8>, CallFailure>;
 type Finish = Box<dyn FnOnce(Option<ModuleResult>) + Send>;
 
@@ -40,6 +43,8 @@ struct Live<C> {
     owner: LiveOwner<C>,
     shape: Shape,
     sequence: u64,
+    #[cfg(feature = "script-streams")]
+    reader: Option<u64>,
     stream: bool,
 }
 
@@ -138,11 +143,14 @@ fn named_element(target: &str, args: &[u8]) -> Option<String> {
 }
 
 pub fn decode_value(shape: &Shape, body: &[u8]) -> Result<Vec<u8>, (CallFailureKind, String)> {
+    decode_sample(shape, body).map(|value| value.to_bytes())
+}
+
+fn decode_sample(shape: &Shape, body: &[u8]) -> Result<Value, (CallFailureKind, String)> {
     std::str::from_utf8(body)
         .map_err(|e| (CallFailureKind::BadArguments, e.to_string()))
         .and_then(|text| {
             exact_js_value::from_json_text(text, shape)
-                .map(|value| value.to_bytes())
                 .map_err(|e| (CallFailureKind::BadArguments, e))
         })
 }
@@ -188,6 +196,8 @@ pub fn provider_reply(success: bool, body: &[u8]) -> Result<&[u8], CallFailure> 
 type Ticket = <CoreEngine as Engine>::Capability;
 
 pub(crate) struct Completion {
+    #[cfg(feature = "script-streams")]
+    pub(crate) id: u64,
     #[cfg(feature = "data-actor")]
     pub(crate) actor: Option<crate::mac_calls::actor::Lease>,
     pub(crate) send: Finish,
@@ -203,6 +213,8 @@ fn live(engine: &CoreEngine, cap: &Ticket, _finish: Option<&Completion>) -> bool
 
 /// Owned call data for a synchronous Swift callback, or for the AppKit worker mailbox.
 pub enum Notice {
+    #[cfg(feature = "script-streams")]
+    Pull(u64),
     Cancel(u64),
     Start {
         id: u64,
@@ -216,11 +228,42 @@ pub enum Notice {
 }
 
 impl Notice {
+    /// Return true when the provider has yet to see the start and needs no cancellation.
+    pub fn cancel_queued(notices: &mut Vec<Self>, id: u64) -> bool {
+        let mut unclaimed = false;
+        notices.retain(|notice| match notice {
+            Self::Start { id: queued, .. } if *queued == id => {
+                unclaimed = true;
+                false
+            }
+            #[cfg(feature = "script-streams")]
+            Self::Pull(reader) => *reader != id,
+            _ => true,
+        });
+        unclaimed
+    }
+
     /// # Safety
     /// The callbacks copy borrowed bytes synchronously and must not reenter the session.
     pub unsafe fn send(self, owner: *mut c_void, receive: Receive, cancel: Cancel) {
         match self {
             Self::Cancel(id) => cancel(owner, id),
+            // An empty target is a pull on an existing ticket. A provider name is never empty.
+            #[cfg(feature = "script-streams")]
+            Self::Pull(id) => receive(
+                owner,
+                id,
+                0,
+                0,
+                0,
+                false,
+                0,
+                0,
+                b"".as_ptr(),
+                0,
+                b"".as_ptr(),
+                0,
+            ),
             Self::Start {
                 id,
                 stamp,
@@ -380,8 +423,15 @@ impl Pending<Ticket> {
                     .any(|m| plan.str(m.name) == call.target);
             ready.push((call.capability, row, call.args, None, gesture, origin));
         }
+        #[cfg(feature = "script-streams")]
+        let mut controls = Vec::new();
         #[cfg(feature = "ibex-carrier")]
         for nested in self.inbox.drain(..) {
+            #[cfg(feature = "script-streams")]
+            if nested.request.operation.starts_with('@') {
+                controls.push(nested);
+                continue;
+            }
             let plan = engine.plan();
             let Some(row) = plan.modules.iter().find(|m| {
                 plan.str(m.package) == nested.request.package
@@ -435,6 +485,8 @@ impl Pending<Ticket> {
             let stamp = CoreEngine::info(&capability);
             self.next += 1;
             let id = self.next;
+            #[cfg(feature = "script-streams")]
+            let reader = complete.as_ref().filter(|_| row.live).map(|c| c.id);
             self.live.insert(
                 id,
                 Live {
@@ -444,6 +496,8 @@ impl Pending<Ticket> {
                     },
                     shape,
                     sequence: 0,
+                    #[cfg(feature = "script-streams")]
+                    reader,
                     stream: row.live,
                 },
             );
@@ -456,6 +510,14 @@ impl Pending<Ticket> {
                 target,
                 args,
             });
+            #[cfg(feature = "script-streams")]
+            if reader.is_some() {
+                changes.push(Notice::Pull(id));
+            }
+        }
+        #[cfg(feature = "script-streams")]
+        for control in controls {
+            self.control(engine, control, &mut changes);
         }
         #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
         {
@@ -511,6 +573,8 @@ impl Pending<Ticket> {
                                 },
                                 shape,
                                 sequence: 0,
+                                #[cfg(feature = "script-streams")]
+                                reader: None,
                                 stream: false,
                             },
                         );
@@ -575,6 +639,8 @@ impl Pending<Ticket> {
                                 },
                                 shape,
                                 sequence: 0,
+                                #[cfg(feature = "script-streams")]
+                                reader: None,
                                 stream: true,
                             },
                         );
@@ -598,13 +664,87 @@ impl Pending<Ticket> {
         changes
     }
 
+    #[cfg(feature = "script-streams")]
+    fn control(
+        &mut self,
+        engine: &mut CoreEngine,
+        nested: Nested<Ticket>,
+        changes: &mut Vec<Notice>,
+    ) {
+        use exact_js_ibex::carrier::{CLOSE, NEXT};
+        let Nested {
+            capability,
+            request,
+            complete,
+        } = nested;
+        if !engine.accepts_reply(&capability) {
+            return (complete.send)(None);
+        }
+        if request.operation == YIELD {
+            let sequence = request.id;
+            let accepted = (sequence != 1
+                || engine.open_actor_read(&capability) == Verdict::Accepted)
+                && Value::from_bytes(&request.args).is_ok_and(|value| {
+                    engine.publish_module_value(&capability, sequence, value) == Verdict::Accepted
+                });
+            let pull = accepted && engine.accepts_reply(&capability);
+            return (complete.send)(pull.then(|| Ok(Vec::new())));
+        }
+        // A stream number belongs to one invocation. Two readers can both start at one.
+        let Ok(Value::Number(opened)) = Value::from_bytes(&request.args) else {
+            return (complete.send)(None);
+        };
+        let Some((id, pending)) =
+            self.live
+                .iter_mut()
+                .find_map(|(&id, entry)| match &mut entry.owner {
+                    LiveOwner::Engine {
+                        capability: cap,
+                        complete,
+                    } if entry.reader == Some(opened as u64)
+                        && cap.ticket() == capability.ticket() =>
+                    {
+                        Some((id, complete))
+                    }
+                    _ => None,
+                })
+        else {
+            if request.operation != CLOSE {
+                (complete.send)(None);
+            }
+            return;
+        };
+        match request.operation.as_str() {
+            NEXT if pending.is_none() => {
+                *pending = Some(complete);
+                changes.push(Notice::Pull(id));
+            }
+            CLOSE => {
+                pending.take();
+                self.live.remove(&id);
+                changes.push(Notice::Cancel(id));
+            }
+            _ => (complete.send)(None),
+        }
+    }
+
     pub fn publish(&mut self, engine: &mut CoreEngine, ticket: u64, body: &[u8]) -> Verdict {
         let_or_return!(Some(request) = self.live.get_mut(&ticket) => Verdict::Dropped);
-        match &request.owner {
+        match &mut request.owner {
             LiveOwner::Engine {
                 capability,
                 complete,
             } => {
+                #[cfg(feature = "script-streams")]
+                if request.reader.is_some() {
+                    return_if!(!engine.accepts_reply(capability) => Verdict::Dropped);
+                    let_or_return!(Some(finish) = complete.take() => Verdict::Dropped);
+                    let value = decode_sample(&request.shape, body)
+                        .map(|value| Value::list(vec![value]).to_bytes())
+                        .map_err(|(kind, message)| CallFailure::new(kind, message));
+                    (finish.send)(Some(value));
+                    return Verdict::Accepted;
+                }
                 return_if!(complete.is_some() => Verdict::Dropped);
                 let_or_return!(Ok(text) = std::str::from_utf8(body) => Verdict::Dropped);
                 let decoded = exact_js_value::from_json_text(text, &request.shape);
@@ -648,6 +788,13 @@ impl Pending<Ticket> {
                 capability,
                 complete,
             } => {
+                #[cfg(feature = "script-streams")]
+                if request.reader.is_some() {
+                    if let Some(finish) = complete.take() {
+                        (finish.send)(Some(result.map(|_| Value::list(vec![]).to_bytes())));
+                    }
+                    return Verdict::Idle;
+                }
                 let value = result.and_then(|body| {
                     decode_value(&request.shape, body.as_ref())
                         .map_err(|(kind, message)| CallFailure::new(kind, message))
@@ -961,6 +1108,31 @@ unsafe fn deliver_module(
         });
     settle(loaded);
     result == Verdict::Accepted
+}
+
+#[cfg(feature = "script-streams")]
+#[test]
+fn cancelling_a_reader_withdraws_only_its_queued_pulls() {
+    let start = Notice::Start {
+        id: 1,
+        stamp: CapabilityInfo {
+            ticket: 1,
+            session: 1,
+            generation: 1,
+            owner: 1,
+            kind: exact_engine_api::Kind::Subscription,
+        },
+        stream: true,
+        gesture: false,
+        origin: None,
+        target: "local/workspace.frames".into(),
+        args: vec![],
+    };
+    let mut queue = vec![start, Notice::Pull(1), Notice::Pull(2)];
+    assert!(Notice::cancel_queued(&mut queue, 1));
+    assert!(matches!(queue.as_slice(), [Notice::Pull(2)]));
+    assert!(!Notice::cancel_queued(&mut queue, 2));
+    assert!(queue.is_empty());
 }
 
 #[test]

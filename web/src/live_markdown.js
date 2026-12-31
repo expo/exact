@@ -6,18 +6,23 @@ function readerUnavailable(){
   if(!readerWarning)console.warn('Exact could not load live Markdown. Showing literal text.');
   readerWarning=true;
 }
-/*file{*/fetch('//*path*/',{integrity:'sha256-/*integrity*/'}).then(reply=>reply.arrayBuffer()).then(bytes=>WebAssembly.instantiate(bytes))/*}else{*/Promise.resolve().then(()=>WebAssembly.instantiate(Uint8Array.from(atob('/*reader*/'),c=>c.charCodeAt(0))))/*}file*/
-  .then(({instance})=>{
-    if(hidden)return;
-    liveReader=instance.exports;
-    /*editor{*/for(const editor of r.querySelectorAll('[data-exact-editor]'))editor._styled?.refresh();
-    const field=document.activeElement;
-    if(field?.hasAttribute('data-exact-editor')){
-      field.dispatchEvent(new Event('select'));
-      if(field===document.activeElement)field.dispatchEvent(new Event('selectionchange'));
-    }/*}else{*//*}editor*/
-    if(turn(()=>{})!=='Accepted')readerUnavailable();
-  }).catch(readerUnavailable);
+// Undefined until something needs the reader, and null while it loads or after it failed.
+function ensureReader(){
+  if(liveReader!==undefined)return;
+  liveReader=null;
+  /*file{*/fetch('//*path*/',{integrity:'sha256-/*integrity*/'}).then(reply=>reply.arrayBuffer()).then(bytes=>WebAssembly.instantiate(bytes))/*}else{*/Promise.resolve().then(()=>WebAssembly.instantiate(Uint8Array.from(atob('/*reader*/'),c=>c.charCodeAt(0))))/*}file*/
+    .then(({instance})=>{
+      if(hidden)return;
+      liveReader=instance.exports;
+      /*editor{*/for(const editor of r.querySelectorAll('[data-exact-editor]'))editor._styled?.refresh();
+      const field=document.activeElement;
+      if(field?.hasAttribute('data-exact-editor')){
+        field.dispatchEvent(new Event('select'));
+        if(field===document.activeElement)field.dispatchEvent(new Event('selectionchange'));
+      }/*}else{*//*}editor*/
+      if(turn(()=>{})!=='Accepted')readerUnavailable();
+    }).catch(readerUnavailable);
+}
 // The part of a text that the reader takes: all of it, or its whole lines within 64 KiB,
 // without the blank lines at their end. Undefined when only blank lines fit.
 function readerPart(text){
@@ -55,6 +60,7 @@ function patchMarkdown(node,{text,key/*mapped{*/,mapped/*}else{*//*}mapped*//*at
     if(node._atoms?.join()!==atoms.join())node._markdown=null;
     node._atoms=atoms;
   }/*}else{*//*}atoms*/
+  if(text)ensureReader();
   if(liveReader&&node._markdown===text)return;/*preview{*/
   // Markdown delimiters can change without changing any rendered text.
   const preview=node.parentElement,range=preview?._sourceRange;

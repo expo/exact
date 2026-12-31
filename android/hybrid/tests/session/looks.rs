@@ -45,6 +45,25 @@ fn status_style_reaches_the_window_without_a_fill_change() {
 }
 
 #[test]
+fn navigation_icons_change_independently_and_clear_on_an_invalid_binding() {
+    let frames = toggle_frames(
+        r#"status-bar-style="dark-content" -exact-navigation-bar-style=(on ? "light-content" : "dark-content")"#,
+    );
+    assert!(frames.iter().all(|n| n.light_icons == Some(false)));
+    assert_eq!(
+        frames.map(|n| n.light_navigation),
+        [Some(true), Some(false), Some(true)]
+    );
+
+    let frames = toggle_frames(r#"-exact-navigation-bar-style=(on ? "light-content" : "")"#);
+    assert!(frames.iter().all(|n| n.light_icons.is_none()));
+    assert_eq!(
+        frames.map(|n| n.light_navigation),
+        [Some(true), None, Some(true)]
+    );
+}
+
+#[test]
 fn glyph_shadow_changes_without_moving_the_label() {
     let frames = frames_of(
         "label",
@@ -243,10 +262,11 @@ fn a_hover_look_arrives_with_the_elements_that_the_pointer_is_over() {
 #[cfg(exact_scene_admission)]
 fn local_scheme_updates_auto_icons_and_shadow_ink() {
     let frames = toggle_frames(
-        r#"color-scheme=(on ? "dark" : "light") status-bar-style="auto" box-shadow="0 0 0 6px light-dark(#123456,#abcdef)""#,
+        r#"color-scheme=(on ? "dark" : "light") status-bar-style="auto" -exact-navigation-bar-style="auto" box-shadow="0 0 0 6px light-dark(#123456,#abcdef)""#,
     );
     let paint = |dark, ink| (Some(dark), vec![(false, [0., 0., 0., 6.], ink)]);
     let dark = paint(true, 0xffabcdef);
+    assert!(frames.iter().all(|n| n.light_navigation == n.light_icons));
     assert_eq!(
         frames.map(|n| (n.light_icons, n.shadows)),
         [dark.clone(), paint(false, 0xff123456), dark]

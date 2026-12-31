@@ -262,6 +262,46 @@ The poster shows until the clip plays or moves, and stays if the clip cannot pla
 
 For an address on another server, the window shows the poster, runs the action of `error`, and prints the address. If your clips are on a server of their own, such as a CDN, the app also has to read something there with a `resource`. A `source` that nothing reads does not count. The rule covers the address in the data. A redirect or a playlist can lead to other servers.
 
+## Open a panel from a button
+
+A popover without `role="menu"` is a panel. It can hold fields, lists, pictures and buttons. Here **Choose** opens one beside the whole start date row:
+
+```contract
+component App:
+  state date = "none"
+  state note = ""
+  action pick(day: string):
+    date = day
+  view:
+    column padding=16 gap=12 align-items="flex-start":
+      row anchor-name="--field" gap=8 align-items="center":
+        text `Start date: ${date}`
+        button "Choose" popovertarget="calendar" testId="choose"
+      column id="calendar" popover="auto" role="dialog" aria-label="Pick a date" position-anchor="--field" width=240 gap=8 padding=12:
+        input bind=note autofocus=true aria-label="Note" placeholder="Note"
+        scroll height=120:
+          column gap=4:
+            for day in ["1 October", "2 October", "3 October", "4 October"] key=day:
+              button day press=pick(day) popovertarget="calendar" popovertargetaction="hide" flex-shrink=0 testId=day
+        button "Done" popovertarget="calendar" popovertargetaction="hide"
+```
+
+The panel stands below the box that `position-anchor` names, or below the button if you leave that out. Set `position-area`, such as `"right span-bottom"`, for another side. A panel without room on its side flips to the opposite one. It follows its anchor as the page scrolls, and closes once the anchor is out of view.
+
+| `popover` | What closes the panel |
+| --- | --- |
+| `auto` | Escape, a press outside, a button that names it, or another `auto` panel |
+| `manual` | A button that names it |
+
+A panel, a menu or a [context menu](../interactions.md#a-menu-on-selectable-text) can open from inside a panel, and Escape closes the last one that opened. Tab goes from the button into the panel, and then on through the page. A field with `autofocus=true` takes the focus as the panel opens. If the focus is in the panel when it closes, it returns to the button. A panel in a `dialog` closes with the dialog.
+
+Without a background of its own, the panel has the light or dark one of the desktop. Give it a `role` such as `"dialog"` and an `aria-label` for screen readers.
+
+- Give the panel an `id`, and write `popover` and `role` as literals.
+- Open and close it with buttons. `showPopover()`, `hidePopover()`, `togglePopover()` and `popovertargetaction="show"` do not work on Linux.
+- An app with live activities, server regions or a game has no panels. Neither has one with [signed updates](#signed-updates), unless it also has [compiled app code](../rust.md) such as `app.rs`.
+- An app with [live Rust queries](../rust-data.md#live-queries) needs presenters that you install with the `context-menus` Cargo feature.
+
 ## Put an icon in the panel
 
 Write `-exact-menu="status"` on a button to show it as an icon in the desktop's panel instead of in the page:
@@ -576,6 +616,17 @@ A picture above 4 megapixels uses at most 8 megapixels in the window, so a large
 With the default renderer, Linux also reduces a PNG, a WebP or a smaller JPEG from the web or from a file that the person chose, when it has at least twice the pixels of its box along each side. A long page can then show many photos. Linux reads the picture again when the box outgrows the reduced one. [A picture that a module saved](#show-a-picture-that-a-module-saved) follows the same rule, and that section says when Linux keeps every pixel.
 
 When a picture cannot be shown, its `error` action runs once. If the picture exceeds a limit, the action's `string` parameter names that limit. `exact dev linux` prints the same reason, except for the limit that all pictures in a window share. If the file or the reply could not be read, the parameter is `error`.
+
+Give the address that the picture's server documents, also when it redirects, as many image services do:
+
+```contract
+component App:
+  view:
+    main:
+      image "https://picsum.photos/id/237/600/400" alt="A black puppy" width=300 height=200
+```
+
+Linux follows up to five redirects, to any server but only over HTTPS. With one more, or one that does not lead to HTTPS, the picture fails and `exact dev linux` prints `redirect-admission` with the reason. A [source that answers `Image`](../contract.md#show-a-picture-that-needs-a-header) follows no redirect, so its header reaches no other server.
 
 If a picture needs a token, [declare a source that answers `Image`](../contract.md#show-a-picture-that-needs-a-header). To reuse a thumbnail across launches and token changes, set `host.linux.pictureCache` and install `exact-linux-picture-cache` as in that example. Give the app its own `app.id`.
 

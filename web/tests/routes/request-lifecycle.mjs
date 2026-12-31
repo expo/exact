@@ -139,7 +139,7 @@ export function requestLifecycleTests(check, mutation) {
   }
   check('toolbar during authored Backs',toolbarDuringBacks);
   check('toolbar during authored Backs seed',toolbarDuringBacks,mutation(
-    'committed.catch(release)','committed.catch(()=>{})','a trusted toolbar Back settles exactly one entry'));
+    'committed?.catch(release)','committed?.catch(()=>{})','a trusted toolbar Back settles exactly one entry'));
   for (const fixture of ['whole','saved-push','saved-replace']) {
     const whole = fixture==='whole';
     check(whole?'whole router assignment':'saved router move '+fixture,wholeAssignment,{fixture});
@@ -148,11 +148,11 @@ export function requestLifecycleTests(check, mutation) {
       'assigning a saved router preserves Forward',fixture));
   }
   const cases = [
-    ['abort','committed.catch(release)','committed.catch(()=>{})'],
+    ['abort','committed?.catch(release)','committed?.catch(()=>{})'],
     ['hash'],
     ['throw','}catch{release();}','}catch{}'],
-    ['promise',';else release();',';'],
-    ['absent',';else release();',';'],
+    ['promise','??release();',';'],
+    ['absent','??release();',';'],
     ['push','if(!publishing&&navigationType)pending=null;', ''],
     ['replace','if(!publishing&&navigationType)pending=null;', ''],
     ['cache','if(persisted){record=null;pending=null;requests.clear();','if(persisted){record=null;'],

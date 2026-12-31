@@ -115,6 +115,8 @@ pub struct IndexTables {
     pub(super) children_by_parent: ChildLists,
     pub(super) children_by_arm: ChildLists,
     pub(super) window_regions: HashMap<NodesId, RegionsId>,
+    /// The loop in the `children` of each call whose body windows them.
+    pub(super) window_fills: HashMap<ArmsId, RegionsId>,
     pub(super) slots_by_owner: HashMap<ArmsId, Box<[SlotsId]>>,
     /// Immutable root derives (read no slots, resources, mutations, frames, or clock).
     pub(super) is_const_derive: Box<[bool]>,
@@ -168,6 +170,8 @@ impl IndexTables {
         let mut parent_entries = Vec::with_capacity(plan.nodes.len());
         let mut arm_entries = Vec::new();
         let mut window_regions = HashMap::new();
+        let mut window_fills = HashMap::new();
+        let list = exact_core_plan::lists::loop_lists(&plan);
         let mut push = |parent: Option<NodesId>, arm: Option<ArmsId>, order: u32, item| {
             let item = PackedSite::new(item).expect("Format 7 limits table indices to 24 bits");
             if let Some(p) = parent {
@@ -186,9 +190,12 @@ impl IndexTables {
             if plan.is_component_region(rid) {
                 continue;
             }
-            if let (RegionKind::Each, Some(parent)) = (r.kind, r.parent) {
+            if let (RegionKind::Each, Some(parent)) = (r.kind, list(r)) {
                 if exact_core_plan::lists::enabled(&plan, parent) {
-                    window_regions.entry(parent).or_insert(rid);
+                    match r.arm.filter(|_| r.parent.is_none()) {
+                        Some(fill) => window_fills.entry(fill).or_insert(rid),
+                        None => window_regions.entry(parent).or_insert(rid),
+                    };
                 }
             }
             push(r.parent, r.arm, r.order, Site::Branch(rid.0));
@@ -199,6 +206,7 @@ impl IndexTables {
         for (i, sl) in plan.component_slots.iter().enumerate() {
             push(sl.parent, sl.arm, sl.order, Site::Slot(i as u32));
         }
+        drop(list);
         root_items.small_sort_by_key(|&(order, _)| order);
         let root_children = root_items.into_iter().map(|(_, item)| item).collect();
         let children_by_parent = ChildLists::from_entries(plan.nodes.len(), parent_entries);
@@ -247,6 +255,7 @@ impl IndexTables {
             children_by_parent,
             children_by_arm,
             window_regions,
+            window_fills,
             slots_by_owner,
             is_const_derive: is_const_derive.into_boxed_slice(),
             lookups,
