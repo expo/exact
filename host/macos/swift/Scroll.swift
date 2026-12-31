@@ -374,7 +374,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
   override func viewDidHide() {
     super.viewDidHide()
     MacScrollDrag.discard(self)
-    lineWheel?.stop()
+    if isLiveScrolling { lineWheel?.stop() } else { lineWheel?.advance(to: .infinity) }
     pull?.cancel()
     rowImages = nil
   }

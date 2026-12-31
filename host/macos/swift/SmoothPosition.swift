@@ -10,13 +10,17 @@
 
 extension MacLineWheel {
   fileprivate func write(_ position: CGPoint) {
-    guard let view, aim(at: position, now: CACurrentMediaTime()) > 0 else {
-      return advance(to: .infinity)
-    }
+    guard let view else { return }
+    let duration = aim(at: position, now: CACurrentMediaTime())
+    guard duration > 0 else { return advance(to: .infinity) }
     if view.window?.occlusionState.contains(.visible) == true {
       let display = view.displayLink(target: self, selector: #selector(frame))
       display.add(to: .main, forMode: .common)
       link = display
+      // Covering the window can suspend the link before its last frame.
+      DispatchQueue.main.asyncAfter(deadline: .now() + duration) { [weak self] in
+        self?.advance(to: .infinity)
+      }
       return
     }
     // An offscreen window receives no display frames. Its scroll reports still have to settle.

@@ -12,7 +12,7 @@ extension ScrollPositionWrites {
       let held = pending.flatMap { $0.generation == generation ? $0.axes : nil }
       let axes = row.requestedAxes | (held ?? 0)
       if scroll.isLiveScrolling || snapshot.inert(row.node) {
-        host.deferredWrites.hold(scroll, generation: generation, axes: axes)
+        host.deferredWrites.hold(scroll, generation: generation, axes: axes, smooth: row.smooth)
         // A visible new list needs its rows now. Keep the write for the report on activation.
         if !scroll.isLiveScrolling, newViews.contains(row.node), !scroll.isHiddenOrHasHiddenAncestor
         {
