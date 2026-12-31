@@ -1624,9 +1624,9 @@ On iOS, macOS, Android, Linux and Windows, use `estimated-item-width="fit(3)"` t
 ```contract
 component Shelf:
   view:
-    list virtualized=true display="flex" direction="ltr" width="100%" height=96 gap=10 estimated-item-width="fit(3)":
+    list virtualized=true display="flex" direction="ltr" width="100%" height=96 scrollbar-width="none" gap=10 estimated-item-width="fit(3)":
       for i in range(500) key=i:
-        view width="100%" height=96 background-color="-exact-fill"
+        view width="100%" height="100%" background-color="-exact-fill"
 ```
 
 
