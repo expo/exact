@@ -1,6 +1,8 @@
 //! Any number of fields, of which the window edits one (LLP 1271.002).
 //!
 //! This is the engine thread's half. The window's half is `win32/forms.rs`.
+#[cfg(feature = "field-decorations")]
+pub(crate) mod decorations;
 use crate::{
     field::{Event, Face, Keyboard},
     Host, Input, Sources, Targets,
@@ -37,6 +39,8 @@ pub struct Active {
     pub face: Face,
     pub style: Style,
     pub published: Published,
+    #[cfg(feature = "field-decorations")]
+    pub decorations: Option<Box<[exact_windows_editor::Decoration]>>,
     pub writing_suggestions: bool,
     /// The visible part of the field's border box. A press on its padding
     /// moves the caret.
@@ -52,6 +56,13 @@ pub struct Shown {
     /// The fields on the page. The window drops the state of any other.
     pub mounted: Arc<[Field]>,
     pub active: Option<Active>,
+}
+
+#[cfg(windows)]
+pub(crate) struct FieldPaint {
+    pub top: Top,
+    #[cfg(feature = "field-decorations")]
+    pub runs: Option<Box<[exact_windows_editor::Decoration]>>,
 }
 
 struct Form {
@@ -304,12 +315,25 @@ impl Forms {
         Ok(())
     }
 
-    /// Where each scrolled field's text starts, for the painter.
-    #[cfg_attr(not(windows), allow(dead_code))]
-    pub fn tops(&self, tops: &mut HashMap<u32, Top>) {
-        tops.clear();
-        let scrolled = self.fields.iter().filter(|(_, f)| f.top != Top::default());
-        tops.extend(scrolled.map(|(&node, form)| (node, form.top)));
+    /// Only scrolled or decorated fields need anything beyond their label.
+    #[cfg(windows)]
+    pub fn paint_fields<C: Sources>(&self, _host: &Host<C>, fields: &mut HashMap<u32, FieldPaint>) {
+        fields.clear();
+        for (&node, form) in &self.fields {
+            let paint = FieldPaint {
+                top: form.top,
+                #[cfg(feature = "field-decorations")]
+                runs: decorations::field(_host, node, form.ledger.text()),
+            };
+            #[cfg(feature = "field-decorations")]
+            if paint.runs.is_some() {
+                fields.insert(node, paint);
+                continue;
+            }
+            if form.top != Top::default() {
+                fields.insert(node, paint);
+            }
+        }
     }
 
     /// Describe the editor for the frame that `host` has just presented.
@@ -367,6 +391,8 @@ impl Forms {
                 line_height: facts.line_height.filter(|&h| h > 0.),
                 wrap,
             },
+            #[cfg(feature = "field-decorations")]
+            decorations: decorations::field(host, node, &published.text),
             published,
             outer: grid.rect(outer.rect.intersect(outer.clip)),
             clip,

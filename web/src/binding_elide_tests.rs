@@ -51,11 +51,12 @@ fn seeded_tx_scalar_leaf_elision_and_cost_soundness() {
     );
     let compiled = contract::compile(&src).unwrap();
     let mut plan = Plan::new(&compiled);
+    crate::bindings::select_graph(&plan);
     let mut scalar_elided = 0usize;
     let mut resource_refused = 0usize;
     let mut derive_refused = 0usize;
     let mut list_eq_refused = 0usize;
-    for b in plan.bindings.iter() {
+    for (index, b) in plan.bindings.iter().enumerate() {
         if b.kind != exact_plan::BindingKind::Prop
             || b.id != exact_kernel_style::PropId::Text as u16
         {
@@ -73,6 +74,20 @@ fn seeded_tx_scalar_leaf_elision_and_cost_soundness() {
                 !is_o1,
                 "LoadDerive binding must NOT be elided as O(1) scalar leaf"
             );
+            // The derive already supplies the text while checking the binding's inputs.
+            let scope = Scope::default();
+            let mut census = crate::census::Census::default();
+            let read = census.expression(&plan, b.expr, &scope, "label");
+            let id = exact_plan::BindingsId(index as u32);
+            let binding = |value, census: &mut crate::census::Census| {
+                crate::bindings::value(&plan, b.expr, &scope, id, value, census).unwrap()
+            };
+            assert_eq!(binding(read.clone(), &mut census), read);
+            let formatted = binding(format!("String({read})"), &mut census);
+            assert!(formatted.starts_with("kept("), "{formatted}");
+            census.development = true;
+            let counted = binding(read, &mut census);
+            assert!(counted.contains("$work.bindings++"), "{counted}");
             derive_refused += 1;
         } else if has_eq && ops.iter().any(|op| op.op == Opcode::LoadSlot) {
             let is_tags_eq = ops.iter().any(|op| {
@@ -121,18 +136,22 @@ fn seeded_tx_scalar_leaf_elision_and_cost_soundness() {
     let (row, inner) = enter_row(&plan, 0, false, &column, false).unwrap();
     assert!(row.is_none() && inner.is_none());
 
-    // Both releases retain the derive. In the smaller page no enclosing entry
-    // covers the viewport or list comparison, so those two also keep their own entries.
+    // Only the smaller page needs separate entries for the viewport and list comparison.
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("app.json"),
         r#"{"name":"Elide","app":{"id":"test.elide","name":"Elide"}}"#,
     )
     .unwrap();
-    for (source, count) in [(&src, 1), (&src.replace(&pad, ""), 3)] {
+    for (source, count) in [(&src, 0), (&src.replace(&pad, ""), 2)] {
         std::fs::write(dir.path().join("app.contract"), source).unwrap();
         let html = crate::tests::publish(dir.path(), &dir.path().join(format!("out{count}")));
-        assert_eq!(html.matches("kept(\"binding:").count(), count);
+        let numeric = html
+            .split("kept(")
+            .skip(1)
+            .filter(|call| call.starts_with(|c: char| c.is_ascii_digit()))
+            .count();
+        assert_eq!(numeric, count);
     }
 }
 
@@ -242,6 +261,49 @@ component App:
     assert_eq!(elides(&scope, true), [false; 7]);
     assert_eq!(
         elides(&scope, false),
-        [true, true, true, true, false, true, false]
+        [true, true, true, true, false, true, true]
     );
+}
+
+#[test]
+fn scalar_work_can_use_one_eager_derive_without_another_cache() {
+    let src = r#"component App:
+  state count = 1
+  state names = ["Moon"]
+  derive selected = count == 1
+  derive next = count == 1 ? 2 : count
+  derive saved = names
+  derive inverse = 1 / count
+  derive fixed = 8
+  view:
+    column:
+      text `${!selected}`
+      text `${next + 2}`
+      text `${count == next}`
+      text `${selected ? 1 : 0}`
+      text `${next + next}`
+      text `${saved == names}`
+      text `${inverse + 1}`
+      text `${count + fixed}`
+"#;
+    let compiled = contract::compile(src).unwrap();
+    let mut plan = Plan::new(&compiled);
+    plan.facts.release_single_session = true;
+    plan.facts.derive_cache.set(true);
+    let mut scope = Scope::default();
+    scope.flat = true;
+    let decisions = |scope: &Scope, development| {
+        plan.bindings
+            .iter()
+            .filter(|b| b.kind == exact_plan::BindingKind::Prop)
+            .map(|b| elide_value_binding(&plan, b.expr, scope, development).unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        decisions(&scope, false),
+        [true, true, true, false, false, false, false, false]
+    );
+    assert_eq!(decisions(&scope, true), [false; 8]);
+    scope.visit = Some("visit");
+    assert_eq!(decisions(&scope, false), [false; 8]);
 }
