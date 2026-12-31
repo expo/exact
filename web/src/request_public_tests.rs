@@ -387,19 +387,10 @@ fn paged() -> (String, String) {
     (source, app)
 }
 
-const PACKAGE: &str = r#"{"name":"Package","app":{"id":"dev.exact.web.package","name":"Package"},"packages":["@exact/notifications"],"grants":["notifications.deliver"]}"#;
-
-/// The fixture with an operation of a package in place of its read of `app.ts`.
-fn package() -> String {
-    let source = edit(&[
-        (
-            "lookup(route.params.id) when open as shape Detail",
-            "notificationStatus() when open as shape NotificationStatus",
-        ),
-        ("text item.title", r#"text "Lamp""#),
-    ]);
-    format!("use notificationStatus, NotificationStatus from \"@exact/notifications\"\n{source}")
-}
+/// An app that reads an operation of a package and nothing of `app.ts`.
+const PACKAGE: &str =
+    include_str!("../../modules/packages/notifications/tests/request/app.contract");
+const PACKAGES: &str = include_str!("../../modules/packages/notifications/tests/request/app.json");
 
 #[test]
 fn preparation_refuses_what_app_ts_does_not_answer_with_one_value() {
@@ -410,7 +401,7 @@ fn preparation_refuses_what_app_ts_does_not_answer_with_one_value() {
             wrong.push((manifest.to_owned(), prepared));
         }
     };
-    refused(PACKAGE, &package(), &[], "notificationStatus");
+    refused(PACKAGES, PACKAGE, &[], "notificationStatus");
 
     refused(MANIFEST, FIXTURE, &[("app.rs", RUST)], "lookup");
 
@@ -496,47 +487,41 @@ fn an_app_publishes_only_the_parts_of_the_reader_that_its_reads_need() {
         "row.lastKey=row.signature=row.previousArgs=null",
     ];
     let (paged, pages) = paged();
-    let (package, fixture, live) = (package(), FIXTURE.to_owned(), live());
+    let live = live();
     let mut wrong = Vec::new();
-    for (what, manifest, source, file, parts) in [
+    for (what, manifest, source, files, parts) in [
         (
             "app.ts",
             MANIFEST,
-            &fixture,
-            Some(("app.ts", APP)),
+            FIXTURE,
+            &[("app.ts", APP)][..],
             [true; 2],
         ),
         (
             "dataActor",
             SHARED,
             &live,
-            Some(("app.ts", APP)),
+            &[("app.ts", APP)],
             [false, true],
         ),
         (
             "pages",
             MANIFEST,
             &paged,
-            Some(("app.ts", &*pages)),
+            &[("app.ts", &*pages)],
             [false; 2],
         ),
-        (
-            "app.rs",
-            MANIFEST,
-            &fixture,
-            Some(("app.rs", RUST)),
-            [false; 2],
-        ),
+        ("app.rs", MANIFEST, FIXTURE, &[("app.rs", RUST)], [false; 2]),
         (
             "modules/web",
             OWNED,
             &live,
-            Some(("modules/web/index.mjs", MODULE)),
+            &[("modules/web/index.mjs", MODULE)],
             [false; 2],
         ),
-        ("package", PACKAGE, &package, None, [false; 2]),
+        ("package", PACKAGES, PACKAGE, &[], [false; 2]),
     ] {
-        let text = published(manifest, source, file.as_slice());
+        let text = published(manifest, source, files);
         let found = reader.map(|part| text.contains(part));
         if found != parts {
             wrong.push((what, found));
