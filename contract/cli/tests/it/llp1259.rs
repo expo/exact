@@ -1031,6 +1031,113 @@ const LIST_MENU: &str = r#"component App:
 "#;
 
 #[test]
+fn list_menu_binds_the_opening_separately_from_selection() {
+    let bind = |menu: &str| {
+        menu.replace("  state on", "  state targets: string[] = []\n  state on")
+            .replace("column role=", "column bind=targets role=")
+            .replace(" -exact-menu=\"edit\"", "")
+    };
+    let button = r#"button "Archive" press=archive"#;
+    let item = "button `Archive ${targets.length}` disabled=(targets.length == 0) press=archive";
+    let menu = bind(LIST_MENU);
+    let source = menu.replace(button, item);
+    let shared = format!("{item}\n        button \"Delete\" press=archive -exact-menu=\"edit\" aria-keyshortcuts=\"Meta+D\"");
+    let plan = contract::compile(&menu.replace(button, &shared)).unwrap();
+    for host in ["macos", "ios"] {
+        contract::check_plan_target(&plan, host, None, std::path::Path::new("app.contract"))
+            .unwrap();
+    }
+    let edit = format!("{button} -exact-menu=\"edit\"");
+    let gated = menu.replace("  state on", "  derive count = targets.length\n  state on");
+    let indirect = menu.replace(
+        "      column bind=",
+        "      let count = targets.length\n      column bind=",
+    );
+    let wrapped = |guard: &str| {
+        menu.replace(
+            "      column bind=",
+            &format!("      {guard}:\n        column bind="),
+        )
+        .replace(button, &format!("  {edit}"))
+    };
+    let opener = |attrs: &str| {
+        source.replace(
+            "      list id=",
+            &format!("      button \"More\" {attrs} -exact-menu=\"view\"\n      list id="),
+        )
+    };
+    contract::compile(&opener(r#"commandfor="actions" command="hide-popover""#)).unwrap();
+    contract::compile(&opener(r#"popovertarget=(on ? "sort" : "view")"#)).unwrap();
+    let swipe = bind(&shared_swipe()).replace("disabled=on", "disabled=(targets.length > 1)");
+    let (list, actions) = source.split_once("      column bind=").unwrap();
+    let panel = list
+        .split_once("  view:")
+        .unwrap()
+        .0
+        .replace("component App:", "component Panel:");
+    let separate = format!("{list}      if on:\n        Panel()\n{panel}  view:\n    column:\n      column bind={actions}");
+    let second = source
+        .split_once("    column:\n")
+        .unwrap()
+        .1
+        .replace("actions", "other")
+        .replace("words", "notes")
+        .replace("bind=selected", "bind=noted");
+    let two = source.replace("  state on", "  state noted: string[] = []\n  state on") + &second;
+    for (bad, reason) in [
+        (menu.replace(button, &format!("{item} -exact-menu=\"edit\"")), "-exact-menu"),
+        (menu.replace(button, &format!("{item} aria-keyshortcuts=\"Meta+G\"")), "aria-keyshortcuts"),
+        (menu.replace(button, &format!("{item} aria-hidden=false")), "aria-hidden"),
+        (gated.replace(button, &format!("if count > 0:\n          {edit}")), "-exact-menu"),
+        (indirect.replace(button, &format!("{edit} disabled=(count == 0)")), "-exact-menu"),
+        (source.replace("      list id=", "      button \"More\" popovertarget=\"actions\" -exact-menu=\"view\"\n      list id="), "popovertarget"),
+        (opener(r#"commandfor="actions" command="show-popover""#), "commandfor"),
+        (opener(r#"commandfor="actions" command="toggle-popover""#), "commandfor"),
+        (opener(r#"commandfor=(on ? "actions" : "sort") command="show-popover""#), "commandfor"),
+        (opener(r#"popovertarget=(on ? "sort" : "actions")"#), "popovertarget"),
+        (opener("popovertarget=saved"), "popovertarget"),
+        (opener(r#"commandfor="actions" command=(on ? "hide-popover" : "show-popover")"#), "commandfor"),
+        (opener(r#"popovertarget="actions" popovertargetaction=(on ? "hide" : "show")"#), "popovertarget"),
+        (wrapped(r#"column display=(targets.length > 0 ? "flex" : "none")"#), "-exact-menu"),
+        (wrapped("column aria-hidden=(targets.length == 0)"), "-exact-menu"),
+        (wrapped("column inert=(targets.length == 0)"), "-exact-menu"),
+        (wrapped("fieldset disabled=(targets.length == 0)"), "-exact-menu"),
+        (wrapped("if targets.length == 1"), "-exact-menu"),
+        (swipe, "SwipeActions"),
+        (
+            source.replace("bind=targets", "bind=selected"),
+            "separate states",
+        ),
+        (source.replace("bind=targets", "bind=on"), "string[]"),
+        (
+            source.replace("contextPopover=\"actions\"", ""),
+            "contextPopover",
+        ),
+        (
+            source.replace("targets: string[]", "targets: string[4]"),
+            "string[]",
+        ),
+        (
+            source.replace("targets: string[] = []", "targets: string[] = [] persist"),
+            "persist",
+        ),
+        (
+            source.replace("targets: string[] = []", "targets: string[] = [] restore"),
+            "restore",
+        ),
+        (source.replace("press=archive", ""), "ListActionEvent"),
+        (two, "own"),
+        (separate, "cannot reach"),
+    ] {
+        let error = contract::compile(&bad).err().expect(reason);
+        assert!(
+            error.message.contains("bind") && error.message.contains(reason),
+            "{error}"
+        );
+    }
+}
+
+#[test]
 fn list_menu_selection_on_apple_hosts() {
     let path = std::path::Path::new("app.contract");
     let (plan, map) = contract::compile_path_source_mapped(path, LIST_MENU).unwrap();

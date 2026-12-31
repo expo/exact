@@ -91,7 +91,7 @@ extension MacSidebarLists {
     set {}
   }
 }
-@inline(__always) func macListAllows(_: MacMenuHost, _: Snapshot, _: UInt32) -> Bool { true }
+@inline(__always) func macListAllows(_: MacMenuHost, _: Snapshot, _: UInt32, _ item: NSMenuItem) -> Bool { item.isEnabled }
 @inline(__always) func macListMenuEmpty(_: Snapshot, _: UInt32?, _: UInt32) -> Bool { false }
 @inline(__always) func pressMacMenuItem(_ menus: MacMenuHost, _ id: UInt32) { _ = menus.host?.performAccessiblePress(id) }
 @inline(__always) func pressMacBarItem(_: MacMenuHost, _: UInt32) -> Bool { false }
@@ -200,7 +200,22 @@ private func decodeLenPrefixed3(_ raw: String) -> (String, String, String) {
         swift_sources!(swift; selected.dock => [include_str!("../swift/Dock.swift")]
             else "@inline(__always) func activateMacDock(_ controller: MacMainMenuController, _ owner: MacMenuHost) {}\n");
     }
-    swift_sources!(swift; menus => [r#"private func macMenuChord(_ chords: [MacKeyChord]) -> MacKeyChord? {
+    swift_sources!(swift; menus => [r#"private extension MacKeyChord {
+  // The policy belongs to the displayed binding. Dispatch compares only the effective keys.
+  static func bindings(_ keys: String) -> (chords: [MacKeyChord], physical: Bool) {
+    var physical: Bool?
+    let chords = keys.split(whereSeparator: \.isWhitespace).compactMap { word -> MacKeyChord? in
+      let fixed = word.hasPrefix("Physical+")
+      guard let chord = parse(String(fixed ? word.dropFirst("Physical+".count) : word)) else {
+        return nil
+      }
+      if physical == nil && macMenuChord([chord]) != nil { physical = fixed }
+      return chord
+    }
+    return (chords, physical ?? false)
+  }
+}
+private func macMenuChord(_ chords: [MacKeyChord]) -> MacKeyChord? {
   "#, if selected.pad_buttons { r"chords.first(where: \.showsInMenu)" } else { "chords.first" }, r#"
 }
 @MainActor func activateAppWindowMenus(_ host: SessionView) {
@@ -244,7 +259,7 @@ private func decodeLenPrefixed3(_ raw: String) -> (String, String, String) {
       && snapshotEffectRow(snapshot, id)?.interactive != 0
     let spec = menu.map { _ in decodeLenPrefixed3(snapshot.sideText(id, .menucommand)) }
     let keys = shortcut.map { _ in snapshot.sideText(id, .shortcut) } ?? spec?.1 ?? ""
-    let chords = keys.split(whereSeparator: \.isWhitespace).compactMap { MacKeyChord.parse(String($0)) }
+    let (chords, physical) = MacKeyChord.bindings(keys)
     var item: MacProjectedMenuItem?
     if let menu, let (placement, _, title) = spec, let destination = macMenuPlacement(placement) {
       let label = title.isEmpty ? snapshot.name(id) : title
@@ -252,7 +267,7 @@ private func decodeLenPrefixed3(_ raw: String) -> (String, String, String) {
         menuTitle: destination.title, title: label.isEmpty ? "Command" : label, nodeId: id,
         generation: node.generation, chord: macMenuChord(chords), enabled: enabled,
         checked: (menu.flags & 2) != 0, startsSection: destination.startsSection,
-        toolTip: macAdvisoryTitle(snapshot, id), inDock: destination.dock, inSearch: destination.search)
+        toolTip: macAdvisoryTitle(snapshot, id), physical: physical, inDock: destination.dock, inSearch: destination.search)
     } else if (spec?.0 ?? "").isEmpty && chords.contains(.settings) {
       item = MacProjectedMenuItem(
         menuTitle: "", title: macMenuTitle("Settings…"), nodeId: id,

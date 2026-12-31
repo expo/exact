@@ -166,13 +166,16 @@ pub fn scroll_offset(props: &exact_core::scene_delta::Properties, prop: PropId) 
 
 /// Whether a plan has an ordinary scroll that opens at its trailing edge.
 pub fn has_scroll_from_end(p: &Plan) -> bool {
-    p.nodes.iter().any(|node| {
-        node.node_type == NodeType::ScrollView as u8
-            && node.bindings.iter().map(|id| p.binding(id)).any(|b| {
-                option(&b, PropId::ScrollStart)
-                    && crate::literal_value(p, &b).is_some_and(|v| v.as_str() == Some("end"))
-            })
-    })
+    p.nodes.iter().any(|node| plain_start_end(p, &node))
+}
+
+/// Whether this node is an ordinary scroll that opens at its trailing edge.
+pub fn plain_start_end(p: &Plan, node: &exact_plan::NodesRow) -> bool {
+    node.node_type == NodeType::ScrollView as u8
+        && node.bindings.iter().map(|id| p.binding(id)).any(|b| {
+            option(&b, PropId::ScrollStart)
+                && crate::literal_value(p, &b).is_some_and(|v| v.as_str() == Some("end"))
+        })
 }
 
 /// Whether the content of a horizontal scroll can continue to the left of its start: a table or a
@@ -335,6 +338,15 @@ pub fn plain_follow_end(p: &Plan, node: &exact_plan::NodesRow) -> Result<bool, &
     Ok(false)
 }
 
+/// Whether an element asks a host to follow its end that only follows the end of a virtualized list.
+pub fn follows_unwindowed_end(p: &Plan, id: NodesId) -> bool {
+    !enabled(p, id)
+        && bindings(p, id).any(|b| {
+            option(&b, PropId::ScrollFollowEnd)
+                && crate::literal_value(p, &b) != Some(Value::Bool(false))
+        })
+}
+
 /// Strips and lists that open at their end require placement (LLP 1070, LLP 1172.002.001).
 /// UIKit and AppKit also check that the selected product links the consumer.
 fn has_placement(host: AdmissionHost) -> bool {
@@ -344,6 +356,13 @@ fn has_placement(host: AdmissionHost) -> bool {
         AdmissionHost::AndroidHybrid => true,
         _ => false,
     }
+}
+
+/// Whether the GTK or Windows display presents the list and keeps its scroll offset.
+fn on_desktop(host: AdmissionHost, links: &crate::Links) -> bool {
+    cfg!(not(exact_core_product))
+        && (host == AdmissionHost::Gtk
+            || host == AdmissionHost::Portable && links.windows_display())
 }
 
 /// Whether this build can window a horizontal list.
@@ -385,14 +404,12 @@ fn window_gap<'a>(
     end: bool,
 ) -> impl Fn(&BindingsRow) -> Option<&'static str> + 'a {
     let across = runs_across(p, id);
-    #[cfg(not(exact_core_product))]
-    let desktop =
-        host == AdmissionHost::Gtk || host == AdmissionHost::Portable && links.windows_display();
-    let presents = match host {
-        #[cfg(not(exact_core_product))]
-        _ if desktop => !crate::handles(p, &p.node(id), EventKind::Reorderdrop),
-        _ => has_placement(host),
+    let desktop = on_desktop(host, links);
+    let presents = match desktop {
+        true => !crate::handles(p, &p.node(id), EventKind::Reorderdrop),
+        false => has_placement(host),
     };
+    let end = end || desktop;
     let windows_across = ACROSS && (presents || links.regions.is_some_and(|r| r.hostless_lists()));
     let unsupported = across && !windows_across;
     let padding = places_vertical_padding(host, links);
@@ -1195,13 +1212,13 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         ("list.window-axis", "Use a vertical block list, or omit `virtualized=true` and `estimated-item-width` to build every item. A virtualized strip needs one unwrapped row in key order from left to right. Only a reorderable strip on standalone iOS or macOS can run from right to left"),
         ("list.window-insets", "Put padding and spacing inside each row"),
         ("list.keep-mounted", "Omit `keep-mounted` on this host. For a bounded collection, use a keyed loop in a `scroll` to keep every row mounted."),
-        ("list.window-policy", "Use `scroll-start=\"start\"`, or `\"end\"` on iOS or in standalone macOS and Android apps, and omit `scroll-restoration` and `estimated-item-width`. `scrollFollowEnd` controls later updates separately."),
+        ("list.window-policy", "Use `scroll-start=\"start\"`, or `\"end\"` on iOS, Linux and Windows or in standalone macOS and Android apps, and omit `scroll-restoration` and `estimated-item-width`. `scrollFollowEnd` controls later updates separately."),
         ("list.edge-without-window", "Attach reachend to a virtualized list"),
         ("list.estimate", "Give the row estimate a positive number. A vertical list also accepts a derive without inputs. On a horizontal list, `estimated-item-width` can depend on state"),
         ("list.estimate-precision", "Give the estimate in 1/64-point steps within the signed layout range"),
         ("list.initial-count", "Use a literal initial row count from 1 through 64"),
         ("list.reach-margin", "Use one or two nonnegative px or percent lengths"),
-        ("list.follow-end", "Use a boolean expression on AppKit or a literal boolean on any virtualized list"),
+        ("list.follow-end", "Use a boolean expression on macOS or Windows, or a literal boolean on any virtualized list"),
         ("value.prop.virtualized", "Set virtualized to a literal boolean on a list"),
         ("value.prop.initialItemCount", "Set initialItemCount on a virtualized list"),
         ("value.prop.reachMargin", "Set reachMargin on a virtualized list"),

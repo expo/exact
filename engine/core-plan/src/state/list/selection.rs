@@ -383,8 +383,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         ]))
     }
 
-    /// The arm of the rows, if the list is still mounted and takes every captured key.
-    pub(in crate::state) fn menu_arm(&self, snapshot: &Value) -> Option<Value> {
+    /// Keep opening order across moves. A disabled row still vetoes the whole command.
+    pub(in crate::state) fn menu_press(&self, snapshot: &Value) -> Option<(Value, Value)> {
         let Value::Record(fields) = snapshot else {
             return None;
         };
@@ -399,22 +399,32 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             slot: *slot as u32,
             generation: *generation as u32,
         })?;
-        if keys.is_empty() {
-            return None;
-        }
         let refuses = self.refusals(list);
-        for key in keys.iter() {
-            let at = list.index.borrow().position(&key_identity(key)?)?;
+        let mut remaining = None;
+        for (i, key) in keys.iter().enumerate() {
+            let Some(at) = list.index.borrow().position(&key_identity(key)?) else {
+                remaining.get_or_insert_with(|| keys[..i].to_vec());
+                continue;
+            };
             if refuses(at) {
                 return None;
             }
+            if let Some(kept) = &mut remaining {
+                kept.push(key.clone());
+            }
         }
-        Some(Value::Number(
+        let event = match remaining {
+            Some(kept) if !kept.is_empty() => Value::record(vec![Value::list(kept)]),
+            None if !keys.is_empty() => fields[0].clone(),
+            _ => return None,
+        };
+        let arm = Value::Number(
             self.plan.regions[list.site.region as usize]
                 .arms
                 .start
                 .into(),
-        ))
+        );
+        Some((event, arm))
     }
 
     /// The rows that move with the row `at`: all the selected ones, if it is one of them.
