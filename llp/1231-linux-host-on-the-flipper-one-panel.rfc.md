@@ -349,7 +349,11 @@ These are the system interface's own rules, from its guide to writing an app (`d
   same physical radii and widths as the border painter so the edges meet
   even at 125% scale. Measure source coordinates from the full fitted
   picture so cropping keeps the same samples. When the widths match,
-  each visible column maps directly to its source column.
+  each visible column maps directly to its source column. For nearest
+  sampling, divide once to get the horizontal step. Starting at the first
+  visible column must give the same source pixels as integer division at
+  each column, even on either side of a boundary in a wide picture
+  (`clipped_picture_keeps_its_source_coordinates`).
 
   Nearest sampling is the default. With `smooth-pictures`, a session
   can register a still provider through `Host::smooth_pictures_with`.

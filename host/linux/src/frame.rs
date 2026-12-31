@@ -1012,20 +1012,20 @@ impl Frame {
             };
             (mask, clip, circular, draw)
         };
-        if invalid {
+        if invalid || dest.is_empty() {
             return;
         }
         let width = dest.w as usize;
         match sampling {
             #[cfg(feature = "smooth-pictures")]
             Sampling::Smooth if w != width || h != dest.h as usize => {
-                if dest.is_empty() {
-                    return;
-                }
                 return self.smooth(src, tint, dest, mask, clip, draw);
             }
             _ => {}
         }
+        // Round the step up, so that a column on an exact boundary stays on its right side. The
+        // excess after i pixels is below i / 2^64, less than the gap to the next boundary.
+        let step = ((w as u128) << 64).div_ceil(width as u128);
         self.rows(mask, clip.within(dest), |x, y, row| {
             let dy = (y - dest.y) as usize;
             let src_y = dy * h / dest.h as usize;
@@ -1042,8 +1042,10 @@ impl Frame {
                     return;
                 }
             }
+            let mut position = step * start as u128;
             let pixels = (start..).zip(row).map(|(dx, pixel)| {
-                let src_x = if w == width { dx } else { dx * w / width };
+                let src_x = (position >> 64) as usize;
+                position += step;
                 (pixel, samples[src_x], dx)
             });
             #[cfg(not(feature = "smooth-pictures"))]
