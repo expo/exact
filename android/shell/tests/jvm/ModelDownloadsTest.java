@@ -3,6 +3,7 @@ package dev.exact.shell;
 import java.io.*;
 import java.net.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
 
 final class ModelDownloadsTest {
     static class Transfer extends HttpURLConnection {
@@ -119,6 +120,10 @@ final class ModelDownloadsTest {
             });
             expect(errors, "Model download exceeded 30 seconds.");
             await(stalled.stopped);
+            requests.send("other", new Transfer(null).address(),
+                    (shown, error) -> errors.add("second " + error));
+            if (!"second Model download exceeded 30 seconds.".equals(errors.poll(3, TimeUnit.SECONDS)))
+                throw new AssertionError("first callback blocked the second deadline");
         } finally {
             release.countDown();
         }
@@ -126,10 +131,12 @@ final class ModelDownloadsTest {
 
     static void stalledDisconnect(ExactWorldSurface surface) throws Exception {
         CountDownLatch release = new CountDownLatch(1);
+        AtomicInteger calls = new AtomicInteger();
         Transfer first = new Transfer(null) {
             public void disconnect() {
+                calls.incrementAndGet();
                 super.disconnect();
-                if (Thread.currentThread() != reader) await(release);
+                await(release);
             }
         };
         Transfer next = new Transfer(null);
@@ -144,9 +151,31 @@ final class ModelDownloadsTest {
         } finally {
             release.countDown();
         }
+        await(next.stopped);
+        if (calls.get() != 1) throw new AssertionError("duplicate disconnect");
+    }
+
+    static void frame(ExactWorldSurface surface) throws Exception {
+        BlockingQueue<String> replies = new LinkedBlockingQueue<>();
+        try (ModelDownloads requests = new ModelDownloads(surface)) {
+            requests.send("held", new Transfer(new byte[]{1}).address(),
+                    (shown, error) -> replies.add("load " + shown + " " + error));
+            WorldModels.send(surface, "await-load", null);
+            try {
+                requests.send("clear", null,
+                        (shown, error) -> replies.add("clear " + shown + " " + error));
+                if (replies.poll(250, TimeUnit.MILLISECONDS) != null)
+                    throw new AssertionError("clear overtook the frame");
+            } finally {
+                WorldModels.send(surface, "release-load", null);
+            }
+            expect(replies, "load true null");
+            expect(replies, "clear false null");
+        }
     }
 
     static void exercise(ExactWorldSurface surface) throws Exception {
+        frame(surface);
         admission(surface);
         bounds(surface);
         deadline(surface);

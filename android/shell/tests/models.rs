@@ -5,7 +5,8 @@ use std::{
     fs,
     path::Path,
     process::Command,
-    sync::{mpsc, Arc},
+    sync::{mpsc, Arc, Mutex},
+    time::Duration,
 };
 
 #[path = "../src/android/model_worker.rs"]
@@ -92,12 +93,40 @@ public class ExactWorldSurface {
         models: Default::default(),
     };
     let (tx, rx) = mpsc::channel();
+    let (started, waiting) = mpsc::channel();
+    let waiting = Mutex::new(waiting);
+    let pending = Mutex::new(None);
     activity.models.publish(Arc::new(move |place, bundle| {
         let (answer, reply) = mpsc::channel();
-        if place == "stage" {
-            answer.send(Ok(bundle.is_some())).unwrap();
+        match place {
+            "held" => {
+                *pending.lock().unwrap() = Some(answer);
+                started.send(()).unwrap();
+                return Ok(reply);
+            }
+            "await-load" => waiting
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(10))
+                .map_err(|_| "missing load")?,
+            "release-load" => pending
+                .lock()
+                .unwrap()
+                .take()
+                .unwrap()
+                .send(Ok(true))
+                .unwrap(),
+            "clear" if pending.lock().unwrap().is_some() => return Err("frame pending".into()),
+            "clear" => (),
+            _ => {
+                if place == "stage" {
+                    answer.send(Ok(bundle.is_some())).unwrap();
+                }
+                tx.send((place.to_owned(), bundle)).unwrap();
+                return Ok(reply);
+            }
         }
-        tx.send((place.to_owned(), bundle)).unwrap();
+        answer.send(Ok(false)).unwrap();
         Ok(reply)
     }));
     vm.attach_current_thread_for_scope(|env| -> jni::errors::Result<()> {

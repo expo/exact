@@ -113,7 +113,14 @@ public final class ModelDownloads implements AutoCloseable {
         void cancel() {
             job.cancel(false);
             if (deadline != null) deadline.cancel(false);
-            if (connection != null) disconnects.execute(connection::disconnect);
+            disconnect();
+        }
+
+        // Cancellation and normal completion share one cleanup under the map lock.
+        void disconnect() {
+            if (connection == null) return;
+            disconnects.execute(connection::disconnect);
+            connection = null;
         }
 
         void expire() {
@@ -168,8 +175,7 @@ public final class ModelDownloads implements AutoCloseable {
                     return read(input, (int) length);
                 }
             } finally {
-                synchronized (active) { connection = null; }
-                source.disconnect();
+                synchronized (active) { disconnect(); }
             }
         }
 
