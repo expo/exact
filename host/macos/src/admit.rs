@@ -644,6 +644,12 @@ pub(super) fn plan_refusals(
         ));
     }
     if is_origin {
+        if exact_core_plan::native_tables::video_cuts(plan) {
+            out.push(keyed(
+                "video.-exact-video-cuts",
+                "Remove `-exact-video-cuts` or build a standalone Mac app.",
+            ));
+        }
         if exact_core_plan::native_tables::video_start(plan) {
             out.push(keyed(
                 "video.-exact-video-start",

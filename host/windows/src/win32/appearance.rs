@@ -383,6 +383,8 @@ impl Look {
     ) -> Result<(), String> {
         let colours = self.colours.get();
         display.host.set_desktop(colours);
+        #[cfg(feature = "forms")]
+        display.follow_keyboard(self.active.load(Ordering::Acquire));
         #[cfg(feature = "motion")]
         display.reduce_motion(self.stands_still(), minimized)?;
         if let Some(turn) = self.turn() {

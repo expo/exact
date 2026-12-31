@@ -362,6 +362,7 @@ const STANDARD: &[&str] = &[
     "groups and second lines in a select",
     "key targets",
     "focus targets",
+    "the focus of a field",
     "event streams",
     "packed fonts",
     "the marks of a slider",
@@ -893,6 +894,9 @@ const HINT: &str =
 const UNFOCUSED: &str =
     "Windows sends `keydown` from the element that has the focus and to those around it. This element never has the focus. Put `keydown` on a field, a button or the root of the page, or give an element other than an `iframe` a `tabindex`.";
 
+const FIELD_FOCUS: &str =
+    "Windows sends `focus` and `blur` only from a text `input` or a `textarea`. Move them there.";
+
 const RUN_FOCUS: &str =
     "Windows gives no focus to a `text` inside another `text` unless it has a `press` or a nonempty `href`. Put `tabindex` on the outer `text`, or put this `text` beside it in a `row`.";
 
@@ -1012,6 +1016,16 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             {
                 continue;
             }
+            let field = |n: usize| {
+                let node = plan.node(NodesId(n as u32));
+                node.node_type == NodeType::TextInput as u8
+                    && !exact_core_plan::color_input(plan, &node)
+            };
+            if matches!(handler.event, EventKind::Focus | EventKind::Blur)
+                && owner.is_some_and(field)
+            {
+                continue;
+            }
             let swipe = handler.event == EventKind::Toggle
                 && owner.is_some_and(|n| {
                     let node = plan.node(NodesId(n as u32));
@@ -1026,11 +1040,8 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                     "Windows does not deliver `keyup` yet. Use `keydown`.".into()
                 } else if handler.event == EventKind::Keycapture {
                     "Windows does not deliver `keycapture` yet. Put `keydown` on the element that has the focus, or name the chord in the `aria-keyshortcuts` of a button.".into()
-                } else if handler.event == EventKind::Blur && owner.is_some_and(|n| {
-                    literal(plan, &plan.node(NodesId(n as u32)), PropId::InputMode)
-                        .is_some_and(|mode| mode.eq_ignore_ascii_case("decimal"))
-                }) {
-                    "Windows does not deliver `blur`, which numeric `bind` with `inputmode=\"decimal\"` needs. Bind a string and call `parseNumber` from a button action.".into()
+                } else if matches!(handler.event, EventKind::Focus | EventKind::Blur) {
+                    FIELD_FOCUS.into()
                 } else if matches!(handler.event, EventKind::Scrolldragstart | EventKind::Scrolldragend) {
                     format!("Windows does not deliver the event {:?} yet. Nothing on Windows reports a finger on a list. To load more rows, use `reachend` on a virtualized `list`.", handler.event)
                 } else if handler.event == EventKind::Accessibilityfocuschange {

@@ -396,20 +396,24 @@ pub fn runs_across(p: &Plan, id: NodesId) -> bool {
 /// Whether a strip can start at the right edge: its own direction or the nearest one around it
 /// can be other than `ltr`, or none is written and the app has a right-to-left strings table.
 pub fn can_run_left(p: &Plan, id: NodesId) -> bool {
+    written_leftward(p, id).unwrap_or_else(|| p.locales.iter().any(|table| table.rtl))
+}
+
+/// Whether the direction that the app writes for a strip can be other than `ltr`. None if the app
+/// writes none, so that its language or the page around it decides.
+pub fn written_leftward(p: &Plan, id: NodesId) -> Option<bool> {
     let turns = |b: &BindingsRow| !every_value(p, b, |v| v.as_str() == Some("ltr"));
     let written = |id| bindings(p, id).filter(|b| b.is_style(StyleId::Direction));
     if let Some(own) = written(id).map(|b| turns(&b)).reduce(|a, b| a || b) {
-        return own;
+        return Some(own);
     }
     // The elements around a component's content are those of its callers and of its slots.
     if !p.component_uses.is_empty()
         && (p.bindings.iter()).any(|b| b.is_style(StyleId::Direction) && turns(&b))
     {
-        return true;
+        return Some(true);
     }
-    let around =
-        ancestors(p, id).find_map(|id| written(id).map(|b| turns(&b)).reduce(|a, b| a || b));
-    around.unwrap_or_else(|| p.locales.iter().any(|table| table.rtl))
+    ancestors(p, id).find_map(|id| written(id).map(|b| turns(&b)).reduce(|a, b| a || b))
 }
 
 /// Whether a flex row places an item apart from its neighbours in the collection.

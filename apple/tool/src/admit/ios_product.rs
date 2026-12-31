@@ -385,6 +385,7 @@ pub fn check_ios_bundles(
         refusals.extend(
             classify::unlinked_video_poster(plan)
                 .into_iter()
+                .chain(classify::unlinked_video_cuts(plan))
                 .chain(classify::unlinked_automatic_picture(plan))
                 .map(|(key, m)| app_error(Some(key.into()), m.into(), Some(m.into()))),
         );

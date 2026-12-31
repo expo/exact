@@ -560,7 +560,6 @@ const NATIVE: LabelBreaks = LabelBreaks {
 
 #[test]
 fn mixed_native_hyphens_follow_inheritance_and_style_changes() {
-    use exact_core::style_ir::{StyleOperand, StylePropId, StyleSite, StyleValue};
     for native in [false, true] {
         let shaper = Rc::new(RefCell::new(DeterministicShaper::default()));
         let calls = Rc::new(RefCell::new(Vec::new()));
@@ -641,7 +640,6 @@ fn mixed_native_hyphens_follow_inheritance_and_style_changes() {
 #[test]
 fn session_glyph_lines_preserves_paint_only_text_decoration() {
     use exact_core::layout_seam::Constraints;
-    use exact_core::style_ir::{StyleIr, StyleOperand, StylePropId, StyleSite, StyleValue};
     use exact_core::CoreSession;
 
     let shaper: Rc<RefCell<dyn Shaper>> = Rc::new(RefCell::new(DeterministicShaper::default()));
@@ -1234,6 +1232,8 @@ fn core_layout_covered_hygiene_nan_border_modal_rollback_and_percent_lengths() {
 mod ellipsis;
 #[path = "inline_every_text_tests.rs"]
 mod every_text;
+#[path = "inline_fragments_tests.rs"]
+mod fragments;
 #[path = "inline_language_tests.rs"]
 mod language;
 
