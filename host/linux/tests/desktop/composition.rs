@@ -1189,6 +1189,7 @@ fn seeded_held_row_keeps_wheel_travel_when_focus_leaves() {
             bounds: (0, 1200),
             shift: 0.,
         })),
+        end: Default::default(),
         snap: Default::default(),
     });
     let axis = list.window.vadjustment();

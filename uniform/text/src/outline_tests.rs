@@ -77,19 +77,32 @@ fn an_outline_wound_twice_is_empty_by_the_even_odd_rule_alone() {
     assert_eq!(middle(Rule::EvenOdd), [255, 0, 255]);
 }
 
-/// Edges that cross at random, against the winding number at 32 by 32 points of each pixel.
-#[test]
-fn crossing_outlines_cover_what_they_enclose() {
+fn random() -> impl FnMut() -> f64 {
     let mut seed = 7u32;
-    let mut random = || {
+    move || {
         seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         f64::from(seed >> 16) / 65536.
-    };
-    for corners in [5, 9, 14] {
-        let points: Vec<Point> = (0..corners)
-            .map(|_| [random() * 9., random() * 9.])
-            .collect();
-        let lines = outline(&[&points]);
+    }
+}
+
+/// Edges that cross at random, and many in one row, against the winding number at 32 by 32 points
+/// of each pixel.
+#[test]
+fn crossing_outlines_cover_what_they_enclose() {
+    let mut random = random();
+    let mut shapes = [5, 9, 14, 18].map(|corners| -> Vec<Point> {
+        let points = (0..corners).map(|_| [random() * 9., random() * 9.]);
+        points.collect()
+    });
+    // Each line from one end of a row to the other crosses all the others in that row.
+    for (i, point) in shapes[3].iter_mut().enumerate() {
+        *point = match i % 4 {
+            0 | 3 => [i as f64 / 2., 1.1],
+            _ => [8.7 - i as f64 / 2., 1.8],
+        };
+    }
+    for points in shapes {
+        let (corners, lines) = (points.len(), outline(&[&points]));
         for rule in [Rule::NonZero, Rule::EvenOdd] {
             let mask = fill(&lines, rule, [0., 0., 9., 9.]).unwrap();
             for (i, &part) in mask.coverage.iter().enumerate() {
@@ -114,6 +127,65 @@ fn crossing_outlines_cover_what_they_enclose() {
             }
         }
     }
+}
+
+thread_local! {
+    /// How often a line was compared with another that it can cross.
+    pub static STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The outline of a stroke along curves, each from the end of the last one, as the renderer makes it:
+/// where the curve turns within `radius`, the lines to its inner side fold over one another.
+fn stroked(start: Point, curves: &[[Point; 3]], pieces: usize, radius: f64) -> Vec<Line> {
+    let mut path = vec![start];
+    for [a, b, to] in curves {
+        let from = path[path.len() - 1];
+        path.extend((1..=pieces).map(|step| {
+            let t = step as f64 / pieces as f64;
+            let u = 1. - t;
+            let parts = [u * u * u, 3. * u * u * t, 3. * u * t * t, t * t * t];
+            [0, 1]
+                .map(|i| parts[0] * from[i] + parts[1] * a[i] + parts[2] * b[i] + parts[3] * to[i])
+        }));
+    }
+    let side = |side: f64| {
+        path.windows(2).flat_map(move |part| {
+            let by = [0, 1].map(|i| part[1][i] - part[0][i]);
+            let radius = side * radius / by[0].hypot(by[1]);
+            let beside = |at: Point| [at[0] - by[1] * radius, at[1] + by[0] * radius];
+            [part[0], beside(part[0]), beside(part[1]), part[1]]
+        })
+    };
+    let there: Vec<Point> = side(1.).collect();
+    let back: Vec<Point> = side(-1.).collect();
+    let around: Vec<Point> = there.into_iter().chain(back.into_iter().rev()).collect();
+    outline(&[&around])
+}
+
+/// How many comparisons a fill takes.
+fn steps(lines: &[Line]) -> usize {
+    STEPS.set(0);
+    fill(lines, Rule::NonZero, ANYWHERE).unwrap();
+    STEPS.get()
+}
+
+/// A split of the row at each crossing took 45 to 90 times as many.
+#[test]
+fn a_stroke_that_folds_is_filled_in_few_steps() {
+    // It turns within 45 pixels.
+    let bend = [[20., 10.], [30., 70.], [40., 50.]];
+    let bend = steps(&stroked([50., 50.], &[bend], 100, 45.));
+    let mut random = random();
+    let mut last = 100.;
+    let curves: Vec<_> = (0..100)
+        .map(|i| {
+            let (x, y) = (f64::from(i) * 4., random() * 200.);
+            let from = std::mem::replace(&mut last, y);
+            [[x + 2., from], [x + 2., y], [x + 4., y]]
+        })
+        .collect();
+    let chart = steps(&stroked([0., 100.], &curves, 30, 3.));
+    assert!(bend < 200_000 && chart < 200_000, "{bend} and {chart}");
 }
 
 #[test]

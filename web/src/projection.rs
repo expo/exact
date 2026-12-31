@@ -52,6 +52,8 @@ pub(crate) const SUBMIT_FORM_STYLE: &str = "display:contents";
 #[derive(Default)]
 pub(crate) struct Page {
     pub html: String,
+    /// The elements in `html` that have a key.
+    pub(crate) keyed: usize,
     pub root_mode: String,
     pub host_head: String,
     /// The script `past-page.js`, before anything that the document requests.
@@ -490,6 +492,7 @@ pub(crate) fn project_plan<'p>(
             }
             crate::control::activate(plan, &mut page).map_err(unsupported)?;
             crate::markup::row::finish(context.census, &mut page);
+            crate::mutation::listen_before_start(plan, &mut page);
         }
     } else if literal_mode.is_none() {
         page.activation = page
@@ -511,7 +514,7 @@ pub(crate) fn project_plan<'p>(
     if active && live {
         submit::document(plan, &mut page, context.census, runner);
     }
-    page.cold.late = page.boot.startup.is_some();
+    page.cold.late = page.boot.startup.is_some() || page.boot.paused;
     let pressed = optional(page.cold.queued, || {
         crate::control::large_presses::pressed(plan)
     });

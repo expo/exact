@@ -283,6 +283,7 @@ fn only_reorder_and_reloadable_gestures_link_the_grip_host() {
                 &mut String::new(),
                 &mut sources,
             );
+            hooks.scroll_policy(&plan, false, &mut sources, &mut String::new());
             let linked = |file: &str| sources.iter().any(|path| path.ends_with(file));
             assert_eq!(linked("GestureBridge.swift"), gesture);
             let pinch = gesture && (reloadable || view.contains("pinch=zoom"));
@@ -292,6 +293,7 @@ fn only_reorder_and_reloadable_gestures_link_the_grip_host() {
             assert_eq!(linked("GestureEvents.swift"), gesture);
             assert_eq!(linked("AppleReorder.swift"), grips);
             assert_eq!(linked("ReorderGesture.swift"), grips);
+            assert_eq!(linked("PanDirections.swift"), grips);
             assert_eq!(linked("NoReorder.swift"), gesture && !grips);
             let group = grips && (reloadable || view.contains("bind="));
             assert_eq!(linked("ReorderSelection.swift"), group);
