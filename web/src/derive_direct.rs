@@ -2,7 +2,7 @@
 use super::effects;
 use crate::plan::Plan;
 use exact_plan::bytecode::{instructions, Instruction};
-use exact_plan::{Code, Opcode, TypeKind};
+use exact_plan::{Code, Opcode, Stdlib, TypeKind};
 
 // A present item has no dependency on the fallback. The fallback derive
 // tracks its own inputs when the item is absent.
@@ -32,29 +32,45 @@ pub(super) fn status_test(plan: &Plan, body: Code) -> bool {
 }
 
 // A short scalar expression can cost less than comparing its enclosing list.
-// An ordering can read two long strings unless one operand is numeric.
+// An ordering can read two long strings unless one operand is numeric. A prefix
+// or suffix test reads no more characters than its literal has.
 pub(super) fn row_scalar(plan: &Plan, body: Code, remaining: &mut usize) -> bool {
     use Opcode::*;
     let mut numeric = false;
+    let mut short_text = false;
+    let mut joins = Vec::new();
     instructions(plan.code(body)).all(|i| {
         if *remaining == 0 {
             return false;
         }
         *remaining -= 1;
         let i = i.unwrap();
+        // The literal at the end of one arm says nothing about the other arm.
+        short_text &= !joins.contains(&(i.pc as u64));
         let cheap = match i.op {
             LoadSlot | LoadItem | LoadIndex | Field | Bool | Number | Str | Not | BindLocal
             | LoadLocal | DropLocal | Jump | JumpIfFalse | Return => true,
             Eq | Ne | Lt | Gt | Le | Ge => numeric,
+            Call => {
+                short_text
+                    && matches!(
+                        Stdlib::from_wire(i.args[0] as u8),
+                        Option::Some(Stdlib::StartsWith | Stdlib::EndsWith)
+                    )
+            }
             LoadDerive => {
                 let child = &plan.derives[i.args[0] as usize];
                 child.owner.is_some()
-                    && plan.type_(child.ty).kind == TypeKind::Bool
+                    && matches!(plan.type_(child.ty).kind, TypeKind::Bool | TypeKind::String)
                     && row_scalar(plan, child.body, remaining)
             }
             _ => false,
         };
+        if matches!(i.op, Jump | JumpIfFalse) {
+            joins.push(i.args[0]);
+        }
         numeric = matches!(i.op, Number | LoadIndex);
+        short_text = i.op == Str && plan.str(exact_plan::StrId(i.args[0] as u32)).len() <= 32;
         cheap
     })
 }

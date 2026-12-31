@@ -506,3 +506,45 @@ for(const title of ['Fruit','Veg']) {{
         runtime(false, false, false)
     ));
 }
+
+#[test]
+fn rows_test_a_short_text_without_a_cache_entry() {
+    let compiled = contract::compile(
+        r#"type Product = { code: string, label: string, hidden: bool }
+component App:
+  state products = [Product(code="P", label="Apple", hidden=false)]
+  view:
+    column:
+      for p in products key=p.code:
+        let code = p.code
+        let width = code.startsWith("P") ? 32 : 16
+        let fresh = !p.hidden && p.label.endsWith("le")
+        let chosen = p.label.startsWith(p.hidden ? p.code : "A")
+        text `${width} ${fresh} ${chosen}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.derive_cache.set(true);
+    for id in 0..4 {
+        define(&plan, id).unwrap();
+    }
+    crate::tests::run_js(&format!(
+        r#"{}{}
+function check(row, width, fresh, chosen) {{
+    if(d1('p',[row])!==width||d2('p',[row])!==fresh)throw Error('wrong text');
+    if(deriveCache.size)throw Error('cached a short test');
+    // The prefix can be the whole code, so its length has no bound.
+    if(d3('p',[row])!==chosen||deriveCache.size!==1)throw Error('compared an unbounded text');
+    deriveCache.clear();
+}}
+check(['P','Apple',false],32,true,true);
+check(['C','Berry',true],16,false,false);
+check(['','',false],16,false,false);
+check(['P','\u05d0le',false],32,true,false);
+"#,
+        prelude(&plan),
+        runtime(false, false, false)
+    ));
+}
