@@ -6,6 +6,13 @@ fn signed_out() -> (World, Host) {
 }
 
 fn client(target: &str, fetch: &str) -> (World, Host) {
+    let (world, ibc) = compiled_client(target, fetch);
+    let mut host = world.begin_with_script(Some(ibc));
+    host.settle();
+    (world, host)
+}
+
+fn compiled_client(target: &str, fetch: &str) -> (World, Vec<u8>) {
     let mut world = World::new();
     let dir = tempfile::tempdir().unwrap();
     let manifest = std::fs::read_to_string(root().join("apps/notes/release/app.json"))
@@ -106,9 +113,7 @@ export function plain(): number { return 7 }
     )
     .unwrap();
     world.app = app;
-    let mut host = world.begin_with_script(Some(ibc));
-    host.settle();
-    (world, host)
+    (world, ibc)
 }
 
 #[test]
@@ -149,8 +154,11 @@ fn login_changes(target: &str) {
     check(&mut host, 1.);
     assert_eq!(host.profile().as_deref(), Some(ACCOUNTS[1]));
     let sent = host.carrier.bearers();
-    assert_eq!(sent.len(), 3);
-    assert!(sent[0] != sent[1] && !sent[..2].contains(&sent[2]));
+    // Reset asks for the profile again under the refreshed login.
+    assert_eq!(sent.len(), 4);
+    assert_ne!(sent[0], sent[1]);
+    assert_eq!(sent[1], sent[2]);
+    assert!(!sent[..3].contains(&sent[3]));
 }
 
 fn queue_replies(host: &mut Host, button: &str) {
@@ -197,7 +205,6 @@ fn reset_by_second_reply_retires_the_mutation_queued_by_the_first() {
     host.origin.pump();
     assert_ne!(host.engine().navigation_epoch(), epoch);
     host.settle();
-    host.press("read");
     check_retired(&mut host);
 }
 
@@ -207,7 +214,6 @@ fn two_actions_before_one_pump_keep_their_own_epochs() {
     post(host.engine(), "issue", None);
     post(host.engine(), "reset", None);
     host.settle();
-    host.press("read");
     check_reset(&mut host);
 
     // A mutation in the reset action itself belongs to the new realm.
@@ -698,12 +704,7 @@ fn issuer_fragments_are_local_on_direct_and_redirected_hops() {
     }
 }
 
-#[test]
-fn account_reader_updates_before_eof_and_stops_with_its_resource_or_login() {
-    for target in ["ios", "macos"] {
-        let (_world, mut host) = client(
-            target,
-            r#"
+const CHAT_READER: &str = r#"
 import { fetch } from "exact:fetch"
 export const grants = "net.fetch http://127.0.0.1:PORT"
 export function change(): number { return 0 }
@@ -738,8 +739,12 @@ function follow(draft: string): AsyncIterator<number> {
     }
   }
 }
-"#,
-        );
+"#;
+
+#[test]
+fn account_reader_updates_before_eof_and_stops_with_its_resource_or_login() {
+    for target in ["ios", "macos"] {
+        let (_world, mut host) = client(target, CHAT_READER);
         host.sign_in(ACCOUNTS[0]);
         for leave in [true, false] {
             let (request, done) = hold(&mut host, "follow");
@@ -851,5 +856,105 @@ export async function visit(draft: string) {
         host.carrier.release();
         wait_value(&mut host, 1.);
         assert_eq!(world.provider().refreshes(), 1);
+    }
+}
+
+#[test]
+fn account_readers_follow_their_window_and_login() {
+    use exact_auth_door::Many;
+    for target in ["ios", "macos"] {
+        let (world, ibc) = compiled_client(target, CHAT_READER);
+        let (mut origin, carrier, signal) = world.begins::<Many>(Some(ibc));
+        let (a, b, c) = (3, 4, 5);
+        origin.open_window(a, "/");
+        origin.open_window(b, "/");
+        macro_rules! engine {
+            ($id:expr) => {
+                origin.engine_for(origin.mount_in($id)).unwrap()
+            };
+        }
+        macro_rules! until {
+            ($ready:expr) => {{
+                let end = Instant::now() + Duration::from_secs(10);
+                loop {
+                    let seen = signal.count();
+                    origin.pump();
+                    if origin.leaving() {
+                        origin.views_gone();
+                    }
+                    for id in [a, b, c] {
+                        if origin.mount_in(id) != 0 {
+                            acknowledge(engine!(id));
+                        }
+                    }
+                    if $ready {
+                        break;
+                    }
+                    assert!(Instant::now() < end, "{}", stringify!($ready));
+                    let soon = Instant::now() + Duration::from_millis(5);
+                    signal.after(seen, origin.deadline().unwrap_or(soon).min(soon));
+                }
+            }};
+        }
+        until!(origin.mount_in(a) != 0 && origin.mount_in(b) != 0);
+        carrier.pick(ACCOUNTS[0]);
+        post(engine!(a), "sign-in", None);
+        until!(
+            origin.mount_in(a) != 0
+                && origin.mount_in(b) != 0
+                && account(engine!(b)).0 == "signed-in"
+                && origin.outstanding() == 0
+                && origin.settled()
+        );
+        carrier.hold.store(true, SeqCst);
+        macro_rules! follow {
+            ($id:expr,$draft:expr) => {{
+                post(engine!($id), "draft", Some($draft));
+                until!(carrier.held() == 1);
+                let (request, done) = carrier.held.lock().unwrap().pop().unwrap();
+                let (parts, body) = mpsc::sync_channel(4);
+                let (stream, task) = request.stream.unwrap();
+                stream.send((body, task)).unwrap();
+                done(response(vec![], vec![]));
+                (parts, request.id)
+            }};
+        }
+        macro_rules! shows {
+            ($id:expr,$n:expr) => {
+                engine!($id).resource("visits") == Some(&Value::Number($n))
+            };
+        }
+        let (first, id) = follow!(a, "follow");
+        let (other, peer) = follow!(b, "follow");
+        first.send(vec![1]).unwrap();
+        other.send(vec![2, 3]).unwrap();
+        until!(shows!(a, 1.) && shows!(b, 2.));
+        carrier.hold.store(false, SeqCst);
+        post(engine!(a), "restart", None);
+        until!(carrier.cancels().contains(&id) && shows!(a, 0.));
+        carrier.hold.store(true, SeqCst);
+        let (next, second) = follow!(a, "lazy");
+        next.send(vec![4]).unwrap();
+        until!(shows!(a, 1.));
+        origin.close_window(a);
+        until!(carrier.cancels().contains(&second));
+        other.send(vec![5]).unwrap();
+        until!(shows!(b, 3.));
+        carrier.hold.store(false, SeqCst);
+        origin.open_window(c, "/");
+        until!(origin.mount_in(c) != 0 && origin.outstanding() == 0 && origin.settled());
+        carrier.hold.store(true, SeqCst);
+        let (last, third) = follow!(c, "follow");
+        last.send(vec![6]).unwrap();
+        until!(shows!(c, 1.));
+        post(engine!(b), "sign-out", None);
+        until!(
+            carrier.cancels().contains(&peer)
+                && carrier.cancels().contains(&third)
+                && origin.mount_in(b) != 0
+                && origin.mount_in(c) != 0
+                && account(engine!(b)).0 == "signed-out"
+                && account(engine!(c)).0 == "signed-out"
+        );
     }
 }

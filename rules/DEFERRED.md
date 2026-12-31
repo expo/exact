@@ -262,8 +262,8 @@ than the beta still needs that reason answered.
   waiver of 2026-12-23 lets 1 to 32 sources share that actor, and
   `exact test` runs it. The owner also released the Android session worker
   for development. APK builds still refuse `dataActor`.
-  In single-window iOS and macOS account development apps, the owner
-  released shared in-memory state, grant-scoped requests with `exact:http`
+  In iOS and macOS account development apps, the owner
+  released per-window actors with shared in-memory state, grant-scoped requests with `exact:http`
   and incremental reads with `exact:fetch`, timers,
   WebSockets and async iterators under the same waiver. The account host
   retires the actor on a change of login and keeps it across a token refresh.

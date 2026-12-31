@@ -206,9 +206,8 @@ pub(super) fn select_collection(
         origin.account_images = crate::selection::native(&plan.0, "Image");
         if let Some((manifest, _)) = plan.1.admitted_manifest() {
             origin.account_actor = manifest.data_actor();
-            if !origin.account_actor.is_empty() && (origin.account_windows || origin.account_files)
-            {
-                return Err(refusal(source, origin.range, "An iOS account dataActor requires a single window without local/storage. Remove dataActor or use a single window and the account collection.".into()));
+            if !origin.account_actor.is_empty() && origin.account_files {
+                return Err(refusal(source, origin.range, "An iOS account dataActor cannot use local/storage. Remove dataActor or keep records in the account collection.".into()));
             }
         }
         let compiled_sources =
