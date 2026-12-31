@@ -168,7 +168,7 @@ fn a_raised_contrast_changes_colours_but_not_those_of_a_shadow() {
 #[cfg(all(exact_native, exact_tier2_text))]
 #[test]
 fn a_link_in_a_text_has_its_colour_for_the_scheme() {
-    use exact_scene::{GlyphLines, Item, Kind, Node, Producer, Side, Tables};
+    use exact_scene::{GlyphLines, Item, Kind, Node, Producer, Side, Tables, exgl};
     let glyph = |source_start| exgl::ExglGlyph {
         source_start,
         source_end: source_start + 1,

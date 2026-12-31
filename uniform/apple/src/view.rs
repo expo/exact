@@ -11,7 +11,7 @@ use exact_motion::{Easing, TimingFunction, Transition, TransitionProperty, nativ
 use exact_painted::{Part, Read};
 use exact_scene::{
     ClipRect, Effect, Gesture, KeyframeAnim, Material, MenuCommand, ParagraphLinks, PressFeedback,
-    Revision, ScrollExtent, Site, Snapshot, Transform, exgl, flag, motion::press_flag,
+    Revision, ScrollExtent, Site, Snapshot, Transform, flag, motion::press_flag,
 };
 use exact_uniform::{
     Colours, Face, Layer, Letter, LetterKey, Lettering, Look, Manner, Other, Page, Pictures,
@@ -738,13 +738,11 @@ impl View {
             let Some(wire) = wire.filter(|wire| !wire.is_empty()) else {
                 continue;
             };
-            let lent = |face| Face::of(face).platform().is_some();
-            let mut any = false;
             // Applying the scene reports lines that cannot be read.
-            let _ = exgl::visit_run_fonts_base64(wire, |face, _| any |= lent(face));
-            let Some(text) = any.then(|| exgl::decode_base64(wire).ok()).flatten() else {
+            let Some(text) = self.texts.coming(row.node, wire) else {
                 continue;
             };
+            let lent = |face| Face::of(face).platform().is_some();
             let runs = text.lines.iter().flat_map(|line| &line.runs);
             for run in runs.filter(|run| lent(run.face_index)) {
                 let mut font = None;
