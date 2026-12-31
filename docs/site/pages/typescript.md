@@ -657,15 +657,22 @@ With Better Auth, start from [the app with a sign-in](#sign-in-to-convex) and ad
 ```ts better-auth.ts
 import type { Auth } from "@exact/convex"
 
-async function ask(path: string, method: string, body?: object) {
+async function ask(path: string, method: string, body?: object, signal?: AbortSignal) {
   const reply = await fetch(`/api/auth/${path}`, {
-    method,
+    method, signal,
     headers: { "content-type": "application/json" },
     body: body && JSON.stringify(body),
   })
   if (reply.status === 401) return null
   if (!reply.ok) throw Error(`Status ${reply.status}`)
   return reply.json()
+}
+
+// A late sign-out response would clear the next cookie, even in another tab.
+function changeCookie(path: string, body: object, ms: number) {
+  const signal = AbortSignal.timeout(ms)
+  const send = () => ask(path, "POST", body, signal)
+  return navigator.locks?.request("/api/auth/", { signal }, send) ?? send()
 }
 
 async function exchange() {
@@ -676,11 +683,11 @@ async function exchange() {
 
 export const betterAuth: Auth<[email: string, password: string]> = {
   async signIn(_, email, password) {
-    const answer = await ask("sign-in/email", "POST", { email, password })
+    const answer = await changeCookie("sign-in/email", { email, password }, 15_000)
     return (answer && await exchange()) ?? { refused: "INVALID_CREDENTIALS" }
   },
   refresh: exchange,
-  signOut: () => ask("sign-out", "POST", {}),
+  signOut: () => changeCookie("sign-out", {}, 3000),
 }
 ```
 
@@ -704,7 +711,8 @@ const client = convexAccount(import.meta.env.CONVEX_URL, convexAuth(api.auth), k
 - **`resume` signs in again after a reload.** `pending(resumed)` is true meanwhile, also without a network.
 - **The tabs of a browser share the sign-in.** A sign-out in one tab ends it in the others, and a sign-in in one signs in the others. Keep `resource account = account()` in the root component, because a tab follows the others from its first call. One tab at a time exchanges the token.
 - **A navigation reset without a sign-out keeps the person signed in.** The new client finds the sign-in.
-- **With a cookie, a sign-out fails if the server does not answer,** because only the server can delete the cookie. The page shows its sign-in form, and `failed(left)` says that this device may still keep the sign-in.
+- **Only the server can delete its cookie.** Even while `resume` waits, `signOut` asks the server to end the session. The example gives that request three seconds and makes the next sign-in wait for it. If the server does not answer, the page shows its sign-in form and `failed(left)` warns that this device may still keep the sign-in.
+- **Both stores need `localStorage` to share a sign-in and restore it on reload.** If the browser refuses to save the mark or token, the person can still sign in for this page. If the browser refuses to remove a stored refresh token, `signOut` fails.
 - **Publish over HTTPS.** Without it, or `localhost`, the browser has no [Web Locks](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API), and two tabs can exchange the same token at once.
 - **Only the web has these two.** `exact check ios`, `exact check macos` and `exact test` refuse them. Test the app with `exact test web`.
 - **Safari can delete what a page stores** [after seven days of browsing without a visit](https://webkit.org/blog/10218/full-third-party-cookie-blocking-and-more/). The person then signs in again.

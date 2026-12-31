@@ -30,8 +30,9 @@ export interface Auth<Login extends unknown[]> {
 export interface Kept {
   read(): Promise<string | null>
   write(refreshToken: string): Promise<void>
-  /** `revoked` is false if the server may still hold the session after a sign-out. */
-  remove(revoked?: boolean): Promise<void>
+  remove(): Promise<void>
+  /** Only the server can remove a session cookie, even before the client connects. */
+  readonly cookie?: boolean
   /** Runs `exchange` with the newest token, while no other tab does. Without a token, it does not. */
   alone?<T>(refreshToken: string, exchange: (newest: string) => Promise<T>): Promise<T | undefined>
   /** Calls `changed` when another tab has signed in or out. */
@@ -241,7 +242,7 @@ export function convexAccount<Login extends unknown[]>(
 
   /** A device that cannot keep the token asks for the sign-in after the next launch. */
   function keep(next?: Tokens) {
-    void (next ? kept?.write(next.refreshToken) : kept?.remove())?.catch(() => {})
+    return (next ? kept?.write(next.refreshToken) : kept?.remove())?.catch(() => {})
   }
 
   /** The tabs of a browser share a sign-in. */
@@ -277,7 +278,7 @@ export function convexAccount<Login extends unknown[]>(
       const next = await apart(mutate => auth.refresh(mutate, newest))
       if (ended !== started) return
       // Before another tab can exchange it.
-      if (next) keep(next)
+      if (next) await keep(next)
       return next
     }
     for (let wait = 1000; ; wait = Math.min(wait * 2, 30_000)) {
@@ -310,11 +311,11 @@ export function convexAccount<Login extends unknown[]>(
     })
   }
 
-  function end(refused: string) {
+  function end(refused: string, forget = true) {
     ended++
     void client?.close()
     client = tokens = accepted = resuming = undefined
-    keep()
+    if (forget) void keep()
     for (const quit of waiting) quit()
     waiting.clear()
     connection.set(CLOSED)
@@ -392,18 +393,18 @@ export function convexAccount<Login extends unknown[]>(
      * it waits for the server.
      */
     async signOut(): Promise<boolean> {
-      // A sign-in that still resumes has no connection to end it with.
-      let revoked = !resuming
       const started = ended
-      if (client && tokens) {
-        const mutate: Mutate = client.mutation.bind(client)
-        // Without a connection, let the session end on the server by itself.
-        revoked = await within(3000, auth.signOut(mutate, tokens.refreshToken))
-          .then(() => true, () => false)
+      const revoke = (mutate: Mutate) =>
+        within(3000, auth.signOut(mutate, tokens?.refreshToken ?? "")).then(() => true, () => false)
+      const revoked = client && tokens ? await revoke(client.mutation.bind(client))
+        : !kept?.cookie || await apart(revoke)
+      if (ended === started) {
+        end("", false)
+        await kept?.remove()
+      } else if (await (accepted ?? resuming)?.catch(() => false)) {
+        return true
       }
-      if (ended !== started) return (accepted ?? resuming)?.catch(() => false) ?? false
-      end("")
-      await kept?.remove(revoked)
+      if (kept?.cookie && !revoked) throw Error("The server did not end the session of the cookie")
       return false
     },
   }
@@ -418,13 +419,26 @@ function inPage(name: string, cookie: boolean): Kept {
   const item = "exact.convex " + name
   let own = ""
 
-  function stored(): string[] {
-    // A browser can refuse the whole storage.
-    try { return (localStorage.getItem(item) ?? "").split(" ") }
-    catch { return [""] }
+  function stored(): [string, string?] {
+    const entry = localStorage.getItem(item) ?? ""
+    const space = entry.indexOf(" ")
+    return space < 0 ? [""] : [entry.slice(0, space), entry.slice(space + 1)]
+  }
+
+  async function remove() {
+    if (!own) return
+    try {
+      if (stored()[0] === own) localStorage.removeItem(item)
+    } catch (error) {
+      // A cookie's mark alone cannot restore a session that the server ended.
+      if (!cookie) throw error
+    }
+    own = ""
   }
 
   return {
+    cookie,
+    remove,
     async read() {
       const [id, token] = stored()
       own = id
@@ -432,33 +446,46 @@ function inPage(name: string, cookie: boolean): Kept {
     },
     async write(refreshToken) {
       // Another tab has signed in or out, and `changed` will say so.
-      if (own && stored()[0] !== own) return
-      const id = own || Math.random().toString(36).slice(2)
-      localStorage.setItem(item, `${id} ${cookie ? "cookie" : refreshToken}`)
+      if (__exactLogin.signal.aborted || (own && stored()[0] !== own)) return
+      const id = own || Math.random().toString(36)
+      try {
+        localStorage.setItem(item, `${id} ${cookie ? "cookie" : refreshToken}`)
+      } catch (error) {
+        // No other tab can use the token we just exchanged.
+        await remove()
+        throw error
+      }
       own = id
     },
-    async remove(revoked) {
-      if (own && stored()[0] === own) localStorage.removeItem(item)
-      own = ""
-      if (cookie && revoked === false) throw Error("The server did not end the session of the cookie")
-    },
     async alone<T>(refreshToken: string, exchange: (newest: string) => Promise<T>) {
-      const run = async () => {
-        const [id, token] = stored()
-        if (!own) return exchange(refreshToken)
-        if (id === own) return exchange(token)
-      }
       const { signal } = __exactLogin
+      if (signal.aborted) return
+      const run = async () => {
+        if (!own) return exchange(refreshToken)
+        const [id, token] = stored()
+        if (id === own && token) return exchange(token)
+      }
       // Only a secure context has locks.
       if (!navigator.locks) return run()
       // Nothing settles in an actor after its end, and the lock would stay.
-      const retired = new Promise<undefined>(resolve => {
-        signal.addEventListener("abort", () => resolve(undefined), { once: true })
-      })
-      return navigator.locks.request(item, { signal }, () => Promise.race([run(), retired]))
+      let quit!: () => void
+      const retired = new Promise<undefined>(resolve => { quit = () => resolve(undefined) })
+      signal.addEventListener("abort", quit)
+      try {
+        return await navigator.locks.request(item, { signal }, () => Promise.race([run(), retired]))
+      } catch (error) {
+        // A queued request rejects on retirement. Only a live actor can retry.
+        if (!signal.aborted) throw error
+      } finally {
+        signal.removeEventListener("abort", quit)
+      }
     },
     watch(changed) {
-      const look = () => { if (stored()[0] !== own) changed() }
+      const look = () => {
+        let id: string
+        try { [id] = stored() } catch { return }
+        if (id !== own) changed()
+      }
       const { signal } = __exactLogin
       addEventListener("storage", look, { signal })
       // A page that the browser kept for a return has missed the events.

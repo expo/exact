@@ -81,10 +81,13 @@ async function betterAuth(request, path) {
     return Response.json({ token: next }, { headers: { 'set-cookie': `session=${next}; HttpOnly; SameSite=Lax; Path=/` } });
   }
   if (path === 'sign-out') {
+    await play.signOut;
+    if (play.down) return new Response(null, { status: 503 });
     play.sessions.delete(id);
     return Response.json({}, { headers: { 'set-cookie': 'session=; Max-Age=0; HttpOnly; Path=/' } });
   }
   play.exchanges++;
+  await play.refresh;
   return user ? Response.json({ token: access(user) }) : new Response(null, { status: 401 });
 }
 
@@ -123,6 +126,8 @@ function publish(name, client, imports, files = {}) {
   let contract = swap(blocks('Sign in to Convex', 'contract app.contract')[0], '    column gap=8 padding=16:\n',
     '    column gap=8 padding=16:\n      button "Enter again" press=again\n      button "Start over" press=leave\n      for row in list key=row:\n        text row\n');
   contract = swap(contract, '  action exit:\n', '  action again:\n    send entered = signIn("robin", "right")\n  action exit:\n');
+  if (name === 'cookie') contract = swap(contract, '      elif pending(resumed):',
+    '      elif pending(resumed):\n        button "Cancel" press=exit');
   if (name === 'memory') contract = swap(contract, ' then leave', '');
   mkdirSync(join(app, 'convex/_generated'), { recursive: true });
   cpSync(join(process.env.SDK_MATRIX, 'node_modules/convex'), join(app, 'node_modules/convex'), { recursive: true });
@@ -141,10 +146,15 @@ function publish(name, client, imports, files = {}) {
 }
 
 beforeAll(async () => {
+  // Exercise Kept directly in the browser as well as through the guide's screens.
+  const entry = join(root, 'storage', 'package.ts');
+  let bundle;
   server = Bun.serve({
     hostname: '127.0.0.1', port: 0,
     async fetch(request, server) {
       const { pathname } = new URL(request.url);
+      if (pathname === '/package.mjs') return new Response(bundle);
+      if (pathname === '/store') return new Response('<title>Kept</title>', { headers: { 'content-type': 'text/html' } });
       if (pathname.startsWith('/api/auth/')) return betterAuth(request, pathname.slice('/api/auth/'.length));
       if (pathname.startsWith('/api/')) {
         const data = { version: { querySet: 0, identity: 0, ts: 0 }, queries: new Set() };
@@ -162,6 +172,8 @@ beforeAll(async () => {
   publish('memory', plain, 'import { convexAccount, convexAuth } from "@exact/convex"');
   publish('storage', storage.client, storage.imports);
   publish('cookie', cookie.client, cookie.imports, { 'better-auth.ts': blocks(KEEP, 'ts better-auth.ts')[0] });
+  cpSync(join(import.meta.dir, '../index.ts'), entry);
+  bundle = (await Bun.build({ entrypoints: [entry], target: 'browser' })).outputs[0];
   browser = await suiteBrowser();
 }, 300_000);
 afterEach(async () => {
@@ -300,3 +312,155 @@ test('a sign-out says when the browser still has the cookie', async () => {
   await signedOut(page);
   expect(play.exchanges).toBe(1);
 }, 60_000);
+
+test('signing out during a reload ends the cookie on the server', async () => {
+  await start('cookie');
+  const page = await tab(), answer = Promise.withResolvers();
+  await signIn(page, 'kit');
+  await shows(page, 'for kit');
+  play.refresh = answer.promise;
+  await page.reload();
+  await exchanged(2);
+  await press(page, 'Cancel');
+  await signedOut(page);
+  answer.resolve();
+  expect(play.sessions.size).toBe(0);
+  expect(await context.cookies()).toEqual([]);
+  expect(await page.getByRole('alert').count()).toBe(0);
+});
+
+test('a failed sign-out reports a remaining cookie even if another tab signed out locally', async () => {
+  await start('cookie');
+  const page = await tab(), other = await tab(), answer = Promise.withResolvers();
+  await signIn(page, 'kit');
+  await shows(other, 'for kit');
+  play.signOut = answer.promise;
+  const leaving = page.waitForRequest('**/api/auth/sign-out');
+  await press(page, 'Sign out');
+  await leaving;
+  play.down = true;
+  await press(other, 'Sign out');
+  const warning = 'This device may still keep the sign-in.';
+  await shows(other, warning);
+  await signedOut(page);
+  answer.resolve();
+  await shows(page, warning);
+  expect(play.sessions.size).toBe(1);
+});
+
+for (const where of ['the same tab', 'another tab']) {
+  test(`a late cookie deletion cannot undo a sign-in in ${where}`, async () => {
+    await start('cookie');
+    const page = await tab(), answer = Promise.withResolvers();
+    await signIn(page, 'kit');
+    await shows(page, 'for kit');
+    const next = where === 'the same tab' ? page : await tab();
+    await shows(next, 'for kit');
+    play.signOut = answer.promise;
+    const leaving = page.waitForRequest('**/api/auth/sign-out');
+    await press(page, 'Sign out');
+    const request = await leaving;
+    await press(next, 'Enter again');
+    await shows(next, 'for robin');
+    answer.resolve();
+    await request.response();
+    await next.reload();
+    await shows(next, 'for robin');
+  }, 60_000);
+}
+
+async function storePage() {
+  const page = await context.newPage();
+  await page.goto(new URL('/store', server.url).href);
+  await page.evaluate(async () => {
+    window.__exactLogin = new AbortController();
+    window.pkg = await import('/package.mjs');
+    window.store = pkg.keptInStorage('test');
+  });
+  return page;
+}
+
+test('retiring a tab cancels a queued exchange and refuses later ones', async () => {
+  await start();
+  const page = await storePage();
+  expect(await page.evaluate(() => navigator.locks.request('exact.convex test', async () => {
+    const exchange = () => store.alone('token', async () => 'ran').catch(() => 'rejected');
+    const waiting = exchange();
+    __exactLogin.abort();
+    const queued = await waiting, later = await exchange();
+    Object.defineProperty(navigator, 'locks', { value: undefined });
+    return [queued, later, await exchange()];
+  }))).toEqual([undefined, undefined, undefined]);
+});
+
+test('a stale refresh cannot overwrite or remove another sign-in', async () => {
+  await start();
+  const first = await storePage(), second = await storePage();
+  await first.evaluate(() => store.write('kit'));
+  await second.evaluate(() => store.write('robin'));
+  await first.evaluate(async () => {
+    await store.write('kit-rotated');
+    await store.remove();
+  });
+  expect(await second.evaluate(() => store.read())).toBe('robin');
+});
+
+test('a session always has a mark and keeps the whole refresh token', async () => {
+  await start();
+  const page = await storePage();
+  expect(await page.evaluate(async () => {
+    Math.random = () => 0;
+    await store.write('a b');
+    const token = await store.read();
+    await store.remove();
+    return [token, await store.read()];
+  })).toEqual(['a b', null]);
+});
+
+test('a lock covers the asynchronous write of the next token', async () => {
+  await start();
+  const page = await storePage();
+  expect(await page.evaluate(async () => {
+    const log = [];
+    const kept = {
+      read: async () => 'first',
+      async write(value) {
+        await new Promise(done => setTimeout(done, 0));
+        log.push(value);
+      },
+      async alone(token, exchange) {
+        await exchange(token);
+        log.push('released');
+      },
+    };
+    const refresh = async () => ({ accessToken: 'jwt', refreshToken: 'second' });
+    await pkg.convexAccount(location.origin, { refresh }, kept).resume();
+    return log;
+  })).toEqual(['second', 'released']);
+});
+
+test('blocked storage reports a token left behind but allows a revoked cookie', async () => {
+  await start();
+  const page = await storePage();
+  expect(await page.evaluate(async () => {
+    const cookie = pkg.keptInCookie('other');
+    await cookie.write('');
+    await store.write('token');
+    Storage.prototype.removeItem = () => { throw new DOMException('blocked', 'SecurityError') };
+    const remove = kept => kept.remove().then(() => 'removed', () => 'failed');
+    const mark = await remove(cookie);
+    Storage.prototype.getItem = Storage.prototype.removeItem;
+    return [mark, await remove(store)];
+  })).toEqual(['removed', 'failed']);
+});
+
+test('a failed rotation write does not offer a spent token to the next tab', async () => {
+  await start();
+  const page = await storePage();
+  expect(await page.evaluate(async () => {
+    await store.write('spent');
+    Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError') };
+    await store.write('new').catch(() => {});
+    return pkg.keptInStorage('test').read();
+  })).toBeNull();
+});
