@@ -224,12 +224,14 @@ fn worker_windows_only_buffer_opening_keys_when_the_plan_can_use_them() {
 }
 
 #[test]
-fn only_possible_toolbars_and_grids_link_group_keys() {
+fn only_possible_key_groups_link_navigation() {
     let config = MacosAppConfig::defaults_for("Groups");
     for (attr, linked) in [
         ("", false),
         (r#"role="group""#, false),
         (r#"role=(first ? "group" : "list")"#, false),
+        (r#"role="listbox""#, true),
+        (r#"role="tree""#, true),
         (r#"role="toolbar""#, true),
         (r#"role="grid""#, true),
         (r#"role=(first ? "group" : "grid")"#, true),
@@ -241,6 +243,8 @@ fn only_possible_toolbars_and_grids_link_group_keys() {
         .unwrap();
         let selected = select_for_plan(&plan, &config, true);
         let (header, swift) = emit_links(&selected);
+        let choices = attr.contains("listbox") || attr.contains("tree");
+        assert_eq!(header.contains("exact_apple_choice_key"), choices, "{attr}");
         assert_eq!(header.contains("ExactFocusCell"), linked, "{attr}");
         assert_eq!(
             header.contains("exact_apple_recovery_order"),

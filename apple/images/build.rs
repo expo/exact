@@ -15,6 +15,7 @@ const CFGS: &[&str] = &[
     "exact_back_fence",
     "exact_box_edges",
     "exact_canvas_images",
+    "exact_choice_keys",
     "exact_core_no_std",
     "exact_dialogs",
     "exact_field_decorations",

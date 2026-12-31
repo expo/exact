@@ -1,0 +1,42 @@
+import UIKit
+
+let choiceUnavailable = SceneState.ariaDisabled | SceneState.hidden
+
+@MainActor func choiceCommand(
+  _ host: SessionView, _ scene: Snapshot, _ group: FocusGroup, _ stop: FocusStop,
+  _ key: UIKeyCommand
+) -> Bool {
+  let input: String
+  switch key.input {
+  case UIKeyCommand.inputLeftArrow: input = "ArrowLeft"
+  case UIKeyCommand.inputRightArrow: input = "ArrowRight"
+  case UIKeyCommand.inputUpArrow: input = "ArrowUp"
+  case UIKeyCommand.inputDownArrow: input = "ArrowDown"
+  case UIKeyCommand.inputHome: input = "Home"
+  case UIKeyCommand.inputEnd: input = "End"
+  case " ": input = "Space"
+  case "\r": input = "Enter"
+  default: return false
+  }
+  return choiceMove(
+    host, scene, group, stop, input, ProcessInfo.processInfo.systemUptime,
+    repeating: false, focus: host.focusControl,
+    press: { host.dispatchPress(stop.id, generation: stop.generation, snapshot: scene) })
+}
+
+extension SessionView {
+  override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+    let rest = presses.filter { press in
+      guard let key = press.key,
+        key.modifierFlags.isDisjoint(with: [.command, .control, .alternate]),
+        key.characters.count == 1, let letter = key.characters.first, !letter.isWhitespace,
+        !letter.isNewline, let scene = snapshot, let stop = focusedControl(scene),
+        let group = focusGrid(self, scene, stop.id), !group.grid
+      else { return true }
+      return !choiceMove(
+        self, scene, group, stop, key.characters, ProcessInfo.processInfo.systemUptime,
+        repeating: false, focus: focusControl, press: {})
+    }
+    if !rest.isEmpty { super.pressesBegan(rest, with: event) }
+  }
+}

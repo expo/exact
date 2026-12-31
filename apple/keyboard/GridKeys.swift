@@ -2,7 +2,7 @@ import UIKit
 
 private func boundary(_ role: SceneRole) -> Bool {
   switch role {
-  case .grid, .toolbar, .tablist, .radiogroup, .menu, .dialog: return true
+  case .grid, .tree, .listbox, .toolbar, .tablist, .radiogroup, .menu, .dialog: return true
   default: return false
   }
 }
@@ -10,7 +10,7 @@ private func boundary(_ role: SceneRole) -> Bool {
 extension Snapshot {
   fileprivate func gridOwner(_ id: UInt32) -> UInt32? {
     guard let root = focusPath(id).first(where: { boundary(role($0)) }) else { return nil }
-    return role(root) == .grid ? root : nil
+    return [.grid, .tree, .listbox].contains(role(root)) ? root : nil
   }
 }
 
@@ -24,6 +24,8 @@ private struct Member {
 private func members(_ scene: Snapshot, _ root: UInt32) -> (controls: [Member], supplied: Bool) {
   var controls: [Member] = []
   var supplied = false
+  let owner = scene.role(root)
+  let choice = owner == .listbox || owner == .tree
   func visit(_ id: UInt32, row: UInt32?, cell: UInt32?, selected: Bool) {
     guard let node = scene.node(id) else { return }
     let role = scene.role(id)
@@ -34,10 +36,15 @@ private func members(_ scene: Snapshot, _ root: UInt32) -> (controls: [Member], 
       supplied = true
     }
     var (row, cell) = (row, cell)
-    switch role {
-    case .row: (row, cell) = (id, nil)
-    case .gridcell: if row != nil && cell == nil { cell = id }
-    default: break
+    if choice {
+      let matches = role == (owner == .tree ? .treeitem : .option)
+      (row, cell) = matches ? (root, id) : (nil, nil)
+    } else {
+      switch role {
+      case .row: (row, cell) = (id, nil)
+      case .gridcell: if row != nil && cell == nil { cell = id }
+      default: break
+      }
     }
     let authored: ExactSceneAuthored? = scene.row(id, .authored)
     let chosen = selected || (authored?.state ?? 0) & SceneState.selected != 0
@@ -56,7 +63,7 @@ private func members(_ scene: Snapshot, _ root: UInt32) -> (controls: [Member], 
   var roots = Set<UInt32>()
   func retire(_ id: UInt32, _ next: SceneRole?) {
     let old = scene.role(id)
-    guard old != next, old == .grid || old == .row || old == .gridcell,
+    guard old != next, [.grid, .row, .gridcell, .listbox, .tree, .option, .treeitem].contains(old),
       let root = scene.gridOwner(id)
     else { return }
     roots.insert(root)
@@ -82,13 +89,16 @@ private func members(_ scene: Snapshot, _ root: UInt32) -> (controls: [Member], 
       view.focusGroupPriority = .ignored
     }
   }
-  for root in ancestors.union(changed) where scene.role(root) == .grid {
+  for root in ancestors.union(changed) where [.grid, .listbox, .tree].contains(scene.role(root)) {
     let (controls, supplied) = members(scene, root)
     let identifier = supplied ? nil : "exact.\(ObjectIdentifier(host)).\(root)"
     for member in controls {
       guard let view = host.views[member.stop.id] as? UIControl else { continue }
       view.focusGroupIdentifier = identifier
-      view.focusGroupPriority = member.selected && !supplied ? .prioritized : .ignored
+      view.focusGroupPriority =
+        member.selected && !supplied
+          && (scene.role(root) == .grid || !choiceHidden(scene, member.stop.id, root))
+        ? .prioritized : .ignored
     }
   }
 }
@@ -98,6 +108,15 @@ private func members(_ scene: Snapshot, _ root: UInt32) -> (controls: [Member], 
   guard let root = scene.gridOwner(id) else { return nil }
   let (controls, supplied) = members(scene, root)
   guard !supplied, controls.contains(where: { $0.stop.id == id }) else { return nil }
+  if scene.role(root) != .grid {
+    let cells = controls.compactMap { member -> FocusGroupCell? in
+      guard !choiceHidden(scene, member.stop.id, root),
+        host.focusView(member.stop, scene) != nil
+      else { return nil }
+      return FocusGroupCell(stops: [member.stop])
+    }
+    return FocusGroup(id: root, grid: false, rows: [cells])
+  }
   var group = FocusGroup(id: root, grid: true)
   var row: UInt32?
   var cell: UInt32?
@@ -138,7 +157,7 @@ extension SessionView {
 
   var gridCommands: [UIKeyCommand]? {
     guard let scene = snapshot, let stop = focusedControl(scene),
-      focusGrid(self, scene, stop.id) != nil
+      let group = focusGrid(self, scene, stop.id)
     else { return nil }
     let arrows = [
       UIKeyCommand.inputLeftArrow, UIKeyCommand.inputRightArrow,
@@ -151,13 +170,21 @@ extension SessionView {
       key.allowsAutomaticMirroring = false
       return key
     }
+    if !group.grid {
+      return (arrows + ends + [" ", "\r"]).map { command($0, []) }
+    }
     return (arrows + ends).map { command($0, []) } + ends.map { command($0, .control) }
   }
 
   @objc func moveGrid(_ key: UIKeyCommand) {
     guard let scene = snapshot, let stop = focusedControl(scene),
-      let group = focusGrid(self, scene, stop.id), let at = group.around(stop)
+      let group = focusGrid(self, scene, stop.id)
     else { return }
+    if !group.grid {
+      if choiceCommand(self, scene, group, stop, key) { showKeyboardLook(self) }
+      return
+    }
+    guard let at = group.around(stop) else { return }
     // The group's layout flag can describe scrolling. Compare the ends of this row in the window.
     func runsLeft() -> Bool {
       guard let first = views[(at.before.last ?? stop).id],
@@ -183,3 +210,8 @@ extension SessionView {
 }
 
 @MainActor private func showKeyboardLook<T>(_: T) {}
+
+private func choiceHidden<T>(_: T, _: UInt32, _: UInt32) -> Bool { false }
+private func choiceCommand<T>(_: T, _: Snapshot, _: FocusGroup, _: FocusStop, _: UIKeyCommand)
+  -> Bool
+{ false }

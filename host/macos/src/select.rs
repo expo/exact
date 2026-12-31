@@ -318,6 +318,7 @@ selection_flags! {
         mac_type_select: false [hint] from selection::native_property(plan, &[PropId::TypeSelect]),
         mac_alert_quit: true [hint] from exact_core_plan::alert_quit(plan),
         mac_first_click: true [hint] from exact_core_plan::accepts_first_click(plan),
+        choice_keys: true [hint] from selection::choice_keys(plan),
         mac_key_groups: true [hint] from selection::key_groups(plan),
         mac_swipes: false derived(base.swipes),
         font_smoothing: true [shown] from has_style(plan, StyleId::FontSmoothing),

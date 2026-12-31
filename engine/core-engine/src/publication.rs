@@ -1199,6 +1199,33 @@ impl<const SELECT: u32> Sites<SELECT> {
             exact_scene::Role::None as u32,
         );
         let role = authored.unwrap_or(default_role as u32);
+        // A group's writing direction can differ from its children's. The layout
+        // flag on a scroller belongs to scrolling, so only mark ordinary boxes.
+        #[cfg(any(exact_choice_keys, not(exact_core_product)))]
+        let item = {
+            let mut item = item;
+            if kind == Kind::Box
+                && matches!(
+                    exact_scene::Role::of(role),
+                    Some(exact_scene::Role::Listbox | exact_scene::Role::Tree)
+                )
+            {
+                if row
+                    .layout
+                    .is_some_and(|l| l.direction() == exact_core_plan::Direction::Rtl)
+                {
+                    item.flags |= exact_scene::flag::LAYOUTRTL;
+                }
+                if role == exact_scene::Role::Listbox as u32
+                    && carried_ref
+                        .and_then(|s| carried::column_text(s, PropId::AccessibilityOrientation))
+                        .is_some_and(|s| s.with_str(|word| word == "horizontal"))
+                {
+                    state.0 |= exact_scene::state::HORIZONTALGROUP;
+                }
+            }
+            item
+        };
         #[cfg(exact_mac_combobox)]
         carried::publish_combo_reference(sides, node, kind, role, &row.properties)
             .map_err(fault)?;

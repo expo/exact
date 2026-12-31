@@ -160,6 +160,12 @@ component Home(visitId: string):
               outline="4px solid"
 
 component Deck(visitId: string):
+  state expanded = false
+  state chosen = "Coffee"
+  action choose(name: string):
+    chosen = name
+  action expand:
+    expanded = !expanded
   state hidden = false
   state next = false
   action hide:
@@ -182,6 +188,17 @@ component Deck(visitId: string):
         :focus-visible:
           background-color="#00ff00"
           outline="4px solid #ff00ff"
+      column role="listbox" aria-label="Drinks":
+        for name in ["Tea", "Water", "Coffee", "Cola"] key=name:
+          text name role="option" aria-disabled=(name == "Water") aria-selected=(name == chosen) press=choose(name)
+      column role="tree" aria-label="Files" direction="rtl":
+        button "Folder" role="treeitem" aria-expanded=expanded press=expand
+        if expanded:
+          column role="group":
+            button "Notes" role="treeitem" press=choose("Notes")
+        button "Readme" role="treeitem" appearance="none" width=128 height=44 press=choose("Readme"):
+          :focus-visible:
+            background-color="#00ff00"
       list height=80:
         for title in ["One", "Two"] key=title:
           text title

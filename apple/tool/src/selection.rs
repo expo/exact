@@ -654,6 +654,9 @@ pub const FOCUS_HEADER: &str = r#"typedef struct {
 size_t exact_apple_recovery_order(const ExactFocusCell *, size_t, size_t, size_t *, size_t);
 "#;
 
+pub const CHOICE_HEADER: &str = r#"int64_t exact_apple_choice_key(const void *, uint32_t, const uint32_t *, size_t, uint32_t, const uint8_t *, size_t, bool);
+"#;
+
 mod fields;
 pub(crate) use exact_core_plan::native_tables::textarea_dismissal;
 pub use exact_core_plan::native_tables::uses_field_length as field_length;
@@ -1088,7 +1091,9 @@ pub(crate) use access::{
     access_disabled, accessibility_focus, disclosures, element_access, may_have_role,
     radio_segments, scroll_status, status_announcements,
 };
-pub use access::{accessibility, has_role, key_groups, landmarks, segments, spoken_ranges};
+pub use access::{
+    accessibility, choice_keys, has_role, key_groups, landmarks, segments, spoken_ranges,
+};
 mod keys;
 pub(crate) use keys::{
     canvas_keyboard, custom_controls, key_box, key_canvas, keyboard_controls, separator_base,

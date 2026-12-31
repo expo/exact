@@ -6,6 +6,13 @@ import AppKit
   private(set) var nodes = Set<UInt32>()
   private var fields: [UInt32: any NSAccessibilityProtocol] = [:]
 
+  func controls(_ list: NSView?) -> Bool {
+    guard let list else { return false }
+    return fields.values.contains {
+      ($0.accessibilityLinkedUIElements()?.first as? NSView) === list
+    }
+  }
+
   mutating func applied(_ host: SessionView, _ revision: Revision? = nil) {
     guard let scene = host.snapshot else { return }
     if let revision {

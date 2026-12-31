@@ -7,10 +7,18 @@ private final class RightArrow: UIKey {
   override var modifierFlags: UIKeyModifierFlags { [] }
 }
 
+private final class Letter: UIKey {
+  var text = ""
+  override var characters: String { text }
+  override var charactersIgnoringModifiers: String { text }
+  override var modifierFlags: UIKeyModifierFlags { [] }
+}
+
 private final class GridPress: UIPress {
+  var letter: Letter?
   var origin: UIResponder?
   override var phase: UIPress.Phase { .began }
-  override var key: UIKey? { RightArrow() }
+  override var key: UIKey? { letter ?? RightArrow() }
   override var responder: UIResponder? { origin }
 }
 
@@ -393,7 +401,7 @@ extension AccessibilityChecks {
         failures.append("Kept focus paint on the pooled card")
       }
       press("Start")
-    default:
+    case 22:
       guard let plain = control("Plain"), let finishButton = control("Finish") else {
         return poll()
       }
@@ -405,6 +413,57 @@ extension AccessibilityChecks {
       expect("Finish")
       paint("Finish", [0, 255, 0])
       line(finishButton, -2, [255, 0, 255])
+      guard focus("Tea"), let group = control("Tea")?.focusGroupIdentifier,
+        control("Coffee")?.focusGroupIdentifier == group,
+        control("Folder")?.focusGroupIdentifier != group
+      else {
+        failures.append("No listbox focus group")
+        return finish()
+      }
+      priority("Coffee", "Tea")
+      move(UIKeyCommand.inputDownArrow, "Coffee")
+      move(UIKeyCommand.inputEnd, "Cola")
+      move(UIKeyCommand.inputHome, "Tea")
+      for (letter, target) in [("c", "Coffee"), ("o", "Coffee"), ("l", "Cola")] {
+        let input = GridPress()
+        input.letter = Letter()
+        input.letter?.text = letter
+        host.pressesBegan([input], with: nil)
+        expect(target)
+      }
+      priority("Coffee", "Tea")
+      waitingFor = scene.header.revision
+      step += 1
+      move(" ", "Cola")
+      poll()
+    case 23:
+      priority("Cola", "Coffee")
+      move(UIKeyCommand.inputHome, "Tea")
+      waitingFor = scene.header.revision
+      step += 1
+      move("\r", "Tea")
+      poll()
+    case 24:
+      priority("Tea", "Cola")
+      guard focus("Folder") else {
+        failures.append("No tree focus")
+        return finish()
+      }
+      waitingFor = scene.header.revision
+      step += 1
+      move(UIKeyCommand.inputLeftArrow, "Folder")
+      poll()
+    case 25:
+      move(UIKeyCommand.inputLeftArrow, "Notes")
+      move(UIKeyCommand.inputRightArrow, "Folder")
+      waitingFor = scene.header.revision
+      step += 1
+      move(UIKeyCommand.inputRightArrow, "Folder")
+      poll()
+    default:
+      if control("Notes") != nil { failures.append("The branch stayed open") }
+      move(UIKeyCommand.inputDownArrow, "Readme")
+      paint("Readme", [0, 255, 0])
       if observer() == nil { failures.append("No active look at disposal") }
       host.dispose()
       if observer() != nil { failures.append("Kept the touch observer after disposal") }

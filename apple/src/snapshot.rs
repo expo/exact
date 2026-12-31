@@ -8,6 +8,34 @@ use exact_scene::{Authored, Entry, Font, Node, Role, Side, Snapshot, Table, Text
 use std::collections::BTreeSet;
 #[cfg(all(exact_host_appkit, not(exact_core_no_std)))]
 pub mod ahead;
+
+/// An item id, -1 to leave the key alone, or -2 to press the focused item.
+///
+/// # Safety
+/// The snapshot stays live and unchanged. Both slices are readable for this call.
+#[cfg(exact_choice_keys)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_apple_choice_key(
+    raw: *const c_void,
+    root: u32,
+    ids: *const u32,
+    count: usize,
+    focused: u32,
+    bytes: *const u8,
+    len: usize,
+    typing: bool,
+) -> i64 {
+    use exact_scene::choices::{choice_key, Choice};
+    let Ok(key) = read(bytes, len) else { return -1 };
+    let scene = &(*raw.cast::<Held>()).scene;
+    let stops = core::slice::from_raw_parts(ids, count);
+    match choice_key(scene, root, stops, focused, key, typing) {
+        Choice::Focus(id) => i64::from(id),
+        Choice::Ignore => -1,
+        Choice::Press => -2,
+    }
+}
+
 #[derive(Default)]
 pub struct Held {
     pub(crate) scene: Snapshot,

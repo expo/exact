@@ -9,8 +9,9 @@ impl SwiftHooks {
         self.focus_pairs = reloadable || plan.reads_focus_pairs();
         self.custom_controls = reloadable || selection::custom_controls(plan);
         self.control_focus = reloadable || selection::keyboard_controls(plan, false);
+        self.choice_keys = self.control_focus && (reloadable || selection::choice_keys(plan));
         self.grid_keys =
-            self.control_focus && (reloadable || selection::may_have_role(plan, &["grid"]));
+            self.choice_keys || self.control_focus && selection::may_have_role(plan, &["grid"]);
         self.press_activation =
             self.press_detail || selection::has_role(plan, &["option", "treeitem", "gridcell"]);
         self.key_target = reads("KeyboardEvent", "target");
@@ -32,6 +33,16 @@ impl SwiftHooks {
         files.swift(true, "scene/FocusGroup");
         files.swift(true, "keyboard/ControlFocus");
         files.swift(self.grid_keys, "keyboard/GridKeys");
+        if self.choice_keys {
+            if self.image_companion {
+                *header += &selection::CHOICE_HEADER.replace("exact_apple_", "exact_images_apple_");
+                *swift += "let exact_apple_choice_key = exact_images_apple_choice_key\n";
+            } else {
+                *header += selection::CHOICE_HEADER;
+            }
+            files.swift(true, "scene/ChoiceKeys");
+            files.swift(true, "keyboard/ChoiceCommands");
+        }
         if !(self.shortcuts || self.accessibility_actions || self.paragraph_selection) {
             files.swift(true, "keyboard/CommandTarget");
         }

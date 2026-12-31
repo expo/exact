@@ -1,7 +1,6 @@
 import AppKit
 
-// One Tab stop and arrow keys in a `role="toolbar"` and a `role="grid"`, by the rules of the web
-// (LLP 1172.011 E6). Linked only with such a role.
+// Tab stops in the applied scene (LLP 1172.011 E6).
 
 @MainActor struct MacKeyGroups {
   static let enabled = true
@@ -14,12 +13,12 @@ import AppKit
       ? .dialog : scene.role(id)
   }
 
-  /// Whether an element is in a toolbar or a grid, before the groups are read.
+  /// Whether an element is in a group, before the groups are read.
   private static func grouped(_ scene: Snapshot, _ id: UInt32) -> Bool {
     var at: UInt32? = id
     while let next = at {
       switch role(scene, next) {
-      case .toolbar, .grid: return true
+      case .toolbar, .grid, .listbox, .tree: return true
       case .tablist, .radiogroup, .menu, .dialog: return false
       default: at = UInt32(exactly: scene.parent(next))
       }
@@ -31,9 +30,9 @@ import AppKit
     scene.node(id).map { FocusStop(id: id, generation: $0.generation) }
   }
 
-  /// The control that shows as selected, where Tab enters a grid.
+  /// The control that shows as selected, where Tab enters a group.
   private static func selected(_ group: FocusGroup, _ scene: Snapshot) -> FocusStop? {
-    guard group.grid else { return nil }
+    guard group.grid || [.listbox, .tree].contains(scene.role(group.id)) else { return nil }
     return group.stops.first { stop in
       var at: UInt32? = stop.id
       while let id = at, id != group.id {
@@ -78,7 +77,8 @@ import AppKit
       if let known = places[id] { return known }
       var at: Place = UInt32(exactly: scene.parent(id)).map(place) ?? (nil, nil, nil)
       switch Self.role(scene, id) {
-      case .toolbar, .grid: at = (id, nil, nil)
+      case .listbox where host.comboboxes.controls(host.views[id]): at = (nil, nil, nil)
+      case .toolbar, .grid, .listbox, .tree: at = (id, nil, nil)
       case .tablist, .radiogroup, .menu, .dialog: at = (nil, nil, nil)
       case .row where at.group != nil: at = (at.group, id, nil)
       case .gridcell, .columnheader, .rowheader: if at.row != nil && at.cell == nil { at.cell = id }
@@ -99,12 +99,15 @@ import AppKit
         let node = scene.node(id), takes(node), !isAppToolbarChromeNode(scene, id),
         shown(id) != nil
       else { continue }
-      let grid = scene.role(owner) == .grid
+      let role = scene.role(owner)
+      let choice = role == .listbox || role == .tree
+      if choice && scene.role(id) != (role == .tree ? .treeitem : .option) { continue }
+      let grid = role == .grid
       if grid && at.cell == nil { continue }
       // A hidden member stays out of the Tab loop as well as the arrow order.
       let stop = FocusStop(id: id, generation: node.generation)
       owners[stop] = owner
-      if scene.isAccessibilityHidden(id) { continue }
+      if scene.isAccessibilityHidden(id) || choice && choiceHidden(scene, id, owner) { continue }
       var entry = found[owner] ?? (FocusGroup(id: owner, grid: grid), [:], [:])
       let (row, cell) = (grid ? at.row! : owner, grid ? at.cell! : id)
       let line = entry.rows[row] ?? entry.group.rows.count
@@ -133,6 +136,12 @@ import AppKit
     for (id, entry) in found {
       var group = entry.group
       let live = Set(group.stops)
+      if [.listbox, .tree].contains(scene.role(id)),
+        live.allSatisfy({ (macTabRank(scene, $0.id) ?? 0) < 0 })
+      {
+        for stop in live { owners.removeValue(forKey: stop) }
+        continue
+      }
       let old = last[id]
       let near = old.flatMap { old in old.stop.map { [$0] + old.near($0) } } ?? []
       group.stop =
@@ -149,7 +158,7 @@ import AppKit
     return node.flags & SceneFlag.pressable != 0 && !isFormControlSceneKind(node.kind)
   }
 
-  private static func focus(
+  static func focus(
     _ stop: FocusStop, _ host: SessionView, keyboard: Bool = true, reveal: Bool = true
   ) -> Bool {
     guard let scene = host.snapshot, scene.node(stop.id)?.generation == stop.generation,
@@ -166,15 +175,24 @@ import AppKit
     _ event: NSEvent, _ session: @autoclosure () -> SessionView?, in window: NSWindow?
   ) -> Bool {
     let keys: [NSEvent.SpecialKey] = [.upArrow, .downArrow, .leftArrow, .rightArrow, .home, .end]
-    guard event.type == .keyDown, let key = event.specialKey, keys.contains(key),
+    guard event.type == .keyDown,
+      event.specialKey.map(keys.contains) == true || choiceEvent(event),
       let host = session(), macInputWindow(host) === window,
       let scene = host.snapshot, let id = host.activeFocusedMacNodeId(), grouped(scene, id)
     else { return false }
-    let ends = key == .home || key == .end
-    let modifiers = event.modifierFlags.intersection([.shift, .control, .option, .command])
     host.rebuildKeyViewLoopIfNeeded()
     guard let stop = stop(scene, id), let owner = host.keyGroups.owners[stop],
-      let group = host.keyGroups.groups[owner], let at = group.around(stop),
+      let group = host.keyGroups.groups[owner]
+    else { return false }
+    if [.listbox, .tree].contains(scene.role(owner)) {
+      guard choiceCommand(event, host, scene, group, stop) else { return false }
+      _ = host.dispatchMacKeyEvent(event, toWorld: false)
+      return true
+    }
+    guard let key = event.specialKey, keys.contains(key) else { return false }
+    let ends = key == .home || key == .end
+    let modifiers = event.modifierFlags.intersection([.shift, .control, .option, .command])
+    guard let at = group.around(stop),
       modifiers.isEmpty || modifiers == .control && ends && group.grid
     else { return false }
     let across = key == .leftArrow || key == .rightArrow
@@ -232,7 +250,12 @@ import AppKit
   static func recover(_ held: Held?, _ host: SessionView) {
     guard let held, let scene = host.snapshot, let owner = macInputWindow(host) else { return }
     let same = scene.node(held.stop.id)?.generation == held.stop.generation
-    if same, host.keyView(held.stop.id, in: scene, owner: owner) != nil { return }
+    if same, host.keyView(held.stop.id, in: scene, owner: owner) != nil,
+      ![.option, .treeitem].contains(scene.role(held.stop.id))
+        || !choiceHidden(scene, held.stop.id, held.stop.id)
+    {
+      return
+    }
     let responder = owner.firstResponder
     guard
       responder === owner || responder === host || responder === owner.contentView

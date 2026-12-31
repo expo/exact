@@ -47,6 +47,7 @@ paths = [
     "apple/restart/Route.swift",
     "apple/reveal",
     "apple/scene/FocusGroup.swift",
+    "apple/scene/ChoiceKeys.swift",
     "apple/scene/GeometryObservers.swift",
     "apple/scene/MenuImage.swift",
     "apple/scene/MenuLabels.swift",
