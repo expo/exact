@@ -202,7 +202,7 @@ impl OwnedEmulator {
             avd_dir,
             child: Some(child),
         };
-        owned.wait_boot(Duration::from_secs(240));
+        owned.wait_boot(Duration::from_secs(480));
         owned
     }
 
@@ -631,12 +631,6 @@ fn phone_check_runs_every_service_on_android_emulator() {
 
     let mut results = Vec::new();
 
-    // Probe 1: Timers & Random
-    tap_button(serial, "timers", "1. Timers");
-    let timers = wait_status(serial, "TIMERS OK", Duration::from_secs(20));
-    eprintln!("ANDROID timers: TIMERS OK | {timers}");
-    results.push(format!("timers: TIMERS OK | {timers}"));
-
     // Probe 2: App Life & Finish Task (Android 12+ refusal + real background/foreground cycle)
     tap_button(serial, "life", "2. App Life");
     let life1 = wait_status(serial, "LIFE OK", Duration::from_secs(20));
@@ -644,8 +638,32 @@ fn phone_check_runs_every_service_on_android_emulator() {
         life1.contains("E_UNSUPPORTED") || life1.contains("refused"),
         "expected Android 12+ begin_background_task refusal: {life1}"
     );
-    let _ = adb(serial, &["shell", "input", "keyevent", "KEYCODE_HOME"]);
-    thread::sleep(Duration::from_millis(1000));
+
+    // Change the displayed result so the second life check cannot read the first one.
+    // Probe 1: Timers & Random
+    tap_button(serial, "timers", "1. Timers");
+    let timers = wait_status(serial, "TIMERS OK", Duration::from_secs(20));
+    eprintln!("ANDROID timers: TIMERS OK | {timers}");
+    results.push(format!("timers: TIMERS OK | {timers}"));
+
+    let (ok, _, err) = adb(serial, &["shell", "input", "keyevent", "KEYCODE_HOME"]);
+    assert!(ok, "press Home: {err}");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let (ok, events, err) = adb(
+            serial,
+            &["logcat", "-b", "events", "-d", "-s", "wm_on_stop_called"],
+        );
+        assert!(ok, "read activity stops: {err}");
+        if events.contains("exact.android.ExactActivity") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "ExactActivity did not stop: {events}"
+        );
+        thread::sleep(Duration::from_millis(100));
+    }
     // Resume the existing backgrounded ExactActivity (same as tapping its launcher icon) so
     // onStop -> Background and onStart -> Foreground arrive on the same session.
     let _ = adb(
@@ -664,7 +682,6 @@ fn phone_check_runs_every_service_on_android_emulator() {
             ACTIVITY,
         ],
     );
-    thread::sleep(Duration::from_millis(600));
     tap_button(serial, "life", "2. App Life");
     let life2 = wait_status(serial, "LIFE OK", Duration::from_secs(20));
     let seen = life2.split("seen=[").nth(1).unwrap_or("");
