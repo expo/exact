@@ -112,15 +112,17 @@ ${actions}
   await shows('about', '/about');
 });
 
-for (const [what, slug, body] of [
+for (const [what, slug, body, state = ''] of [
   ['does nothing', 'address-ignored', ''],
   ['makes a move that the router refuses', 'address-refused', 'nav = replace(nav, url)'],
+  ['fails while forwarding the link', 'address-failed', `zero = url == "/about" ? 1 / zero : 0
+    nav = push(nav, url)`, '  state zero = 0\n'],
 ]) published(`a built page stays when its navigate action ${what}`, slug, `routes nav:
   home "/" render=build
   about "/about" render=build
   notfound render=build
 component App:
-  action follow(url: string):
+${state}  action follow(url: string):
     ${body}
   view:
     main navigationKey=\`\${top(nav).id}\` navigate=follow:
@@ -137,6 +139,32 @@ component App:
   const [tab] = await Promise.all([page.context().waitForEvent('page'), about.click({button: 'middle'})]);
   await heading(tab, 'about');
   await tab.close();
+});
+
+published('a field can blur while the navigate action leaves the page in place', 'address-blur', `routes nav:
+  home "/" render=build
+  about "/about" render=build
+  notfound render=build
+component App:
+  state saved = false
+  action save:
+    saved = true
+  action follow(url: string):
+  view:
+    main navigationKey=\`\${top(nav).id}\` navigate=follow:
+      h1 top(nav).name
+      input blur=save aria-label="Draft"
+      link "About" href=path("about")
+      if saved:
+        text "Saved"
+`, '/', async page => {
+  const home = page.url();
+  await page.getByRole('textbox').focus();
+  await page.getByRole('link', {name: 'About'}).click();
+  await page.waitForFunction(() => navigation.entries().length === 2 && !navigation.transition);
+  await page.getByText('Saved').waitFor();
+  await heading(page, 'home');
+  expect(page.url()).toBe(home);
 });
 
 // The page at the link has a file of its own, which the click on the link loads.

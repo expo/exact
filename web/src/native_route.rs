@@ -1,4 +1,4 @@
-//! A native document is proved from a cold SSR snapshot and navigate action probe.
+//! A cold render and the instructions of each `navigate` action determine whether a page can stay static.
 use crate::plan::Plan;
 use exact_core_engine::DevStyleSnapshot;
 use exact_kernel_style::PropId;
@@ -497,22 +497,6 @@ fn active_timer_task(plan: &Plan, snap: &DevStyleSnapshot) -> Option<Option<Stri
     best.map(|(_, name)| Some(name))
 }
 
-/// Whether every `navigate` action opens the address of the link and at most sets states to their
-/// starting values, which the document that opens has anyway.
-fn passes_links(plan: &Plan, runner: &DevStyleSnapshot, persisted: &BTreeSet<u32>) -> bool {
-    use Opcode::*;
-    let bodies = (plan.handlers.iter())
-        .filter(|handler| handler.event == EventKind::Navigate)
-        .map(|handler| plan.action(handler.action).body)
-        .collect();
-    crate::regions::native_navigation(plan, runner) == Ok(true)
-        && !plan.any_instruction(bodies, |op| match op.op {
-            StoreSlot => persisted.contains(&(op.args[0] as u32)),
-            Refresh | MoreResource | RetryResource | Send | SendKey | Command => true,
-            _ => false,
-        })
-}
-
 pub(crate) fn prove(
     plan: &Plan,
     map: &contract::SourceMap,
@@ -681,7 +665,7 @@ pub(crate) fn prove(
             }
         }
     }
-    if let Some(target) = followed.filter(|_| !passes_links(plan, runner, persisted)) {
+    if let Some(target) = followed.filter(|_| crate::regions::redirects(plan)) {
         return Proof::Refused(Reason::LinkAction { target });
     }
     let bindings = visible_sites
