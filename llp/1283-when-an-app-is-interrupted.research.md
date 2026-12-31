@@ -33,7 +33,7 @@ This document collects what standards, platforms, research and working code say,
 
 | Interruption | Built | Designed, not built | Found in neither |
 |---|---|---|---|
-| Connection drops | Six kinds of failure. `Unsent` proves no server has the request; a lost write reports `unknown`. `exact verify` fails each request, and delivers replies late, twice and out of order | A durable operation with the outcome `unknown` (LLP 1172.000 E13) | Host mappings that prove a request was not sent |
+| Connection drops | Six kinds of failure. `Unsent` proves no server has the request; a lost write reports `unknown`. `exact verify` fails each request, and delivers replies late, twice and out of order | A durable operation with the outcome `unknown` (LLP 1172.000 E13) | Android and Apple mappings that prove a request was not sent |
 | The system ends the app | `persist`. On Android, a write waits until `persist` values are on disk. Screens return on iOS and Android | An outbox, outcomes that survive a relaunch, and tests that end the app suddenly (LLP 1172.009 E15, LLP 1209.000 D1 and §3) | A case in `exact verify` that ends the app in the middle of a write |
 | Update, then rollback | Return to the last good release after two failed launches. Publishing checks collections and shared `persist` states in both directions | Migrations (LLP 1172.014 E4) | — |
 | Sign-out | Late replies are dropped. Collections and, in some apps, `persist` values are kept per account | Waiting writes are kept, and counted for the person before sign-out (LLP 1209.000 D1) | — |
@@ -41,7 +41,7 @@ This document collects what standards, platforms, research and working code say,
 
 Two facts in the code matter most:
 
-- `FailureKind` in `engine/api/src/lib.rs` has `Network`, `Timeout`, `Refused`, `Status`, `Decode` and `Unsent`. `Unsent` requires proof that no server has the request: none received all of it, or the only server that did refused it with 401. `Network` leaves the write unknown. Hosts still report `Network` unless they can prove otherwise.
+- `FailureKind` in `engine/api/src/lib.rs` has `Network`, `Timeout`, `Refused`, `Status`, `Decode` and `Unsent`. `Unsent` requires proof that no server has the request: none received all of it, or the only server that did refused it with 401. `Network` leaves the write unknown. The web, Linux, Windows and the terminal give this proof; a host that cannot reports `Network`.
 - A `persist` record reads fields by name, including nested records. New fields take defaults, `none` or `[]`; an unreadable value starts from the declared value ([Data](../docs/site/pages/data.md)). Preparation compares both plans and refuses a shared state that either release cannot read. An installed host built before this rule still needs an equal shape.
 
 ## Not sent, or unknown

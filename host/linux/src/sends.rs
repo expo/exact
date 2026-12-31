@@ -354,11 +354,7 @@ impl Sends {
                         | ureq::Error::HostNotFound
                         | ureq::Error::Timeout(ureq::Timeout::Resolve | ureq::Timeout::Connect),
                     ) => false,
-                    Err(ureq::Error::Io(e))
-                        if e.kind() == std::io::ErrorKind::ConnectionRefused =>
-                    {
-                        false
-                    }
+                    Err(error) if crate::http_agent::unsent(error) => false,
                     _ => true,
                 };
                 drop(attempt);
