@@ -635,6 +635,12 @@ component App:
 cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,web-links,picture-cache,wayland-desktop --bins
 ```
 
+An app whose [answers come from Rust](../rust-data.md#live-queries) needs its own presenter. If it also sends with POST, write `sends` for `reads`.
+
+```sh
+cargo install --locked --profile linux --path host/linux --features query-clock,commands,reads,web-links,picture-cache --bin exact-linux-query-commands
+```
+
 An app that [signs in](../sign-in.md) with an account partition leaves out `account`, and needs `account` among the features. Its sources send `{secret:…}` in `Authorization`.
 
 `exact check linux` refuses `pictureCache` in an app with sample rows, a collection or an `app.ts` without sign-in, compiled app code, native modules, the clipboard, live activities, `exactDelivery()`, signed updates, server regions or a game.
