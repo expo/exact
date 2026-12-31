@@ -1,5 +1,5 @@
 /*route-scroll{*/addEventListener('pagehide',()=>historyEntry().getState()?.scope===routeScope&&routeCapture());/*}else{*//*}route-scroll*/
-/*continuation{*//*}else{*/navigation.addEventListener('navigate',/*private-rows{*/e=>{if(e.navigationType!=='replace'||!e.destination.sameDocument)routeCapture(e);}/*}else{*/routeCapture/*}private-rows*/);/*}continuation*/
+/*continuation{*//*}else{*//*embed-leave{*/routeOnLeave(routeCapture);/*}else{*/navigation.addEventListener('navigate',/*private-rows{*/e=>{if(e.navigationType!=='replace'||!e.destination.sameDocument)routeCapture(e);}/*}else{*/routeCapture/*}private-rows*/);/*}embed-leave*//*}continuation*/
 /*native-pop{*//*owner-kept{*//*}else{*//*recent-push{*/let recentPush;
 /*}else{*//*}recent-push*//*}owner-kept*/function routeTarget([id,,path]){
   const at=historyEntry().index,url=location.origin+path;

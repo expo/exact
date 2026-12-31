@@ -1423,3 +1423,37 @@ unsafe fn shortcut(desktop: &HSTRING, program: &Path) -> Result<()> {
 #[cfg(feature = "modules")]
 #[path = "support/queries.rs"]
 mod queries;
+
+#[cfg(feature = "standard")]
+#[test]
+#[ignore = "requires a signed-in Windows session for UI Automation"]
+fn visibility_removes_the_closed_drawer_from_automation() -> Result<()> {
+    const PAGE: &str = r#"component Drawer:
+  state open = true
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Menu" press=toggle
+      column visibility=(open ? "visible" : "hidden") transition="visibility 0s 600ms":
+        button "Settings" press=toggle
+      button "After" press=toggle
+"#;
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        let window = Window::open_dev(desktop, program)?;
+        window.shows("Settings");
+        let top = area(&window, "After").top;
+        window.press("Menu")?;
+        until("Settings to leave the tree", || {
+            let names = window.names().ok()?;
+            (!names.iter().any(|n| n.to_string() == "Settings")
+                && names.iter().any(|n| n.to_string() == "After"))
+            .then_some(())
+        });
+        assert_eq!(area(&window, "After").top, top);
+        window.press("Menu")?;
+        window.shows("Settings");
+        window.close()
+    }
+    packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), PAGE, check)
+}

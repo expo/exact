@@ -32,6 +32,8 @@ path = "tests/wake_allocations.rs"
 desktop-capture = []
 # A vector takes the platform colours that its host resolves.
 vector-roles = []
+# The uniform renderer draws the page: a control in a drawn button says its ink.
+uniform = []
 # The painted ranges of a field, for a host in the engine's process.
 field-decorations = ["dep:serde_json", "exact-core-plan/field-decorations"]
 # The rows of a drawing hold what state gives its shapes, for a host in the engine's process.
