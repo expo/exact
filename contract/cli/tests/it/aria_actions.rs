@@ -54,9 +54,12 @@ fn every_host_with_the_attribute_takes_it_on_an_element_that_is_pressed() {
         let source = PLAYER.replace(listen, element);
         assert_ne!(source, PLAYER);
         let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
-        for host in ["linux", "windows"] {
-            contract::check_plan_target(&plan, host, Some(&map), path)
-                .unwrap_or_else(|e| panic!("{host}: {element}: {}", e[0]));
+        let hosts = contract::MODULE_TARGETS.iter();
+        for host in hosts.filter(|host| **host != "tvos") {
+            for map in [Some(&map), None] {
+                contract::check_plan_target(&plan, host, map, path)
+                    .unwrap_or_else(|e| panic!("{host}: {element}: {}", e[0]));
+            }
         }
     }
 }

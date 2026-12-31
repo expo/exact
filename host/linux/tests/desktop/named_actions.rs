@@ -284,10 +284,16 @@ fn a_button_and_a_link_offer_their_click_and_what_they_name() {
             let focused = gtk4::AccessiblePlatformState::Focused;
             assert!(widget.platform_state(focused), "{id}");
         }
-        let role = |at: usize| widgets[at].accessible_role();
         use gtk4::AccessibleRole as Ar;
-        let roles = [Ar::Button, Ar::Button, Ar::Link, Ar::Button, Ar::Option];
-        assert_eq!([0, 1, 2, 3, 4].map(role), roles);
+        let roles = widgets.each_ref().map(|widget| widget.accessible_role());
+        let [link, option] = [Ar::Link, Ar::Option];
+        assert_eq!(
+            roles,
+            [Ar::Button, Ar::Button, link, Ar::Button, option, Ar::Button]
+        );
+        let has = |at: usize, state| gtk4::test_accessible_has_state(&widgets[at], state);
+        assert!(has(4, gtk4::AccessibleState::Selected));
+        assert!(has(5, gtk4::AccessibleState::Expanded));
         // What a button holds stays in the tree of a screen reader.
         assert!(widgets[3].first_accessible_child().is_some());
     }
