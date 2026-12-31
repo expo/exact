@@ -11,6 +11,7 @@ pub(super) struct Build {
     record: BuildRecord,
     bundle: PathBuf,
     digest: [u8; 32],
+    admission_refused: Cell<bool>,
     missing: Cell<usize>,
     missing_styles: Cell<usize>,
     missing_kinds: Cell<usize>,
@@ -54,6 +55,7 @@ impl Build {
             record,
             bundle: bundle.to_owned(),
             digest,
+            admission_refused: Cell::new(false),
             missing: Cell::new(0),
             missing_styles: Cell::new(0),
             missing_kinds: Cell::new(0),
@@ -83,6 +85,12 @@ impl Build {
     }
 
     pub fn receipt(&self, mut out: Outcome) -> Outcome {
+        if self.admission_refused.get() {
+            // UIKit rejected the plan before any build-specific comparisons ran.
+            let mut out = unchecked(out);
+            out.result["ios_admission"] = json!({"status":"refused"});
+            return out;
+        }
         let bodies = self.missing.get();
         let styles = self.missing_styles.get();
         let kinds = self.missing_kinds.get();
@@ -152,7 +160,9 @@ impl PlanCheck for Build {
         let plan = exact_plan::Plan::decode(bytes)
             .map_err(|e| format!("Cannot read hello.plan ({e:?}). Rebuild the candidate."))?;
         let (links, host) = contract::target_links("ios", &plan);
-        links.admit_update::<true, { u32::MAX }>(host, &plan)?;
+        links
+            .admit_update::<true, { u32::MAX }>(host, &plan)
+            .inspect_err(|_| self.admission_refused.set(true))?;
         let recovery = (!self.record.links.native_controls)
             .then(|| exact_plan::Plan::decode(prior).ok())
             .flatten();
@@ -254,6 +264,7 @@ fn ios_update_checks_target_admission_even_when_the_build_has_a_length_reader() 
         record,
         bundle: PathBuf::new(),
         digest: [0; 32],
+        admission_refused: Cell::default(),
         missing: Cell::default(),
         missing_styles: Cell::default(),
         missing_kinds: Cell::default(),

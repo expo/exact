@@ -73,7 +73,12 @@ const LINKS: exact_core_plan::Links = {
 pub(super) const LINKS: exact_core_plan::Links = {
     #[cfg(all(
         exact_core_product,
-        any(exact_field_decorations, exact_inline_atoms, exact_check_update)
+        any(
+            exact_field_decorations,
+            exact_inline_atoms,
+            exact_delivery_check,
+            exact_check_update
+        )
     ))]
     let app: exact_core_plan::Links = include!(env!("EXACT_CORE_LINKS"));
     #[cfg(all(exact_core_product, any(exact_field_decorations, exact_inline_atoms)))]
@@ -81,7 +86,7 @@ pub(super) const LINKS: exact_core_plan::Links = {
     #[cfg(not(all(exact_core_product, any(exact_field_decorations, exact_inline_atoms))))]
     let columns = None;
     let links = drawing_links(cfg!(any(exact_orientationlock, test)), columns);
-    #[cfg(all(exact_core_product, exact_check_update))]
+    #[cfg(all(exact_core_product, any(exact_delivery_check, exact_check_update)))]
     let links = drawing_delivery_links(links, app);
     // Hostless tests take the sound operations without a player.
     #[cfg(not(exact_core_product))]
@@ -163,7 +168,10 @@ fn drawing_update_keeps_the_session_selection_and_the_products_kinds() {
     assert_eq!((SESSION_DATA, SESSION_SELECTION), (true, u32::MAX));
 }
 
-#[cfg(any(test, all(exact_apple_world, exact_check_update)))]
+#[cfg(any(
+    test,
+    all(exact_apple_world, any(exact_delivery_check, exact_check_update))
+))]
 const fn drawing_delivery_links(
     drawing: exact_core_plan::Links,
     product: exact_core_plan::Links,
@@ -433,7 +441,11 @@ pub(super) fn decode<const TABLES: u128>(
 ///
 /// # Safety
 /// The two inputs are readable for their given lengths and the output can hold `capacity` bytes.
-#[cfg(any(exact_delivery_check, exact_check_update))]
+#[cfg(any(
+    exact_delivery_check,
+    exact_check_update,
+    all(target_os = "ios", not(exact_core_product))
+))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_apple_check_update(
     bytes: *const u8,
