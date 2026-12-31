@@ -299,9 +299,9 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     (self.window, self.sessionView) = (win, view)
     registerAppWindow(self, win, sessionId: 1)
     installMacWorkspace(win, view)
-    attachMacServices(win, view)
-
     view.bootIfNeeded()
+    // Without an early store, boot creates the services that attach here.
+    attachMacServices(win, view)
     if !macosHasMultiWindow { planData = Data() }
     // Ordering even a background window can clamp its size to the screen.
     win.layoutIfNeeded()
@@ -475,9 +475,11 @@ extension ExactMacAppDelegate {
   func replacePrimarySession(_ view: SessionView) { sessionView = view }
 }
 
+@inline(__always) private func mountPreview(_: NSWindow, _: some NSView) -> Bool { false }
+
 @MainActor func mountMacSession(_ view: SessionView, in win: ExactWindow) {
   view.autoresizingMask = [.width, .height]
   if let explicitAppearance = win.appearance { view.appearance = explicitAppearance }
-  placeMacPage(win, view)
+  if !mountPreview(win, view) { placeMacPage(win, view) }
   (win.sessionView, win.initialFirstResponder) = (view, view)
 }

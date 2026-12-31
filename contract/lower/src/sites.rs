@@ -8,7 +8,7 @@ use contract_syntax::{Component, Expanded, Expr, Instance, Node, Span};
 use contract_types::{Ref, Scope, Shapes, Ty};
 use exact_kernel_style::StyleId;
 use exact_plan::{BindingKind, BindingsRow};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Source information requested by the publication.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -202,8 +202,8 @@ pub struct Sites {
     /// For the web, which writes a repeated function once.
     pub expansions: Expansions,
     pub(crate) current_action: Option<exact_plan::ActionsId>,
-    pub(crate) focus_stores: BTreeSet<exact_plan::ActionsId>,
-    reads_saved_focus: bool,
+    pub(crate) event_stores: BTreeMap<&'static str, BTreeSet<exact_plan::ActionsId>>,
+    saved_fields: BTreeSet<&'static str>,
     /// Suppression checkboxes, once per declaration.
     pub alert_checkboxes: std::collections::BTreeSet<Span>,
     /// First button receiving an ordered snapshot of row keys.
@@ -220,12 +220,16 @@ pub struct Sites {
     pub page_task: Option<Span>,
     /// First use of the choice to hide a split's pane, and its spelling.
     pub pane_choice: Option<(String, Span)>,
+    /// First width or bound on an inspector column.
+    pub inspector_width: Option<Span>,
     /// First preferred width requested by a form sheet.
     pub form_width: Option<Span>,
     /// First explicit placement on a sheet route.
     pub sheet_placement: Option<Span>,
     /// First call that copies a mounted picture.
     pub copy_image: Option<Span>,
+    /// The literal canvas argument of each motion request, independent of its mutation key.
+    pub motion_canvases: std::collections::BTreeMap<(exact_plan::ActionsId, usize), String>,
     /// Calls that can share app files. A computed list has no literal entries.
     pub share_files:
         std::collections::BTreeMap<(exact_plan::ActionsId, usize), Vec<(Span, String)>>,
@@ -236,8 +240,8 @@ pub struct Sites {
         std::collections::BTreeMap<(exact_plan::ActionsId, usize), (Span, Option<String>)>,
     /// A grip that offers both copy and move.
     pub reorder_copy: Option<Span>,
-    /// The `files=` of each `DataTransfer`, for a host that starts no drags.
-    pub drag_files: Vec<Span>,
+    /// Each file list and the optional public field offered with it.
+    pub drag_files: Vec<(Span, Option<&'static str>)>,
     /// What the source says about the paths in them.
     pub drag_paths: Vec<DragPath>,
     /// The rows that a press gives a named child, for the hosts that leave them out.
@@ -246,8 +250,6 @@ pub struct Sites {
     pub atoms: Option<Span>,
     /// First node whose atoms no native host draws: those without `atomFaces`.
     pub undrawn_atoms: Option<Span>,
-    /// First `textarea` with atoms and either Markdown or `atompress`, which Android refuses.
-    pub apple_atoms: Option<Span>,
     /// First field whose decorations change its font, with the name of one and its property.
     pub decoration_font: Option<(Span, String, &'static str)>,
     /// The `::backdrop` of each dialog that has one, for host admission.
@@ -365,8 +367,12 @@ pub struct Sites {
     pub interest: Option<Span>,
     /// First `aria-actions`, for host admission.
     pub access_actions: Option<Span>,
+    /// First one on an element that has a press or a link of its own.
+    pub pressed_access_actions: Option<Span>,
     /// First `lang`, for host admission.
     pub text_language: Option<Span>,
+    /// First bottom bar that reserves room on a sibling scroller.
+    pub bottom_bar: Option<Span>,
     /// First `-exact-scroller-style`, for host admission.
     pub scroller_style: Option<Span>,
     /// First `-exact-scroll-clip-margin`, for host admission.
@@ -554,6 +560,55 @@ pub(crate) fn carries(event: &str, ty: &Ty, shapes: &Shapes) -> bool {
     visit(event, ty, shapes, &mut BTreeSet::new())
 }
 
+/// Compact the plan's strings. The bytes of a body name its strings by id, so the functions
+/// expanded in it move to the new bytes.
+pub(crate) fn compact_strings(plan: &mut exact_plan::Plan, sites: Option<&mut Sites>) {
+    let mut none = Expansions::new();
+    let expansions = sites.map_or(&mut none, |sites| &mut sites.expansions);
+    let mut held = Vec::new();
+    if !expansions.is_empty() {
+        plan.each_code(&mut |code| {
+            if let Some(functions) = expansions.remove(plan.code(code)) {
+                held.push((code, functions));
+            }
+        });
+    }
+    plan.compact_strings();
+    for (code, functions) in held {
+        expansions.insert(plan.code(code).to_vec(), functions);
+    }
+}
+
+#[test]
+fn compact_strings_keeps_the_functions_expanded_in_a_body() {
+    use exact_plan::{asm, builder::PlanBuilder, TypeKind};
+    let mut b = PlanBuilder::new(1, 0);
+    let ty = b.primitive(TypeKind::String);
+    b.str("dead");
+    let mut body = asm::Asm::new();
+    body.str(b.str("live"));
+    let function = asm::Expansion {
+        start: 0,
+        end: body.position(),
+        locals: 0,
+        params: Vec::new(),
+        result: TypeKind::String,
+    };
+    body.expansions.push(function.clone());
+    let init = b.code(body);
+    b.slot("title", ty, init);
+    let mut sites = Sites {
+        expansions: std::mem::take(&mut b.expansions),
+        ..Sites::default()
+    };
+    let mut plan = b.finish().unwrap();
+    let before = plan.code(init).to_vec();
+    compact_strings(&mut plan, Some(&mut sites));
+    assert_ne!(plan.code(init), before);
+    let expected = Expansions::from([(plan.code(init).to_vec(), vec![function])]);
+    assert_eq!(sites.expansions, expected);
+}
+
 impl Sites {
     pub(crate) fn compare_events(&mut self, a: &Ty, b: &Ty, shapes: &Shapes, span: Span) {
         // Comparing an option with none never inspects its payload.
@@ -573,16 +628,18 @@ impl Sites {
             ("MouseEvent", "offsetX") => "MouseEvent.offsetX",
             ("MouseEvent", "offsetY") => "MouseEvent.offsetY",
             ("MouseEvent", "detail") => "MouseEvent.detail",
-            ("FocusEvent", "within") => {
-                self.reads_saved_focus |= !matches!(source, Some((Expr::Ident(name, _), scope))
-                    if matches!(scope.lookup(name), Some((Ref::Param(_), _))));
-                "FocusEvent.within"
-            }
+            ("FocusEvent", "within") => "FocusEvent.within",
             _ => match contract_types::optional_field(shape, field) {
                 Some(i) => contract_types::OPTIONAL_EVENT_FIELDS[i],
                 None => return,
             },
         };
+        if matches!(shape, "FocusEvent" | "PointerEvent")
+            && !matches!(source, Some((Expr::Ident(name, _), scope))
+                if matches!(scope.lookup(name), Some((Ref::Param(_), _))))
+        {
+            self.saved_fields.insert(name);
+        }
         let read = self.event_fields.entry(name).or_insert_with(|| EventField {
             first: span,
             actions: Default::default(),
@@ -593,31 +650,31 @@ impl Sites {
         }
     }
 
-    pub(crate) fn connect_saved_focus(&mut self, plan: &exact_plan::Plan) {
-        let Some(read) = self.event_fields.get_mut("FocusEvent.within") else {
-            return;
-        };
-        if self.focus_stores.is_empty() {
-            return;
-        }
-        // A parameter can also receive a saved event through an authored
-        // argument or a component callback. A direct listener alone cannot.
-        if self.reads_saved_focus
-            || plan.handlers.iter().any(|h| {
-                read.actions.contains(&h.action)
-                    && plan
-                        .action(h.action)
-                        .params
-                        .iter()
-                        .take(h.args.len as usize)
-                        .any(|p| plan.str(plan.type_(plan.param(p).ty).name) == "FocusEvent")
-            })
-            || plan
-                .component_use_actions
-                .iter()
-                .any(|a| read.actions.contains(&a.target))
-        {
-            read.actions.append(&mut self.focus_stores);
+    pub(crate) fn connect_saved_events(&mut self, plan: &exact_plan::Plan) {
+        for (&name, read) in &mut self.event_fields {
+            let (record, _) = name.split_once('.').expect("qualified event field");
+            let Some(stores) = self.event_stores.get(record) else {
+                continue;
+            };
+            // A parameter can also receive a saved event through an authored
+            // argument or a component callback. A direct listener alone cannot.
+            if self.saved_fields.contains(name)
+                || plan.handlers.iter().any(|h| {
+                    read.actions.contains(&h.action)
+                        && plan
+                            .action(h.action)
+                            .params
+                            .iter()
+                            .take(h.args.len as usize)
+                            .any(|p| plan.str(plan.type_(plan.param(p).ty).name) == record)
+                })
+                || plan
+                    .component_use_actions
+                    .iter()
+                    .any(|a| read.actions.contains(&a.target))
+            {
+                read.actions.extend(stores);
+            }
         }
     }
 

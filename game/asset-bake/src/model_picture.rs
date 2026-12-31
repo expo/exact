@@ -1,7 +1,7 @@
 //! Colour pictures are resampled and filtered in linear light before storage.
 
 use crate::{compress, Fault, Seeds};
-use exact_game_asset::model_picture::{self, Encoding};
+use exact_game_asset::model_picture::{self, Encoding, USUAL};
 use exact_game_asset::AssetBundle;
 use exact_game_glb::picture::{build_rgba_chain, first_level, picture_fault, resample};
 
@@ -20,30 +20,41 @@ pub fn bake_encoded(
     seeds: Seeds,
 ) -> Result<Vec<u8>, Fault> {
     if bytes.starts_with(&compress::KTX2_MAGIC) {
-        let (found, record) = compress::ingest_ktx2(bytes, srgb)?;
-        if found != encoding {
-            return Err(Fault::new(
-                "A-model-picture",
-                format!("KTX2 encoding `{found:?}` does not match requested `{encoding:?}`"),
-                "supply a KTX2 matching the requested encoding, or encode from PNG",
-            ));
-        }
-        return Ok(record);
+        return bake_ktx2_as(bytes, srgb, encoding, USUAL);
     }
-    let (size, all) = build_rgba_chain(bytes, srgb, seeds)?;
+    let (size, all) = build_rgba_chain(bytes, srgb, USUAL, seeds)?;
     compress::encode_chain(&all, size, srgb, encoding)
+}
+
+/// The record of a KTX2 file, which must hold `encoding` at no more than
+/// `largest` pixels a side.
+pub(crate) fn bake_ktx2_as(
+    bytes: &[u8],
+    srgb: bool,
+    encoding: Encoding,
+    largest: u32,
+) -> Result<Vec<u8>, Fault> {
+    let (found, record) = compress::ingest_ktx2(bytes, srgb, largest)?;
+    if found != encoding {
+        return Err(Fault::new(
+            "A-model-picture",
+            format!("KTX2 encoding `{found:?}` does not match requested `{encoding:?}`"),
+            "supply a KTX2 matching the requested encoding, or encode from PNG",
+        ));
+    }
+    Ok(record)
 }
 
 /// Validates and converts an uncompressed, top-left, complete-mip KTX2 file
 /// (`ASTC 4×4`, `ASTC 8×8`, or `BC7`) into an `EXAR` v2 model-picture record.
 pub fn bake_ktx2(bytes: &[u8], srgb: bool) -> Result<Vec<u8>, Fault> {
-    compress::ingest_ktx2(bytes, srgb).map(|(_, record)| record)
+    compress::ingest_ktx2(bytes, srgb, USUAL).map(|(_, record)| record)
 }
 
 /// Decodes a PNG or JPEG once, generates a linear-light mip chain, and encodes every mip
 /// level as deterministic pure-integer ASTC 4x4 LDR (`Encoding::Astc4x4`, LLP 1226.001 D2).
 pub fn bake_astc4x4(bytes: &[u8], srgb: bool, seeds: Seeds) -> Result<Vec<u8>, Fault> {
-    let (size, mut level, linear) = first_level(bytes, srgb, seeds)?;
+    let (size, mut level, linear) = first_level(bytes, srgb, USUAL, seeds)?;
     let mut all_blocks = Vec::with_capacity(model_picture::Encoding::Astc4x4.chain_bytes(size));
     let mut side = size;
     loop {

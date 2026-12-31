@@ -83,53 +83,27 @@ pub const APP_BUILDER: exact_session::cli::AppBuilder = exact_session::cli::AppB
             auth: names.auth,
             headers: names.headers,
         });
-        calls::compile_hostless(
+        let direct = if input.direct {
+            let inspected = exact_library_build::direct::inspect(input.app)?;
+            Some(exact_js_ts_build::direct::DirectSurface {
+                tables: inspected.tables,
+                functions: inspected.functions,
+            })
+        } else {
+            None
+        };
+        calls::compile_hostless_with_direct(
             input.app,
             input.declarations,
             input.sources,
             &env,
             kept.as_ref(),
             input.actor,
+            direct.as_ref(),
         )
     },
-    rust: rust_answers,
     web: exact_static_web::test_sources_build,
 };
-
-#[cfg(any(unix, windows))]
-fn rust_answers(
-    app: &Path,
-    plan: &exact_plan::Plan,
-) -> Result<Option<exact_session::cli::RustAnswers>, String> {
-    use exact_static_web::rust_snapshot;
-    let Some(package) = rust_snapshot::fixed_package(app).map_err(|e| e.detail)? else {
-        return Ok(None);
-    };
-    let baked = rust_snapshot::queries(app, &package, plan).map_err(|e| match e.id.as_str() {
-        "web.rust-bake-tool" => format!("{}. Build exact-web-bake beside exact.", e.detail),
-        "rust.snapshot" => format!(
-            "{}. Prepare rust/answers.json with exact-web-bake snapshot APP.",
-            e.detail
-        ),
-        _ => format!("Rust module {package}: {}", e.detail),
-    })?;
-    let sources: std::collections::BTreeSet<_> = exact_core_plan::app_source_names(plan).collect();
-    let mut answers = exact_session::cli::RustAnswers::new();
-    for row in &baked.resources {
-        let name = baked.str(row.source);
-        if !sources.contains(name) {
-            continue;
-        }
-        if row.initial.len == 0 || row.initial_args.len == 0 {
-            return Err(format!(
-                "Rust module {package} supplied no fixed answer for {name}"
-            ));
-        }
-        let key = (name.to_owned(), baked.bytes(row.initial_args).to_vec());
-        answers.insert(key, baked.bytes(row.initial).to_vec());
-    }
-    Ok(Some(answers))
-}
 
 pub fn grammar() -> parse::Grammar {
     parse::Grammar {
@@ -160,7 +134,10 @@ pub fn run(args: &[String], cwd: &Path) -> Envelope {
     let started = Instant::now();
     match parse::parse(&grammar(), args, cwd) {
         Ok((op, request)) => {
-            let outcome = (op.handler)(&request);
+            let outcome = match undeclared_variant(op, &request) {
+                Some(refusal) => Outcome::refused(vec![refusal]),
+                None => (op.handler)(&request),
+            };
             let strict = request.flag("strict");
             let host = request.host;
             let input = op.receipt_input(&request);
@@ -181,6 +158,58 @@ pub fn run(args: &[String], cwd: &Path) -> Envelope {
             )
         }
     }
+}
+
+/// The app named by the command, if it has a manifest.
+pub fn variant_manifest(request: &exact_op::Request) -> Option<std::path::PathBuf> {
+    // Only these verbs have a path as their target.
+    let place = match request.verb {
+        "check" => request.string("stdin-as").or(request.target.as_deref()),
+        "test" | "verify" => request.target.as_deref(),
+        _ => None,
+    };
+    let start = request.cwd.join(place.unwrap_or("."));
+    start
+        .ancestors()
+        .map(|dir| dir.join("app.json"))
+        .find(|p| p.is_file())
+}
+
+/// Refuse before starting a build or attaching to a session.
+fn undeclared_variant(op: &spec::OpSpec, request: &exact_op::Request) -> Option<Diagnostic> {
+    let takes = op.args.iter().any(|arg| arg.name == "variant");
+    let given = takes.then(|| request.string("variant")).flatten();
+    let chosen = contract::variant();
+    let name = given.or(chosen.as_deref())?;
+    if request.args.get("bundle-id").is_some_and(Option::is_some) {
+        let why = format!(
+            "Omit --bundle-id with --variant. Set variants.{name}.idSuffix in app.json instead."
+        );
+        return Some(Diagnostic::new(ids::CLI_ARGUMENT_MALFORMED, why));
+    }
+    let check = op.verb == "check";
+    let grammar = ["grammar-textmate", "grammar-treesitter"];
+    if check && grammar.iter().any(|flag| request.flag(flag))
+        || op.hosts.is_empty() && !op.side_effects.contains(&spec::SideEffect::Spawns)
+    {
+        return None;
+    }
+    let json = match variant_manifest(request) {
+        Some(path) => serde_json::from_slice::<Value>(&std::fs::read(path).ok()?).ok()?,
+        None if given.is_none() && !matches!(op.verb, "build" | "dev") => return None,
+        None => Value::Null,
+    };
+    let message = exact_module_schema::local::variant::selected(&json["variants"], name).err()?;
+    Some(
+        Diagnostic::new(ids::CLI_ARGUMENT_MALFORMED, message)
+            .lost("The command did not start.")
+            .expected("a name declared in `variants` of app.json")
+            .fix(Fix::command(
+                "Read how to declare a variant",
+                Applicability::None,
+                ["exact", "help", "build"],
+            )),
+    )
 }
 
 /// A source location fit to print: a path inside the workspace as it is, and

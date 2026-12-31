@@ -9,15 +9,15 @@ use std::{cell::RefCell, ptr::null_mut, sync::Arc};
 use windows::Win32::{
     Foundation::{E_INVALIDARG, E_OUTOFMEMORY, HWND, LPARAM, WPARAM},
     System::{
-        Com::SAFEARRAY,
+        Com::{CoCreateInstance, CLSCTX_INPROC_SERVER, SAFEARRAY},
         Ole::{SafeArrayCreateVector, SafeArrayDestroy, SafeArrayPutElement},
-        Variant::{VARIANT, VT_I4},
+        Variant::{VARENUM, VARIANT, VT_ARRAY, VT_I4, VT_UNKNOWN},
     },
     UI::Accessibility::*,
 };
 use windows_core::{
-    implement, ComObject, Error, IUnknown, IUnknownImpl, Interface, Result, Weak, BOOL, BSTR,
-    HRESULT, PCWSTR,
+    implement, w, ComObject, Error, IUnknown, IUnknownImpl, Interface, Result, Weak, BOOL, BSTR,
+    GUID, HRESULT, PCWSTR,
 };
 use windows_sys::Win32::{
     Foundation::POINT,
@@ -71,6 +71,7 @@ pub(super) fn handle(port: &Port, message: u32, w: usize, l: isize) -> Option<is
                         previous: Default::default(),
                         exposed: RefCell::default(),
                         editor: RefCell::default(),
+                        actions: Default::default(),
                     });
                     let simple = root.to_interface::<IRawElementProviderSimple>();
                     provider.read.replace(simple.downgrade().ok()?);
@@ -131,7 +132,18 @@ struct Root {
     /// Openings that have appeared in the accessible tree, including those now covered.
     exposed: RefCell<std::collections::HashSet<Id>>,
     editor: RefCell<Option<Editor>>,
+    /// The number of [`ACCESSIBLE_ACTIONS`], once the tree has an element with actions. Windows 10
+    /// has none, because it takes no list of elements as the value of such a property.
+    actions: std::cell::OnceCell<Option<i32>>,
 }
+
+/// The property in which browsers give a client the buttons of `aria-actions`, as the elements that
+/// it can invoke.
+const ACCESSIBLE_ACTIONS: UIAutomationPropertyInfo = UIAutomationPropertyInfo {
+    guid: GUID::from_u128(0x8c787ac3_0405_4c94_ac09_7a56a173f7ef),
+    pProgrammaticName: w!("AccessibleActions"),
+    r#type: UIAutomationType_ElementArray,
+};
 
 #[implement(
     IRawElementProviderSimple,
@@ -184,7 +196,22 @@ fn options() -> ProviderOptions {
 impl Root {
     fn tree(&self) -> Result<Arc<Tree>> {
         self.live()?;
-        Ok(self.watch.tree())
+        let tree = self.watch.tree();
+        // UI Automation passes on a client's question for this property only once this process has
+        // registered it, so the first call that meets an element with actions does.
+        if tree.has_actions() && self.actions.get().is_none() {
+            let register = || unsafe {
+                let registrar: IUIAutomationRegistrar =
+                    CoCreateInstance(&CUIAutomationRegistrar, None, CLSCTX_INPROC_SERVER).ok()?;
+                registrar.RegisterProperty(&ACCESSIBLE_ACTIONS).ok()
+            };
+            let _ = self.actions.set(register());
+        }
+        Ok(tree)
+    }
+
+    fn names_actions(&self, id: UIA_PROPERTY_ID) -> bool {
+        self.actions.get() == Some(&Some(id.0))
     }
 
     fn live(&self) -> Result<()> {
@@ -318,7 +345,7 @@ impl Node {
             return Err(code(UIA_E_ELEMENTNOTENABLED));
         }
         #[cfg(feature = "copy-text")]
-        let press = action == Action::Press;
+        let press = matches!(action, Action::Press | Action::Collapse);
         #[cfg_attr(not(feature = "copy-text"), allow(unused_mut))]
         let mut message = self.root.targets.act(self.id, action);
         // A press in a window in the background cannot reach the clipboard.
@@ -434,6 +461,7 @@ impl IRawElementProviderSimple_Impl for Node_Impl {
                 Kind::Heading(level) => (HeadingLevel_None.0 + i32::from(level)).into(),
                 _ => VARIANT::default(),
             },
+            UIA_OrientationPropertyId => orientation(e).0.into(),
             UIA_LiveSettingPropertyId => live(e).0.into(),
             UIA_PositionInSetPropertyId | UIA_SizeOfSetPropertyId => match (e.kind, e.parent) {
                 (Kind::Row, Some(list)) => {
@@ -449,7 +477,21 @@ impl IRawElementProviderSimple_Impl for Node_Impl {
                 }
                 _ => VARIANT::default(),
             },
-            _ => VARIANT::default(),
+            _ => {
+                let mut offered = tree.actions(e.id).peekable();
+                if offered.peek().is_none() || !self.root.names_actions(id) {
+                    return VARIANT::default();
+                }
+                let buttons = offered.map(|button| {
+                    let button = Node {
+                        root: self.root.clone(),
+                        id: button.id,
+                        closing: false,
+                    };
+                    ComObject::new(button).to_interface::<IRawElementProviderSimple>()
+                });
+                elements(&buttons.collect::<Vec<_>>()).unwrap_or_default()
+            }
         })
     }
 
@@ -463,6 +505,36 @@ impl IRawElementProviderSimple_Impl for Node_Impl {
         // Naming the editor's window here makes Windows look for the field
         // inside itself. The root maps that window to this element instead.
         Err(Error::empty())
+    }
+}
+
+/// A property value that lists elements.
+fn elements(all: &[IRawElementProviderSimple]) -> Result<VARIANT> {
+    // SAFETY: The array holds as many interfaces as it is made for, and takes its own reference to
+    // each. The value owns the array.
+    unsafe {
+        let array = SafeArrayCreateVector(VT_UNKNOWN, 0, all.len() as u32);
+        if array.is_null() {
+            return Err(E_OUTOFMEMORY.into());
+        }
+        for (i, element) in all.iter().enumerate() {
+            if let Err(error) = SafeArrayPutElement(array, &(i as i32), element.as_raw()) {
+                let _ = SafeArrayDestroy(array);
+                return Err(error);
+            }
+        }
+        let mut value = VARIANT::default();
+        let inner = &mut *value.Anonymous.Anonymous;
+        inner.vt = VARENUM(VT_ARRAY.0 | VT_UNKNOWN.0);
+        inner.Anonymous.parray = array;
+        Ok(value)
+    }
+}
+
+fn orientation(e: &Element) -> OrientationType {
+    match e.state & state::VERTICAL {
+        0 => OrientationType_None,
+        _ => OrientationType_Vertical,
     }
 }
 
@@ -707,7 +779,7 @@ impl Node_Impl {
     /// Whether this select's menu is open.
     fn lists(&self) -> bool {
         #[cfg(feature = "controls")]
-        return self.root.targets.options.lock().unwrap().open == Some(self.id);
+        return self.root.targets.options.lock().unwrap().lists(self.id);
         #[cfg(not(feature = "controls"))]
         false
     }
@@ -723,7 +795,8 @@ impl Node_Impl {
         }
         match expanded == open {
             true => Ok(()),
-            false => self.act(Action::Press),
+            false if open => self.act(Action::Press),
+            false => self.act(Action::Collapse),
         }
     }
 }
@@ -1032,6 +1105,10 @@ fn raise(root: &ComObject<Root>, active: bool, listening: bool) {
             let (from, to) = (on(p, state::EXPANDED), on(e, state::EXPANDED));
             let property = UIA_ExpandCollapseExpandCollapseStatePropertyId;
             turned(property, fold(from), fold(to));
+        }
+        let (from, to) = (orientation(p), orientation(e));
+        if from != to {
+            turned(UIA_OrientationPropertyId, from.0.into(), to.0.into());
         }
     }
 }

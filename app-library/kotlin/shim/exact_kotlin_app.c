@@ -1,7 +1,7 @@
 /* Shared JNI shim core for Kotlin app libraries on Android ART and HotSpot JVM
  * (LLP 1279 D1, D2, D6).
  *
- * Compiled directly for production `app.kt` (exporting `exact_library_app`), and included under
+ * Compiled directly for production `app.kt` (exporting `exact_library_kotlin`), and included under
  * `EXACT_KOTLIN_SHIM_CORE_ONLY` by `exact_kotlin_jni.c` for fixture tests.
  *
  * Threading: each native thread attaches to the JVM/ART once as a daemon and detaches only in its
@@ -13,6 +13,7 @@
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -80,7 +81,7 @@ static JNIEnv *ensure_thread_attached(JavaVM *vm) {
 static JavaVM *get_default_vm(void) {
     JavaVM *vm = atomic_load_explicit(&g_loaded_vm, memory_order_acquire);
     if (vm != NULL) return vm;
-#ifndef __ANDROID__
+#if !defined(__ANDROID__) && !defined(EXACT_KOTLIN_HOSTLESS_DLOPEN)
     jsize count = 0;
     if (JNI_GetCreatedJavaVMs(&vm, 1, &count) == JNI_OK && count > 0 && vm != NULL) {
         return vm;
@@ -356,10 +357,41 @@ static uint32_t read_u32_le(const uint8_t *p) {
     return v;
 }
 
+/* Reference-counted 8-byte-aligned IBSL v1 slab allocated for `EXACT_ANSWER_VIEW` and direct
+ * `Table<R>` returns, allowing zero-copy passback and O(1) `drop_view`. */
+typedef struct {
+    _Atomic(size_t) refs;
+    size_t length;
+    _Alignas(8) uint8_t data[];
+} exact_kt_slab_t;
+
+static exact_kt_slab_t *exact_kt_slab_alloc(const uint8_t *src, size_t len) {
+    exact_kt_slab_t *s = NULL;
+    size_t total = offsetof(exact_kt_slab_t, data) + (len ? len : 1u);
+    if (posix_memalign((void **)&s, 8, total) != 0 || s == NULL) return NULL;
+    atomic_init(&s->refs, 1);
+    s->length = len;
+    if (len > 0 && src != NULL) memcpy(s->data, src, len);
+    return s;
+}
+
+static inline void exact_kt_slab_retain(exact_kt_slab_t *s) {
+    if (s != NULL) atomic_fetch_add_explicit(&s->refs, 1, memory_order_relaxed);
+}
+
+static void kotlin_drop_view(uint64_t handle) {
+    exact_kt_slab_t *s = (exact_kt_slab_t *)(uintptr_t)handle;
+    if (s == NULL) return;
+    if (atomic_fetch_sub_explicit(&s->refs, 1, memory_order_acq_rel) == 1) {
+        free(s);
+    }
+}
+
 static int32_t kotlin_turn(void *open, const exact_batch *events, exact_batch *work) {
     kotlin_app_t *app = (kotlin_app_t *)open;
     if (app == NULL || events == NULL || work == NULL) return 2;
-    if (events->view_count > EXACT_RECORDS) return 2;
+    if (events->view_count > (size_t)INT32_MAX - 16u) return 2;
+    if (events->view_count > 0 && events->views == NULL) return 2;
 
     JNIEnv *env = ensure_thread_attached(app->vm);
     if (env == NULL || (*env)->ExceptionCheck(env)) return 1;
@@ -437,9 +469,9 @@ static int32_t kotlin_turn(void *open, const exact_batch *events, exact_batch *w
 
     uint32_t rec_len = read_u32_le(base + 4);
     uint32_t view_count = read_u32_le(base + 8);
-    if (view_count > EXACT_RECORDS) goto fail;
+    if ((size_t)view_count > ((size_t)cap - 12u) / 8u) goto fail;
 
-    size_t header_len = 12u + (size_t)view_count * 4u;
+    size_t header_len = 12u + (size_t)view_count * 8u;
     if ((size_t)cap < header_len || (size_t)cap - header_len < rec_len) goto fail;
 
     if (view_count > app->out_views_cap) {
@@ -452,11 +484,30 @@ static int32_t kotlin_turn(void *open, const exact_batch *events, exact_batch *w
 
     size_t offset = header_len + rec_len;
     for (uint32_t i = 0; i < view_count; i++) {
-        uint32_t vlen = read_u32_le(base + 12u + (size_t)i * 4u);
-        if ((size_t)cap - offset < vlen) goto fail;
-        app->out_views[i].handle = 0;
-        app->out_views[i].bytes.data = vlen > 0 ? (base + offset) : NULL;
-        app->out_views[i].bytes.length = vlen;
+        uint32_t vlen = read_u32_le(base + 12u + (size_t)i * 8u);
+        uint32_t vflags = read_u32_le(base + 16u + (size_t)i * 8u);
+        if ((size_t)cap - offset < vlen) {
+            for (uint32_t j = 0; j < i; j++) {
+                if (app->out_views[j].handle != 0) kotlin_drop_view(app->out_views[j].handle);
+            }
+            goto fail;
+        }
+        if (vflags & 1u) {
+            exact_kt_slab_t *slab = exact_kt_slab_alloc(base + offset, (size_t)vlen);
+            if (slab == NULL) {
+                for (uint32_t j = 0; j < i; j++) {
+                    if (app->out_views[j].handle != 0) kotlin_drop_view(app->out_views[j].handle);
+                }
+                goto fail;
+            }
+            app->out_views[i].handle = (uint64_t)(uintptr_t)slab;
+            app->out_views[i].bytes.data = slab->data;
+            app->out_views[i].bytes.length = vlen;
+        } else {
+            app->out_views[i].handle = 0;
+            app->out_views[i].bytes.data = vlen > 0 ? (base + offset) : NULL;
+            app->out_views[i].bytes.length = vlen;
+        }
         offset += vlen;
     }
 
@@ -529,6 +580,7 @@ static exact_library g_library = {
     kotlin_turn,
     kotlin_release,
     kotlin_close,
+    kotlin_drop_view,
 };
 
 static void load_compiled_exports_once(JNIEnv *env, jobject loader, exact_bytes *out) {
@@ -542,7 +594,7 @@ static void load_compiled_exports_once(JNIEnv *env, jobject loader, exact_bytes 
     jbyteArray arr = mid ? (jbyteArray)(*env)->CallStaticObjectMethod(env, entry_cls, mid) : NULL;
     if (!clear_if_exception(env) && arr != NULL) {
         jsize len = (*env)->GetArrayLength(env, arr);
-        if (len > 0 && (size_t)len <= EXACT_BYTES) {
+        if (len > 0) {
             uint8_t *copy = (uint8_t *)malloc((size_t)len);
             if (copy != NULL) {
                 (*env)->GetByteArrayRegion(env, arr, 0, len, (jbyte *)copy);
@@ -560,7 +612,7 @@ static void load_compiled_exports_once(JNIEnv *env, jobject loader, exact_bytes 
 
 /* The process has one Kotlin class loader because an edit restarts the app. Take the first
  * loader, encode exports once, and refuse any later call with a different loader. */
-const exact_library *exact_library_app(const exact_platform *platform) {
+const exact_library *exact_library_kotlin(const exact_platform *platform) {
     jobject incoming = platform ? (jobject)platform->class_loader : NULL;
     const exact_library *result = NULL;
     pthread_mutex_lock(&g_app_slot.lock);

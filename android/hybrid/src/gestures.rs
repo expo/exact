@@ -12,7 +12,31 @@ use exact_motion::{
     Change, Engine, Property, TimingFunction, Transition, TransitionProperty, Transitions, Value,
 };
 
-pub(crate) use exact_motion::native::transition as android_transition;
+pub(crate) fn android_transition(
+    property: TransitionProperty,
+    curve: i32,
+    duration: f64,
+    delay: f64,
+    parameters: [f64; 4],
+) -> Option<Transition> {
+    // The canvas widens f32 seconds to f64. Recover a whole millisecond only
+    // when it encodes to exactly the same word, so 600ms ends at 0.6s.
+    let seconds = |value: f64| {
+        let whole = (value * 1000.).round() / 1000.;
+        if f64::from(whole as f32) == value {
+            whole
+        } else {
+            value
+        }
+    };
+    exact_motion::native::transition(
+        property,
+        curve,
+        seconds(duration),
+        seconds(delay),
+        parameters,
+    )
+}
 
 /// The properties of a gesture that an authored `transition` can time, in the order of their rows.
 const CLOCKED: [Property; 3] = [Property::Translate, Property::Scale, Property::Rotate];
@@ -40,6 +64,10 @@ pub const PRESS_WAITS: u32 = 1 << 3;
 
 /// Session-scoped Android gesture runtime + motion spring engine (`P12`).
 pub struct HybridGestureSession {
+    #[cfg(any(test, exact_list_transitions))]
+    transitions: std::collections::BTreeMap<u64, (exact_motion::engine::TransformTrack, String)>,
+    #[cfg(any(test, exact_android_animation_start))]
+    starts: std::collections::BTreeMap<u64, i32>,
     engine: Engine,
     runtime: GestureRuntime,
     press: KneePress,
@@ -67,6 +95,10 @@ impl HybridGestureSession {
         let mut runtime = GestureRuntime::new();
         runtime.set_platform_feel(feel);
         Self {
+            #[cfg(any(test, exact_list_transitions))]
+            transitions: Default::default(),
+            #[cfg(any(test, exact_android_animation_start))]
+            starts: Default::default(),
             engine: Engine::new(),
             runtime,
             press: KneePress::default(),
@@ -263,9 +295,30 @@ impl HybridGestureSession {
         node: u64,
         list: &exact_motion::Animations,
         now: f64,
+        #[cfg(any(test, exact_android_animation_start))] start: Option<(i32, i32)>,
     ) -> bool {
-        (now <= self.engine.now() || self.engine.advance(now).is_ok())
-            && self.engine.set_animations(node, list).is_ok()
+        if now > self.engine.now() && self.engine.advance(now).is_err() {
+            return false;
+        }
+        #[cfg(any(test, exact_android_animation_start))]
+        if let Some((start, age)) = start {
+            let restart = self.starts.get(&node) != Some(&start);
+            if self
+                .engine
+                .set_animations_at(node, list, f64::from(age) / 1000., restart)
+                .is_err()
+            {
+                return false;
+            }
+            self.starts.insert(node, start);
+            return true;
+        }
+        if self.engine.set_animations(node, list).is_err() {
+            return false;
+        }
+        #[cfg(any(test, exact_android_animation_start))]
+        self.starts.remove(&node);
+        true
     }
 
     /// Bind `node`'s keyframes to a drag, or return them to the clock.
@@ -401,10 +454,14 @@ impl HybridGestureSession {
             .runtime
             .unregister_host(&mut self.engine, node, replacing);
         self.height_handles.remove(&node);
+        #[cfg(any(test, exact_android_animation_start))]
+        self.starts.remove(&node);
         #[cfg(any(test, exact_android_drag_timelines))]
         self.follows.remove(&node);
         #[cfg(any(test, all(exact_box_transforms, exact_android_keyframes)))]
         self.lists.remove(&node);
+        #[cfg(any(test, exact_list_transitions))]
+        self.transitions.remove(&node);
         self.pending_commits.retain(|commit| commit.node != node);
         self.pending_haptics.retain(|cue| cue.node != node);
         let _ = self.record_events(evs);
@@ -437,11 +494,22 @@ impl HybridGestureSession {
         let rotation = value(Property::Rotate).map_or(0.0, |v| v.x);
         let opacity = value(Property::Opacity).map_or(1.0, |v| v.x);
         let height = value(Property::Height)
-            .filter(|_| self.runtime.height_program_nodes().contains(&node))
+            .filter(|_| self.runtime.has_height_program(node))
             .map_or(f64::NAN, |v| v.x);
-        let active = STYLE_PROPERTIES
-            .iter()
-            .any(|p| self.engine.is_active(node, *p));
+        #[cfg(any(test, exact_list_transitions))]
+        let moving = self.transitions.get_mut(&node).is_some_and(|(track, _)| {
+            if self.engine.is_still() {
+                track.snap();
+            }
+            track.present(&self.engine);
+            track.underway().is_some()
+        });
+        #[cfg(not(any(test, exact_list_transitions)))]
+        let moving = false;
+        let active = moving
+            || STYLE_PROPERTIES
+                .iter()
+                .any(|p| self.engine.is_active(node, *p));
         #[cfg(any(test, exact_android_keyframes))]
         let active = active || {
             let (now, plays) = (self.engine.now(), self.engine.animation_plays(node));
@@ -458,8 +526,62 @@ impl HybridGestureSession {
         )
     }
 
-    #[cfg(any(test, all(exact_box_transforms, exact_android_keyframes)))]
+    #[cfg(any(test, exact_list_transitions))]
+    pub(crate) fn set_list(
+        &mut self,
+        node: u64,
+        text: String,
+        timing: Option<Transition>,
+        now: f64,
+    ) -> bool {
+        use exact_motion::{engine::TransformTrack, transform::TransformList};
+        // An empty row detaches the player. The identity target is spelled "none".
+        if text.is_empty() && timing.is_none() {
+            self.transitions.remove(&node);
+            return true;
+        }
+        let Some(list) = TransformList::parse(&text) else {
+            return false;
+        };
+        if now > self.engine.now() && self.engine.advance(now).is_err() {
+            return false;
+        }
+        if self
+            .engine
+            .set_transitions(node, Transitions(timing.into_iter().collect()))
+            .is_err()
+        {
+            return false;
+        }
+        let (track, target) = self
+            .transitions
+            .entry(node)
+            .or_insert_with(|| (TransformTrack::new(list.clone()), String::new()));
+        track.present(&self.engine);
+        track.observe(&mut self.engine, node, list);
+        *target = text;
+        true
+    }
+
+    #[cfg(any(
+        test,
+        exact_list_transitions,
+        all(exact_box_transforms, exact_android_keyframes)
+    ))]
     pub(crate) fn sample_list(&self, node: u64) -> Option<[f64; 6]> {
+        #[cfg(any(test, exact_list_transitions))]
+        if let Some((track, _)) = self.transitions.get(&node) {
+            track.underway()?;
+            return Some(track.sample(&self.engine, node).matrix().map(f64::from));
+        }
+        #[cfg(any(test, all(exact_box_transforms, exact_android_keyframes)))]
+        return self.keyframe_list(node);
+        #[cfg(not(any(test, all(exact_box_transforms, exact_android_keyframes))))]
+        None
+    }
+
+    #[cfg(any(test, all(exact_box_transforms, exact_android_keyframes)))]
+    fn keyframe_list(&self, node: u64) -> Option<[f64; 6]> {
         let tracks = self.lists.get(&node)?;
         let plays = self.engine.animation_plays(node);
         tracks.iter().rev().find_map(|track| {
@@ -494,7 +616,7 @@ impl HybridGestureSession {
         let Some(&prop) = STYLE_PROPERTIES.get(prop_code as usize) else {
             return false;
         };
-        if prop == Property::Height && !self.runtime.height_program_nodes().contains(&node) {
+        if prop == Property::Height && !self.runtime.has_height_program(node) {
             return false;
         }
         let value = Value::four(x, y, z, w);

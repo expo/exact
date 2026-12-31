@@ -24,7 +24,7 @@ abstract class StopCanvas(context: Context) : PointerCanvas(context) {
     override fun addFocusables(views: ArrayList<View>, direction: Int, mode: Int) {
         super.addFocusables(views, direction, mode)
         views.remove(this)
-        stops.offer(views, mode)
+        stops.offer(views, mode, direction)
     }
 
     /** Adds a view without a layout pass of the window. */
@@ -32,7 +32,9 @@ abstract class StopCanvas(context: Context) : PointerCanvas(context) {
 
     override fun focusSearch(direction: Int): View? = parent?.focusSearch(stops.current() ?: this, direction)
 
-    override fun dispatchKeyEvent(event: KeyEvent) = stops.presses(event) || super.dispatchKeyEvent(event)
+    override fun dispatchKeyEvent(event: KeyEvent) =
+        FOCUS_GROUPS && (this as ExactCanvasView).groupKey(event) ||
+            stops.presses(event) || super.dispatchKeyEvent(event)
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) stops.leave()
@@ -83,7 +85,16 @@ internal class FocusStops(private val view: StopCanvas) : FocusGroups() {
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         }
 
-        override fun requestFocus(direction: Int, from: Rect?) = take(id)
+        override fun requestFocus(direction: Int, from: Rect?): Boolean {
+            if (FOCUS_GROUPS) {
+                val node = scene.nodes[id] ?: return false
+                if (node.isPressable) {
+                    canvas.revealGroupEntry(node)
+                    if (NATIVE_CONTROLS && !node.takesKeys) return canvas.focusGroupButton(id)
+                }
+            }
+            return take(id)
+        }
         override fun dispatchTouchEvent(event: MotionEvent) = false
         override fun dispatchHoverEvent(event: MotionEvent) = false
     }
@@ -127,19 +138,23 @@ internal class FocusStops(private val view: StopCanvas) : FocusGroups() {
     }
 
     /** With touch, a field's Next goes to the next field, not to a button. */
-    fun offer(views: ArrayList<View>, mode: Int) {
+    fun offer(views: ArrayList<View>, mode: Int, direction: Int) {
         val current = focused()
         if (mode and View.FOCUSABLES_TOUCH_MODE != 0 && current == null) return
-        val nodes = order().mapNotNull(scene.nodes::get).filter {
+        val order = order()
+        val nodes = order.mapNotNull(scene.nodes::get).filter {
             it === current || isStop(it) && !(KEY_SURFACES && it.takesKeys && it.flags and FLAG_PASSED_BY != 0)
         }
         val gone = this.views.keys - nodes.mapTo(HashSet()) { it.id }
         for (id in gone) view.removeViewInLayout(this.views.remove(id))
         nodes.mapNotNullTo(views, ::stop)
+        if (FOCUS_GROUPS && (direction == View.FOCUS_FORWARD || direction == View.FOCUS_BACKWARD)) {
+            canvas.groupStops(views, order)
+        }
     }
 
     /** The view for [node], at its place. An arrow key goes to the nearest one. */
-    private fun stop(node: SceneNode): Stop? {
+    fun stop(node: SceneNode): View? {
         val density = canvas.density
         if (!place.resolve(scene, node, canvas.renderRootOverride, density, canvas::restingTransform)) return null
         val stop = views.getOrPut(node.id) { Stop(node.id).also(view::holdStop) }
@@ -213,6 +228,6 @@ internal class FocusStops(private val view: StopCanvas) : FocusGroups() {
     }
 }
 
-private val KeyEvent.isPlainEnterOrSpace
+internal val KeyEvent.isPlainEnterOrSpace
     get() = hasNoModifiers() && (keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER ||
         keyCode == KeyEvent.KEYCODE_SPACE || keyCode == KeyEvent.KEYCODE_DPAD_CENTER)

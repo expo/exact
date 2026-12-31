@@ -8,7 +8,7 @@ import {webPublisher} from './support/browser.mjs';
 const root = resolve(import.meta.dir, '../..');
 const fixture = name => readFileSync(resolve(import.meta.dir, 'fixtures/viewport', name + '.contract'), 'utf8');
 
-async function publications(source, manifest, run, files = {}) {
+async function publications(source, manifest, run, files = {}, engine) {
   const app = mkdtempSync(resolve(tmpdir(), 'exact-viewport-'));
   let site, browser, server;
   try {
@@ -19,7 +19,7 @@ async function publications(source, manifest, run, files = {}) {
       const path = new URL(request.url).pathname;
       return new Response(Bun.file(resolve(site, path === '/' ? 'index.html' : path.slice(1))));
     }});
-    browser = await suiteBrowser();
+    browser = await suiteBrowser(engine);
     for (const development of [false, true]) {
       site = resolve(app, development ? 'development' : 'release');
       const p = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app,
@@ -65,6 +65,46 @@ component App:
     await zero.waitFor();
     await compare.click();
     expect(await result.textContent()).toBe('Unchecked');
+  });
+}, 30000);
+
+test('a pane that closes releases each of its lists', async () => {
+  await publications(`component App:
+  state shown = true
+  action toggle:
+    shown = !shown
+  view:
+    column:
+      button "Toggle" press=toggle
+      if shown:
+        column testId="pane":
+          text "Lists"
+          for side in ["left","right"] key=side:
+            list listStyle="none" virtualized=true height=200 estimated-item-height=40 testId=side:
+              for i in range(100) key=i:
+                row height=40:
+                  text i.toString()
+`, {}, async (page, url) => {
+    await page.addInitScript(() => {
+      const observed = globalThis.observed = new Map(), {observe, disconnect} = ResizeObserver.prototype;
+      ResizeObserver.prototype.observe = function(node, ...rest) {
+        const list = node.closest('[data-testid=left],[data-testid=right]');
+        if (list) observed.set(this, list.dataset.testid);
+        return observe.call(this, node, ...rest);
+      };
+      ResizeObserver.prototype.disconnect = function() { observed.delete(this); return disconnect.call(this); };
+    });
+    await page.goto(url);
+    const watched = () => page.evaluate(() => [...new Set(observed.values())].sort());
+    const toggle = page.getByRole('button', {name:'Toggle'});
+    for (const pass of [1, 2]) {
+      await page.getByTestId('right').getByText('0', {exact:true}).waitFor();
+      expect(await watched(), `open ${pass}`).toEqual(['left', 'right']);
+      await toggle.click();
+      await page.getByTestId('pane').waitFor({state:'detached'});
+      expect(await watched(), `closed ${pass}`).toEqual([]);
+      await toggle.click();
+    }
   });
 }, 30000);
 
@@ -241,6 +281,109 @@ test('a recycled shelf keeps the books from a component shared with the header',
       expect(await row(shelf).evaluate((node, slots) => slots.has(node), slots)).toBe(true);
       expect(await row(shelf).evaluate(node => node.firstElementChild.offsetHeight)).toBe(100);
       await pick(shelf);
+    }
+  });
+}, 30000);
+
+test('a recycled row takes focus from its own button', async () => {
+  await publications(`component App:
+  action aim:
+    focus("open")
+  action other:
+    focus("other")
+  view:
+    list listStyle="none" virtualized=true height=200 estimated-item-height=40 testId="rows":
+      for i in range(200) key=i:
+        row height=40:
+          if i == 50:
+            button "Other" testId=\`open-\${i}\`
+            button "Aim" testId=\`aim-\${i}\` press=other
+          else:
+            button "Open" id="open" testId=\`open-\${i}\`
+            button "Aim" testId=\`aim-\${i}\` press=aim
+`, {}, async (page, url) => {
+    await page.goto(url);
+    const list = page.getByTestId('rows');
+    // A row can take a button that left the window several jumps earlier.
+    const buttons = await page.evaluateHandle(() => new Set());
+    for (const row of [100, 0, 50]) {
+      await list.evaluate((node, buttons) => {
+        for (const button of node.querySelectorAll('button[id]')) buttons.add(button);
+      }, buttons);
+      await list.evaluate((node, y) => { node.scrollTop = y; }, row * 40);
+      const aim = page.getByTestId(`aim-${row}`);
+      await aim.waitFor();
+      const target = page.getByTestId(`open-${row}`);
+      expect(await target.evaluate((node, buttons) => buttons.has(node), buttons), `row ${row}`).toBe(true);
+      // The page can give an unnamed button an ID after it mounts.
+      if (row === 50) await target.evaluate(node => { node.id = 'other'; });
+      await aim.click();
+      expect(await target.evaluate(node => document.activeElement === node), `focus on row ${row}`).toBe(true);
+    }
+  });
+}, 30000);
+
+test('a button added to a recycled row stops sending presses when its list retires', async () => {
+  await publications(`component App:
+  state shown = true
+  state hits = 0
+  action show(value: bool):
+    shown = value
+  action hit:
+    hits = hits + 1
+  view:
+    column:
+      input type="checkbox" checked=shown change=show aria-label="Show"
+      button "Hide" pointerdown=show(false)
+      text hits.toString() testId="hits"
+      if shown:
+        list listStyle="none" virtualized=true height=200 estimated-item-height=40 testId="rows":
+          for i in range(200) key=i:
+            row height=40:
+              text i.toString()
+              if i > 20:
+                button "Hit" press=hit testId=\`hit-\${i}\`
+`, {}, async (page, url) => {
+    await page.goto(url);
+    await page.getByTestId('rows').evaluate(node => { node.scrollTop = 4000; });
+    const hit = await page.getByTestId('hit-100').elementHandle();
+    await hit.click();
+    const hits = page.getByTestId('hits');
+    expect(await hits.textContent()).toBe('1');
+    await page.getByRole('button', {name:'Hide'}).click();
+    expect(await hit.evaluate(node => node.isConnected)).toBe(false);
+    // Putting the retired element back in the mount must not revive its action.
+    await hits.evaluate((node, button) => { node.after(button); button.click(); }, hit);
+    expect(await hits.textContent()).toBe('1');
+  });
+}, 30000);
+
+test('a recycled row names its own note', async () => {
+  await publications(`component App:
+  view:
+    list listStyle="none" virtualized=true height=200 estimated-item-height=40 testId="rows":
+      for i in range(200) key=i:
+        row height=40:
+          button "Details" testId=\`details-\${i}\` aria-describedby="note" aria-labelledby=\`name-\${i}\`
+          text \`Row \${i}\` id=\`name-\${i}\`
+          if i % 6 == 0:
+            text \`Note \${i}\` id="note"
+`, {web_mounted_references:true}, async (page, url) => {
+    await page.goto(url);
+    const list = page.getByTestId('rows');
+    // The window holds one note or two, so a note's public ID comes and goes.
+    for (const row of [144, 90, 186, 84, 31, 66, 0]) {
+      await list.evaluate((node, y) => { node.scrollTop = y; }, row * 40);
+      await page.getByTestId(`details-${row}`).waitFor();
+      const wrong = await list.evaluate(node => [...node.querySelectorAll('[data-testid^=details-]')].filter(button => {
+        const row = button.dataset.testid.slice(8);
+        const [name] = button.ariaLabelledByElements ?? [], [note] = button.ariaDescribedByElements ?? [];
+        if (name?.textContent !== 'Row ' + row) return true;
+        // A note's ID is the authored one while it is the only note, and otherwise carries its row's key.
+        return row % 6 === 0 && (note?.textContent !== 'Note ' + row ||
+          note.id !== 'note' && !note.id.includes(encodeURIComponent(`"${row}:`)));
+      }).map(button => button.dataset.testid));
+      expect(wrong, `row ${row}`).toEqual([]);
     }
   });
 }, 30000);
@@ -885,3 +1028,89 @@ component App:
     expect(swaps).toEqual([[0,1], [256,1]]);
   });
 }, 30000);
+
+for (const engine of ['chromium', 'firefox', ...(process.platform === 'darwin' ? ['webkit'] : [])]) {
+  test(engine + ' restores the rows after a failed write, even when keys change', async () => {
+    const app = readFileSync(resolve(import.meta.dir, 'commit-windows/leaving-viewport/app.contract'), 'utf8');
+    for (const extra of ['', '      if open:\n        text "Editing" testId="editing"\n']) {
+      const source = app.replace('      select', extra + '      select') + `      for n in [count] key=n:
+        text n.toString() testId="current"
+`;
+      await publications(source, {}, async (page, url) => {
+        await page.goto(url);
+        await page.waitForFunction(() => !!document.querySelector('[data-testid=leave]')?.onclick);
+        const result = await page.evaluate(() => {
+          const by = id => document.querySelector('[data-testid=' + id + ']');
+          const count = by('count'), parent = count.parentNode;
+          const snapshot = () => ({
+            count: [...parent.querySelectorAll('[data-testid=count]')].map(n => n.textContent),
+            same: by('count') === count, editing: !!by('editing'),
+            options: [...by('choice').options].map(n => n.value).filter(Boolean), choice: by('choice').value,
+            rows: [...parent.querySelectorAll('[data-testid=stays]')].map(n => n.textContent),
+          });
+          const before = snapshot();
+          for (const [owner, name] of [
+            [HTMLElement, 'onclick'], [Element, 'remove'], [Document, 'createElement'], [Element, 'setAttribute'],
+            [Node, 'textContent'], [Node, 'insertBefore'], [HTMLSelectElement, 'selectedIndex'], [CharacterData, 'data'],
+          ]) {
+            const proto = owner.prototype, original = Object.getOwnPropertyDescriptor(proto, name);
+            let refused = false;
+            Object.defineProperty(proto, name, {...original, [original.set ? 'set' : 'value']() {
+              Object.defineProperty(proto, name, original);
+              refused = true;
+              throw Error('refuse ' + name);
+            }});
+            by('leave').click();
+            if (!refused || JSON.stringify(snapshot()) !== JSON.stringify(before)) return {name, refused, before, after:snapshot()};
+          }
+          const size = () => [...parent._slots.values()].reduce((n, row) => n + (row.start ? row._slots.size : 1), 0);
+          const initial = size();
+          for (let i = 0; i < 100; i++) by('advance').click();
+          return {count: snapshot().count, same: by('count') === count, growth: size() - initial, current: by('current').textContent};
+        });
+        expect(result).toEqual({count:['100'], same:true, growth:0, current:'100'});
+      }, {}, engine);
+    }
+  }, 60000);
+  test(engine + ' removes a partially inserted batch before a retry', async () => {
+    await publications(`routes nav:
+  tab home "/" render=build
+  tab away "/away" render=build
+  notfound render=build
+type Viewport = { width: number }
+component App:
+  resource viewport = exactViewport() as shape Viewport
+  state current = 0
+  state rows = [1]
+  action more:
+    rows = [1, 2, 0, 3]
+    current = 2
+  view:
+    column:
+      button "Grow" press=more
+      text viewport.width.toString()
+      column role="list":
+        for i in rows key=i:
+          text i.toString() role="listitem" font-weight=(current == i ? 700 : 400)
+`, {}, async (page, url) => {
+      await page.goto(url);
+      await page.waitForFunction(() => !!document.querySelector('button')?.onclick);
+      expect(await page.evaluate(() => {
+        const list = document.querySelector('[role=list]'), insert = list.insertBefore;
+        const grow = () => document.querySelector('button').click();
+        let writes = 0;
+        list.insertBefore = function(node, before) {
+          if (++writes === 2) {
+            delete list.insertBefore;
+            throw Error('refuse second insertion');
+          }
+          return insert.call(this, node, before);
+        };
+        grow();
+        const refused = list.textContent;
+        grow();
+        return [writes, refused, list.textContent];
+      })).toEqual([2, '1', '1203']);
+    }, {}, engine);
+  }, 30000);
+}

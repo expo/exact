@@ -25,6 +25,16 @@ mod metadata;
 #[path = "desktop/moving_boxes.rs"]
 mod moving_boxes;
 
+#[cfg(all(
+    feature = "activity-queries",
+    feature = "orientation",
+    feature = "region-provider",
+    feature = "signed-live",
+    feature = "signed-network",
+    feature = "videos"
+))]
+#[path = "desktop/presenters.rs"]
+mod presenters;
 #[path = "desktop/reader.rs"]
 mod reader;
 
@@ -151,12 +161,12 @@ fn seeded_mixed_package_cannot_launch() {
     assert_eq!(info.id, copy.id);
     assert_eq!(plan.encode(), restored.encode());
     let mut obsolete = bytes.clone();
-    let marker = b"gtk4-v21";
+    let marker = b"gtk4-v22";
     let at = obsolete
         .windows(marker.len())
         .position(|chunk| chunk == marker)
         .unwrap();
-    obsolete[at + marker.len() - 1] = b'2';
+    obsolete[at + marker.len() - 1] = b'1';
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(&obsolete[32..]);
     obsolete[..32].copy_from_slice(&digest);

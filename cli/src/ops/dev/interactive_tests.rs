@@ -1,4 +1,7 @@
 use super::*;
+use std::thread;
+
+mod previews;
 
 fn probe_simulator() -> HumanSimulator {
     HumanSimulator {
@@ -654,13 +657,17 @@ fn an_app_linked_whole_keeps_its_executable_until_an_input_changes() {
     edit(
         "app.contract",
         "component App:\n",
-        "component App:\n  resource word = words() as shape string\n",
+        "routes nav:\n  home \"/\"\n  detail \"/detail\"\ncomponent App:\n  resource word = words() as shape string\n",
     );
     edit(
         "app.contract",
         "    button \"Read\"",
         "    column:\n      text `${word}: read` text-wrap-style=\"balance\"\n      button \"Read\"",
     );
+    let manifest = dir.join("app.json");
+    let mut config: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    config["start_url"] = json!("/detail");
+    fs::write(&manifest, config.to_string()).unwrap();
     let words = "export const words = (): string => \"first\";\n";
     fs::write(dir.join("app.ts"), words).unwrap();
     let mut runner = IosRunner::new(dir.to_owned());
@@ -682,14 +689,46 @@ fn an_app_linked_whole_keeps_its_executable_until_an_input_changes() {
             .any(|part| part == text.as_bytes())
     };
     let first = uuid();
+    let original = runner.launched_pid.unwrap();
 
     edit("app.contract", ": read`", ": read now`");
     runner.reload(None).unwrap();
     assert!(holds("hello.plan", "read now"));
+    assert_eq!(runner.launched_pid, Some(original));
+    assert!(pid_alive(original));
+    let check_detail = |runner: &IosRunner| {
+        let path = runner.listener.as_ref().unwrap().path();
+        let start = Instant::now();
+        loop {
+            if let Some(url) = ios::current_url(path) {
+                assert_eq!(url, "exact3:///detail");
+                break;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(15),
+                "waiting for edit socket"
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+    };
+    check_detail(&runner);
+
+    // A new request must release an earlier reader stalled on its header.
+    use std::{io::Read, os::unix::net::UnixStream};
+    let socket = runner.listener.as_ref().unwrap().path().join("edit");
+    let mut stalled = UnixStream::connect(socket).unwrap();
+    stalled
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    check_detail(&runner);
+    assert_eq!(stalled.read(&mut [0]).unwrap(), 0);
+
     edit("app.ts", "first", "second");
     runner.reload(None).unwrap();
     assert!(holds("app.ibc", "second"));
+    assert_ne!(runner.launched_pid, Some(original));
     assert_eq!(uuid(), first);
+    check_detail(&runner);
     // The app is not built from every file in its folder.
     let shown = runner.launched_pid.unwrap();
     fs::write(dir.join("bench.swift"), "// not part of the app").unwrap();
@@ -700,9 +739,13 @@ fn an_app_linked_whole_keeps_its_executable_until_an_input_changes() {
     edit(swift, "\"ready\"", "nothing");
     let error = runner.reload(None).unwrap_err().to_string();
     assert!(error.contains(&format!("{swift}:")), "{error}");
+    // A fresh launch would now open the root. A restart must keep the running URL.
+    config["start_url"] = json!("/");
+    fs::write(&manifest, config.to_string()).unwrap();
     edit(swift, "nothing", "\"changed\"");
     runner.reload(None).unwrap();
     assert_ne!(uuid(), first);
+    check_detail(&runner);
 
     edit(
         "app.contract",
@@ -906,337 +949,6 @@ fn ios_refuses_audio_controls_as_the_check_does() {
     assert_eq!(refused, findings("check ios"));
 }
 
-#[cfg(target_os = "macos")]
-#[test]
-fn ios_preview_refuses_a_swift_module_link() {
-    let app = meter();
-    let path = app.path().join("app.contract");
-    let mut source = fs::read_to_string(&path).unwrap();
-    source.push_str("\npreview \"Meter\":\n  App()\n");
-    fs::write(path, source).unwrap();
-    let mut ios = IosRunner::new(app.path().to_owned());
-    assert!(matches!(
-        ios.preflight(io::sink()).unwrap(),
-        InteractiveHost::Modules
-    ));
-    ios.preview = Some("Meter".into());
-    let error = ios.preflight(io::sink()).unwrap_err().to_string();
-    assert!(
-        error.contains("prebuilt iOS host") && error.contains("without --preview"),
-        "{error}"
-    );
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn dev_preview_requires_a_native_host_and_an_exact_name() {
-    let app = tempfile::tempdir().unwrap();
-    fs::write(
-        app.path().join("app.contract"),
-        "component App:\n  view:\n    text \"App\"\n\npreview \"Long title\":\n  text \"Sample\"\n",
-    )
-    .unwrap();
-    fs::write(
-        app.path().join("app.json"),
-        r#"{"app":{"id":"org.example.row","name":"Row"}}"#,
-    )
-    .unwrap();
-    for (host, name, reason) in [
-        (Some("ios"), "Long", "Long title"),
-        (None, "Long", "dev macos"),
-        (Some("macos"), "Long", "Long title"),
-        (Some("macos"), "", "Long title"),
-    ] {
-        let args = std::iter::once("dev")
-            .chain(host)
-            .chain(["--once", "--preview", name])
-            .map(String::from)
-            .collect::<Vec<_>>();
-        let (_, request) = crate::parse::parse(&crate::grammar(), &args, app.path()).unwrap();
-        let result = run(&request);
-        assert!(
-            result.findings.iter().any(|d| d.message.contains(reason)),
-            "{:?}",
-            result.findings
-        );
-    }
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-#[ignore = "opens the selected Contract preview in AppKit"]
-fn mac_preview_survives_a_missing_name_and_reloads_the_same_sample() {
-    let app = tempfile::tempdir().unwrap();
-    let write = |name: &str, text: &str| fs::write(app.path().join(name), text).unwrap();
-    write(
-        "app.json",
-        r#"{"app":{"id":"org.example.samples","name":"Samples"}}"#,
-    );
-    write(
-        "app.contract",
-        "use Row from \"./rows.contract\"\n\ncomponent App:\n  view:\n    text \"Ordinary root\"\n",
-    );
-    let edit = |name: &str, value: &str| {
-        write(
-            "rows.contract",
-            &format!(
-                r#"component Row(title: string, tap: action()):
-  view:
-    button title press=tap
-
-preview "Another":
-  Row(title="Other sample")
-
-preview "{name}":
-  Row(title="{value}")
-"#
-            ),
-        )
-    };
-    edit("Long", "First value");
-    let mut inputs = InputWatch::new(app.path());
-    let mut runner = MacosRunner::new(app.path().to_owned());
-    runner.preview = Some("Long".into());
-    runner.launch(&mut inputs).unwrap();
-    let plan = |runner: &MacosRunner| {
-        let path = runner
-            .current_bundle
-            .as_ref()
-            .unwrap()
-            .join("Contents/Resources/plan.bin");
-        String::from_utf8_lossy(&fs::read(path).unwrap()).into_owned()
-    };
-    let first = plan(&runner);
-    assert!(first.contains("First value"));
-    assert!(!first.contains("Other sample") && !first.contains("Ordinary root"));
-    edit("Renamed", "Wrong value");
-    assert!(runner.reload(&mut inputs).is_err());
-    assert!(runner.child.as_mut().unwrap().try_wait().unwrap().is_none());
-    assert_eq!(plan(&runner), first);
-    edit("Long", "Corrected value");
-    runner.reload(&mut inputs).unwrap();
-    assert!(plan(&runner).contains("Corrected value"));
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-#[ignore = "opens a preview on the Simulator named by EXACT_SIM"]
-fn ios_preview_stamps_only_the_selected_import() {
-    let app = tempfile::tempdir().unwrap();
-    let write = |name: &str, text: &str| fs::write(app.path().join(name), text).unwrap();
-    write(
-        "app.json",
-        r#"{"app":{"id":"org.example.rows","name":"Rows"},
-            "background_tasks":[{"id":"sync","kind":"refresh","handler":"sync"}]}"#,
-    );
-    write("app.ibc", "unused app bytecode");
-    write("app.rs", "compile_error!(\"unused app library\");");
-    write(
-        "app.contract",
-        r#"use Row from "./row.contract"
-
-component App:
-  view:
-    text "Ordinary root"
-"#,
-    );
-    write(
-        "row.contract",
-        r#"component Row(title: string, tap: action()):
-  view:
-    button title press=tap
-
-preview "Short":
-  Row(title="First value")
-
-preview "Long":
-  Row(title="Another sample")
-"#,
-    );
-    let mut runner = IosRunner::new(app.path().to_owned());
-    let sim = std::env::var("EXACT_SIM").unwrap();
-    runner.preview = Some("Long".into());
-    let host = runner.choose(Some(&sim), false, None).unwrap();
-    runner.stamp_and_launch(host).unwrap();
-    let plan = |built: &Publication| {
-        String::from_utf8_lossy(&fs::read(built.bundle.join("hello.plan")).unwrap()).into_owned()
-    };
-    let publication = runner.current.as_ref().unwrap();
-    let manifest = &publication.manifest().json;
-    assert!(manifest.get("background_tasks").is_none());
-    assert!(!publication.bundle.join("app.ibc").exists());
-    assert!(!publication.bundle.join(app_code::IOS_BUNDLED).exists());
-    let sample = plan(publication);
-    assert!(sample.contains("Another sample"));
-    assert!(!sample.contains("First value") && !sample.contains("Ordinary root"));
-    let pid = runner.launched_pid.unwrap();
-    let rows = fs::read_to_string(app.path().join("row.contract")).unwrap();
-    write("row.contract", &rows.replace("Long", "Missing"));
-    assert!(runner.reload(None).is_err());
-    assert!(pid_alive(pid));
-    write(
-        "row.contract",
-        &rows.replace("Another sample", "Edited sample"),
-    );
-    runner.reload(None).unwrap();
-    assert_eq!(runner.launched_pid, Some(pid));
-    write(
-        "row.contract",
-        &rows
-            .replace("  button title press=tap", "  text title")
-            .replace("Another sample", "Reopened sample"),
-    );
-    runner.reload(None).unwrap();
-    let reopened = runner.launched_pid.unwrap();
-    assert_ne!(reopened, pid);
-    assert!(pid_alive(reopened));
-    assert!(plan(runner.current.as_ref().unwrap()).contains("Reopened sample"));
-    write(
-        "app.json",
-        r#"{"app":{"id":"org.example.rows","name":"Rows"}}"#,
-    );
-    fs::remove_file(app.path().join("app.ibc")).unwrap();
-    fs::remove_file(app.path().join("app.rs")).unwrap();
-    runner.preview = None;
-    let out = tempfile::tempdir().unwrap();
-    let ordinary = plan(&runner.build_resident(out.path()).unwrap());
-    assert!(ordinary.contains("Ordinary root"));
-    assert!(!ordinary.contains("First value") && !ordinary.contains("Reopened sample"));
-}
-
-#[test]
-fn dev_preview_selects_an_imported_shop_card_without_replacing_the_app() {
-    let entry = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/shop/app.contract");
-    let mut session = contract::CompileSession::new();
-    let sample = session
-        .compile_dev_preview(&entry, "macos", "ProductCard · Regular")
-        .unwrap();
-    let app = session
-        .compile_path_ported_for_target(&entry, "macos")
-        .unwrap();
-    let has_sample = |product| {
-        let contract::PortCompiled::Ordinary(plan, _) = product else {
-            panic!("expected an ordinary plan")
-        };
-        String::from_utf8_lossy(&plan.encode()).contains("preview-card-regular")
-    };
-    assert!(has_sample(sample));
-    assert!(!has_sample(app));
-}
-
-#[test]
-fn dev_preview_infers_omitted_action_after_module_resolution() {
-    let app = tempfile::tempdir().unwrap();
-    let root = app.path();
-    let module = root.join("modules/item-code");
-    fs::create_dir_all(&module).unwrap();
-    fs::write(
-        module.join("module.contract"),
-        include_str!("../../../../apps/shop/modules/item-code/module.contract"),
-    )
-    .unwrap();
-    fs::write(
-        root.join("app.json"),
-        r#"{"app":{"id":"org.example.row","name":"Row"},"packages":["local/item-code"]}"#,
-    )
-    .unwrap();
-    let entry = root.join("app.contract");
-    fs::write(
-        &entry,
-        r#"app Root uses []
-use normalize from "local/item-code"
-component Row(pick: action):
-  view:
-    button "Pick" press=pick("sample")
-
-component Root:
-  mutation code as shape string
-  action choose(value: string):
-    send code = normalize(value=value)
-  view:
-    Row(pick=choose)
-
-preview "Pick":
-  Row()
-"#,
-    )
-    .unwrap();
-    contract::CompileSession::new()
-        .compile_dev_preview(&entry, "macos", "Pick")
-        .unwrap_or_else(|e| panic!("{e:?}"));
-}
-
-#[test]
-fn dev_preview_reports_the_declaration() {
-    let app = tempfile::tempdir().unwrap();
-    let entry = app.path().join("app.contract");
-    fs::write(
-        &entry,
-        "use Row from \"./rows.contract\"\ncomponent Root:\n  view:\n    Row()\n",
-    )
-    .unwrap();
-    let mut session = contract::CompileSession::new();
-    for (extra, id, file, line, col) in [
-        (
-            "preview \"Row\":\n  Row()\npreview \"Row\":\n  Row()\n",
-            "preview-name",
-            "rows.contract",
-            6,
-            1,
-        ),
-        (
-            "preview \"Row\"(scheme=\"blue\"):\n  Row()\n",
-            "preview-invalid-option",
-            "rows.contract",
-            4,
-            15,
-        ),
-        ("", "preview-name", "app.contract", 2, 1),
-    ] {
-        fs::write(
-            app.path().join("rows.contract"),
-            format!("component Row:\n  view:\n    text \"Row\"\n{extra}"),
-        )
-        .unwrap();
-        let errors = session
-            .compile_dev_preview(&entry, "macos", "Row")
-            .err()
-            .unwrap();
-        let e = &errors[0];
-        assert_eq!(
-            (e.id.as_str(), e.span.line, e.span.col),
-            (id, line, col),
-            "{errors:?}"
-        );
-        assert!(e.file.as_ref().unwrap().ends_with(file), "{errors:?}");
-    }
-}
-
-#[test]
-fn dev_preview_respects_the_string_table_read_limit() {
-    let app = tempfile::tempdir().unwrap();
-    let root = app.path();
-    let entry = root.join("app.contract");
-    fs::write(
-        &entry,
-        "component App:\n  view:\n    text \"App\"\npreview \"Row\":\n  text \"Sample\"\n",
-    )
-    .unwrap();
-    fs::create_dir(root.join("strings")).unwrap();
-    fs::write(
-        root.join("strings/en.json"),
-        format!("{{\"label\":\"{}\"}}", "x".repeat(512)),
-    )
-    .unwrap();
-    let policy = contract::WorkspacePolicy::new(root, 512, 4096).unwrap();
-    let mut session = contract::CompileSession::with_workspace_policy(policy);
-    let errors = session
-        .compile_dev_preview(&entry, "macos", "Row")
-        .err()
-        .unwrap();
-    assert_eq!(errors[0].id, "strings-table", "{errors:?}");
-}
-
 #[test]
 fn ios_follows_the_drawers_current_path_dependencies() {
     let temp = tempfile::tempdir().unwrap();
@@ -1394,7 +1106,8 @@ let package = Package(name: "MeterKit",
     let database = dir.join(".exact/build/ios/work/ExactEditor/compile_commands.json");
     let authored = provider.canonicalize().unwrap();
     let link = || {
-        exact_apple_tool::build::actor::link_interactive(dir, out.path()).unwrap();
+        let product = exact_apple_tool::build::actor::link_interactive(dir, out.path()).unwrap();
+        assert!(ios::edit_key(&product.bundle).is_some());
         assert!(!snapshot.exists());
         let commands = fs::read_to_string(&database).unwrap();
         assert!(!commands.contains("swift-snapshot"), "{commands}");

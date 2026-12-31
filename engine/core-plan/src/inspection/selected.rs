@@ -128,9 +128,23 @@ pub(super) fn needs_node_check<const SELECT: u32>(
         #[cfg(any(not(exact_core_product), exact_vector_gradients))]
         Some(Fill | Stroke | Cx | Cy | R | StopColor | StopOpacity) => rule.is_some() && !computed,
         Some(
-            ControlSize | ClipRule | ScrollBehavior | FieldSizing | Resize | BackgroundImage
-            | TransformOrigin | SymbolRendering | SymbolPalette | SymbolEffect | SymbolScale
-            | SymbolValue | Rotate | RotateAxis | LayoutTransition,
+            ControlSize
+            | ClipRule
+            | ScrollBehavior
+            | FieldSizing
+            | Resize
+            | BackgroundImage
+            | TransformOrigin
+            | SymbolRendering
+            | SymbolPalette
+            | SymbolEffect
+            | SymbolScale
+            | SymbolColorRenderingMode
+            | SymbolVariableValueMode
+            | SymbolValue
+            | Rotate
+            | RotateAxis
+            | LayoutTransition,
         ) => true,
         #[cfg(not(exact_core_product))]
         Some(BorderStyleTop | BorderStyleRight | BorderStyleBottom | BorderStyleLeft) => true,
@@ -155,6 +169,7 @@ pub(super) fn style_refusal<const SELECT: u32, const VECTOR_CLIPS: bool>(
     b: &exact_plan::BindingsRow,
     supported: bool,
     host: crate::AdmissionHost,
+    windows: bool,
 ) -> Option<&'static str> {
     use crate::sites::BindingKey;
     use vocab::{NodeType, StyleId};
@@ -176,7 +191,8 @@ pub(super) fn style_refusal<const SELECT: u32, const VECTOR_CLIPS: bool>(
             b.direct_text(p).is_some()
         } else {
             // The host moves the box, and checks the lists.
-            host == crate::AdmissionHost::Gtk
+            windows
+                || host == crate::AdmissionHost::Gtk
                 || matches!(
                     host,
                     crate::AdmissionHost::UIKit
@@ -208,7 +224,7 @@ pub(super) fn style_refusal<const SELECT: u32, const VECTOR_CLIPS: bool>(
         return Some(reason);
     }
     #[cfg(not(any(not(exact_core_product), exact_vector_gradients)))]
-    let _ = host;
+    let _ = (host, windows);
     if b.is_style(StyleId::ClipRule) {
         let svg = n.node_type == NodeType::Svg as u8
             || sites::svg_part(n)
@@ -276,11 +292,11 @@ fn inset_clip_does_not_link_svg_clipping() {
         .unwrap();
     let host = crate::AdmissionHost::UIKit;
     assert_eq!(
-        style_refusal::<0, false>(&plan, &group, &binding, true, host),
+        style_refusal::<0, false>(&plan, &group, &binding, true, host, false),
         Some("value.style.clip_path")
     );
     assert_eq!(
-        style_refusal::<0, true>(&plan, &group, &binding, true, host),
+        style_refusal::<0, true>(&plan, &group, &binding, true, host, false),
         None
     );
 }

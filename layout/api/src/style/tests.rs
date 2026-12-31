@@ -36,7 +36,7 @@ fn box_changes_read_each_new_set_of_dimensions_once() {
                 tree.set_measured_leaf(k, tree.epoch(k), source).unwrap();
             }
             if measured {
-                assert_eq!(tree.hints(k).node_flags, SubtreeHints::NODE_PLAIN_ITEM);
+                assert_eq!(tree.hints(k).node_flags, SubtreeHints::OF_MEASURED);
                 assert_eq!(
                     before,
                     tree.calc.box_scans.get(),
@@ -584,7 +584,7 @@ fn rollback_of_a_downward_reparent_keeps_the_former_parent_refusing_bits() {
         let refusing = |job: &crate::LayoutJob| {
             let node = job.tree().node(root);
             let indices = node.refusing_children.indices();
-            indices.map(|i| node.children[i]).collect::<Vec<_>>()
+            indices.map(|i| node.children()[i]).collect::<Vec<_>>()
         };
         assert_eq!(job.tree().children(root), [moved, middle, last]);
         assert_eq!(refusing(&job), [moved, last], "budget {budget}");
@@ -613,6 +613,7 @@ fn shared_dimensions_are_read_once_without_sharing_descendant_counts() {
         ..Default::default()
     });
     let root = tree.insert_box(None, absolute.clone(), None::<&mut fn(NodeKey)>);
+    tree.calc.insert(CalcExpression::default());
     for _ in 0..12 {
         let row = tree.insert_box(Some(root), absolute.clone(), None::<&mut fn(NodeKey)>);
         let child = tree.insert_box(Some(row), relative.clone(), None::<&mut fn(NodeKey)>);

@@ -192,9 +192,7 @@ extension SessionView {
         type = inlineTextType(self, n, type)
         type = textBoxType(self, id, type)
       #endif
-      #if !UNIFORM  // The glyph view selects by the glyphs that the renderer draws.
-        if n.kind == SceneKind.text.rawValue { type = selectableParagraphType(self, id, type) }
-      #endif
+      if n.kind == SceneKind.text.rawValue { type = selectableParagraphType(self, id, type) }
       type = foregroundTextType(self, id, type)
       if let held = views[id], Swift.type(of: held) != type || hatchBindingLost(self, id, held) {
         // A side row can change the view class without changing the node or its frame.
@@ -238,6 +236,7 @@ extension SessionView {
       registerStatusBarPort(self, view)
       applyBoxEdges(view, boxEdges(snapshot, id))
       applyViewMargins(self, view, id)
+      bindFocusEffect(self, view, id)
       updateHover(view, n)
       bindSpringLink(self, view, n)
       bindDragLink(self, view, n)
@@ -620,3 +619,5 @@ private func hasHoverLook<T>(_: T, _: UInt32) -> Bool { false }
 
 @inline(__always) private func templateScale<T>(_: T, _: UInt32) -> CGFloat? { nil }
 @inline(__always) private func detachTemplate<T>(_: T, _: UInt32) -> Bool { false }
+
+@MainActor private func bindFocusEffect<T>(_: T, _: UIView, _: UInt32) {}

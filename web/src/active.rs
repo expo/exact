@@ -75,10 +75,6 @@ impl Handler {
             slots.extend(&guards[*id].reads);
         }
     }
-
-    fn input(&self) -> bool {
-        self.event == EventKind::Input
-    }
 }
 
 #[derive(Default)]
@@ -141,29 +137,41 @@ pub(crate) fn needs_turns(plan: &Plan) -> bool {
     })
 }
 
+/// Whether an action calls another. Only a turn keeps the writes of both together.
+fn calls(plan: &Plan) -> bool {
+    crate::regions::emitted_handlers(plan).any(|id| {
+        let code = plan.code(plan.action(plan.handler(id).action).body);
+        exact_plan::bytecode::instructions(code)
+            .flatten()
+            .any(|op| plan.direct_call(&op).is_some())
+    })
+}
+
 /// Whether an action writes a slot after another write. The resource script takes both only
 /// in a turn.
 pub(crate) fn writes_again(plan: &Plan) -> bool {
-    crate::regions::emitted_handlers(plan).any(|id| {
-        let code = plan.code(plan.action(plan.handler(id).action).body);
-        let writes = exact_plan::bytecode::instructions(code)
-            .flatten()
-            .filter(|op| op.op == Opcode::StoreSlot);
-        (writes.skip(1)).any(|op| plan.router.is_none_or(|r| op.args[0] != u64::from(r.0)))
-    })
+    calls(plan)
+        || crate::regions::emitted_handlers(plan).any(|id| {
+            let code = plan.code(plan.action(plan.handler(id).action).body);
+            let writes = exact_plan::bytecode::instructions(code)
+                .flatten()
+                .filter(|op| op.op == Opcode::StoreSlot);
+            (writes.skip(1)).any(|op| plan.router.is_none_or(|r| op.args[0] != u64::from(r.0)))
+        })
 }
 
 /// Whether an action refreshes after a write or another refresh. The resource script takes one
 /// of them, so the page needs turns.
 pub(crate) fn refreshes_after(plan: &Plan) -> bool {
-    crate::regions::emitted_handlers(plan).any(|id| {
-        let code = plan.code(plan.action(plan.handler(id).action).body);
-        exact_plan::bytecode::instructions(code)
-            .flatten()
-            .filter(|op| matches!(op.op, Opcode::StoreSlot | Opcode::Refresh))
-            .skip(1)
-            .any(|op| op.op == Opcode::Refresh)
-    })
+    calls(plan)
+        || crate::regions::emitted_handlers(plan).any(|id| {
+            let code = plan.code(plan.action(plan.handler(id).action).body);
+            exact_plan::bytecode::instructions(code)
+                .flatten()
+                .filter(|op| matches!(op.op, Opcode::StoreSlot | Opcode::Refresh))
+                .skip(1)
+                .any(|op| op.op == Opcode::Refresh)
+        })
 }
 
 fn record_binding(plan: &Plan, node: u32, prop: PropId, census: &mut crate::census::Census) {
@@ -558,10 +566,11 @@ impl Active {
                 crate::projection::props::idref::field::mount(plan),
             ));
         }
+        const TEXT_WRITER: &str = "function text(n,v){if(n.data!==v)n.data=v}";
         let mut attribute_writer = "";
         let mut text_writer = "";
         for ((node, id), handler) in &self.handlers {
-            let input = handler.input();
+            let input = handler.event == EventKind::Input;
             let writes = &handler.writes;
             let control_node = written_control(node, handler.event);
             let extended = !control_node && events::extended(handler.event);
@@ -790,8 +799,9 @@ impl Active {
                     } else {
                         js.push_str(&format!("attr(n{node},'{name}',{value});"));
                     }
-                } else if compact_form {
-                    text_writer = "function text(n,v){if(n.data!==v)n.data=v}";
+                } else if compact_form || input && value.len() >= TEXT_WRITER.len() {
+                    // One omitted copy of the expression pays for the writer.
+                    text_writer = TEXT_WRITER;
                     js.push_str(&format!("text(n{node}.firstChild,{value});"));
                 } else {
                     if input {
@@ -896,7 +906,7 @@ pub(crate) fn visit(
     pending: Vec<Code>,
     mut emit: impl FnMut(&[Instruction], &mut Vec<Code>),
 ) {
-    visit_bodies(plan, pending, |ops, inputs, pending| {
+    visit_bodies(plan, pending, |_, ops, inputs, pending| {
         pending.extend_from_slice(inputs);
         emit(ops, pending);
     })
@@ -904,10 +914,10 @@ pub(crate) fn visit(
 
 // Keep decoded bodies and direct edges. A walk owns the cache until it
 // returns, so even a nested walk sees its own marks.
-fn visit_bodies(
+pub(crate) fn visit_bodies(
     plan: &Plan,
     mut pending: Vec<Code>,
-    mut emit: impl FnMut(&[Instruction], &[Code], &mut Vec<Code>),
+    mut emit: impl FnMut(Code, &[Instruction], &[Code], &mut Vec<Code>),
 ) {
     let mut bodies = plan.facts.bodies.take();
     bodies.walk += 1;
@@ -921,6 +931,7 @@ fn visit_bodies(
                 if i.op == Opcode::LoadDerive {
                     inputs.push(plan.derives[i.args[0] as usize].body);
                 }
+                inputs.extend(plan.direct_call(i).map(|id| plan.action(id).body));
                 if uses_resource(i.op) {
                     inputs.extend(resource_inputs(plan, &plan.resources[i.args[0] as usize]));
                 }
@@ -932,7 +943,7 @@ fn visit_bodies(
             continue;
         }
         *seen = bodies.walk;
-        emit(ops, inputs, &mut pending);
+        emit(code, ops, inputs, &mut pending);
     }
     plan.facts.bodies.set(bodies);
 }
@@ -940,7 +951,7 @@ fn visit_bodies(
 /// Whether the evaluation of `root` can run `code`.
 pub(crate) fn walks_through(plan: &Plan, root: Code, code: Code) -> bool {
     let mut found = false;
-    visit_bodies(plan, vec![root], |_, inputs, pending| {
+    visit_bodies(plan, vec![root], |_, _, inputs, pending| {
         found |= inputs.contains(&code);
         pending.extend_from_slice(inputs);
     });
@@ -948,7 +959,7 @@ pub(crate) fn walks_through(plan: &Plan, root: Code, code: Code) -> bool {
 }
 
 pub(crate) fn access(plan: &Plan, code: Code, wanted: Opcode) -> BTreeSet<u32> {
-    let key = (code.offset, code.len);
+    let mut key = (code.offset, code.len);
     let cache = &plan.facts.slot_reads;
     if wanted == Opcode::LoadSlot {
         if let Some(slots) = cache.borrow().get(&key) {
@@ -958,10 +969,19 @@ pub(crate) fn access(plan: &Plan, code: Code, wanted: Opcode) -> BTreeSet<u32> {
     let mut ids = BTreeSet::new();
     let mut indirect = false;
     visit(plan, vec![code], |ops, work| {
-        indirect |= !work.is_empty();
         for i in ops.iter().filter(|i| i.op == wanted) {
             ids.insert(i.args[0] as u32);
         }
+        // A reader of a single input with no slot reads of its own can
+        // share its answer with every other reader of that input.
+        if !indirect && wanted == Opcode::LoadSlot && ids.is_empty() && work.len() == 1 {
+            key = (work[0].offset, work[0].len);
+            if let Some(slots) = cache.borrow().get(&key) {
+                ids = slots.clone();
+                work.clear();
+            }
+        }
+        indirect |= !work.is_empty();
     });
     if wanted == Opcode::LoadSlot && indirect {
         cache.borrow_mut().insert(key, ids.clone());
@@ -1195,7 +1215,7 @@ fn changes_regions(plan: &Plan) -> bool {
         .map(|(code, _)| code)
         .collect();
     let mut changes = false;
-    visit_bodies(plan, roots, |ops, _, pending| {
+    visit_bodies(plan, roots, |_, ops, _, pending| {
         changes = ops.iter().any(|op| {
             let id = op.args[0] as u32;
             if op.op == Opcode::LoadDerive {
@@ -1364,3 +1384,33 @@ pub(crate) fn reads_changing_state(plan: &Plan, code: Code) -> bool {
 #[cfg(test)]
 #[path = "../tests/support/standalone-generated.rs"]
 mod generated;
+
+#[test]
+fn a_reader_shares_the_slots_of_its_only_input() {
+    let raw = contract::compile(
+        r#"component App:
+  state price = 2
+  state tax = 1
+  derive cost = price + 1
+  derive doubled = cost * 2
+  derive total = doubled + tax
+  derive rate = tax * 3
+  derive both = cost + rate
+  view:
+    text `${total} ${both}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&raw);
+    let [cost, doubled, total, both] = [0, 1, 2, 4].map(|i| plan.derives[i].body);
+    let reads = |code| access(&plan, code, Opcode::LoadSlot);
+    assert_eq!(reads(doubled), BTreeSet::from([0]));
+    let key = (cost.offset, cost.len);
+    assert!(plan.facts.slot_reads.borrow().contains_key(&key));
+    assert_eq!(reads(doubled), BTreeSet::from([0]));
+    // A slot of its own or a second input must not count for the first input.
+    assert_eq!(reads(total), BTreeSet::from([0, 1]));
+    assert_eq!(reads(both), BTreeSet::from([0, 1]));
+    assert_eq!(reads(doubled), BTreeSet::from([0]));
+    assert_eq!(reads(cost), BTreeSet::from([0]));
+}

@@ -1,32 +1,19 @@
 use exact_plan::EventKind;
 
-/// What a document without scripts reports (LLP 1253.002 D2). It hides the private base URL. Its blocked
-/// links count from one, and request zero says that its process ended.
+/// The local reader hides its private base URL (LLP 1253.002 D2). Links and
+/// forms count from one. Request zero says that the document's process ended.
 #[cfg(any(exact_reader_links, exact_reader_lost))]
 pub(super) fn reader_navigation(request: u64, value: &str) -> (EventKind, exact_plan::Value) {
-    use exact_plan::Value;
+    use super::frames;
     #[cfg(exact_reader_lost)]
     if request == 0 {
         let texts = ["about:blank", "", "", value, "the document's process ended"];
-        let record = crate::input::frames::navigation([false; 3], texts);
+        let record = frames::navigation(0, "", [false; 3], texts);
         return (EventKind::Navigateerror, record);
     }
-    let record = Value::record(vec![
-        Value::str("about:blank"),
-        Value::str(value),
-        Value::Number(request as f64),
-        Value::str("push"),
-        Value::str(""),
-        Value::list(vec![]),
-        Value::Bool(false),
-        Value::Bool(false),
-        Value::Bool(false),
-        Value::Bool(false),
-        Value::str(""),
-        Value::str(""),
-        Value::str(""),
-        Value::Bool(false),
-    ]);
+    let (kind, destination) = frames::followed(value);
+    let texts = ["about:blank", destination, "", "", ""];
+    let record = frames::navigation(request, kind, [false; 3], texts);
     (EventKind::Navigate, record)
 }
 

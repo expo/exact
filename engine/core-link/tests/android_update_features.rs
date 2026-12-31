@@ -132,10 +132,72 @@ fn the_linker_lists_the_queries_the_build_uses() {
 
 #[test]
 fn only_focus_groups_link_recovery() {
-    for (role, linked) in [("group", false), ("grid", true), ("toolbar", true)] {
+    let flags = features_of(
+        r#"component App:
+  state heard = ""
+  action hear(k: string):
+    heard = k
+  view:
+    column keydown=hear:
+      row role="toolbar" aria-label="Tools":
+        button "Cut" press=hear("Cut")
+      text heard
+"#,
+    );
+    assert!(flags.iter().any(|f| f == "--has-key-routes"));
+    for (role, linked) in [
+        ("group", false),
+        ("grid", true),
+        ("toolbar", true),
+        ("tablist", true),
+    ] {
         let flags = features(&format!(
             "column role=\"{role}\" aria-label=\"Tools\":\n        button \"Cut\" press=go"
         ));
         assert_eq!(flags.iter().any(|f| f == "--has-focus-groups"), linked);
+    }
+}
+
+#[test]
+fn an_unrelated_listener_does_not_link_tab_keys() {
+    let app = r#"component App:
+  state label = "Help"
+  action hear(k: string):
+    label = k
+  view:
+    column:
+      column keydown=hear:
+        text label
+      row role="tablist" aria-label="Sections":
+        button "Home" role="tab" press=hear("Home")
+        button "Saved" role="tab" press=hear("Saved")
+"#;
+    let flags = features_of(app);
+    assert!(flags.iter().any(|f| f == "--has-focus-groups"));
+    assert!(!flags.iter().any(|f| f == "--has-key-routes"));
+    let member = app
+        .replace("keydown=hear", "")
+        .replace("role=\"tab\"", "role=\"tab\" keydown=hear");
+    assert!(features_of(&member).iter().any(|f| f == "--has-key-routes"));
+}
+
+#[test]
+fn only_an_inline_frame_with_navigation_needs_the_form_observer() {
+    for (view, needed) in [
+        (r#"iframe "https://example.com/""#, false),
+        (r#"iframe "https://example.com/" navigate=went"#, false),
+        (r#"iframe "data:text/html,Hello""#, false),
+        (r#"iframe "data:text/html,Hello" navigate=went"#, true),
+        (r#"iframe src=last navigate=went"#, true),
+    ] {
+        let source = format!(
+            "component App\n  state last = \"data:text/html,Hello\"\n  action went(e: FrameNavigation)\n    last = e.destination\n  view\n    {view}\n"
+        );
+        let linked = features_of(&source);
+        assert_eq!(
+            linked.iter().any(|f| f == "--has-frame-forms"),
+            needed,
+            "{view}"
+        );
     }
 }

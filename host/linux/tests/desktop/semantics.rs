@@ -118,15 +118,33 @@ fn mount_with(cache: &native::Mounts, c: &Control) -> Native {
     native
 }
 
-/// Waits for a frame with the keyboard focus. Wayland can map a window before it gives it the focus.
-pub(super) fn wait_for_focus(window: &Window) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+/// Gives the shown `window` the keyboard focus and waits for a frame with it. Wayland can map a
+/// window before it gives it the focus. An X display without a window manager gives a new window
+/// none once a test has moved the focus.
+pub(in crate::desktop) fn wait_for_focus(window: &Window) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     composition::wait_for_editor_frame(window);
-    while !window.is_active() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "window did not activate"
-        );
+    let mut focus = None::<std::process::Child>;
+    if !window.is_active() && WidgetExt::display(window).backend().is_x11() {
+        let title = format!("Focus-{}-{:p}", std::process::id(), window.as_ptr());
+        window.set_title(Some(&title));
+        let search = ["search", "--sync", "--onlyvisible", "--name", &title];
+        let mut xdotool = std::process::Command::new("xdotool");
+        focus = Some(xdotool.args(search).arg("windowfocus").spawn().unwrap());
+    }
+    loop {
+        let ended = focus.as_mut().map(|x| x.try_wait().unwrap());
+        if let Some(Some(status)) = ended {
+            assert!(status.success(), "xdotool: {status}");
+        }
+        if ended != Some(None) && window.is_active() {
+            break;
+        }
+        if std::time::Instant::now() >= deadline {
+            // It waits forever for a window that does not show.
+            focus.map(|mut x| x.kill());
+            panic!("window did not activate");
+        }
         composition::wait_for_editor_frame(window);
     }
 }
@@ -249,10 +267,12 @@ fn seeded_scroll_content_follows_the_document_allocation() {
             hide_bars: true,
             leftward: false,
             joins_press: false,
+            pictured: false,
             across: false,
             quiet: None,
             rows: None,
             program: None,
+            end: Default::default(),
             snap: Default::default(),
         });
         document.allocate(width, height, -1, None);
@@ -280,10 +300,12 @@ fn seeded_keyboard_focus_clears_pinned_controls_without_pulling_pointer_focus() 
         hide_bars: true,
         leftward: false,
         joins_press: true,
+        pictured: false,
         across: false,
         quiet: None,
         program: None,
         rows: None,
+        end: Default::default(),
         snap: Default::default(),
     });
     let reserve = Button::with_label("Reserve");
@@ -778,6 +800,8 @@ fn seeded_list_item_joins_with_its_pressable() {
     ordinary(child, &old);
     child.meta.has_gesture = false;
     child.meta.popover = Some(Box::new(exact_core_engine::terminal_menus::Popover {
+        panel: None,
+        system_menu: false,
         site: 1,
         target: None,
         hide: false,
@@ -1168,7 +1192,10 @@ pub(super) fn button_window(input: Sender<Action>) -> WindowState {
     root.set_child(Some(&fixed));
     WindowState {
         #[cfg(feature = "uniform")]
-        stages: uniform::Stages::new(uniform::Stage::new("test", &gtk4::ScrolledWindow::new())),
+        stages: uniform::Stages::new(
+            uniform::Stage::new("test", &gtk4::ScrolledWindow::new()),
+            None,
+        ),
         #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
         projected: canvas::Display::new(unbounded().0, false),
         #[cfg(feature = "transfers")]
@@ -1196,6 +1223,8 @@ pub(super) fn button_window(input: Sender<Action>) -> WindowState {
         layers: layers::Display::new(&root, &window, input.clone(), Default::default()),
         editors: Rc::default(),
         body: gtk4::ScrolledWindow::new(),
+        #[cfg(feature = "custom-sidebar")]
+        sidebar: None,
         card: Rc::new(native::DialogSlot::new(&root)),
         card_background: Default::default(),
         veil: Default::default(),
@@ -1208,6 +1237,7 @@ pub(super) fn button_window(input: Sender<Action>) -> WindowState {
         spare: None,
         parked: Default::default(),
         details: Default::default(),
+        actions: Default::default(),
         sources: Default::default(),
         #[cfg(feature = "providers")]
         views: Default::default(),

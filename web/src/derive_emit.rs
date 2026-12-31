@@ -1,5 +1,5 @@
 //! Share repeated derive bodies only when the emitted page shrinks.
-use super::{BTreeMap, BTreeSet, Plan, VecDeque};
+use super::{BTreeMap, BTreeSet, Plan};
 use std::collections::{HashMap, HashSet};
 
 pub(super) const CALLEE_MARK: char = '\0';
@@ -31,7 +31,7 @@ impl CalleeCapture {
 #[derive(Debug, PartialEq)]
 pub(crate) struct StructuredDerive {
     pub(crate) params: Box<str>,
-    pub(crate) joined_frames: bool,
+    pub(crate) owned: bool,
     pub(crate) direct: bool,
     pub(crate) unsettled: bool,
     pub(crate) list_steps: bool,
@@ -214,6 +214,33 @@ pub(super) fn instantiate_callees(
     out
 }
 
+// The step counter follows the group flag even if the page never shares groups.
+pub(super) fn call_end(nested: bool, steps: bool) -> &'static str {
+    match (nested, steps) {
+        (true, true) => ",1,$run));}",
+        (false, true) => ",0,$run));}",
+        (true, false) => ",1);}",
+        (false, false) => ");}",
+    }
+}
+
+pub(super) fn return_prefix(steps: bool, unsettled: bool) -> &'static str {
+    match (steps, unsettled) {
+        (true, true) => "return $derive(true,$run=>",
+        (true, false) => "return $derive(false,$run=>",
+        (false, _) => "return ",
+    }
+}
+
+// A root has one entry even when a row calls it. Owned derives also need the row path.
+pub(super) fn key_end(owned: bool) -> &'static str {
+    if owned {
+        "|'+k,"
+    } else {
+        "|',"
+    }
+}
+
 impl StructuredDerive {
     fn raw_len(&self, id: u32) -> usize {
         let id_len = digits_len(id as usize);
@@ -222,9 +249,6 @@ impl StructuredDerive {
             len += 1 + self.params.len();
         }
         len += "){".len();
-        if self.joined_frames {
-            len += "const v=items[0];".len();
-        }
         if self.direct {
             len += "const $input=".len()
                 + instantiated_len(&self.body_template, &self.callees, &self.route_slots, None)
@@ -234,23 +258,12 @@ impl StructuredDerive {
             let sl = digits_len(self.route_slots[pos]);
             len += "const s".len() + sl + "=routeLocal(".len() + sl + ",k).value;".len();
         }
-        if self.list_steps {
-            len += "return $derive('".len()
-                + id_len
-                + "|'+k,".len()
-                + if self.unsettled { 4 } else { 5 }
-                + ",$run=>".len();
-        } else {
-            len += "return ".len();
-        }
-        len += "derived(".len()
+        len += return_prefix(self.list_steps, self.unsettled).len();
+        len += "derived('d|".len()
             + id_len
-            + ",k,".len()
+            + key_end(self.owned).len()
             + instantiated_len(&self.deps_template, &self.callees, &self.route_slots, None)
             + ",()=>".len();
-        if self.list_steps {
-            len += "$run(()=>".len();
-        }
         if self.development {
             len += "($wd(),".len() + id_len;
         }
@@ -268,17 +281,7 @@ impl StructuredDerive {
         if self.development {
             len += 1;
         }
-        if self.list_steps {
-            len += 1;
-        }
-        if self.nested {
-            len += ",1".len();
-        }
-        len += 1;
-        if self.list_steps {
-            len += 1;
-        }
-        len += ";}".len();
+        len += call_end(self.nested, self.list_steps).len();
         len
     }
 
@@ -286,9 +289,6 @@ impl StructuredDerive {
         use std::fmt::Write;
         let comma = if self.params.is_empty() { "" } else { "," };
         let _ = write!(out, "function d{id}(k{comma}{}){{", self.params);
-        if self.joined_frames {
-            out.push_str("const v=items[0];");
-        }
         if self.direct {
             out.push_str("const $input=");
             write_instantiated(
@@ -304,12 +304,8 @@ impl StructuredDerive {
             let s = self.route_slots[pos];
             let _ = write!(out, "const s{s}=routeLocal({s},k).value;");
         }
-        if self.list_steps {
-            let _ = write!(out, "return $derive('{id}|'+k,{},$run=>", self.unsettled);
-        } else {
-            out.push_str("return ");
-        }
-        let _ = write!(out, "derived({id},k,");
+        out.push_str(return_prefix(self.list_steps, self.unsettled));
+        let _ = write!(out, "derived('d|{id}{}", key_end(self.owned));
         write_instantiated(
             out,
             &self.deps_template,
@@ -318,9 +314,6 @@ impl StructuredDerive {
             None,
         );
         out.push_str(",()=>");
-        if self.list_steps {
-            out.push_str("$run(()=>");
-        }
         if self.development {
             let _ = write!(out, "($wd({id}),");
         }
@@ -347,17 +340,7 @@ impl StructuredDerive {
         if self.development {
             out.push(')');
         }
-        if self.list_steps {
-            out.push(')');
-        }
-        if self.nested {
-            out.push_str(",1");
-        }
-        out.push(')');
-        if self.list_steps {
-            out.push(')');
-        }
-        out.push_str(";}");
+        out.push_str(call_end(self.nested, self.list_steps));
     }
 
     fn template_len(
@@ -381,9 +364,6 @@ impl StructuredDerive {
             params_len += 3 + digits_len(i);
         }
         let mut len = "function ".len() + name_len + 1 + params_len + "){".len();
-        if self.joined_frames {
-            len += "const v=items[0];".len();
-        }
         if self.direct {
             len += "const $input=".len()
                 + instantiated_len(
@@ -398,14 +378,9 @@ impl StructuredDerive {
             let pl = digits_len(pos);
             len += "const $r".len() + pl + "=routeLocal($s".len() + pl + ",k).value;".len();
         }
-        if self.list_steps {
-            len += "return $derive($id+'|'+k,".len()
-                + if self.unsettled { 4 } else { 5 }
-                + ",$run=>".len();
-        } else {
-            len += "return ".len();
-        }
-        len += "derived($id,k,".len()
+        len += return_prefix(self.list_steps, self.unsettled).len();
+        len += "derived('d|'+$id+'".len()
+            + key_end(self.owned).len()
             + instantiated_len(
                 &self.deps_template,
                 &self.callees,
@@ -413,9 +388,6 @@ impl StructuredDerive {
                 Some(callee_modes),
             )
             + ",()=>".len();
-        if self.list_steps {
-            len += "$run(()=>".len();
-        }
         if self.development {
             len += "($wd($id),".len();
         }
@@ -441,17 +413,7 @@ impl StructuredDerive {
         if self.development {
             len += 1;
         }
-        if self.list_steps {
-            len += 1;
-        }
-        if self.nested {
-            len += ",1".len();
-        }
-        len += 1;
-        if self.list_steps {
-            len += 1;
-        }
-        len += ";}".len();
+        len += call_end(self.nested, self.list_steps).len();
         len
     }
 
@@ -478,9 +440,6 @@ impl StructuredDerive {
             let _ = write!(out, ",$s{i}");
         }
         out.push_str("){");
-        if self.joined_frames {
-            out.push_str("const v=items[0];");
-        }
         if self.direct {
             out.push_str("const $input=");
             write_instantiated(
@@ -495,12 +454,9 @@ impl StructuredDerive {
         for &pos in self.route_slot_decls.iter() {
             let _ = write!(out, "const $r{pos}=routeLocal($s{pos},k).value;");
         }
-        if self.list_steps {
-            let _ = write!(out, "return $derive($id+'|'+k,{},$run=>", self.unsettled);
-        } else {
-            out.push_str("return ");
-        }
-        out.push_str("derived($id,k,");
+        out.push_str(return_prefix(self.list_steps, self.unsettled));
+        out.push_str("derived('d|'+$id+'");
+        out.push_str(key_end(self.owned));
         write_instantiated(
             out,
             &self.deps_template,
@@ -509,9 +465,6 @@ impl StructuredDerive {
             Some(callee_modes),
         );
         out.push_str(",()=>");
-        if self.list_steps {
-            out.push_str("$run(()=>");
-        }
         if self.development {
             out.push_str("($wd($id),");
         }
@@ -541,17 +494,7 @@ impl StructuredDerive {
         if self.development {
             out.push(')');
         }
-        if self.list_steps {
-            out.push(')');
-        }
-        if self.nested {
-            out.push_str(",1");
-        }
-        out.push(')');
-        if self.list_steps {
-            out.push(')');
-        }
-        out.push_str(";}");
+        out.push_str(call_end(self.nested, self.list_steps));
     }
 
     fn label_arg<'a>(&'a self, label_prefix: Option<&str>) -> &'a str {
@@ -682,109 +625,123 @@ fn dt_helper_len(param_arity: usize, extra_arity: usize) -> usize {
     s.len()
 }
 
-// Generated calls use d<number>(...). A longer name or a property with
-// the same suffix does not refer to the page's derive.
-pub(super) fn derive_refs(script: &str) -> impl Iterator<Item = (u32, bool)> + '_ {
-    let identifier = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$');
-    let bytes = script.as_bytes();
-    script.match_indices('d').filter_map(move |(at, _)| {
-        if at > 0 && (identifier(bytes[at - 1]) || bytes[at - 1] == b'.') {
-            return None;
-        }
-        let start = at + 1;
-        let mut end = start;
-        while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-            end += 1;
-        }
-        if start == end || bytes.get(end).is_some_and(|&b| identifier(b)) {
-            return None;
-        }
-        Some((
-            script[start..end].parse().ok()?,
-            bytes.get(end) == Some(&b'('),
-        ))
-    })
+pub(crate) fn derive_id(name: &str) -> Option<u32> {
+    let digits = name.strip_prefix('d')?;
+    if digits.len() > 1 && digits.starts_with('0') {
+        return None;
+    }
+    digits.parse().ok()
 }
 
-fn scan_derive_refs(script: &str, entries: &BTreeMap<u32, DeriveEntry>, out: &mut BTreeSet<u32>) {
-    out.extend(
-        derive_refs(script)
-            .map(|(id, _)| id)
-            .filter(|id| entries.contains_key(id)),
-    );
+// Test hooks and filtered rows read the cache with the key of a derive outside rows, 'd|id|'.
+fn cached_id(call: &str) -> Option<u32> {
+    let (key, _) = call.strip_prefix("deriveCache.get(")?.split_once(')')?;
+    key.strip_prefix("'d|")?.strip_suffix("|'")?.parse().ok()
+}
+
+/// Generated JavaScript reserves standalone dN identifiers for derives. A property or
+/// an object key can have the same spelling. Comments can separate either from punctuation.
+pub(super) fn collect_derive_ident_refs(
+    script: &str,
+    out: &mut BTreeSet<u32>,
+    cache: Option<&BTreeMap<u32, DeriveEntry>>,
+) {
     let bytes = script.as_bytes();
-    let needle = "deriveCache.get(";
-    let mut pos = 0;
-    while let Some(rel) = script[pos..].find(needle) {
-        let mut k = pos + rel + needle.len();
-        if matches!(bytes.get(k), Some(b'\'' | b'"')) {
-            k += 1;
-        }
-        let start = k;
-        while k < bytes.len() && bytes[k].is_ascii_digit() {
-            k += 1;
-        }
-        if k > start {
-            if let Ok(id) = script[start..k].parse::<u32>() {
-                if entries.contains_key(&id) {
+    let ident = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$') || !b.is_ascii();
+    let mut previous = 0;
+    let mut possible_key = None;
+    crate::expr::fns::scan_js_code(script, |start, end| {
+        let mut i = start;
+        while i < end {
+            let at = i;
+            let b = bytes[i];
+            i += 1;
+            if b.is_ascii_whitespace() {
+                continue;
+            }
+            if let Some(id) = possible_key.take() {
+                if b != b':' {
                     out.insert(id);
                 }
             }
-        }
-        pos = k;
-    }
-}
-
-fn reachable_derives(entries: &BTreeMap<u32, DeriveEntry>, root_scripts: &[&str]) -> BTreeSet<u32> {
-    let mut live = BTreeSet::new();
-    for &s in root_scripts {
-        scan_derive_refs(s, entries, &mut live);
-    }
-    let mut queue: VecDeque<u32> = live.iter().copied().collect();
-    while let Some(id) = queue.pop_front() {
-        let Some(entry) = entries.get(&id) else {
-            continue;
-        };
-        match entry {
-            DeriveEntry::Structured(t) => {
-                for &c in t.callees.iter() {
-                    if entries.contains_key(&c) && live.insert(c) {
-                        queue.push_back(c);
-                    }
-                }
-                let mut found = BTreeSet::new();
-                scan_derive_refs(&t.body_template, entries, &mut found);
-                scan_derive_refs(&t.deps_template, entries, &mut found);
-                for c in found {
-                    if c != id && live.insert(c) {
-                        queue.push_back(c);
-                    }
-                }
+            if b == b'.' && bytes[i..end].starts_with(b"..") {
+                i += 2;
+                previous = 0;
+                continue;
             }
-            DeriveEntry::Raw(s) => {
-                let mut found = BTreeSet::new();
-                scan_derive_refs(s, entries, &mut found);
-                for c in found {
-                    if c != id && live.insert(c) {
-                        queue.push_back(c);
+            let before = previous;
+            previous = b;
+            if b != b'd' || before == b'.' || (at > start && ident(bytes[at - 1])) {
+                continue;
+            }
+            while i < end && ident(bytes[i]) {
+                i += 1;
+            }
+            let name = &script[at..i];
+            if let Some(id) = derive_id(name) {
+                if matches!(before, b'{' | b',') {
+                    possible_key = Some(id);
+                } else {
+                    out.insert(id);
+                }
+            } else if name == "deriveCache" {
+                if let Some(id) = cached_id(&script[at..]) {
+                    if cache.is_some_and(|entries| entries.contains_key(&id)) {
+                        out.insert(id);
                     }
                 }
             }
         }
-    }
-    live
+    });
+    out.extend(possible_key);
 }
 
 pub(crate) fn emit_definitions(plan: &Plan) -> String {
     emit_definitions_filtered(plan, None)
 }
 
-pub(crate) fn emit_reachable_definitions(plan: &Plan, root_scripts: &[&str]) -> String {
-    if root_scripts.is_empty() || plan.facts.tx_split {
-        return emit_definitions_filtered(plan, None);
+pub(crate) fn emit_reachable_definitions_checked(
+    plan: &Plan,
+    root_scripts: &[&str],
+    split_regions: bool,
+) -> Result<String, String> {
+    let entries = plan.facts.derive_functions.borrow();
+    let mut pending = BTreeSet::new();
+    for script in root_scripts {
+        collect_derive_ident_refs(script, &mut pending, Some(&entries));
     }
-    let live = reachable_derives(&plan.facts.derive_functions.borrow(), root_scripts);
-    emit_definitions_filtered(plan, Some(&live))
+    // A sibling template can call any definition the opening script supplies.
+    let keep_all = split_regions || plan.facts.tx_split;
+    if keep_all {
+        pending.extend(entries.keys().copied());
+    }
+    let mut live = BTreeSet::new();
+    let mut missing = Vec::new();
+    while let Some(id) = pending.pop_first() {
+        if !live.insert(id) {
+            continue;
+        }
+        match entries.get(&id) {
+            Some(DeriveEntry::Structured(t)) => {
+                pending.extend(t.callees.iter().copied());
+                collect_derive_ident_refs(&t.body_template, &mut pending, Some(&entries));
+                collect_derive_ident_refs(&t.deps_template, &mut pending, Some(&entries));
+            }
+            Some(DeriveEntry::Raw(s)) => collect_derive_ident_refs(s, &mut pending, Some(&entries)),
+            None if (id as usize) < plan.derives.len() => missing.push(format!("d{id}")),
+            None => {}
+        }
+    }
+    if !missing.is_empty() {
+        return Err(format!(
+            "Web script refers to missing derive functions {}. Include their definitions before publishing.",
+            missing.join(", ")
+        ));
+    }
+    Ok(emit_definitions_filtered(
+        plan,
+        (!keep_all).then_some(&live),
+    ))
 }
 
 fn wrappers_len(rows: usize, count: usize, tpl_idx: usize, params: &str) -> usize {
@@ -859,7 +816,7 @@ fn emit_definitions_filtered(plan: &Plan, live: Option<&BTreeSet<u32>>) -> Strin
         if let DeriveEntry::Structured(t) = entry {
             let key = (
                 &t.params,
-                t.joined_frames,
+                t.owned,
                 t.direct,
                 t.unsettled,
                 t.list_steps,

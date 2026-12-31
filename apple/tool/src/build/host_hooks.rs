@@ -5,7 +5,7 @@ impl SwiftHooks {
     pub(crate) fn select_event_fields(&mut self, plan: &exact_plan::Plan, reloadable: bool) {
         let reads = |record, name| reloadable || plan.optional_fields(record).any(|f| f == name);
         let caps = r#"getModifierState("CapsLock")"#;
-        self.press_detail = reloadable || plan.reads_mouse_record();
+        self.press_detail = reloadable || plan.needs_press_detail();
         self.focus_pairs = reloadable || plan.reads_focus_pairs();
         self.custom_controls = reloadable || selection::custom_controls(plan);
         self.control_focus = reloadable || selection::keyboard_controls(plan, false);
@@ -70,7 +70,10 @@ impl SwiftHooks {
             (self.custom_controls, "SceneControlBase"),
         ] {
             if linked {
-                let _ = writeln!(swift, "extension {class} {{ override var canBecomeFocused: Bool {{ isEnabled && isUserInteractionEnabled && !accessibilityElementsHidden }} }}");
+                let _ = writeln!(
+                    swift,
+                    "extension {class} {{ override var canBecomeFocused: Bool {{ isEnabled && isUserInteractionEnabled && !accessibilityElementsHidden }} }}"
+                );
             }
         }
     }
@@ -253,7 +256,10 @@ impl SwiftHooks {
                 );
                 if let Some(width) = width {
                     // Leave the full presentation height available to UIKit's detents.
-                    let _ = writeln!(out, "    nav.preferredContentSize = CGSize(width: {width:?}, height: view.bounds.height)");
+                    let _ = writeln!(
+                        out,
+                        "    nav.preferredContentSize = CGSize(width: {width:?}, height: view.bounds.height)"
+                    );
                 }
             }
             out.push_str("  default: nav.modalPresentationStyle = .automatic\n  }\n}\n");
@@ -284,7 +290,10 @@ impl SwiftHooks {
         let contained: Vec<_> = contained.iter().filter(|c| c.0).map(|c| c.1).collect();
         if !contained.is_empty() {
             let contained = contained.join(" || ");
-            let _ = writeln!(out, "@MainActor @inline(__always) func isNativeViewHook(_ view: SessionView, _ child: UIView) -> Bool {{ {contained} }}");
+            let _ = writeln!(
+                out,
+                "@MainActor @inline(__always) func isNativeViewHook(_ view: SessionView, _ child: UIView) -> Bool {{ {contained} }}"
+            );
         }
         swift_sources! { out;
             self.back_display => [include_str!("../../../title/BackTitle.swift")]
@@ -410,6 +419,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
                  @MainActor @inline(__always) func queueButtonFaceSizeHook(_ view: SessionView, _ node: UInt32, _ generation: UInt32, _ source: String, _ size: CGSize?) { view.reportButtonFaceSize(node, generation, source, size) }\n"
             ];
             self.symbol_value => [include_str!("../../../image-pipeline/SymbolValue.swift")];
+            self.symbol_modes => [include_str!("../../../image-pipeline/SymbolModes.swift")];
             self.symbol_scale => [include_str!("../../../image-pipeline/SymbolScale.swift")];
             self.symbol_replace => [include_str!("../../../symbol-replace/Image.swift")];
             self.symbol_replace && self.button => [include_str!("../../../symbol-replace/Button.swift")];
@@ -454,7 +464,30 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         window_hooks::emit_owner_hooks(out, self);
         let worker = self.ibex_carrier || self.rust_queries || self.app_code;
         let queries = self.rust_queries || (self.app_code && !self.ibex_carrier);
-        out.when(worker && !self.app_http, crate::build::APP_HTTP_STUB);
+        let ibex_http = self.app_http && (self.ibex_carrier || !self.app_code);
+        let library_http = self.app_http && self.app_code;
+        let library_services = self.app_code && self.app_services;
+        out.when(worker && !ibex_http, crate::build::APP_HTTP_STUB);
+        out.when(worker && !library_http, crate::build::LIBRARY_HTTP_STUB);
+        out.when(
+            worker && !library_services,
+            crate::build::LIBRARY_SERVICES_STUB,
+        );
+        out.when(
+            library_services && (self.background_tasks.is_empty() || self.ibex_carrier),
+            crate::build::LIBRARY_BG_OP_STUB,
+        );
+        if library_services {
+            let group = self
+                .app_group
+                .as_deref()
+                .map(|g| format!("{g:?}"))
+                .unwrap_or_else(|| "nil".into());
+            let _ = writeln!(
+                out,
+                "@inline(__always) func exactLibraryAppGroupId() -> String? {{ {group} }}"
+            );
+        }
         out.when(worker && !self.app_socket, crate::build::APP_SOCKET_STUB);
         if worker {
             out.push_str(match (self.app_code, self.app_code_loaded) {
@@ -463,12 +496,9 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
                 (false, _) => crate::build::app_code::NONE,
             });
         }
+        out.when(ibex_http && !self.app_upload, crate::build::APP_UPLOAD_STUB);
         out.when(
-            self.app_http && !self.app_upload,
-            crate::build::APP_UPLOAD_STUB,
-        );
-        out.when(
-            self.app_http && !self.app_download,
+            ibex_http && !self.app_download,
             crate::build::APP_DOWNLOAD_STUB,
         );
         out.when(self.app_upload || self.app_download, "func requestFiles() -> ExactAppFiles { ExactAppFiles(home: NSHomeDirectory(), mac: nil) }\n");
@@ -571,12 +601,13 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             ]));
         }
         out.push_str("}\n");
-        background::emit_hooks(
+        background::emit_hooks_for_host(
             out,
             &self.background_tasks,
             &self.activity_presses,
             self.background_calls,
             self.app_http,
+            self.app_code && !self.ibex_carrier,
         );
         if self.has_acceptance() {
             out.push_str("extension SceneDelegate {\n");

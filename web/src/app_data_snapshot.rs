@@ -55,20 +55,6 @@ pub fn package(root: &Path) -> Result<Option<String>, Refusal> {
     Ok(Some(name.to_owned()))
 }
 
-/// A module under rust/ supplies fixed queries. Live exports have a separate carrier.
-pub fn fixed_package(root: &Path) -> Result<Option<String>, Refusal> {
-    if !root.join("rust").is_dir() {
-        return Ok(None);
-    }
-    let name = package(root)?;
-    if name.is_some() && (root.join("app.ibc").exists() || root.join("logic").exists()) {
-        return Err(refuse(
-            "A Rust snapshot cannot supply calls alongside app.ibc or live logic",
-        ));
-    }
-    Ok(name)
-}
-
 pub fn inputs(root: &Path, package: &str, entry: &Entry<'_>) -> Result<String, Refusal> {
     inputs_with_encoding(root, package, entry, Value::ENCODING_VERSION)
 }
@@ -202,17 +188,6 @@ pub fn excludes_arm(plan: &Plan, arm: exact_plan::ArmsId) -> bool {
 pub fn apply(root: &Path, package: &str, plan: &Plan) -> Result<Plan, Refusal> {
     let entry = Entry::new(plan)?;
     fold(&entry, replay(root, package, &entry)?)
-}
-
-/// Keep the checked values and argument identities for delivery as individual calls.
-pub fn queries(root: &Path, package: &str, plan: &Plan) -> Result<Plan, Refusal> {
-    match fs::symlink_metadata(root.join("rust/answers.json")) {
-        Ok(_) => replay(root, package, &Entry::new(plan)?),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            super::rust::invoke(plan, root, package, "queries").map(|(baked, _)| baked)
-        }
-        Err(e) => Err(refuse(e.to_string())),
-    }
 }
 
 fn replay(root: &Path, package: &str, entry: &Entry<'_>) -> Result<Plan, Refusal> {

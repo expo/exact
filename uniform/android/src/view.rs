@@ -1,19 +1,21 @@
 //! One view: the scene it is given, and what is drawn of it.
 use crate::{
     bitmap::Bitmap,
+    colours,
+    fields::Fields,
     letters::{Drawn, Font},
     pace::Due,
     screen::Screen,
-    surface::{Gpu, Look, Surface},
+    surface::{Gpu, Look, Surface, ends, hurry},
 };
 use exact_gpu_device::Size;
 use exact_gpu_vulkan::LayerMemory;
-use exact_painted::{APART, Part};
+use exact_painted::{APART, Part, Read};
 use exact_scene::{KeyframeAnim, Kind, Placed, Revision, Snapshot, Transform, exgl};
 use exact_uniform::{
-    Again, Bytes, Encoded, Face, Letter, LetterKey, Manner, Picture, Pictures, Port, Pull,
+    Again, Bytes, Colours, Encoded, Face, Letter, LetterKey, Manner, Picture, Pictures, Port, Pull,
     QuickMap, QuickSet, RasterKey, Scheme, Stand, Stood, Texts, Vectors, Whole, Workers, again,
-    lower_rest,
+    in_scene, lower_rest,
 };
 use exact_vector::shapes;
 use std::{
@@ -57,10 +59,15 @@ enum Kept {
 }
 
 impl Encoded for Kept {
+    fn is_read(&self) -> bool {
+        matches!(self, Self::Bitmap(bitmap) if bitmap.is_read())
+    }
+
     fn decode(&self) -> Picture {
         match self {
             Self::Bitmap(bitmap) => {
-                Picture::from_premultiplied(bitmap.size, bitmap.pixels().into())
+                let pixels = bitmap.lend().unwrap_or_else(|| bitmap.pixels().into());
+                Picture::from_premultiplied(bitmap.size, pixels)
             }
             Self::Png(size, file) => Picture {
                 size: *size,
@@ -112,14 +119,36 @@ pub struct Moved {
     pub fill: u32,
 }
 
+/// A whole scene and what the page shows of it, which a thread reads while the host takes the scene.
+pub struct First {
+    scene: Snapshot,
+    texts: Texts,
+    page: Read,
+}
+
+impl First {
+    pub fn read(revision: &Revision) -> Option<Self> {
+        hurry();
+        let (mut scene, mut texts) = (Snapshot::default(), Texts::default());
+        scene.apply(revision).ok()?;
+        let page = texts.read(&scene, Part::default()).ok()?;
+        Some(Self { scene, texts, page })
+    }
+}
+
 pub struct View {
     scene: Snapshot,
+    /// What a thread has read of this scene for the page, if no box in it moves.
+    first: Option<Read>,
+    /// The host's palette, if the app has a colour of it.
+    palette: Option<colours::Words>,
     vectors: Vectors,
     pictures: Pictures,
     texts: Texts,
     workers: Workers<Kept>,
     /// The sources of the pictures that the host can give again, by their numbers.
     given: QuickMap<u32, String>,
+    fields: Fields,
     /// The engine's faces of Android's fonts, by their index, and those that were opened.
     faces: Vec<String>,
     fonts: QuickMap<u32, Option<Font>>,
@@ -166,11 +195,14 @@ impl View {
     pub fn open(cache: PathBuf) -> Result<Self, String> {
         Ok(Self {
             scene: Snapshot::default(),
+            first: None,
+            palette: None,
             vectors: Vectors::default(),
             pictures: Pictures::default(),
             texts: Texts::default(),
             workers: Workers::start(|| ()),
             given: QuickMap::default(),
+            fields: Fields::default(),
             faces: vec![],
             fonts: QuickMap::default(),
             own: HashMap::new(),
@@ -301,9 +333,12 @@ impl View {
         self.again();
     }
 
-    pub fn apply(&mut self, revision: &Revision) {
+    pub fn apply(&mut self, revision: &Revision, first: Option<First>) {
         self.letters(revision);
-        if let Err(why) = self.scene.apply(revision) {
+        self.first = None;
+        if let Some(First { scene, texts, page }) = first {
+            (self.scene, self.texts, self.first) = (scene, texts, Some(page));
+        } else if let Err(why) = self.scene.apply(revision) {
             self.scene = Snapshot::default();
             self.faded.clear();
             log(&format!(
@@ -324,8 +359,15 @@ impl View {
             moved |= self.scene.place(placed);
         }
         if moved {
+            self.first = None;
             self.changed();
         }
+    }
+
+    /// Gives the palette that the platform's colours are from.
+    pub fn colours(&mut self, palette: Option<colours::Words>) {
+        self.palette = palette;
+        self.again();
     }
 
     /// Gives the app's vector drawings, as the build encodes them for Android.
@@ -361,6 +403,32 @@ impl View {
         self.workers.insert(number, Kept::Bitmap(bitmap));
     }
 
+    /// Takes the nodes of all text fields in scrollers.
+    pub fn set_fields(&mut self, nodes: &[u32]) {
+        if self.fields.set(nodes, &mut self.pictures) {
+            self.again();
+        }
+    }
+
+    /// Whether the host is to draw a text field for whole frames.
+    pub fn lacks_field(&self, node: u32) -> bool {
+        self.fields.lacks(node, |surface, key| {
+            let surface = self.surfaces.get(&surface);
+            surface.is_some_and(|surface| surface.tiles.has(key))
+        })
+    }
+
+    /// Takes a picture of a text field in a scroller.
+    pub fn draw_field(&mut self, node: u32, bitmap: &Bitmap) {
+        let pixels = bitmap.pixels();
+        if self
+            .fields
+            .draw(node, bitmap.size, pixels, &mut self.pictures)
+        {
+            self.again();
+        }
+    }
+
     /// Lets go of what only the next scroll could use, once nothing was drawn for a while. Says whether
     /// a whole frame is on the screen, so that the host's window shows nothing.
     pub fn rest(&mut self) -> bool {
@@ -376,6 +444,7 @@ impl View {
             // The next frame draws again what this one stretched, as that is gone.
             self.stands.clear();
         }
+        self.workers.age();
         let surfaces = self.surfaces.values_mut();
         let ended = self.ended.iter_mut().map(|(_, surface)| surface);
         surfaces.chain(ended).for_each(|it| self.gpu.rest(it));
@@ -383,19 +452,20 @@ impl View {
     }
 
     /// Lets go of a picture that all was made of that is wanted, and gives its source, so that the host
-    /// can too.
+    /// can too. After the last one it gives none, and those that were made since are for the next time.
     pub fn let_go(&mut self) -> Option<&String> {
         let given = &self.given;
-        let number = self.workers.let_go(|number| given.contains_key(number))?;
+        let Some(number) = self.workers.let_go(|number| given.contains_key(number)) else {
+            self.workers.age();
+            return None;
+        };
         self.given.get(&number)
     }
 
-    /// Lets go of a picture that the host has no room for.
-    pub fn drop(&mut self, source: &str) {
+    /// Lets go of a picture that the host has no room for. Whether no thread reads its pixels.
+    pub fn drop(&mut self, source: &str) -> bool {
         let given = self.given.iter().find(|(_, of)| *of == source);
-        if let Some((&number, _)) = given {
-            self.workers.release(number);
-        }
+        given.is_none_or(|(&number, _)| self.workers.release(number))
     }
 
     /// Gives the source of a picture that is wanted again.
@@ -409,6 +479,22 @@ impl View {
         if let Some(number) = self.pictures.remove(source) {
             self.workers.remove(number);
             self.given.remove(&number);
+            self.end_pictures(&[number]);
+        }
+    }
+
+    /// Frees the textures of pictures that nothing names any longer. Without this they would stay until
+    /// there is no room for others.
+    fn end_pictures(&mut self, numbers: &[u32]) {
+        let mut frame = ends(std::iter::empty());
+        let ended = self.ended.iter_mut().map(|(_, surface)| surface);
+        for surface in self.surfaces.values_mut().chain(ended) {
+            for number in numbers {
+                surface.tiles.end_picture(*number, &mut frame);
+            }
+        }
+        if !frame.commands.is_empty() {
+            self.gpu.give(frame, vec![]);
         }
     }
 
@@ -458,6 +544,7 @@ impl View {
             scale,
             by,
             fill: None,
+            fields: false,
         };
         loop {
             let busy = self.show(top, [0; 2], size, ground, look);
@@ -496,6 +583,8 @@ impl View {
             self.begin(PAGE);
             self.changed();
         }
+        let ended = self.fields.take_ended();
+        self.end_pictures(&ended);
         self.split();
         self.take();
         let look = Look {
@@ -503,6 +592,7 @@ impl View {
             scale,
             by: [0.; 2],
             fill: None,
+            fields: !self.fields.is_empty(),
         };
         let screen = [0, 0, size.width as i32, size.height as i32];
         let mut stands = vec![];
@@ -516,6 +606,12 @@ impl View {
                 break;
             }
         }
+        self.fields.give(|surface, key, pixels| {
+            let surface = self.surfaces.get_mut(&surface);
+            if let Some(surface) = surface.filter(|surface| !surface.tiles.has(&key)) {
+                surface.tiles.give(key, pixels);
+            }
+        });
         let port = pulled.and_then(|(node, _)| self.port(node, PAGE, [0; 2], screen, scale));
         if port.is_some_and(|port| port.round.is_some()) {
             return None;
@@ -851,6 +947,9 @@ impl View {
 
     /// Asks for pictures. The host gives again what is missing, and has this drawn then.
     fn ask(&mut self, surface: &mut Surface, wanted: Vec<RasterKey>) {
+        // The host draws a field when it shows.
+        let wanted = wanted.into_iter().filter(|key| !self.fields.has(key));
+        let wanted: Vec<RasterKey> = wanted.collect();
         let there = wanted.iter().filter(|key| self.workers.has(key));
         surface.asked.extend(there);
         self.workers.ask(wanted);
@@ -860,12 +959,15 @@ impl View {
     fn update(&mut self, node: u32, surface: &mut Surface, look: Look, size: Size, at: [i32; 2]) {
         if surface.changed {
             let others = self.surfaces.keys().copied().filter(|&other| other != PAGE);
+            let others: Vec<_> = others.collect();
             let part = Part {
                 top: (node != PAGE).then_some(node),
-                apart: &others.collect::<Vec<_>>(),
+                apart: &others,
                 ..Part::default()
             };
-            match self.texts.read(&self.scene, part) {
+            let first = self.first.take();
+            let first = first.filter(|_| node == PAGE && others.is_empty());
+            match first.map_or_else(|| self.texts.read(&self.scene, part), Ok) {
                 Ok(read) => surface.read = Some(read),
                 Err(why) => self.say(why),
             }
@@ -898,8 +1000,16 @@ impl View {
                 self.faded.extend(faded.map(|faded| faded.node));
             }
         }
-        let (pictures, vectors) = (&self.pictures, &self.vectors);
         let mut display = Cow::Borrowed(&read.display);
+        if look.fields
+            && display
+                .iter()
+                .any(|drawing| self.fields.holds(drawing.node))
+        {
+            let display = display.to_mut().iter_mut();
+            self.fields.show(display, look.scale, &mut self.pictures);
+        }
+        let (pictures, vectors) = (&self.pictures, &self.vectors);
         if let Some(fill) = look.fill {
             let own = display.to_mut().iter_mut().filter(|it| it.node == node);
             for drawing in own {
@@ -907,19 +1017,24 @@ impl View {
                 (paint.background_light, paint.background_dark) = (fill, fill);
             }
         }
-        let (page, refused) = lower_rest(
-            &display,
-            &clippers,
-            pictures,
-            vectors,
-            Manner {
+        let (page, refused) = {
+            let palette = self.palette.as_ref();
+            let platform = |node, role| colours::of(&self.scene, palette, node, role);
+            let (of, all) = in_scene(&self.scene, platform);
+            let manner = Manner {
                 scheme: look.scheme,
                 scale: look.scale,
                 by: look.by,
                 looks: &[],
-            },
-        );
+                lines: &[],
+                colours: Colours { of: &of, all },
+            };
+            lower_rest(&display, &clippers, pictures, vectors, manner)
+        };
         refused.into_iter().for_each(|why| self.say(why));
+        if look.fields {
+            self.fields.place(node, &page.images);
+        }
         if let Err(why) = surface.tiles.show(&page) {
             self.say(why);
         }

@@ -28,6 +28,25 @@ pub(super) fn initializers(
             .iter()
             .any(|df| df.slots.len > 0 && plan.component_def(df.def).arm == owner)
     {
+        // Mark a wide row once. These defaults are constant, so a field
+        // first read after the mount has the same value as at the mount.
+        if locals.len() >= 32
+            && plan.repeated(Some(owner))
+            && plan.direct_local_defaults()
+            && plan.router.is_none()
+            && plan.component_def_timers.is_empty()
+            && plan.conditional_mutations().is_empty()
+            && !plan
+                .slots
+                .iter()
+                .enumerate()
+                .any(|(id, slot)| slot.owner.is_some() && plan.delayed_slot(id))
+        {
+            let first = locals[0].0;
+            let mut rows = plan.facts.local_rows.borrow_mut();
+            rows.extend(locals.iter().map(|&(i, _)| (i, first)));
+            return vec![format!("routeLocal({first},k)")];
+        }
         for &(i, id) in locals {
             let slot = &plan.slots[id as usize];
             let mutation = plan.conditional_mutations().get(&id);
@@ -80,21 +99,52 @@ fn unused_tab(plan: &Plan, scope: &Scope, visit: RegionsId) -> bool {
         && !plan.derives.iter().any(|derive| inherited(derive.owner))
 }
 
-fn group_field(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<(u64, u64)> {
-    use exact_plan::Opcode;
-    let subject = plan.region(row).subject;
-    let (base, offset) = match crate::plan::direct(plan, subject) {
-        Some(op) if op.op == Opcode::LoadDerive => {
-            let d = &plan.derives[op.args[0] as usize];
-            (d.body, scope.owner(plan, d.owner).ok()?.shift())
-        }
-        _ => (subject, 0),
-    };
-    let [load, field] = crate::plan::pair(plan, base)?;
-    if load.op != Opcode::LoadItem || field.op != Opcode::Field {
+fn group_field(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<(u64, Option<u64>)> {
+    use exact_plan::{Opcode, TypeKind};
+    // Follow aliases of the list or a containing record. A declaration
+    // addresses the rows in its own scope, even across intervening loops.
+    let mut base = plan.region(row).subject;
+    let mut offset = 0;
+    // When an alias names the whole group, the last field taken from it holds the rows.
+    let mut chosen = None;
+    for _ in 0..plan.derives.len() {
+        let load = crate::plan::direct(plan, base).or_else(|| {
+            let [load, field] = crate::plan::pair(plan, base)?;
+            (field.op == Opcode::Field).then(|| {
+                chosen = Some(field.args[0]);
+                load
+            })
+        });
+        let Some(op) = load.filter(|op| op.op == Opcode::LoadDerive) else {
+            break;
+        };
+        let d = &plan.derives[op.args[0] as usize];
+        base = d.body;
+        offset = scope.owner_offset(plan, d.owner).ok()?;
+    }
+    // The full group is still available to the list expression, including any filter or slice.
+    let mut ops = exact_plan::bytecode::instructions(plan.code(base));
+    let load = ops.next()?.ok()?;
+    if load.op != Opcode::LoadItem {
         return None;
     }
-    Some((load.args[0] + u64::from(offset), field.args[0]))
+    let depth = load.args[0] + u64::from(offset);
+    let field = ops.next()?.ok()?;
+    if field.op == Opcode::Return {
+        return Some((depth, chosen));
+    }
+    if field.op != Opcode::Field {
+        return None;
+    }
+    // A longer expression can also start with a scalar field, such as the count of a range.
+    if ops.next()?.ok()?.op != Opcode::Return {
+        let item = plan.item_type(scope.frame_region(depth)?)?;
+        let ty = plan.field_type(item, field.args[0] as usize)?;
+        if plan.type_(ty).kind != TypeKind::List {
+            return None;
+        }
+    }
+    Some((depth, Some(field.args[0])))
 }
 
 fn group_depth(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<u64> {
@@ -103,41 +153,46 @@ fn group_depth(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<u64> {
     let used = |group, field| {
         reads
             .get(&(group, row))
-            .is_some_and(|fields| fields.contains(&Some(field)))
+            .is_some_and(|fields| fields.contains(&field))
     };
     if let Some((depth, field)) = group_field(plan, scope, row) {
         return (!used(scope.frame_region(depth)?, field)).then_some(depth);
     }
 
-    // A separate loop can still capture large lists in its parent. Project
-    // only if the row reads none of them, regardless of field order.
-    let mut depth = 0;
-    while plan.region(scope.frame_region(depth)?).kind == RegionKind::When {
-        depth += 1;
-    }
-    let group = scope.frame_region(depth)?;
-    let parent = plan.region(group);
-    if parent.kind != RegionKind::Each {
-        return None;
-    }
-    let load = crate::plan::direct(plan, parent.subject)?;
-    let id = load.args[0] as usize;
-    let ty = match load.op {
-        Opcode::LoadDerive => plan.derives[id].ty,
-        Opcode::LoadSlot => plan.slots[id].ty,
-        _ => return None,
-    };
-    let item = plan.type_(plan.type_(ty).elem?);
-    let mut has_list = false;
-    for (i, field) in item.fields.iter().enumerate() {
-        if plan.type_(plan.field(field).ty).kind == TypeKind::List {
-            if used(group, i as u64) {
-                return None;
+    // An intervening loop can read the group's list in its own heading
+    // without any of its child rows needing that list.
+    for depth in 0.. {
+        let group = scope.frame_region(depth)?;
+        let parent = plan.region(group);
+        match parent.kind {
+            RegionKind::When => continue,
+            RegionKind::Each => {}
+            _ => return None,
+        }
+        let Some(load) = crate::plan::direct(plan, parent.subject) else {
+            continue;
+        };
+        let id = load.args[0] as usize;
+        let ty = match load.op {
+            Opcode::LoadDerive => plan.derives[id].ty,
+            Opcode::LoadSlot => plan.slots[id].ty,
+            _ => continue,
+        };
+        let item = plan.type_(plan.type_(ty).elem?);
+        let mut has_list = false;
+        for (i, field) in item.fields.iter().enumerate() {
+            if plan.type_(plan.field(field).ty).kind == TypeKind::List {
+                if used(group, Some(i as u64)) {
+                    return None;
+                }
+                has_list = true;
             }
-            has_list = true;
+        }
+        if has_list {
+            return Some(depth);
         }
     }
-    has_list.then_some(depth)
+    None
 }
 
 // A key and body reading only a group label need not compare the entire
@@ -153,9 +208,47 @@ fn group_inputs(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<String> {
     {
         return None;
     }
-    let value = match plan.facts.outer_item_reads.borrow().get(&(group, row)) {
+    let reads = plan.facts.outer_item_reads.borrow();
+    let fields = reads.get(&(group, row));
+    if !scope.uses_route_frames(plan) {
+        // A standalone list passes its enclosing rows by name. Keep the
+        // positions of indices and other rows when this group goes unread.
+        if fields.is_some() {
+            return None;
+        }
+        let name = scope.item(plan, depth)?;
+        let mut env = environment(plan, scope);
+        *env.iter_mut().find(|v| **v == name)? = "undefined".into();
+        return Some(match env.as_slice() {
+            [one] => format!(",{one}"),
+            _ => format!(",[{}]", env.join(",")),
+        });
+    }
+    let at = scope.frame_offset(plan, depth);
+    let value = match fields {
         None => "undefined".into(),
         Some(fields) if fields.contains(&None) => return None,
+        // Every child compares this record. Omit trailing unread fields
+        // when the fields it needs already occupy the first positions.
+        Some(fields)
+            if fields.len() != 1 && (0..).zip(fields).all(|(i, &field)| field == Some(i)) =>
+        {
+            format!("v.slice(0,{})", fields.len())
+        }
+        // Keep each field at its original offset. Through index 11 even a
+        // literal with only the last field filled is shorter than the map.
+        Some(fields) if fields.last()? < &Some(12) => {
+            let mut values = Vec::new();
+            for &i in fields.iter().flatten() {
+                values.resize_with(i as usize, || "0".to_owned());
+                values.push(format!("v[{i}]"));
+            }
+            let record = format!("[{}]", values.join(","));
+            if at == 0 {
+                return Some(format!(",items.map((v,i)=>i?v:{record})"));
+            }
+            record
+        }
         Some(fields) => {
             let used = fields
                 .iter()
@@ -166,12 +259,20 @@ fn group_inputs(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<String> {
             format!("v.map((x,j)=>{used}?x:undefined)")
         }
     };
-    let at = scope.frame_offset(plan, depth);
     Some(format!(",items.map((v,i)=>i==={at}?{value}:v)"))
 }
 
 fn with_positions(subject: &str) -> String {
     format!("{subject}.map((v,i)=>[v,i])")
+}
+
+/// Whether an arm holds one cached row and nothing else.
+fn lone_kept(expr: &str) -> bool {
+    let row = expr
+        .strip_prefix("[kept('n")
+        .and_then(|row| row.strip_suffix(")]"))
+        .and_then(|row| row.rsplit_once("],j"));
+    row.is_some_and(|(inputs, body)| !inputs.contains("),") && body.parse::<u32>().is_ok())
 }
 
 #[allow(clippy::too_many_arguments, reason = "Grouping adds a one-use type.")]
@@ -189,6 +290,10 @@ pub(super) fn emit(
     lazy: Option<crate::list_window::Window>,
 ) -> Result<String, String> {
     let joined = scope.uses_route_frames(plan);
+    // A route selector keeps a named function in every document, so that a split page and a whole
+    // one number their functions alike.
+    let direct =
+        joined && !census.development && !crate::regions::RouteTargets::candidate(plan, id);
     // Shared route modules and whole documents must agree on every sibling ID.
     let compact = !census.development && plan.router.is_none();
     let env = environment(plan, scope);
@@ -210,6 +315,10 @@ pub(super) fn emit(
             return expr.clone();
         }
         let names = environment(plan, arm);
+        // The arm of a condition has the names of the view around it, so a lone row needs no call.
+        if direct && args == params && names == env && lone_kept(expr) {
+            return expr.clone();
+        }
         let mut params = vec!["k".to_owned()];
         params.extend(names);
         let name = census
@@ -282,7 +391,12 @@ pub(super) fn emit(
                     ",[],",
                 )
                 .into()
-            } else if joined && scope.flat && lazy.is_none() {
+            } else if lazy.is_none()
+                && (joined
+                    || compact
+                        && scope.component_def.is_none()
+                        && crate::viewport_list::retained(plan, id))
+            {
                 group_inputs(plan, scope, row).unwrap_or_else(|| capture(plan, scope))
             } else {
                 capture(plan, scope)
@@ -294,7 +408,14 @@ pub(super) fn emit(
                 && !plan.facts.test_hooks
                 && !plan.facts.index_reads.borrow().contains(&row);
             let index = index.filter(|_| !omit_index);
-            let pattern = index.map_or_else(|| item.into(), |i| format!("[{item},{i}]"));
+            // Published routes get the index from each. A window can
+            // revisit a row outside that traversal, so it keeps the pair.
+            let direct = super::range_rows::pass_index(plan) && lazy.is_none();
+            let pair = index.filter(|_| !direct);
+            let pattern = pair.map_or_else(|| item.into(), |i| format!("[{item},{i}]"));
+            let argument = index
+                .filter(|_| direct)
+                .map_or_else(String::new, |i| format!(",{i}"));
             let layout = match (joined, env.as_slice()) {
                 (true, _) => ",a".into(),
                 (false, []) => String::new(),
@@ -310,20 +431,19 @@ pub(super) fn emit(
             });
             // Match the lowered expression so a guard or a projection on an
             // outer frame can never be dropped with the unused parameters.
-            let simple = key_expr.strip_prefix(item).filter(|path| {
-                path.is_empty()
-                    || path
-                        .strip_prefix('[')
-                        .and_then(|s| s.strip_suffix(']'))
-                        .is_some_and(|field| field.parse::<u32>().is_ok())
-            });
+            let value = choose(joined && !key_arguments, "items[0]", item);
+            let simple = super::range_rows::simple_key(&key_expr, value);
             // A single list outside a component has no other key function to share.
-            let share =
-                compact && !joined && (scope.component_def.is_some() || multiple_lists(plan));
+            let share = !census.development
+                && (joined || scope.component_def.is_some() || multiple_lists(plan));
             let key = if share && index == Some(key_expr.as_str()) {
-                census.view_functions.declare("v", "return v[1]")
+                if direct {
+                    census.view_functions.declare("v,s,i", "return i")
+                } else {
+                    census.view_functions.declare("v", "return v[1]")
+                }
             } else if let Some(path) = simple.filter(|_| share) {
-                let value = choose(index.is_some(), "v[0]", "v");
+                let value = choose(pair.is_some(), "v[0]", "v");
                 census
                     .view_functions
                     .declare("v", &format!("return {value}{path}"))
@@ -331,7 +451,7 @@ pub(super) fn emit(
                 // Calls to a derived value can still pass the complete frame.
                 let key_frames = choose(!key_arguments || key_expr.contains("items"), &frames, "");
                 census.view_functions.declare(
-                    &format!("{pattern},[k{layout}]"),
+                    &format!("{pattern},[k{layout}]{argument}"),
                     &format!("{key_frames}return {key_expr}"),
                 )
             };
@@ -366,19 +486,19 @@ pub(super) fn emit(
             };
             let parent_key = choose(
                 joined && plan.facts.parent_keys.borrow().contains(&row),
-                "items.parentKey=parentKey;",
+                "items.parent=parentKey;",
                 "",
             );
             let arm = arm.as_deref().unwrap_or("[]");
             let mut row_function = |value: &str| {
                 census.view_functions.declare(
-                    &format!("{pattern},key,[parentKey{layout}]"),
+                    &format!("{pattern},key,[parentKey{layout}]{argument}"),
                     &format!("const k={instance};{frames}{parent_key}return {value}"),
                 )
             };
             let row = row_function(arm);
             if let Some(window) = lazy {
-                census.list_windows.include_lazy(window);
+                census.list_windows.include_lazy(window, plan);
                 // A row out of view keeps its height without a new drawing while these stay the same.
                 let inputs = if window.row_content() {
                     let (_, row_scope) = &arms[0];
@@ -416,7 +536,7 @@ pub(super) fn emit(
                     usize::from(window.item_only_key)
                 ));
             }
-            let mut list_expr = match index {
+            let mut list_expr = match pair {
                 Some(_) => with_positions(subject),
                 None => subject.to_owned(),
             };
@@ -435,7 +555,7 @@ pub(super) fn emit(
                     .filter(|id| plan.facts.derive_functions.borrow().contains_key(id))
                     .map(|id| {
                         plan.facts.filtered_rows.set(true);
-                        format!(",deriveCache.get('{id}|')?.value")
+                        format!(",deriveCache.get('d|{id}|')?.value")
                     })
                     .unwrap_or_default();
                 format!(
@@ -487,237 +607,345 @@ pub(crate) fn repeat_keys_qualified(plan: &Plan, instances: bool, census: &Censu
     }
 }
 
+/// A region whose rows are ready to lower: what its arms and the row around them share.
+struct Region {
+    id: usize,
+    subject: String,
+    /// The names of the row and of its index.
+    item: String,
+    index: Option<String>,
+    /// The parameter of a function over the rows: the row, or the row with its index.
+    param: String,
+    /// The subject is a row that is already drawn.
+    reader: bool,
+    joined: bool,
+    inputs: Option<crate::viewport_list::Inputs>,
+}
+
+enum Entered {
+    Skipped,
+    /// The rows are the whole view.
+    Whole(String),
+    Region(Box<Region>),
+}
+
+type Arms = Vec<(Option<String>, Scope)>;
+
+/// Emits the regions of a view. The stack holds this frame under every region
+/// around a view site, so the work before and after the arms is in functions of its own.
 pub(super) fn regions(
     view: super::View<'_>,
     census: &mut Census,
     lazy_window: Option<crate::list_window::Window>,
     rows: &mut super::Rows,
 ) -> super::Checked<Option<String>> {
-    use super::{key_expr, range_rows};
-    let super::View {
-        plan,
-        parent,
-        arm,
-        scope,
-        split,
-    } = view;
-    // A sparse selection visits only the route guards its own route can emit here.
-    let candidates = census
-        .shared_region_url
-        .then(|| crate::regions::route_candidates(plan, parent, arm))
-        .flatten();
-    let regions: Box<dyn Iterator<Item = (usize, &exact_plan::RegionsRow)>> = match &candidates {
-        Some(ids) => Box::new(ids.iter().map(|&id| (id, &plan.regions[id]))),
-        None => Box::new(plan.regions_at(parent, arm)),
-    };
-    for (id, region) in regions {
-        #[cfg(test)]
-        {
-            let count = &plan.facts.publication_work.route_candidates;
-            count.set(count.get() + 1);
-        }
-        let selected = plan.route_arm(id as u32);
-        // A selected route's empty arms add no rows. Their guards are pure
-        // route-name reads, so other routes add no code to this view.
-        if (census.shared_region_url || plan.facts.tx_split || census.region_template)
-            && selected.is_some_and(|index| {
-                region
-                    .arms
-                    .iter()
-                    .nth(index)
-                    .is_none_or(|arm| plan.empty_arm(arm))
-            })
-        {
-            continue;
-        }
-
-        let baked_row = crate::markup::row::subject(census, id as u32);
-        let reader = baked_row.is_some();
-        let page = lazy_window
-            .filter(|window| !reader && window.item_only_key)
-            .and_then(|_| crate::derive::page_view(plan, region.subject));
-        let subject = if let Some(subject) = baked_row {
-            subject
-        } else if let Some(ref view) = page {
-            census.list_windows.page_items_indexed = Some(crate::expr::indexed(plan));
-            view.clone()
-        } else {
-            match plan.baked_arms().get(&exact_plan::RegionsId(id as u32)) {
-                Some(&branch) => {
-                    let Some(arm) = region.arms.iter().nth(branch) else {
-                        continue;
-                    };
-                    if plan.empty_arm(arm) {
-                        continue;
-                    }
-                    (branch == 0).to_string()
-                }
-                None => census.expression(plan, region.subject, scope, &format!("region:{id}")),
-            }
+    let (plan, split) = (view.plan, view.split);
+    for id in regions_of(view, census) {
+        let region = match enter(view, census, lazy_window, id, rows)? {
+            Entered::Skipped => continue,
+            Entered::Whole(body) => return Ok(Some(body)),
+            Entered::Region(region) => region,
         };
-        let joined = scope.uses_route_frames(plan);
-        let v = scope.next(joined);
-        let index = crate::expr::indexed(plan).then(|| format!("x{}", v.trim_start_matches('v')));
-        let indexed = joined && index.is_some();
-        let key = |scope: &Scope| {
-            if reader {
-                Ok(format!("{v}[0]"))
-            } else {
-                key_expr(plan, region.key, scope)
-            }
-        };
-        // An ordinary flat list can defer pairing until its key and body are known.
-        let pair_now = !scope.flat || lazy_window.is_some();
-        let (subject, row) = match &index {
-            Some(x) if pair_now && region.kind == RegionKind::Each && page.is_none() => {
-                (with_positions(&subject), format!("[{v},{x}]"))
-            }
-            _ => (subject, v.clone()),
-        };
-        if scope.flat
-            && (joined || range_rows::viewport_text(plan, id))
-            && scope.qualified_keys
-            && !split
-            && !reader
-            && !indexed
-        {
-            match range_rows::emit(plan, census, scope, id, &subject)? {
-                Some(range_rows::Output::Children(value)) => return Ok(Some(value)),
-                Some(range_rows::Output::Entry(value)) => {
-                    rows.push((region.order, value));
-                    continue;
-                }
-                None => {}
+        let listed = plan.regions[id].arms;
+        let mut arms = Arms::with_capacity(listed.len as usize);
+        for arm in listed.iter() {
+            if enter_arm(view, census, &region, arm, &mut arms) {
+                let (body, inner) = arms.last_mut().expect("the entered arm");
+                *body = Some(super::nested(plan, None, Some(arm), census, inner, split)?);
             }
         }
-        let inputs = crate::viewport_list::inputs(plan, id, scope)?;
-        let mut arms = Vec::with_capacity(region.arms.len as usize);
-        for (n, a) in region.arms.iter().enumerate() {
-            let skipped = !plan.baked_arm(a)
-                || crate::bindings::dead_length_arms(plan).contains(&a)
-                || selected.is_some_and(|selected| selected != n)
-                || census.literal_regions && plan.empty_arm(a);
-            // Store the scope with its arm before descending into its children.
-            let arm = || {
-                if skipped {
-                    let empty = (!census.literal_regions).then(|| "[]".to_owned());
-                    return (empty, scope.clone());
-                }
-                (None, scope.clone().in_arm(plan, a))
-            };
-            let (body, inner) = arms.push_mut(arm());
-            if !skipped {
-                if scope.flat && !plan.facts.development && scope.uses_route_frames(plan) {
-                    inner.enclosing_list = inputs.clone();
-                    // The list has already compared these inputs. Rows add their
-                    // own item, except when they omit part of the outer frame.
-                    let row = RegionsId(id as u32);
-                    if inputs.is_some()
-                        && !(scope.instances && unused_tab(plan, scope, row))
-                        && group_inputs(plan, scope, row).is_none()
-                    {
-                        inner.enclosing_kept = inputs.clone();
-                    }
-                }
-                *body = Some(super::nested(plan, None, Some(a), census, inner, split)?);
+        // A fixed condition binds no item. Its chosen arm supplies the whole
+        // array if there are no siblings or enclosing locals to initialize.
+        if let Some(&branch) = plan.baked_arms().get(&RegionsId(id as u32)) {
+            if view.scope.flat
+                && !view.scope.root_text
+                && (view.parent.is_some()
+                    || view.arm.is_some_and(|a| plan.local_slots(a).is_empty()))
+                && plan.sole_children(view.parent, view.arm) == Some((&[], &[id]))
+            {
+                return Ok(arms[branch].0.take());
             }
         }
-        if census.literal_regions && arms.iter().all(|(arm, _)| arm.is_none()) {
-            continue;
-        }
-        let value = if scope.flat {
-            emit(
-                plan,
-                census,
-                scope,
-                id,
-                region.kind,
-                &subject,
-                key,
-                &v,
-                index.as_deref(),
-                &arms,
-                lazy_window.filter(|_| region.kind == RegionKind::Each),
-            )?
-        } else {
-            // The inline formatter needs its temporaries only after every arm returns.
-            let inline = || -> super::Checked<String> {
-                let arms = arms
-                    .into_iter()
-                    .map(|(body, _)| body.unwrap_or_else(|| "[]".into()))
-                    .collect::<Vec<_>>();
-                let key = || key(&scope.with(Some(v.clone()), index.clone(), false));
-                Ok(match (region.kind, arms.as_slice()) {
-                    (RegionKind::When, arms) => {
-                        let side = |index: usize| arms.get(index).map_or("[]", String::as_str);
-                        match plan.baked_arms().get(&RegionsId(id as u32)) {
-                            Some(&branch) => format!("...{}", side(branch)),
-                            None => format!("...({subject}?{}:{})", side(0), side(1)),
-                        }
-                    }
-                    (RegionKind::Each, [a]) => {
-                        let (names, values) = if indexed {
-                            ("items", "[v,x,...items]")
-                        } else if joined {
-                            ("items", "[v,...items]")
-                        } else {
-                            ("", "")
-                        };
-                        let (open, close) = if joined {
-                            (format!("(({names})=>"), format!(")({values})"))
-                        } else {
-                            (String::new(), String::new())
-                        };
-                        let param = if index.is_some() {
-                            format!("({row})")
-                        } else {
-                            row.clone()
-                        };
-                        let key = format!("{param}=>{open}{}{close}", key()?);
-                        if scope.qualified_keys {
-                            let comma = choose(joined, ",", "");
-                            let instance = if multiple_lists(plan) {
-                                let extend = census.view_functions.declare(
-                                    "p,r,k",
-                                    "return JSON.stringify([...JSON.parse(p||'[]'),[r,k]])",
-                                );
-                                format!("{extend}(parentKey,{id},key)")
-                            } else {
-                                format!("JSON.stringify([...JSON.parse(parentKey||'[]'),[{id},key]])")
-                            };
-                            format!(
-                                "...each({subject},{key},({row},key)=>(({names}{comma}parentKey)=>{{const k={instance};return {a}}})({values}{comma}k))"
-                            )
-                        } else if plan.facts.each_prefix.get() {
-                            let prefix = if crate::viewport_list::nested_each(plan, id) {
-                                "k+':'".into()
-                            } else {
-                                format!("'r{id}:'")
-                            };
-                            format!("...each({prefix},{subject},{key},({row},k)=>{open}{a}{close})")
-                        } else {
-                            format!("...each({subject},{key},({row},key)=>{open}{{const k='r{id}:'+key;return {a}}}{close})")
-                        }
-                    }
-                    (RegionKind::Match, [a, b]) if indexed => format!(
-                        "...(({v})=>{v}===null?{b}:((items)=>{a})([{v},undefined,...items]))({subject})"
-                    ),
-                    (RegionKind::Match, [a, b]) => format!("...(({v})=>{v}===null?{b}:{a})({subject})"),
-                    _ => return Err("resource region beyond keyed each and option match".into()),
-                })
-            };
-            inline()?
-        };
-        if region.kind == RegionKind::Each
-            && lazy_window.is_none()
-            && !crate::viewport_list::retained(plan, id)
-        {
-            plan.facts.view_each.set(true);
-        }
-        rows.push((
-            region.order,
-            crate::viewport_list::region(plan, id, scope, value, census, inputs)?,
-        ));
+        leave(view, census, lazy_window, &region, arms, rows)?;
     }
     Ok(None)
+}
+
+/// The regions to visit. A sparse selection visits only the route guards its own
+/// route can emit here.
+#[inline(never)]
+fn regions_of(view: super::View<'_>, census: &Census) -> Vec<usize> {
+    let super::View {
+        plan, parent, arm, ..
+    } = view;
+    census
+        .shared_region_url
+        .then(|| crate::regions::route_candidates(plan, parent, arm))
+        .flatten()
+        .unwrap_or_else(|| plan.regions_at(parent, arm).map(|(id, _)| id).collect())
+}
+
+/// Lowers what a region reads before its arms.
+#[inline(never)]
+fn enter(
+    view: super::View<'_>,
+    census: &mut Census,
+    lazy_window: Option<crate::list_window::Window>,
+    id: usize,
+    rows: &mut super::Rows,
+) -> super::Checked<Entered> {
+    use super::range_rows;
+    let super::View {
+        plan, scope, split, ..
+    } = view;
+    let region = &plan.regions[id];
+    #[cfg(test)]
+    {
+        let count = &plan.facts.publication_work.route_candidates;
+        count.set(count.get() + 1);
+    }
+    let selected = plan.route_arm(id as u32);
+    // A selected route's empty arms add no rows. Their guards are pure
+    // route-name reads, so other routes add no code to this view.
+    if (census.shared_region_url || plan.facts.tx_split || census.region_template)
+        && selected.is_some_and(|index| {
+            region
+                .arms
+                .iter()
+                .nth(index)
+                .is_none_or(|arm| plan.empty_arm(arm))
+        })
+    {
+        return Ok(Entered::Skipped);
+    }
+
+    let baked_row = crate::markup::row::subject(census, id as u32);
+    let reader = baked_row.is_some();
+    let page = lazy_window
+        .filter(|window| !reader && window.item_only_key)
+        .and_then(|_| crate::derive::page_view(plan, region.subject));
+    let subject = if let Some(subject) = baked_row {
+        subject
+    } else if let Some(ref view) = page {
+        census.list_windows.pages = true;
+        view.clone()
+    } else {
+        match plan.baked_arms().get(&exact_plan::RegionsId(id as u32)) {
+            Some(&branch) => {
+                let Some(arm) = region.arms.iter().nth(branch) else {
+                    return Ok(Entered::Skipped);
+                };
+                if plan.empty_arm(arm) {
+                    return Ok(Entered::Skipped);
+                }
+                (branch == 0).to_string()
+            }
+            None => census.expression(plan, region.subject, scope, &format!("region:{id}")),
+        }
+    };
+    let joined = scope.uses_route_frames(plan);
+    let item = scope.next(joined);
+    let index = crate::expr::indexed(plan).then(|| format!("x{}", item.trim_start_matches('v')));
+    // A lazy window pairs its own rows. Other flat lists wait until the key and body are known.
+    let (subject, param) = match &index {
+        Some(x) if !scope.flat && region.kind == RegionKind::Each && lazy_window.is_none() => {
+            (with_positions(&subject), format!("[{item},{x}]"))
+        }
+        _ => (subject, item.clone()),
+    };
+    if scope.flat
+        && (joined || range_rows::viewport_text(plan, id))
+        && scope.qualified_keys
+        && !split
+        && !reader
+        && !(joined && index.is_some())
+    {
+        match range_rows::emit(plan, census, scope, id, &subject)? {
+            Some(range_rows::Output::Children(value)) => return Ok(Entered::Whole(value)),
+            Some(range_rows::Output::Entry(value)) => {
+                rows.push((region.order, value));
+                return Ok(Entered::Skipped);
+            }
+            None => {}
+        }
+    }
+    Ok(Entered::Region(Box::new(Region {
+        id,
+        subject,
+        item,
+        index,
+        param,
+        reader,
+        joined,
+        inputs: crate::viewport_list::inputs(plan, id, scope)?,
+    })))
+}
+
+/// Adds the next arm, and answers whether its body is still to lower.
+#[inline(never)]
+fn enter_arm(
+    view: super::View<'_>,
+    census: &mut Census,
+    region: &Region,
+    arm: ArmsId,
+    arms: &mut Arms,
+) -> bool {
+    let super::View { plan, scope, .. } = view;
+    if !crate::regions::included(plan, None, Some(arm))
+        || census.literal_regions && plan.empty_arm(arm)
+    {
+        let empty = (!census.literal_regions).then(|| "[]".to_owned());
+        arms.push((empty, scope.clone()));
+        return false;
+    }
+    let mut inner = scope.clone().in_arm(plan, arm);
+    if scope.flat && !plan.facts.development && scope.uses_route_frames(plan) {
+        // A condition adds no row, so its children still see the enclosing list.
+        if plan.regions[region.id].kind != RegionKind::When {
+            inner.enclosing_list = region.inputs.as_ref().map(|inputs| inputs.list.clone());
+        }
+        // The list has already compared these inputs. Rows add their
+        // own item, except when they omit part of the outer frame.
+        let row = RegionsId(region.id as u32);
+        if region.inputs.is_some()
+            && !(scope.instances && unused_tab(plan, scope, row))
+            && group_inputs(plan, scope, row).is_none()
+        {
+            inner.enclosing_kept = region.inputs.as_ref().map(|inputs| inputs.rows.clone());
+        }
+    }
+    let body = census.preemitted_arms.remove(&arm);
+    let pending = body.is_none();
+    arms.push((body, inner));
+    pending
+}
+
+/// Formats a region around its lowered arms.
+#[inline(never)]
+fn leave(
+    view: super::View<'_>,
+    census: &mut Census,
+    lazy_window: Option<crate::list_window::Window>,
+    region: &Region,
+    arms: Arms,
+    rows: &mut super::Rows,
+) -> super::Checked<()> {
+    let super::View { plan, scope, .. } = view;
+    let Region {
+        id,
+        subject,
+        item: v,
+        index,
+        param: row,
+        reader,
+        joined,
+        inputs,
+    } = region;
+    let (id, reader, joined) = (*id, *reader, *joined);
+    let region = &plan.regions[id];
+    let indexed = joined && index.is_some();
+    let key = |scope: &Scope| {
+        if reader {
+            Ok(format!("{v}[0]"))
+        } else {
+            super::key_expr(plan, region.key, scope)
+        }
+    };
+    if census.literal_regions && arms.iter().all(|(arm, _)| arm.is_none()) {
+        return Ok(());
+    }
+    let value = if scope.flat {
+        emit(
+            plan,
+            census,
+            scope,
+            id,
+            region.kind,
+            subject,
+            key,
+            v,
+            index.as_deref(),
+            &arms,
+            lazy_window.filter(|_| region.kind == RegionKind::Each),
+        )?
+    } else {
+        // The inline formatter needs its temporaries only after every arm returns.
+        let inline = || -> super::Checked<String> {
+            let arms = arms
+                .into_iter()
+                .map(|(body, _)| body.unwrap_or_else(|| "[]".into()))
+                .collect::<Vec<_>>();
+            let key = || key(&scope.with(Some(v.clone()), index.clone(), false));
+            Ok(match (region.kind, arms.as_slice()) {
+                (RegionKind::When, arms) => {
+                    let side = |index: usize| arms.get(index).map_or("[]", String::as_str);
+                    match plan.baked_arms().get(&RegionsId(id as u32)) {
+                        Some(&branch) => format!("...{}", side(branch)),
+                        None => format!("...({subject}?{}:{})", side(0), side(1)),
+                    }
+                }
+                (RegionKind::Each, [a]) => {
+                    let (names, values) = if indexed {
+                        ("items", "[v,x,...items]")
+                    } else if joined {
+                        ("items", "[v,...items]")
+                    } else {
+                        ("", "")
+                    };
+                    let (open, close) = if joined {
+                        (format!("(({names})=>"), format!(")({values})"))
+                    } else {
+                        (String::new(), String::new())
+                    };
+                    let param = if index.is_some() {
+                        format!("({row})")
+                    } else {
+                        row.clone()
+                    };
+                    let key = format!("{param}=>{open}{}{close}", key()?);
+                    if scope.qualified_keys {
+                        let comma = choose(joined, ",", "");
+                        let instance = if multiple_lists(plan) {
+                            let extend = census.view_functions.declare(
+                                "p,r,k",
+                                "return JSON.stringify([...JSON.parse(p||'[]'),[r,k]])",
+                            );
+                            format!("{extend}(parentKey,{id},key)")
+                        } else {
+                            format!("JSON.stringify([...JSON.parse(parentKey||'[]'),[{id},key]])")
+                        };
+                        format!(
+                            "...each({subject},{key},({row},key)=>(({names}{comma}parentKey)=>{{const k={instance};return {a}}})({values}{comma}k))"
+                        )
+                    } else if plan.facts.each_prefix.get() {
+                        let prefix = if crate::viewport_list::nested_each(plan, id) {
+                            "k+':'".into()
+                        } else {
+                            format!("'r{id}:'")
+                        };
+                        format!("...each({prefix},{subject},{key},({row},k)=>{open}{a}{close})")
+                    } else {
+                        format!("...each({subject},{key},({row},key)=>{open}{{const k='r{id}:'+key;return {a}}}{close})")
+                    }
+                }
+                (RegionKind::Match, [a, b]) if indexed => format!(
+                    "...(({v})=>{v}===null?{b}:((items)=>{a})([{v},undefined,...items]))({subject})"
+                ),
+                (RegionKind::Match, [a, b]) => format!("...(({v})=>{v}===null?{b}:{a})({subject})"),
+                _ => return Err("resource region beyond keyed each and option match".into()),
+            })
+        };
+        inline()?
+    };
+    if region.kind == RegionKind::Each
+        && lazy_window.is_none()
+        && !crate::viewport_list::retained(plan, id)
+    {
+        plan.facts.view_each.set(true);
+    }
+    rows.push((
+        region.order,
+        crate::viewport_list::region(plan, id, scope, value, census, inputs.clone())?,
+    ));
+    Ok(())
 }

@@ -186,6 +186,8 @@ mod settings;
 mod tape;
 use tape::contact;
 pub use tape::Tape;
+mod uploads;
+pub use uploads::Uploads;
 mod views;
 #[cfg(not(target_arch = "wasm32"))]
 pub use settings::{PlayerSettings, Volume};

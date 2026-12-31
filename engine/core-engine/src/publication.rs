@@ -6,6 +6,8 @@ use exact_scene::{Font, Item, Kind, Node, Tables, Text, TextColour, TextStyle};
 
 #[cfg(exact_accent_roles)]
 pub(crate) mod accents;
+#[cfg(all(exact_native, exact_bottom_bar))]
+pub(crate) mod bottom_bar;
 #[cfg(exact_translate_math)]
 pub(crate) mod offsets;
 mod project;
@@ -15,6 +17,7 @@ mod sites;
 mod structure;
 mod typeset;
 mod update;
+pub(crate) mod visibility;
 pub(super) use sites::Sites;
 
 impl<const SELECT: u32> Sites<SELECT> {
@@ -26,7 +29,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         sides: &mut exact_scene::Sides,
     ) -> Result<Item, String> {
         let kind = if site.node_type == NodeType::Control as u8 {
-            Self::kind(&self.plan, site, Some(&host.row), self.hidden_text)
+            Self::kind(&self.plan, site, Some(&host.row), self.hidden_text())
                 .map_err(fault)?
                 .0
         } else {
@@ -65,6 +68,23 @@ impl<const SELECT: u32> Sites<SELECT> {
         let record = |flags| Node::new(node, generation, kind as u32, flags, x, y, width, height);
         if const { SELECT & exact_core_plan::HIDDEN_TEXT != 0 } && site.hidden {
             return finish(record(exact_scene::flag::AUTHOREDINERT), host.children);
+        }
+        #[cfg(exact_native)]
+        let presentation = self
+            .presentation
+            .binary_search_by_key(&site.declaration, |(declaration, _)| *declaration)
+            .map(|index| self.presentation[index].1)
+            .unwrap_or_default();
+        if self.projects_visibility() && visibility::hidden(&core.reader(), row.id) {
+            #[cfg(exact_native)]
+            if presentation.transitions != 0
+                && exact_core_plan::visibility::keeps_transform(&self.plan, site.declaration)
+            {
+                let paint = core.paint(site.declaration, row, [width, height]);
+                crate::native::transform(sides, node, row, paint.as_ref(), presentation);
+            }
+            let empty = visibility::empty_box(&host, &site, generation, [x, y, width, height]);
+            return finish(empty, host.children);
         }
         if cfg!(exact_text_root) {
             let text = row.text.try_string().map_err(fault)?;
@@ -212,8 +232,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 .is_some_and(|(parent, _)| parent == Kind::Text);
         #[cfg(exact_host_appkit)]
         if let Some(paint) = paint.as_mut().filter(|p| p.roles[0] != 0) {
-            if cfg!(feature = "uniform")
-                || kind == Kind::Scroll
+            if kind == Kind::Scroll
                 || run
                 || helpers::header_flags::<SELECT>(&self.plan, site, row) != 0
             {
@@ -262,6 +281,10 @@ impl<const SELECT: u32> Sites<SELECT> {
                     );
                 }
             }
+            #[cfg(exact_bottom_bar)]
+            if kind == Kind::Scroll {
+                bottom_bar::reserve(&core.reader(), row, node, sides);
+            }
             #[cfg(any(exact_host_appkit, not(exact_core_product)))]
             if kind == Kind::Scroll
                 && carried_ref
@@ -308,17 +331,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(exact_accent_roles)]
         let computed_style = paired.as_ref().or(computed_style.as_deref());
         #[cfg(feature = "development")]
-        if !self.unsupported_colours.is_empty() {
-            if let Some((_, prop, raw)) = self
-                .unsupported_colours
-                .iter()
-                .find(|(decl, _, _)| *decl == site.declaration)
-            {
-                return Err(format!(
-                    "node {node} has an unsupported colour for {prop} ({raw:?}); add its colour record to the scene"
-                ));
-            }
-        }
+        self.admit_colours(node, site.declaration)?;
         if let Some(style) = computed_style.as_ref() {
             let symbol = cfg!(exact_canvas_images)
                 && row
@@ -330,8 +343,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             } else {
                 crate::border::paint::<false>
             };
-            let text_like = matches!(kind, Kind::Text | Kind::Field)
-                || (cfg!(exact_native) && kind == Kind::Button);
+            let text_like =
+                crate::carried::draws_text(kind) || (cfg!(exact_native) && kind == Kind::Button);
             let border = extended.map_or_else(Default::default, |e| e.border);
             #[cfg(exact_accent_roles)]
             let border = accented.as_ref().map_or(border, |row| row.border(border));
@@ -352,12 +365,6 @@ impl<const SELECT: u32> Sites<SELECT> {
         if kind == Kind::Canvas {
             side(sides, exact_scene::Site::new(node, site.declaration));
         }
-        #[cfg(exact_native)]
-        let presentation = self
-            .presentation
-            .binary_search_by_key(&site.declaration, |(declaration, _)| *declaration)
-            .map(|index| self.presentation[index].1)
-            .unwrap_or_default();
         #[cfg(all(exact_native, any(target_os = "ios", test)))]
         if presentation.grouped_edges == 0
             && carried_ref.is_some_and(|set| {
@@ -685,15 +692,14 @@ impl<const SELECT: u32> Sites<SELECT> {
         let implicit_role = match row.properties.owned(StringProperty::Href).map_err(fault)? {
             Some(href) if !href.is_empty() => {
                 crate::native::publish_drag_offer(node, &row.properties, sides, &self.plan, site)?;
-                let external = !href.starts_with('/') || href.starts_with("//");
-                if external && !exact_core_plan::valid_href_scheme(&href) {
-                    return Err(format!(
-                        "href `{href}` needs an absolute app path or URL; write a path starting / or include the URL scheme"
-                    ));
-                }
-                let springload = !external && carried_flag(PropId::Springload);
-                let link = exact_scene::Href::new(node, external.into(), springload.into());
-                insert(sides, link, href);
+                self.publish_href(
+                    core,
+                    row.id,
+                    sides,
+                    node,
+                    href,
+                    carried_flag(PropId::Springload),
+                )?;
                 flags |= exact_scene::flag::PRESSABLE | exact_scene::flag::FOCUSABLE;
                 Some(exact_scene::Role::Link as u32)
             }
@@ -711,7 +717,11 @@ impl<const SELECT: u32> Sites<SELECT> {
                 use exact_scene::flag as f;
                 let mut flags =
                     (columns.flags)(&row.properties, flags, [f::FOCUSABLE, f::DISABLED]);
-                if carried_flag(PropId::Inert) {
+                let state = (columns.state)(&row.properties);
+                if carried_flag(PropId::Inert)
+                    || columns.visibility()
+                        && state.authored.0 & exact_scene::state::DISPLAYNONE != 0
+                {
                     flags |= f::AUTHOREDINERT;
                 }
                 if carried_flag(PropId::Autofocus) {
@@ -721,7 +731,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 if loading == crate::carried::ImageLoading::Lazy {
                     flags |= f::IMAGELAZY;
                 }
-                (flags, (columns.state)(&row.properties))
+                (flags, state)
             }
             _ => (flags, Default::default()),
         };
@@ -825,27 +835,48 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         #[cfg(exact_native)]
         self.publish_refresh(sides, node, kind, site.declaration, &row.properties);
+        #[cfg(all(exact_native, exact_list_selection, exact_list_primary))]
+        let flags = if cfg!(exact_host_appkit)
+            && bound_list
+            && site.press
+            && state.0 & exact_scene::state::SELECTED != 0
+            && self.primary_list(site.declaration)
+        {
+            flags | exact_scene::flag::PRESSABLE
+        } else {
+            flags
+        };
         #[cfg(all(exact_native, exact_list_selection))]
         if kind == Kind::Scroll && self.list_selection(site.declaration).is_some() {
             use exact_scene::state::{BOUNDLIST, SELECTED, SELECTIONMODE};
-            // On AppKit `SELECTED` says that the list has a selected row, which a menu can take,
-            // and `SELECTIONMODE` that its `delete=` can.
-            let held = cfg!(exact_host_appkit) && state.0 & SELECTED != 0;
-            let deletes = held
+            // Menus need a selection. A list can receive Paste even when it has no rows.
+            if site.paste {
+                side(
+                    sides,
+                    exact_scene::FieldHints {
+                        node,
+                        editor_events: 4,
+                        ..Default::default()
+                    },
+                );
+            }
+            let deletes = cfg!(exact_host_appkit)
+                && state.0 & SELECTED != 0
                 && self
                     .plan
                     .node(exact_plan::NodesId(site.declaration))
                     .handlers
                     .iter()
                     .any(|h| self.plan.handler(h).event == exact_plan::EventKind::Delete);
-            state.0 &= !(if held { 0 } else { SELECTED });
             state.0 |= if bound_list { BOUNDLIST } else { 0 };
             state.0 |= if deletes { SELECTIONMODE } else { 0 };
         } else if row
             .properties
             .flag(PropId::AccessibilitySelected as u16)
             .is_some()
-            && self.selection_row(core, row.id)
+            && self
+                .row_list(core, row.id)
+                .is_some_and(|id| self.list_selection(id).is_some())
         {
             state.0 |= exact_scene::state::SELECTIONMODE;
         }
@@ -879,19 +910,37 @@ impl<const SELECT: u32> Sites<SELECT> {
                 use exact_scene::motion::hover_flag::{HAS_BG, HAS_OPACITY, HAS_SCALE};
                 let background = if look.roles & 255 == 0 { HAS_BG } else { 0 };
                 let flags = look.flags & (HAS_OPACITY | HAS_SCALE | background);
-                if look.up == 0 && flags != 0 {
-                    side(
-                        sides,
-                        exact_scene::FocusFeedback {
-                            node,
-                            flags,
-                            opacity: look.opacity,
-                            scale_x: look.scale_x,
-                            scale_y: look.scale_y,
-                            bg_light: look.bg_light,
-                            bg_dark: look.bg_dark,
-                        },
-                    );
+                if look.up == 0 {
+                    #[cfg_attr(not(target_os = "ios"), allow(unused_mut))]
+                    let mut focus = exact_scene::FocusFeedback {
+                        node,
+                        flags,
+                        opacity: look.opacity,
+                        scale_x: look.scale_x,
+                        scale_y: look.scale_y,
+                        bg_light: look.bg_light,
+                        bg_dark: look.bg_dark,
+                        ..Default::default()
+                    };
+                    #[cfg(target_os = "ios")]
+                    if let Some(line) = looks
+                        .of(site.declaration, core, row)
+                        .and_then(|l| l.outline)
+                    {
+                        [focus.outline_width, focus.outline_offset] = line.dimensions(core, row);
+                        focus.outline = if focus.outline_width == 0. {
+                            1
+                        } else if let Some(colour) = line.colour {
+                            [focus.outline_light, focus.outline_dark] =
+                                hover::outline_ink(row, colour);
+                            2
+                        } else {
+                            3
+                        };
+                    }
+                    if flags != 0 || focus.outline != 0 {
+                        side(sides, focus);
+                    }
                 }
             }
         }
@@ -1348,7 +1397,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         };
         #[cfg(all(exact_native, exact_field_decorations))]
         if matches!(kind, Kind::Field | Kind::Text) {
-            crate::native::decorations::publish(
+            crate::decorations::publish(
                 &self.plan,
                 sides,
                 node,

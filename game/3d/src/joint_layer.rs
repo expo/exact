@@ -61,6 +61,9 @@ pub trait Layer: Default + 'static {
     /// Holds a model's targets and writes what the device reads of them into
     /// `storage`: `row` is that of an instance's first weight.
     fn hold(&mut self, _model: usize, _: Self::Opened, _row: u32, _storage: &mut [u8]) {}
+    /// Lets go of a model's targets, for one with these weights and device words
+    /// to take its place.
+    fn replace(&mut self, _model: usize, _counts: [u32; 2]) {}
     /// Mixes the clips' weights and the owner's at the phase into `rows`.
     fn weigh(&self, _: At<'_>, _model: usize, _phase: f32, _: &[InPlay<'_>], _: &mut [Matrix]) {}
     /// The storage word of the targets of a part's vertices, or zero for none.
@@ -266,7 +269,7 @@ impl Layer for Turned {
             _ => &mut [],
         };
         for turn in before.iter_mut().chain(&mut row.turns.now) {
-            if !kept {
+            if !kept || record.is_none() {
                 turn.node = None;
             }
             if let (None, Some(record)) = (turn.node, record) {

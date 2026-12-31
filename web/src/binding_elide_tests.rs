@@ -51,11 +51,12 @@ fn seeded_tx_scalar_leaf_elision_and_cost_soundness() {
     );
     let compiled = contract::compile(&src).unwrap();
     let mut plan = Plan::new(&compiled);
+    crate::bindings::select_graph(&plan);
     let mut scalar_elided = 0usize;
     let mut resource_refused = 0usize;
     let mut derive_refused = 0usize;
     let mut list_eq_refused = 0usize;
-    for b in plan.bindings.iter() {
+    for (index, b) in plan.bindings.iter().enumerate() {
         if b.kind != exact_plan::BindingKind::Prop
             || b.id != exact_kernel_style::PropId::Text as u16
         {
@@ -73,6 +74,20 @@ fn seeded_tx_scalar_leaf_elision_and_cost_soundness() {
                 !is_o1,
                 "LoadDerive binding must NOT be elided as O(1) scalar leaf"
             );
+            // The derive already supplies the text while checking the binding's inputs.
+            let scope = Scope::default();
+            let mut census = crate::census::Census::default();
+            let read = census.expression(&plan, b.expr, &scope, "label");
+            let id = exact_plan::BindingsId(index as u32);
+            let binding = |value, census: &mut crate::census::Census| {
+                crate::bindings::value(&plan, b.expr, &scope, id, value, census).unwrap()
+            };
+            assert_eq!(binding(read.clone(), &mut census), read);
+            let formatted = binding(format!("String({read})"), &mut census);
+            assert!(formatted.starts_with("kept("), "{formatted}");
+            census.development = true;
+            let counted = binding(read, &mut census);
+            assert!(counted.contains("$work.bindings++"), "{counted}");
             derive_refused += 1;
         } else if has_eq && ops.iter().any(|op| op.op == Opcode::LoadSlot) {
             let is_tags_eq = ops.iter().any(|op| {
@@ -121,18 +136,22 @@ fn seeded_tx_scalar_leaf_elision_and_cost_soundness() {
     let (row, inner) = enter_row(&plan, 0, false, &column, false).unwrap();
     assert!(row.is_none() && inner.is_none());
 
-    // Both releases retain the derive. In the smaller page no enclosing entry
-    // covers the viewport or list comparison, so those two also keep their own entries.
+    // Only the smaller page needs separate entries for the viewport and list comparison.
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("app.json"),
         r#"{"name":"Elide","app":{"id":"test.elide","name":"Elide"}}"#,
     )
     .unwrap();
-    for (source, count) in [(&src, 1), (&src.replace(&pad, ""), 3)] {
+    for (source, count) in [(&src, 0), (&src.replace(&pad, ""), 2)] {
         std::fs::write(dir.path().join("app.contract"), source).unwrap();
         let html = crate::tests::publish(dir.path(), &dir.path().join(format!("out{count}")));
-        assert_eq!(html.matches("kept(\"binding:").count(), count);
+        let numeric = html
+            .split("kept(")
+            .skip(1)
+            .filter(|call| call.starts_with(|c: char| c.is_ascii_digit()))
+            .count();
+        assert_eq!(numeric, count);
     }
 }
 
@@ -208,18 +227,27 @@ fn a_fixed_button_holds_its_literal_caption_in_its_own_entry() {
 }
 
 #[test]
-fn a_choice_of_literals_keeps_only_the_derived_condition() {
+fn a_cached_condition_supplies_literal_choices_and_boolean_text() {
     let compiled = contract::compile(
-        r##"fn badge(enabled: bool) -> string = enabled ? "On" : "Off"
+        r##"type Product = { name: string, price: string }
+fn badge(enabled: bool) -> string = enabled ? "On" : "Off"
 component App:
+  state products = [Product(name="Tea", price="2")]
   state count = 1
   state label = "Ready"
   derive available = count > 0
+  derive total = count + 2
   view:
     column width=(available ? 96 : "100%") color=(available ? none : "#123456"):
       text (available ? "Open" : "Closed")
       text badge(available)
       text (available ? label : "Closed")
+      text available.toString()
+      text total.toString()
+      for product in products key=product.name:
+        text (available ? product.name : "Sold")
+        text (available ? "" : product.price)
+        text (available ? product.price : label)
 "##,
     )
     .unwrap();
@@ -233,9 +261,167 @@ component App:
             .map(|b| elide_value_binding(&plan, b.expr, scope, development).unwrap())
             .collect::<Vec<_>>()
     };
-    assert_eq!(elides(&scope, false), [false; 5]);
+    assert_eq!(elides(&scope, false), [false; 10]);
     plan.facts.derive_cache.set(true);
-    assert_eq!(elides(&Scope::default(), false), [false; 5]);
-    assert_eq!(elides(&scope, true), [false; 5]);
-    assert_eq!(elides(&scope, false), [true, true, true, true, false]);
+    assert_eq!(elides(&Scope::default(), false), [false; 10]);
+    assert_eq!(elides(&scope, true), [false; 10]);
+    assert_eq!(
+        elides(&scope, false),
+        [true, true, true, true, false, true, true, true, true, false]
+    );
+}
+
+#[test]
+fn scalar_work_can_use_one_eager_derive_without_another_cache() {
+    let src = r#"component App:
+  state count = 1
+  state names = ["Moon"]
+  state unit = " kg"
+  derive selected = count == 1
+  derive next = count == 1 ? 2 : count
+  derive saved = names
+  derive inverse = 1 / count
+  derive fixed = 8
+  derive long = unit + unit
+  view:
+    column:
+      text `${!selected}`
+      text `${next + 2}`
+      text `${count == next}`
+      text `${selected ? 1 : 0}`
+      text `${next + next}`
+      text `${saved == names}`
+      text `${inverse + 1}`
+      text `${count + fixed}`
+      text ("Total " + long)
+      for name in names key=name:
+        let code = name + unit
+        text ("Item " + code)
+        text (code + " remaining")
+        text (code + code)
+        Badge(total=names.filter(n => n == name).length)
+
+component Badge(total: number):
+  view:
+    text `${total + 1}`
+"#;
+    let compiled = contract::compile(src).unwrap();
+    let mut plan = Plan::new(&compiled);
+    plan.facts.release_single_session = true;
+    plan.facts.derive_cache.set(true);
+    let mut scope = Scope::default();
+    scope.flat = true;
+    let decisions = |scope: &Scope, development| {
+        plan.bindings
+            .iter()
+            .filter(|b| b.kind == exact_plan::BindingKind::Prop)
+            .map(|b| elide_value_binding(&plan, b.expr, scope, development).unwrap())
+            .collect::<Vec<_>>()
+    };
+    // Fixed text can share the row's cached result. An inlined argument would rerun the filter.
+    assert_eq!(
+        decisions(&scope, false),
+        [true, true, true, false, false, false, false, false, false, true, true, false, false]
+    );
+    assert_eq!(decisions(&scope, true), [false; 13]);
+    scope.visit = Some("visit");
+    assert_eq!(decisions(&scope, false), [false; 13]);
+}
+
+#[test]
+fn a_row_keeps_the_record_without_caching_each_label() {
+    let compiled = contract::compile(
+        r#"type Product = { title: string, price: number, tags: string[] }
+component App:
+  state selected = ["sale"]
+  view:
+    column:
+      for item in [Product(title="Hat", price=5, tags=["sale"])] key=item.title:
+        let product = item
+        text product.title
+        text product.price.toString()
+        text (product.tags == selected ? "Yes" : "No")
+        let quote = Product(title=product.title, price=1 / product.price, tags=selected)
+        text quote.price.toString()
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let mut scope = Scope::default();
+    scope.flat = true;
+    let fields = |dev| {
+        plan.bindings
+            .iter()
+            .filter(|b| {
+                b.kind == exact_plan::BindingKind::Prop
+                    && b.id == exact_kernel_style::PropId::Text as u16
+            })
+            .map(|b| elide_value_binding(&plan, b.expr, &scope, dev).unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(fields(false), [false; 4]);
+    plan.facts.derive_cache.set(true);
+    assert_eq!(fields(true), [false; 4]);
+    assert_eq!(fields(false), [true, true, false, false]);
+}
+
+#[test]
+fn a_viewport_elsewhere_does_not_give_a_prefix_label_its_own_cache() {
+    let compiled = contract::compile(
+        r#"type Screen = { width: number }
+component App:
+  resource screen = exactViewport() as shape Screen
+  state mode = "sale"
+  derive label = mode.startsWith("sa") ? "Sale" : "Open"
+  action edit(text: string):
+    mode = text
+  view:
+    column:
+      text `${screen.width}`
+      input aria-label="Mode" input=edit value=mode
+      text label
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let mut scope = Scope::default();
+    scope.enclosing_kept = Some(r#"[s0.startsWith("sa")]"#.into());
+    let code = plan.derives[0].body;
+    assert!(elide_value_binding(&plan, code, &scope, false).unwrap());
+    assert!(!elide_value_binding(&plan, code, &scope, true).unwrap());
+}
+
+#[test]
+fn row_labels_use_short_predicates_but_cache_list_comparisons() {
+    let compiled = contract::compile(
+        r#"type Part = { name: string, stock: number, tags: string[] }
+component App:
+  state show = true
+  state tags = ["sale"]
+  state parts = [Part(name="Spool", stock=1, tags=["sale"])]
+  view:
+    column:
+      for part in parts key=part.name:
+        let available = show && part.stock > 0
+        let matched = part.tags == tags
+        text (available && part.stock > 1 ? part.name : "Hold")
+        text (!matched ? part.name : "Other")
+        text (available && available && available ? part.name : "Hold")
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.derive_cache.set(true);
+    let mut scope = Scope::at_arm(&plan, plan.derives[0].owner);
+    scope.flat = true;
+    let elided = |development| {
+        plan.bindings
+            .iter()
+            .filter(|b| crate::plan::decode(&plan, b.expr).unwrap()[0].op == Opcode::LoadDerive)
+            .map(|b| elide_value_binding(&plan, b.expr, &scope, development).unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(elided(true), [false; 3]);
+    assert_eq!(elided(false), [true, false, false]);
 }

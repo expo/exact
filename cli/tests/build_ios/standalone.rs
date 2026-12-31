@@ -198,6 +198,47 @@ fn an_account_collection_needs_a_standalone_ios_link() {
         assert!(message.contains("auth needs a standalone iOS"), "{message}");
     }
 
+    // The share handler reads the session of the account that owns the notes.
+    let mut shared: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("app.json")).unwrap()).unwrap();
+    shared["share_target"] =
+        serde_json::json!({"action":"/","params":{"text":"draft"},"handle":"validate"});
+    fs::write(dir.join("app.json"), shared.to_string()).unwrap();
+    let original = fs::read_to_string(dir.join("app.contract")).unwrap();
+    fs::write(
+        dir.join("app.contract"),
+        original.replace(
+            "  state draftText",
+            "  derive shared = searchParam(top(nav), \"draft\")\n  state draftText",
+        ),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("share.ts"),
+        r#"export const grants = `net.fetch https://a.example
+secret.keep auth.access_token`;
+export function validate({draft}: {draft: string}) {
+  const headers = [{name: "authorization", value: "Bearer {secret:auth.access_token}"}]
+  return {outcome: "send", request: {url: "https://a.example", headers, body: draft}} as const
+}"#,
+    )
+    .unwrap();
+    let report = plan("--release --profile direct");
+    let keys =
+        &report["result"]["bundle_requirements"]["com.exact.notebookauth.share"]["info_plist"];
+    assert_eq!(
+        keys["ExactShareSession"][0], "auth.access_token",
+        "{report}"
+    );
+    let endpoint = shared["auth"]["tokenEndpoint"].as_str().unwrap();
+    assert!(keys["ExactShareAccount"]
+        .as_str()
+        .unwrap()
+        .lines()
+        .any(|line| line == endpoint));
+    fs::write(dir.join("app.contract"), original).unwrap();
+    fs::copy(notes.join("app.json"), dir.join("app.json")).unwrap();
+
     // The app can carry a watch app, which gets no state from it.
     let manifest = fs::read_to_string(dir.join("app.json")).unwrap();
     let mut manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
@@ -442,8 +483,15 @@ fn sleep_probe_confirms_a_silent_access_request() {
 fn an_app_with_its_own_widget_bundle_needs_a_standalone_ios_link() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apple/tool/tests/fixtures");
     let shelf = fixtures.join("widget-bundle");
+    let expected = serde_json::json!({
+        "org.example.shelf": ["group.org.example.shelf"],
+        "org.example.shelf.widgets": ["group.org.example.shelf"]
+    });
+    let checked = mobile(&shelf, "check ios", false);
+    assert_eq!(checked["result"]["app_groups"], expected, "{checked}");
     for sdk in ["simulator", "device --unsigned"] {
         let build = mobile(&shelf, &format!("build ios --plan --sdk {sdk}"), false);
+        assert_eq!(build["result"]["app_groups"], expected, "{build}");
         assert_eq!(build["result"]["state"], "prepared", "{build}");
     }
     let pack = TempDir::new().unwrap();
@@ -804,7 +852,11 @@ fn a_precompiled_module_is_held_to_its_grants_before_the_link() {
         fs::write(dir.join("app.json"), app.to_string()).unwrap();
         let code = "export function load() { return ''; }";
         let module = exact_js_ibex_compile::compile_module("app.bundle.mjs", code).unwrap();
-        let bytes = module.with_secret_grants(&[grant.to_owned()]).bytes;
+        let origin = "net.fetch https://api.example.test";
+        let bytes = module
+            .with_fetch_grants(&[origin.into()])
+            .with_secret_grants(&[grant.to_owned()])
+            .bytes;
         fs::write(dir.join("app.ibc"), bytes).unwrap();
         for command in commands {
             let out = mobile(dir, command, false);
@@ -814,7 +866,15 @@ fn a_precompiled_module_is_held_to_its_grants_before_the_link() {
                 assert!(out["findings"][0]["range"].is_null(), "{command}: {out}");
             }
             match reason {
-                None => assert_eq!(out["exit_code"], 0, "{command}: {out}"),
+                None => {
+                    assert_eq!(out["exit_code"], 0, "{command}: {out}");
+                    let app = &out["result"]["bundle_requirements"]["org.example.vault"];
+                    assert_eq!(
+                        app["grants"],
+                        serde_json::json!([origin, grant]),
+                        "{command}: {app}"
+                    );
+                }
                 Some(reason) => assert!(
                     out["exit_code"] == 1 && message.contains(reason),
                     "{command}, {grant}: {out}"
@@ -1232,7 +1292,7 @@ fn compiled_extensions_require_a_standalone_build_and_the_selected_product() {
         ("check ios", "sim/Keyboard.appex"),
         (
             "build ios --sdk device --sign-identity me --provisioning-profile app",
-            "sign compiled extensions separately",
+            "ios/Keyboard.appex",
         ),
         ("build ios --sdk device", "For a standalone build use"),
         (
@@ -1303,6 +1363,47 @@ fn compiled_extensions_require_a_standalone_build_and_the_selected_product() {
         let result = mobile(dir, args, false);
         assert_eq!(result["exit_code"], 0, "{args}: {result}");
     }
+    manifest["host"]["ios"]["appGroups"] = serde_json::json!(["group.example.editor"]);
+    manifest["host"]["ios"]["widgetBundle"] = "Widgets".into();
+    fs::create_dir(dir.join("Widgets")).unwrap();
+    fs::write(dir.join("Widgets/Editor.swift"), "import WidgetKit").unwrap();
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+    for args in [
+        "check ios --sdk device",
+        "build ios --sdk device --unsigned --plan",
+    ] {
+        let result = mobile(dir, args, false);
+        assert_eq!(
+            result["result"]["app_groups"],
+            serde_json::json!({
+                "org.example.editor": ["group.example.editor"],
+                "org.example.editor.widgets": ["group.example.editor"],
+                "org.example.editor.keyboard": []
+            }),
+            "{args}: {result}"
+        );
+    }
+    let original = fs::read(dir.join("app.contract")).unwrap();
+    module_group_moves_between_extensions(dir, manifest.clone());
+    fs::write(dir.join("app.contract"), original).unwrap();
+    fs::write(
+        dir.join("watch.contract"),
+        "component Wrist\n  view\n    text \"Notes\"\n",
+    )
+    .unwrap();
+    manifest["watch"] = serde_json::json!({
+        "source":"watch.contract", "component":"Wrist", "bundleIdSuffix":"keyboard"
+    });
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+    let result = mobile(dir, "build ios --sdk device --unsigned --plan", false);
+    assert!(
+        result["findings"][0]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Another bundle uses org.example.editor.keyboard"),
+        "{result}"
+    );
+    manifest.as_object_mut().unwrap().remove("watch");
     let first = "ios/Café.appex";
     let second = "other/Cafe\u{301}.appex";
     fs::rename(product, dir.join(first)).unwrap();

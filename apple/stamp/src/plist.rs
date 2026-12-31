@@ -18,7 +18,7 @@ use std::fmt::Write as _;
 
 mod keys;
 
-pub use keys::{ios_info_keys, language_keys, languages, write_info_keys};
+pub use keys::{ios_info_keys, language_keys, languages, swift_code_dict, write_info_keys};
 
 const PLIST_HEADER: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
@@ -134,6 +134,8 @@ const RESERVED_BUNDLE_ENTRIES: &[&str] = &[
     "Frameworks",
     "assets",
     "haptics",
+    "preview.now",
+    "preview.json",
     "hello.plan",
     "hello.sites",
     "hello.selections",
@@ -342,6 +344,37 @@ fn invalid_manifest(message: impl Into<String>) -> StampError {
 }
 
 impl PlistOptions {
+    pub fn for_host(
+        root: &std::path::Path,
+        manifest: &contract::Manifest,
+        plan: &Plan,
+        overrides: BundleOverrides<'_>,
+        executable: &str,
+        sdk: Option<SdkMetadata>,
+    ) -> Result<Self, StampError> {
+        let mut opts = options_from_manifest(manifest, overrides, executable, sdk)?
+            .with_handoff(manifest, plan.publishes_handoff())?
+            .with_languages(root, manifest)?
+            .with_accent(plan);
+        opts.multiple_scenes = supports_multiple_scenes(plan);
+        opts.app_fonts = collect_bundled_fonts(root, plan);
+        // A prebuilt host opens the location it reads. An app without routes has only the root.
+        opts.start_location = opts.start_location.filter(|_| plan.router.is_some());
+        Ok(opts)
+    }
+
+    pub fn with_accent(mut self, plan: &Plan) -> Self {
+        self.app_accent = exact_core_link::app_accent(plan);
+        self.accent_follows_dial = exact_core_link::accent_follows_dial(plan);
+        self
+    }
+
+    pub fn with_module_link(mut self, manifest: &contract::Manifest) -> Self {
+        self.executable_name = sanitize_bundle_stem(&manifest.name);
+        self.url_schemes.clear();
+        self.with_url_schemes(manifest)
+    }
+
     pub fn with_handoff(
         mut self,
         manifest: &contract::Manifest,
@@ -808,6 +841,10 @@ fn keychain_groups(
 }
 
 impl Entitlements {
+    pub fn bundle_id(&self) -> &str {
+        self.application_identifier.trim_start_matches(APP_PREFIX)
+    }
+
     pub fn new(
         manifest: &contract::Manifest,
         identifier: &str,
@@ -832,20 +869,26 @@ impl Entitlements {
             get_task_allow: device && development,
             apple_sign_in: Vec::new(),
             mail_client: ios["mailClient"] == true,
-            devices: [
-                (
-                    "extendedVirtualAddressing",
-                    "com.apple.developer.kernel.extended-virtual-addressing",
-                ),
-                (
-                    "increasedMemoryLimit",
-                    "com.apple.developer.kernel.increased-memory-limit",
-                ),
-            ]
-            .into_iter()
-            .filter(|(field, _)| device && ios[*field] == true)
-            .map(|(_, key)| (key.to_owned(), Value::Bool(true)))
-            .collect(),
+            devices: {
+                let mut devices: BTreeMap<String, Value> = [
+                    (
+                        "extendedVirtualAddressing",
+                        "com.apple.developer.kernel.extended-virtual-addressing",
+                    ),
+                    (
+                        "increasedMemoryLimit",
+                        "com.apple.developer.kernel.increased-memory-limit",
+                    ),
+                ]
+                .into_iter()
+                .filter(|(field, _)| device && ios[*field] == true)
+                .map(|(_, key)| (key.to_owned(), Value::Bool(true)))
+                .collect();
+                if let Ok(extra) = swift_code_dict(&manifest.json, "ios", "entitlements") {
+                    devices.extend(extra);
+                }
+                devices
+            },
             aps_environment: None,
             associated_domains: strings(&ios["associatedDomains"])
                 .map(str::to_owned)
@@ -856,9 +899,17 @@ impl Entitlements {
     /// The share extension uses the app group for text delivery.
     pub fn share_extension(&self, manifest: &contract::Manifest) -> Self {
         let widgets = self.widgets_group(manifest);
-        let groups = self.application_groups.iter();
-        let groups = groups.filter(|group| Some(*group) != widgets.as_ref());
-        self.extension(manifest, "share", groups.cloned().collect())
+        let id = self.bundle_id();
+        let share = share_group(id);
+        let bundle = format!("{id}.share");
+        let declared = declared_app_groups(manifest, Some(&bundle), true)
+            .filter(|group| *group != share && Some(*group) != widgets.as_deref());
+        let own = self
+            .application_groups
+            .contains(&share)
+            .then_some(share.clone());
+        let groups = own.into_iter().chain(declared.map(str::to_owned));
+        self.extension(manifest, "share", groups.collect())
     }
 
     fn widgets_group(&self, manifest: &contract::Manifest) -> Option<String> {
@@ -869,9 +920,32 @@ impl Entitlements {
     pub fn widget_extension(&self, manifest: &contract::Manifest) -> Self {
         let own = self.widgets_group(manifest);
         let shared = |group: &&str| own.as_deref() == Some(*group);
-        let declared = declared_app_groups(manifest).filter(|group| !shared(group));
+        let id = self.bundle_id();
+        let bundle = format!("{id}.widgets");
+        let declared =
+            declared_app_groups(manifest, Some(&bundle), true).filter(|group| !shared(group));
         let groups = own.iter().cloned().chain(declared.map(str::to_owned));
         self.extension(manifest, "widgets", groups.collect())
+    }
+
+    pub fn compiled_extension(
+        &self,
+        manifest: &contract::Manifest,
+        id: &str,
+        sdk: SdkTarget,
+    ) -> Self {
+        let mut extension = Self::new(
+            &Default::default(),
+            id,
+            sdk,
+            self.get_task_allow,
+            false,
+            false,
+        );
+        extension.application_groups = declared_app_groups(manifest, Some(id), false)
+            .map(str::to_owned)
+            .collect();
+        extension
     }
 
     pub fn alarm_extension(&self, manifest: &contract::Manifest) -> Self {
@@ -886,6 +960,17 @@ impl Entitlements {
         Self {
             keychain_access_groups: Vec::new(),
             ..self.extension(manifest, manifest.watch_bundle_id_suffix(), Vec::new())
+        }
+    }
+
+    /// The widgets in the watch app, which saves no values for them.
+    pub fn watch_widget_extension(&self, manifest: &contract::Manifest) -> Self {
+        let watch = self.watch_app(manifest);
+        let bundle = format!("{}.widgets", watch.bundle_id());
+        let groups = declared_app_groups(manifest, Some(&bundle), false).map(str::to_owned);
+        Self {
+            keychain_access_groups: Vec::new(),
+            ..watch.extension(manifest, "widgets", groups.collect())
         }
     }
 

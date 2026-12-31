@@ -98,10 +98,13 @@ mod text;
 use exact_game_core::components;
 use exact_game_core::math::Vec3;
 
-pub use producer::models::{Animated, ArrivalFault, ModelArrival, ModelAssets, ModelLook};
+pub use producer::models::{
+    Animated, ArrivalFault, LateModels, LoadRefused, ModelArrival, ModelAssets, ModelLoad,
+    ModelLook,
+};
 #[doc(hidden)]
 pub use producer::SolidsFault;
-pub use producer::{Solids, MODEL_PARTS, RESERVED_PARTS};
+pub use producer::{PreparedShapes, Solids, MODEL_PARTS, RESERVED_PARTS};
 pub use shapes::{Shape, Vertex};
 
 /// A shape a [`Solids`] producer was given: its place among them.

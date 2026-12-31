@@ -39,6 +39,8 @@ mod page_motion;
 ))]
 pub mod recovery;
 pub mod sounds;
+#[cfg(test)]
+mod table_decode_tests;
 #[cfg(not(exact_core_no_std))]
 pub use data::stream;
 pub use data::Capability;
@@ -127,7 +129,7 @@ pub use host_commands::{
     scroll_delta, EditorCommand, HostCommand, RangeMode, ReplacementSelection, RevealPosition,
     ShareRequest, TextRange, TextReplacement, NO_DOCUMENT_SCROLLER,
 };
-#[cfg(any(exact_geometry_observers, feature = "intersections"))]
+#[cfg(any(exact_geometry_observers, feature = "text-cuts"))]
 mod content_box;
 #[cfg(exact_live_reads)]
 mod feeds;
@@ -145,6 +147,12 @@ mod root_margin;
 pub use lifecycle::{CoreLifecycle, Lifecycle, LifecycleDialogs, LifecyclePublisher};
 #[cfg(any(all(exact_native, exact_popover_anchor), not(exact_core_no_std)))]
 mod anchors;
+#[cfg(any(
+    all(exact_native, exact_field_decorations),
+    feature = "field-decorations"
+))]
+#[path = "native/decorations.rs"]
+mod decorations;
 #[cfg(exact_native)]
 mod native;
 #[cfg(any(exact_orientationlock, feature = "development"))]
@@ -249,6 +257,8 @@ pub mod terminal_menus;
 mod terminal_motion;
 #[cfg(not(exact_core_no_std))]
 mod terminal_reload;
+#[cfg(feature = "text-cuts")]
+pub use content_box::Cuts;
 #[cfg(not(exact_core_no_std))]
 pub use exact_core_plan::CarryReport;
 #[cfg(feature = "intersections")]
@@ -256,15 +266,19 @@ pub use intersections::{Intersection, Observer};
 #[cfg(not(exact_core_no_std))]
 #[cfg(not(any(target_os = "android", target_os = "ios", exact_no_scene_colours)))]
 pub use publication::HeldLooks;
+#[cfg(all(feature = "gtk-video", not(exact_core_no_std)))]
+pub use terminal_companion::VideoFacts;
 #[cfg(not(exact_core_no_std))]
 pub use terminal_companion::{
-    fit_field, DesktopCommand, FieldPreferences, ParagraphFacts, SnapFacts, TerminalCompanion,
-    TerminalNodeMeta, TerminalSurfaceSample,
+    fit_field, DesktopCommand, FieldDecoration, FieldPreferences, ParagraphFacts, SnapFacts,
+    TerminalCompanion, TerminalNodeMeta, TerminalSurfaceSample,
 };
 #[cfg(all(feature = "desktop-audio", not(exact_core_no_std)))]
-pub use terminal_companion::{AudioEvent, AudioTrack};
+pub use terminal_companion::{AudioEvent, AudioTrack, VideoPart};
 #[cfg(feature = "pointer-events")]
 pub use terminal_companion::{PointerHandlers, PointerSample};
+#[cfg(all(feature = "painted-motion", not(exact_core_no_std)))]
+pub use terminal_motion::{compose_pose, pose_origin, resting_pose};
 #[cfg(not(exact_core_no_std))]
 pub use terminal_motion::{MotionStyle, TimelineStyle};
 

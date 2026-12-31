@@ -2,7 +2,7 @@
 
 import CExactLibrary
 import Darwin
-import ExactApp
+@_spi(ExactTesting) import ExactApp
 
 private let notesURL = "https://notes.test/notes"
 private let typesDigest = "notes-1"
@@ -17,6 +17,10 @@ private let sourceNames = [
   "addThenCrash",
   "signOut",
   "reading",
+  "fanOut",
+  "spawnWork",
+  "makeTable",
+  "echoTable",
 ]
 
 /// A Swift trap ends the process rather than failing only the library, so `crash` and
@@ -115,7 +119,7 @@ private final class Notes: App {
     closing.set()
   }
 
-  func call(source: String, args: [Value], tables: [Table]) async throws -> Value {
+  func call(source: String, args: [Value], tables: [RawTable]) async throws -> Value {
     switch (source, args.count, tables.count) {
     case ("addNote", 1, 0):
       guard case .text(let title) = args[0] else {
@@ -161,6 +165,54 @@ private final class Notes: App {
       try ExactApp.reopen()
       return .unit
 
+    case ("fanOut", 1, 0):
+      guard case .number(let n) = args[0] else {
+        throw ExactError.code("E_ARGUMENTS", source)
+      }
+      let count = Int(n)
+      let ok = try await withThrowingTaskGroup(of: Int.self) { group in
+        for _ in 0..<count {
+          group.addTask {
+            let reply = try await HTTP.get(notesURL).timeout(milliseconds: 2500).send()
+            return reply.status == 200 ? 1 : 0
+          }
+        }
+        var sum = 0
+        for try await one in group {
+          sum += one
+        }
+        return sum
+      }
+      return .number(Double(ok))
+
+    case ("spawnWork", 0, 0):
+      try ExactApp.spawn {
+        _ = try? await HTTP.get("https://notes.test/bg").noTimeout().send()
+      }
+      return try answer(try await HTTP.get("https://notes.test/fg").send())
+
+    case ("makeTable", 1, 0):
+      guard case .number(let size) = args[0] else {
+        throw ExactError.code("E_ARGUMENTS", source)
+      }
+      let len = Int(size)
+      var bytes = [UInt8](repeating: 0, count: len)
+      for i in 0..<len {
+        bytes[i] = UInt8(i % 251)
+      }
+      return .table(bytes)
+
+    case ("echoTable", 1, 1):
+      guard case .number(let across) = args[0] else {
+        throw ExactError.code("E_ARGUMENTS", source)
+      }
+      if across == 0 {
+        return .passThrough(tables[0])
+      }
+      let kept = try await tables[0].keep()
+      _ = try await HTTP.get(notesURL).send()
+      return .passThrough(kept)
+
     default:
       throw ExactError.code("E_ARGUMENTS", source)
     }
@@ -181,18 +233,14 @@ private final class Notes: App {
       .header("X-Tag", "b")
       .body(title)
       .send()
-    guard let body = String(validating: reply.body, as: UTF8.self) else {
-      throw ExactError.code("E_TEXT", "not text")
-    }
+    let body = try reply.text()
     let etag = reply.header("etag") ?? ""
     let headers = reply.headers.map { Value.list([.text($0.name), .text($0.value)]) }
     return .record([.number(Double(reply.status)), .text(body), .text(etag), .list(headers)])
   }
 
   private func answer(_ reply: HTTP.Reply) throws -> Value {
-    guard let body = String(validating: reply.body, as: UTF8.self) else {
-      throw ExactError.code("E_TEXT", "not text")
-    }
+    let body = try reply.text()
     return .record([.number(Double(reply.status)), .text(body)])
   }
 
@@ -245,9 +293,29 @@ private enum NotesLibrary {
   }()
 }
 
+private enum NotesSerialLibrary {
+  static let table: LibraryTable = {
+    var exports = sourceNames.map { Export.source($0, digest: typesDigest) }
+    exports.append(.function("best", digest: typesDigest))
+    let bestPtr = unsafeBitCast(bestCallback, to: UnsafeRawPointer.self)
+    return makeLibrary(
+      exports: Export.encode(exports),
+      functions: [bestPtr],
+      open: { host in ExactApp.openSerialFallback(Notes.self, host: host) }
+    )
+  }()
+}
+
 @_cdecl("exact_library_notes_swift")
 public func exactLibraryNotesSwift(_: UnsafePointer<exact_platform>?) -> UnsafePointer<
   exact_library
 > {
   NotesLibrary.table.pointer
+}
+
+@_cdecl("exact_library_notes_serial_swift")
+public func exactLibraryNotesSerialSwift(_: UnsafePointer<exact_platform>?) -> UnsafePointer<
+  exact_library
+> {
+  NotesSerialLibrary.table.pointer
 }

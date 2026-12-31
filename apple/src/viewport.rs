@@ -161,6 +161,9 @@ macro_rules! appkit_inset_entry {
             );
         );
 
+        $crate::appkit_inset_entry!(@window $prefix, $session);
+    };
+    (@window $prefix:literal, $session:ty) => {
         $crate::appkit_window_entries!(
             $prefix,
             exact_session_resize_with_window_insets,
@@ -170,7 +173,7 @@ macro_rules! appkit_inset_entry {
 
         unsafe fn resize_appkit_window(
             raw: *mut c_void,
-            viewport: Viewport,
+            viewport: exact_engine_api::Viewport,
             insets: SafeAreaInsets,
             window: exact_engine_api::WindowInsets,
         ) -> i32 {
@@ -626,6 +629,13 @@ macro_rules! viewport_entries {
         $crate::viewport_entries!(@update $session,
             cfg_attr($export, export_name = concat!($prefix, "display_corner")),
             exact_session_display_corner(radius: f32) => set_display_corner(Some(radius))
+        );
+
+        $crate::viewport_entries!(@update $session,
+            cfg_attr($export, export_name = concat!($prefix, "window_corners")),
+            exact_session_window_corners(x: f32, y: f32, width: f32, height: f32,
+                tl: f32, tr: f32, br: f32, bl: f32)
+                => set_window_corners([x, y, width, height], [tl, tr, br, bl])
         );
 
         $crate::viewport_entries!(@update $session,

@@ -11,6 +11,13 @@ use exact_js_ibex::IbexAppCarrier;
 use exact_plan::Plan;
 use std::sync::{mpsc, Arc, Weak};
 
+#[cfg(feature = "account-actor")]
+mod actor;
+#[cfg(feature = "account-sockets")]
+pub(crate) mod sockets;
+#[cfg(feature = "account-actor")]
+use exact_js_ibex::actor::{ActorInstance, ActorTicket};
+
 type Scope = (u64, u64);
 
 pub(crate) struct App {
@@ -25,26 +32,72 @@ pub(crate) struct App {
 
 struct Worker {
     scope: Scope,
+    // A callback may briefly hold the sender. Only this worker owns the login.
+    #[cfg(feature = "account-sockets")]
+    _login: Arc<()>,
     inbox: Arc<Inbox>,
+    #[cfg(not(feature = "account-actor"))]
     sender: mpsc::Sender<Work>,
+    #[cfg(feature = "account-actor")]
+    sender: Arc<mpsc::Sender<Work>>,
+    #[cfg(feature = "account-actor")]
+    readers: Vec<(DoorCapability, ActorTicket)>,
 }
 
 enum Work {
     Call(Job),
     #[cfg(feature = "account-actor")]
     Reset,
+    #[cfg(feature = "account-actor")]
+    Fetched(exact_js_ibex::actor::http::FetchReply, ActorInstance),
+    #[cfg(feature = "account-actor")]
+    Pull(ActorTicket, bool),
+    #[cfg(feature = "account-actor")]
+    Timer,
+    #[cfg(feature = "account-sockets")]
+    Socket(
+        ActorInstance,
+        u64,
+        exact_js_ibex::actor::sockets::SocketEvent,
+    ),
 }
 
 struct Job {
     reply: Weak<Inbox>,
+    #[cfg(feature = "account-actor")]
+    sequence: u64,
+    #[cfg(feature = "account-actor")]
+    reader: Option<Arc<()>>,
     call: Option<Call<DoorCapability>>,
     #[cfg(feature = "account-files")]
     files: Option<crate::files::Partition>,
 }
 
+impl Job {
+    fn queue(&self) -> Option<Arc<Inbox>> {
+        let queue = self.reply.upgrade()?;
+        // The first value settles the call. Later updates wake the host only as they arrive.
+        #[cfg(feature = "account-actor")]
+        if self.sequence != 0 {
+            queue.owe();
+        }
+        Some(queue)
+    }
+
+    fn finish(mut self, reply: Reply) {
+        if let Some(queue) = self.queue() {
+            queue.push(Completion::Called(
+                self.call.take().unwrap().capability,
+                reply,
+            ));
+        }
+    }
+}
+
 impl Drop for Job {
     fn drop(&mut self) {
-        if let (Some(queue), Some(call)) = (self.reply.upgrade(), self.call.take()) {
+        if let Some(call) = self.call.take() {
+            let Some(queue) = self.queue() else { return };
             queue.push(Completion::Called(
                 call.capability,
                 failure("app worker stopped"),
@@ -84,6 +137,38 @@ impl App {
                 let _ = worker.sender.send(Work::Reset);
             }
             self.epoch = epoch;
+        }
+    }
+
+    #[cfg(feature = "account-actor")]
+    pub fn cancel_left(&mut self, mut accepts: impl FnMut(&DoorCapability) -> bool) {
+        if let Some(worker) = &mut self.live {
+            worker.readers.retain(|(cap, ticket)| {
+                if accepts(cap) {
+                    return true;
+                }
+                let _ = worker.sender.send(Work::Pull(ticket.clone(), false));
+                false
+            });
+        }
+    }
+
+    #[cfg(feature = "account-actor")]
+    pub fn reader(
+        &mut self,
+        cap: &DoorCapability,
+        ticket: ActorTicket,
+        opens: bool,
+    ) -> impl FnOnce(bool) + use<> {
+        let worker = self.live.as_mut().unwrap();
+        if opens {
+            worker.readers.push((cap.clone(), ticket.clone()));
+        }
+        let sender = Arc::downgrade(&worker.sender);
+        move |more| {
+            if let Some(sender) = sender.upgrade() {
+                let _ = sender.send(Work::Pull(ticket, more));
+            }
         }
     }
 
@@ -128,6 +213,14 @@ impl App {
             let host = Arc::clone(host);
             let inbox = Inbox::new(Arc::new(move || host.wake()));
             let (sender, receiver) = mpsc::channel::<Work>();
+            #[cfg(feature = "account-actor")]
+            let sender = Arc::new(sender);
+            #[cfg(feature = "account-actor")]
+            let worker = Arc::downgrade(&sender);
+            #[cfg(feature = "account-sockets")]
+            let login = Arc::new(());
+            #[cfg(feature = "account-sockets")]
+            let sockets = sockets::Connections::new(Arc::downgrade(&login));
             let (plan, script) = (self.plan.clone(), self.script.clone());
             let _ = std::thread::Builder::new().spawn(move || {
                 let carrier = IbexAppCarrier::from_plan(
@@ -137,15 +230,30 @@ impl App {
                 );
                 #[cfg(any(exact_app_secrets, test))]
                 let carrier = carrier.and_then(kept_secrets::install);
+                #[cfg(feature = "account-actor")]
+                let carrier = carrier.and_then(actor::install);
                 let mut carrier = carrier;
                 #[cfg(feature = "account-actor")]
-                let mut actor = None;
-                for work in receiver {
-                    let mut job = match work {
+                let mut actor = actor::Actor::default();
+                #[cfg(feature = "account-sockets")]
+                {
+                    actor.sockets = sockets;
+                }
+                loop {
+                    #[cfg(feature = "account-actor")]
+                    let work = actor.next(&receiver);
+                    #[cfg(not(feature = "account-actor"))]
+                    let work = receiver.recv().ok();
+                    let Some(work) = work else { break };
+                    #[cfg(feature = "account-actor")]
+                    if worker.strong_count() == 0 {
+                        break;
+                    }
+                    let job = match work {
                         Work::Call(job) => job,
                         #[cfg(feature = "account-actor")]
-                        Work::Reset => {
-                            actor = None;
+                        event => {
+                            actor.turn(event, &worker);
                             continue;
                         }
                     };
@@ -157,7 +265,8 @@ impl App {
                     let reply = match &mut carrier {
                         #[cfg(feature = "account-actor")]
                         Ok(runtime) if call.capability.is_actor() => {
-                            actor_call(&mut actor, runtime, scope.1, call)
+                            actor.start(runtime, job, &worker);
+                            continue;
                         }
                         #[cfg(feature = "account-files")]
                         Ok(runtime) => crate::files::call(runtime, call, kind, job.files.as_ref()),
@@ -165,66 +274,29 @@ impl App {
                         Ok(runtime) => runtime.answer(call, kind),
                         Err(why) => failure(why),
                     };
-                    if let Some(queue) = job.reply.upgrade() {
-                        queue.push(Completion::Called(
-                            job.call.take().unwrap().capability,
-                            reply,
-                        ));
-                    }
+                    job.finish(reply);
                 }
             });
             Worker {
                 scope,
+                #[cfg(feature = "account-sockets")]
+                _login: login,
                 inbox,
                 sender,
+                #[cfg(feature = "account-actor")]
+                readers: Vec::new(),
             }
         });
         worker.inbox.owe();
         let _ = worker.sender.send(Work::Call(Job {
             reply: Arc::downgrade(&worker.inbox),
+            #[cfg(feature = "account-actor")]
+            sequence: 0,
+            #[cfg(feature = "account-actor")]
+            reader: None,
             call: Some(call),
             #[cfg(feature = "account-files")]
             files,
         }));
     }
-}
-
-#[cfg(feature = "account-actor")]
-fn actor_call(
-    actor: &mut Option<exact_js_ibex::IbexActorRuntime>,
-    carrier: &IbexAppCarrier,
-    login: u64,
-    call: &Call<DoorCapability>,
-) -> Reply {
-    use exact_js_api::ExecutionMode;
-    use exact_js_ibex::IbexActorRuntime;
-    let vm = match actor {
-        Some(vm) => vm,
-        None => {
-            match IbexActorRuntime::new(Default::default(), login, ExecutionMode::StatefulActor, [])
-            {
-                Ok(vm) => actor.insert(vm),
-                Err(error) => return Reply::Called(Err(error.to_call_failure(&call.source))),
-            }
-        }
-    };
-    if let Err(error) = vm.start_local_call(&vm.instance(), carrier, &call.source, &call.args) {
-        return Reply::Called(Err(error.to_call_failure(&call.source)));
-    }
-    // The account worker has no event loop. Never leave an unanswered ticket in the realm.
-    if vm.next_timer_ms().is_none() && vm.take_requests().is_empty() && vm.take_sockets().is_empty()
-    {
-        if let Some((_, reply)) = vm.take_replies().pop() {
-            // Ibex answers a promise with no remaining work with a tagged failure.
-            let unsettled = matches!(&reply, Reply::Called(Err(error))
-                if error.message.starts_with("[js:unsettled-microtask]"));
-            if !unsettled {
-                return reply;
-            }
-        }
-    }
-    *actor = None;
-    failure(
-        "An account dataActor must return one result without waiting for a host operation or timer",
-    )
 }

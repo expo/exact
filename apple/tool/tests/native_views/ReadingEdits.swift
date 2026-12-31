@@ -4,13 +4,13 @@ import LocalReadingEditor
 import UIKit
 
 @main struct ReadingEdits {
-  struct Change: Decodable {
+  struct Change<T: Decodable>: Decodable {
     enum CodingKeys: String, CodingKey {
       case event = "exact:event"
       case args
     }
     let event: String
-    let args: [ReadingDocument]
+    let args: [T]
   }
 
   @MainActor static func main() throws {
@@ -20,10 +20,17 @@ import UIKit
     window.makeKeyAndVisible()
     var edits = [ReadingDocument]()
     var submissions = [ReadingDocument]()
+    var requests = [ReadingSelection]()
     var sizes = [CGSize]()
     let events = ExactNativeEvents(
       emit: { _, value in
-        let change = try! JSONDecoder().decode(Change.self, from: Data(value.utf8))
+        let data = Data(value.utf8)
+        if let request = try? JSONDecoder().decode(Change<ReadingSelection>.self, from: data) {
+          precondition(request.event == "editReading")
+          requests.append(request.args[0])
+          return
+        }
+        let change = try! JSONDecoder().decode(Change<ReadingDocument>.self, from: data)
         switch change.event {
         case "changed": edits.append(change.args[0])
         case "submitted": submissions.append(change.args[0])
@@ -38,6 +45,7 @@ import UIKit
       ], revision: 0)
     func props(_ document: ReadingDocument, key: String = "newline") throws -> [String: String] {
       [
+        "editReadingTitle": "Edit Reading",
         "document": String(decoding: try JSONEncoder().encode(document), as: UTF8.self),
         "returnKey": key,
       ]
@@ -170,7 +178,8 @@ import UIKit
       field.textStorage.attribute(.paragraphStyle, at: 2, effectiveRange: nil) as! NSParagraphStyle
     let size = UIFont.preferredFont(forTextStyle: .body, compatibleWith: field.traitCollection)
       .pointSize
-    precondition(font.pointSize == size && style.lineSpacing == ceil(size / 2))
+    precondition(
+      font.pointSize == size && style.lineSpacing == ceil((font.ascender - font.descender) / 2))
     precondition(field.textContainerInset.top == 8 + style.lineSpacing)
     precondition(annotated(2) && annotated(6) && field.selectedRange == NSRange(6..<7))
     precondition(edits.count == count + 1)
@@ -382,6 +391,115 @@ import UIKit
     precondition(field.isScrollEnabled && field.returnKeyType == .default)
     field.insertText("\n")
     precondition(edits.last!.text.contains("\n") && submissions.count == 2)
+
+    func tokyo(_ readings: [Reading], revision: Double) throws {
+      var styled = try props(ReadingDocument(text: "東京", readings: readings, revision: revision))
+      styled["returnKey"] = "next"
+      styled["lang"] = "ja"
+      styled["fontFamily"] = "Hiragino Sans"
+      styled["fontSize"] = "-exact-scaled(23px, -exact-body)"
+      try widget.setProps(styled)
+    }
+    field.traitOverrides.preferredContentSizeCategory = .large
+    field.updateTraitsIfNeeded()
+    try tokyo([], revision: 101)
+    let plain = fit(320)
+    let language = NSAttributedString.Key(kCTLanguageAttributeName as String)
+    let storage = field.textStorage
+    let face = storage.attribute(.font, at: 0, effectiveRange: nil) as! UIFont
+    precondition(face.pointSize == 23 && face.familyName == "Hiragino Sans")
+    precondition(storage.attribute(language, at: 0, effectiveRange: nil) as? String == "ja")
+    precondition(field.textContainerInset.top == 8)
+    field.selectedRange = NSRange(0..<2)
+    try tokyo([Reading(start: 0, end: 2, reading: "とうきょう")], revision: 102)
+    let ruby = fit(320)
+    precondition(ruby > plain && field.selectedRange == NSRange(0..<2))
+    field.insertText("東京")
+    precondition(fit(320) == plain && edits.last!.readings.isEmpty)
+    history.undo()
+    precondition(fit(320) == ruby && field.selectedRange == NSRange(0..<2))
+    field.traitOverrides.preferredContentSizeCategory = .accessibilityLarge
+    field.updateTraitsIfNeeded()
+    let scaled = fit(320)
+    let larger = storage.attribute(.font, at: 0, effectiveRange: nil) as! UIFont
+    precondition(larger.pointSize > face.pointSize && larger.familyName == face.familyName)
+    precondition(scaled > ruby && annotated(0) && field.selectedRange == NSRange(0..<2))
+    precondition(history.canRedo)
+    history.redo()
+    precondition(fit(320) < scaled && !annotated(0) && history.canUndo)
+    field.selectedRange = NSRange(2..<2)
+    field.insertText("駅")
+    precondition(storage.attribute(.font, at: 2, effectiveRange: nil) as? UIFont == larger)
+    precondition(storage.attribute(language, at: 2, effectiveRange: nil) as? String == "ja")
+
+    let pair = ReadingDocument(
+      text: "🌱生と生",
+      readings: [initial.readings[0], Reading(start: 4, end: 5, reading: "い")], revision: 200)
+    try widget.setProps(props(pair))
+    let copy = UIAction(title: "Copy") { _ in }
+    func menu() -> UIMenu? {
+      field.delegate?.textView?(
+        field, editMenuForTextIn: field.selectedRange, suggestedActions: [copy])
+    }
+    field.selectedRange = NSRange(4..<5)
+    let choices = menu()!
+    precondition(choices.children.first === copy)
+    let item = choices.children.last as! UIAction
+    precondition(item.title == "Edit Reading")
+    UIControl().sendAction(item)
+    field.selectedRange = NSRange(2..<3)
+    UIControl().sendAction(item)
+    if #available(iOS 26, *) {
+      let ranges = [NSRange(2..<3), NSRange(4..<5)]
+      field.selectedRanges = ranges
+      precondition(
+        field.delegate?.textView?(
+          field, editMenuForTextInRanges: ranges.map(NSValue.init(range:)), suggestedActions: [copy]
+        ) == nil)
+    }
+    field.selectedRange = NSRange(4..<5)
+    UIControl().sendAction(item)
+    precondition(requests == [ReadingSelection(revision: 200, start: 4, end: 5, reading: "い")])
+    let stale = menu()!.children.last as! UIAction
+    let saved = requests[0]
+    try widget.command(
+      "correctReading",
+      args: [
+        "revision": saved.revision, "start": saved.start, "end": saved.end, "reading": "せい",
+      ])
+    precondition(edits.last?.readings.map(\.reading) == ["なま", "せい"])
+    UIControl().sendAction(stale)
+    precondition(requests.count == 1)
+    field.setMarkedText("生", selectedRange: NSRange(0..<1))
+    precondition(field.markedTextRange != nil && menu() == nil)
+    field.unmarkText()
+
+    let seed = Reading(start: 4, end: 5, reading: "せい")
+    let added = Reading(start: 2, end: 3, reading: "なま")
+    let base = ReadingDocument(text: "🌱生と生", readings: [seed], revision: 1000)
+    try widget.setProps(props(base))
+    let beforeTyping = edits.count
+    field.selectedRange = NSRange(5..<5)
+    field.insertText("活")
+    field.selectedRange = NSRange(2..<3)
+    for start in [1, 2] {
+      try widget.command(
+        "addReading", args: ["revision": 1001, "start": start, "end": 3, "reading": "なま"])
+    }
+    precondition(field.selectedRange == NSRange(2..<3) && annotated(2) && annotated(4))
+    try widget.command("removeReading", args: ["revision": 1002, "start": 4, "end": 5])
+    precondition(field.selectedRange == NSRange(2..<3) && annotated(2) && !annotated(4))
+    for _ in 0..<3 { history.undo() }
+    precondition(field.text == base.text && !history.canUndo && !annotated(2) && annotated(4))
+    for _ in 0..<3 { history.redo() }
+    precondition(field.text == "🌱生と生活" && !history.canRedo && annotated(2) && !annotated(4))
+    let changes = edits.dropFirst(beforeTyping)
+    precondition(changes.map(\.revision) == (1001...1009).map { Double($0) })
+    precondition(
+      changes.map(\.readings) == [
+        [seed], [added, seed], [added], [added, seed], [seed], [seed], [seed], [added, seed],
+        [added],
+      ])
     print("passed")
   }
 }

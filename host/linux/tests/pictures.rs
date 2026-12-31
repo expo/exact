@@ -448,11 +448,22 @@ fn clipped_picture_keeps_its_source_coordinates() {
         "a hidden picture keeps the solid ground"
     );
     actual.picture(&image, Rect::snap(-2., 0., 12., 8.), clip);
-    for (i, colour) in image.pixels.into_iter().enumerate() {
+    for (i, colour) in image.pixels.iter().copied().enumerate() {
         let cell = Rect::snap((i % 4 * 3) as f32 - 2., (i / 4 * 4) as f32, 3., 4.);
         expected.fill(cell, SQUARE, clip, colour);
     }
     assert_eq!(actual, expected);
+
+    // The two visible pixels straddle the middle of a much wider picture.
+    let mut strip = Frame::new(2, 1, 0xffff_ffff);
+    let wide = Rect {
+        x: -999_999_999,
+        y: 0,
+        w: 2_000_000_000,
+        h: 2,
+    };
+    strip.picture(&image, wide, Clip::to(strip.bounds()));
+    assert_eq!(strip.pixels, [0xff80_8080, 0xffff_ffff]);
 }
 
 #[test]
@@ -486,6 +497,50 @@ fn native_picture_uses_each_images_ink_and_preserves_the_source() {
     assert_eq!(light.pixel(0, 4), Some(0xff80_8080));
     assert_eq!(draw(true).pixel(0, 0), Some(0xff00_00ff));
     assert_eq!(draw(false), light);
+}
+
+#[test]
+fn a_tint_draws_like_a_source_filled_with_the_ink() {
+    const INK: u32 = 0x649b_cfaa;
+    let source: Vec<u32> = (0..48u32).map(|i| i.wrapping_mul(0x1bce_3457)).collect();
+    let fill = |rgba: &u32| (INK & !255) | (((rgba & 255) * (INK & 255) + 127) / 255);
+    let filled: Vec<u32> = source.iter().map(fill).collect();
+    let draw = |tint: &str, pixels: &[u32], smooth: bool| {
+        let page = format!(
+            r##"component App
+  view
+    column gap=2
+      image "mask" width=8 height=6 {tint}
+      image "mask" width=19 height=17 opacity=0.6 {tint}
+      image "mask" width=12 height=12 border-radius=6 background-color="#ff0000a0" {tint}
+      box width=9 height=3 overflow="hidden"
+        image "mask" width=16 height=12 {tint}
+"##
+        );
+        let (mut host, _) = boot(&page);
+        let mut next = Some(Picture {
+            width: 8,
+            height: 6,
+            pixels: pixels.to_vec(),
+        });
+        let give = Box::new(move |_: &str| next.take());
+        #[cfg(feature = "smooth-pictures")]
+        if smooth {
+            host.smooth_pictures_with(give);
+            return host.frame().unwrap().clone();
+        }
+        assert!(!smooth);
+        host.pictures_with(give);
+        host.frame().unwrap().clone()
+    };
+    for smooth in [false, true] {
+        if smooth && !cfg!(feature = "smooth-pictures") {
+            continue;
+        }
+        let tinted = draw(r##"-exact-tint-color="#649bcfaa""##, &source, smooth);
+        assert!(tinted == draw("", &filled, smooth), "smooth: {smooth}");
+        assert!(tinted != draw("", &source, smooth));
+    }
 }
 
 #[test]

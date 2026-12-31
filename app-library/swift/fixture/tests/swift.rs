@@ -8,9 +8,10 @@ use exact_library_carrier::{
 };
 use exact_library_fixtures::{Best, BestFunction, SOURCES, TYPES};
 use exact_library_swift_fixture::{
-    exact_library_careless_swift, exact_library_notes_swift, exact_library_waiting_swift,
-    swift_careless_bg_status, swift_careless_deinit_count, swift_careless_reset_close_probes,
-    swift_careless_take_read_at_close, swift_value_encode_sample, swift_value_roundtrip,
+    exact_library_careless_swift, exact_library_notes_serial_swift, exact_library_notes_swift,
+    exact_library_waiting_swift, swift_careless_bg_status, swift_careless_deinit_count,
+    swift_careless_reset_close_probes, swift_careless_take_read_at_close,
+    swift_value_encode_sample, swift_value_roundtrip,
 };
 use exact_plan::Value;
 use std::{
@@ -39,15 +40,15 @@ fn careless() -> Session {
 #[test]
 fn swift_value_codec_matches_rust_byte_for_byte() {
     // 1. Sample record from `app-library/sdk/src/value.rs` encoded on both sides.
-    let rust_sample = exact_app::Value::Record(vec![
-        exact_app::Value::Number(-1.5),
-        exact_app::Value::Bool(true),
+    let rust_sample = exact_app::__private::Value::Record(vec![
+        exact_app::__private::Value::Number(-1.5),
+        exact_app::__private::Value::Bool(true),
         "héllo".into(),
-        exact_app::Value::Unit,
-        exact_app::Value::Option(None),
-        exact_app::Value::some(exact_app::Value::List(vec![
+        exact_app::__private::Value::Unit,
+        exact_app::__private::Value::Option(None),
+        exact_app::__private::Value::some(exact_app::__private::Value::List(vec![
             "".into(),
-            exact_app::Value::Number(9e15),
+            exact_app::__private::Value::Number(9e15),
         ])),
     ]);
     let mut rust_bytes = Vec::new();
@@ -63,18 +64,18 @@ fn swift_value_codec_matches_rust_byte_for_byte() {
 
     // 2. Round-trip rich values through Swift decode + encode and compare exact bytes.
     let cases = [
-        exact_app::Value::Number(0.0),
-        exact_app::Value::Number(-0.0),
-        exact_app::Value::Number(f64::MIN_POSITIVE),
-        exact_app::Value::Bool(false),
-        exact_app::Value::Bool(true),
-        exact_app::Value::Text("".into()),
-        exact_app::Value::Text("héllo 🚀 日本語".into()),
-        exact_app::Value::Unit,
-        exact_app::Value::Option(None),
-        exact_app::Value::some(exact_app::Value::Option(None)),
-        exact_app::Value::List(vec![]),
-        exact_app::Value::Record(vec![]),
+        exact_app::__private::Value::Number(0.0),
+        exact_app::__private::Value::Number(-0.0),
+        exact_app::__private::Value::Number(f64::MIN_POSITIVE),
+        exact_app::__private::Value::Bool(false),
+        exact_app::__private::Value::Bool(true),
+        exact_app::__private::Value::Text("".into()),
+        exact_app::__private::Value::Text("héllo 🚀 日本語".into()),
+        exact_app::__private::Value::Unit,
+        exact_app::__private::Value::Option(None),
+        exact_app::__private::Value::some(exact_app::__private::Value::Option(None)),
+        exact_app::__private::Value::List(vec![]),
+        exact_app::__private::Value::Record(vec![]),
         rust_sample,
     ];
     for case in &cases {
@@ -109,9 +110,9 @@ fn swift_value_codec_matches_rust_byte_for_byte() {
 
     // 3. Nesting limit: 64 levels decode; 65 levels are rejected, matching Rust `DEEPEST`.
     let nested = |depth: usize| {
-        let mut v = exact_app::Value::Unit;
+        let mut v = exact_app::__private::Value::Unit;
         for _ in 0..depth {
-            v = exact_app::Value::some(v);
+            v = exact_app::__private::Value::some(v);
         }
         let mut out = Vec::new();
         v.encode(&mut out);
@@ -256,30 +257,30 @@ fn a_call_that_always_yields_holds_no_other_and_close_is_bounded() {
 }
 
 #[test]
-fn work_that_no_batch_can_hold_fails_alone() {
+fn native_batches_and_kept_tables_have_no_16_mib_or_256_mib_cap() {
     let session = careless();
     let large = session.ask("large", vec![]);
-    let post = session.ask("large post", vec![]);
-    assert!(matches!(value(&large), Err(Failure::App { code, .. }) if code == "E_TOO_LARGE"));
-    assert_eq!(value(&post), Ok(Value::Number(1.0)));
+    assert_eq!(value(&large).unwrap().text().len(), 18usize << 20);
 
-    // Single items in the 5-byte window [EXACT_BYTES - 68, EXACT_BYTES - 64] must be refused
-    // rather than spinning forever in EXACT_AGAIN.
-    let boundary = session.ask("large boundary", vec![]);
-    let boundary_post = session.ask("large post boundary", vec![]);
-    let short = Duration::from_secs(2);
-    let boundary_ans = boundary
-        .recv_timeout(short)
-        .expect("boundary answer did not spin forever");
-    assert!(
-        matches!(boundary_ans, Err(Failure::App { ref code, .. }) if code == "E_TOO_LARGE"),
-        "expected E_TOO_LARGE, got {boundary_ans:?}"
-    );
-    let post_ans = boundary_post
-        .recv_timeout(short)
-        .expect("boundary post did not spin forever")
-        .map(|bytes| Value::from_bytes(&bytes).unwrap());
-    assert_eq!(post_ans, Ok(Value::Number(1.0)));
+    let post = session.ask("large post", vec![]);
+    let (token, req) = session.sent();
+    assert_eq!(req.body.unwrap().bytes().len(), 18usize << 20);
+    session.replies.give(token, ok(201, ""));
+    assert_eq!(value(&post), Ok(Value::Number(201.0)));
+
+    let chunk = Table::new(&vec![7u8; 96usize << 20]);
+    let mut kept_calls = Vec::new();
+    for _ in 0..3 {
+        let (_, ans) = session.ask_with("keep large", vec![], vec![chunk.clone()]);
+        kept_calls.push(ans);
+    }
+    let tokens: Vec<_> = (0..3).map(|_| session.sent().0).collect();
+    for token in tokens {
+        session.replies.give(token, ok(200, ""));
+    }
+    for ans in kept_calls {
+        assert_eq!(value(&ans), Ok(Value::Number((96usize << 20) as f64)));
+    }
     session.carrier.close();
 }
 
@@ -794,4 +795,39 @@ fn many_calls_at_once_can_each_send_several_requests() {
         assert_eq!(value(call), Ok(Value::Number(5.0)));
     }
     session.carrier.close();
+}
+
+#[test]
+fn serial_executor_fallback_runs_concurrent_fanout_and_keeps_tables() {
+    let library =
+        unsafe { Library::new(exact_library_notes_serial_swift(&abi::Platform::NONE)) }.unwrap();
+    let session = Session::new(library);
+
+    // Concurrent HTTP fan-out through withThrowingTaskGroup + TurnActor hop on macOS 14 / iOS 16–17.
+    let fan = session.ask("fanOut", vec![Value::Number(24.0)]);
+    let mut tokens = Vec::with_capacity(24);
+    for _ in 0..24 {
+        tokens.push(session.sent().0);
+    }
+    for tok in tokens {
+        session.replies.give(tok, ok(200, "ok"));
+    }
+    assert_eq!(value(&fan), Ok(Value::Number(24.0)));
+
+    // Keep table across HTTP wait on serial fallback.
+    let raw = [7u8; 64];
+    let (_, echoed) = session.ask_with(
+        "echoTable",
+        vec![Value::Number(1.0)],
+        vec![Table::new(&raw)],
+    );
+    session.replies.give(session.sent().0, ok(200, "ok"));
+    match echoed.recv().unwrap() {
+        Ok(exact_library_carrier::AnswerValue::Table(got)) => {
+            assert_eq!(got.bytes(), &raw);
+        }
+        other => panic!("expected AnswerValue::Table, got {:?}", other.err()),
+    }
+
+    close_bounded(session.carrier);
 }

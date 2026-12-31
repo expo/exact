@@ -172,8 +172,11 @@ fn selection_count_indexes_the_selection_in_plain_and_metered_scripts() {
         },
     )
     .unwrap();
+    let helpers = plan.facts.expr_helpers.get();
+    let helpers = helpers.definitions(&plan, false, false).unwrap();
     crate::tests::run_js(&format!(
         r#"
+{helpers}
 const s0 = Array.from({{length:256}}, (_,i)=>i), s1 = s0.map(i=>i+256);
 let pageSteps = 512, kept = 0;
 function pageSize() {{ kept++; }}
@@ -360,4 +363,50 @@ component App:
     let [shown] = pages(&[html], &ids).try_into().unwrap();
     assert_eq!(shown, engine(source, &ids));
     assert!(!shown["shown"].starts_with('0'), "{shown:?}");
+}
+
+#[test]
+fn searches_share_only_the_constant_list() {
+    let source = r#"type Row = { n: number }
+source load() -> Row[]:
+  url "https://expr.example/rows"
+component App:
+  resource rows = load() as shape Row[] else empty()
+  derive season = rows.length > 0 ? "Summer" : "Winter"
+  derive found = ["Spring", "Summer", "Autumn", "Summer"].includes(season)
+  derive first = ["Spring", "Summer", "Autumn", "Summer"].indexOf(season)
+  derive current = ["January", season, "August", "December"].indexOf(season)
+  derive other = season + "!"
+  derive missing = ["Spring", "Summer", "Autumn", "Summer"].includes(other)
+  derive absent = ["Spring", "Summer", "Autumn", "Summer"].indexOf(other)
+  derive fixed = ["Spring", "Summer", "Autumn", "Summer"].includes("Summer")
+  view:
+    text `${found} ${first} ${current} ${missing} ${absent} ${fixed}` testId="result"
+"#;
+    let html = build(source).unwrap();
+    assert_eq!(html.matches("Autumn").count(), 1, "{html}");
+    let ids = ["result".to_owned()];
+    let [shown] = pages(&[html], &ids).try_into().unwrap();
+    assert_eq!(shown, engine(source, &ids));
+    assert_eq!(shown["result"], "true 1 1 false -1 true");
+}
+
+#[test]
+fn a_search_for_a_literal_argument_leaves_no_list() {
+    let source = r#"fn known(name: string) -> bool =
+  ["Spring", "Summer", "Autumn", "Summer"].includes(name)
+component App:
+  state count = 0
+  action more:
+    count = count + 1
+  view:
+    column:
+      button "More" press=more
+      text `${count} ${known("Summer")} ${known("Winter")}` testId="result"
+"#;
+    let html = build(source).unwrap();
+    assert!(!html.contains("Autumn"), "{html}");
+    let ids = ["result".to_owned()];
+    let [shown] = pages(&[html], &ids).try_into().unwrap();
+    assert_eq!(shown["result"], "0 true false");
 }

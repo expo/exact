@@ -118,6 +118,7 @@ final class SessionView: UIView {
     body()
   }
   var immediate = false
+  var reply: (() -> Void)?
   var animated = false
   func runPosted(shown: Bool = false, activation: Bool = false, immediately: Bool = false) {
     immediate = immediately
@@ -128,6 +129,7 @@ final class SessionView: UIView {
     else { preconditionFailure("missing or stale field post") }
     pending = nil
     posts.append((target, value, kind))
+    reply?()
   }
   func platformFont(_ id: UInt32) -> UIFont {
     UIFont.systemFont(ofSize: CGFloat(snapshot?.font(id) ?? 16))
@@ -891,9 +893,53 @@ struct TextAreaProbeMain {
       s.inertIds.remove(id)
       check(current() == caret && field.textInputText == "a🌊z", "protected selection")
 
+      if let view = field as? UITextView {
+        let frame = view.frame
+        let font = view.font
+        view.font = .systemFont(ofSize: 20)
+        view.frame.size = CGSize(width: 90, height: 160)
+        view.text = "alpha beta gamma delta"
+        view.layoutIfNeeded()
+        s.hints[id]!.editor_events = 1
+        func place(_ mode: UInt32) -> CGRect {
+          var words = range(6, 6)
+          words[6].1 = mode
+          send(words)
+          check(current() == NSRange(location: 6, length: 0), "caret offset at wrap")
+          let rect = view.caretRect(for: view.selectedTextRange!.start)
+          settleSelection()
+          let side = mode == 3 ? "upstream" : "downstream"
+          check(host.selections.last?.2.hasPrefix("6 6 \(side) change") == true, "missing \(side)")
+          return rect
+        }
+        var requests = host.caretRequests
+        send(range(5, 5))
+        let move = host.caretRequests - requests
+        let upper = place(3)
+        view.typingAttributes[.foregroundColor] = UIColor.systemPink
+        requests = host.caretRequests
+        let lower = place(4)
+        // A caret that passed through the start of the text would scroll the page there.
+        requests = host.caretRequests - requests
+        check(requests == move, "a line change reported \(requests) carets, a move \(move)")
+        check(
+          view.typingAttributes[.foregroundColor] as? UIColor == .systemPink,
+          "a line change lost the typing style")
+        check(upper.minY < lower.minY && upper.minX > lower.minX, "wrap \(upper) \(lower)")
+        s.hints[id]!.editor_events = 0
+        view.font = font
+        view.frame = frame
+        view.text = "a🌊z"
+        send(range(1, 1))
+      }
       checkKanaSelection(host, id, field) { send([(2, id)] + range(1, 2)) }
       field.setMarkedText("仮", selectedRange: NSRange(location: 1, length: 0))
       let composing = current()
+      var marked = range(0, 0)
+      if id == 2 {
+        marked[6].1 = 3
+        check(host.applyRange(marked[...], []) == "composing", "affinity during composition")
+      }
       send(range(0, 0))
       check(field.markedTextRange != nil && current() == composing, "selection changed marked text")
       field.unmarkText()
@@ -902,6 +948,7 @@ struct TextAreaProbeMain {
       input.textInputRetireDelegate()
     }
     check(single.delegate == nil && area.delegate == nil, "an editor kept its delegate")
+    checkCaret(host)
     _ = window
     checkInputSelection()
     checkNormalizationEvents()
@@ -949,7 +996,7 @@ struct TextAreaProbeMain {
     settleSelection()
     check(
       host.selections.count == 2 && host.selections[1].1 > host.selections[0].1
-        && host.selections[1].2 == "3 3 none change\nB🌊c",
+        && host.selections[1].2 == "3 3 downstream change\nB🌊c",
       "caret must advance the selection revision")
     host.edits.removeAll()
     host.textViewDidChange(area)

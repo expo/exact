@@ -262,7 +262,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 &core.view.sites.roots,
             )?;
         prepared.sites.back_guards = core.view.sites.back_guards;
-        prepared.sites.drawn_bars = core.view.sites.drawn_bars;
+        prepared.sites.set_drawn_bars(core.view.sites.drawn_bars());
         #[cfg(exact_canvas_images)]
         {
             prepared.sites.portable_symbols = core.view.sites.portable_symbols;
@@ -483,6 +483,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Ok(result)
     }
 
+    /// The core's receipt for the canvas on the screen, which has a revision of its own.
+    pub fn core_receipt(&self, shown: Acknowledgement) -> Acknowledgement {
+        let revision = self.shown.map_or(shown.revision, |s| s.inner);
+        Acknowledgement { revision, ..shown }
+    }
+
     fn current_stamp(&self) -> Option<CoreStamp> {
         let session = self.core.session.as_ref()?;
         let core = session.core();
@@ -563,6 +569,30 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     pub fn accepts_reply(&self, capability: &DrawingCapability) -> bool {
         matches!(&capability.0, Door::Ordinary(cap, stamp)
             if stamp == self.incarnation.stamp() && self.core.check_reply_admitted(cap).is_ok())
+    }
+
+    /// The decoded plan this drawing session runs.
+    pub fn plan(&self) -> &exact_plan::Plan {
+        self.core.plan()
+    }
+
+    /// Synchronize with sibling auth fences before dequeuing input or landing async replies.
+    pub fn sync_auth_fence(&mut self) -> bool {
+        self.core.sync_auth_fence()
+    }
+
+    /// A reset is local unless the app broadcasts an authentication fence.
+    #[cfg(all(
+        not(exact_core_no_std),
+        any(exact_data_actor, exact_app_library, not(exact_core_product))
+    ))]
+    pub fn navigation_epoch(&self) -> u64 {
+        self.core.navigation_epoch()
+    }
+
+    /// Return the active 32-hex-digit header seal when account mode is enabled.
+    pub fn account_seal(&self) -> Option<&str> {
+        self.core.account_seal()
     }
 
     fn committed_inputs(&mut self) {
@@ -689,17 +719,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             #[cfg(not(any(target_os = "ios", exact_no_scene_colours)))]
             {
+                let role = exact_scene::ColourRole::of(layout.color)?;
                 let accent = match accent {
                     ScopeColor::Pair(pair) => Some(pair[usize::from(dark)]),
                     ScopeColor::Auto | ScopeColor::Role(_) => system_accent,
-                    ScopeColor::Inherit => None,
+                    // `AccentColor` is the system's unless the design has its own.
+                    ScopeColor::Inherit => system_accent.filter(|_| {
+                        use exact_scene::ColourRole::{AccentColor, AccentColorText};
+                        matches!(role, AccentColor | AccentColorText)
+                            && !exact_core_plan::designs_accent(&engine.plan)
+                    }),
                 };
-                TerminalCompanion::neutral_role(
-                    exact_scene::ColourRole::of(layout.color)?,
-                    dark,
-                    accent,
-                )
-                .map(u32::to_be_bytes)
+                TerminalCompanion::neutral_role(role, dark, accent).map(u32::to_be_bytes)
             }
         } else if layout.text.paired_ink() {
             Some(if dark { layout.dark } else { layout.color }.to_be_bytes())
@@ -843,6 +874,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.update_viewport(|core| core.resize_native(sample, gap, bands))
     }
 
+    pub fn set_window_corners(&mut self, frame: [f32; 4], radii: [f32; 4]) -> Verdict {
+        self.update_viewport(|core| core.set_window_corners(frame, radii))
+    }
+
     pub fn set_display_corner(&mut self, radius: Option<f32>) -> Verdict {
         self.update_viewport(|core| core.set_display_corner(radius))
     }
@@ -903,7 +938,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if let Some(frame) = &frame {
             let revision = frame.scene.header.revision;
             if whole {
-                *display = self.core.extract_terminal_companion::<true>(revision);
+                *display = self.core.extract_terminal_companion::<true>(revision, None);
             } else {
                 display.revision = revision;
             }

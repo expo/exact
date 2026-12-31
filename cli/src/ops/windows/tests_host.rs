@@ -1,11 +1,11 @@
 //! One child on an invisible desktop, with its own storage and presentation receipts.
 use super::{
-    receipt::{self, Target},
+    receipt::{self, Crop, Frame, Hold, Region},
     *,
 };
 use exact_session::cli::{
     web_test::{Problem, Unpublished},
-    WindowsStart, WindowsTestHost,
+    Shot, WindowsInput, WindowsStart, WindowsTestHost,
 };
 use std::{
     os::windows::ffi::OsStrExt,
@@ -13,8 +13,10 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::*,
+    Graphics::Gdi::*,
+    Storage::Xps::{PrintWindow, PW_CLIENTONLY},
     System::{StationsAndDesktops::*, Threading::*},
-    UI::WindowsAndMessaging::*,
+    UI::{HiDpi::*, WindowsAndMessaging::*},
 };
 
 pub(in crate::ops) fn publish(root: &Path, dir: &Path) -> Result<WindowsStart, Unpublished> {
@@ -31,7 +33,11 @@ struct Window {
     desktop: HDESK,
     process: PROCESS_INFORMATION,
     data: tempfile::TempDir,
-    buttons: usize,
+    delivered: usize,
+    /// A key can outlive the element that took its press.
+    pressed: std::collections::BTreeMap<u16, (String, u32)>,
+    /// How many times the driver asked for a still window.
+    holds: usize,
 }
 
 impl Drop for Window {
@@ -49,7 +55,8 @@ impl Drop for Window {
     }
 }
 
-type Frame = (usize, Option<usize>, Vec<Target>);
+/// The most that a step waits for the window.
+const LIMIT: Duration = Duration::from_secs(15);
 
 impl Window {
     fn open(exe: &Path) -> io::Result<Self> {
@@ -91,7 +98,9 @@ impl Window {
                 desktop,
                 process: Default::default(),
                 data,
-                buttons: 0,
+                delivered: 0,
+                pressed: Default::default(),
+                holds: 0,
             };
             let startup = STARTUPINFOW {
                 cb: size_of::<STARTUPINFOW>() as u32,
@@ -117,9 +126,10 @@ impl Window {
         }
     }
 
-    /// Count both button transitions even when the tap changes no pixels.
-    fn wait<T>(&self, read: impl Fn(HWND, &[Target]) -> Result<T, String>) -> Result<T, Problem> {
-        let deadline = Instant::now() + Duration::from_secs(15);
+    /// Count input transitions even when they change no pixels. `read` gives a reason
+    /// for what the frame lacks, or none when it has only to wait.
+    fn wait<T>(&self, read: impl Fn(&Frame) -> Result<T, Option<String>>) -> Result<T, Problem> {
+        let deadline = Instant::now() + LIMIT;
         let path = self.data.path().join("shown");
         let mut mismatch = None;
         loop {
@@ -131,17 +141,17 @@ impl Window {
             }
             match fs::read(&path) {
                 Ok(bytes) => {
-                    let (window, buttons, targets): Frame =
-                        serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-                    let Some(buttons) = buttons else {
+                    let frame: Frame = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+                    let Some(delivered) = frame.delivered else {
                         return Err(Problem::Failed(
-                            "Windows discarded the tap after the layout changed.".into(),
+                            "Windows refused the input. Check the target, its focus and its editing limits.".into(),
                         ));
                     };
-                    if buttons == self.buttons {
-                        match read(window as HWND, &targets) {
+                    if delivered == self.delivered {
+                        match read(&frame) {
                             Ok(value) => return Ok(value),
-                            Err(reason) => {
+                            Err(None) => (),
+                            Err(Some(reason)) => {
                                 if receipt::unchanged(&mut mismatch, reason, Instant::now()) {
                                     return Err(Problem::Failed(mismatch.unwrap().0));
                                 }
@@ -163,60 +173,232 @@ impl Window {
             std::thread::sleep(Duration::from_millis(10));
         }
     }
-}
 
-impl WindowsTestHost for Window {
-    fn tap(&mut self, id: &str) -> Result<(), Problem> {
-        let (hwnd, (x, y)) =
-            self.wait(|hwnd, targets| receipt::point(targets, id).map(|point| (hwnd, point)))?;
+    /// Run `act` on the case's desktop, with the window of its app.
+    fn on_desktop<T: Send + 'static>(
+        &self,
+        window: usize,
+        act: impl FnOnce(HWND) -> Result<T, String> + Send + 'static,
+    ) -> Result<T, String> {
         // Window handles are local to a desktop. Attach only a new thread and
         // join it before this case can close the desktop or process handle.
         let desktop = self.desktop as usize;
         let process = self.process.hProcess as usize;
         let child = self.process.dwProcessId;
-        let window = hwnd as usize;
-        for (msg, held) in [(WM_LBUTTONDOWN, 1), (WM_LBUTTONUP, 0)] {
-            let send = move || {
-                // SAFETY: The desktop and process remain live through the join.
-                // Check the window owner before each message on that desktop.
-                unsafe {
-                    if SetThreadDesktop(desktop as HDESK) == 0 {
-                        return Err(io::Error::last_os_error().to_string());
-                    }
-                    let hwnd = window as HWND;
-                    let mut pid = 0;
-                    if hwnd.is_null()
-                        || GetWindowThreadProcessId(hwnd, &mut pid) == 0
-                        || pid != child
-                        || WaitForSingleObject(process as HANDLE, 0) != WAIT_TIMEOUT
-                    {
-                        return Err("The app no longer owns the presented window.".into());
-                    }
-                    if PostMessageW(hwnd, msg, held, (x | (y << 16)) as isize) == 0 {
-                        return Err(io::Error::last_os_error().to_string());
-                    }
+        let run = move || {
+            // SAFETY: The desktop and process remain live through the join.
+            // Check the window owner before each use on that desktop.
+            unsafe {
+                if SetThreadDesktop(desktop as HDESK) == 0 {
+                    return Err(io::Error::last_os_error().to_string());
                 }
-                Ok(())
-            };
-            std::thread::spawn(send)
-                .join()
-                .map_err(|_| Problem::Incomplete("The Windows input thread stopped.".into()))?
-                .map_err(|why| Problem::Incomplete(format!("Could not tap {id:?}: {why}")))?;
-            self.buttons += 1;
-            self.wait(|_, _| Ok(()))?;
-        }
-        Ok(())
+                let hwnd = window as HWND;
+                let mut pid = 0;
+                if hwnd.is_null()
+                    || GetWindowThreadProcessId(hwnd, &mut pid) == 0
+                    || pid != child
+                    || WaitForSingleObject(process as HANDLE, 0) != WAIT_TIMEOUT
+                {
+                    return Err("The app no longer owns the presented window.".into());
+                }
+                act(hwnd)
+            }
+        };
+        let ended = std::thread::spawn(run).join();
+        ended.map_err(|_| "The thread on the test's desktop stopped.".to_string())?
     }
-    fn expect_text(&mut self, id: &str, value: &str) -> Result<(), Problem> {
-        self.wait(|_, targets| {
-            let actual = &receipt::target(targets, id)?.3;
-            if actual == value {
-                Ok(())
-            } else {
-                Err(format!(
-                    "Expected text {id:?} to be {value:?}, got {actual:?}."
-                ))
+
+    fn post(&self, window: usize, message: u32, wparam: usize, at: isize) -> Result<(), String> {
+        self.on_desktop(window, move |hwnd| {
+            // SAFETY: `on_desktop` has checked the window. The message carries no pointers.
+            match unsafe { PostMessageW(hwnd, message, wparam, at) } {
+                0 => Err(io::Error::last_os_error().to_string()),
+                _ => Ok(()),
             }
         })
+    }
+
+    fn transition(
+        &mut self,
+        window: usize,
+        message: u32,
+        w: usize,
+        l: isize,
+    ) -> Result<(), Problem> {
+        self.post(window, message, w, l)?;
+        self.delivered += 1;
+        self.wait(|_| Ok(()))
+    }
+
+    /// Read the crop while the window presents nothing. None if the page changed meanwhile.
+    fn still(&self, seen: &Frame, id: &str, rect: [u32; 4]) -> Result<Option<Shot>, Problem> {
+        let request = self.holds;
+        self.post(seen.window, seen.hold, request, 0)
+            .map_err(Problem::Incomplete)?;
+        let held = self.wait(|frame| {
+            let answered = frame.held == Some(request);
+            answered.then(|| frame.clone()).ok_or(None)
+        })?;
+        // A newer page can still have a field to move or remove.
+        if held.version != seen.version {
+            return Ok(None);
+        }
+        let Region::Ready(crop) = receipt::region(&held, id, rect)? else {
+            return Ok(None);
+        };
+        self.on_desktop(held.window, move |hwnd| Ok(picture(hwnd, crop)))
+            .unwrap_or_else(|why| Err(unread(&why)))
+            .map(Some)
+    }
+}
+
+fn unread(why: &str) -> Problem {
+    Problem::Incomplete(format!("Windows gave no picture of the window: {why}"))
+}
+
+/// Copy a part of the client area as the window's own bitmap has it, with its child windows.
+fn picture(hwnd: HWND, crop: Crop) -> Result<Shot, Problem> {
+    let failed = |what: &str| unread(&format!("{what}: {}", io::Error::last_os_error()));
+    // SAFETY: `on_desktop` has checked the window and gives this thread to the copy alone. The
+    // bitmap outlives the slice, and each object is freed once.
+    unsafe {
+        // Without this, Windows scales the picture for a program that does not know the density.
+        if SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2).is_null() {
+            return Err(failed("SetThreadDpiAwarenessContext"));
+        }
+        let mut client = RECT::default();
+        if GetClientRect(hwnd, &mut client) == 0 {
+            return Err(failed("GetClientRect"));
+        }
+        let (width, height) = (client.right, client.bottom);
+        if width <= 0 || height <= 0 {
+            return Err(unread("The window is minimized."));
+        }
+        let mut info = BITMAPINFO::default();
+        info.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+        info.bmiHeader.biWidth = width;
+        info.bmiHeader.biHeight = -height;
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        let dc = CreateCompatibleDC(null_mut());
+        let mut bits = null_mut();
+        let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+        let shot = if dc.is_null() || bitmap.is_null() {
+            Err(failed("CreateDIBSection"))
+        } else {
+            let old = SelectObject(dc, bitmap);
+            let printed =
+                PrintWindow(hwnd, dc, PW_CLIENTONLY | PW_RENDERFULLCONTENT) != 0 && GdiFlush() != 0;
+            let shot = if printed {
+                let (width, height) = (width as usize, height as usize);
+                let rows = std::slice::from_raw_parts(bits.cast::<u32>(), width * height);
+                receipt::cut(rows, width, crop).map(|rgb| Shot {
+                    width: crop.size.0,
+                    rgb,
+                })
+            } else {
+                Err(failed("PrintWindow"))
+            };
+            SelectObject(dc, old);
+            shot
+        };
+        DeleteObject(bitmap);
+        DeleteDC(dc);
+        shot
+    }
+}
+
+impl WindowsTestHost for Window {
+    fn input(&mut self, id: &str, input: WindowsInput<'_>) -> Result<(), Problem> {
+        use receipt::Event;
+        if let WindowsInput::Key {
+            code,
+            phase: Some("up"),
+            ..
+        } = input
+        {
+            if let Some(&(_, node)) = self.pressed.get(&code).filter(|(name, _)| name == id) {
+                let (window, keyboard) = self.wait(|frame| Ok((frame.window, frame.keyboard)))?;
+                self.transition(window, keyboard, node as usize, -(code as isize))?;
+                self.pressed.remove(&code);
+                return Ok(());
+            }
+        }
+        let hold_key = matches!(
+            input,
+            WindowsInput::Key {
+                phase: Some("down"),
+                ..
+            }
+        );
+        let read = |frame: &Frame, tapped| {
+            let tap = receipt::ready(frame, id, &input, tapped)?;
+            Ok((frame.clone(), tap))
+        };
+        let (mut frame, tap) = self.wait(|frame| read(frame, false))?;
+        if tap {
+            self.input(id, WindowsInput::Tap)?;
+            frame = self.wait(|frame| read(frame, true))?.0;
+        }
+        receipt::drive(&frame, id, input, |event| {
+            let (message, w, l) = match event {
+                Event::Down(at) => (WM_LBUTTONDOWN, 1, at),
+                Event::Up(at) => (WM_LBUTTONUP, 0, at),
+                Event::Move(at) => (WM_MOUSEMOVE, 1, at),
+                Event::Edit(node, text, append) => {
+                    let data = serde_json::to_vec(&(text, append)).map_err(|e| e.to_string())?;
+                    fs::write(self.data.path().join("edit"), data).map_err(|e| e.to_string())?;
+                    (frame.keyboard, node as usize, 0)
+                }
+                Event::Key(node, code) => {
+                    if hold_key {
+                        self.pressed.insert(code as u16, (id.into(), node));
+                    } else if code < 0 {
+                        self.pressed.remove(&(-code as u16));
+                    }
+                    (frame.keyboard, node as usize, code)
+                }
+            };
+            self.transition(frame.window, message, w, l)
+        })
+    }
+
+    fn expect(
+        &mut self,
+        id: &str,
+        check: &dyn Fn(&str, bool, bool) -> Option<String>,
+    ) -> Result<(), Problem> {
+        self.wait(|frame| {
+            let t = receipt::target(&frame.targets, id)?;
+            match check(&t.text, t.focused, t.disabled) {
+                None => Ok(()),
+                why => Err(why),
+            }
+        })
+    }
+
+    fn screenshot(&mut self, id: &str, rect: [u32; 4]) -> Result<Shot, Problem> {
+        let deadline = Instant::now() + LIMIT;
+        loop {
+            // A region that has no picture is a verdict. One that is missing can still arrive.
+            let seen = self.wait(|frame| match receipt::region(frame, id, rect) {
+                Err(Problem::Failed(why)) => Err(Some(why)),
+                _ => Ok(frame.clone()),
+            })?;
+            receipt::region(&seen, id, rect)?;
+            self.holds += 1;
+            let hold = Hold::new(self.data.path(), self.holds).map_err(|e| e.to_string())?;
+            let shot = self.still(&seen, id, rect);
+            hold.release().map_err(|e| e.to_string())?;
+            if let Some(shot) = shot? {
+                return Ok(shot);
+            }
+            if Instant::now() >= deadline {
+                return Err(Problem::Incomplete(
+                    "The screenshot region kept changing for 15 seconds. Compare a region that comes to rest.".into(),
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 }

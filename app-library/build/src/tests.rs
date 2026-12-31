@@ -26,32 +26,30 @@ fn app_plans() -> ContractPlans {
     ContractPlans::from_plan(b.finish().unwrap())
 }
 
-const APP_C: &str = r#"#include "exact_app.h"
+const APP_C: &str = r#"#include "exact_types.h"
 
-static void *app_open(const exact_host *host) { (void)host; return (void *)1; }
-static int32_t app_turn(void *app, const exact_batch *events, exact_batch *work) {
-    (void)app; (void)events;
-    work->records.data = NULL;
-    work->records.length = 0;
-    work->views = NULL;
-    work->view_count = 0;
-    return 0;
+typedef struct { int unused; } Notes;
+
+static void notes(Notes *app, exact_call *call) {
+    (void)app;
+    exact_answer_notes(call);
 }
-static void app_release(void *app) { (void)app; }
-static void app_close(void *app) { (void)app; }
 
-EXACT_EXPORT(app_open, app_turn, app_release, app_close, "notes", "addNote");
+static void addNote(Notes *app, exact_call *call) {
+    (void)app;
+    exact_answer_addNote(call);
+}
+
+EXACT_EXPORT(Notes, notes, addNote);
 "#;
 
 #[cfg(target_os = "macos")]
 const APP_SWIFT: &str = r#"import ExactApp
+import ExactTypes
 
-final class Notes: App {
-  init(afterFailure: Bool) {}
-
-  func call(source: String, args: [Value], tables: [Table]) async throws -> Value {
-    .text("hello")
-  }
+final class Notes {
+  func notes() async throws {}
+  func addNote() async throws {}
 }
 
 let exactApp = exactExport(Notes.self, "notes", "addNote")
@@ -105,22 +103,19 @@ fn the_export_line_names_the_sources_of_app_rs() {
 fn export_lines_parse_and_validate_c_swift_and_kotlin() {
     // C
     assert_eq!(Language::C.sources_in(APP_C).unwrap(), ["notes", "addNote"]);
-    let wrapped = APP_C.replace(
-        "\"notes\", \"addNote\"",
-        "\n    \"notes\", /* first */\n    \"addNote\",\n",
-    );
+    let wrapped = APP_C.replace("notes, addNote", "\n    notes, /* first */\n    addNote,\n");
     assert_eq!(
         Language::C.sources_in(&wrapped).unwrap(),
         ["notes", "addNote"]
     );
     assert!(Language::C
-        .sources_in(&APP_C.replace("\"addNote\"", "\"notes\""))
+        .sources_in(&APP_C.replace("addNote);", "notes);"))
         .unwrap_err()
         .contains("`notes` twice"));
     assert!(Language::C
-        .sources_in(&APP_C.replace(", \"notes\", \"addNote\"", ""))
+        .sources_in(&APP_C.replace(", notes, addNote", ""))
         .unwrap_err()
-        .contains("exports no source"));
+        .contains("EXACT_EXPORT("));
     assert!(Language::C
         .sources_in(&APP_C.replace("EXACT_EXPORT(", "// EXACT_EXPORT("))
         .unwrap_err()
@@ -130,11 +125,11 @@ fn export_lines_parse_and_validate_c_swift_and_kotlin() {
         .unwrap_err()
         .contains("EXACT_EXPORT("));
     assert!(Language::C
-        .sources_in(&format!("{APP_C}\nEXACT_EXPORT(a, b, c, d, \"extra\");\n"))
+        .sources_in(&format!("{APP_C}\nEXACT_EXPORT(Notes, extra);\n"))
         .unwrap_err()
         .contains("more than one"));
     assert!(Language::C
-        .sources_in("EXACT_EXPORT(a, b, c, d, \"notes\", , \"addNote\");\n")
+        .sources_in("EXACT_EXPORT(Notes, notes, , addNote);\n")
         .unwrap_err()
         .contains("empty slot"));
 
@@ -229,12 +224,12 @@ fn check_sources_allows_extra_sources_and_refuses_overlap_or_siblings() {
     // Extra sources exported for another host, preview, or widget are allowed.
     fs::write(
         dir.path().join("app.c"),
-        "EXACT_EXPORT(a, b, c, d, \"greeting\", \"iosOnly\");\n",
+        "EXACT_EXPORT(App, greeting, iosOnly);\n",
     )
     .unwrap();
     assert_eq!(
-        check_sources(dir.path(), Language::C, &declared).unwrap(),
-        ["greeting", "iosOnly"]
+        check_all_sources(dir.path(), &declared).unwrap(),
+        vec![(Language::C, vec!["greeting".into(), "iosOnly".into()])]
     );
 
     // Overlap with app.ts on a plan source is refused, including through `export *`.
@@ -244,7 +239,7 @@ fn check_sources_allows_extra_sources_and_refuses_overlap_or_siblings() {
     )
     .unwrap();
     fs::write(dir.path().join("app.ts"), "export * from './helpers';\n").unwrap();
-    let star_overlap = check_sources(dir.path(), Language::C, &declared).unwrap_err();
+    let star_overlap = check_all_sources(dir.path(), &declared).unwrap_err();
     assert_eq!(
         star_overlap,
         "app.c and app.ts both answer `greeting`. Remove it from one of them."
@@ -257,8 +252,8 @@ fn check_sources_allows_extra_sources_and_refuses_overlap_or_siblings() {
     )
     .unwrap();
     assert_eq!(
-        check_sources(dir.path(), Language::C, &declared).unwrap(),
-        ["greeting", "iosOnly"]
+        check_all_sources(dir.path(), &declared).unwrap(),
+        vec![(Language::C, vec!["greeting".into(), "iosOnly".into()])]
     );
 
     // Sibling `.swift` or `.kt` file directly beside `app.swift` / `app.kt` is refused in one sentence.
@@ -270,16 +265,11 @@ fn check_sources_allows_extra_sources_and_refuses_overlap_or_siblings() {
     )
     .unwrap();
     fs::write(dir.path().join("Helper.swift"), "struct Helper {}\n").unwrap();
-    let sw_sib = check_sources(dir.path(), Language::Swift, &declared).unwrap_err();
-    assert!(
-        sw_sib.contains("app.swift") && sw_sib.contains("Helper.swift"),
-        "{sw_sib}"
+    assert_eq!(
+        check_all_sources(dir.path(), &declared).unwrap(),
+        vec![(Language::Swift, vec!["greeting".into()])]
     );
     fs::remove_file(dir.path().join("Helper.swift")).unwrap();
-    assert_eq!(
-        check_sources(dir.path(), Language::Swift, &declared).unwrap(),
-        ["greeting"]
-    );
 
     fs::remove_file(dir.path().join("app.swift")).unwrap();
     fs::write(
@@ -288,16 +278,11 @@ fn check_sources_allows_extra_sources_and_refuses_overlap_or_siblings() {
     )
     .unwrap();
     fs::write(dir.path().join("Extra.kt"), "class Extra\n").unwrap();
-    let kt_sib = check_sources(dir.path(), Language::Kotlin, &declared).unwrap_err();
-    assert!(
-        kt_sib.contains("app.kt") && kt_sib.contains("Extra.kt"),
-        "{kt_sib}"
+    assert_eq!(
+        check_all_sources(dir.path(), &declared).unwrap(),
+        vec![(Language::Kotlin, vec!["greeting".into()])]
     );
     fs::remove_file(dir.path().join("Extra.kt")).unwrap();
-    assert_eq!(
-        check_sources(dir.path(), Language::Kotlin, &declared).unwrap(),
-        ["greeting"]
-    );
 
     // `c_headers` asks clang (`-MM -MG`), returning existing, missing, and symlinked headers even
     // when app.c has a syntax error, while ignoring commented-out `#include` lines.
@@ -320,7 +305,7 @@ fn check_sources_allows_extra_sources_and_refuses_overlap_or_siblings() {
              #include /* comment */ \"../shared/link.h\"\n\
              #include \"../shared/missing.h\"\n\
              int broken( { ;;;\n\
-             EXACT_EXPORT(a, b, c, d, \"greeting\");\n",
+             EXACT_EXPORT(App, greeting);\n",
         )
         .unwrap();
         let target = format!("{}-apple-darwin", std::env::consts::ARCH);
@@ -392,6 +377,7 @@ fn fingerprint_tracks_tool_metadata_and_wasm_clang_probe_is_concurrent_safe() {
                 let root_path = root_dir.clone();
                 let target = target.clone();
                 std::thread::spawn(move || {
+                    let plans = app_plans();
                     let pkg = Package {
                         app: &app_path,
                         root: &root_path,
@@ -399,7 +385,7 @@ fn fingerprint_tracks_tool_metadata_and_wasm_clang_probe_is_concurrent_safe() {
                         target: &target,
                         crate_type: CrateType::StaticLib,
                         env: &[("MACOSX_DEPLOYMENT_TARGET", "14.0")],
-                        plans: None,
+                        plans: Some(&plans),
                     };
                     pkg.build(false)
                 })
@@ -413,17 +399,31 @@ fn fingerprint_tracks_tool_metadata_and_wasm_clang_probe_is_concurrent_safe() {
 }
 
 #[test]
-fn detect_refuses_multiple_compiled_files_and_unsupported_hosts() {
+fn detect_all_allows_multiple_compiled_files_and_refuses_duplicate_sources() {
     let dir = tempfile::tempdir().unwrap();
-    assert_eq!(detect(dir.path()).unwrap(), None);
+    assert!(detect_all(dir.path()).unwrap().is_empty());
 
-    fs::write(dir.path().join("app.c"), APP_C).unwrap();
-    assert_eq!(detect(dir.path()).unwrap().unwrap().0, Language::C);
+    fs::write(dir.path().join("app.c"), "EXACT_EXPORT(App, cOnly);\n").unwrap();
+    assert_eq!(detect_all(dir.path()).unwrap()[0].0, Language::C);
 
     fs::write(dir.path().join("app.rs"), APP).unwrap();
-    let both = detect(dir.path()).unwrap_err();
-    assert!(both.contains("app.rs") && both.contains("app.c"), "{both}");
-    assert!(sources(dir.path()).unwrap_err().contains("only one"));
+    let found = detect_all(dir.path()).unwrap();
+    assert_eq!(
+        found.iter().map(|(l, _)| *l).collect::<Vec<_>>(),
+        vec![Language::Rust, Language::C]
+    );
+    assert_eq!(
+        sources(dir.path()).unwrap(),
+        vec!["notes", "addNote", "cOnly"]
+    );
+
+    // Two compiled files answering the same source are refused naming both files.
+    fs::write(dir.path().join("app.c"), APP_C).unwrap();
+    let dup = sources(dir.path()).unwrap_err();
+    assert!(
+        dup.contains("app.rs") && dup.contains("app.c") && dup.contains("notes"),
+        "{dup}"
+    );
 
     fs::remove_file(dir.path().join("app.rs")).unwrap();
     fs::remove_file(dir.path().join("app.c")).unwrap();
@@ -433,14 +433,18 @@ fn detect_refuses_multiple_compiled_files_and_unsupported_hosts() {
         "let exactApp = exactExport(Notes.self, \"notes\")\n",
     )
     .unwrap();
-    assert!(detect_for(dir.path(), Host::Macos).is_ok());
-    assert!(detect_for(dir.path(), Host::Ios).is_ok());
-    assert!(detect_for(dir.path(), Host::Android)
+    assert!(detect_all_for(dir.path(), Host::Macos).is_ok());
+    assert!(detect_all_for(dir.path(), Host::Ios).is_ok());
+    assert!(detect_all_for(dir.path(), Host::Android)
         .unwrap_err()
         .contains("app.swift"));
-    assert!(detect_for(dir.path(), Host::Web)
+    assert!(detect_all_for(dir.path(), Host::Web)
         .unwrap_err()
         .contains("app.swift"));
+    for (host, name) in [(Host::Linux, "Linux"), (Host::Windows, "Windows")] {
+        let err = detect_all_for(dir.path(), host).unwrap_err();
+        assert!(err.contains("app.swift") && err.contains(name), "{err}");
+    }
 
     fs::remove_file(dir.path().join("app.swift")).unwrap();
     fs::write(
@@ -448,14 +452,124 @@ fn detect_refuses_multiple_compiled_files_and_unsupported_hosts() {
         "val exactApp = exactExport(::Notes, \"notes\")\n",
     )
     .unwrap();
-    assert!(detect_for(dir.path(), Host::Android).is_ok());
-    assert!(detect_for(dir.path(), Host::Web).is_ok());
-    assert!(detect_for(dir.path(), Host::Macos)
+    assert!(detect_all_for(dir.path(), Host::Android).is_ok());
+    assert!(detect_all_for(dir.path(), Host::Web).is_ok());
+    assert!(detect_all_for(dir.path(), Host::Macos)
         .unwrap_err()
         .contains("app.kt"));
-    assert!(detect_for(dir.path(), Host::Ios)
+    assert!(detect_all_for(dir.path(), Host::Ios)
         .unwrap_err()
         .contains("app.kt"));
+    for (host, name) in [(Host::Linux, "Linux"), (Host::Windows, "Windows")] {
+        let err = detect_all_for(dir.path(), host).unwrap_err();
+        assert!(err.contains("app.kt") && err.contains(name), "{err}");
+    }
+    assert_eq!(
+        CrateType::StaticLib.artifact("x86_64-pc-windows-msvc"),
+        "exact_app_code.lib"
+    );
+    assert_eq!(
+        CrateType::StaticLib.artifact("x86_64-unknown-linux-gnu"),
+        "libexact_app_code.a"
+    );
+}
+
+#[test]
+fn check_desktop_refuses_unsupported_combinations_and_names_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let sources = vec!["notes".to_owned(), "addNote".to_owned()];
+    let empty_manifest = serde_json::json!({"app":{"id":"dev.exact.notes","name":"Notes"}});
+    fs::write(app.join("app.rs"), APP).unwrap();
+
+    for host in [Host::Linux, Host::Windows] {
+        let info = check_desktop(app, host, &empty_manifest, &sources, false)
+            .unwrap()
+            .unwrap();
+        assert!(info.used);
+        assert_eq!(info.owned, ["notes", "addNote"]);
+        assert!(info.script_sources.is_empty());
+
+        let coll = check_desktop(app, host, &empty_manifest, &sources, true).unwrap_err();
+        assert!(
+            coll.contains("app.rs") && coll.contains("collection"),
+            "{coll}"
+        );
+
+        fs::write(app.join("delivery.json"), "{}").unwrap();
+        let del = check_desktop(app, host, &empty_manifest, &sources, false).unwrap_err();
+        assert!(
+            del.contains("app.rs") && del.contains("delivery.json"),
+            "{del}"
+        );
+        fs::remove_file(app.join("delivery.json")).unwrap();
+
+        let rust_pkg = serde_json::json!({"rust":{"module":{"package":"notes-logic"}}});
+        let legacy = check_desktop(app, host, &rust_pkg, &sources, false).unwrap_err();
+        assert!(
+            legacy.contains("app.rs") && legacy.contains("rust.module.package"),
+            "{legacy}"
+        );
+
+        let actor = serde_json::json!({"dataActor":{"sources":["notes"]}});
+        let actor_err = check_desktop(app, host, &actor, &sources, false).unwrap_err();
+        assert!(
+            actor_err.contains("app.rs") && actor_err.contains("dataActor"),
+            "{actor_err}"
+        );
+
+        let missing = check_desktop(
+            app,
+            host,
+            &empty_manifest,
+            &["notes".to_owned(), "other".to_owned()],
+            false,
+        )
+        .unwrap_err();
+        assert!(
+            missing.contains("other") && missing.contains("app.rs"),
+            "{missing}"
+        );
+    }
+
+    // Linux document store (`host.linux.store`) is admitted when store and app.rs own disjoint
+    // sources, and refused when both claim the same source.
+    let store = serde_json::json!({
+        "host": { "linux": { "store": { "adapter": "fieldbook", "version": 1, "sources": ["listNotes"] } } }
+    });
+    let split_sources = vec!["listNotes".to_owned(), "notes".to_owned()];
+    let store_ok = check_desktop(app, Host::Linux, &store, &split_sources, false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(store_ok.owned, vec!["notes".to_owned()]);
+    assert!(store_ok.script_sources.is_empty());
+
+    let overlap_store = serde_json::json!({
+        "host": { "linux": { "store": { "adapter": "fieldbook", "version": 1, "sources": ["notes"] } } }
+    });
+    let overlap_err = check_desktop(app, Host::Linux, &overlap_store, &sources, false).unwrap_err();
+    assert!(
+        overlap_err.contains("app.rs")
+            && overlap_err.contains("host.linux.store")
+            && overlap_err.contains("notes"),
+        "{overlap_err}"
+    );
+
+    let updates = serde_json::json!({"host":{"linux":{"updates":{"url":"https://a.test"}}}});
+    let upd_err = check_desktop(app, Host::Linux, &updates, &sources, false).unwrap_err();
+    assert!(
+        upd_err.contains("app.rs") && upd_err.contains("host.linux.updates"),
+        "{upd_err}"
+    );
+
+    // Non-Rust file names app.c in every refusal.
+    fs::remove_file(app.join("app.rs")).unwrap();
+    fs::write(app.join("app.c"), APP_C).unwrap();
+    let coll_c = check_desktop(app, Host::Windows, &empty_manifest, &sources, true).unwrap_err();
+    assert!(
+        coll_c.contains("app.c") && coll_c.contains("collection"),
+        "{coll_c}"
+    );
 }
 
 #[test]
@@ -469,7 +583,11 @@ fn a_grant_tells_whether_the_code_sends_and_whether_in_plain_text() {
         ("net.websocket local-network", false, false),
     ] {
         assert_eq!(sends(&app(grant)), sends_any, "{grant}");
-        assert_eq!(sends_plain_http(&app(grant)), Ok(plain), "{grant}");
+        assert_eq!(
+            plain_http(&app(grant)).map(|at| at != exact_grants::PlainHttp::NONE),
+            Ok(plain),
+            "{grant}"
+        );
     }
     for wrong in ["net.fetch local-network development", "net.fetch nowhere"] {
         assert!(grants(&app(wrong)).unwrap_err().starts_with("app.json: "));
@@ -514,6 +632,7 @@ fn compiles_app_c_for_macos_and_wasm32_and_reports_errors() {
     fs::write(app.path().join("app.c"), APP_C).unwrap();
     let work = tempfile::tempdir().unwrap();
     let root = root();
+    let plans = app_plans();
     let target = format!("{}-apple-darwin", std::env::consts::ARCH);
     let pkg = Package {
         app: app.path(),
@@ -522,7 +641,7 @@ fn compiles_app_c_for_macos_and_wasm32_and_reports_errors() {
         target: &target,
         crate_type: CrateType::StaticLib,
         env: &[("MACOSX_DEPLOYMENT_TARGET", "14.0")],
-        plans: None,
+        plans: Some(&plans),
     };
     let native = pkg.build(false).unwrap();
     assert!(native.library.is_file());
@@ -540,55 +659,44 @@ fn compiles_app_c_for_macos_and_wasm32_and_reports_errors() {
         target: "wasm32-unknown-unknown",
         crate_type: CrateType::Cdylib,
         env: &[],
-        plans: None,
+        plans: Some(&plans),
     };
     let wasm = wasm_pkg.build(false).unwrap();
     assert!(fs::read(&wasm.library).unwrap().starts_with(b"\0asm"));
 
-    // Verify exact_app.h wasm32 fixes: exact_view_read rejects NULL dst/view, double free aborts,
-    // host->wake calls exact.wake, and memmove handles overlapping copies under -nostdlib.
-    let probe_c = r#"#include "exact_app.h"
+    // Verify exact_app.h wasm32 invariants: exact_view_read rejects NULL dst/view, double free
+    // traps, host->wake calls exact.wake, and memmove handles overlapping copies under -nostdlib.
+    let probe_c = r#"#include "exact_types.h"
 
-typedef struct {
-    exact_host host;
-} probe_t;
+typedef struct { int unused; } Probe;
 
-static void *app_open(const exact_host *host) {
-    if (!host || !host->wake) return NULL;
-    probe_t *p = (probe_t *)calloc(1, sizeof *p);
-    if (!p) return NULL;
-    p->host = *host;
-    host->wake(host->context, host->opening);
-    return p;
+static void on_open(Probe *app, exact_runtime *rt) {
+    (void)app;
+    rt->shared->host.wake(rt->shared->host.context, rt->shared->host.opening);
 }
 
-static int32_t app_turn(void *app, const exact_batch *events, exact_batch *work) {
+static void notes(Probe *app, exact_call *call) {
     (void)app;
-    work->records.data = NULL;
-    work->records.length = 0;
-    work->views = NULL;
-    work->view_count = 0;
     exact_view dummy = {1, {NULL, 4}};
     uint8_t buf[8] = {0};
-    if (exact_view_read(NULL, 0, 0, buf)) return 10;
-    if (exact_view_read(&dummy, 0, 4, NULL)) return 11;
+    if (exact_view_read(NULL, 0, 0, buf)) { exact_fail(call, "E_PROBE", "null view"); return; }
+    if (exact_view_read(&dummy, 0, 4, NULL)) { exact_fail(call, "E_PROBE", "null dst"); return; }
     char s[12] = "abcdef";
     memmove(s + 2, s, 4);
-    if (memcmp(s, "ababcd", 6) != 0) return 12;
+    if (memcmp(s, "ababcd", 6) != 0) { exact_fail(call, "E_PROBE", "memmove fwd"); return; }
     memmove(s, s + 2, 4);
-    if (memcmp(s, "abcdcd", 6) != 0) return 13;
-    if (events && events->records.length == 99) {
-        void *x = malloc(32);
-        free(x);
-        free(x);
-    }
-    return 0;
+    if (memcmp(s, "abcdcd", 6) != 0) { exact_fail(call, "E_PROBE", "memmove bwd"); return; }
+    exact_answer_notes(call);
 }
 
-static void app_release(void *app) { (void)app; }
-static void app_close(void *app) { free(app); }
+static void addNote(Probe *app, exact_call *call) {
+    (void)app; (void)call;
+    void *x = malloc(32);
+    free(x);
+    free(x);
+}
 
-EXACT_EXPORT(app_open, app_turn, app_release, app_close, "probe");
+EXACT_EXPORT_APP(Probe, on_open, NULL, notes, addNote);
 "#;
     fs::write(app.path().join("app.c"), probe_c).unwrap();
     let probe_wasm = wasm_pkg.build(false).unwrap();
@@ -613,27 +721,48 @@ dv.setBigUint64(hostPtr, 42n, true);
 dv.setUint32(hostPtr + 8, 0, true);
 dv.setUint32(hostPtr + 12, 0, true);
 const openPtr = inst.exports.exact_open(hostPtr) >>> 0;
-if (!openPtr) throw new Error('open returned null (host->wake missing?)');
-if (wakes.length !== 1 || wakes[0] !== 42n) throw new Error('expected wake(42n), got ' + wakes);
+if (!openPtr) throw new Error('open returned null');
 
-// Normal turn checks exact_view_read(NULL / NULL dst) and overlapping memmove.
-const base = inst.exports.exact_reserve(32) >>> 0;
-const dv2 = new DataView(inst.exports.memory.buffer);
-dv2.setUint32(base, 0, true);
-dv2.setUint32(base + 4, 0, true);
-dv2.setUint32(base + 8, 0, true);
-dv2.setUint32(base + 12, 0, true);
-const rc = inst.exports.exact_turn(openPtr, base, base + 16);
-if (rc !== 0) throw new Error('probe turn failed with rc=' + rc);
+function encodeTurn(recs) {{
+  const out = [];
+  const u32 = (n) => out.push(n & 255, (n >> 8) & 255, (n >> 16) & 255, (n >> 24) & 255);
+  const f64 = (n) => {{ const b = new ArrayBuffer(8); new DataView(b).setFloat64(0, n, true); out.push(...new Uint8Array(b)); }};
+  const str = (s) => {{ const u = new TextEncoder().encode(s); out.push(2); u32(u.length); out.push(...u); }};
+  out.push(6); u32(recs.length);
+  for (const r of recs) {{
+    out.push(6); u32(r.length);
+    for (const v of r) {{
+      if (typeof v === 'number') {{ out.push(0); f64(v); }}
+      else if (typeof v === 'boolean') {{ out.push(1, v ? 1 : 0); }}
+      else if (typeof v === 'string') {{ str(v); }}
+      else if (Array.isArray(v)) {{ out.push(6); u32(v.length); }}
+    }}
+  }}
+  return new Uint8Array(out);
+}}
+
+function runTurn(recs) {{
+  const enc = encodeTurn(recs);
+  const base = inst.exports.exact_reserve(32 + enc.length) >>> 0;
+  const mem2 = new Uint8Array(inst.exports.memory.buffer);
+  const dv2 = new DataView(inst.exports.memory.buffer);
+  mem2.set(enc, base + 32);
+  dv2.setUint32(base, base + 32, true);
+  dv2.setUint32(base + 4, enc.length, true);
+  dv2.setUint32(base + 8, 0, true);
+  dv2.setUint32(base + 12, 0, true);
+  return inst.exports.exact_turn(openPtr, base, base + 16);
+}}
+
+if (runTurn([[1, false], [2, 1, 'notes', [], []]]) !== 0) throw new Error('probe turn failed');
+if (wakes.length !== 1 || wakes[0] !== 42n) throw new Error('expected wake(42n), got ' + wakes);
 if (reads !== 0) throw new Error('exact_view_read called import with NULL dst');
 const head = Array.from(new Uint8Array(inst.exports.memory.buffer, 0, 4));
 if (head.join(',') !== '170,187,204,221') throw new Error('address 0 overwritten: ' + head);
 
-// Trigger double free -> must trap (abort), not hang in a free-list self-loop.
-dv2.setUint32(base + 4, 99, true);
 let trapped = false;
 try {{
-  inst.exports.exact_turn(openPtr, base, base + 16);
+  runTurn([[2, 2, 'addNote', [], []]]);
 }} catch (e) {{
   trapped = true;
 }}
@@ -659,7 +788,7 @@ console.log('EXACT_APP_H_OK');
 
     fs::write(
         app.path().join("app.c"),
-        APP_C.replace("return 0;", "return missing;"),
+        APP_C.replace("exact_answer_notes(call);", "int x = missing; (void)x;"),
     )
     .unwrap();
     let error = pkg.build(false).err().unwrap();
@@ -674,6 +803,7 @@ fn compiles_app_swift_reusing_exact_app_module_and_reports_errors() {
     fs::write(app.path().join("app.swift"), APP_SWIFT).unwrap();
     let work = tempfile::tempdir().unwrap();
     let root = root();
+    let plans = app_plans();
     let target = format!("{}-apple-darwin", std::env::consts::ARCH);
     let pkg_old = Package {
         app: app.path(),
@@ -681,12 +811,12 @@ fn compiles_app_swift_reusing_exact_app_module_and_reports_errors() {
         work: work.path(),
         target: &target,
         crate_type: CrateType::StaticLib,
-        env: &[("MACOSX_DEPLOYMENT_TARGET", "14.0")],
-        plans: None,
+        env: &[("MACOSX_DEPLOYMENT_TARGET", "13.0")],
+        plans: Some(&plans),
     };
     let old_err = pkg_old.build(false).err().unwrap();
     assert!(
-        old_err.contains("host.macos.minimumOS") && old_err.contains("15.0"),
+        old_err.contains("host.macos.minimumOS") && old_err.contains("14.0"),
         "{old_err}"
     );
 
@@ -696,8 +826,8 @@ fn compiles_app_swift_reusing_exact_app_module_and_reports_errors() {
         work: work.path(),
         target: &target,
         crate_type: CrateType::StaticLib,
-        env: &[("MACOSX_DEPLOYMENT_TARGET", "15.0")],
-        plans: None,
+        env: &[("MACOSX_DEPLOYMENT_TARGET", "14.0")],
+        plans: Some(&plans),
     };
     let first = pkg.build(false).unwrap();
     assert!(first.library.is_file());
@@ -713,7 +843,7 @@ fn compiles_app_swift_reusing_exact_app_module_and_reports_errors() {
     let sdk_dir = work
         .path()
         .join("swift-sdk")
-        .join(format!("{arch}-apple-macos15.0"))
+        .join(format!("{arch}-apple-macos14.0"))
         .join("debug");
     let sdk_lib = sdk_dir.join("libExactApp.a");
     let sdk_stamp = sdk_dir.join("stamp");
@@ -721,7 +851,10 @@ fn compiles_app_swift_reusing_exact_app_module_and_reports_errors() {
     let before_stamp = fs::metadata(&sdk_stamp).unwrap().modified().unwrap();
     fs::write(
         app.path().join("app.swift"),
-        APP_SWIFT.replace("\"hello\"", "\"edited\""),
+        APP_SWIFT.replace(
+            "func notes() async throws {}",
+            "func notes() async throws { _ = 1 }",
+        ),
     )
     .unwrap();
     let second = pkg.build(false).unwrap();
@@ -740,7 +873,10 @@ fn compiles_app_swift_reusing_exact_app_module_and_reports_errors() {
     // Compile error reports app.swift location.
     fs::write(
         app.path().join("app.swift"),
-        APP_SWIFT.replace(".text(\"hello\")", ".text(missing)"),
+        APP_SWIFT.replace(
+            "func notes() async throws {}",
+            "func notes() async throws { _ = missing }",
+        ),
     )
     .unwrap();
     let error = pkg.build(false).err().unwrap();
@@ -755,9 +891,9 @@ fn compiles_app_kt_for_jvm_reusing_exact_app_jar_and_reports_errors() {
     }
     let app_kt = r#"import exact.app.*
 
-class Notes(private val afterFailure: Boolean) : App {
-    override suspend fun call(source: String, args: List<Value>, tables: List<Table>): Value =
-        Value.Text("hello")
+class Notes {
+    fun notes() {}
+    fun addNote() {}
 }
 
 val exactApp = exactExport(::Notes, "notes", "addNote")
@@ -766,6 +902,7 @@ val exactApp = exactExport(::Notes, "notes", "addNote")
     fs::write(app.path().join("app.kt"), app_kt).unwrap();
     let work = tempfile::tempdir().unwrap();
     let root = root();
+    let plans = app_plans();
     let target = format!("{}-apple-darwin", std::env::consts::ARCH);
     let pkg = Package {
         app: app.path(),
@@ -774,11 +911,12 @@ val exactApp = exactExport(::Notes, "notes", "addNote")
         target: &target,
         crate_type: CrateType::StaticLib,
         env: &[],
-        plans: None,
+        plans: Some(&plans),
     };
     let first = pkg.build(false).unwrap();
     assert!(first.library.is_file());
     assert!(work.path().join("kotlin/exact-app.jar").is_file());
+    assert!(work.path().join("kotlin/exact-types.jar").is_file());
     assert!(work.path().join("kotlin/app.jar").is_file());
 
     // Editing app.kt reuses exact-app.jar without recompiling exact.app.
@@ -786,7 +924,7 @@ val exactApp = exactExport(::Notes, "notes", "addNote")
     let before = fs::metadata(&sdk_jar).unwrap().modified().unwrap();
     fs::write(
         app.path().join("app.kt"),
-        app_kt.replace("\"hello\"", "\"edited\""),
+        app_kt.replace("fun notes() {}", "fun notes() { val x = 1; val _ = x }"),
     )
     .unwrap();
     let second = pkg.build(false).unwrap();
@@ -808,7 +946,7 @@ val exactApp = exactExport(::Notes, "notes", "addNote")
     let pkg_err = pkg.build(false).err().unwrap();
     assert!(pkg_err.contains("package"), "{pkg_err}");
 
-    // Production `exact_library_app` takes the first class loader, encodes exports once, and
+    // Production `exact_library_kotlin` takes the first class loader, encodes exports once, and
     // refuses any different loader or NULL loader afterwards.
     #[cfg(target_os = "macos")]
     {
@@ -820,17 +958,17 @@ val exactApp = exactExport(::Notes, "notes", "addNote")
 #include <jni.h>
 #include <stdio.h>
 #include <string.h>
-extern const exact_library *exact_library_app(const exact_platform *);
-static jobject make_loader(JNIEnv *env, const char *jar_a, const char *jar_b, const char *jar_c) {
+extern const exact_library *exact_library_kotlin(const exact_platform *);
+static jobject make_loader(JNIEnv *env, const char *jar_a, const char *jar_b, const char *jar_c, const char *jar_d) {
     jclass file_cls = (*env)->FindClass(env, "java/io/File");
     jmethodID file_init = (*env)->GetMethodID(env, file_cls, "<init>", "(Ljava/lang/String;)V");
     jmethodID to_uri = (*env)->GetMethodID(env, file_cls, "toURI", "()Ljava/net/URI;");
     jclass uri_cls = (*env)->FindClass(env, "java/net/URI");
     jmethodID to_url = (*env)->GetMethodID(env, uri_cls, "toURL", "()Ljava/net/URL;");
     jclass url_cls = (*env)->FindClass(env, "java/net/URL");
-    jobjectArray urls = (*env)->NewObjectArray(env, 3, url_cls, NULL);
-    const char *jars[3] = {jar_a, jar_b, jar_c};
-    for (int i = 0; i < 3; i++) {
+    jobjectArray urls = (*env)->NewObjectArray(env, 4, url_cls, NULL);
+    const char *jars[4] = {jar_a, jar_b, jar_c, jar_d};
+    for (int i = 0; i < 4; i++) {
         jobject f = (*env)->NewObject(env, file_cls, file_init, (*env)->NewStringUTF(env, jars[i]));
         if ((*env)->ExceptionCheck(env)) return NULL;
         jobject uri = (*env)->CallObjectMethod(env, f, to_uri);
@@ -846,24 +984,24 @@ static jobject make_loader(JNIEnv *env, const char *jar_a, const char *jar_b, co
     return (*env)->ExceptionCheck(env) ? NULL : res;
 }
 int main(int argc, char **argv) {
-    if (argc < 4) return 10;
+    if (argc < 5) return 10;
     JavaVM *vm = NULL; JNIEnv *env = NULL;
     JavaVMOption opts[1] = { {"-Xcheck:jni", NULL} };
     JavaVMInitArgs args = { JNI_VERSION_1_6, 1, opts, JNI_FALSE };
     if (JNI_CreateJavaVM(&vm, (void **)&env, &args) != JNI_OK) return 11;
-    jobject l1 = make_loader(env, argv[1], argv[2], argv[3]);
-    jobject l2 = make_loader(env, argv[1], argv[2], argv[3]);
+    jobject l1 = make_loader(env, argv[1], argv[2], argv[3], argv[4]);
+    jobject l2 = make_loader(env, argv[1], argv[2], argv[3], argv[4]);
     if (!l1 || !l2) return 12;
     exact_platform p1 = { vm, l1 };
     exact_platform p2 = { vm, l2 };
     exact_platform pnull = { vm, NULL };
-    const exact_library *lib1 = exact_library_app(&p1);
+    const exact_library *lib1 = exact_library_kotlin(&p1);
     if (!lib1 || lib1->exports.length <= 5) return 13;
     const uint8_t *exp_ptr = lib1->exports.data;
-    const exact_library *lib1_again = exact_library_app(&p1);
+    const exact_library *lib1_again = exact_library_kotlin(&p1);
     if (lib1_again != lib1 || lib1_again->exports.data != exp_ptr) return 14;
-    if (exact_library_app(&p2) != NULL) return 15;
-    if (exact_library_app(&pnull) != NULL) return 16;
+    if (exact_library_kotlin(&p2) != NULL) return 15;
+    if (exact_library_kotlin(&pnull) != NULL) return 16;
     printf("EXACT_LIBRARY_APP_OK\n");
     return 0;
 }
@@ -888,6 +1026,7 @@ int main(int argc, char **argv) {
         run(cc, "link exact_library_app loader harness").unwrap();
         let out = Command::new(&harness_bin)
             .arg(work.path().join("kotlin/exact-app.jar"))
+            .arg(work.path().join("kotlin/exact-types.jar"))
             .arg(work.path().join("kotlin/app.jar"))
             .arg(&tools.stdlib_jar)
             .output()
@@ -905,7 +1044,7 @@ int main(int argc, char **argv) {
     // Compile error reports app.kt.
     fs::write(
         app.path().join("app.kt"),
-        app_kt.replace("Value.Text(\"hello\")", "Value.Text(missing)"),
+        app_kt.replace("fun notes() {}", "fun notes() { missing() }"),
     )
     .unwrap();
     let error = pkg.build(false).err().unwrap();
@@ -920,9 +1059,9 @@ fn compiles_app_kt_for_wasm_reusing_exact_app_klib_and_reports_errors() {
     }
     let app_kt = r#"import exact.app.*
 
-class Notes(private val afterFailure: Boolean) : App {
-    override suspend fun call(source: String, args: List<Value>, tables: List<Table>): Value =
-        Value.Text("hello wasm")
+class Notes {
+    fun notes() {}
+    fun addNote() {}
 }
 
 val exactApp = exactExport(::Notes, "notes", "addNote")
@@ -931,6 +1070,7 @@ val exactApp = exactExport(::Notes, "notes", "addNote")
     fs::write(app.path().join("app.kt"), app_kt).unwrap();
     let work = tempfile::tempdir().unwrap();
     let root = root();
+    let plans = app_plans();
     let pkg = Package {
         app: app.path(),
         root: &root,
@@ -938,7 +1078,7 @@ val exactApp = exactExport(::Notes, "notes", "addNote")
         target: "wasm32-unknown-unknown",
         crate_type: CrateType::Cdylib,
         env: &[],
-        plans: None,
+        plans: Some(&plans),
     };
     let first = pkg.build(false).unwrap();
     assert!(fs::read(&first.library).unwrap().starts_with(b"\0asm"));
@@ -950,7 +1090,7 @@ val exactApp = exactExport(::Notes, "notes", "addNote")
     let before = fs::metadata(&stamp).unwrap().modified().unwrap();
     fs::write(
         app.path().join("app.kt"),
-        app_kt.replace("\"hello wasm\"", "\"edited wasm\""),
+        app_kt.replace("fun notes() {}", "fun notes() { val x = 1; val _ = x }"),
     )
     .unwrap();
     let second = pkg.build(false).unwrap();
@@ -963,7 +1103,7 @@ val exactApp = exactExport(::Notes, "notes", "addNote")
 
     fs::write(
         app.path().join("app.kt"),
-        app_kt.replace("Value.Text(\"hello wasm\")", "Value.Text(missing)"),
+        app_kt.replace("fun notes() {}", "fun notes() { missing() }"),
     )
     .unwrap();
     let error = pkg.build(false).err().unwrap();
@@ -1021,9 +1161,8 @@ class UserHelper {
     }
 }
 
-class Notes(private val afterFailure: Boolean) : App {
-    override suspend fun call(source: String, args: List<Value>, tables: List<Table>): Value =
-        Value.Text(UserHelper().format(source))
+class Notes {
+    fun greeting(): String = UserHelper().format("greeting")
 }
 
 val exactApp = exactExport(::Notes, "greeting")
@@ -1032,12 +1171,18 @@ val exactApp = exactExport(::Notes, "greeting")
     fs::write(app.path().join("app.kt"), app_kt).unwrap();
     let work = tempfile::tempdir().unwrap();
     let root = root();
+    let mut b = exact_plan::builder::PlanBuilder::new(0, 0);
+    let str_ty = b.primitive(exact_plan::TypeKind::String);
+    b.source("greeting", &[], str_ty);
+    let plans = ContractPlans::from_plan(b.finish().unwrap());
     let mut worker = KotlinDevCompiler::start(&root, work.path(), &d8_jar, &android_jar).unwrap();
 
     // 1. Compile at Exact's lowest Android API level (29) and prove D8 desugared both string
     // templates and lambdas (zero invoke-custom / StringConcatFactory / LambdaMetafactory).
     let dex_dir = work.path().join("dex-out");
-    let (dex, _) = worker.compile_dex(app.path(), 29, &dex_dir).unwrap();
+    let (dex, _) = worker
+        .compile_dex(app.path(), &plans, 29, &dex_dir)
+        .unwrap();
     assert!(dex.is_file());
     if dexdump.is_file() {
         let dump = Command::new(&dexdump)
@@ -1125,7 +1270,9 @@ fun editedAppCode(context: Context): String? = null
     );
 
     // 3. D8's own diagnostic reaches the caller (min_api = 0 triggers D8's DiagnosticsHandler).
-    let d8_err = worker.compile_dex(app.path(), 0, &dex_dir).unwrap_err();
+    let d8_err = worker
+        .compile_dex(app.path(), &plans, 0, &dex_dir)
+        .unwrap_err();
     assert!(
         d8_err.contains("compile app.kt:") && d8_err.to_lowercase().contains("api"),
         "expected D8 diagnostic in error, got: {d8_err}"
@@ -1138,6 +1285,8 @@ fun editedAppCode(context: Context): String? = null
         app_kt.replace("Hello,", "Restarted,"),
     )
     .unwrap();
-    let (dex2, _) = worker.compile_dex(app.path(), 29, &dex_dir).unwrap();
+    let (dex2, _) = worker
+        .compile_dex(app.path(), &plans, 29, &dex_dir)
+        .unwrap();
     assert!(dex2.is_file());
 }

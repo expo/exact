@@ -188,6 +188,7 @@ pub const ANDROID_STYLES: super::Links = {
     use super::{dynamic, Links, BOUND_ROWS};
     const BASE: Links = dynamic(StyleColumn::Web);
     Links {
+        columns: Some(&const { BASE.columns.unwrap().with_canvas_visibility() }),
         styles: Some(&const { android_unit::<BOUND_ROWS, true>(*BASE.styles.unwrap()) }),
         ..BASE
     }
@@ -198,6 +199,7 @@ pub const fn android_target() -> super::Links {
     use super::{dynamic_images, links::IMAGE_ROWS, Links};
     const BASE: Links = dynamic_images(StyleColumn::Web);
     Links {
+        columns: Some(&const { BASE.columns.unwrap().with_canvas_visibility() }),
         styles: Some(&const { android_unit::<IMAGE_ROWS, false>(*BASE.styles.unwrap()) }),
         ..BASE
     }
@@ -273,6 +275,7 @@ pub fn linked_styles(p: &Plan) -> Option<String> {
         style_choices(p),
         exact_core_plan::needs_offset_bases(&super::DYNAMIC.admit(p).ok()?.used),
         false,
+        false,
         super::DYNAMIC,
         AdmissionHost::CURRENT,
         &mut Vec::new(),
@@ -281,13 +284,59 @@ pub fn linked_styles(p: &Plan) -> Option<String> {
     .map(|(styles, _)| styles)
 }
 
+fn update_literal(host: AdmissionHost) -> exact_core_plan::StyleLink {
+    product_styles(false, true, host).styles.unwrap().parse
+}
+
+/// Omit a literal case only if the installed reader gives the same
+/// declaration as the full product linker.
+pub fn reads_update_length(plan: &Plan, binding: &BindingsRow) -> bool {
+    reads_apple_length(plan, binding, AdmissionHost::UIKit)
+}
+
+fn reads_apple_length(plan: &Plan, binding: &BindingsRow, host: AdmissionHost) -> bool {
+    let Some(v) = exact_core_plan::literal_value(plan, binding) else {
+        return false;
+    };
+    exact_core_plan::update_lengths::parse(plan, binding, &v)
+        .is_some_and(|d| update_literal(host)(plan, binding, &v) == Some(d))
+}
+
+pub fn each_uikit_style(p: &Plan, visit: &mut dyn FnMut(BindingsId, &str)) -> Result<(), String> {
+    each_apple_style(p, AdmissionHost::UIKit, visit)
+}
+
+/// An AppKit update only needs generated cases for values that the
+/// installed length reader cannot lower to the same declaration.
+pub fn each_appkit_style(
+    p: &Plan,
+    lengths: bool,
+    visit: &mut dyn FnMut(BindingsId, &str),
+) -> Result<(), String> {
+    let mut last = None;
+    let mut covered = false;
+    each_apple_style(p, AdmissionHost::AppKit, &mut |id, key| {
+        if last != Some(id) {
+            last = Some(id);
+            covered = lengths && reads_apple_length(p, &p.binding(id), AdmissionHost::AppKit);
+        }
+        if !covered {
+            visit(id, key);
+        }
+    })
+}
+
 /// Visit generated cases and selected reader keys before coalescing identical arms.
 /// A calculation is identified by its own operations. Table indices depend
 /// on which other declarations the product links.
-pub fn each_uikit_style(p: &Plan, visit: &mut dyn FnMut(BindingsId, &str)) -> Result<(), String> {
+fn each_apple_style(
+    p: &Plan,
+    host: AdmissionHost,
+    visit: &mut dyn FnMut(BindingsId, &str),
+) -> Result<(), String> {
     use super::{style::math, style_entries};
     let mut gaps = Vec::new();
-    let links = product_styles(false, true, AdmissionHost::UIKit);
+    let links = product_styles(false, true, host);
     if let Some(issue) = length_refusals(p, links).next() {
         return Err(format!("{} {}", issue.message, issue.repair));
     }
@@ -299,8 +348,9 @@ pub fn each_uikit_style(p: &Plan, visit: &mut dyn FnMut(BindingsId, &str)) -> Re
         style_choices(p),
         false,
         false,
+        false,
         links,
-        AdmissionHost::UIKit,
+        host,
         &mut gaps,
         |index, case, math| {
             let id = BindingsId(index as u32);
@@ -324,7 +374,7 @@ pub fn each_uikit_style(p: &Plan, visit: &mut dyn FnMut(BindingsId, &str)) -> Re
     }
     result
         .map(drop)
-        .ok_or_else(|| "Cannot link UIKit style values. Rebuild the plan.".into())
+        .ok_or_else(|| "Cannot link Apple style values. Rebuild the plan.".into())
 }
 
 /// Android supplies its native selection via the tool's own build configuration.
@@ -343,6 +393,7 @@ pub fn enable_plan_updates(links: &mut String) {
     for marker in [
         FAMILY_HEADINGS,
         SWIPE_GROUPS,
+        BOTTOM_BAR,
         INLINE_SIDES,
         GRID_ROWS,
         ITEM_ORDER,
@@ -367,6 +418,7 @@ pub fn enable_plan_updates(links: &mut String) {
         FIRST_DAY,
         REQUEST_BODIES,
         LIVE_TIME,
+        VISIBILITY_MOTION,
         TRANSITIONS,
         LOCALE_CHOICE,
         FULL_DATES,
@@ -477,6 +529,8 @@ pub(super) fn body_links(p: &Plan, session: bool, any: bool) -> Result<String, S
         for bytes in bodies {
             exact_core_eval::lower(&bytes)?;
         }
+        // An edit can make an action long enough to be shared instead of copied into its callers.
+        writeln!(out, "// {}", exact_plan::code_links::ACTION_CALLS).unwrap();
         out.push_str("exact_core_plan::Links {\n    body: exact_core_plan::Bodies { admits: None, lower: exact_core_eval::lower },\n    opcodes: exact_core_eval::supports,\n");
         return Ok(out);
     }
@@ -769,6 +823,12 @@ pub(super) fn admit_product(
         sites
             .calculations
             .extend(crate::appkit::uikit_vertical_refusals(plan));
+    }
+    if !collection
+        && matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
+        && super::canvas_visibility(plan)
+    {
+        links.columns = Some(super::apple_columns(host == AdmissionHost::AppKit));
     }
     let providers = provider_mask(host, plan);
     links.property_mask |= providers;
@@ -1207,11 +1267,11 @@ pub use android::{
     android_presenter_refusals, check_android_commands, check_android_source_plan, PresenterRefusal,
 };
 
-/// On iOS, macOS and Linux, which play a transition and cannot yet skip it for one update.
+/// On iOS, macOS, Linux and Windows, which play a transition and cannot yet skip it for one update.
 pub const MOTION_REPAIR: &str = "Remove `motion(transition=\"none\")` from this entry. The web, Android, iOS and macOS skip the transitions of one update. Here, bind `transition` to a state that each action sets, as in `transition=(still ? \"none\" : \"opacity 200ms ease\")`.";
 
 /// What an app can do where the host does not say when a motion ends.
-pub const MOTION_THEN_REPAIR: &str = "Remove `motion(…, then=…)` from this entry. The web, Android, Linux and standalone iOS and macOS apps report when motion ends. Here, call the action directly if it can run before the motion ends.";
+pub const MOTION_THEN_REPAIR: &str = "Remove `motion(…, then=…)` from this entry. The web, Android, Linux, Windows and standalone iOS and macOS apps report when motion ends. Here, call the action directly if it can run before the motion ends.";
 
 /// What an app can do where the host does not report `compositionstart`.
 pub const COMPOSITION_START_REPAIR: &str = "Only the web, iOS, macOS and Android report `compositionstart`. Linux runs `input` only after a composition ends, so it needs no flag.";
@@ -1238,6 +1298,25 @@ fn check_apple_lists(p: &Plan, mac: bool) -> Result<(), String> {
             node_bindings(p, &node).fold(0, |bits, b| bits | transition_properties(p, &b));
         let moving = properties & LIST_TRANSITION != 0;
         if moving {
+            // The Apple layer player pairs functions by position.
+            for b in node_bindings(p, &node).filter(|b| b.is_style(StyleId::Transform)) {
+                use exact_motion::transform::TransformList;
+                let mut first: Option<TransformList> = None;
+                let mut mismatch = false;
+                let _ = exact_core_plan::binding_closed_values(p, &b, |v| {
+                    if let Some(list) = v
+                        .as_str()
+                        .and_then(TransformList::parse)
+                        .filter(|l| !l.0.is_empty())
+                    {
+                        mismatch |= !first.get_or_insert_with(|| list.clone()).matches(&list);
+                    }
+                    Some(())
+                });
+                if mismatch {
+                    return Err("For a `transform` transition on iOS and macOS give both ends the same functions in the same order, or use `none` at one end.".into());
+                }
+            }
             if may_have_gesture(p, &node) {
                 return Err("A gesture owns the layer transform. Move the `transform` transition to a box inside the gesture.".into());
             }
@@ -1326,7 +1405,7 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
         if let Some(issue) = android_presenter_refusals(p).next() {
             return Err(format!("{} {}", issue.message, issue.repair));
         }
-        return check_android_commands(p, true, true, true).map_err(String::from);
+        return check_android_commands(p, true, true, true, true).map_err(String::from);
     } else if !apple_scene && super::plan_uses_gradient(p) {
         "linear backgrounds require a native LinearGradient presenter"
     } else if !apple_scene && p.bindings.iter().any(|b| rotates(&b)) {

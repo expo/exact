@@ -11,10 +11,28 @@ use std::sync::Arc;
 
 pub(super) struct Libraries {
     inner: SessionLibraries<Ticket>,
+    epoch: u64,
+    account: Option<String>,
     /// The session's own, because the thread of the other calls can end earlier.
     _wake: Arc<Wake>,
     #[cfg(exact_app_http)]
-    sender: Arc<std::sync::OnceLock<crate::url_session::Sender<()>>>,
+    http: Arc<std::sync::OnceLock<crate::library_http::Hooks>>,
+    #[cfg(any(
+        exact_app_timers,
+        exact_app_life,
+        exact_app_library_secrets,
+        exact_app_files,
+        exact_app_background
+    ))]
+    services: Arc<std::sync::OnceLock<crate::library_services::AppleServiceConfig>>,
+    #[cfg(any(
+        exact_app_timers,
+        exact_app_life,
+        exact_app_library_secrets,
+        exact_app_files,
+        exact_app_background
+    ))]
+    life_targets: Arc<std::sync::Mutex<Vec<exact_library_session::Replies>>>,
 }
 
 impl Libraries {
@@ -27,14 +45,32 @@ impl Libraries {
                     wake.post(false);
                 }
             }),
+            epoch: 0,
+            account: None,
             _wake: wake.clone(),
             #[cfg(exact_app_http)]
-            sender: Arc::default(),
+            http: Arc::default(),
+            #[cfg(any(
+                exact_app_timers,
+                exact_app_life,
+                exact_app_library_secrets,
+                exact_app_files,
+                exact_app_background
+            ))]
+            services: Arc::default(),
+            #[cfg(any(
+                exact_app_timers,
+                exact_app_life,
+                exact_app_library_secrets,
+                exact_app_files,
+                exact_app_background
+            ))]
+            life_targets: Arc::default(),
         }
     }
 
-    /// An empty sibling sharing this instance's wake target and HTTP sender, used to stage
-    /// installation and roll back automatically if open-time checks fail.
+    /// An empty sibling sharing this instance's wake target, HTTP pool hooks, and Step 5a
+    /// service configuration, used to stage installation and roll back automatically on failure.
     pub fn sibling(&self) -> Self {
         Self {
             inner: SessionLibraries::new({
@@ -45,9 +81,27 @@ impl Libraries {
                     }
                 }
             }),
+            epoch: self.epoch,
+            account: self.account.clone(),
             _wake: self._wake.clone(),
             #[cfg(exact_app_http)]
-            sender: self.sender.clone(),
+            http: self.http.clone(),
+            #[cfg(any(
+                exact_app_timers,
+                exact_app_life,
+                exact_app_library_secrets,
+                exact_app_files,
+                exact_app_background
+            ))]
+            services: self.services.clone(),
+            #[cfg(any(
+                exact_app_timers,
+                exact_app_life,
+                exact_app_library_secrets,
+                exact_app_files,
+                exact_app_background
+            ))]
+            life_targets: self.life_targets.clone(),
         }
     }
 
@@ -71,30 +125,114 @@ impl Libraries {
     /// # Safety
     /// `app` is what the build linked for this app.
     pub unsafe fn install(&mut self, app: &AppLibraries) -> Result<(), String> {
-        #[cfg(exact_app_http)]
+        #[cfg(any(
+            exact_app_timers,
+            exact_app_life,
+            exact_app_library_secrets,
+            exact_app_files,
+            exact_app_background
+        ))]
         {
-            let sender = self.sender.clone();
+            #[cfg(exact_app_http)]
+            let http = self.http.clone();
+            let config = self.services.get().cloned().unwrap_or_default();
+            let staged_targets: Arc<std::sync::Mutex<Vec<exact_library_session::Replies>>> =
+                Arc::default();
             self.inner.install(app, &abi::Platform::NONE, |grants| {
-                let sender = sender.clone();
-                exact_library_session::network::Network::new(
-                    grants,
-                    Arc::new(move |call| {
-                        let sender = sender.get().ok_or("the host installed no HTTP sender")?;
-                        Ok(Arc::new(sender.owned_by(call)))
-                    }),
-                )
-            })
+                #[cfg(exact_app_http)]
+                let (make_http, closes) = {
+                    let http = http.clone();
+                    exact_library_session::network::Network::new(
+                        grants,
+                        Arc::new(move || {
+                            let hooks = http.get().ok_or("the host installed no HTTP pool")?;
+                            hooks.open_client()
+                        }),
+                    )?
+                };
+                #[cfg(not(exact_app_http))]
+                let (make_http, closes) = (NoNetwork, ());
+                let prepared =
+                    crate::library_services::PreparedAppleServices::new(grants, &config)?;
+                let targets = staged_targets.clone();
+                let make = move |replies: exact_library_session::Replies| {
+                    targets
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push(replies.clone());
+                    let base = make_http(replies.clone());
+                    prepared.compose(base, replies)
+                };
+                Ok((make, closes))
+            })?;
+            let new_targets =
+                std::mem::take(&mut *staged_targets.lock().unwrap_or_else(|e| e.into_inner()));
+            *self.life_targets.lock().unwrap_or_else(|e| e.into_inner()) = new_targets;
+            Ok(())
         }
-        #[cfg(not(exact_app_http))]
+        #[cfg(not(any(
+            exact_app_timers,
+            exact_app_life,
+            exact_app_library_secrets,
+            exact_app_files,
+            exact_app_background
+        )))]
         {
-            self.inner
-                .install(app, &abi::Platform::NONE, |_| Ok((NoNetwork, ())))
+            #[cfg(exact_app_http)]
+            {
+                let http = self.http.clone();
+                self.inner.install(app, &abi::Platform::NONE, |grants| {
+                    let http = http.clone();
+                    exact_library_session::network::Network::new(
+                        grants,
+                        Arc::new(move || {
+                            let hooks = http.get().ok_or("the host installed no HTTP pool")?;
+                            hooks.open_client()
+                        }),
+                    )
+                })
+            }
+            #[cfg(not(exact_app_http))]
+            {
+                self.inner
+                    .install(app, &abi::Platform::NONE, |_| Ok((NoNetwork, ())))
+            }
         }
     }
 
     #[cfg(exact_app_http)]
-    pub fn send_with(&self, sender: crate::url_session::Sender<()>) {
-        let _ = self.sender.set(sender);
+    pub fn send_with(&self, hooks: crate::library_http::Hooks) {
+        let _ = self.http.set(hooks);
+    }
+
+    #[cfg(any(
+        exact_app_timers,
+        exact_app_life,
+        exact_app_library_secrets,
+        exact_app_files,
+        exact_app_background
+    ))]
+    pub fn install_services(
+        &self,
+        config: crate::library_services::AppleServiceConfig,
+    ) -> crate::library_services::bridge::LifePusher {
+        let _ = self.services.set(config);
+        crate::library_services::bridge::LifePusher::new(self.life_targets.clone())
+    }
+
+    /// Clears shared lifecycle delivery targets when the owning session closes.
+    pub fn clear_life_targets(&self) {
+        #[cfg(any(
+            exact_app_timers,
+            exact_app_life,
+            exact_app_library_secrets,
+            exact_app_files,
+            exact_app_background
+        ))]
+        self.life_targets
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
     }
 
     /// Asks the libraries for the calls that are theirs, and leaves the others in `calls`.
@@ -110,6 +248,22 @@ impl Libraries {
     /// Drops the calls that `live` refuses, which also stops their requests.
     pub fn retain(&mut self, live: impl Fn(&Ticket) -> bool) {
         self.inner.retain(live);
+    }
+
+    pub fn init_account(&mut self, epoch: u64, account: Option<&str>) {
+        self.epoch = epoch;
+        self.account = account.map(str::to_owned);
+    }
+
+    /// Closes open libraries (stopping their requests and failing waiting calls) whenever the
+    /// session's auth fence or navigation epoch advances, or the signed-in account changes.
+    pub fn sync_account(&mut self, epoch: u64, account: Option<&str>, fenced: bool) {
+        let changed = fenced || epoch != self.epoch || self.account.as_deref() != account;
+        self.epoch = epoch;
+        self.account = account.map(str::to_owned);
+        if changed {
+            self.inner.reset("the account changed");
+        }
     }
 
     pub fn idle(&self) -> bool {

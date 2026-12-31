@@ -12,8 +12,13 @@ import kotlin.coroutines.coroutineContext
  * and kept tables during shutdown.
  */
 interface App {
-    suspend fun call(source: String, args: List<Value>, tables: List<Table>): Value
+    suspend fun call(source: String, args: List<Value>, tables: List<RawTable>): Value
     fun close() {}
+}
+
+/** Optional interface for typed `app.kt` classes that want a cleanup hook when the opening closes. */
+interface ClosableApp {
+    fun close()
 }
 
 /**
@@ -26,24 +31,50 @@ class ExactError(val code: String, override val message: String) : Exception(mes
     }
 }
 
-/** HTTP requests executed by Exact on behalf of the active call. */
+/** HTTP requests executed by Exact on behalf of the active call or session. */
 object Http {
     data class Header(val name: String, val value: String)
+
+    sealed class Timeout {
+        /** Ends only silence, not a long transfer. */
+        data object Idle : Timeout()
+        /** No time limit. */
+        data object None : Timeout()
+        /** Ends the request after this many milliseconds in all. */
+        data class Milliseconds(val ms: Long) : Timeout()
+    }
 
     class Request(
         val method: String,
         val url: String,
         val headers: List<Header> = emptyList(),
         val body: ByteArray? = null,
+        val timeout: Timeout = Timeout.Idle,
     ) {
         fun header(name: String, value: String): Request =
-            Request(method, url, headers + Header(name, value), body)
+            Request(method, url, headers + Header(name, value), body, timeout)
 
-        fun body(body: ByteArray): Request = Request(method, url, headers, body)
+        fun bearer(token: String): Request = header("Authorization", "Bearer $token")
 
-        fun body(body: String): Request = Request(method, url, headers, body.encodeToByteArray())
+        fun body(body: ByteArray): Request = Request(method, url, headers, body, timeout)
 
-        suspend fun send(): Reply = Http.send(method, url, headers, body)
+        fun body(body: String): Request = Request(method, url, headers, body.encodeToByteArray(), timeout)
+
+        fun <T> json(encoder: ExactJsonEncoder<T>, value: T): Request =
+            header("Content-Type", "application/json").body(encodeJsonBytes(encoder, value))
+
+        fun json(value: String): Request = json(JsonCodecs.string, value)
+
+        fun json(value: Double): Request = json(JsonCodecs.number, value)
+
+        fun json(value: Boolean): Request = json(JsonCodecs.bool, value)
+
+        fun timeout(milliseconds: Long): Request =
+            Request(method, url, headers, body, Timeout.Milliseconds(maxOf(1L, milliseconds)))
+
+        fun noTimeout(): Request = Request(method, url, headers, body, Timeout.None)
+
+        suspend fun send(): Reply = Http.send(method, url, headers, body, timeout)
     }
 
     class Reply(
@@ -59,6 +90,16 @@ object Http {
             return null
         }
 
+        /** Decodes the reply body as strict UTF-8 text. */
+        fun text(): String = try {
+            body.decodeToString(throwOnInvalidSequence = true)
+        } catch (_: Exception) {
+            throw ExactError.code("E_TEXT", "reply body is not valid UTF-8")
+        }
+
+        /** Decodes the reply body as strict RFC 8259 JSON using [decoder]. */
+        fun <T> json(decoder: ExactJsonDecoder<T>): T = decodeJson(decoder, body)
+
         override fun equals(other: Any?): Boolean =
             other is Reply && status == other.status && headers == other.headers && body.contentEquals(other.body)
 
@@ -69,18 +110,27 @@ object Http {
 
     fun get(url: String): Request = Request("GET", url)
 
+    fun post(url: String): Request = Request("POST", url)
+
     fun post(url: String, body: ByteArray): Request = Request("POST", url, emptyList(), body)
 
     fun post(url: String, body: String): Request = Request("POST", url, emptyList(), body.encodeToByteArray())
+
+    fun put(url: String): Request = Request("PUT", url)
+
+    fun patch(url: String): Request = Request("PATCH", url)
+
+    fun delete(url: String): Request = Request("DELETE", url)
 
     suspend fun send(
         method: String,
         url: String,
         headers: List<Header> = emptyList(),
         body: ByteArray? = null,
+        timeout: Timeout = Timeout.Idle,
     ): Reply {
-        val ctx = currentCallContext()
-        return ctx.runtime.send(ctx.callId, method, url, headers, body)
+        val ctx = currentCallContextAnyThread()
+        return ctx.runtime.send(ctx.callId, method, url, headers, body, timeout)
     }
 }
 
@@ -96,19 +146,22 @@ private fun asciiEqualsIgnoreCase(a: String, b: String): Boolean {
     return true
 }
 
+/** Whether an earlier library of this session failed, so its state is gone. */
+fun afterFailure(): Boolean = currentAfterFailureFlag()
+
 /** Closes this library after the current turn. The next call opens a new one. */
 suspend fun reopen() {
     currentCallContext().runtime.requestReopen()
 }
 
 /** Yields the current coroutine to a later wave or turn so other calls are never starved. */
-suspend fun yield() {
+suspend fun yieldTurn() {
     val ctx = currentCallContext()
     ctx.runtime.yieldCall(ctx.callId)
 }
 
 /** A child coroutine running on the library's turn thread under the active call. */
-class Deferred<T> internal constructor(
+class Task<T> internal constructor(
     private val runtime: Runtime,
     internal val childState: CallState,
     private val parentState: CallState,
@@ -156,7 +209,7 @@ class Deferred<T> internal constructor(
     suspend fun await(): T {
         val ctx = currentCallContext()
         if (ctx.runtime !== runtime) {
-            throw ExactError("E_CONTEXT", "cannot await a deferred from another library")
+            throw ExactError("E_CONTEXT", "cannot await a task from another library")
         }
         ctx.runtime.checkNotCancelled(ctx.callId)
         if (completed) {
@@ -175,10 +228,55 @@ class Deferred<T> internal constructor(
     }
 }
 
-/** Starts a child coroutine on the library's turn thread scoped to the active call. */
-suspend fun <T> async(block: suspend () -> T): Deferred<T> {
+/** Starts a child task on the library's turn thread scoped to the active call. */
+suspend fun <T> fork(block: suspend () -> T): Task<T> {
     val ctx = currentCallContext()
     return ctx.runtime.startChild(ctx.callId, block)
+}
+
+/** Structured concurrency scope that cancels its unfinished tasks on failure or exit. */
+class TaskScope internal constructor(private val runtime: Runtime, private val callId: Long) {
+    private val launched = ArrayList<Task<*>>()
+
+    fun <T> async(block: suspend () -> T): Task<T> {
+        val child = runtime.startChild(callId, block)
+        launched.add(child)
+        return child
+    }
+
+    internal fun cancelAll() {
+        for (child in launched) child.cancel()
+        launched.clear()
+    }
+}
+
+/** Awaits every task in the collection in order, returning their values. */
+suspend fun <T> Collection<Task<T>>.awaitAll(): List<T> {
+    val out = ArrayList<T>(size)
+    for (item in this) out.add(item.await())
+    return out
+}
+
+/** Runs [block] in a structured [TaskScope]; cancels remaining tasks if [block] throws. */
+suspend fun <T> taskScope(block: suspend TaskScope.() -> T): T {
+    val ctx = currentCallContext()
+    val scope = TaskScope(ctx.runtime, ctx.callId)
+    return try {
+        scope.block()
+    } catch (t: Throwable) {
+        scope.cancelAll()
+        throw t
+    }
+}
+
+/**
+ * Starts work owned by the open library rather than by the active call (LLP 1279.000 D3).
+ * Requests started inside [block] name the session as their cause, outlive the call that spawned
+ * them, and are cancelled when the library closes.
+ */
+suspend fun spawn(block: suspend () -> Unit) {
+    val ctx = currentCallContext()
+    ctx.runtime.startSpawned(block)
 }
 
 /** Opt-in marker for read-only test hooks in `exact.app`. */
@@ -213,57 +311,27 @@ data class Export(val isFunction: Boolean, val name: String, val digest: String)
     }
 }
 
-/** Exported sources and factory for an [App] type, named once in `app.kt` with [exactExport]. */
-class AppExport(
-    val sources: List<String>,
-    val makeApp: (Boolean) -> App,
-) {
-    fun encodedExports(): ByteArray =
-        Export.encode(sources.map { Export.source(it, "") })
-}
+/** Marker returned by [exactExport] in `app.kt`. The build generates typed dispatch in `ExactEntry.kt`. */
+object ExactExportMarker
 
-/** Names the [App] constructor and its exported sources once in `app.kt`. */
-fun exactExport(makeApp: (Boolean) -> App, vararg sources: String): AppExport =
-    AppExport(sources.toList(), makeApp)
+/** Names the app class and its exported Contract sources (and optional direct functions) once in `app.kt`. */
+fun <A : Any> exactExport(
+    makeApp: () -> A,
+    vararg sources: String,
+    direct: List<String> = emptyList(),
+): ExactExportMarker = ExactExportMarker
+
+/** Names exported synchronous direct functions in a direct-only `app.kt`. */
+fun exactExport(direct: List<String>): ExactExportMarker = ExactExportMarker
+
+internal suspend fun currentCallContextAnyThread(): CallContext =
+    coroutineContext[CallContext]
+        ?: throw ExactError("E_CONTEXT", "only the code of a source can do this, on the library's thread")
 
 internal suspend fun currentCallContext(): CallContext {
-    val ctx = coroutineContext[CallContext]
-        ?: throw ExactError("E_CONTEXT", "only the code of a source can do this, on the library's thread")
+    val ctx = currentCallContextAnyThread()
     if (!ctx.runtime.shared.isOnTurnThread()) {
         throw ExactError("E_CONTEXT", "only the code of a source can do this, on the library's thread")
     }
     return ctx
-}
-
-internal object Abi {
-    const val VERSION = 1
-    const val LIMIT_RECORDS = 4096
-    const val LIMIT_BYTES = 16 shl 20
-
-    const val EXPORT_SOURCE = 1
-    const val EXPORT_FUNCTION = 2
-
-    const val EVENT_OPENED = 1
-    const val EVENT_CALL = 2
-    const val EVENT_DROPPED = 3
-    const val EVENT_REPLY = 4
-    const val EVENT_REPLY_FAILED = 5
-    const val EVENT_KEPT = 6
-
-    const val WORK_ANSWER = 1
-    const val WORK_FAIL = 2
-    const val WORK_SEND = 3
-    const val WORK_KEEP = 4
-    const val WORK_RELEASE = 5
-    const val WORK_AGAIN = 6
-    const val WORK_REOPEN = 7
-
-    const val TAG_NUMBER = 0
-    const val TAG_BOOL = 1
-    const val TAG_TEXT = 2
-    const val TAG_UNIT = 3
-    const val TAG_NONE = 4
-    const val TAG_SOME = 5
-    const val TAG_LIST = 6
-    const val TAG_RECORD = 7
 }

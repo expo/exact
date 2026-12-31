@@ -4,6 +4,7 @@
 
 use crate::exact_runner::Kernel;
 use crate::exact_runner::{DataError, DataSource, Runner};
+use crate::folder::Folder;
 use exact_kernel_style::Color;
 use exact_plan::Value;
 
@@ -1087,9 +1088,7 @@ fn contain_intrinsic_height_keeps_common_style_checks() {
     );
 
     // 4. Theme token check (Forma colour & length tokens).
-    let dir = std::env::temp_dir().join(format!("exact3-cih-theme-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     std::fs::write(
         dir.join("app.forma"),
         "forma t\n\ntheme\n  ink = #111111\n  space.row = 12px\n",
@@ -1105,7 +1104,6 @@ fn contain_intrinsic_height_keeps_common_style_checks() {
         let err = contract::compile_path(&path).unwrap_err();
         assert_eq!(err.id, "forma-kind", "{token}: {err}");
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -1132,7 +1130,7 @@ fn containment_inherit_refusal_names_css_wide_keywords() {
 
 #[test]
 fn contract_fmt_resolves_imported_styles_in_both_modes() {
-    let app = super::diagnostics::App::new("format-imported-style");
+    let app = super::diagnostics::App::new();
     app.write(
         "styles.contract",
         "style Card:\n  padding=12\nstyle Private:\n  padding=8\n",
@@ -1210,7 +1208,7 @@ fn position_anchor_checks_a_literal_name_against_the_expanded_tree() {
             Some(host),
         )
     };
-    for host in ["web", "ios", "macos", "linux", "android"] {
+    for host in ["web", "ios", "macos", "linux", "android", "windows"] {
         assert!(check(source, host).ok, "{host}");
     }
     for (from, to, remedy) in [
@@ -1237,7 +1235,7 @@ fn position_anchor_checks_a_literal_name_against_the_expanded_tree() {
             "{host}: {source}"
         );
     };
-    refuses(source, "windows", "anchor-name");
+    refuses(source, "tvos", "anchor-name");
     let popover = "popover=\"auto\"";
     for (more, why) in [
         ("position-area=(up ? \"top\" : \"bottom\")", "one literal"),
@@ -1246,5 +1244,70 @@ fn position_anchor_checks_a_literal_name_against_the_expanded_tree() {
         let source = source.replacen("  view:", "  state up = true\n  view:", 1);
         let source = source.replacen(popover, &format!("{popover} {more}"), 1);
         refuses(&source, "android", why);
+    }
+}
+
+#[test]
+fn only_a_block_can_show_the_first_version_that_fits_and_its_value_is_written_out() {
+    const NAME: &str = "-exact-view-that-fits";
+    let compile = |head: &str, tag: &str| {
+        contract::compile(&format!(
+            "{head}component App\n  state on = true\n  view\n    {tag}\n      text \"Long\"\n      text \"L\"\n"
+        ))
+    };
+    let fits = "-exact-view-that-fits=\"horizontal\"";
+    let style = "style Fits\n  -exact-view-that-fits=\"horizontal\"\nstyle Plain\n  width=80\n";
+    for (head, tag) in [
+        ("", format!("view {fits}")),
+        ("", format!("section {fits}")),
+        ("", format!("view display=\"block\" {fits}")),
+        (
+            "",
+            format!("view display=(on ? \"block\" : \"none\") {fits}"),
+        ),
+        ("", "view -exact-view-that-fits=\"none\"".into()),
+        (style, "view class=Fits".into()),
+    ] {
+        let compiled = compile(head, &tag);
+        assert!(compiled.is_ok(), "{tag}: {:?}", compiled.err());
+    }
+    for (head, tag, says) in [
+        ("", format!("row {fits}"), "put the versions in a `view`"),
+        ("", format!("column {fits}"), "put the versions in a `view`"),
+        (
+            "",
+            format!("view display=\"flex\" {fits}"),
+            "no `display` but `block` or `none`",
+        ),
+        (
+            "",
+            format!("view display=(on ? \"grid\" : \"block\") {fits}"),
+            "no `display` but `block` or `none`",
+        ),
+        (
+            style,
+            "row class=Fits".into(),
+            "put the versions in a `view`",
+        ),
+        (
+            style,
+            "view class=(on ? Fits : Plain)".into(),
+            "takes the literal",
+        ),
+        (
+            "",
+            "view -exact-view-that-fits=(on ? \"horizontal\" : \"none\")".into(),
+            "takes the literal",
+        ),
+        (
+            "",
+            "view -exact-view-that-fits=\"vertical\"".into(),
+            "takes the literal",
+        ),
+        ("", "view view-that-fits=\"horizontal\"".into(), NAME),
+    ] {
+        let error = compile(head, &tag).unwrap_err();
+        assert!(error.message.contains(NAME), "{tag}: {error}");
+        assert!(error.message.contains(says), "{tag}: {error}");
     }
 }

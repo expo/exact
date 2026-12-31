@@ -149,6 +149,22 @@ impl Turns {
 }
 
 impl Sides {
+    #[inline(always)]
+    fn draw_cancellation(&self) -> impl Fn() + Send + 'static {
+        #[cfg(feature = "capture")]
+        let pending = self.link.clone();
+        #[cfg(feature = "models")]
+        let status = self.status.clone();
+        move || {
+            #[cfg(feature = "capture")]
+            drop(pending.take_captures());
+            #[cfg(feature = "models")]
+            if let Some(models) = status.models().as_ref() {
+                models.retry_draw();
+            }
+        }
+    }
+
     /// Capture the whole world after a frame changes this value in either
     /// direction. Choose a cheap read of committed state, such as a turn
     /// counter. A directory-backed mount writes the capture asynchronously.
@@ -373,6 +389,11 @@ impl Kept {
 impl Status {
     fn mark_ready(&self, wake: &dyn Fn()) {
         self.ready.store(true, Ordering::SeqCst);
+        #[cfg(feature = "models")]
+        if self.models().is_some() {
+            wake();
+            return;
+        }
         // The view may already have drained construction wakes, before input was ready.
         if self.wants_gamepad.load(Ordering::SeqCst)
             || self.shake_generation.load(Ordering::SeqCst) % 2 == 1
@@ -610,6 +631,7 @@ impl WorldSession {
         let clocks = AppleClocks::new();
         #[cfg(feature = "surface")]
         let draw = sides.draw.clone();
+        let cancel_draw = sides.draw_cancellation();
         let status = sides.status;
         status.set_fault_sink(sides.fault_sink.clone());
         let (handle, notices) = channel_on::<AppleDeviceEvent, AppleWindow>(sides.draw);
@@ -627,12 +649,6 @@ impl WorldSession {
                 kept => kept,
             };
             kept.open(&surface)
-        };
-        #[cfg(feature = "capture")]
-        let pending = sides.link.clone();
-        let cancel_draw = move || {
-            #[cfg(feature = "capture")]
-            drop(pending.take_captures());
         };
         const EMPTY_ARGS: &str = "{}";
         let body: Box<dyn FnOnce() + Send> = match window {
@@ -957,6 +973,10 @@ impl WorldSession {
 
     /// Updates visibility from `didMoveToWindow`.
     pub fn set_visible(&self, visible: bool) -> bool {
+        #[cfg(feature = "surface")]
+        if !visible {
+            self.link.release_keys();
+        }
         if let Some(audio) = self.audio_output() {
             audio.set_pause_bit(exact_game_host::PAUSE_HIDDEN, !visible);
         }
@@ -967,6 +987,10 @@ impl WorldSession {
     /// Suspends or resumes simulation stepping on app lifecycle edges. A
     /// suspension saves (A14).
     pub fn set_suspended(&self, suspended: bool) -> bool {
+        #[cfg(feature = "surface")]
+        if suspended {
+            self.link.release_keys();
+        }
         if let Some(audio) = self.audio_output() {
             audio.set_pause_bit(exact_game_host::PAUSE_INTERRUPTED, suspended);
         }
@@ -981,6 +1005,10 @@ impl WorldSession {
 
     /// Posts a scene or window focus change in device input order.
     pub fn set_focus(&self, focused: bool) -> bool {
+        #[cfg(feature = "surface")]
+        if !focused {
+            self.link.release_keys();
+        }
         let at = self.clocks.monotonic();
         let wall = self.clocks.wall();
         self.handle().focus(at, wall, focused).is_ok()

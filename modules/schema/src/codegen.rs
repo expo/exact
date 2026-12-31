@@ -939,10 +939,14 @@ fn refuse_sender(schema: &ModuleSchema) -> Result<(), String> {
 
 fn refuse_windows_grants(schema: &ModuleSchema) -> Result<(), String> {
     for grant in schema.slices.iter().flat_map(|slice| &slice.grants) {
+        if matches!(grant, GrantSpec::Capability { name } if name == crate::local::PROCESS_RUN) {
+            crate::local::check_program_arguments(schema)?;
+            continue;
+        }
         if !matches!(grant, GrantSpec::Capability { name } if name == "clipboard.write" || name.starts_with("device."))
         {
             return Err(format!(
-                "Windows gives a module only `clipboard.write` and `device` grants. {} requires {grant:?}",
+                "Windows gives a module only `clipboard.write`, `process.run` and `device` grants. {} requires {grant:?}",
                 schema.package_id
             ));
         }
@@ -974,7 +978,15 @@ pub fn generate_windows(schema: &ModuleSchema) -> Result<String, String> {
     );
     out.push_str("use exact_windows_app::modules::{Fields as _Fields, Json, Service};\n");
     service::results(HOST, schema, &mut out)?;
-    service::operations(HOST, &schema.enums, &operations, streams, &[], &mut out)?;
+    service::operations(
+        HOST,
+        &schema.enums,
+        &operations,
+        streams,
+        &[],
+        false,
+        &mut out,
+    )?;
     Ok(out)
 }
 
@@ -1036,10 +1048,7 @@ pub fn generate_rust_provider_with_programs(
     }
     let host = service::Host {
         name: "Rust",
-        bytes: matches!(
-            target,
-            Target::Ios | Target::Macos | Target::Android | Target::Web
-        ),
+        bytes: target != Target::Tvos,
         nested: matches!(
             target,
             Target::Linux | Target::Windows | Target::Macos | Target::Web
@@ -1062,14 +1071,19 @@ pub fn generate_rust_provider_with_programs(
     if !streams.is_empty() {
         out.push_str("pub use super::stream::Sender;\n");
     }
+    let desktop = matches!(target, Target::Linux | Target::Windows);
     service::operations(
         host,
         &schema.enums,
         &operations,
         streams,
         programs,
+        desktop,
         &mut out,
     )?;
+    if desktop {
+        out.push_str("#[allow(unused_imports)] pub mod picture { pub use super::super::library::{ImageDecoder, Srgb}; }\n");
+    }
     // The encoding of the plan has the values of a record in the order of their names.
     out.push_str("pub(super) fn arguments(operation: &str) -> &'static [&'static str] {\nmatch operation {\n");
     for op in operations {

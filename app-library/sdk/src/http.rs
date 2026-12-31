@@ -1,4 +1,4 @@
-use crate::{json, runtime};
+use crate::{json, runtime, timeout::Timeout};
 use std::fmt;
 
 /// Why an HTTP request failed.
@@ -27,6 +27,7 @@ pub struct Request {
     url: String,
     headers: Vec<(String, String)>,
     body: Option<Vec<u8>>,
+    pub(crate) timeout: Timeout,
     is_json: bool,
     json_error: Option<json::Error>,
 }
@@ -37,6 +38,7 @@ pub fn request(method: impl Into<String>, url: impl Into<String>) -> Request {
         url: url.into(),
         headers: Vec::new(),
         body: None,
+        timeout: Timeout::Idle,
         is_json: false,
         json_error: None,
     }
@@ -133,7 +135,7 @@ impl Request {
                 .push(("Content-Type".into(), "application/json".into()));
         }
         let reply = runtime::current(|runtime| {
-            runtime.send(self.method, self.url, self.headers, self.body)
+            runtime.send(self.method, self.url, self.headers, self.body, self.timeout)
         });
         reply.await.map_err(|reason| Error {
             code: "E_NETWORK",

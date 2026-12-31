@@ -38,6 +38,7 @@ pub(crate) const CANVAS_KEYBOARD: Id = warning(
     "web.canvas-keyboard",
     "A browser opens its keyboard only for a field",
 );
+pub(crate) const BUTTON_STYLE: Id = warning("web.button-style-ignored", "Button styles look alike");
 pub(crate) const SHAKE_OFF: Id =
     warning("web.shake-off", "The app does not let its game read motion");
 pub(crate) const MOTION_IGNORED: Id =
@@ -221,9 +222,9 @@ pub(crate) fn compiler_refusal(
             diagnostic
         }
         "lower-collection-port" if exact_library_build::file(app).is_some() => {
-            let file = exact_library_build::detect(app)
+            let file = exact_library_build::detect_all(app)
                 .ok()
-                .flatten()
+                .and_then(|v| v.into_iter().next())
                 .map(|(lang, _)| lang.file_name())
                 .unwrap_or(exact_library_build::FILE);
             refusal(

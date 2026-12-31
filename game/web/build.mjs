@@ -12,6 +12,7 @@ import { publication } from './plain.mjs';
 import { assertNoDevelopment } from './development-scan.mjs';
 import { checkContent, commandsFrom } from '../dev/content.mjs';
 import { presentationSource, presentationWorker } from '../dev/presentation.mjs';
+import { CONVERTER_FILES, assertConverter, assertConverterSize, converterSource } from './glb.mjs';
 import { assetName, declaredAsset, servedFile, localName, entryPath, pageHeaders, pagePath, placeOf, seedHeld, stablePage, withPageContent } from '../dev/place.mjs';
 
 assertBunVersion();
@@ -171,6 +172,7 @@ export const refusalSources = (game, development = false) => [
   ['game/core/src/save/migration.rs', 2], ...(development ? [['game/core/src/save.rs', 2]] : []), ['game/render-core/src/lit.rs', 2],
   ['game/core/src/development.rs', 2],
   ...(game.store ? [['game/durable/src/refusal.rs', 4]] : []), ...(game.devices ? [['game/session/src/devices.rs', 12]] : []),
+  ...(game.models ? [['game/session/src/uploads.rs', 7]] : []),
   ...(game.refusals ? [[join(game.dir, game.refusals.file), game.refusals.count]] : []), ['game/audio/src/refusal.rs', 34],
 ];
 export const refusalCheckSources = game => refusalSources({ ...game, store: game.store ?? {} }, true);
@@ -309,8 +311,8 @@ export async function bundleJs(entry, sources, { minify = true, marks = false } 
     return { main: chunks.find(c => c.isEntry), chunks };
   } finally { await b.close(); }
 }
-export const bundleScripts = (sources, { embed, heard, minify }) => Promise.all([
-  embed ? ['./host.mjs', './embed.mjs'] : './host.mjs', './worker.mjs', ...(heard ? ['./worklet.mjs'] : []),
+export const bundleScripts = (sources, { embed, heard, glb, minify }) => Promise.all([
+  embed ? ['./host.mjs', './embed.mjs'] : './host.mjs', './worker.mjs', ...(heard ? ['./worklet.mjs'] : []), ...(glb ? ['./convert-worker.mjs'] : []),
 ].map(entry => bundleJs(entry, sources, { minify })));
 export function stripRingFixture(source) {
   const out = source.replace('\n  #module;\n', '\n').replace(/\n  \/\*\*[^*]*\*\/\n  async encode_fixture\([^)]*\) \{[\s\S]*?\n  \}\n/, '\n');
@@ -404,12 +406,13 @@ export function bridgePublication(shape) {
   const { convert: _, ...description } = publication(shape);
   return description;
 }
-/** What an app that mounts the page reads of it. `shake` says that the game reads the motion of the device. */
-export const bridgeSchema = ({ publications = {}, messagesIn = {}, messagesOut = {} }, shake = false) => ({
+/** What an app that mounts the page reads of it. `shake` says that the game reads the motion of the device, and `models` that it reserves places for models. */
+export const bridgeSchema = ({ publications = {}, messagesIn = {}, messagesOut = {} }, shake = false, models = false) => ({
   publications: Object.fromEntries(Object.entries(publications).map(([name, shape]) => [name, bridgePublication(shape)])),
   messagesIn,
   messagesOut,
   ...(shake ? { shake } : {}),
+  ...(models ? { models } : {}),
 });
 export function assertContentExports(game, exports, development) {
   assert.equal(exports.includes('presentation'), !!game.presentation, `${game.name} presentation loader and export disagree; fix: pair presentation in page.mjs with presentation = prepare in export!`);
@@ -455,6 +458,7 @@ export function pageReader(root, measure = sizes) {
 export async function verifyByteTable(root, table, read = pageReader(root)) {
   const files = await Promise.all(table.files.map(({ file }) => read(file)));
   if (table.onRefusal) assert.deepEqual(await read('refusals.json'), table.onRefusal, 'refusal byte row differs from disk');
+  if (table.onGlb) assert.deepEqual(await Promise.all(table.onGlb.map(({ file }) => read(file))), table.onGlb, 'converter byte rows differ from disk');
   assert.deepEqual(files, table.files, 'byte table files differ from disk');
   assert.deepEqual(summed(files), table.total, 'byte table total differs from the files on disk');
   if (table.assets) {
@@ -480,6 +484,7 @@ export const deviceFeatures = names => ({
   wheel: names.includes('devices_wheel'),
   touch: names.includes('devices_virtual_motion'),
   shake: names.includes('devices_shake'),
+  models: names.includes('models_new'),
 });
 export const assertBridgeExports = exports =>
   assert(!exports.includes('bridge_new') || exports.includes('bridge_history'), 'the page exports bridge_new without bridge_history; fix: add bridge_history(s, reader) -> u64 = reader.history(s) to the custom calls! list, or use exact_game_web::export_bridge!()');
@@ -541,8 +546,8 @@ export function assertOutputDirectory(dist, tree, home, hasGit) {
 
 // LLP 1183.011 B10 adds 12 retirement lines. B9 adds 7 for typed refusals and 14 for capacity signals.
 export const runtimeCeilings = {
-  host: 488 + 2 + 5 + 17 + 2 + 2 + 1 + 2 + 3 + 19 + 8 + 12 + 7 + 14 + 10 + 10,
-  shipped: 402 + 175 + 45 + 236 + 21 + 35 + 3 + 86 + 215 + 1 + 6 + 1 + 28 + 27 + 14 + 9 + 7 + 3 + 6 + 2 + 49 + 24 + 2 + 68 + 20 + 30 + 17 + 3 + 6 + 72 + 2 + 256 + 19 + 12 + 4 + 73 + 8 + 1 + 12 + 7 + 14 + 28 + 10 + 86,
+  host: 488 + 2 + 5 + 17 + 2 + 2 + 1 + 2 + 3 + 19 + 8 + 12 + 7 + 14 + 10 + 10 + 73 + 9,
+  shipped: 402 + 175 + 45 + 236 + 21 + 35 + 3 + 86 + 215 + 1 + 6 + 1 + 28 + 27 + 14 + 9 + 7 + 3 + 6 + 2 + 49 + 24 + 2 + 68 + 20 + 30 + 17 + 3 + 6 + 72 + 2 + 256 + 19 + 12 + 4 + 73 + 8 + 1 + 12 + 7 + 14 + 28 + 10 + 86 + 78 + 73,
 };
 export const readSource = async file => (await readFile(file, 'utf8')).replaceAll('\r\n', '\n');
 export const countsTowardRuntimeBudget = (file, paths = path) =>
@@ -584,8 +589,9 @@ async function buildPage(argv, game, place) {
     const lines = (await readSource(`game/web/${file}`)).trimEnd().split('\n').length;
     if (file.endsWith('.rs')) rustLines += lines;
     else if (file === 'build-ledger.mjs') assert(lines <= 90, 'ledger source ceiling: 90 lines');
-    else if (file === 'pages.mjs') assert(lines <= 118 + 4 + 1 + 7 + 1, `page description reader ceiling with the Bun pin and the refusal of two pages of one name, 4 lines for a page played by its bindings, 7 for command validation and 1 for multi-touch: ${lines}/${118 + 4 + 1 + 7 + 1} lines`);
+    else if (file === 'pages.mjs') assert(lines <= 118 + 4 + 1 + 7 + 1 + 1, `page description reader ceiling with the Bun pin and the refusal of two pages of one name, 4 lines for a page played by its bindings, 7 for command validation, 1 for multi-touch and 1 for the limits of a GLB: ${lines}/${118 + 4 + 1 + 7 + 1 + 1} lines`);
     else if (file === 'plain.mjs') { assert(lines <= 50, `plain conversion ceiling: ${lines}/50`); shippedJsLines += lines; }
+    else if (file === 'glb.mjs') assert(lines <= 40, `the converter's build ceiling: ${lines}/40 lines`);
     else if (file === 'head.mjs') assert(lines <= 100, `the head's reader ceiling: ${lines}/${100} lines`);
     else if (file === 'bun-pin.mjs' || file === 'bundler-pin.mjs') assert(lines <= 15, `a pin guard's ceiling: ${file} ${lines}/15 lines`);
     else if (file === 'development-scan.mjs') assert(lines <= 21, `artifact scan source ceiling: ${lines}/21`);
@@ -597,7 +603,7 @@ async function buildPage(argv, game, place) {
   assert(await count('embed.mjs') <= 150 && await count('host.mjs') + await count('worker.mjs') <= runtimeCeilings.host, 'embedding source ceiling');
   const publicationRust = await Promise.all(['core/src/publish.rs', 'session/src/publications.rs', 'web/src/bridge.rs'].map(async path => (await readSource(`game/${path}`)).split(/\n#\[cfg\((?:test|all\(test, debug_assertions\))\)\]\nmod /)[0].split('\n').length));
   assert(publicationRust.reduce((a, b) => a + b, 0) <= 711, 'publication production Rust ceiling: 590 + 90 lines, and 31 for names in a sorted list so a page links no hash table');
-  const ceilings = [946 + 685 + 120 + 120 + 14 + 118 + 13 + 76 + 20 + 122 + 272 + 9 + 31 + 10 + 30 + 37 + 13 + 17 + 3 - 5 + 15 + 11 + 31, runtimeCeilings.shipped, 511 + 9 + 5 + 4 + 5 + 6 + 45 + 1 + 1 + 8 - 1 + 1 + 6 + 6 + 2 + 6 + 40 + 1 + 10 + 4 + 16 + 3 + 1 + 6 + 14 + 3 + 2 + 1 + 3 + 1 + 1 + 1 + 3 + 1 + 3 + 2 + 2 + 1 + 2 + 39 + 28 + 7 + 7 + 2 + 1 + 6 + 5 + 3 + 14 + 5 + 10 + 10 + 2 + 3 + 2 + 5 - 36 + 4 + 6 + 1 + 1 + 2];
+  const ceilings = [946 + 685 + 120 + 120 + 14 + 118 + 13 + 76 + 20 + 122 + 272 + 9 + 31 + 10 + 30 + 37 + 13 + 17 + 3 - 5 + 15 + 11 + 31 + 71, runtimeCeilings.shipped, 511 + 9 + 5 + 4 + 5 + 6 + 45 + 1 + 1 + 8 - 1 + 1 + 6 + 6 + 2 + 6 + 40 + 1 + 10 + 4 + 16 + 3 + 1 + 6 + 14 + 3 + 2 + 1 + 3 + 1 + 1 + 1 + 3 + 1 + 3 + 2 + 2 + 1 + 2 + 39 + 28 + 7 + 7 + 2 + 1 + 6 + 5 + 3 + 14 + 5 + 10 + 10 + 2 + 3 + 2 + 5 - 36 + 4 + 6 + 1 + 1 + 2 + 3 + 13];
   assert(rustLines <= ceilings[0] && shippedJsLines <= ceilings[1] && buildJsLines <= ceilings[2], `source ceiling: Rust ${rustLines}/${ceilings[0]}, shipped JS ${shippedJsLines}/${ceilings[1]}, build.mjs ${buildJsLines}/${ceilings[2]}`);
   assertToolchainsAgree(await readFile('loop/tables/units/engine-game-miri.toml', 'utf8'), await readFile('tools/browser/cargo-check.mjs', 'utf8'));
   const markers = [...deliveryRefusalMarkers, ...storeRefusalMarkers(await readSource('game/store/src/refusal.rs')), ...(game.refusals?.marker ? [[`${game.name} refusal`, game.refusals.marker]] : [])];
@@ -652,7 +658,7 @@ async function buildPage(argv, game, place) {
   const [shapes, namesLine] = schema.replace(commandLine[0] + '\n', '').split('\nexport const names = ');
   const sidecar = JSON.parse(namesLine.replace(/;$/, ''));
   const wasmCargo = toolchain.nightly ? { flags: NIGHTLY_CARGO, env } : await stablePage(env, run, place.manifest);
-  const wasmBuild = (example, { manifest, pkg } = { manifest: place.manifest, pkg: game.package }) => pageWasm(['build', '--manifest-path', manifest, '-p', pkg, ...(example ? ['--example', example] : ['--lib']), ...optimizations, '--target', 'wasm32-unknown-unknown', ...(development ? [] : ['--release']), '--locked', ...wasmCargo.flags], pkg, example, { ...wasmCargo.env, EXACT_GAME_WEB_POST: development || hasPost(sidecar) ? '1' : '0' }, !development, cwd);
+  const wasmBuild = (example, { manifest, pkg, env } = { manifest: place.manifest, pkg: game.package }) => pageWasm(['build', '--manifest-path', manifest, '-p', pkg, ...(example ? ['--example', example] : ['--lib']), ...optimizations, '--target', 'wasm32-unknown-unknown', ...(development ? [] : ['--release']), '--locked', ...wasmCargo.flags], pkg, example, { ...wasmCargo.env, EXACT_GAME_WEB_POST: development || hasPost(sidecar) ? '1' : '0', ...env }, !development, cwd);
   const sourcePath = await ownCopy(await wasmBuild(game.entry));
   const profile = development ? 'debug' : 'release';
   const compiler = await readFile(sourcePath), compilerModule = await WebAssembly.compile(compiler);
@@ -663,12 +669,13 @@ async function buildPage(argv, game, place) {
   const exports = WebAssembly.Module.exports(compilerModule).map(e => e.name);
   Object.assign(game, deviceFeatures(exports));
   assertBridgeExports(exports);
+  assert(!game.glb || game.models, `${game.name} takes GLB files and reserves no place for a model; fix: add exact_game_web::export_models!(places); beside its export!, or remove glb from page.mjs`);
   assertContentExports(game, exports, development);
   if (!development) assertNoCheckOnly(exports, ''); // Where the exports are first read: a proof's build taken for a delivery is named as one, before any other scan refuses what else it holds.
   const wasmNames = functionsOf(inspectWasm(compiler)).names;
   assertResumeExport(game, exports);
   const heard = assertHeard(game.name, sidecar, exports), bridge = exports.includes('bridge_new');
-  const embed = game.embed && embedSource(await readSource('game/web/embed.mjs'), game.embed.command, schemaValues.messagesIn, bridge, development || game.frameRate, game.shake);
+  const embed = game.embed && embedSource(await readSource('game/web/embed.mjs'), game.embed.command, schemaValues.messagesIn, bridge, development || game.frameRate, game.shake, game.models);
   if (development) {
     assertOneCallDriver(wasmNames, game.check?.singleView);
     if (!heard && !exports.includes('messages_attach')) assertNoDeliveryQueue(game.name, wasmNames);
@@ -686,7 +693,7 @@ async function buildPage(argv, game, place) {
   else assert.deepEqual(wasmImports, [], 'wasm has no imports');
   if (!development) assertNoNames(wasm, sidecar, game.namesHeld?.[toolchain.kind] ?? [], toolchain.name);
   const frameRate = development || game.frameRate;
-  const messages = protocolOf({ ...JSON.parse(await readFile('game/web/messages.json', 'utf8')), ...game.messages }, [...(heard ? ['sound'] : []), ...(bridge ? ['bridge'] : []), ...(game.away ? ['away'] : []), ...(game.devices ? ['devices'] : []), ...(game.pointerLock || game.wheel ? ['pointerLock'] : []), ...(development && game.looks ? ['looks'] : []), ...(development ? ['development'] : []), ...(frameRate ? ['frames'] : [])]);
+  const messages = protocolOf({ ...JSON.parse(await readFile('game/web/messages.json', 'utf8')), ...game.messages }, [...(heard ? ['sound'] : []), ...(bridge ? ['bridge'] : []), ...(game.away ? ['away'] : []), ...(game.devices ? ['devices'] : []), ...(game.pointerLock || game.wheel ? ['pointerLock'] : []), ...(development && game.looks ? ['looks'] : []), ...(development ? ['development'] : []), ...(frameRate ? ['frames'] : []), ...(game.models ? ['models'] : [])]);
   const protocol = rows => `// Generated from messages.json.\nexport const messages = ${JSON.stringify(rows)};\n`;
   const tables = await Promise.all(refusalSources(game, development).map(async ([path, n]) => refusalTable(await readFile(path, 'utf8'), n)));
   const refusals = Object.assign({}, ...tables);
@@ -704,6 +711,7 @@ async function buildPage(argv, game, place) {
   if (frameRate) baseSources['./frames.mjs'] = marked(await readSource('game/dev/frames.mjs'), development);
   if (game.embed) baseSources['./embed.mjs'] = embed;
   for (const [name, enabled] of Object.entries({ plain: game.embed, store: game.store, assets: game.assets, 'os-text': game.osText })) if (enabled) baseSources[`./${name}.mjs`] = await readSource(`game/web/${name}.mjs`);
+  if (game.glb) for (const name of ['convert.mjs', 'convert-worker.mjs']) baseSources[`./${name}`] = converterSource(await readSource(`game/web/${name}`), game.glb);
   // These entry points are kept out of line so the compiler's links name frames that can carry mips.
   const mips = development || frameMipCommands(wasmNames);
   const compute = development || !!game.compute || frameComputeCommands(wasmNames);
@@ -753,7 +761,7 @@ async function buildPage(argv, game, place) {
     await mkdir(`${dist}/ring/shared`, { recursive: true });
     await writeFile(`${dist}/index.html`, html);
     for (const [id, code] of Object.entries(baseSources)) { const rel = id.slice(2); await writeFile(`${dist}/${rel}`, marked(code)); files.push(rel); }
-    assertUnbundledDev(files, ['schema.mjs', 'frames.mjs', 'protocol.mjs', 'host.mjs', 'worker.mjs', 'refusal.mjs', 'wire.mjs', 'record.mjs', 'ring/ring.mjs', 'ring/command-reader.mjs', 'ring/reply-schema.mjs', 'ring/shared/replies.mjs', ...(bridge ? ['worker-wire.mjs', 'bridge-read.mjs'] : []), ...(game.embed ? ['embed.mjs', 'plain.mjs'] : []), ...(game.store ? ['store.mjs'] : []), ...(heard ? soundFiles : []), ...(game.assets ? ['assets.mjs'] : []), ...(game.osText ? ['os-text.mjs'] : [])], game);
+    assertUnbundledDev(files, ['schema.mjs', 'frames.mjs', 'protocol.mjs', 'host.mjs', 'worker.mjs', 'refusal.mjs', 'wire.mjs', 'record.mjs', 'ring/ring.mjs', 'ring/command-reader.mjs', 'ring/reply-schema.mjs', 'ring/shared/replies.mjs', ...(bridge ? ['worker-wire.mjs', 'bridge-read.mjs'] : []), ...(game.embed ? ['embed.mjs', 'plain.mjs'] : []), ...(game.store ? ['store.mjs'] : []), ...(heard ? soundFiles : []), ...(game.assets ? ['assets.mjs'] : []), ...(game.osText ? ['os-text.mjs'] : []), ...(game.glb ? ['convert.mjs', 'convert-worker.mjs'] : [])], game);
   } else {
     const hostExports = ['open'];
     prodSources = { ...baseSources };
@@ -766,7 +774,7 @@ async function buildPage(argv, game, place) {
       hostExports.push(...game.check.exports);
     }
     const minify = !argv.includes('--seed-unminified');
-    const scripts = await bundleScripts(prodSources, { embed: game.embed, heard, minify });
+    const scripts = await bundleScripts(prodSources, { embed: game.embed, heard, glb: game.glb, minify });
     const [hostB, workerB] = scripts;
     await writeFile(`${dist}/index.html`, prodHtml);
     for (const bundle of scripts) { const emitted = bundle.chunks.map(c => c.file); for (const c of bundle.chunks) { assertMinifiedJs(c.file, c.code, emitted); if (files.includes(c.file)) assert.equal(await readFile(`${dist}/${c.file}`, 'utf8'), c.code, `${c.file} differs between entry bundles`); else { await writeFile(`${dist}/${c.file}`, c.code); files.push(c.file); } } }
@@ -797,13 +805,21 @@ async function buildPage(argv, game, place) {
     if (!development) assertKindCeilings(mixerKinds, {}, mixerWasm, functions);
     mixer = { module: plain ? 'mixer_plain' : 'mixer', functionBodies: mixerKinds, functions: functions.sort((a, b) => b.bytes - a.bytes).slice(0, 20) };
   }
+  if (game.glb) {
+    const converter = stripNames(await optimizeWasm(await wasmBuild(undefined, place.converter), development, { group: true }));
+    await assertConverter(converter, game.glb, `${game.dir}/page.mjs`);
+    await writeFile(`${dist}/convert.wasm`, converter); files.push('convert.wasm');
+  }
   if (argv.includes('--seed-home-path')) await writeFile(`${dist}/fixture.wasm`, Buffer.concat([wasm, Buffer.from(homedir())]));
   if (game.embed) {
-    const manifest = { files: [...files, 'names.json', 'refusals.json', 'bridge.json', ...(game.assets ? await runtimeAssets(dist) : [])], recordBytes: 262144, packetBytes: 65536, ...bridgeSchema(schemaValues, game.shake), command: game.embed.command };
+    const manifest = { files: [...files, 'names.json', 'refusals.json', 'bridge.json', ...(game.assets ? await runtimeAssets(dist) : [])], recordBytes: 262144, packetBytes: 65536, ...bridgeSchema(schemaValues, game.shake, game.models), command: game.embed.command };
     await writeFile(`${dist}/bridge.json`, JSON.stringify(manifest) + '\n'); files.push('bridge.json');
   }
   const read = pageReader(dist);
-  const [onRefusal, ...bytes] = await Promise.all(['refusals.json', ...files].map(read)), total = summed(bytes);
+  // A page fetches the converter with a person's first GLB, so its bytes stand beside the page's.
+  const onGlb = game.glb && await Promise.all(CONVERTER_FILES.map(read));
+  if (onGlb && !development) assertConverterSize(summed(onGlb).brotli, toolchain.nightly);
+  const [onRefusal, ...bytes] = await Promise.all(['refusals.json', ...files.filter(file => !onGlb || !CONVERTER_FILES.includes(file))].map(read)), total = summed(bytes);
   const accounting = inspectWasm(named), { names, kinds } = functionsOf(accounting);
   const wasmLedger = ledger(named, accounting, names);
   if (!development) assertKindCeilings(kinds, game.allowances?.[toolchain.kind], wasm, wasmLedger.functions);
@@ -817,7 +833,7 @@ async function buildPage(argv, game, place) {
   const ledgers = JSON.parse(await readFile('game/web/bytes-ledger-recorded.json', 'utf8'));
   const ledgerDelta = compareLedger(wasmLedger, recording && ledgerKind ? wasmLedger : ledgers[ledgerKind], ledgerKind, recordCommand);
   await writeFile(`${dist}/ledger.json`, JSON.stringify({ ...wasmLedger, delta: ledgerDelta }, null, 2) + '\n');
-  const byteTable = { directory: Bun.hash(dist).toString(16), game: game.name, profile, toolchain: { name: toolchain.name, version: toolchain.version }, optimizer: development ? null : OPTIMIZER_VERSION, seed: seed || null, files: bytes, total, onRefusal, ...(sourceModules ? { sourceModules } : {}), ...(mixer ? { mixer } : {}), ceiling: game.ceiling, within: total.brotli <= game.ceiling, shaders: game.shaders, ledger: { file: 'ledger.json', total: wasmLedger.total, rows: wasmLedger.rows, delta: ledgerDelta }, functionBodies: kinds, codeBytes: accounting.codeBodies, dataBytes: accounting.dataBytes, compressor };
+  const byteTable = { directory: Bun.hash(dist).toString(16), game: game.name, profile, toolchain: { name: toolchain.name, version: toolchain.version }, optimizer: development ? null : OPTIMIZER_VERSION, seed: seed || null, files: bytes, total, onRefusal, ...(onGlb ? { onGlb } : {}), ...(sourceModules ? { sourceModules } : {}), ...(mixer ? { mixer } : {}), ceiling: game.ceiling, within: total.brotli <= game.ceiling, shaders: game.shaders, ledger: { file: 'ledger.json', total: wasmLedger.total, rows: wasmLedger.rows, delta: ledgerDelta }, functionBodies: kinds, codeBytes: accounting.codeBodies, dataBytes: accounting.dataBytes, compressor };
   if (assetFiles.length) byteTable.assets = { files: assetFiles, raw: assetFiles.reduce((sum, row) => sum + row.raw, 0) };
   await verifyByteTable(dist, byteTable, read);
   await writeDisk(claim + '.next', JSON.stringify(byteTable, null, 2) + '\n');

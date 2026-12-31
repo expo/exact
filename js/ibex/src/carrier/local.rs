@@ -23,12 +23,34 @@ use std::rc::{Rc, Weak};
 /// A call to one of this plan's declared operations. Arguments and successful
 /// replies use the same plan value wire format as a Contract send. Those of a call with bytes
 /// have the arrays before it if the carrier has [`IbexAppCarrier::with_local_arrays`].
+///
+/// With [`IbexAppCarrier::with_local_streams`] the operation can be a stream. Its reply is a list
+/// of the first value, or an empty one if the stream has ended. [`NEXT`] asks for one more value
+/// in the same way, and [`CLOSE`], which has no reply, ends the stream. The argument of both is
+/// the `id` of the request that opened it.
 #[derive(Debug)]
 pub struct LocalRequest {
     pub id: u64,
     pub package: String,
     pub operation: String,
     pub args: Vec<u8>,
+}
+
+mod values;
+
+/// The operation that asks for the next value of a stream.
+pub const NEXT: &str = "@next";
+/// The operation that ends a stream which the script reads no more.
+pub const CLOSE: &str = "@close";
+/// What precedes the name of a stream that the script opens.
+const STREAM: &str = "@stream ";
+
+/// A stream that the script reads.
+struct Reading {
+    package: String,
+    reply: Shape,
+    /// The last request for a value.
+    asked: u64,
 }
 
 pub(crate) struct Host {
@@ -38,11 +60,12 @@ pub(crate) struct Host {
     next: u64,
     pub(crate) response: Option<String>,
     arrays: Option<Arrays>,
+    streams: BTreeMap<u64, Reading>,
     pub(crate) actor: Option<Box<dyn turn_host::ActorCalls>>,
 }
 
 impl Host {
-    fn build_allowed(plan: &Plan) -> Result<LocalAllowedMap, String> {
+    fn build_allowed(plan: &Plan, streams: bool) -> Result<LocalAllowedMap, String> {
         let mut allowed = BTreeMap::new();
         let mut shapes = PlanShapes::new(plan);
         for row in &plan.modules {
@@ -56,7 +79,11 @@ impl Host {
                 .unwrap_or(package);
             let standard =
                 import.starts_with("@exact/") && plan.str(row.request).starts_with("schema:");
-            if !(standard || import.starts_with("local/")) || !row.send || operation.contains('.') {
+            let stream = streams && row.live && import.starts_with("local/");
+            if !(standard || import.starts_with("local/"))
+                || !(row.send || stream)
+                || operation.contains('.')
+            {
                 continue;
             }
             let src = plan.source(row.source);
@@ -70,10 +97,13 @@ impl Host {
                     ))
                 }
             };
-            allowed.insert(
-                format!("{import}#{operation}"),
-                (package.to_owned(), options, shapes.shape(src.ty)?),
-            );
+            let mut name = format!("{import}#{operation}");
+            let mut reply = shapes.shape(src.ty)?;
+            if stream {
+                name.insert_str(0, STREAM);
+                reply = Shape::List(reply.into());
+            }
+            allowed.insert(name, (package.to_owned(), options, reply));
         }
         Ok(allowed)
     }
@@ -86,8 +116,50 @@ impl Host {
             next: 0,
             response: None,
             arrays: arrays.then(Arrays::default),
+            streams: BTreeMap::new(),
             actor: None,
         }
+    }
+
+    /// Queue a request that the script waits for, and return its number.
+    fn ask(&mut self, package: String, operation: &str, reply: Shape, args: Vec<u8>) -> u64 {
+        self.next += 1;
+        self.pending.insert(self.next, reply);
+        self.requests.push(LocalRequest {
+            id: self.next,
+            package,
+            operation: operation.into(),
+            args,
+        });
+        self.next
+    }
+
+    /// Ask for another value of an open stream, or close it.
+    fn read(
+        &mut self,
+        op: &str,
+        stream: &str,
+        given: Option<Vec<Vec<u8>>>,
+    ) -> Result<String, String> {
+        let stream: u64 = stream.parse().map_err(|_| "expected a stream")?;
+        let args = Arrays::send(given, Value::Number(stream as f64).to_bytes());
+        if op == CLOSE {
+            if let Some(reading) = self.streams.remove(&stream) {
+                self.pending.remove(&reading.asked);
+                self.requests.push(LocalRequest {
+                    id: stream,
+                    package: reading.package,
+                    operation: CLOSE.into(),
+                    args,
+                });
+            }
+            return Ok(String::new());
+        }
+        let reading = self.streams.get(&stream).ok_or("the stream is closed")?;
+        let (package, reply) = (reading.package.clone(), reading.reply.clone());
+        let id = self.ask(package, NEXT, reply, args);
+        self.streams.entry(stream).and_modify(|r| r.asked = id);
+        Ok(id.to_string())
     }
 }
 
@@ -105,10 +177,16 @@ impl TurnHost for Host {
         if op == "@discard" {
             return Ok(String::new());
         }
-        let (package, options, result) = self
-            .allowed
-            .get(op)
-            .ok_or_else(|| format!("undeclared operation {op}"))?;
+        if matches!(op, NEXT | CLOSE) {
+            return self.read(op, text, given);
+        }
+        let allowed = self.allowed.clone();
+        let Some((package, options, result)) = allowed.get(op) else {
+            return Err(match op.strip_prefix(STREAM) {
+                Some(name) => format!("app.ts cannot read the stream {name} on this host"),
+                None => format!("undeclared operation {op}"),
+            });
+        };
         let (_, operation) = op.split_once('#').ok_or("invalid local operation")?;
         let args = match options {
             // The generated TypeScript names each option of a standard package. A plan can hold
@@ -118,15 +196,16 @@ impl TurnHost for Host {
             None if text == "{}" => Vec::new(),
             None => return Err(format!("{op} takes no arguments")),
         };
-        self.next += 1;
-        let id = self.next;
-        self.pending.insert(id, result.clone());
-        self.requests.push(LocalRequest {
-            id,
-            package: package.clone(),
-            operation: operation.into(),
-            args: Arrays::send(given, Value::list(args).to_bytes()),
-        });
+        let args = Arrays::send(given, Value::list(args).to_bytes());
+        let id = self.ask(package.clone(), operation, result.clone(), args);
+        if op.starts_with(STREAM) {
+            let reading = Reading {
+                package: package.clone(),
+                reply: result.clone(),
+                asked: id,
+            };
+            self.streams.insert(id, reading);
+        }
         Ok(id.to_string())
     }
 
@@ -141,9 +220,19 @@ impl TurnHost for Host {
 
 /// One session-owned app call. Drain the requests and check for a reply after
 /// starting it and after each completion. A pending call needs no polling.
+///
+/// With [`IbexAppCarrier::with_local_streams`] a call can have values before its reply: see
+/// [`LocalCall::take_value`].
+#[derive(Default)]
 pub struct LocalCall {
     running: Option<Box<Invocation>>,
     reply: Option<Reply>,
+    value: Option<Vec<u8>>,
+    values: u64,
+    /// What a call that can read streams had asked for when it ended.
+    left: Vec<LocalRequest>,
+    /// The replies that came while the call held a value.
+    late: std::collections::VecDeque<(u64, Result<Vec<u8>, CallFailure>)>,
 }
 
 struct Invocation {
@@ -154,6 +243,9 @@ struct Invocation {
     result: Option<Shape>,
     exports: usize,
     promise: usize,
+    /// Whether an async iterator answers with each of its values.
+    streams: bool,
+    reader: Option<values::Reader>,
     shell_pool: Weak<RefCell<Option<Vm>>>,
 }
 
@@ -225,16 +317,16 @@ impl IbexAppCarrier {
         {
             Ok(invocation) => LocalCall {
                 running: Some(Box::new(invocation)),
-                reply: None,
+                ..LocalCall::default()
             },
             Err(fault) => {
                 return LocalCall {
-                    running: None,
                     reply: Some(Reply::Called(Err(fault.to_call_failure(source)))),
+                    ..LocalCall::default()
                 }
             }
         };
-        call.resume(on_throw);
+        call.resume(false, on_throw);
         call
     }
 }
@@ -245,10 +337,10 @@ impl LocalCall {
     }
 
     pub fn take_requests(&mut self) -> Vec<LocalRequest> {
-        self.running
-            .as_ref()
-            .map(|state| std::mem::take(&mut state.host.borrow_mut().requests))
-            .unwrap_or_default()
+        match &self.running {
+            Some(state) => std::mem::take(&mut state.host.borrow_mut().requests),
+            None => std::mem::take(&mut self.left),
+        }
     }
 
     pub fn complete(&mut self, id: u64, result: Result<Vec<u8>, String>) -> Result<(), String> {
@@ -271,29 +363,43 @@ impl LocalCall {
         on_throw: impl FnOnce(&[ResolvedFrame]),
     ) -> Result<(), String> {
         let state = self.running.as_ref().ok_or("app call is no longer live")?;
+        if state.holds() {
+            self.late.push_back((id, result));
+            return Ok(());
+        }
         state.host.borrow_mut().complete(id, result)?;
-        self.resume(on_throw);
+        self.resume(false, on_throw);
         Ok(())
     }
 
-    fn resume(&mut self, on_throw: impl FnOnce(&[ResolvedFrame])) {
+    fn resume(&mut self, pull: bool, on_throw: impl FnOnce(&[ResolvedFrame])) {
         let state = self.running.as_mut().unwrap();
-        let Some(pumped) = state.pump(on_throw).transpose() else {
+        let settled = state.settle(pull, on_throw);
+        if matches!(settled, Ok(values::Step::Waits)) {
             return;
-        };
+        }
         let lines = std::mem::take(&mut state.engine.host_state.borrow_mut().console_lines);
-        let answer = pumped.map(|bytes| (bytes, lines));
-        let result = match state
-            .engine
-            .screened(answer, |(bytes, lines)| (bytes, lines))
-        {
-            Ok((bytes, _)) => Ok(bytes),
+        let answer = settled.map(|step| match step {
+            values::Step::Value(bytes) => ((bytes, true), lines),
+            values::Step::Reply(bytes) => ((bytes, false), lines),
+            values::Step::Waits => unreachable!("returned above"),
+        });
+        let screened = (state.engine).screened(answer, |((bytes, _), lines)| (bytes, lines));
+        let result = match screened {
+            Ok(((bytes, true), _)) => {
+                self.value = Some(bytes);
+                return;
+            }
+            Ok(((bytes, false), _)) => Ok(bytes),
             Err(fault) => Err(state
                 .engine
                 .finalize_fault(fault)
                 .to_call_failure(&state.source)),
         };
         self.reply = Some(Reply::Called(result));
+        if state.streams {
+            self.left = std::mem::take(&mut state.host.borrow_mut().requests);
+        }
         self.running = None;
     }
 }
@@ -353,7 +459,7 @@ impl Host {
             Some(cached) => cached.clone(),
             None => {
                 let built = Rc::new(
-                    Host::build_allowed(&carrier.plan)
+                    Host::build_allowed(&carrier.plan, carrier.streams)
                         .map_err(|detail| RuntimeFault::BadArguments { detail })?,
                 );
                 let _ = carrier.local_allowed.set(built.clone());
@@ -423,20 +529,19 @@ impl Invocation {
             result: signature.result.clone(),
             exports,
             promise,
+            streams: carrier.streams,
+            reader: None,
             shell_pool,
         })
     }
 
+    /// The value of the promise, or none while it waits for a module.
     fn pump(
         &mut self,
         on_throw: impl FnOnce(&[ResolvedFrame]),
-    ) -> Result<Option<Vec<u8>>, RuntimeFault> {
+    ) -> Result<Option<JsValue>, RuntimeFault> {
         let engine = &mut self.engine;
-        let _gate = engine.open_gate(self.target.as_deref(), &self.source, true);
-        let _bound = engine.turn_host.as_ref().unwrap().bind(self.host.clone());
-        let deadline = engine.deadline();
         let vm = engine.pooled_vm.as_mut().unwrap();
-        vm.set_deadline(deadline);
         let (outcome, _) =
             turn_host::pump_turns(vm, self.exports, self.promise, "__exactLocalPump");
         let timed = vm.budget_exhausted();
@@ -460,17 +565,15 @@ impl Invocation {
             }
             Err(PumpStop::Vm(err)) => return Err(engine.map_vm_error(err, None)),
         };
-        let settled =
-            match observed_unwrap_promise(vm, value, &self.source, &engine.config, on_throw) {
-                Err(RuntimeFault::UnsettledMicrotask { .. })
-                    if !self.host.borrow().pending.is_empty() =>
-                {
-                    vm.set_deadline(None);
-                    return Ok(None);
-                }
-                result => result?,
-            };
-        Host::encode(vm, &engine.config, settled, self.result.as_ref()).map(Some)
+        match observed_unwrap_promise(vm, value, &self.source, &engine.config, on_throw) {
+            Err(RuntimeFault::UnsettledMicrotask { .. })
+                if !self.host.borrow().pending.is_empty() =>
+            {
+                vm.set_deadline(None);
+                Ok(None)
+            }
+            result => result.map(Some),
+        }
     }
 }
 
@@ -636,7 +739,7 @@ mod immediate {
             ibc_bytes: Vec<u8>,
             http: std::sync::Arc<dyn JsHttpTransport>,
             local: Option<Box<Answer>>,
-            secrets: Option<std::sync::Arc<dyn crate::capsec_secrets::SecretStore>>,
+            secrets: Option<std::sync::Arc<dyn exact_service_secrets::SecretStore>>,
         ) -> Result<Self, String> {
             let mut carrier =
                 IbexAppCarrier::from_bytes(plan_bytes, ibc_bytes, crate::EngineConfig::default())?
@@ -660,6 +763,24 @@ mod immediate {
             self
         }
 
+        /// Bind `exact:app` direct functions and `exact:table` shared tables from opened compiled
+        /// libraries.
+        #[cfg(feature = "direct")]
+        pub fn with_direct_libraries(
+            mut self,
+            libraries: Vec<exact_library_carrier::Library>,
+        ) -> Result<Self, String> {
+            self.carrier = self.carrier.with_direct_libraries(libraries)?;
+            Ok(self)
+        }
+
+        /// As [`IbexAppCarrier::with_local_streams`], for a call that
+        /// [`IbexAppCarrier::start_local_answer`] starts.
+        pub fn with_local_streams(mut self) -> Self {
+            self.carrier = self.carrier.with_local_streams();
+            self
+        }
+
         /// The app a session actor starts its calls with.
         pub fn app(&self) -> &IbexAppCarrier {
             &self.carrier
@@ -680,6 +801,7 @@ mod immediate {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::carrier::arrays::frame;
     use crate::CachedModule;
     use exact_js_api::EngineConfig;
     use exact_js_ibex_compile::compile_module;
@@ -1108,6 +1230,151 @@ mod tests {
             !carrier.release_idle_vm(),
             "a call returned its VM to a different engine"
         );
+    }
+
+    /// An iterator gives one value for each pull, and a reply that comes in between waits.
+    #[test]
+    fn a_local_call_gives_each_value_of_its_iterator_when_pulled() {
+        let source = r#"
+            let done;
+            export async function* run(id) {
+                const reply = new Promise(resolve => { done = resolve; });
+                __exact_turn_host("local/probe#wait", "{}");
+                if (id === 0) return;
+                yield id;
+                const given = await reply;
+                yield given;
+                if (id === 2) throw new Error("lost");
+            }
+            export function __exactLocalPump() {
+                const text = __exact_turn_host("poll", "");
+                if (text) done(Number(text.slice(text.indexOf(":") + 2)));
+                return !!text;
+            }
+        "#;
+        let carrier = open(source).with_local_streams();
+        let value = |n: f64| Value::Number(n).to_bytes();
+        for (id, early) in [(1., true), (1., false), (2., true)] {
+            let (mut call, request) = start_pending(&carrier, id);
+            assert_eq!(call.take_value(), Some((1, value(id))));
+            if early {
+                call.complete(request, Ok(value(7.))).unwrap();
+                assert_eq!(call.take_value(), None);
+                call.pull();
+            } else {
+                call.pull();
+                assert_eq!(call.take_value(), None);
+                call.complete(request, Ok(value(7.))).unwrap();
+            }
+            assert_eq!(call.take_value(), Some((2, value(7.))));
+            assert_eq!(call.take_reply(), None);
+            call.pull();
+            if id == 1. {
+                assert_eq!(call.take_reply(), number(7.));
+            } else {
+                assert!(failure(&mut call).contains("lost"));
+            }
+        }
+        let mut empty = start(&carrier, 0.);
+        assert!(failure(&mut empty).contains("ended without a reply"));
+        // The hosts that read no streams take one answer.
+        assert!(!failure(&mut start(&open(source), 1.)).is_empty());
+    }
+
+    /// A function can ask for a value ahead, and close that stream once the page has the last one.
+    #[test]
+    fn a_value_for_a_stream_that_closed_meanwhile_is_dropped() {
+        let source = r#"
+            let done;
+            const open = () => __exact_turn_host("@stream local/probe#wait", "{}");
+            export async function* run(id) {
+                const first = open();
+                yield id;
+                __exact_turn_host("@close", first);
+                const reply = new Promise(resolve => { done = resolve; });
+                open();
+                yield await reply;
+            }
+            export function __exactLocalPump() {
+                const text = __exact_turn_host("poll", "");
+                if (text) done(JSON.parse(text.slice(text.indexOf(":") + 2))[0]);
+                return !!text;
+            }
+        "#;
+        let mut b = PlanBuilder::new(0, 0);
+        let num = b.primitive(TypeKind::Number);
+        b.source("run", &[num], num);
+        let wait = b.source("wait", &[], num);
+        let probe = ("probe", "local/probe");
+        b.module(wait, probe, "wait", false, true, "", "", "");
+        let ibc = compile_module("probe.ts", source).unwrap().bytes;
+        let config = EngineConfig::default();
+        let carrier = IbexAppCarrier::from_plan(b.finish().unwrap(), ibc, config).unwrap();
+        let carrier = carrier.with_local_streams();
+        let sent = |n: f64| Ok(Value::list(vec![Value::Number(n)]).to_bytes());
+
+        let (mut call, first) = start_pending(&carrier, 1.);
+        assert_eq!(call.take_value(), Some((1, Value::Number(1.).to_bytes())));
+        call.complete(first, sent(7.)).unwrap();
+        call.pull();
+        let requests = call.take_requests();
+        let [closed, second] = requests.as_slice() else {
+            panic!("expected two requests, got {requests:?}")
+        };
+        assert_eq!((closed.id, &*closed.operation), (first, CLOSE));
+        call.complete(second.id, sent(8.)).unwrap();
+        assert_eq!(call.take_value(), Some((2, Value::Number(8.).to_bytes())));
+    }
+
+    /// Both failures of a local call that has no room for its bytes name the memory and the size.
+    #[test]
+    fn a_local_call_without_room_for_its_bytes_names_the_memory_and_the_size() {
+        let config = EngineConfig {
+            memory_limit_bytes: 8 << 20,
+            ..EngineConfig::default()
+        };
+        let source = r#"
+            let finish, kept, drops;
+            export function run(id: number) {
+                drops = id === 2;
+                kept = new Uint8Array(5 << 20);
+                __exact_turn_host("@open", "");
+                if (id === 1) __exact_turn_host("@give", kept);
+                __exact_turn_host("local/probe#wait", "{}");
+                return new Promise(resolve => { finish = resolve; });
+            }
+            export function __exactLocalPump() {
+                if (!__exact_turn_host("poll", "")) return false;
+                if (drops) kept = null;
+                finish(__exact_turn_host("@take", "@0").byteLength);
+                return true;
+            }
+        "#;
+        let carrier = open_with(source, config).with_local_arrays();
+        let refused = |bytes: usize| {
+            format!("app.ts has 8 MiB of memory, which has no room for these {bytes} bytes")
+        };
+        let mut given = start(&carrier, 1.);
+        assert!(given.take_requests().is_empty());
+        let error = failure(&mut given);
+        assert!(error.contains(&refused(5 << 20)), "{error}");
+
+        for (id, bytes, fits) in [
+            (0., 1 << 20, true),
+            (0., 4 << 20, false),
+            // The array that the script dropped makes room.
+            (2., 4 << 20, true),
+        ] {
+            let (mut call, request) = start_pending(&carrier, id);
+            let reply = frame(&[vec![0; bytes]], &Value::Number(0.).to_bytes());
+            call.complete_reply(request, Ok(reply)).unwrap();
+            if fits {
+                assert_eq!(call.take_reply(), number(bytes as f64));
+            } else {
+                let error = failure(&mut call);
+                assert!(error.contains(&refused(bytes)), "{error}");
+            }
+        }
     }
 
     /// Replacing the carrier's engine drops what local calls kept. A template captured with

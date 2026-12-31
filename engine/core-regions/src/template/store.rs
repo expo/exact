@@ -318,6 +318,9 @@ impl ExecBody {
         match self {
             Self::Literal(code) => eval_literal(p, *code),
             Self::Direct(load, None) => load.run(p, scope, depth),
+            Self::Direct(load @ DirectOp::Derive(id), Some(i)) => {
+                op::record_field(&scope.projected_derive(*id, *i, 0)?, *i, load.len())
+            }
             Self::Direct(load @ DirectOp::Resource(id, ResourcePart::Value), Some(i)) => {
                 op::record_field(&scope.projected_resource(*id, *i, 0)?, *i, load.len())
             }
@@ -466,10 +469,7 @@ impl super::Forest {
                 key,
                 computed: !matches!(
                     bodies.entry(subject),
-                    Some(ExecBody::Direct(
-                        DirectOp::Slot(_) | DirectOp::Derive(_),
-                        None
-                    ))
+                    Some(ExecBody::Direct(DirectOp::Slot(_) | DirectOp::Derive(_), _))
                 ),
             })
         })?;

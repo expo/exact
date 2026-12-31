@@ -128,6 +128,37 @@ mod native {
     }
 
     #[test]
+    fn seeded_underlines_survive_display_scaling() {
+        let source = r#"component App:
+  view:
+    column padding=20:
+      text "Remove" font-size=15 text-decoration="underline"
+"#;
+        let inline = r#"component App:
+  view:
+    column padding=20:
+      text font-size=15:
+        text "Item "
+        text "Remove" text-decoration="underline"
+"#;
+        for (source, dpi) in [(source, 96), (source, 144), (source, 240), (inline, 240)] {
+            let size = (dpi * 2, dpi);
+            let plain = render_at(&source.replace("underline", "none"), size, dpi);
+            let marked = render_at(source, size, dpi);
+            let width = size.0 as usize;
+            let stroke = plain
+                .pixels
+                .chunks_exact(width)
+                .zip(marked.pixels.chunks_exact(width))
+                .map(|(a, b)| a.iter().zip(b).filter(|(x, y)| x != y).count())
+                .max()
+                .unwrap();
+            // The stroke should span at least 32 of the word's 53 logical pixels.
+            assert!(stroke >= dpi as usize / 3, "{stroke} pixels at {dpi} DPI");
+        }
+    }
+
+    #[test]
     fn seeded_directwrite_repaints_ranges_on_cached_text() {
         let program = compile(super::MATCHES).with_directwrite();
         let mut view = Display::open(&program, (380, 140), 96, || {}).unwrap();
@@ -146,6 +177,36 @@ mod native {
             click(&mut view, 30, 18);
             assert!(marked(&mut view) > first);
             click(&mut view, 30, 18);
+        }
+    }
+
+    #[test]
+    fn seeded_text_transform_draws_as_text_written_in_that_case() {
+        let open = |transform: &str, [title, one, two]: [&str; 3]| {
+            let source = format!(
+                r##"component App:
+  view:
+    column align-items="flex-start" text-transform="{transform}":
+      text "{title}" testId="title"
+      text:
+        text "{one} "
+        strong "{two}"
+      button "{title}"
+"##
+            );
+            let program = compile(&source).with_directwrite();
+            let mut display = Display::open(&program, (300, 160), 96, || {}).unwrap();
+            let frame = show(&mut display, Expose).frame.clone();
+            (display.host.text("title"), frame)
+        };
+        for (transform, written) in [
+            ("uppercase", ["STRASSE AND A TITLE", "ONE", "TWO"]),
+            ("lowercase", ["straße and a title", "one", "two"]),
+            ("capitalize", ["Straße And A Title", "One", "TWo"]),
+        ] {
+            let shown = open(transform, ["Straße and a title", "one", "tWo"]);
+            assert_eq!(shown.0.as_deref(), Some(written[0]));
+            assert!(shown == open("none", written), "{transform}");
         }
     }
 

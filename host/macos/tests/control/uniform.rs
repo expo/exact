@@ -10,7 +10,7 @@ fn the_uniform_renderer_draws_the_page_beneath_its_views() {
     let out = tempfile::tempdir().unwrap();
     for (scheme, paper) in [("light", 255), ("dark", 0)] {
         let window = Control::start(&host.executable, &["--exact-appearance", scheme]);
-        window.send(r#"{"op":"resize","width":300,"height":240}"#);
+        window.send(r#"{"op":"resize","width":320,"height":240}"#);
         let (paper, ink) = ([paper; 3], [255 - paper; 3]);
         let shows = |what: &str, at: &[((usize, usize), [u8; 3])]| {
             let png = out.path().join("page.png");
@@ -20,7 +20,11 @@ fn the_uniform_renderer_draws_the_page_beneath_its_views() {
                 let picture = Picture::read(&png);
                 // The screen's profile moves a colour a little.
                 let full = |channel: u8| if channel > 127 { 255 } else { 0 };
-                let points = at.iter().map(|((x, y), _)| picture.pixel(*x, *y).map(full));
+                let scale = picture.width / 320;
+                assert_eq!((picture.width, picture.height), (320 * scale, 240 * scale));
+                let points = at
+                    .iter()
+                    .map(|((x, y), _)| picture.pixel(x * scale, y * scale).map(full));
                 points.collect::<Vec<_>>()
             };
             let wanted: Vec<_> = at.iter().map(|(_, colour)| *colour).collect();
@@ -32,8 +36,10 @@ fn the_uniform_renderer_draws_the_page_beneath_its_views() {
             assert_eq!(shown(), wanted, "{scheme}, {what}");
         };
         // The middle of the card, a corner that its clip cuts, the rows, beside them all, a
-        // gradient, a picture, two letters of the platform's fonts, and where a box moves to and
-        // from.
+        // gradient, a picture and a tinted one, the second item of a loop in a drawing, in a colour of
+        // the system's, two letters of the platform's fonts, where a box moves to and from, and a part that
+        // is always dark: its ground, a text and a border in it, and a light part in that. The last is over
+        // the scroller.
         let (red, green, blue) = ([0, 0, 255], [0, 255, 0], [255, 0, 0]);
         let page = |card, row| {
             let points = [
@@ -43,10 +49,17 @@ fn the_uniform_renderer_draws_the_page_beneath_its_views() {
                 (200, 40),
                 (260, 20),
                 (260, 80),
+                (300, 80),
+                (300, 140),
                 (250, 140),
                 (260, 190),
                 (150, 200),
                 (150, 150),
+                (145, 25),
+                (115, 25),
+                (114, 60),
+                (130, 100),
+                (80, 100),
             ];
             let colours = [
                 card,
@@ -55,21 +68,34 @@ fn the_uniform_renderer_draws_the_page_beneath_its_views() {
                 paper,
                 blue,
                 [255, 0, 255],
+                blue,
+                [0, 255, 255],
                 red,
                 green,
                 blue,
                 paper,
+                green,
+                [255; 3],
+                [0, 255, 255],
+                [0; 3],
+                green,
             ];
             points.into_iter().zip(colours).collect::<Vec<_>>()
         };
         shows("at launch", &page(ink, red));
+        // A colour of the system's is AppKit's. `windowBackgroundColor` is a dark grey where UIKit's is black.
+        let picture = Picture::read(&out.path().join("page.png"));
+        let scale = picture.width / 320;
+        let own = picture.pixel(130 * scale, 130 * scale);
+        assert!(own.iter().all(|part| (20..45).contains(part)), "{own:?}");
         window.send(r#"{"op":"scroll","testId":"rows","offset":100}"#);
         shows("scrolled", &page(ink, ink));
         window.send(r#"{"op":"press","testId":"card"}"#);
         shows("pressed", &page(paper, ink));
         // A dialog opens and closes without a new scene.
         window.send(r#"{"op":"press","testId":"open"}"#);
-        shows("a dialog", &[((100, 30), green)]);
+        // The dialog is centered over the page. Its top 60 points are green.
+        shows("a dialog", &[((160, 100), green)]);
         window.send(r#"{"op":"press","testId":"close"}"#);
         shows("closed", &page(paper, ink));
         // A field is the platform's own.
@@ -147,8 +173,20 @@ fn list_rotor_reads_drawn_headings() {
 }
 
 #[test]
-#[ignore = "builds a release app and asks its window for what a reader and a press need"]
+#[ignore = "reads an AppKit window through accessibility on an unlocked Mac"]
 fn the_uniform_renderer_gives_a_text_a_view_when_one_is_asked_for() {
+    let session = std::process::Command::new("/usr/sbin/ioreg")
+        .args(["-n", "Root", "-d1"])
+        .output()
+        .unwrap();
+    assert!(session.status.success(), "{session:?}");
+    let session = String::from_utf8_lossy(&session.stdout);
+    if !session.contains(r#""kCGSSessionOnConsoleKey"=Yes"#)
+        || session.contains(r#""CGSSessionScreenIsLocked"=Yes"#)
+    {
+        eprintln!("skipped: log in and unlock the Mac to read the window through accessibility");
+        return;
+    }
     let page = r#"component Page:
   state on = false
   action flip:
@@ -171,9 +209,28 @@ fn the_uniform_renderer_gives_a_text_a_view_when_one_is_asked_for() {
     let manifest = json!({"name": "Texts", "app": id, "renderer": "uniform"});
     std::fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
     std::fs::write(app.path().join("app.contract"), page).unwrap();
-    let out = workspace_root().join("target/macos-drawn-texts");
+    let out = snapshot_target().join("macos-drawn-texts");
     let exercise = include_str!("UniformTexts.swift");
     crate::exercise_window(app.path(), &out, "Texts", exercise, false);
+}
+
+#[test]
+#[ignore = "builds a release app and presses a link in its window"]
+fn the_uniform_renderer_shows_links_that_appkit_follows() {
+    let page = r#"component Page:
+  view:
+    column width=200 padding=20 background-color="canvas":
+      text "Walk with **all** of us to [the lake](https://example.org/lake) and back" markup="markdown" user-select="text" data-markdown-links="true" testId="links"
+"#;
+    let app = tempfile::tempdir().unwrap();
+    let id = json!({"id": "com.example.walks", "name": "Walks"});
+    let manifest =
+        json!({"name": "Walks", "app": id, "data": ["markdown-links"], "renderer": "uniform"});
+    std::fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    std::fs::write(app.path().join("app.contract"), page).unwrap();
+    let out = workspace_root().join("target/macos-drawn-links");
+    let exercise = include_str!("DrawnLinks.swift");
+    crate::exercise_window(app.path(), &out, "Walks", exercise, false);
 }
 
 #[test]

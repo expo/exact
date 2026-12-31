@@ -6,6 +6,11 @@ use std::sync::Arc;
 
 use futures_channel::oneshot;
 
+/// The protocol of the presenter, with the optional parts that this build links.
+pub fn protocol() -> String {
+    super::entry::protocol(exact_linux_api::Provider::Regions)
+}
+
 pub fn present<H: crate::Http + Send + 'static>(
     app: exact_linux_api::App,
     plan: exact_plan::Plan,
@@ -19,7 +24,7 @@ pub fn present<H: crate::Http + Send + 'static>(
         entry,
         dev: app.dev,
         sample_failure: Some(failure),
-        ..Default::default()
+        ..super::Options::of(&plan)
     };
     let start = super::worker::work::<false, _, H>(plan, false, catalogue, move |_| {
         Ok((app.images, (), provider))

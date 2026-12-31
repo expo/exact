@@ -13,7 +13,10 @@ import Foundation
 // Only apps with a window command set link the concrete overloads.
 @inline(__always) private func macReconcileCommands<T, U>(_: T, _: U) -> Bool { false }
 @inline(__always)
-private func macCommandDefaults<T>(_: T, _: NSToolbar) -> [NSToolbarItem.Identifier]? { nil }
+private func macCommandDefaults<T>(_: T, _: NSToolbar, restoring: Bool) -> [NSToolbarItem
+  .Identifier]?
+{ nil }
+@inline(__always) private func macItemPreview<T>(_: T) -> NSToolbarItem? { nil }
 @inline(__always) private func macCommandItem<T>(_: T, _: NSToolbar, _: NSToolbarItem.Identifier)
   -> NSToolbarItem?
 { nil }
@@ -30,7 +33,8 @@ final class MacToolbarHost: MacToolbarState, NSToolbarDelegate, NSToolbarItemVal
     var enabled: Bool
     let leading: Bool
     var flags: UInt32 = 0
-    var searchFlags: UInt32 { flags & ~(macHeaderDefaultFlag | macPriorityMask) }
+    var isSearchControl: Bool { flags & 2048 != 0 }
+    var selected: Bool { flags & 512 != 0 }
     // Changes to the scope options or a command's spoken name also refresh the item.
     var detail: String?
     var hasMenu = false
@@ -150,11 +154,11 @@ final class MacToolbarHost: MacToolbarState, NSToolbarDelegate, NSToolbarItemVal
   }
 
   func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-    macCommandDefaults(self, toolbar) ?? afterSidebar([Self.backId] + identifiers)
+    macCommandDefaults(self, toolbar, restoring: false) ?? afterSidebar([Self.backId] + identifiers)
   }
 
   func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-    macCommandDefaults(self, toolbar)
+    macCommandDefaults(self, toolbar, restoring: true)
       ?? afterSidebar((showBackButton ? [Self.backId] : []) + identifiers)
   }
 
@@ -162,8 +166,12 @@ final class MacToolbarHost: MacToolbarState, NSToolbarDelegate, NSToolbarItemVal
     _ toolbar: NSToolbar, itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier,
     willBeInsertedIntoToolbar flag: Bool
   ) -> NSToolbarItem? {
-    if itemIdentifier == searchItem?.itemIdentifier { return searchItem }
-    if let item = segments.first(where: { $0.itemIdentifier == itemIdentifier }) { return item }
+    if let searchItem, itemIdentifier == searchItem.itemIdentifier {
+      return flag ? searchItem : macItemPreview(searchItem)
+    }
+    if let item = segments.first(where: { $0.itemIdentifier == itemIdentifier }) {
+      return flag ? item : macItemPreview(item)
+    }
     if itemIdentifier == Self.backId {
       let item = NSToolbarItem(itemIdentifier: itemIdentifier)
       nameBack(item)
@@ -185,7 +193,7 @@ final class MacToolbarHost: MacToolbarState, NSToolbarDelegate, NSToolbarItemVal
     item.toolTip = spec.toolTip ?? spec.title
     item.isEnabled = spec.enabled
     item.tag = Int(spec.nodeId)
-    if spec.searchFlags & 1024 != 0 {
+    if spec.flags & 1024 != 0 {
       item.view = macToolbarScopes(host, spec.nodeId, spec.enabled)
       return item
     }
@@ -205,20 +213,16 @@ final class MacToolbarHost: MacToolbarState, NSToolbarDelegate, NSToolbarItemVal
       item.image = icon
     } else {
       let btn = menuButton ?? NSButton(title: spec.title, target: self, action: press)
-      if let icon, spec.searchFlags == 0 {
+      if let icon {
         // The button that AppKit makes for an image item has these values.
         btn.image = icon
         btn.imagePosition = .imageOnly
         btn.imageScaling = .scaleNone
         btn.setAccessibilityLabel(spec.title)
       }
-      if spec.searchFlags != 0 {
-        if let icon {
-          btn.image = icon
-          btn.imagePosition = .imageOnly
-        }
+      if spec.isSearchControl || spec.selected {
         btn.setButtonType(.pushOnPushOff)
-        btn.state = spec.searchFlags & 512 != 0 ? .on : .off
+        btn.state = spec.selected ? .on : .off
         btn.setAccessibilityLabel(spec.title)
       }
       if busy { showMacToolbarSpinner(spec.symbolName, in: btn) }
@@ -241,6 +245,7 @@ final class MacToolbarHost: MacToolbarState, NSToolbarDelegate, NSToolbarItemVal
     )
     entry.target = self
     entry.tag = btn.tag
+    entry.state = btn.state
     item.menuFormRepresentation = entry
   }
 
@@ -251,7 +256,7 @@ final class MacToolbarHost: MacToolbarState, NSToolbarDelegate, NSToolbarItemVal
     _ = host.performNavigationBack()
   }
 
-  @objc private func handleItem(_ sender: AnyObject?) {
+  @objc func handleItem(_ sender: AnyObject?) {
     guard
       let tag = (sender as? NSToolbarItem)?.tag ?? (sender as? NSControl)?.tag
         ?? (sender as? NSMenuItem)?.tag,

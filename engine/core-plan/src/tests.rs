@@ -790,24 +790,20 @@ component App:
             assert!(expected.remove(stop));
             assert_eq!(lookup(stop), None);
         }
-        if !matches!(
-            host,
-            AdmissionHost::AppKit
-                | AdmissionHost::UIKit
-                | AdmissionHost::Gtk
-                | AdmissionHost::AndroidCanvas
-        ) {
+        if apple || matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk) {
+            assert!(expected.insert("prop.decorations".into()));
+        } else {
             assert!(expected.remove("style.caret_color"));
         }
         if host == AdmissionHost::AndroidCanvas {
             assert!(expected.insert("prop.screencapture".into()));
         }
-        if matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::UIKit) {
+        let mobile = matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::UIKit);
+        if mobile {
             assert!(expected.insert("prop.screenbrightness".into()));
         }
         if apple || host == AdmissionHost::AndroidCanvas {
             assert!(expected.insert("prop.textAxis".into()));
-            assert!(expected.insert("prop.decorations".into()));
             assert!(expected.insert("prop.atomFaces".into()));
             assert!(expected.insert("table.sounds".into()));
         }
@@ -815,14 +811,18 @@ component App:
         let offset = matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Portable);
         assert_eq!(lookup("style.text_underline_offset").is_some(), offset);
         assert!(offset || expected.remove("style.text_underline_offset"));
-        assert_eq!(lookup("style.max_text_size").is_some(), apple);
-        assert!(apple || expected.remove("style.max_text_size"));
+        let start = "style.animation_start_time";
+        assert_eq!(lookup(start).is_some(), mobile);
+        assert!(mobile || expected.remove(start));
         for key in [
+            "style.max_text_size",
             "style.content_transition",
             "style.font_variant_caps",
             "style.symbol_variant",
             "style.symbol_effect",
             "style.symbol_scale",
+            "style.symbol_color_rendering_mode",
+            "style.symbol_variable_value_mode",
             "style.symbol_value",
             "style.allows_tightening",
         ] {
@@ -898,7 +898,7 @@ component App:
         }
         assert!(expected.insert("table.restoration_state".into()));
         assert!(expected.insert("table.dials".into()));
-        if apple || host == AdmissionHost::AndroidCanvas {
+        if apple || matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk) {
             assert!(expected.insert("table.surface_colors".into()));
         }
         if host == AdmissionHost::Portable {
@@ -1015,6 +1015,20 @@ fn image_errors_require_a_provider_and_an_image_target() {
     ] {
         let refused = links.admit_on(host, &image, |_, _| {}).unwrap();
         assert_eq!(refused.missing.get("handlers.event.error"), Some(&1));
+    }
+    #[cfg(exact_file_error)]
+    {
+        let target = source.replace(
+            "image \"https://example.com/photo.png\" error=failed",
+            "column dropAccept=\"image/*\" drop=receive error=failed:\n        text \"Drop here\"",
+        ).replace("  view:", "  action receive(e: DragEvent):\n    result = e.files.length.toString()\n  view:");
+        let drop = contract::compile(&target).unwrap();
+        for plan in [&file, &drop] {
+            let android = DYNAMIC
+                .admit_on(AdmissionHost::AndroidCanvas, plan, |_, _| {})
+                .unwrap();
+            assert!(!android.missing.contains_key("handlers.event.error"));
+        }
     }
     // A player brings the event to an app without images.
     let player = contract::compile(&source.replace("image \"", "video \"")).unwrap();
@@ -1391,51 +1405,6 @@ component App:
 }
 
 #[test]
-fn a_percent_knee_is_found_without_a_handler_and_in_text_that_the_app_puts_together() {
-    for (gesture, found) in [
-        (r#""swipe(both, knee=25%, commit=200)""#, true),
-        (
-            r#""tap(taps=2); swipe(left, resistance=0.4, knee = 25%)""#,
-            true,
-        ),
-        (r#"(n > 1 ? "swipe(both, knee=25%)" : "swipe(both)")"#, true),
-        ("`swipe(both, knee=${n}%)`", true),
-        (r#""swipe(both, knee=64)""#, false),
-        (r#""pan""#, false),
-    ] {
-        let source = format!(
-            "component App:\n  state n = 0\n  action more:\n    n = n + 1\n  view:\n    column width=\"50%\" gesture={gesture}:\n      button \"25% off, knee\" press=more\n"
-        );
-        let plan = contract::compile(&source).unwrap();
-        let found_there = crate::presentation::percent_knees(&plan);
-        assert_eq!(found_there, found, "{gesture}");
-    }
-}
-
-#[test]
-fn a_swipe_is_found_among_the_clauses_of_a_gesture() {
-    use crate::presentation::appkit_clauses;
-    assert_eq!(appkit_clauses("long-press"), (false, false, true));
-    assert_eq!(
-        appkit_clauses("long-press(duration=0.2); pan; sequence(0, 1)"),
-        (false, true, true)
-    );
-    for (spec, swipe, pan) in [
-        ("swipe(both, knee=64)", true, false),
-        ("tap(taps=2); swipe(left); exclusive(0, 1)", true, false),
-        ("tap(taps=2);swipe(left)", true, false),
-        ("tap(taps=2), swipe(left)", true, false),
-        ("tap(taps=2), pan(x)", false, true),
-        ("swipe(right); pan(y)", true, true),
-        ("pan", false, true),
-        ("detents(translate, 0, 300)", false, false),
-        ("", false, false),
-    ] {
-        assert_eq!(appkit_clauses(spec), (swipe, pan, false), "{spec}");
-    }
-}
-
-#[test]
 fn departure_alone_needs_no_pane_requests() {
     let plan = contract::compile(
         r#"
@@ -1459,4 +1428,22 @@ component Editor:
     let session = boot(&plan, 1, Constraints::new(20480, 40960)).unwrap();
     let (routes, _) = session.route().unwrap();
     assert!(session.split_panes(routes).requests.is_none());
+}
+
+#[test]
+fn input_keeps_caret_affinity_separate_from_selection_direction() {
+    for (wire, direction, affinity) in [
+        ("upstream", "none", "upstream"),
+        ("downstream", "none", "downstream"),
+        ("none", "none", "automatic"),
+        ("backward", "backward", "automatic"),
+    ] {
+        let Value::Record(fields) =
+            input_record(&Value::str("a"), false, [1, 1], wire, "", None, false)
+        else {
+            panic!()
+        };
+        assert_eq!(fields[4].as_str(), Some(direction));
+        assert_eq!(fields[9].as_str(), Some(affinity));
+    }
 }

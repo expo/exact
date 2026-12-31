@@ -52,10 +52,12 @@ pub use linux::{linux_access, LinuxAccess};
 mod parse;
 mod release;
 pub mod rust;
+pub mod variant;
 #[cfg(test)]
 use release::release_for;
 pub use release::{
-    check_ios_calls, inspect, linux_providers, protocol_routes, release, release_record, Release,
+    check_ios_calls, finish_selection, inspect, linux_providers, protocol_routes, release,
+    release_record, release_with_bundles, IosBundles, Release,
 };
 
 /// URI scheme syntax (RFC 3986 §3.1). Each host checks which schemes it can handle.
@@ -266,10 +268,12 @@ pub fn approves(manifest: &Value, name: &str) -> bool {
     if name == PROCESS_RUN {
         return programs(manifest).next().is_some();
     }
-    grant_lines(manifest).any(|line| {
-        line == name
-            || (ICLOUD_GRANTS.contains(&name) && line.split_whitespace().next() == Some(name))
-    })
+    // A grant line for files names a path, and a provider's picked files are in the app's `tmp`.
+    permits_temporary_files(manifest, name)
+        || grant_lines(manifest).any(|line| {
+            line == name
+                || (ICLOUD_GRANTS.contains(&name) && line.split_whitespace().next() == Some(name))
+        })
 }
 
 /// The service types that the app may search for, as in `net.dns-sd _example._tcp`.
@@ -288,8 +292,14 @@ pub const PROGRAM: &str = "command";
 
 /// The names and absolute paths of the programs that the app may start.
 pub fn programs(manifest: &Value) -> impl Iterator<Item = &str> {
-    grant_lines(manifest)
-        .filter_map(|line| line.strip_prefix(PROCESS_RUN)?.strip_prefix(' '))
+    grant_lines(manifest).flat_map(programs_in)
+}
+
+/// Programs granted by one line of the packaged manifest.
+pub fn programs_in(line: &str) -> impl Iterator<Item = &str> {
+    line.strip_prefix(PROCESS_RUN)
+        .and_then(|rest| rest.strip_prefix(' '))
+        .into_iter()
         .flat_map(str::split_whitespace)
 }
 
@@ -449,7 +459,7 @@ fn illustration(schema: &ModuleSchema, op: &OperationDecl) -> bool {
 /// Public compiler declaration. Provider source is compiled separately by its target.
 pub fn declaration(app: &Path, package_id: &str) -> Result<String, String> {
     let (mut unit, _) = Workspace::read(app, package_id)?;
-    install::document_declaration(&mut unit.schema);
+    install::restrict_declaration(&mut unit.schema);
     // The plan holds a digest of this text. A new Swift file for macOS must not change the
     // plan of a running iPhone app.
     for slice in &mut unit.schema.slices {
@@ -670,7 +680,7 @@ pub const VAPID_FORMAT: &str =
     "an uncompressed 65-byte P-256 public key encoded as unpadded base64url";
 pub const PUSH_EVENTS: &str = "pushEvents";
 pub const NOTIFICATION_SHOW: &str = "notificationshow";
-pub const SHOW_REFUSAL: &str = "iOS, macOS and the web report when a reminder appears. On Android and Linux, pass `tapUrl` to scheduleLocal to open a page when the person taps the reminder.";
+pub const SHOW_REFUSAL: &str = "iOS, macOS and the web report when a reminder appears. On Android, Linux and Windows, pass `tapUrl` to scheduleLocal to open a page when the person taps the reminder.";
 
 /// The uncompressed P-256 point is 65 bytes starting with 04. Check the
 /// base64url prefix and unused final bits. The browser checks the point.
@@ -685,10 +695,6 @@ pub fn vapid_encoding(key: &str) -> bool {
 
 pub const NOTIFICATIONS: &str = "@exact/notifications";
 
-pub fn clipboard_image_refusal(target: &str) -> String {
-    format!("Use `readImage` on iOS, macOS, Linux and the web. On `{target}`, omit the Paste picture button.")
-}
-
 pub fn clipboard_items_refusal(target: &str) -> String {
     format!("`writeItems` works on iOS and macOS. On `{target}`, use `copyText` and paste plain text into a text field.")
 }
@@ -697,9 +703,6 @@ impl ModuleSchema {
     /// Use a slice-specific remedy when a target excludes several different features.
     pub fn slice_refusal(&self, row: &TargetSupport, slice: &str) -> Option<String> {
         let reason = row.refusal_for_slice(slice)?;
-        if self.package_id == clipboard::PACKAGE_ID && slice == clipboard::PASTE {
-            return Some(clipboard_image_refusal(row.target.as_str()));
-        }
         if self.package_id == clipboard::PACKAGE_ID && slice == clipboard::ITEMS {
             return Some(clipboard_items_refusal(row.target.as_str()));
         }
@@ -710,13 +713,14 @@ impl ModuleSchema {
             return Some(reason);
         }
         Some(match slice {
+            "status" | "permission" => "Use iOS, macOS, Android or the web to check or request permission. Linux and Windows show a reminder without a prompt.",
             "settings" => "Remove notificationSettings() or use iOS, macOS or Android.",
-            "dismiss" => "Remove cancelLocal() on the web. iOS, macOS, Android and Linux support it.",
-            "badge" if row.target == Target::Android => "Android has no call that sets the number on an icon. A launcher counts the notifications.",
-            "badge" => "Use iOS, macOS, Linux or the web to set the number on an icon.",
+            "dismiss" => "Remove cancelLocal() on the web. iOS, macOS, Android, Linux and Windows support it.",
+            "badge" => "Android has no call that sets the number on an icon. A launcher counts the notifications.",
             "push" => "Use iOS, Android or the web for push registration.",
             "events" => "Remove pushEvents() or use Android or the web.",
             "show" => SHOW_REFUSAL,
+            "wake" => PUSH_MESSAGE_REFUSAL,
             _ => return Some(reason),
         }.into())
     }
@@ -724,6 +728,7 @@ impl ModuleSchema {
 
 /// The options of `scheduleLocal` that only some hosts take. A plan records whether a call
 /// passes them.
+pub const REMINDER_ACTIONS: &str = "actions";
 pub const REMINDER_PATH: &str = "tapUrl";
 pub const REMINDER_TIMES: [&str; 2] = ["at", "daily"];
 
@@ -740,7 +745,9 @@ pub fn records_presence(package: &str, option: &str) -> bool {
     match package {
         clipboard::PACKAGE_ID => CLIPBOARD_OPTIONS.contains(&option),
         passkeys::PACKAGE_ID => option == passkeys::IMMEDIATE,
-        NOTIFICATIONS => option == REMINDER_PATH || REMINDER_TIMES.contains(&option),
+        NOTIFICATIONS => {
+            matches!(option, REMINDER_PATH | REMINDER_ACTIONS) || REMINDER_TIMES.contains(&option)
+        }
         _ => false,
     }
 }
@@ -751,15 +758,14 @@ pub fn passes(substitute: &str, option: &str) -> bool {
         .is_ok_and(|v| v["declared"][option][0] == true)
 }
 
-/// The substitute of a clipboard write whose record is the text alone. It keeps which options the
-/// calls pass, for target admission.
-pub fn without_clipboard_options(substitute: &str) -> String {
+/// Keep declared options for target admission when a provider omits them from its record.
+pub fn without_options(substitute: &str, omitted: &[&str]) -> String {
     let Ok(mut value) = serde_json::from_str::<serde_json::Value>(substitute) else {
         return substitute.into();
     };
     for part in ["bounds", "schemaWire"] {
         if let Some(fields) = value.get_mut(part).and_then(|v| v.as_object_mut()) {
-            fields.retain(|name, _| !CLIPBOARD_OPTIONS.contains(&name.as_str()));
+            fields.retain(|name, _| !omitted.contains(&name.as_str()));
         }
     }
     value.to_string()
@@ -773,24 +779,35 @@ pub fn reminds_with(plan: &exact_plan::Plan, option: &str) -> bool {
     })
 }
 
+pub const PUSH_MESSAGE_REFUSAL: &str =
+    "Remove pushmessage or build a standalone iOS app with one window to handle silent pushes and push button replies.";
+pub const PUSH_MESSAGE: &str = "pushmessage";
 pub const NOTIFICATION_CLICK: &str = "notificationclick";
 
 pub fn push_messages(plan: &exact_plan::Plan) -> bool {
-    notification_event(plan, "pushmessage")
+    notification_event(plan, PUSH_MESSAGE).is_some()
 }
 
 pub fn notification_clicks(plan: &exact_plan::Plan) -> bool {
-    notification_event(plan, NOTIFICATION_CLICK)
+    notification_event(plan, NOTIFICATION_CLICK).is_some()
 }
 
-fn notification_event(plan: &exact_plan::Plan, event: &str) -> bool {
+fn notification_event<'a>(
+    plan: &'a exact_plan::Plan,
+    event: &str,
+) -> Option<&'a exact_plan::ModuleEventsRow> {
     plan.module_events
         .iter()
-        .any(|e| plan.str(e.package) == NOTIFICATIONS && plan.str(e.declared) == event)
+        .find(|e| plan.str(e.package) == NOTIFICATIONS && plan.str(e.declared) == event)
 }
 
 pub fn routed_reminders(plan: &exact_plan::Plan) -> bool {
     reminds_with(plan, REMINDER_PATH)
+}
+
+/// Whether a click on one of the app's reminders opens a page or runs an action.
+pub fn answers_reminders(plan: &exact_plan::Plan) -> bool {
+    routed_reminders(plan) || notification_clicks(plan)
 }
 
 /// Where the app hears that one of its reminders appeared.
@@ -812,6 +829,9 @@ pub const SIGN_IN: &str = "@exact/sign-in";
 pub const SCHEDULE: &str = "scheduleLocal";
 pub const CANCEL: &str = "cancelLocal";
 pub const SUBSCRIBE: &str = "subscribePush";
+pub const PUSH_SUBSCRIPTION: &str = "pushSubscription";
+pub const STATUS: &str = "notificationStatus";
+pub const REQUEST_PERMISSION: &str = "requestNotificationPermission";
 const UNSUBSCRIBE: &str = "unsubscribePush";
 const NOTIFICATION_SETTINGS: &str = "notificationSettings";
 const BADGE: (&str, &[&str]) = ("badge", &["setAppBadge", "clearAppBadge"]);
@@ -969,15 +989,17 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
 pub fn standalone_ios_refusals(
     plan: &exact_plan::Plan,
 ) -> impl Iterator<Item = (String, String)> + '_ {
-    standalone_apple_calls(plan).map(|(name, id)| {
-        (
-            format!(
-                "{name} from {} requires a standalone UIKit app",
-                provider_interface(id)
-            ),
-            format!("Use {name} without collections, Canvas drawers or worlds."),
-        )
-    })
+    standalone_apple_calls(plan)
+        .filter(|(_, id)| !id.starts_with("local/") || provider_interface(id) != calls::PACKAGE_ID)
+        .map(|(name, id)| {
+            (
+                format!(
+                    "{name} from {} requires a standalone UIKit app",
+                    provider_interface(id)
+                ),
+                format!("Use {name} without collections, Canvas drawers or worlds."),
+            )
+        })
 }
 
 /// Send a standard package's call to its linked provider.
@@ -1026,20 +1048,24 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         (bluetooth::PACKAGE_ID, "core", _) | (sensors::PACKAGE_ID, "core", sensors::HINGE) => {
             matches!(target, "ios" | "android")
         }
-        (media::PACKAGE_ID, media::VIDEO, media::MUTE_VIDEO) => matches!(target, "ios" | "macos"),
         (language_model::PACKAGE_ID, language_model::DOWNLOAD, _)
         | (media::PACKAGE_ID, media::STILL, media::STILL_PHOTO) => target == "android",
         (media::PACKAGE_ID, media::CAMERA, media::PHOTO) => {
             matches!(target, "ios" | "android")
         }
         (media::PACKAGE_ID, media::AUDIO, media::START | media::STOP | media::LEVEL)
-        | (media::PACKAGE_ID, media::VIDEO, media::START_VIDEO | media::STOP_VIDEO)
+        | (
+            media::PACKAGE_ID,
+            media::VIDEO,
+            media::START_VIDEO | media::STOP_VIDEO | media::MUTE_VIDEO,
+        )
         | (media::PACKAGE_ID, media::PLAYBACK, media::PLAYBACK_LEVEL)
         | (browser::PACKAGE_ID, browser::CORE, browser::OPEN)
         | (device::PACKAGE_ID, device::CORE, _)
         | (device::PACKAGE_ID, device::EXITS, device::EXIT_REASONS)
         | (local_auth::PACKAGE_ID, local_auth::CORE, _)
         | (photos::PACKAGE_ID, photos::PICKER, photos::PICK_MEDIA)
+        | (vision::PACKAGE_ID, "faces" | "crop" | "resize", _)
         | (language_model::PACKAGE_ID, _, _)
         | (passkeys::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos" | "android")
@@ -1052,28 +1078,19 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         | (location::PACKAGE_ID, location::CORE, location::POSITION | location::PERMISSION) => {
             matches!(target, "ios" | "android")
         }
-        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::READ_TEXT) => {
-            matches!(target, "ios" | "macos" | "android" | "linux")
-        }
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_PNG) => {
-            matches!(target, "ios" | "android")
+            matches!(target, "ios" | "macos" | "android" | "linux")
         }
         (device::PACKAGE_ID, device::PIN, device::REQUEST_PIN_WIDGET) => target == "android",
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_TEXT) => {
             matches!(target, "ios" | "macos" | "android")
         }
-        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_HTML) => {
-            matches!(target, "ios" | "macos" | "android" | "linux")
-        }
         (clipboard::PACKAGE_ID, clipboard::LINK, clipboard::WRITE_URL)
-        | (clipboard::PACKAGE_ID, clipboard::KINDS, clipboard::CHANGES) => {
-            matches!(target, "ios" | "macos" | "linux")
-        }
-        (clipboard::PACKAGE_ID, clipboard::IMAGE, clipboard::WRITE_IMAGE) => {
+        | (clipboard::PACKAGE_ID, clipboard::KINDS, clipboard::CHANGES)
+        | (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::READ_TEXT | clipboard::WRITE_HTML)
+        | (clipboard::PACKAGE_ID, clipboard::IMAGE, clipboard::WRITE_IMAGE)
+        | (clipboard::PACKAGE_ID, clipboard::PASTE, clipboard::READ_IMAGE) => {
             matches!(target, "ios" | "macos" | "android" | "linux" | "windows")
-        }
-        (clipboard::PACKAGE_ID, clipboard::PASTE, clipboard::READ_IMAGE) => {
-            matches!(target, "ios" | "macos" | "linux")
         }
         (clipboard::PACKAGE_ID, clipboard::ITEMS, clipboard::WRITE_ITEMS)
         | (clipboard::PACKAGE_ID, clipboard::DETECT, _) => matches!(target, "ios" | "macos"),
@@ -1082,24 +1099,25 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
             matches!(target, "ios" | "android" | "macos" | "linux" | "windows")
         }
         (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "macos" | "android" | "web"),
-        (login_item::PACKAGE_ID, _, _) => matches!(target, "macos" | "windows"),
+        (login_item::PACKAGE_ID, _, _) => matches!(target, "macos" | "windows" | "linux"),
         (calls::PACKAGE_ID, _, _) => target == "ios",
         (vision::PACKAGE_ID | dictionary::PACKAGE_ID | translation::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos")
         }
-        (NOTIFICATIONS, "local", SCHEDULE) => {
-            matches!(target, "ios" | "macos" | "android" | "linux")
+        (NOTIFICATIONS, "local", SCHEDULE) | (NOTIFICATIONS, "dismiss", CANCEL) => {
+            matches!(target, "ios" | "macos" | "android" | "linux" | "windows")
         }
-        (NOTIFICATIONS, "dismiss", CANCEL) => {
-            matches!(target, "ios" | "macos" | "android" | "linux")
+        (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE | PUSH_SUBSCRIPTION) => {
+            matches!(target, "ios" | "android")
         }
-        (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => matches!(target, "ios" | "android"),
         (NOTIFICATIONS, "events", PUSH_EVENTS) => target == "android",
-        (NOTIFICATIONS, "settings", NOTIFICATION_SETTINGS) => {
+        (NOTIFICATIONS, "settings", NOTIFICATION_SETTINGS)
+        | (NOTIFICATIONS, "status", STATUS)
+        | (NOTIFICATIONS, "permission", REQUEST_PERMISSION) => {
             matches!(target, "ios" | "macos" | "android")
         }
         (NOTIFICATIONS, slice, name) if slice == BADGE.0 && BADGE.1.contains(&name) => {
-            matches!(target, "ios" | "macos" | "linux")
+            matches!(target, "ios" | "macos" | "linux" | "windows")
         }
         _ => false,
     }

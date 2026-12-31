@@ -1,0 +1,259 @@
+//! One Tab stop, arrow keys and focus recovery in each keyboard group of a window that paints
+//! itself (LLP 1271.002 D9).
+use super::focus::Mount;
+use super::*;
+use crate::focus_group::{boundary, radio_button, step, Group, Place};
+use exact_core_engine::recovery::{recovery_order, GroupKeys};
+use exact_scene::{state, Authored, Role};
+use std::collections::HashSet;
+
+/// The member that had the focus last, for each group that the focus has left.
+pub(super) type LastStops = Option<Box<HashMap<Mount, Mount>>>;
+
+/// A stop before a revision that can take it away, and the members to try in its place.
+pub(super) struct HeldStop {
+    owner: Mount,
+    stop: Mount,
+    near: Vec<Mount>,
+    /// A row that scrolls out of a virtualized grid leaves too. The page must not scroll back.
+    shown: bool,
+}
+
+struct Read {
+    group: Group<Mount>,
+    /// An action on or in the group hears the keys and supplies them.
+    supplied: bool,
+}
+
+impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u32>
+    Host<C, H, D, E, R, S>
+{
+    fn group_role(&self, node: u32) -> Role {
+        if self.companion.modal_box(node) {
+            return Role::Dialog;
+        }
+        self.snapshot.role(node).unwrap_or(Role::None)
+    }
+
+    /// The kinds that a group moves between. Fields, selects and sliders keep their own keys.
+    fn group_member(&self, owner: Role, node: u32, role: Role) -> bool {
+        match owner {
+            Role::Radiogroup => self.kind(node).is_some_and(|kind| radio_button(role, kind)),
+            Role::Toolbar | Role::Grid => {
+                self.button(node) || matches!(self.kind(node), Some(Kind::Checkbox | Kind::Switch))
+            }
+            _ => false,
+        }
+    }
+
+    /// The nearest keyboard group around a member.
+    fn group_of(&self, node: u32) -> Option<Mount> {
+        let above = |&id: &u32| self.snapshot.parent(id);
+        let owner = std::iter::successors(self.snapshot.parent(node), above)
+            .find(|&id| boundary(self.group_role(id)))?;
+        self.mount(owner)
+            .filter(|_| self.group_member(self.group_role(owner), node, self.group_role(node)))
+    }
+
+    fn read_group(&self, owner: u32) -> Read {
+        let owner_role = self.group_role(owner);
+        let mut group = Group::new(owner_role);
+        let mut supplied = false;
+        // A node, the place around it, the left edge of what holds it, and whether it is off or
+        // hidden there.
+        let mut stack = vec![(owner, Place::default(), 0., false, false)];
+        while let Some((node, around, edge, off, hidden)) = stack.pop() {
+            let Some(item) = self.snapshot.item(node) else {
+                continue;
+            };
+            let role = self.group_role(node);
+            if node != owner && boundary(role) || self.snapshot.display_none(node) {
+                continue;
+            }
+            let field = self.kind(node) == Some(Kind::Field);
+            supplied |= !field && self.companion.node(node).is_some_and(|m| m.supplies_keys);
+            let left = edge + f64::from(item.node.x);
+            let (mut place, mut off, mut hidden) = (around, off, hidden);
+            if node != owner {
+                let authored = self.snapshot.row::<Authored>(node);
+                let states = authored.map_or(0, |(row, _)| row.state);
+                off |= !self.enabled(node);
+                hidden |= states & state::HIDDEN != 0;
+                let selected = if group.radio() {
+                    state::CHECKED
+                } else {
+                    state::SELECTED
+                };
+                place = around.child(node, role, states & selected != 0, || {
+                    (left, left + f64::from(item.node.width))
+                });
+                if !off && self.group_member(owner_role, node, role) && !self.inert(node) {
+                    group.add(place, node, (node, item.node.generation), hidden);
+                }
+            }
+            let inside = match self.port(node) {
+                Some(_) => left - f64::from(self.offset_across(node)),
+                None => left,
+            };
+            let children = item.children.iter().rev();
+            stack.extend(children.map(|&child| (child, place, inside, off, hidden)));
+        }
+        Read { group, supplied }
+    }
+
+    /// Before the focus moves, note it as the last stop of its group.
+    pub(super) fn leave_stop(&mut self) {
+        let Some(node) = self.focus else { return };
+        if let (Some(owner), Some(stop)) = (self.group_of(node), self.mount(node)) {
+            if self.group_role(owner.0) != Role::Radiogroup {
+                self.last_stops.get_or_insert_default().insert(owner, stop);
+            }
+        }
+    }
+
+    fn presented_nodes(&self) -> HashSet<u32> {
+        let shown = self.presented.iter().flat_map(|p| &p.controls);
+        shown.map(|c| c.node).collect()
+    }
+
+    /// Leave one stop of each group among the stops of Tab. Returns the members of the groups.
+    /// Their own `tabindex` counts no more. `order` is the page's reading order.
+    pub(super) fn group_stops(&self, order: &[u32], stops: &mut Vec<u32>) -> HashSet<u32> {
+        let mut members = HashSet::new();
+        let mut entries = Vec::new();
+        let mut shown = None;
+        for &owner in order {
+            if !matches!(
+                self.group_role(owner),
+                Role::Toolbar | Role::Grid | Role::Radiogroup
+            ) {
+                continue;
+            }
+            let Read { group, supplied } = self.read_group(owner);
+            if supplied {
+                continue;
+            }
+            let shown = shown.get_or_insert_with(|| self.presented_nodes());
+            let last = self.last_stops.as_ref();
+            let last = last.and_then(|all| all.get(&self.mount(owner)?));
+            let all = &group.stops;
+            let entry = (all.iter().find(|stop| Some(stop.0) == self.focus))
+                .or(group.entry().map(|at| &all[at]))
+                .or(all.iter().find(|stop| Some(*stop) == last))
+                .into_iter()
+                .chain(all)
+                .find(|stop| shown.contains(&stop.0));
+            entries.extend(entry.map(|stop| stop.0));
+            members.extend(all.iter().chain(&group.hidden).map(|stop| stop.0));
+        }
+        stops.retain(|node| !members.contains(node));
+        stops.extend(entries);
+        members
+    }
+
+    /// Move the focus within its group. False leaves the key to the page.
+    pub(super) fn group_key(&mut self, key: &str, held: Held) -> Result<bool, String> {
+        let control = Held {
+            control: true,
+            ..Held::default()
+        };
+        let moved = || {
+            let step = step(key).filter(|_| held == Held::default() || held == control)?;
+            let focus = self.live_focus()?;
+            let (owner, _) = self.group_of(focus)?;
+            let Read { group, supplied } = self.read_group(owner);
+            let at = group.stops.iter().position(|stop| stop.0 == focus)?;
+            let authored = self.snapshot.row::<Authored>(owner);
+            let keys = match self.group_role(owner) {
+                _ if supplied => return None,
+                Role::Grid => GroupKeys::Grid,
+                _ if authored.is_some_and(|(row, _)| row.state & state::VERTICAL != 0) => {
+                    GroupKeys::Column
+                }
+                _ => GroupKeys::Row,
+            };
+            let rtl = self.engine.is_rtl(owner);
+            let order = group.order(at, keys, step, held.control, rtl)?;
+            let shown = self.presented_nodes();
+            let mut order = order.into_iter().map(|i| group.stops[i].0);
+            Some((order.find(|node| shown.contains(node)), group.radio()))
+        };
+        let Some((next, radio)) = moved() else {
+            return Ok(false);
+        };
+        if let Some(next) = next {
+            self.focus_by_key(next);
+            if radio {
+                self.press(next)?;
+            }
+        }
+        Ok(true)
+    }
+
+    /// Before a revision is applied, read what is around each stop that it can take away.
+    /// One without a companion keeps every control and needs no call.
+    pub(super) fn hold_stops(&self) -> Vec<HeldStop> {
+        let focus = self.focus.and_then(|node| {
+            let shown = |c: &&Control| c.node == node && !c.rect.intersect(c.clip).is_empty();
+            let shown = self.presented.as_ref()?.controls.iter().any(|c| shown(&c));
+            Some((self.group_of(node)?, self.mount(node)?, shown))
+        });
+        let left = self.last_stops.iter().flat_map(|all| all.iter());
+        let left = left.map(|(&owner, &stop)| (owner, stop, false));
+        let left = left.filter(|(owner, ..)| focus.is_none_or(|f| f.0 != *owner));
+        focus
+            .into_iter()
+            .chain(left)
+            .filter_map(|(owner, stop, shown)| {
+                let group = self.read_group(owner.0).group;
+                let at = group.stops.iter().position(|&s| s == stop)?;
+                let near = recovery_order(&group.cells, at).into_iter();
+                Some(HeldStop {
+                    owner,
+                    stop,
+                    near: near.map(|i| group.stops[i]).collect(),
+                    shown,
+                })
+            })
+            .collect()
+    }
+
+    /// After a revision, give the place of a stop that left to its nearest neighbour. An action
+    /// that moved the focus has chosen already. A dialog that the stop opened returns the focus
+    /// to the neighbour.
+    pub(super) fn recover_stops(&mut self, held: Vec<HeldStop>) {
+        if let Some(mut last) = self.last_stops.take() {
+            last.retain(|&owner, _| self.mount(owner.0) == Some(owner));
+            self.last_stops = Some(last).filter(|last| !last.is_empty());
+        }
+        for held in held {
+            if self.mount(held.owner.0) != Some(held.owner) {
+                continue;
+            }
+            let live = self.read_group(held.owner.0).group.stops;
+            if live.contains(&held.stop) {
+                continue;
+            }
+            let Some(&next) = held.near.iter().find(|stop| live.contains(stop)) else {
+                // A group with no control left starts again. One under another page keeps its stop.
+                let covered = self.inert(held.owner.0);
+                if let Some(last) = self.last_stops.as_mut().filter(|_| !covered) {
+                    last.remove(&held.owner);
+                }
+                continue;
+            };
+            if let Some(last) = &mut self.last_stops {
+                last.entry(held.owner).and_modify(|stop| *stop = next);
+            }
+            #[cfg(feature = "dialogs")]
+            self.return_to(held.stop, next);
+            // A section that closes gives the focus to its summary.
+            if self.focus == Some(held.stop.0) && self.opener(held.stop.0).is_none() {
+                self.set_focus(Some(next.0));
+                if held.shown {
+                    self.reveal(next.0);
+                }
+            }
+        }
+    }
+}

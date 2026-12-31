@@ -74,8 +74,9 @@ pub enum ContentHeight {
     #[default]
     Unread,
     /// It measured the child with an unconstrained block axis, for a child without its own size.
-    /// The recorded layout also answers that for a leaf. For a box with children the pass notes
-    /// the layout that does (`ColdContext::note_measured`).
+    /// The recorded layout also answers that for a leaf that a host measures. For a box with
+    /// children the pass notes the layout that does (`ColdContext::note_measured`), and a text in
+    /// lines has it in its cache.
     Asked,
     /// As `Asked`, and the pass kept another layout of a box without children for that answer
     /// (`ColdContext::keep_layout`).
@@ -103,6 +104,9 @@ pub struct ColdObs {
     pub ineligible: bool,
     /// How the parent read the height of the child's content.
     pub content_height: ContentHeight,
+    /// Whether the parent measured the content before it had a height, so that a percentage of
+    /// that height counted as `auto`.
+    pub content_before_height: bool,
     /// Intrinsic widths used to size the child along the main axis of a row
     /// or the cross axis of a column.
     pub intrinsic_sizes: Option<MinMaxSizes>,
@@ -110,13 +114,26 @@ pub struct ColdObs {
     /// lower bound for min-content that a max-content-only question answers.
     pub max_content_only: bool,
     /// The parent read only that the widths allow the one it gave the child: `intrinsic_sizes`
-    /// has the most the minimum and the least the maximum can be for that.
+    /// has the most the minimum and the least the maximum can be for that. For an `ineligible`
+    /// record of a flex container, see `left_to_edit`.
     pub allows: bool,
     /// Set for a record that holds its fragment while a resize waits to be recorded.
     pub held: bool,
 }
 
 impl ColdObs {
+    /// Whether the layout is all that the parent read, and the record holds it.
+    /// Relies on what the fast paths take: no child whose style alone makes its record ineligible.
+    pub(crate) fn reads_only_layout(&self) -> bool {
+        !self.ineligible
+            && self.content_height == ContentHeight::Unread
+            && self.intrinsic_sizes.is_none()
+    }
+    /// Whether the record lacks something only because a resize left that to the run of an edit.
+    pub(crate) fn left_to_edit(&self) -> bool {
+        self.ineligible && self.allows && self.parent_solver == Solver::Flex
+    }
+
     /// Takes the record, and leaves one in its place that names no run and holds nothing.
     pub(crate) fn take_written(&mut self) -> Self {
         let rec = *self;
@@ -430,6 +447,14 @@ impl<'a> ColdContext<'a> {
         self.general.is_some() && !self.general_held
     }
 
+    /// Whether `child` holds a text that no host measures, which only the general solver breaks
+    /// into lines, and this run cannot ask it. Without the job's own shaper that solver waits for
+    /// lines, which a run on the fast paths does not.
+    #[inline(always)]
+    pub fn declines_text(&self, child: &NodeInfo<'_>) -> bool {
+        child.has_text && !(self.asks_generally() && self.state.shaper.is_some())
+    }
+
     /// `solved`, or the general solver's layout of a child that this run's solvers decline,
     /// `used` levels below the start of the run.
     #[inline]
@@ -531,8 +556,10 @@ impl<'a> ColdContext<'a> {
             return may_change_at_content_height(tree, &self.state.arena, node);
         }
         let may = self.may_change.get() != Some(false);
+        // An edit of a page that breaks its own lines hands boxes over as a resize does.
+        let hands_over = self.resizes() || self.recording && self.registry.beside_fast_paths;
         debug_assert!(
-            may || !self.resizes()
+            may || !hands_over
                 || !self.state.any_general
                 || !may_change_at_content_height(tree, &self.state.arena, self.root),
             "{node:?} may hold a layout of the general solver"
@@ -642,12 +669,13 @@ impl<'a> ColdContext<'a> {
     }
 
     /// Notes the layout that measured a child, which `run` of this pass made, before the child is
-    /// laid out again. On a page without an edit the next resize records most of this again.
+    /// laid out again.
     #[inline]
     pub fn note_measured(&mut self, id: FragmentId, run: u64) {
-        if self.recording && (self.edits() || self.state.any_patched_descendant) {
+        if self.recording && self.state.notes_measures() {
             let at_once = self.state.txn.recorded_at_once(id);
-            let by = (id, at_once.unwrap_or(run), at_once.is_some());
+            let node = at_once.map(|_| self.state.arena.with(id, |f| f.node));
+            let by = (id, at_once.unwrap_or(run), node);
             self.work.cold_obs.measured.push(by);
         }
     }
@@ -666,6 +694,8 @@ impl<'a> ColdContext<'a> {
         let recorded = !self.recording || cache.held().any(|held| held == id);
         cache.store(solver, CacheKind::Layout, id);
         if !recorded {
+            // The run of an edit's own question did not make this layout.
+            self.state.txn.isolated.remove(&node);
             self.work.cold_obs.kept.push((node, id));
         }
     }
@@ -712,6 +742,12 @@ impl<'a> ColdContext<'a> {
     pub fn has_patched(&self, node: NodeKey) -> bool {
         self.patches
             && (self.state.patched_live.contains_key(&node) || self.state.holds_patched(node))
+    }
+
+    /// Whether the rows of `node` are saved, for the general solver to go on from.
+    #[inline]
+    pub fn has_rows(&self, node: NodeKey) -> bool {
+        self.state.bookmarks.get(&node).is_some()
     }
 
     /// Whether the general solver places the rows of a long scrolled list as they are.
@@ -839,6 +875,11 @@ impl<'a> ColdContext<'a> {
     /// Record one child answer observed during a `TX` cold-inline pass.
     #[inline]
     pub fn record_obs(&mut self, obs: ColdObs) {
+        debug_assert!(
+            !obs.left_to_edit() || self.resizes(),
+            "only a resize leaves a record to an edit: {:?}",
+            obs.child
+        );
         if let Some(s) = self.obs_mut() {
             s.records.push(obs);
         }
@@ -932,6 +973,30 @@ impl<'a> ColdContext<'a> {
                     || asked(|q, _| matches!(q, ObservedEntry::Box(CacheKind::Measure, ..))))
                 && widths()
         })
+    }
+
+    /// Whether the record of `node`, changed in `epoch`, shows that its least content width was under
+    /// `width` in the last layout of its parent. With and without a height it can have two. A width
+    /// asked in `epoch` has replaced those. One from a turn in between is as wide: another width
+    /// would have laid out the parent. A limit is from a layout of the parent.
+    pub fn was_narrower(&self, node: NodeKey, epoch: Epoch, width: LayoutUnit) -> bool {
+        let Some(observed) = self.state.written(node) else {
+            return false;
+        };
+        let mut shown = false;
+        for question in observed.questions.iter() {
+            let (a, replaces) = match question {
+                ObservedEntry::Intrinsic(_, a) => (a, a.input().epoch == epoch),
+                ObservedEntry::Allows(_, a) => (a, false),
+                ObservedEntry::Box(..) => continue,
+            };
+            let least = !a.input().max_content_only;
+            if replaces || least && a.sizes.min_content >= width {
+                return false;
+            }
+            shown |= least;
+        }
+        shown
     }
 
     /// Whether the record of `node` shows that its parent read the height of its content.
@@ -1179,7 +1244,12 @@ impl<T: LayoutTree> Asking<'_, T> {
         let given = matches!(&q.kind, QuestionKind::Layout(space) if space.fixed[1].is_some());
         let measured = (q.solver == Solver::Grid || given) && !work.stack.is_empty();
         let resizes = record_tx_cold && self.state.deferred.resizes;
-        let hands_over = whole || unbounded && resizes && !measured;
+        // A page that breaks its own lines has such a box for each text, and handing those over costs
+        // less than the frames around them.
+        let edits_lines = record_tx_cold && self.registry.beside_fast_paths;
+        // So it does in the pass that settles a root, where any box can be the declined one.
+        let settling = record_tx_cold && self.state.deferred.settling.is_some();
+        let hands_over = whole || unbounded && (resizes || edits_lines || settling) && !measured;
         let settles = self.state.deferred.settling == Some(q.node);
         let prev_for_node = if record_tx_cold {
             self.state
@@ -1273,12 +1343,12 @@ impl<T: LayoutTree> Asking<'_, T> {
         };
         let mut leaf_memos = core::mem::take(&mut self.state.leaf_memos);
         let mut intrinsic_memos = core::mem::take(&mut work.intrinsic_memos);
-        let may_change = if resizes {
+        let may_change = if resizes || edits_lines {
             (!self.state.any_general).then_some(false)
         } else {
             Some(self.state.any_handed_over)
         };
-        let known = (hands_over && !whole)
+        let known = (hands_over && resizes)
             .then(|| self.tree.natural_gen())
             .flatten();
         let any_known = known.is_some() && known == self.state.declined_under;
@@ -1369,6 +1439,7 @@ impl<T: LayoutTree> Asking<'_, T> {
         budget: &mut Budget,
     ) -> Option<Result<(), LayoutRefusal>> {
         if !self.registry.is_default() || budget.remaining <= 1 {
+            self.state.any_general = true;
             return None;
         }
         let top = w.stack.last()?;

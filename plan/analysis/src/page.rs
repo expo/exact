@@ -2,7 +2,7 @@
 pub use exact_plan::page::*;
 use exact_plan::{bytecode::Instruction, Opcode, Plan, StrId};
 
-/// Whether `ops[at]` is a `share`, for a mutation or not, a `requestPermission` for a mutation, a
+/// Whether `ops[at]` is a `share`, for a mutation or not, a send that a game answers, a
 /// `showFile` or a sound command that never runs on `host`: an `if` around it tests an
 /// `exactPage()` field that has one value there.
 pub fn skips_command(plan: &Plan, ops: &[Instruction], at: usize, host: &str) -> bool {
@@ -25,7 +25,7 @@ pub fn skips_with_file_sharing(
         }
         Opcode::Send => {
             let name = plan.str(StrId(op.args[1] as u32));
-            matches!(name, exact_plan::SHARE_SEND | exact_plan::PERMISSION_SEND)
+            name == exact_plan::SHARE_SEND || exact_plan::GAME_SENDS.contains(&name)
         }
         _ => false,
     };

@@ -1,25 +1,14 @@
+use crate::folder::Folder;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::process::Command;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 
-struct App(PathBuf);
+struct App(Folder);
 
 impl App {
     fn new() -> Self {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static SEQ: AtomicU64 = AtomicU64::new(0);
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "exact-preflight-{}-{nonce}-{seq}",
-            std::process::id()
-        ));
-        std::fs::create_dir(&path).unwrap();
-        let path = path.canonicalize().unwrap_or(path);
+        let path = Folder::new();
         let app = Self(path);
         app.write(
             "app.contract",
@@ -57,12 +46,6 @@ impl App {
         );
         assert!(output.stderr.is_empty());
         serde_json::from_slice(&output.stdout).unwrap()
-    }
-}
-
-impl Drop for App {
-    fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.0).unwrap();
     }
 }
 
@@ -607,15 +590,15 @@ fn web_manifest(app: &App, bindings: Option<&Value>) -> std::process::ExitStatus
 #[cfg(unix)]
 #[test]
 fn package_resolution_cannot_follow_a_link_outside_the_app() {
-    let outer = App::new();
-    std::fs::create_dir(outer.0.join("nested")).unwrap();
-    let app = App(outer.0.join("nested"));
+    let App(outer) = App::new();
+    let above = outer.to_path_buf();
+    let app = App(outer.at("nested"));
+    std::fs::create_dir(&app.0).unwrap();
     let maps = json!({"kind": "interface", "name":"@exact/maps", "names":[{"send":"ping","answers":null}]});
     local_maps(&app, &maps);
-    std::fs::rename(app.0.join("packages/maps"), outer.0.join("maps")).unwrap();
+    std::fs::rename(app.0.join("packages/maps"), above.join("maps")).unwrap();
     std::fs::remove_file(app.0.join("node_modules/@exact/maps")).unwrap();
-    std::os::unix::fs::symlink(outer.0.join("maps"), app.0.join("node_modules/@exact/maps"))
-        .unwrap();
+    std::os::unix::fs::symlink(above.join("maps"), app.0.join("node_modules/@exact/maps")).unwrap();
     app.write("app.contract", "use ping from \"@exact/maps\"\ncomponent App\n  action go\n    ping()\n  view\n    button \"Go\" press=go\n");
     app.manifest(
         &json!({"app":{"id":"example.compat","name":"Compat"}, "packages":["@exact/maps"]}),
@@ -629,16 +612,17 @@ fn package_resolution_cannot_follow_a_link_outside_the_app() {
         .iter()
         .any(|row| row["code"] == "manifest-package-unused"));
 
-    std::fs::create_dir_all(outer.0.join("node_modules/@exact")).unwrap();
+    std::fs::create_dir_all(above.join("node_modules/@exact")).unwrap();
     std::os::unix::fs::symlink(
-        outer.0.join("maps"),
-        outer.0.join("node_modules/@exact/keyboard"),
+        above.join("maps"),
+        above.join("node_modules/@exact/keyboard"),
     )
     .unwrap();
-    outer.write(
-        "package.json",
+    std::fs::write(
+        above.join("package.json"),
         r#"{"dependencies":{"@exact/keyboard":"workspace:*"}}"#,
-    );
+    )
+    .unwrap();
     app.write("app.contract", "use dismiss from \"@exact/keyboard\"\ncomponent App\n  action go\n    dismiss()\n  view\n    button \"Go\" press=go\n");
     app.manifest(&json!({"app":{"id":"example.compat","name":"Compat"},
         "host":{"ios":{}}, "packages":["@exact/keyboard"]}));

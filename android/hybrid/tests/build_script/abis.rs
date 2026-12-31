@@ -38,7 +38,13 @@ set | sed -n 's/^\(has_[a-z_0-9]*\)=.*1.*/\1/p'"#
     };
     let every = taken("1", "host-dev", "0");
     let has = |feature: &str| every.lines().any(|line| line == feature);
-    for feature in ["has_haptics", "has_ibc", "has_keyboard", "has_transforms"] {
+    for feature in [
+        "has_field_toolbar", // The Markdown field calls it.
+        "has_haptics",
+        "has_ibc",
+        "has_keyboard",
+        "has_transforms",
+    ] {
         assert!(has(feature), "{feature} is missing: {every}");
     }
     // These change the manifest, which the plan alone decides.
@@ -75,7 +81,7 @@ fn apk_builds_one_library_per_abi_and_shares_the_dex() {
 exec 3>/dev/null
 app_dir=$PWD root=$PWD installed=0 export_kit= play_input= all_features=0
 profile=host-dev rust_queries=0 android_lock= links= jni_map_file= cargo_feature_flags= rustflags=
-ndk=ndk ndk_host=host api_level=29 ar_bin=ar nv_stage=modules drawn= has_uniform=0 has_app_code=0 storage=$PWD compiled=compiled
+ndk=ndk ndk_host=host api_level=29 ar_bin=ar nv_stage=modules drawn= has_uniform=0 has_app_code=0 storage=$PWD compiled=compiled last_features=features
 require_ndk() {{ :; }}
 run_locked_cdylib_build() {{
     case "$*" in

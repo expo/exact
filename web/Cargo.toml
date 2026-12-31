@@ -27,7 +27,7 @@ url = "2"
 icu_casemap = { version = "2.3", default-features = false, features = ["compiled_data"] }
 icu_normalizer = { version = "2.3", default-features = false, features = ["compiled_data"] }
 exact-location = { path = "../location" }
-contract = { path = "../contract/cli" }
+contract = { path = "../contract/cli", features = ["exact-delivery"] }
 contract-lower = { path = "../contract/lower" }
 contract-syntax = { path = "../contract/syntax" }
 contract-types = { path = "../contract/types" }
@@ -48,6 +48,7 @@ exact-module-schema = { path = "../modules/schema" }
 exact-js-api = { path = "../js/api" }
 exact-js-ts-build = { path = "../js/ts-build" }
 exact-library-build = { path = "../app-library/build" }
+exact-library-session = { path = "../app-library/session", features = ["host-load"] }
 exact-slab = { path = "../app-library/slab", features = ["plan"] }
 exact-pkg-clipboard = { path = "../modules/packages/clipboard" }
 exact-plan = { path = "../plan" }
@@ -86,6 +87,7 @@ name = "events"
 path = "tests/events.rs"
 
 [dev-dependencies]
+caltrain-schedule = { path = "../apps/caltrain/schedule" }
 exact-slab = { path = "../app-library/slab", features = ["plan", "test-golden"] }
 brotli = "9"
 contract-difftest = { path = "../semantics/difftest" }

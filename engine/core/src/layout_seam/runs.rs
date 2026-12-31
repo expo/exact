@@ -55,6 +55,9 @@ impl crate::Turn<'_> {
                     &mut s.layout_links.driver,
                 )?;
             } else if let Some(driver) = s.layout_links.driver.as_mut() {
+                if s.layout.pending_paragraph.get() == Some(id) {
+                    s.layout.pending_paragraph = CompactSlot::NONE;
+                }
                 driver.set_text_runs(id, None)?;
                 s.layout.needs_flush = true;
             }
@@ -199,10 +202,20 @@ impl LayoutSeam {
         root
     }
 
-    /// The output of a row. A run shrinks by as much as its paragraph.
+    /// The output of a row. A run shrinks by as much as its paragraph, and a version of a
+    /// `-exact-view-that-fits` box that layout did not choose has no display.
     pub(super) fn row_output(&self, row: &LayoutRow, style: &ComputedStyle) -> LayoutOutput {
-        #[cfg_attr(not(exact_text_fit), allow(unused_mut))]
+        #[cfg_attr(not(any(exact_text_fit, exact_view_that_fits)), allow(unused_mut))]
         let mut output = row.output_with_style(style);
+        #[cfg(exact_view_that_fits)]
+        if !row.participates
+            && !row.kind.is_top_layer()
+            && (row.parent)
+                .and_then(|parent| self.rows.get(parent))
+                .is_some_and(|parent| parent.style.get().view_that_fits())
+        {
+            output.display = crate::style_ir::Display::None;
+        }
         #[cfg(exact_text_fit)]
         if let Some(root) = (row.parent)
             .filter(|_| is_text_slot(row.kind))
@@ -215,6 +228,22 @@ impl LayoutSeam {
             output.font_size = points::shrunk_size(own, root.shrunk, from);
         }
         output
+    }
+
+    /// Mark the children of a box that becomes a `-exact-view-that-fits` box or stops being one.
+    /// `row_output` reads that of the box.
+    #[cfg(exact_view_that_fits)]
+    pub(super) fn touch_versions(
+        &mut self,
+        owner: SlotId,
+        j: &mut TxnJournal,
+    ) -> Result<(), CoreFault> {
+        let mut next = self.row(owner)?.first.get();
+        while let Some(id) = next {
+            j.before_layout(id, &mut self.rows)?;
+            next = self.row(id)?.next.get();
+        }
+        Ok(())
     }
 
     /// Mark the runs of a paragraph that shrinks to another size.
@@ -327,23 +356,47 @@ impl LayoutSeam {
         Ok(())
     }
 
-    /// Rebuilds the outermost enclosing text paragraph's `OwnedTextRun` list when
-    /// `slot` participates in a nested multi-run paragraph. O(1) no-op on ordinary
-    /// single-run text nodes and non-text containers.
+    /// Mounting a paragraph visits its children in order. Keep just its root until the
+    /// next paragraph or layout read so the driver never journals each longer prefix.
     pub(super) fn sync_paragraph_runs(
         &mut self,
         slot: SlotId,
         was_child_of: Option<SlotId>,
+        j: &mut TxnJournal,
+        driver: &mut Option<Box<dyn LayoutDriver>>,
+    ) -> Result<(), CoreFault> {
+        if cfg!(exact_text_root) {
+            return Ok(());
+        }
+        let Some(para) = self.paragraph_root(was_child_of.unwrap_or(slot)) else {
+            return Ok(());
+        };
+        if self.pending_paragraph.get() == Some(para) {
+            return Ok(());
+        }
+        let row = self.row(para)?;
+        #[cfg(exact_markdown_runs)]
+        let plain = !row.markdown;
+        #[cfg(not(exact_markdown_runs))]
+        let plain = true;
+        if plain && row.first.is_none() && was_child_of.is_none() {
+            return Ok(());
+        }
+        self.flush_paragraph(j, driver)?;
+        self.pending_paragraph = CompactSlot::some(para);
+        self.needs_flush = true;
+        Ok(())
+    }
+
+    pub(super) fn flush_paragraph(
+        &mut self,
         _j: &mut TxnJournal,
         driver: &mut Option<Box<dyn LayoutDriver>>,
     ) -> Result<(), CoreFault> {
         if cfg!(exact_text_root) {
             return Ok(());
         }
-        let Some(para) = was_child_of
-            .and_then(|p| self.paragraph_root(p))
-            .or_else(|| self.paragraph_root(slot))
-        else {
+        let Some(para) = core::mem::take(&mut self.pending_paragraph).get() else {
             return Ok(());
         };
         let Some(prow) = self.rows.get(para) else {
@@ -354,12 +407,7 @@ impl LayoutSeam {
             if let Some(d) = driver.as_mut() {
                 let runs = self.read_markdown(prow)?;
                 d.set_text_runs(para, Some(runs.into_boxed_slice()))?;
-                self.needs_flush = true;
             }
-            return Ok(());
-        }
-        // Fast path: plain single-run text with no children and not recovering from child unmount.
-        if prow.first.is_none() && was_child_of.is_none() {
             return Ok(());
         }
         let para_color = prow.style.get().color;
@@ -384,7 +432,6 @@ impl LayoutSeam {
         if let Some(d) = driver.as_mut() {
             d.set_text_runs(para, payload)?;
         }
-        self.needs_flush = true;
         Ok(())
     }
 }

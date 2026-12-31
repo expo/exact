@@ -1,4 +1,4 @@
-check = "cargo test --manifest-path game/Cargo.toml --release -p exact-game-asset-bake --test transport -- --ignored --nocapture"
+check = "cargo test --manifest-path game/Cargo.toml --release -p exact-game-asset-bake --test all transport:: -- --ignored --nocapture"
 
 gate = false
 daily = true

@@ -912,6 +912,7 @@ extension ExactSDKHost: ModuleServiceLifetime {}
       if method == "start" || method == "run" {
         args["cwd"] = NSNull()
         args["env"] = NSNull()
+        args["timeoutMs"] = NSNull()
         if method == "start" && args["input"] == nil { args["input"] = NSNull() }
       }
       let input = try JSONSerialization.data(withJSONObject: args)
@@ -1378,7 +1379,7 @@ fn a_rust_provider_cannot_handle_launch_or_spotlight() {
 }
 
 #[test]
-fn a_reader_takes_pictures_from_a_swift_provider_on_the_mac() {
+fn a_reader_requires_a_swift_picture_provider_on_both_apple_hosts() {
     let app = tempfile::tempdir().unwrap();
     write(
         app.path(),
@@ -1402,9 +1403,5 @@ fn a_reader_takes_pictures_from_a_swift_provider_on_the_mac() {
     let error = super::super::local::macos(&plan, app.path()).err().unwrap();
     assert_eq!(error, "Use a Swift provider for `fetch=` in local/notes.");
     let refusals = crate::admit_ios_plan(&plan, app.path(), false).unwrap_err();
-    let remedy = "Put the pictures into the page as data: addresses on this host";
-    assert!(
-        refusals.iter().any(|r| r.message.contains(remedy)),
-        "{refusals:?}"
-    );
+    assert!(refusals.iter().any(|r| r.message == error), "{refusals:?}");
 }

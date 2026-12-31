@@ -1,5 +1,5 @@
+use super::super::findings;
 use super::{Probe, Timed, compile, timed};
-use crate::findings;
 use exact_engine_api::{Cause, Deadlines, Engine, Event, Verdict};
 use exact_explore_engine::{Harness, Prepared, Subject};
 use exact_model::{

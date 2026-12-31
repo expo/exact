@@ -173,8 +173,18 @@ impl Session {
     // A single drain owns both carriers. Giving either carrier the whole queue would
     // consume the other carrier's replies in apps using both Kotlin and TypeScript.
     pub(crate) fn pump_with_local_calls(&mut self, now_ms: u64) {
-        for _ in 0..16 {
-            self.engine.sync_auth_fence();
+        for _round in 0..16 {
+            let fenced = self.engine.sync_auth_fence();
+            #[cfg(feature = "data-actor")]
+            if _round == 0 {
+                if let Some(actor) = &mut self.data_actor {
+                    actor.drain(&mut self.engine);
+                }
+            }
+            #[cfg(exact_app_library)]
+            self.sync_app_libraries_account(fenced);
+            #[cfg(not(exact_app_library))]
+            let _ = fenced;
             #[cfg(all(exact_app_http, feature = "ibex-carrier"))]
             let mut progressed = self.drain_app_http();
             #[cfg(not(all(exact_app_http, feature = "ibex-carrier")))]
@@ -260,18 +270,30 @@ impl Session {
                 }
                 progressed = true;
             }
+            #[cfg(feature = "data-actor")]
+            if let Some(actor) = &mut self.data_actor {
+                progressed |= actor.reconcile(&mut self.engine);
+            }
             if !progressed {
                 break;
             }
         }
     }
 
-    /// Whether the call has its answer now. Otherwise a worker or a module gives one later.
+    /// Whether a synchronous answer or reset needs another pump round.
     pub(crate) fn answer_by_script(
         &mut self,
         call: exact_engine_api::Call<Capability>,
         activated: u64,
     ) -> bool {
+        #[cfg(feature = "data-actor")]
+        if let Some(actor) = self.data_actor.as_mut().filter(|a| a.owns(&call.source)) {
+            if let Some(app) = &self.ibex {
+                return actor.issue(&mut self.engine, app, call);
+            }
+            let _ = self.engine.deliver(&call.capability, unavailable());
+            return true;
+        }
         #[cfg(all(exact_app_http, feature = "ibex-carrier"))]
         let Some(call) = self.send_app_http(call, activated) else {
             return false;
@@ -342,6 +364,13 @@ impl Session {
         };
         std::iter::successors(Some((at.node, at.generation)), around)
             .find(|&(node, generation)| self.engine.node_generation(node) == Some(generation))
+    }
+
+    /// A refused refresh signs out without an exactSignOut mutation to settle.
+    pub fn account_signed_out(&mut self, now_ms: u64) {
+        self.engine.enable_accounts();
+        let _ = self.engine.refresh_terminal_sources(&["exactAccount"]);
+        self.pump_loader(now_ms);
     }
 
     /// Pending local work, omitting calls whose owner retired before dispatch.
@@ -478,6 +507,10 @@ impl Session {
         let verdict = self.engine.deliver(&cap, reply);
         if changed {
             let _ = self.engine.refresh_terminal_sources(&["exactAccount"]);
+            #[cfg(exact_app_library)]
+            if matches!(verdict, Verdict::Queued | Verdict::Accepted) {
+                self.sync_app_libraries_account(true);
+            }
         }
         self.pump_loader(now_ms);
         matches!(verdict, Verdict::Queued | Verdict::Accepted)

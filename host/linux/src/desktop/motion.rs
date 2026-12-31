@@ -12,8 +12,10 @@ use gtk4::graphene::Point;
 use std::fmt::Write;
 use std::rc::Weak;
 
-mod ends;
-use ends::{tracks, Ends};
+use crate::host::motion_ends::{tracks, Ends, Track};
+
+#[cfg(feature = "uniform")]
+mod drawn;
 
 /// The values a box is styled with, and how it comes to them.
 #[derive(Clone, PartialEq)]
@@ -230,6 +232,9 @@ pub(super) trait Play {
     fn follow(&self, motions: Vec<(u32, u32)>);
     /// What a gesture calls with the translation it gives its element, also when it ends.
     fn dragged(&self) -> Dragged;
+    /// What the uniform renderer asks for what boxes have on the way to what the page has.
+    #[cfg(feature = "uniform")]
+    fn plays(&self) -> Rc<dyn uniform::Plays>;
 }
 
 pub(super) type Dragged = Rc<dyn Fn(Target, [f64; 2])>;
@@ -264,9 +269,12 @@ impl Lifted {
     }
 }
 
-/// The widget of a menu that a box around it can hide.
+/// The widget of a menu that its `visibility` or a box around it can hide.
 struct Veiled {
+    key: u64,
     widget: Widget,
+    /// The GTK popover around a hint, which draws a surface of its own.
+    surface: Option<Widget>,
     around: Vec<(u64, Option<bool>)>,
     /// The app keeps it from a screen reader, also while it is visible.
     unread: bool,
@@ -275,13 +283,21 @@ struct Veiled {
 impl Veiled {
     /// A frame gives the widget its state again, so what is hidden hides again after each.
     fn hide(&self, hidden: bool) {
-        if !hidden && self.widget.is_child_visible() {
-            return;
+        // A menu that its keyframes hid while it was hidden here gets no focus back from them.
+        if hidden || !self.widget.is_child_visible() || !self.widget.can_focus() {
+            self.widget.set_child_visible(!hidden);
+            self.widget.set_can_focus(!hidden);
+            let state = gtk4::accessible::State::Hidden(hidden || self.unread);
+            native::spoken(&self.widget).update_state(&[state]);
         }
-        self.widget.set_child_visible(!hidden);
-        self.widget.set_can_focus(!hidden);
-        let state = gtk4::accessible::State::Hidden(hidden || self.unread);
-        native::spoken(&self.widget).update_state(&[state]);
+        self.surface(hidden);
+    }
+
+    fn surface(&self, hidden: bool) {
+        if let Some(surface) = &self.surface {
+            surface.set_opacity(if hidden { 0. } else { 1. });
+            surface.update_state(&[gtk4::accessible::State::Hidden(hidden)]);
+        }
     }
 }
 
@@ -302,6 +318,12 @@ pub(super) struct Moved {
     /// The opacity and the scale at rest that the style sheet draws, because they change under
     /// the pointer.
     styled: [Option<Value>; 2],
+    /// Where the states of elements put what the player brings there.
+    #[cfg(feature = "uniform")]
+    stated: Vec<uniform::End>,
+    /// The opacity at rest.
+    #[cfg(feature = "uniform")]
+    opacity: Value,
     cover: native::Background,
     /// The `can-focus` that the widget gets back when its `visibility` no longer hides it.
     hidden: Option<bool>,
@@ -311,6 +333,8 @@ pub(super) struct Moved {
     unread: bool,
     /// GTK last placed the widget away from its layout.
     posed: Cell<bool>,
+    /// The uniform renderer draws the box, and the widget shows nothing itself.
+    drawn: bool,
     kept: bool,
     exit: Animations,
     around: Option<Box<Element>>,
@@ -354,6 +378,7 @@ struct Look {
     dark: bool,
     unread: bool,
     shell: Option<Shell>,
+    drawn: bool,
 }
 
 impl Look {
@@ -412,7 +437,10 @@ impl Moved {
             }
             return;
         }
-        self.shown[SLOTS.iter().position(|s| *s == slot).unwrap()] = value;
+        let Some(at) = SLOTS.iter().position(|s| *s == slot) else {
+            return;
+        };
+        self.shown[at] = value;
         match slot {
             Slot::Opacity => {
                 let shown = if self.styled[0] == Some(value) {
@@ -510,7 +538,7 @@ impl Moved {
         let [opacity, _, scale, _, colour, ink] = self.shown;
         let fill = u32::from_be_bytes(colour.to_rgba8());
         let mut cover = String::new();
-        if fill != self.paint.background_light {
+        if fill != self.paint.background_light && !self.drawn {
             write!(cover, "background: #{fill:08x};").unwrap();
             // A box at rest without a fill has no corners of its own.
             native::push_radii(&mut cover, &self.paint);
@@ -518,6 +546,7 @@ impl Moved {
         if self
             .ink
             .is_some_and(|rest| rest.to_rgba8() != ink.to_rgba8())
+            && !self.drawn
         {
             let ink = u32::from_be_bytes(ink.to_rgba8());
             write!(cover, "color: #{ink:08x};").unwrap();
@@ -581,30 +610,35 @@ impl Moved {
                 root.allocate(width, height, -1, Some(place.clone()));
             }
         }
-        let mut transform = placed
+        let transform = placed
             .translate(&Point::new(
                 part(by.x, by.z, wide) + origin[0],
                 part(by.y, by.w, high) + origin[1],
             ))
             .rotate(turn.x as f32)
             .scale(scale.x as f32, scale.y as f32);
-        let [a, b, c, d, x, y] = self.matrix;
-        let area = a * d - b * c;
-        // `reveal` hides a box without an area.
-        if self.matrix != IDENTITY && area != 0. {
-            let (angle, wide) = (b.atan2(a), a.hypot(b));
-            // GTK draws these sharp, and a bare matrix through a texture.
-            transform = transform
-                .translate(&Point::new(x, y))
-                .rotate(angle.to_degrees())
-                .skew(((a * c + b * d) / area).atan().to_degrees(), 0.)
-                .scale(wide, area / wide);
-        }
+        let transform = turned(transform, self.matrix);
         let transform = transform.translate(&Point::new(-origin[0], -origin[1]));
         let (width, height) = (w.allocated_width(), w.allocated_height());
         w.allocate(width, height, w.allocated_baseline(), Some(transform));
         parent.queue_draw();
     }
+}
+
+/// Adds a matrix to a transform.
+pub(super) fn turned(at: gsk::Transform, matrix: Affine) -> gsk::Transform {
+    let [a, b, c, d, x, y] = matrix;
+    let area = a * d - b * c;
+    // `reveal` hides a box without an area.
+    if matrix == IDENTITY || area == 0. {
+        return at;
+    }
+    let (angle, wide) = (b.atan2(a), a.hypot(b));
+    // GTK draws these sharp, and a bare matrix through a texture.
+    at.translate(&Point::new(x, y))
+        .rotate(angle.to_degrees())
+        .skew(((a * c + b * d) / area).atan().to_degrees(), 0.)
+        .scale(wide, area / wide)
 }
 
 struct State {
@@ -615,7 +649,13 @@ struct State {
     menus: Vec<Veiled>,
     still: bool,
     /// Only for an app with an action that awaits a motion.
-    ends: Option<Box<Ends>>,
+    ends: Option<Box<(Sender<Action>, Ends)>>,
+}
+
+/// What the box plays now.
+fn played(engine: &Engine, boxes: &HashMap<u64, Moved>, key: u64) -> Vec<Track> {
+    let moved = boxes.get(&key);
+    moved.map_or_else(Vec::new, |m| tracks(engine, key, &SLOTS, m.list.as_ref()))
 }
 
 impl State {
@@ -730,6 +770,11 @@ impl State {
     /// Hide each menu that a box around it hides now. The style answers for a box without a record.
     fn veil_menus(&self) {
         for menu in &self.menus {
+            // `veil` has hidden or emptied a menu that nests.
+            if (self.boxes.get(&menu.key)).is_some_and(|m| m.nest.is_some()) {
+                menu.surface(!menu.widget.is_child_visible());
+                continue;
+            }
             // A nested box already carries the visibility it inherits, even when hollow.
             let visible = menu.around.iter().find_map(|(key, style)| {
                 let Some(moved) = self.boxes.get(key) else {
@@ -755,24 +800,27 @@ impl State {
     }
 
     /// What the box plays, if an action can await it.
-    fn tracks(&self, key: u64) -> Vec<ends::Track> {
+    fn tracks(&self, key: u64) -> Vec<Track> {
         match self.ends {
-            Some(_) => tracks(&self.engine, key, self.boxes.get(&key)),
+            Some(_) => played(&self.engine, &self.boxes, key),
             None => Vec::new(),
         }
     }
 
     /// Note what a change of the box started or took over.
-    fn changed(&mut self, key: u64, before: Vec<ends::Track>) {
+    fn changed(&mut self, key: u64, before: Vec<Track>) {
         let after = self.tracks(key);
         if let Some(ends) = &mut self.ends {
-            ends.change(key, before, after);
+            ends.1.change(key, before, after);
         }
     }
 
     fn report(&mut self) {
         if let Some(ends) = &mut self.ends {
-            ends.report(&self.engine, &self.boxes);
+            let (engine, boxes) = (&self.engine, &self.boxes);
+            for ended in ends.1.report(|key| played(engine, boxes, key)) {
+                let _ = ends.0.send(Action::Moved(ended));
+            }
         }
     }
 
@@ -846,7 +894,7 @@ pub(super) fn player(window: &Window, ends: Option<Sender<Action>>) -> Rc<Player
             sources: Default::default(),
             menus: Vec::new(),
             still,
-            ends: ends.map(|input| Box::new(Ends::new(input))),
+            ends: ends.map(|input| Box::new((input, Ends::default()))),
         }),
         tick: Cell::default(),
         wake: Cell::default(),
@@ -902,7 +950,8 @@ impl Player {
         let now = now.max(state.engine.now());
         state.engine.present_frame(now).ok()?;
         state.engine.advance(now).ok()?;
-        if state.draw() {
+        // The stage of the uniform renderer looks after each layout for what has changed.
+        if state.draw() || cfg!(feature = "uniform") {
             self.request_pose();
         }
         state.inherit(Some(now));
@@ -916,7 +965,7 @@ impl Player {
             .next_change()
             .into_iter()
             .chain(state.next_turn())
-            .chain(state.ends.as_ref().and_then(|e| e.next(&state.engine)));
+            .chain(state.ends.as_ref().and_then(|e| e.1.next(&state.engine)));
         let next = ends.chain(changes).reduce(f64::min);
         drop(borrowed);
         discard(gone);
@@ -982,7 +1031,7 @@ impl Player {
             !state.engine.quiescent()
                 || state.boxes.values().any(|m| m.leaving.is_some())
                 || state.next_turn().is_some()
-                || state.ends.as_ref().is_some_and(|e| e.waits())
+                || state.ends.as_ref().is_some_and(|e| e.1.waits())
         };
         let Some(window) = window.filter(|_| busy) else {
             return;
@@ -1030,7 +1079,10 @@ impl Player {
         let live = state.boxes.iter().filter(|(_, m)| m.leaving.is_none());
         let keys: Vec<_> = live.map(|(key, _)| *key).collect();
         for key in keys {
-            for slot in SLOTS {
+            let slots = SLOTS.into_iter();
+            #[cfg(feature = "uniform")]
+            let slots = slots.chain(uniform::SIDES);
+            for slot in slots {
                 if let Some(target) = state.engine.target(key, slot).filter(|_| still) {
                     let _ = state.engine.snap(key, slot, target);
                 }
@@ -1065,6 +1117,7 @@ impl Player {
             dark,
             unread,
             mut shell,
+            drawn,
         } = look;
         let key = key(target);
         let mut state = self.state.borrow_mut();
@@ -1102,6 +1155,12 @@ impl Player {
                 leaving: None,
                 paint,
                 styled,
+                #[cfg(feature = "uniform")]
+                stated: before
+                    .as_mut()
+                    .map_or(vec![], |m| std::mem::take(&mut m.stated)),
+                #[cfg(feature = "uniform")]
+                opacity,
                 ink,
                 hidden: before.as_ref().and_then(|m| m.hidden),
                 nest: motion.nest.as_ref().map(|_| {
@@ -1114,6 +1173,7 @@ impl Player {
                 }),
                 unread,
                 posed: Cell::new(before.as_ref().is_some_and(|m| m.posed.get())),
+                drawn,
                 list: track,
                 matrix: IDENTITY,
                 origin: motion.origin,
@@ -1146,6 +1206,8 @@ impl Player {
             if property == Slot::Visibility && visible.is_none() {
                 continue;
             }
+            #[cfg(feature = "uniform")]
+            let value = state.boxes[&key].stated(property).unwrap_or(value);
             let _ = state.engine.observe(Change {
                 node: key,
                 property,
@@ -1153,6 +1215,8 @@ impl Player {
                 velocity: None,
             });
         }
+        #[cfg(feature = "uniform")]
+        state.edge(key);
         if resized {
             let _ = (state.engine).snap(key, Slot::Translate, motion.translate);
         }
@@ -1186,28 +1250,31 @@ impl Player {
 impl Play for Rc<Player> {
     fn place(&self, c: &Control, widget: &Widget) {
         let Some(motion) = &c.motion else { return };
+        // The surface that GTK draws around a hint cannot empty.
+        let root = (c.meta.popover.as_ref()).is_some_and(|p| p.target.is_none());
+        let hint = root && widget.ancestor(gtk4::Popover::static_type()).is_some();
+        let hollows = c.kind == Kind::Box && !hint && native::hollows(widget);
         let opacity = Look::opacity(c.meta.opacity);
         let look = Look {
             size: (c.rect.w, c.rect.h),
             paint: c.background.unwrap_or_default(),
             opacity,
-            ink: (c.kind == Kind::Text)
+            ink: (c.kind == Kind::Text || native::drawn(c) && native::hover::inked(c))
                 .then(|| colour(c.ink.unwrap_or_else(|| inherited(c, widget)))),
             styled: c.hover.as_ref().map_or([None; 2], |h| {
                 [
-                    h.fades().then_some(opacity),
+                    native::hover::fades(c).then_some(opacity),
                     h.scales().then_some(motion.scale),
                 ]
             }),
             dark: c.palette.dark,
             unread: c.hidden,
-            shell: (motion.nest.is_some() && c.kind == Kind::Box && native::hollows(widget)).then(
-                || Shell {
-                    hollow: false,
-                    name: if c.name.is_empty() { &c.title } else { &c.name }.clone(),
-                    focusable: c.meta.tab_index == Some(0) && !c.hidden,
-                },
-            ),
+            shell: (motion.nest.is_some() && hollows).then(|| Shell {
+                hollow: false,
+                name: if c.name.is_empty() { &c.title } else { &c.name }.clone(),
+                focusable: c.meta.tab_index == Some(0) && !c.hidden,
+            }),
+            drawn: native::drawn(c),
         };
         self.take(c.target, motion, widget, look);
     }
@@ -1229,6 +1296,7 @@ impl Play for Rc<Player> {
             dark: dialog.dark,
             unread: false,
             shell: None,
+            drawn: false,
         };
         self.take(dialog.target, motion, card, look);
     }
@@ -1243,7 +1311,7 @@ impl Play for Rc<Player> {
         };
         if let Some(ends) = &mut state.ends {
             let lost = state.boxes.iter().filter(|(_, m)| inside(m));
-            lost.for_each(|(key, _)| ends.cut(*key));
+            lost.for_each(|(key, _)| ends.1.cut(*key));
         }
         for moved in state.boxes.values_mut().filter(|m| inside(m)) {
             moved.exit = Animations::NONE;
@@ -1284,7 +1352,7 @@ impl Play for Rc<Player> {
     fn follow(&self, motions: Vec<(u32, u32)>) {
         let mut state = self.state.borrow_mut();
         if let Some(ends) = &mut state.ends {
-            ends.follow(motions);
+            ends.1.follow(motions);
         }
         state.report();
     }
@@ -1294,7 +1362,9 @@ impl Play for Rc<Player> {
         let menus = menus.into_iter().filter_map(|menu| {
             let native = widgets.get(&menu.root)?;
             Some(Veiled {
+                key: key(menu.root),
                 widget: native.widget.clone(),
+                surface: native.widget.ancestor(gtk4::Popover::static_type()),
                 around: menu.around,
                 unread: native.unread(),
             })
@@ -1325,7 +1395,7 @@ impl Play for Rc<Player> {
             if !kept {
                 engine.remove(*key);
                 if let Some(ends) = ends {
-                    ends.cut(*key);
+                    ends.1.cut(*key);
                 }
                 moved.empty(false, true);
                 moved.cover.cover(&moved.widget, String::new());
@@ -1356,7 +1426,7 @@ impl Play for Rc<Player> {
         state.inherit(None);
         let State { ends, .. } = &mut *state;
         if let Some(ends) = ends {
-            ends.commit(revision);
+            ends.1.commit(revision);
         }
         state.report();
         drop(state);
@@ -1371,6 +1441,11 @@ impl Play for Rc<Player> {
                 player.drag(source, translation);
             }
         })
+    }
+
+    #[cfg(feature = "uniform")]
+    fn plays(&self) -> Rc<dyn uniform::Plays> {
+        Rc::new(Rc::downgrade(self))
     }
 }
 

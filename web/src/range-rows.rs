@@ -10,6 +10,17 @@ use exact_plan::{
     ArmsId, BindingKind, BindingsId, Code, EventKind, NodesId, Opcode, RegionKind, Stdlib,
 };
 
+/// The field that a row key reads from the item, if it reads nothing else.
+pub(crate) fn simple_key<'a>(key: &'a str, item: &str) -> Option<&'a str> {
+    key.strip_prefix(item).filter(|path| {
+        path.is_empty()
+            || path
+                .strip_prefix('[')
+                .and_then(|s| s.strip_suffix(']'))
+                .is_some_and(|field| field.parse::<u32>().is_ok())
+    })
+}
+
 fn single_read(plan: &Plan) -> bool {
     // A single always-enabled read can start only on first use or refresh.
     // One newest-write row has at most one active entry, already in send order.
@@ -66,6 +77,12 @@ fn plain_key(plan: &Plan, row: &exact_plan::RegionsRow) -> bool {
         || ops(plan, row.subject).is_some_and(|ops| matches!(ops.as_slice(), [values @ .., list, _] if list.op == Opcode::List && values.iter().all(|i| matches!(i.op, Opcode::Number | Opcode::Bool)))))
 }
 
+// A routed list can also skip copying its enclosing frames for simple keys.
+// Keep the compact traversal used by standalone pages.
+pub(crate) fn pass_index(plan: &Plan) -> bool {
+    plan.router.is_some() && !plan.facts.development && crate::expr::indexed(plan)
+}
+
 pub(crate) fn each_runtime(plan: &Plan, source: &str, flat: bool) -> Checked<String> {
     let scoped = crate::projection::nodes::scoped_ids(plan);
     let mut rows = plan
@@ -77,52 +94,60 @@ pub(crate) fn each_runtime(plan: &Plan, source: &str, flat: bool) -> Checked<Str
         && plan.router.is_none()
         && rows.peek().is_some()
         && rows.all(|row| plain_key(plan, row));
+    let indexed = flat && pass_index(plan);
     if flat && !scoped {
-        if !plan.facts.development && crate::tx_opt::fast_scopes(plan) {
-            let (counts, out, id) = if primitive {
-                ("c", "a", "key(v,site)")
+        if indexed || !plan.facts.development && crate::tx_opt::fast_scopes(plan) {
+            let index = pick(indexed, ",i");
+            let (counts, out) = if primitive {
+                ("c", "a")
             } else {
-                ("counts", "out", "JSON.stringify(key(v,site))")
+                ("counts", "out")
             };
-            return Ok(format!("function each(rows,key,emit,site){{const {counts}=new Map(),{out}=[];for(let i=0;i<rows.length;i++){{const v=rows[i],id={id},o={counts}.get(id)||0;{counts}.set(id,o+1);const r=emit(v,id+':'+o,site);for(let j=0;j<r.length;j++){out}.push(r[j]);}}return {out};}}"));
+            let mut id = format!("key(v,site{index})");
+            if !primitive {
+                id = format!("JSON.stringify({id})");
+            }
+            return Ok(format!("function each(rows,key,emit,site){{const {counts}=new Map(),{out}=[];for(let i=0;i<rows.length;i++){{const v=rows[i],id={id},o={counts}.get(id)||0;{counts}.set(id,o+1);const r=emit(v,id+':'+o,site{index});for(let j=0;j<r.length;j++){out}.push(r[j]);}}return {out};}}"));
         }
         if primitive {
             return Ok("function each(rows,key,emit,s){const c=new Map();return rows.flatMap(v=>{const id=key(v,s),o=c.get(id)||0;c.set(id,o+1);return emit(v,id+':'+o,s);});}".into());
         }
     }
     let mut each = source.to_owned();
-    let mut emit = "return emit(v,id+':'+ordinal);";
     if primitive {
         each.patch("JSON.stringify(key(v))", "key(v)")?;
     }
+    let prefix = !flat && plan.facts.each_prefix.get();
+    let args = if indexed {
+        ",site,i"
+    } else {
+        pick(flat, ",site")
+    };
     if flat {
         each.patch("rows,key,emit)", "rows,key,emit,site)")?;
-        each.patch("key(v)", "key(v,site)")?;
-        let named = "return emit(v,id+':'+ordinal,site);";
-        each.patch(emit, named)?;
-        emit = named;
-    } else if plan.facts.each_prefix.get() {
+        if indexed {
+            each.patch("flatMap(v=>", "flatMap((v,i)=>")?;
+        }
+        each.patch("key(v)", &format!("key(v{args})"))?;
+    } else if prefix {
         each.patch("function each(rows", "function each(p,rows")?;
-        let prefixed = "return emit(v,p+id+':'+ordinal);";
-        each.patch(emit, prefixed)?;
-        emit = prefixed;
     }
-    if scoped && crate::projection::props::idref::shared_suffix(plan) {
-        // The suffix belongs to the current row. A handler can keep its own copy of the keys.
-        each.before(
-            "function each(",
-            "const $ids=[],$rowId=keys=>keys.suffix??=encodeURIComponent(JSON.stringify(keys));",
-        )?;
-        each.patch(
-            emit,
-            &format!("const outer=$ids.suffix;$ids.suffix=null;$ids.push(id+':'+ordinal);try{{{emit}}}finally{{$ids.pop();$ids.suffix=outer;}}"),
-        )?;
-    } else if scoped {
-        each.before("function each(", "const $ids=[];")?;
-        each.patch(
-            emit,
-            &format!("$ids.push(id+':'+ordinal);try{{{emit}}}finally{{$ids.pop();}}"),
-        )?;
+    if flat || prefix || scoped {
+        let row = if scoped { "k" } else { "id+':'+ordinal" };
+        let mut emit = format!("return emit(v,{}{row}{args});", pick(prefix, "p+"));
+        if scoped {
+            // The stack holds the local key. Only the emitted row takes the parent prefix.
+            let suffix = crate::projection::props::idref::shared_suffix(plan);
+            let encode = pick(
+                suffix,
+                ",$rowId=keys=>keys.suffix??=encodeURIComponent(JSON.stringify(keys))",
+            );
+            let save = pick(suffix, "const outer=$ids.suffix;$ids.suffix=null;");
+            let restore = pick(suffix, "$ids.suffix=outer;");
+            each.before("function each(", &format!("const $ids=[]{encode};"))?;
+            emit = format!("{save}const k=id+':'+ordinal;$ids.push(k);try{{{emit}}}finally{{$ids.pop();{restore}}}");
+        }
+        each.patch("return emit(v,id+':'+ordinal);", &emit)?;
     }
     if plan.facts.development && super::sources::platforms(plan) {
         each = crate::turn_work::rows(&each)?;
@@ -524,6 +549,11 @@ fn root_data(plan: &Plan) -> bool {
         && plan.derives.iter().all(|d| d.owner.is_none())
 }
 
+/// Whether [`emit`] prints the rows of this list.
+pub(crate) fn admits(plan: &Plan, id: usize) -> bool {
+    eligible(plan, id).is_some()
+}
+
 fn eligible(plan: &Plan, id: usize) -> Option<(ArmsId, Rows)> {
     plan.facts.binding_graph.get().then_some(())?;
     classify(plan, id)
@@ -706,14 +736,35 @@ fn fixed_fields(plan: &Plan, arm: ArmsId) -> bool {
     })
 }
 
+/// Whether a flat row can take its ID from the cache. Joined routes pass the frame there,
+/// shells move the row to another function and inline children share a site.
+pub(super) fn own_site(
+    plan: &Plan,
+    scope: &Scope,
+    row: Option<&crate::binding_elide::RowPlan>,
+) -> bool {
+    let own = scope.flat
+        && !crate::routes::joined(plan)
+        && matches!(row, Some(crate::binding_elide::RowPlan::Shared(..)));
+    if own {
+        plan.facts.kept_site.set(true);
+    }
+    own
+}
+
 pub(super) fn fields(
     census: &mut Census,
     scope: &Scope,
     id: usize,
     level: Option<usize>,
+    own_site: bool,
     attrs: &[String],
 ) -> String {
-    let key = level.map_or_else(|| format!("'n{id}'+k"), |i| format!("'n'+s[{i}]+k"));
+    let key = match level {
+        Some(i) => format!("'n'+s[{i}]+k"),
+        None if own_site => "_+k".to_owned(),
+        None => format!("'n{id}'+k"),
+    };
     let attrs = attrs.join(",");
     if scope.shared_press && attrs.is_empty() {
         let empty = census.view_functions.constant("Object.freeze({})", None);

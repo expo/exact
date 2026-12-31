@@ -87,14 +87,45 @@ fn the_field_says_that_it_is_markdown_and_format_carries_its_text() {
     assert_eq!(scene.formats, ["bold\n", "link\nhttps://e.dev/é", "bold\n"]);
 
     press(&mut session, &mut scene, "wrap");
+    assert_eq!(scene.reveals, [[field, 7, 48, 5, 0, 0], [0, 4, 0, 0, 0, 0]]);
+    assert_eq!(scene.formats, ["bold\n"]);
+    press(&mut session, &mut scene, "plain");
+    assert!(!shows(&scene, "note"), "markup turned off");
+}
+
+#[cfg(all(
+    exact_native,
+    exact_markdown_field,
+    exact_field_commands,
+    exact_set_range_text
+))]
+#[test]
+fn replacements_follow_format_and_precede_blur() {
+    let source = SOURCE.replace(
+        "    blur()",
+        r#"    setRangeText("note", "é", 2, 6, "end")
+    setRangeText("note", "")
+    blur()"#,
+    );
+    let mut session = boot(&source).unwrap();
+    let mut scene = wire::Mirror::default();
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    let field = scene.by_test_id("note").unwrap();
+    let wrap = scene.by_test_id("wrap").unwrap();
+    assert!(session.press(scene.revision, wrap, scene.nodes[&wrap].generation, 1));
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
     assert_eq!(
         scene.reveals,
-        [[field, 7, 48, 5, 0, 0], [0, 4, 0, 0, 0, 0]],
+        [
+            [field, 7, 96, 5, 0, 0],
+            [field, 11, 101, 2, 2, 6],
+            [field, 8, 103, 0, u32::MAX, u32::MAX],
+            [0, 4, 0, 0, 0, 0]
+        ],
         "an action that also changes the scene keeps its order"
     );
 
-    press(&mut session, &mut scene, "plain");
-    assert!(!shows(&scene, "note"), "markup turned off");
+    assert_eq!(scene.formats, ["bold\n", "é", ""]);
 }
 
 #[cfg(all(exact_native, exact_markdown_field))]
@@ -158,9 +189,63 @@ mod edits {
     fn half_a_character_is_styled_around_and_never_rewritten() {
         let mut source = units("**a** ");
         source.push(0xd83d);
-        assert_eq!(rows(&source).len(), 9, "two markers and the bold text");
+        assert_eq!(
+            rows(&source, Some(Range::new(2, 2))).len(),
+            9,
+            "two markers and the bold text"
+        );
         let edit = format(&source, Range::new(2, 3), "bold\n");
         assert_eq!(edit, Formatted::default());
+    }
+
+    #[test]
+    fn block_marks_keep_a_visible_sign() {
+        let cases = [
+            ("- item", -2),
+            ("- [ ] todo", -3),
+            ("- [x] done", -4),
+            ("> quote", -5),
+            ("---", -6),
+            ("note[^1]", 64),
+        ];
+        let actual = cases.map(|(source, _)| rows(&units(source), None));
+        for ((source, look), marks) in cases.iter().zip(&actual) {
+            assert!(
+                marks.chunks_exact(3).any(|r| r[2] == *look),
+                "{source}: {actual:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn nested_quotes_keep_each_bar() {
+        let marks = rows(&units("> > text"), None);
+        let bars: Vec<_> = marks.chunks_exact(3).filter(|r| r[2] == -5).collect();
+        assert_eq!(bars, [[0, 2, -5], [2, 4, -5]]);
+    }
+
+    #[test]
+    fn quoted_footnotes_are_dimmed_once() {
+        assert_eq!(rows(&units("> note[^1]"), None), [0, 10, 128, 0, 2, -5]);
+    }
+
+    #[test]
+    fn hidden_markers_leave_source_offsets_intact() {
+        let source = units("# Plan\n\n**bold**\n\n[x](url)");
+        for (selection, shown) in [
+            (None, "Plan\n\nbold\n\nx"),
+            (Some((3, 3)), "# Plan\n\nbold\n\nx"),
+            (Some((11, 11)), "Plan\n\n**bold**\n\nx"),
+            (Some((19, 19)), "Plan\n\nbold\n\n[x](url)"),
+            (Some((3, 18)), "# Plan\n\n**bold**\n\nx"),
+        ] {
+            let mut visible = source.clone();
+            let looks = rows(&source, selection.map(|(a, b)| Range::new(a, b)));
+            for row in looks.chunks_exact(3).rev().filter(|r| r[2] == -1) {
+                visible.drain(row[0] as usize..row[1] as usize);
+            }
+            assert_eq!(visible, units(shown), "{selection:?}");
+        }
     }
 
     /// `MarkdownFieldTest.kt` draws these rows.
@@ -169,7 +254,7 @@ mod edits {
         let page = include_str!("jvm/markdown-page.md");
         let text = units(page);
         let mut table = String::new();
-        for row in rows(&text).chunks(3) {
+        for row in rows(&text, Some(Range::new(0, text.len() as u32))).chunks(3) {
             let [start, end, look] = [row[0], row[1], row[2]];
             let covered = String::from_utf16_lossy(&text[start as usize..end as usize]);
             table += &format!("{start} {end} {look} {covered:?}\n");

@@ -22,7 +22,7 @@ final class KeyframesTest {
     private final SceneState scene = new SceneState();
     private final SceneNode page = new SceneNode(1);
     private final SceneNode box = new SceneNode(2);
-    private final Context context = new Context();
+    private final Context context = new android.app.Activity();
     private final ExactCanvasView canvas;
     private final CanvasAccessibility heard;
     /** How often the canvas asked its host for the images and other overlays. */
@@ -543,7 +543,91 @@ final class KeyframesTest {
         check(corner[0] == 40, "stopped animation did not restore the shear");
     }
 
+    private void transitionRow(String target) {
+        var text = target == null ? new byte[0] : target.getBytes(StandardCharsets.UTF_8);
+        var row = ByteBuffer.allocate(96 + text.length).order(ByteOrder.LITTLE_ENDIAN);
+        row.putInt(0x4e544f4d).putInt(1).putInt(2).putInt(0).putInt(0).putInt(0);
+        // Switch to opacity alone while keeping the style slot.
+        row.putFloat(0).putFloat(0).putFloat(1).putFloat(1).putInt(target == null ? 4 : 1024).put(new byte[24]);
+        row.putInt(0).putFloat(1).put(new byte[16]);
+        if (target != null) row.putInt(text.length).put(text);
+        CanvasMotionKt.readMotion(scene, row.flip());
+        SceneMetadataKt.rebuildGestureAncestors(scene);
+        Native.style = new double[]{0, 0, 1, 0, 1, Double.NaN, 0, 0, 1, 1, 0, Math.sqrt(3)/2, 1.5, 0, 0};
+        ListNative.calls.clear();
+        update();
+    }
+
+    private void dialogTransition() {
+        installAwning();
+        box.setFlags(FLAG_PRESSABLE | FLAG_DIALOG_ROOT);
+        var dialog = canvas();
+        dialog.setRenderRootOverride(2);
+        transitionRow("skewX(60deg)");
+        var list = BoxListsKt.list(scene.getTransforms$main(), 2);
+        check(ListNative.calls.isEmpty() && !list.getHasListSample(), "page played the dialog transition");
+        dialog.onSceneUpdated();
+        check(ListNative.calls.equals(List.of("skewX(60deg)")) && list.getHasListSample(), "missing dialog sample");
+        Native.style[9] = Double.NaN;
+        update();
+        float[] corner = {0, 80};
+        list.matrix(null, 200, 80).mapPoints(corner);
+        check(Math.abs(corner[0] - 69.282) < 0.001, "page replaced the dialog sample");
+    }
+
+    private void interruptTransition() {
+        installAwning();
+        transitionRow("none");
+        transitionRow("skewX(60deg)");
+        transitionRow(null);
+        check(ListNative.calls.equals(List.of("snap ")), "list still running " + ListNative.calls);
+        var list = BoxListsKt.list(scene.getTransforms$main(), 2);
+        check(!list.getHasListSample(), "opacity kept the list sample");
+        transitionRow("skewX(60deg)");
+        scene.setStill$main(true);
+        transitionRow("none");
+        check(ListNative.calls.get(0).equals("snap none"), "still change animated");
+        scene.setStill$main(false);
+        transitionRow("skewX(60deg)");
+        android.animation.ValueAnimator.enabled = false;
+        update();
+        android.animation.ValueAnimator.enabled = true;
+        check(ListNative.calls.contains("snap skewX(60deg)"), "reduced motion kept the transition");
+    }
+
+    private void transition() {
+        installAwning();
+        for (String target : new String[]{"skewX(60deg) scaleY(2)", "none"}) {
+            transitionRow(target);
+            check(ListNative.calls.equals(List.of(target)), "missing transition target");
+            canvas.draw(new Canvas());
+            var bounds = heard.shownBounds$main(2);
+            check(bounds != null && bounds.left == 20 && bounds.top == 20 &&
+                    bounds.right == 289 && bounds.bottom == 140, "transition bounds " + bounds);
+            check(CanvasPointerKt.hitTest(canvas, 240, 100, 0, false).getPressableId() == 2, "missed moved corner");
+            check(CanvasPointerKt.hitTest(canvas, 30, 90, 0, false).getPressableId() != 2, "hit old corner");
+        }
+    }
+
+    private void take() {
+        Native.active = false;
+        // The session starts at boot millisecond 5200. Its 1000 ms beat falls at 6200.
+        SystemClock.setElapsedRealtimeForTest(6500);
+        row("@6200:note");
+        check(canvas.gestureTransform$main(2).getTx() == 30, "late note missed 30% of the strip");
+        SystemClock.setElapsedRealtimeForTest((1L << 32) + 6700);
+        canvas.setWindowVisibilityForTest(View.INVISIBLE);
+        canvas.setWindowVisibilityForTest(View.VISIBLE);
+        check(canvas.gestureTransform$main(2).getTx() == 50, "note lost time while hidden");
+        row("@6700:note");
+        check(canvas.gestureTransform$main(2).getTx() == 0, "new take kept the previous start");
+    }
+
     static void run() {
+        new KeyframesTest().take();
+        new KeyframesTest().dialogTransition();
+        new KeyframesTest().interruptTransition();
+        new KeyframesTest().transition();
         new KeyframesTest().heldAwning(true);
         new KeyframesTest().heldAwning(false);
         new KeyframesTest().awning();
@@ -574,6 +658,11 @@ final class KeyframesNative {
 
     /** 0 for a broken row, 1 for keyframes on the clock and 2 for those on a drag. */
     static int play(long handle, long node, String wire, double now, boolean still) {
+        // A linear one-second trip of 100 dp. The Rust player samples the same trip.
+        if (wire.endsWith(":note")) {
+            double age = wire.split(":").length == 3 ? Integer.parseInt(wire.split(":")[1]) : 0;
+            Native.style = new double[]{age / 10, 0, 1, 0, 1, Double.NaN, 0, 0, 1};
+        }
         if (!wire.isEmpty()) played.add(node + " " + wire + " " + still);
         return wire.startsWith("drag") ? 2 : 1;
     }
@@ -583,5 +672,14 @@ final class KeyframesNative {
 
     static int fill(long handle, long node, int resting) {
         return fill == null ? resting : fill;
+    }
+}
+
+final class ListNative {
+    static final List<String> calls = new ArrayList<>();
+    static boolean observe(long handle, long id, String text, int curve, double duration, double delay,
+            double p1, double p2, double p3, double p4, double now) {
+        calls.add(curve == -1 ? "snap " + text : text);
+        return id == (1L << 32) + 2 && (curve == -1 && duration == 0 || curve == 0 && duration == 1);
     }
 }

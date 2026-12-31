@@ -25,6 +25,7 @@ fn main() {
     }
     println!("cargo:rustc-check-cfg=cfg(exact_box_transforms)");
     product::marked("exact_native_slots", product::code_links::NATIVE_SLOTS);
+    product::marked("exact_theme_modes", product::code_links::THEME_MODES);
     println!("cargo:rustc-check-cfg=cfg(exact_destructive_button)");
     println!("cargo:rustc-check-cfg=cfg(exact_split_detail_bar)");
     println!("cargo:rustc-check-cfg=cfg(exact_header_default)");
@@ -37,6 +38,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_tab_customization)");
     println!("cargo:rustc-check-cfg=cfg(exact_compact_tabs)");
     println!("cargo:rustc-check-cfg=cfg(exact_sidebar_content)");
+    println!("cargo:rustc-check-cfg=cfg(exact_custom_sidebar)");
     println!("cargo:rustc-check-cfg=cfg(exact_title_editor)");
     println!("cargo:rustc-check-cfg=cfg(exact_title_segments)");
     println!("cargo:rustc-check-cfg=cfg(exact_title_group)");
@@ -64,14 +66,17 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_background_layers)");
     println!("cargo:rustc-check-cfg=cfg(exact_interest)");
     println!("cargo:rustc-check-cfg=cfg(exact_android_canvas)");
+    println!("cargo:rustc-check-cfg=cfg(exact_android_frame_forms)");
     println!("cargo:rustc-check-cfg=cfg(exact_android_frames)");
     println!("cargo:rustc-check-cfg=cfg(exact_android_open_url)");
+    println!("cargo:rustc-check-cfg=cfg(exact_android_pointer_facts)");
     println!("cargo:rustc-check-cfg=cfg(exact_popovers)");
     println!("cargo:rustc-check-cfg=cfg(exact_selection_events)");
     println!("cargo:rustc-check-cfg=cfg(exact_access_focus)");
     println!("cargo:rustc-check-cfg=cfg(exact_file_error)");
     println!("cargo:rustc-check-cfg=cfg(exact_file_folders)");
     println!("cargo:rustc-check-cfg=cfg(exact_file_photos)");
+    println!("cargo:rustc-check-cfg=cfg(exact_android_file_drops)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_file_drops)");
     println!("cargo:rustc-check-cfg=cfg(exact_link_drags)");
     println!("cargo:rustc-check-cfg=cfg(exact_drag_results)");
@@ -81,6 +86,7 @@ fn main() {
     }
     println!("cargo:rustc-check-cfg=cfg(exact_paste)");
     println!("cargo:rustc-check-cfg=cfg(exact_paste_html)");
+    println!("cargo:rustc-check-cfg=cfg(exact_paste_items)");
     println!("cargo:rustc-check-cfg=cfg(exact_composition)");
     println!("cargo:rustc-check-cfg=cfg(exact_audio_reports)");
     println!("cargo:rustc-check-cfg=cfg(exact_audio_level)");
@@ -127,6 +133,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_suggestions)");
     println!("cargo:rustc-check-cfg=cfg(exact_geometry_observers)");
     println!("cargo:rustc-check-cfg=cfg(exact_list_selection)");
+    println!("cargo:rustc-check-cfg=cfg(exact_list_primary)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_type_select)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_first_click)");
     println!("cargo:rustc-check-cfg=cfg(exact_control_focus)");
@@ -182,6 +189,7 @@ fn main() {
     product::marked("exact_view_timelines", product::code_links::VIEW_TIMELINES);
     product::marked("exact_vertical_text", ".with_vertical_text()");
     product::marked("exact_accent_roles", product::code_links::ACCENT_ROLES);
+    product::marked("exact_bottom_bar", product::code_links::BOTTOM_BAR);
     product::marked("exact_translate_math", product::code_links::TRANSLATE_MATH);
     println!("cargo:rustc-check-cfg=cfg(exact_family_headings)");
     if family_headings() {
@@ -192,14 +200,26 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_scroll_drags)");
     println!("cargo:rustc-check-cfg=cfg(exact_snap_changes)");
     println!("cargo:rustc-check-cfg=cfg(exact_load_sizes)");
+    println!("cargo:rustc-check-cfg=cfg(exact_hover_pointer)");
     println!("cargo:rustc-check-cfg=cfg(exact_pointer_events)");
     println!("cargo:rustc-check-cfg=cfg(exact_pointer_samples)");
+    println!("cargo:rustc-check-cfg=cfg(exact_touch_facts)");
     println!("cargo:rustc-check-cfg=cfg(exact_android_image_events)");
     println!("cargo:rustc-check-cfg=cfg(exact_dispatch_receipt)");
     let no_std = enabled("CORE_NO_STD");
     let product = enabled("CORE_PRODUCT");
     let development = env::var_os("CARGO_FEATURE_DEVELOPMENT").is_some();
     let general = !no_std && !product;
+    println!("cargo:rustc-check-cfg=cfg(exact_lazy_keys)");
+    // Native key routes already classify the actions when the plan opens.
+    let routed = enabled("HOST_APPKIT") || enabled("KEY_ROUTES");
+    if !no_std && (!product || routed) && !(routed && enabled("NATIVE")) {
+        println!("cargo:rustc-cfg=exact_lazy_keys");
+    }
+    println!("cargo:rustc-check-cfg=cfg(exact_world_motion)");
+    if general || enabled("APPLE_WORLD") || enabled("ANDROID_WORLD") {
+        println!("cargo:rustc-cfg=exact_world_motion");
+    }
     println!("cargo:rustc-check-cfg=cfg(exact_live_streams)");
     let streams = development || env::var_os("CARGO_FEATURE_EVENT_STREAMS").is_some();
     if (general && streams) || enabled("EVENT_STREAMS") {
@@ -252,6 +272,7 @@ fn main() {
         }
         println!("cargo:rustc-cfg=exact_paste");
         println!("cargo:rustc-cfg=exact_paste_html");
+        println!("cargo:rustc-cfg=exact_paste_items");
     }
     if general {
         if enabled("NATIVE") && !uikit && !enabled("NO_SCENE_COLOURS") {

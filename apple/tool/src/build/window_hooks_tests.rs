@@ -75,6 +75,16 @@ fn placed_buttons_select_menu_commands_independently_of_shortcuts() {
 
 #[test]
 fn find_and_undo_buttons_link_only_their_own_menu_actions() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.contract");
+    std::fs::write(&path, "component App:\n  view:\n    button \"Find\" aria-keyshortcuts=\"Physical+Mod+F Physical+Mod+Z\"\n").unwrap();
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&path, "ios").unwrap()
+    else {
+        panic!()
+    };
+    assert!(crate::selection::find_button(&plan));
+    assert!(crate::selection::undo_button(&plan));
     let links = |keys: &str, reloadable| {
         let plan = contract::compile(&format!(
             "component App:\n  state keys = \"\"\n  action press:\n    keys = \"\"\n  view:\n    button \"Action\" {keys} press=press\n"
@@ -1386,6 +1396,8 @@ fn route_motion_only_links_for_a_stack_with_blocks_or_reload() {
                 let host = crate::build::canvas::Host::Standalone {
                     declares_activities: false,
                     ibex_carrier: false,
+                    app_code: false,
+                    app_direct: false,
                     app_http: false,
                     app_upload: false,
                     app_download: false,
@@ -1438,50 +1450,5 @@ fn embedded_route_motion_names_both_blocks_and_the_standalone_host() {
     }
 }
 
-#[test]
-fn scene_state_without_routes_links_only_the_record() {
-    for (marker, account_view, selected) in [
-        (" restore", false, true),
-        ("", false, false),
-        (" restore", true, false),
-    ] {
-        let plan = contract::compile(&format!(
-            "component App:\n  state selection = \"\"{marker}\n  view:\n    text selection\n"
-        ))
-        .unwrap();
-        let mut hooks = super::super::SwiftHooks {
-            account_view,
-            ..Default::default()
-        };
-        hooks.configure_window_hosts(&plan, false, false, false, false, false);
-        let mut sources = Vec::new();
-        hooks.attach_window_sources(&mut sources);
-        let mut code = String::new();
-        emit_session_hooks(&mut code, &hooks);
-        assert_eq!(
-            sources
-                .iter()
-                .any(|path| path.ends_with("SceneRecord.swift")),
-            selected
-        );
-        assert_eq!(code.contains("SceneRecord.export"), selected);
-        assert_eq!(code.contains("SceneRecord.restore"), selected);
-        let mut header = String::new();
-        let mut aliases = String::new();
-        crate::build::CapturedInputs::CLOCK_SHOWN.emit_for_host(
-            &mut header,
-            &mut aliases,
-            Default::default(),
-            false,
-            hooks.state_only_scene,
-        );
-        for name in ["export_nav", "restore_nav"] {
-            assert_eq!(header.contains(name), selected);
-            assert_eq!(aliases.contains(name), selected);
-        }
-        assert!(!aliases.contains("take_window_intent"));
-        assert!(!sources
-            .iter()
-            .any(|path| path.ends_with("Navigation.swift")));
-    }
-}
+#[path = "window_record_tests.rs"]
+mod records;

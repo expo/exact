@@ -28,6 +28,7 @@ pub(super) fn resolve_packages(
     app: &Path,
     target: Target,
     mut result: Packages,
+    bundles: Option<&mut local::IosBundles>,
 ) -> Result<Packages, ViewRefusal> {
     let mut seen = BTreeMap::new();
     check_unbound_calls(plan)?;
@@ -57,10 +58,36 @@ pub(super) fn resolve_packages(
             exact_pkg_photos::schema,
             exact_pkg_background::schema,
         );
-        let provider = local::apple_provider(app, target, plan, id, &root(), schemas)?;
-        #[cfg(test)]
-        let mut provider = provider;
-        let schema = provider.schema;
+        let mut provider = local::apple_provider(app, target, plan, id, &root(), schemas)?;
+        let mut schema = provider.schema.clone();
+        if schema.package_id == local::media::PACKAGE_ID {
+            for view in &mut schema.views {
+                let tag = local::view_tag(id, &view.name);
+                result.preview_report = exact_core_plan::native_tables::handles_view_event(
+                    plan,
+                    &tag,
+                    "settingschange",
+                );
+                result.preview_rate = contract::uses_view_prop(plan, &tag, "frameRate");
+                view.events
+                    .retain(|event| result.preview_report || event.name != "settingschange");
+                view.props
+                    .retain(|prop| result.preview_rate || prop.name != "frameRate");
+            }
+            // The record keeps the whole view and pins each compiled option apart, so an
+            // update can drop one but cannot add it.
+            for (linked, name) in [
+                (result.preview_report, "settingschange"),
+                (result.preview_rate, "frameRate"),
+            ] {
+                if linked {
+                    provider.implementations.insert(
+                        format!("{id}/{name}"),
+                        exact_module_schema::digest::sha256_hex(name.as_bytes()),
+                    );
+                }
+            }
+        }
         // A standard schema was checked as it was linked.
         if local::app_owned(id) {
             local::check_operation_modes(plan, &schema)?;
@@ -125,8 +152,8 @@ pub(super) fn resolve_packages(
             target == Target::Ios && schema.package_id == local::browser::PACKAGE_ID;
         result.purposes.extend(access.optional_purposes);
         result.purposes.extend(access.purposes);
-        if access.background_modes.iter().any(|mode| mode == "voip") {
-            transport = Some(module.clone());
+        if local::app_owned(id) && access.background_modes.iter().any(|mode| mode == "voip") {
+            transport = Some((module.clone(), schema.package_id.clone()));
         }
         result.background_modes.extend(access.background_modes);
         result.flags.extend(access.flags);
@@ -330,7 +357,7 @@ pub(super) fn resolve_packages(
         }
         #[cfg(test)]
         if schema.package_id == local::calls::PACKAGE_ID
-            && app == root().join("modules/packages/calls/tests/ios")
+            && app.starts_with(root().join("modules/packages/calls/tests/ios"))
         {
             let tests = root().join("modules/packages/calls/tests");
             provider.sources.push(tests.join("Doubles.swift"));
@@ -346,17 +373,18 @@ pub(super) fn resolve_packages(
             bindings,
         });
         if !provider.implementations.is_empty() {
-            calls.push((schema, provider.implementations));
+            calls.push((provider.schema, provider.implementations));
         }
     }
     if result.has_module("ExactCalls") {
-        let transport =
+        let (transport, id) =
             transport.ok_or_else(|| "Keep device.calls on the iOS transport.".to_owned())?;
+        result.call_transport = Some(id);
         writeln!(
             result.call_launch,
             r#"  if let module = resolve(ExactCallsProvider()) {{
-    configureCallReceiver(module, open: {{ [weak host] in
-      openCallSession(host)
+    configureCallReceiver(module, open: {{ [weak host] failed in
+      openCallSession(host, failed: failed)
     }}, audio: {{ [weak host] session, active in
       let transport = host?.module({transport}Provider()) as? ExactCallAudio
       transport?.callAudio(session, active: active)
@@ -365,10 +393,20 @@ pub(super) fn resolve_packages(
         )
         .unwrap();
         #[cfg(test)]
-        if app == root().join("modules/packages/calls/tests/ios") {
+        if app.starts_with(root().join("modules/packages/calls/tests/ios")) {
             result
                 .call_launch
-                .push_str("  simulateCall(resolve(ExactCallsProvider())!)\n");
+                .push_str("  simulateCall(resolve(ExactCallsProvider())!)");
+            if app != root().join("modules/packages/calls/tests/ios") {
+                result.call_launch.push_str(
+                    r#" { window in
+    let startup = connectingOrigin(OriginStartup())
+    startup.window = window
+    window.rootViewController = startup
+  }"#,
+                );
+            }
+            result.call_launch.push('\n');
         }
     }
     result.calls |= !result.operations.is_empty() || !result.commands.is_empty();
@@ -386,7 +424,7 @@ pub(super) fn resolve_packages(
         let manifest = contract::Manifest::read(app)?;
         exact_apple_stamp::classify::check_call_audio(plan, &manifest.json)?;
     }
-    if let Some(record) = local::release_record(app, plan, target, calls)? {
+    if let Some(record) = local::release_with_bundles(app, plan, target, calls, bundles)? {
         if record.remote_notification {
             result
                 .background_modes

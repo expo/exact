@@ -29,10 +29,22 @@ pub(super) const UNIFORM_FLAGS: &str =
 pub(super) struct Stage {
     pub files: BTreeMap<String, Vec<u8>>,
     pub packages: Vec<String>,
+    pub custom_sidebar: bool,
+    pub provider_images: bool,
+    /// A packaged picture that requires a decoder in a compiled Windows library.
+    pub decoder_for: Option<String>,
+    pub taskbar_badge: bool,
+    pub toasts: bool,
+    pub clipboard_rgba: bool,
+    pub clipboard_read_text: bool,
+    pub clipboard_rich: bool,
+    pub clipboard_kinds: bool,
+    pub clipboard_read_image: bool,
+    pub clipboard_write_image: bool,
     pub queries: Option<(exact_engine_carrier::live::Selection, Vec<String>)>,
     originals: BTreeMap<String, PathBuf>,
-    /// The providers that the program loads.
-    pub libraries: Vec<Library>,
+    /// The providers that the program loads, with the names of their packages.
+    pub libraries: Vec<(String, Library)>,
 }
 
 impl Stage {
@@ -111,9 +123,27 @@ pub fn package() -> Result<Package, String> {{
 "#,
             library.build
         );
-        self.place(schema, vec![("mod.rs", package.into_bytes())])?;
-        self.libraries.push(library);
+        let name = self.place(schema, vec![("mod.rs", package.into_bytes())])?;
+        self.libraries.push((name, library));
         Ok(true)
+    }
+
+    /// Compile the providers that a Linux program loads and put them in `output`. No picture loads
+    /// one without a decoder.
+    pub fn compile(&mut self, root: &Path, cache: &Path, output: &Path) -> Result<(), String> {
+        for (name, library) in &self.libraries {
+            library.build(root, cache, exact_toolchain_api::TARGET, output)?;
+            let path = output.join(library.file());
+            let bytes = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            if library.image_decoder(&bytes).is_none() {
+                let file = self.files.get_mut(&format!("src/{name}/mod.rs"));
+                let file = file.ok_or("a provider lost its package")?;
+                let source = String::from_utf8_lossy(file);
+                let plain = source.replace("::library(", "::library_without_decoder(");
+                *file = plain.into_bytes();
+            }
+        }
+        Ok(())
     }
 
     fn place(
@@ -134,6 +164,9 @@ pub fn package() -> Result<Package, String> {{
     pub fn identity(&self, protocol: &str) -> [u8; 32] {
         let mut digest = Sha256::new();
         digest.update(protocol);
+        if self.custom_sidebar {
+            digest.update(b"custom-sidebar");
+        }
         for (path, data) in &self.files {
             digest.update(Sha256::digest(path.as_bytes()));
             digest.update(Sha256::digest(data));

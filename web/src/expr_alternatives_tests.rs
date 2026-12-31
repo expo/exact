@@ -257,7 +257,20 @@ fn finite_rows_charge_intermediate_choices_to_the_probe() {
     };
     run(&scope).unwrap();
     assert_eq!(rows.replace(0), 32);
-    // The final expression fits in 4 KiB. Reprinting every prefix costs more.
+
+    let probe = scope.clone().probe();
+    let result = item_alternatives(&plan, &probe, 0, entry("x".into(), true)).unwrap();
+    let expected = (1..32).fold(r#""item-0""#.to_owned(), |tail, i| {
+        format!(r#"((x==="item-{i}")?"item-{i}":{tail})"#)
+    });
+    assert_eq!(result.js, expected);
+    let mut arm = &result;
+    while let Some((_, _, no)) = arm.choice.as_deref() {
+        assert!(no.choice.is_none() || no.js.is_empty());
+        arm = no;
+    }
+
+    // The final expression fits in 4 KiB. The probe charges every prefix.
     scope.budget = Some(Default::default());
     scope.spend(BUDGET - 4096).unwrap();
     assert_eq!(run(&scope).unwrap_err(), EXHAUSTED);

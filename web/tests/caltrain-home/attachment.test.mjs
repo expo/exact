@@ -60,7 +60,7 @@ for (const mode of ['release', 'development']) {
           for (const seeded of [false, true]) {
             const page = await browser.newPage();
             try {
-              const anchor = 'for(const child of node.children??node._slots.values())retireEvents(child);';
+              const anchor = 'for(let c=node.firstElementChild;c;c=c.nextElementSibling)retireEvents(c);';
               await interceptPublication(page, site.url.href, anchor,
                 'globalThis.retireVisits=(globalThis.retireVisits??0)+1;' + anchor + (seeded ? anchor : ''));
               const errors = [];
@@ -337,13 +337,16 @@ for (const mode of ['release', 'development']) {
     const results = [], text = '})([v,...items]))', changed = '})([v,...items],k))';
     try {
       for (const rows of [8, 64]) {
-        const site = serve(join(publication, `instance-key-text-${mode}-${rows}`));
+        const dir = join(publication, `instance-key-text-${mode}-${rows}`);
+        const site = serve(dir);
         try {
+          const html = inlineDevelopment(dir, await Bun.file(join(dir, 'index.html')).text());
+          const rewritten = once(html, `write(0,"${text}");`, `write(0,"${changed}");`);
           for (const seeded of [false, true]) {
             const page = await browser.newPage();
             try {
-              if (seeded) await interceptPublication(page, site.url.href,
-                `write(0,"${text}");`, `write(0,"${changed}");`);
+              if (seeded) await page.route(site.url.href, route =>
+                route.fulfill({contentType:'text/html', body:rewritten}));
               await page.goto(site.url.href);
               expect(await page.getByTestId('retained').count()).toBe(rows);
               expect(await page.getByTestId('written').textContent()).toBe('Before');

@@ -16,6 +16,12 @@ class AudioManager {
 class MediaFormat(private val values: MutableMap<String, Any>) {
     companion object {
         const val MIMETYPE_VIDEO_AVC = "video/avc"
+        const val MIMETYPE_AUDIO_AAC = "audio/mp4a-latm"
+        const val KEY_COLOR_FORMAT = "color"
+        const val KEY_I_FRAME_INTERVAL = "interval"
+        const val KEY_BIT_RATE = "bits"
+        const val KEY_AAC_PROFILE = "profile"
+        fun createAudioFormat(type: String, rate: Int, channels: Int) = MediaFormat(mutableMapOf(KEY_MIME to type))
         const val KEY_MIME = "mime"
         const val KEY_DURATION = "durationUs"
         const val KEY_FRAME_RATE = "frame-rate"
@@ -36,11 +42,13 @@ class MediaCodecList(kind: Int) {
         const val REGULAR_CODECS = 0
         /** The highest rate that the encoder takes at any size. */
         var fastest = 60
+        var minimumWidth = 0
     }
 
     /** The encoder takes 1920 × 1080 at 30 frames a second and 1280 × 720 at 60. */
     fun findEncoderForFormat(format: MediaFormat) = "encoder".takeIf {
-        format.getInteger(MediaFormat.KEY_FRAME_RATE) <= fastest && format.getInteger("width").toLong() * format.getInteger("height") * format.getInteger(MediaFormat.KEY_FRAME_RATE) <= 1920L * 1080 * 30
+        format.getInteger("width") >= minimumWidth &&
+            format.getInteger(MediaFormat.KEY_FRAME_RATE) <= fastest && format.getInteger("width").toLong() * format.getInteger("height") * format.getInteger(MediaFormat.KEY_FRAME_RATE) <= 1920L * 1080 * 30
     }
 }
 
@@ -57,6 +65,8 @@ class MediaRecorder(context: Context? = null) {
         lateinit var last: MediaRecorder
         /** How many pictures the camera delivers before the end. */
         var pictures = 299
+        var starts = 0
+        var preparations = 0
     }
 
     init { last = this }
@@ -76,7 +86,10 @@ class MediaRecorder(context: Context? = null) {
     fun setVideoSource(value: Int) {}
     fun setOutputFormat(value: Int) {}
     fun setVideoEncoder(value: Int) {}
-    fun setVideoSize(width: Int, height: Int) { size = width to height }
+    fun setVideoSize(width: Int, height: Int) {
+        size = width to height
+        surface.movieWidth = width
+    }
     fun setVideoFrameRate(value: Int) { rate = value }
     fun setVideoEncodingBitRate(value: Int) {}
     fun setAudioEncoder(value: Int) {}
@@ -90,8 +103,14 @@ class MediaRecorder(context: Context? = null) {
     fun setOnErrorListener(listener: (MediaRecorder, Int, Int) -> Unit) { failed = listener }
     fun registerAudioRecordingCallback(executor: Executor, callback: AudioManager.AudioRecordingCallback) { sound = callback }
 
-    fun prepare() { File(path).writeBytes(ByteArray(1)) }
-    fun start() { state = "recording" }
+    fun prepare() {
+        preparations++
+        File(path).writeBytes(ByteArray(1))
+    }
+    fun start() {
+        starts++
+        state = "recording"
+    }
     fun stop() {
         surface.events.add("recorder stopped")
         check(state == "recording")

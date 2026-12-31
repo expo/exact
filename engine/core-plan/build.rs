@@ -104,7 +104,7 @@ macro_rules! admission {
         field_events { $($field:literal,)* }
     ) => {
         fn styles() -> Vec<StyleId> {
-            let [inline, grid_rows, order, text_fit, face_options, text_limit, numerals, decoration_ink] = product::style_readers();
+            let [inline, grid_rows, order, text_fit, face_options, text_limit, numerals, decoration_ink, fits] = product::style_readers();
             let views = product::marked("exact_view_timelines", product::code_links::VIEW_TIMELINES);
             StyleId::ALL.into_iter()
                 .filter(|id| views || !matches!(id, StyleId::ViewTimelineName | StyleId::ViewTimelineAxis | StyleId::ViewTimelineInset))
@@ -115,6 +115,7 @@ macro_rules! admission {
                 .filter(|id| text_limit || *id != StyleId::MaxTextSize)
                 .filter(|id| numerals || *id != StyleId::ContentTransition)
                 .filter(|id| decoration_ink || !matches!(id, StyleId::TextDecorationColor | StyleId::TextUnderlineOffset))
+                .filter(|id| fits || *id != StyleId::ViewThatFits)
                 .filter(|id| inline || ![$(StyleId::$side),*].contains(id))
                 .collect()
         }
@@ -213,6 +214,7 @@ macro_rules! admission {
                 && (text_limit || $key != "style.max_text_size")
                 && (styles.contains(&StyleId::ContentTransition) || $key != "style.content_transition")
                 && (decoration_ink || !matches!($key, "style.text_decoration_color" | "style.text_underline_offset"))
+                && (styles.contains(&StyleId::ViewThatFits) || $key != "style.view_that_fits")
                 && (image_nodes || $key != "node.Image")
                 && (vectors && !lists || $key != "style.transform")
                 && (clips || !matches!($key, "node.SvgClipPath" | "node.SvgMask" | "style.svg_mask"))
@@ -345,6 +347,7 @@ fn update_kinds() {
 }
 
 fn main() {
+    product::marked("exact_action_calls", product::code_links::ACTION_CALLS);
     product::marked("exact_swipe_groups", product::code_links::SWIPE_GROUPS);
     product::marked("exact_layout_reads", product::code_links::LAYOUT_READS);
     product::marked("exact_leaf_refresh", product::code_links::LEAF_REFRESH);
@@ -360,6 +363,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_field_decorations)");
     println!("cargo:rustc-check-cfg=cfg(exact_file_error)");
     println!("cargo:rustc-check-cfg=cfg(exact_show_picker)");
+    println!("cargo:rustc-check-cfg=cfg(exact_android_file_drops)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_file_drops)");
     println!("cargo:rustc-check-cfg=cfg(exact_inline_atoms)");
     println!("cargo:rustc-check-cfg=cfg(exact_vertical_input)");
@@ -370,6 +374,10 @@ fn main() {
     product::marked("exact_visit_visible", product::code_links::VISIT_VISIBLE);
     product::fixed_boxes();
     product::marked("exact_format_hours", product::code_links::FORMAT_HOURS);
+    product::marked(
+        "exact_visibility_motion",
+        product::code_links::VISIBILITY_MOTION,
+    );
     product::marked("exact_live_time", product::code_links::LIVE_TIME);
     product::marked("exact_transitions", product::code_links::TRANSITIONS);
     product::marked("exact_first_day", product::code_links::FIRST_DAY);
@@ -513,11 +521,12 @@ fn main() {
         println!("cargo:rustc-cfg=exact_window_rotors");
     }
     println!("cargo:rustc-check-cfg=cfg(exact_list_selection)");
+    println!("cargo:rustc-check-cfg=cfg(exact_list_primary)");
     if opens_any_plan() {
         println!("cargo:rustc-cfg=exact_list_selection");
+        println!("cargo:rustc-cfg=exact_list_primary");
     }
     println!("cargo:rustc-check-cfg=cfg(exact_text_root)");
-    println!("cargo:rustc-check-cfg=cfg(exact_text_root_admission)");
     println!("cargo:rustc-check-cfg=cfg(exact_native)");
     println!("cargo:rustc-check-cfg=cfg(exact_scene_admission)");
     let native = env::var_os("CARGO_CFG_EXACT_NATIVE").is_some();

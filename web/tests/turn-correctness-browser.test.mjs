@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {beforeAll,afterAll,describe,test,expect} from 'bun:test';
 import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -27,7 +28,16 @@ function serveCase(name,mutate){
  const scripts=routeScripts();
  const site=resolve(temp,name);
  let html,boot;
- if(name==='blur-shell-release'||name.startsWith('blur-store')&&!source.includes('const loadNav=')){
+ // Sharing row keys can leave the shell too small to split into route modules.
+ const session=name==='blur-shell-release'&&source.match(/<script src="(\/assets\/session\.[0-9a-f]{12}\.js)" integrity="(sha256-[^"]+)">/);
+ if(session){
+  const [,path,integrity]=session;
+  const script=readFileSync(resolve(site,path.slice(1)),'utf8');
+  const digest=text=>'sha256-'+createHash('sha256').update(text).digest('base64');
+  expect(digest(script)).toBe(integrity);
+  boot={path,body:mutate(script)};
+  html=source.replace(integrity,digest(boot.body));
+ }else if(name==='blur-shell-release'||name.startsWith('blur-store')&&!source.includes('const loadNav=')){
   const map=JSON.parse(source.match(/<script type="importmap">([^<]+)<\/script>/)[1]);
   const text=path=>readFileSync(resolve(site,path.slice(1)),'utf8');
   const paths=Object.keys(map.integrity).filter(path=>text(path).includes('function routeReceive('));
@@ -94,7 +104,7 @@ test('stateless cache entries are bounded by mounted rows after eightfold distin
 });
 
 test('unreleased cache entries fail the same mounted-row bound',async()=>{
- const rows=[];for(const n of [8,64])rows.push(await page('lifetime',e=>churn(e,n),s=>cacheProbe(once(s,'.delete(k.slice(2));',';'))));
+ const rows=[];for(const n of [8,64])rows.push(await page('lifetime',e=>churn(e,n),s=>cacheProbe(once(s,".delete(k[0]==='d'?k:k.slice(2));",';'))));
  expect(lifetimeFailures(rows).length).toBe(2);console.info('TURN_SEED_REFUSED=unreleased stateless cache entries');
 });
 
@@ -104,7 +114,7 @@ test('the active split tab takes clicks and owns its divider in both directions'
 
 test('omitting the enclosing container navigation input fails the same tab check',async()=>{
  // The split and its panes each keep their rows until the navigation or the split's own count changes.
- const inputs=/(\bkept\('n\d+',k,\[s0,)nav,routeSplitRevision,(?=items\])/g;
+ const inputs=/(\bkept\('n\d+',k,\[s0,)nav,routeSplitRevision,(?=(?:routeOver,)?items\])/g;
  const omit=s=>{expect(s).toMatch(inputs);return s.replace(inputs,'$1');};
  expect(await page('enclosed',enclosed,s=>captureColdPanels(omit(s)))).not.toEqual(wantedEnclosed);
 });
@@ -120,10 +130,13 @@ test('a modal blocks both visits to the same split URL',async()=>{
 async function refusal(evaluate){return evaluate(`(()=>{const states=[[get('count').textContent,document.body.exact.verdict]];click('refuse');states.push([get('count').textContent,document.body.exact.verdict]);click('accept');states.push([get('count').textContent,document.body.exact.verdict]);return states;})()`)}
 const wantedRefusal=[['0','Accepted'],['0','CommitRefused'],['2','Accepted']];
 test('a refused local preparation cannot supply a later accepted version',async()=>{
- expect(await page('refusal',refusal)).toEqual(wantedRefusal);
+ for(const name of ['refusal','refusal-local'])expect(await page(name,refusal),name).toEqual(wantedRefusal);
 });
 test('keeping speculative entries is refused by the same retry outcome check',async()=>{
  expect(await page('refusal',refusal,s=>once(s,'function putBack(saved){cacheRefuse();',"function putBack(saved){if(typeof cacheUndo!=='undefined')cacheUndo=null;"))).not.toEqual(wantedRefusal);
+});
+test('sharing the saved cells with the turn is refused by the same retry outcome check',async()=>{
+ expect(await page('refusal-local',refusal,s=>once(s,'[k,{...v}]','[k,v]'))).not.toEqual(wantedRefusal);
 });
 
 async function covered(evaluate){return evaluate(`(()=>{for(const id of [0,1]){const n=get('draft-'+id);n.value='edited'+id;n.dispatchEvent(new InputEvent('input',{bubbles:true,data:n.value}));}click('other');click('remove');click('restore');click('home');return [0,1].map(id=>get('draft-'+id).value);})()`)}
@@ -683,7 +696,7 @@ for(const name of ['blur-guard-button','blur-guard-button-release']){
   const reset=['/',true,'false','/',true,[['store','/','/',true],['message','/','/',true]],[]];
   for(const arrives of [false,true])expect(await run(arrives)).toEqual([held,reset,reset,arrives]);
   const lost=['/more',true,'false','/more',false,[],[]];
-  expect(await run(false,s=>once(s,'!routeFenceNext&&(pending||routeTarget(top))','(pending||routeTarget(top))')))
+  expect(await run(false,s=>once(s,'&&!routeFenceNext,target=pop',',target=pop')))
    .toEqual([held,lost,lost,false]);
  });
  test(name+' publishes sign-out once if the destination record needs a retry',async()=>{

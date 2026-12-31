@@ -107,7 +107,10 @@ pub(super) struct CheckerWork {
     pub(super) storage: bool,
     pub(super) http: bool,
     pub(super) runtime_http: bool,
+    /// Whether a file imports `uploadProgress` from `exact:http`.
+    pub(super) upload_progress: bool,
     pub(super) reader: bool,
+    pub(super) convex: bool,
     pub(super) secrets: bool,
     /// Whether a file imports more than types from `exact:secrets`.
     pub(super) keeps: bool,
@@ -558,6 +561,7 @@ impl Stager<'_> {
             }
             self.work.direct_imports.extend(refs.direct_imports);
             self.work.direct_wildcard |= refs.direct_wildcard;
+            self.work.upload_progress |= refs.upload_progress;
             let dir = rel.parent().unwrap_or_else(|| Path::new(""));
             for path_ref in refs.reference_paths {
                 self.resolve_relative(dir, &path_ref)?;
@@ -567,6 +571,7 @@ impl Stager<'_> {
             }
             for (spec, runtime) in refs.specifiers {
                 self.work.reader |= runtime && spec == "exact:fetch";
+                self.work.convex |= runtime && crate::local::written(&spec).is_some();
                 self.work.http |= spec == "exact:fetch" || spec == crate::HTTP_CAPABILITY;
                 self.work.runtime_http |= runtime && spec == crate::HTTP_CAPABILITY;
                 self.work.keeps |= runtime && spec == exact_js_admit::secrets::IMPORT;
@@ -584,7 +589,9 @@ impl Stager<'_> {
                 {
                     continue;
                 }
-                if crate::local::generated(&spec) {
+                if let Some(source) = crate::local::written(&spec) {
+                    self.stage_written(&spec, source)?;
+                } else if crate::local::generated(&spec) {
                     *self.locals.entry(spec).or_default() |= runtime;
                 } else if spec.starts_with('.') {
                     self.resolve_relative(dir, &spec)?;
@@ -595,6 +602,38 @@ impl Stager<'_> {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Stage a package written in TypeScript where its bare imports find the app's own packages.
+    fn stage_written(&mut self, id: &str, source: &str) -> Result<(), BuildError> {
+        let rel = PathBuf::from(format!("node_modules/{id}.ts"));
+        if !self.staged.insert(rel.clone()) {
+            return Ok(());
+        }
+        let mut text = source.to_owned();
+        self.arena.reset();
+        let refs = scan_module(&self.arena, &mut text, SourceType::ts())?;
+        for (spec, _) in &refs.specifiers {
+            if spec.starts_with("exact:") || crate::local::written(spec).is_some() {
+                continue;
+            }
+            let (package, _) = split_package_specifier(spec);
+            if !self.is_existing_dir(&Path::new("node_modules").join(package)) {
+                return Err(bundle_error(format!(
+                    "`{id}` uses the `{package}` package of the app. Run `bun add {package}` in the app's folder."
+                )));
+            }
+        }
+        let dest = self.stage.join(&rel);
+        fs::create_dir_all(dest.parent().expect("a package has a scope"))?;
+        fs::write(dest, &text)?;
+        if let Some(digests) = &mut self.digests {
+            digests.insert(rel.clone(), Sha256::digest(text.as_bytes()).into());
+        }
+        self.work.account(text.len());
+        self.work.expands_types |= refs.expands_types;
+        self.queue.push_back((rel, refs));
         Ok(())
     }
 
@@ -1168,6 +1207,7 @@ struct ModuleRefs {
     specifiers: Vec<(String, bool)>,
     direct_imports: BTreeSet<String>,
     direct_wildcard: bool,
+    upload_progress: bool,
     reference_paths: Vec<String>,
     reference_types: Vec<String>,
 }
@@ -1256,6 +1296,14 @@ impl<'a> Visit<'a> for ModuleRefs {
                 }
             }
         }
+        if runtime && id == crate::HTTP_CAPABILITY {
+            self.upload_progress |= it.specifiers.iter().flatten().any(|row| match row {
+                ImportDeclarationSpecifier::ImportSpecifier(row) => {
+                    !row.import_kind.is_type() && row.imported.name() == "uploadProgress"
+                }
+                _ => true,
+            });
+        }
         self.specifiers.push((id, runtime));
     }
 
@@ -1271,6 +1319,12 @@ impl<'a> Visit<'a> for ModuleRefs {
                 }
             }
         }
+        if runtime && id == crate::HTTP_CAPABILITY {
+            self.upload_progress |= it
+                .specifiers
+                .iter()
+                .any(|row| !row.export_kind.is_type() && row.local.name() == "uploadProgress");
+        }
         self.specifiers.push((id, runtime));
     }
 
@@ -1279,6 +1333,7 @@ impl<'a> Visit<'a> for ModuleRefs {
         if !it.export_kind.is_type() && id == crate::direct::APP_CAPABILITY {
             self.direct_wildcard = true;
         }
+        self.upload_progress |= !it.export_kind.is_type() && id == crate::HTTP_CAPABILITY;
         self.specifiers.push((id, !it.export_kind.is_type()));
     }
 

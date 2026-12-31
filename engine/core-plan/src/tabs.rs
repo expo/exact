@@ -23,7 +23,13 @@ use crate::sites::{node_bindings, BindingKey};
 use crate::state::rows::{self, Failure, Patch, Program, Rows};
 use crate::vocab::PropId;
 use alloc::collections::{BTreeMap, BTreeSet};
-use alloc::{borrow::ToOwned, boxed::Box, string::String, vec, vec::Vec};
+use alloc::{
+    borrow::ToOwned,
+    boxed::Box,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
 use core::any::Any;
 use core::cell::RefCell;
 use exact_core::keyed::instances::{Instances, LocalWrites};
@@ -117,7 +123,7 @@ const FNS: rows::Fns = rows::Fns {
     reads_any: |kept, changed| match kept.downcast_ref::<TabRows>() {
         Some(t) => {
             (rows::FNS.reads_any)(t.rows.as_ref(), changed)
-                || (t.waits() && changed.iter().any(|c| t.cells.contains(c)))
+                || (!t.cells.is_disjoint(changed) && t.waits())
         }
         None => (rows::FNS.reads_any)(kept, changed),
     },
@@ -244,6 +250,10 @@ struct Mounted {
 
 /// The region's program with the plan's panels.
 struct Tabbed {
+    #[cfg(test)]
+    passes: core::cell::Cell<usize>,
+    #[cfg(test)]
+    visits: core::cell::Cell<usize>,
     forest: Box<dyn Any>,
     /// The panels' declarations, sorted.
     panels: Vec<u32>,
@@ -391,6 +401,10 @@ fn lower<const ROWS: u32, const WINDOWS: bool>(
                 || (p.node(NodesId(n)).bindings.iter()).any(|id| informs_tabs(p, id))
         });
     Ok(Box::new(Tabbed {
+        #[cfg(test)]
+        passes: Default::default(),
+        #[cfg(test)]
+        visits: Default::default(),
         read,
         forest: program,
         panels,
@@ -513,6 +527,8 @@ fn render(
     let (mut asked, mut seen) = (BTreeSet::new(), BTreeSet::new());
     let mut selects = !previous.made(ALL_MADE);
     loop {
+        #[cfg(test)]
+        tabbed.passes.set(tabbed.passes.get() + 1);
         if let Some(hook) = hook.as_deref_mut() {
             hook.begin();
         }
@@ -623,7 +639,13 @@ fn occurrence(
         sites.extend(waiting);
         let facts = facts_of(&r.nodes, tabbed, sites, &holes);
         let mut seen = tabbed.seen.borrow_mut();
-        let entry = |facts| (input.at.1.to_owned(), input.keyed.identity.clone(), facts);
+        let entry = |facts| {
+            (
+                input.at.1.to_owned(),
+                input.keyed.identity.to_string(),
+                facts,
+            )
+        };
         match (seen.as_mut(), hook.as_deref_mut().filter(|_| row)) {
             (Some(seen), Some(hook)) => {
                 seen.push(entry(facts.clone()));
@@ -761,7 +783,10 @@ impl TabRows {
         live: &mut Instances<Value>,
         reads: &mut Subscriptions<Value>,
     ) {
-        let patch = *patch.downcast::<TabPatch>().expect("a tab panels' patch");
+        let patch = match patch.downcast::<TabPatch>() {
+            Ok(patch) => *patch,
+            Err(rows) => return (rows::FNS.install)(self.rows.as_mut(), rows, live, reads),
+        };
         (rows::FNS.install)(self.rows.as_mut(), patch.rows, live, reads);
         if let Some(facts) = patch.replacement_facts {
             self.facts = facts;
@@ -874,12 +899,24 @@ fn turn(
         return Ok(None);
     };
     let mut fresh: BTreeMap<String, Facts> = addressed(seen).collect();
+    let read = !tab.cells.is_disjoint(changed);
+    let rendered = fresh.iter().any(|(at, f)| tab.facts.get(at) != Some(f));
+    // An occurrence that renders again can replace its nested rows without an
+    // order edit. Only unchanged leaves can stand for their old facts alone.
+    if !read
+        && !rendered
+        && !patch.changes_order()
+        && !fresh
+            .values()
+            .any(|f| f.nodes.iter().any(|n| n.keyed().is_some()))
+    {
+        rows.prepare_install(&mut patch, previous, true);
+        return Ok(Some(Box::new(patch)));
+    }
     let now = tab.blocks(&fresh, Some(&patch));
     let waits = now.waiting().next().is_some();
     let order = now.order;
     let moved = order != tab.order;
-    let rendered = (fresh.iter()).any(|(at, f)| tab.facts.get(at) != Some(f));
-    let read = changed.iter().any(|c| tab.cells.contains(c));
     let mut cells = None;
     // With windows, the facts kept here hold a window's rows as its last whole render saw
     // them: the windows' own pass selects over the rows as they stand.
@@ -959,6 +996,16 @@ fn facts_of(
     let mut stack: Vec<(&Node<Value>, Option<u32>, bool)> =
         nodes.iter().rev().map(|n| (n, None, true)).collect();
     while let Some((n, up, direct)) = stack.pop() {
+        #[cfg(test)]
+        tabbed.visits.set(tabbed.visits.get() + 1);
+        // The sites required to render cover the whole path to each
+        // selection input. Only the render knows the holes and row wrappers.
+        if holes.is_empty()
+            && n.declaration != crate::lists::VIEW
+            && !tabbed.read.contains(&Site::Node(n.declaration))
+        {
+            continue;
+        }
         let mut entry = Entry::default();
         for (field, value) in &n.fields {
             let read = match field {
@@ -1298,7 +1345,6 @@ impl Tree {
     }
 }
 
-/// The boot passes are read from the rows' description, which development builds keep.
 #[cfg(test)]
 #[path = "tabs_tests.rs"]
 mod tests;

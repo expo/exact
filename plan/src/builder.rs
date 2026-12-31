@@ -19,6 +19,7 @@ mod functions;
 mod routes;
 mod runs;
 mod sheets;
+mod sources;
 mod timers;
 mod visit_inputs;
 #[cfg(exact_time_zones)]
@@ -110,13 +111,14 @@ impl Hasher for BodyHasher {
     }
 
     fn finish(&self) -> u64 {
-        self.0
+        // As in CodeSlice::digest, select buckets with the high bits.
+        self.0.rotate_left(16)
     }
 }
 
 impl BodyHasher {
     fn mix(&mut self, word: u64) {
-        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
+        self.0 = (self.0.rotate_left(32) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
     }
 }
 

@@ -80,7 +80,7 @@ internal fun GestureController.sampleVisuals(now: Double): Boolean {
     /** Resolve the sampled percentages, and leave out the translation that the scene applies to [node]. */
     fun TransformState.leaveAuthored(node: SceneNode) {
         tx += node.shownWidth * sampled[6].toFloat() * 0.01f - scene.transforms.dx(node)
-        ty += node.shownHeight * sampled[7].toFloat() * 0.01f - scene.transforms.dy(node)
+        ty += node.shownHeight * sampled[7].toFloat() * 0.01f - scene.transforms.authoredDy(node)
     }
 
     var active = false
@@ -91,7 +91,7 @@ internal fun GestureController.sampleVisuals(now: Double): Boolean {
         if (binding.kind == 0) scene.nodes[id]?.let { sample.leaveAuthored(it) }
         val photo = binding.target.takeIf { binding.kind == PHOTO_HANDLE } ?: continue
         // The scene applies the authored translation of a photo to the sample.
-        if (scene.transforms.hasTransform(photo)) scene.nodes[photo]?.motion?.let {
+        if (scene.transforms.hasAuthoredTransform(photo)) scene.nodes[photo]?.motion?.let {
             sample.tx -= it.tx
             sample.ty -= it.ty
         }
@@ -109,10 +109,13 @@ internal fun GestureController.sampleVisuals(now: Double): Boolean {
             if (m.observesOpacity) setStyle(key, 3, m.opacityTiming.takeIf { animate }, now, slot.opacity)
             if (m.observesTranslate) setStyle(key, 0, m.translateTiming.takeIf { animate }, now, m.tx, m.ty, m.txPct, m.tyPct, node)
             if (m.observesRotate) setStyle(key, 2, m.rotateTiming.takeIf { animate }, now, m.rotate)
+            if (LIST_TRANSITIONS) m.list?.let { setList(handle, key, it, now, animate) }
             // Keyframes start with the first frame that shows them.
             slot.pending = KEYFRAMES && m.keyframes != null && !showsKeyframes(hostView, node)
             if (KEYFRAMES && !slot.pending) {
-                slot.follows = playKeyframes(handle, key, m.keyframes, now, !animate)
+                val wire = m.keyframes
+                val row = if (ANIMATION_START && wire != null && wire.startsWith('@')) timedKeyframes(wire) else wire
+                slot.follows = playKeyframes(handle, key, row, now, !animate)
                 slot.still = if (animate) null else slot.still ?: watchAnimators {
                     hostView.post { if (styles[id] === slot) syncFromScene() }
                 }
@@ -120,7 +123,7 @@ internal fun GestureController.sampleVisuals(now: Double): Boolean {
         }
         slot.active = Native.gestureSampleTransform(handle, key, now, sampled)
         // The page and its dialogs share the transform table. Only the canvas playing this row owns its sample.
-        if (BOX_LISTS && KEYFRAMES && !slot.pending) scene.transforms.list(id)?.sample(sampled)
+        if (BOX_LISTS && (KEYFRAMES || LIST_TRANSITIONS) && m.program != null && !slot.pending) scene.transforms.list(id)?.sample(sampled)
         if (slot.active && (!KEYFRAMES || m.keyframes == null || showsKeyframes(hostView, node))) active = true
         if (KEYFRAMES && m.keyframes != null) sampleFill(slot, node)
         val sample = slot.sample
@@ -129,7 +132,7 @@ internal fun GestureController.sampleVisuals(now: Double): Boolean {
         // The scene applies the authored translation and angle to the sample.
         if (m.observesTranslate) {
             sample.leaveAuthored(node)
-        } else if (!scene.transforms.hasTransform(id)) {
+        } else if (!scene.transforms.hasAuthoredTransform(id)) {
             sample.tx = m.tx
             sample.ty = m.ty
         }

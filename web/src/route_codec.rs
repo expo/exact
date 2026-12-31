@@ -57,6 +57,9 @@ pub(crate) struct Options {
     preserve_query_order: bool,
     pub(crate) reserve_literals: bool,
     pub(crate) stack_hash: bool,
+    /// Whether scroll boxes carry the attribute that the route session selects them by.
+    /// A page's plan keeps only its own rows, so the app's plan decides for all of them.
+    pub(crate) mark_scrollers: bool,
     numbered_queries: Vec<String>,
     /// Routes the author requires to load separately (LLP 1177.022.000 D3).
     pub(crate) separate: Vec<String>,
@@ -445,7 +448,7 @@ fn emit(spec: &CodecSpec, opening: bool) -> String {
         .collect();
     let mut data = json!({"routeRows": rows});
     let mut keys = vec!["routeRows"];
-    if !opening || has_path_params {
+    if !opening {
         keys.push("paramNames");
         data["paramNames"] = json!(param_names);
     }

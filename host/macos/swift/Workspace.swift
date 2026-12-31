@@ -262,6 +262,10 @@ final class MacWorkspace: NSObject, NSSplitViewDelegate {
     if let snapshot = host?.snapshot { sync(snapshot, whole: false, changed: [], removed: []) }
   }
 
+  func restoreDraftSelection() {
+    table?.restoreSelection()
+  }
+
   func trimForIdle() {
     compactMacDict(&bindings, floor: 32)
     table?.compact()
@@ -489,6 +493,13 @@ private final class MacDataTable: NSObject, NSTableViewDataSource, NSTableViewDe
         forRowIndexes: patches, columnIndexes: IndexSet(integersIn: 0..<table.numberOfColumns))
     }
     if previous != selected.first { applySelection() }
+  }
+
+  func restoreSelection() {
+    guard !applying, table.selectedRow != (selected.first ?? -1) else { return }
+    applying = true
+    applySelection()
+    applying = false
   }
 
   private func applySelection() {

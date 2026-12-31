@@ -30,6 +30,16 @@ fn reminder_help_names_the_linux_host_limits() {
 }
 
 #[test]
+fn midi_help_names_the_hosts_of_the_module() {
+    for name in ["requestMIDIAccess", "sendMIDI"] {
+        let text = stdout(&vocab(&[name]));
+        let help = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let hosts = "on the web and in standalone iOS, macOS and Android apps, run `exact module install midi`";
+        assert!(help.contains(hosts), "{name}: {text}");
+    }
+}
+
+#[test]
 fn search_tab_help_distinguishes_placement_from_focus() {
     let text = stdout(&vocab(&["search"]));
     let help = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -130,6 +140,10 @@ component App:
     let field = r#"textarea aria-label="Note" value="@a" atoms="mention" atomFaces=faces"#;
     let field = source.replace(r#"text "@a" markup="markdown" atoms="mention""#, field);
     let markdown = format!("{field} markup=\"markdown\"");
+    let pressed = field.replace(
+        "  view:",
+        "  action pressed(e: AtomEvent):\n    faces = []\n  view:",
+    ) + " atompress=pressed";
     let nested = source.replace("    text ", "    text:\n      text ") + " atomFaces=faces";
     for (target, source, admitted) in [
         ("ios", source, false),
@@ -141,7 +155,8 @@ component App:
         ("android", source, false),
         ("android", &format!("{source} atomFaces=faces"), true),
         ("android", &field, true),
-        ("android", &markdown, false),
+        ("android", &markdown, true),
+        ("android", &pressed, true),
         ("android", &nested, true),
         ("ios", &nested, true),
         ("web", &field, true),
@@ -370,13 +385,25 @@ fn diagnostics_and_recipes_name_no_retired_exact_mjs_tooling() {
 }
 
 #[test]
-fn web_push_lookup_names_registration_and_page_events() {
-    for name in ["subscribePush", "unsubscribePush", "pushEvents"] {
+fn push_lookup_names_registration_and_delivery() {
+    for name in [
+        "subscribePush",
+        "unsubscribePush",
+        "pushEvents",
+        "pushmessage",
+        "PushMessage",
+    ] {
         let answer = stdout(&vocab(&[name]));
         for word in [
             "notifications.push",
             "web.vapidPublicKey",
             "pushEvents",
+            "remote-notification",
+            "pushmessage",
+            "PushMessage",
+            "e.action",
+            "e.data",
+            "notification_actions",
             "APNs",
         ] {
             assert!(answer.contains(word), "{answer}");

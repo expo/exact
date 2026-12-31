@@ -114,13 +114,53 @@ impl<const SELECT: u32> Sites<SELECT> {
     }
 
     #[cfg(all(exact_native, exact_list_selection))]
-    pub(crate) fn selection_row(&self, core: &exact_core::CoreSession, id: SlotId) -> bool {
+    pub(crate) fn row_list(&self, core: &exact_core::CoreSession, id: SlotId) -> Option<u32> {
         core.layout_output(id)
             .and_then(|row| row.parent)
             .filter(|&wrapper| core.declaration(wrapper) == Some(exact_core_plan::lists::VIEW))
             .and_then(|wrapper| core.layout_output(wrapper)?.parent)
             .and_then(|list| self.site(core, list).map(|(_, site)| site.declaration))
-            .is_some_and(|declaration| self.list_selection(declaration).is_some())
+    }
+
+    #[cfg(exact_native)]
+    pub(super) fn publish_href(
+        &self,
+        core: &exact_core::CoreSession,
+        id: SlotId,
+        sides: &mut exact_scene::Sides,
+        node: u32,
+        href: String,
+        springload: bool,
+    ) -> Result<(), String> {
+        let _ = (core, id);
+        let external = !href.starts_with('/') || href.starts_with("//");
+        if external && !exact_core_plan::valid_href_scheme(&href) {
+            return Err(format!(
+                "href `{href}` needs an absolute app path or URL; write a path starting / or include the URL scheme"
+            ));
+        }
+        let springload = !external && springload;
+        let link = exact_scene::Href::new(node, external.into(), springload.into());
+        // UIKit follows an href before delivering the press with its modifiers.
+        #[cfg(all(target_os = "ios", exact_list_selection, exact_list_primary))]
+        let primary = self
+            .row_list(core, id)
+            .is_some_and(|id| self.primary_list(id));
+        #[cfg(not(all(target_os = "ios", exact_list_selection, exact_list_primary)))]
+        let primary = false;
+        if !primary {
+            insert(sides, link, href);
+        }
+        Ok(())
+    }
+
+    #[cfg(all(exact_native, exact_list_selection, exact_list_primary))]
+    pub(super) fn primary_list(&self, declaration: u32) -> bool {
+        self.plan
+            .node(exact_plan::NodesId(declaration))
+            .handlers
+            .iter()
+            .any(|h| self.plan.is_list_press(self.plan.handler(h)))
     }
 
     /// A pressed look owned by its own box follows the controls inside it.
@@ -188,9 +228,9 @@ impl<const SELECT: u32> Sites<SELECT> {
             self.repeated_reads.set(self.repeated_reads.get() + 1);
             Self::kind(
                 &self.plan,
-                Site::with_styles(&self.plan, declared, None, self.clips),
+                Site::with_styles::<SELECT>(&self.plan, declared, None, self.clips, self.stacking),
                 None,
-                self.hidden_text,
+                self.hidden_text(),
             )
             .ok()
         };
@@ -222,10 +262,15 @@ pub(super) fn header_flags<const SELECT: u32>(
     site: exact_core_plan::Site,
     row: &TextNode,
 ) -> u32 {
-    if SELECT & exact_core_plan::PROPERTY_WORDS != 0
+    let android = cfg!(exact_android_canvas);
+    if (android || SELECT & exact_core_plan::PROPERTY_WORDS != 0)
         && row.layout.is_some_and(|layout| layout.sticky_top_edge())
-        && site.declaration != exact_core_plan::lists::VIEW
-        && exact_core_plan::Site::section_header(plan, exact_plan::NodesId(site.declaration))
+        && (android
+            || site.declaration != exact_core_plan::lists::VIEW
+                && exact_core_plan::Site::section_header(
+                    plan,
+                    exact_plan::NodesId(site.declaration),
+                ))
     {
         exact_scene::flag::STICKYTOPHEADER
     } else {
@@ -234,10 +279,15 @@ pub(super) fn header_flags<const SELECT: u32>(
 }
 
 pub(super) fn custom_segments<const SELECT: u32>(role: u32, row: &TextNode) -> bool {
-    use exact_scene::Role::{Radiogroup, Tablist};
+    use exact_scene::Role;
+    let none = |mask| row.layout.is_some_and(|l| l.appearance & mask == mask & 10);
     SELECT & exact_core_plan::PROPERTY_WORDS != 0
-        && (role == Radiogroup as u32 || role == Tablist as u32)
-        && row.layout.is_some_and(|layout| layout.appearance & 3 == 2)
+        && match Role::of(role) {
+            Some(Role::Radiogroup | Role::Tablist) => none(3),
+            // A tab with a layout of its own computes to none too. Bit 3 says that the app wrote it.
+            Some(Role::Tab) => none(11),
+            _ => false,
+        }
 }
 
 // A product for one app selects its pickers, as every Android host does. An Apple host for any
@@ -274,7 +324,10 @@ pub(super) fn editor_flags(kind: Kind, row: &TextNode) -> u32 {
         };
     }
     if kind != Kind::Field {
-        return 0;
+        // The Android canvas draws a select with `appearance="none"` without its fill and arrow.
+        let plain = cfg!(all(exact_android_canvas, exact_select_control)) && kind == Kind::Select;
+        return u32::from(plain && row.layout.is_some_and(|l| l.appearance & 11 == 10))
+            * exact_scene::flag::FIELDBARE;
     }
     let multiline = row
         .properties
@@ -466,7 +519,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             if inputs.has_effect() {
                 return None;
             }
-            if crate::stacking::can_change(&self.plan, site) {
+            if site.dynamic_stacking {
                 fresh.push((id, inputs));
             }
         }
@@ -522,10 +575,11 @@ impl<const SELECT: u32> Sites<SELECT> {
         paint: &mut exact_core_plan::paint::PaintInputs<'_>,
     ) {
         let declared = |id| Some(self.site(core, id)?.1.declaration);
-        if let Some(code) = paint.round(core, &declared, row) {
-            let held = self.concentric.take();
-            let mut held = held.unwrap_or_else(|| Box::new((code, Vec::new())));
-            held.1.push(row.id);
+        if let Some(code) = paint.concentric.following() {
+            let mut held = self.concentric.take().unwrap_or_default();
+            paint.round(core, &declared, row, &held.window);
+            held.code = Some(code);
+            held.boxes.push(row.id);
             self.concentric.set(Some(held));
         }
     }
@@ -541,7 +595,6 @@ impl<const SELECT: u32> Sites<SELECT> {
         let Some(mut held) = self.concentric.take() else {
             return;
         };
-        let (code, boxes) = &mut *held;
         let (last, changed) = change.unzip();
         let declared = |id| Some(self.site(core, id)?.1.declaration);
         let differ = |id, corners: &exact_core_plan::paint::Corners| {
@@ -567,7 +620,16 @@ impl<const SELECT: u32> Sites<SELECT> {
             ];
             shown != *corners
         };
-        (code.refresh)(core, &declared, &differ, boxes, changed);
+        if let Some(code) = held.code {
+            (code.refresh)(
+                core,
+                &declared,
+                &differ,
+                &held.window,
+                &mut held.boxes,
+                changed,
+            );
+        }
         self.concentric.set(Some(held));
     }
 }

@@ -3,7 +3,7 @@ use exact_core_eval::{
 };
 use exact_plan::asm::Asm;
 use exact_plan::builder::PlanBuilder;
-use exact_plan::{Opcode, Plan, RegionKind, SlotsId, Stdlib, TypeKind, Value};
+use exact_plan::{DerivesId, Opcode, Plan, RegionKind, SlotsId, Stdlib, TypeKind, Value};
 use std::cmp::Ordering;
 use std::rc::Rc;
 
@@ -102,6 +102,46 @@ fn a_call_in_a_nested_derive_can_rule_out_sharing() {
             "{call:?}"
         );
     }
+}
+
+/// A calculation without calls shares only when it opens with a repeated input,
+/// and only while the walk of its inputs stays short.
+#[test]
+fn a_repeated_input_shares_a_short_calculation() {
+    let shares = |open: fn(&mut Asm, DerivesId), additions| {
+        let mut b = PlanBuilder::new(0, 1);
+        let ty = b.primitive(TypeKind::Number);
+        let one = b.constant(&Value::Number(1.));
+        let input = b.derive("input", ty, one);
+        b.set_derive_unsettled(input, None);
+        let mut body = Asm::new();
+        open(&mut body, input);
+        for _ in 0..additions {
+            body.number(1.).simple(Opcode::Add);
+        }
+        let body = b.code(body);
+        let total = b.derive("total", ty, body);
+        b.set_derive_unsettled(total, None);
+        let mut reader = Asm::new();
+        reader.load_derive(total).load_derive(total);
+        reader.simple(Opcode::Add);
+        let reader = b.code(reader);
+        b.derive("reader", ty, reader);
+        exact_core_eval::shares(&b.finish().unwrap())
+    };
+    let twice = |a: &mut Asm, input| {
+        a.load_derive(input).load_derive(input).simple(Opcode::Add);
+    };
+    let bound = |a: &mut Asm, input| {
+        a.load_derive(input).bind_local().load_local(0);
+        a.load_local(0).simple(Opcode::Add).drop_local();
+    };
+    let once = |a: &mut Asm, input| {
+        a.load_derive(input);
+    };
+    assert!(shares(twice, 8) && shares(bound, 8));
+    assert!(!shares(once, 8));
+    assert!(!shares(twice, 40) && !shares(bound, 40));
 }
 
 #[test]
@@ -315,9 +355,15 @@ fn concat_equality_and_order_keep_string_and_number_semantics() {
     let shared_s = Value::str_shared_for_tests("short");
     assert_eq!(equal(&inline_s, &shared_s), Some(true));
     assert!(equivalent(&inline_s, &shared_s));
-    let nan_opt = Value::some(Value::Number(f64::NAN));
-    assert_eq!(equal(&nan_opt, &nan_opt), Some(false));
-    assert!(equivalent(&nan_opt, &nan_opt));
+    for n in [f64::NAN, f64::from_bits(0xfff8_0000_0000_0042), -0.0] {
+        let option = Value::some(Value::Number(n));
+        let row = Value::record(vec![inline_s.clone(), option.clone()]);
+        let list = Value::list(vec![row.clone()]);
+        for value in [option, row, list] {
+            assert_eq!(equal(&value, &value), Some(!n.is_nan()));
+            assert!(equivalent(&value, &value));
+        }
+    }
     assert_eq!(equal(&Value::Number(-0.0), &Value::Number(0.0)), Some(true));
     assert!(!equivalent(&Value::Number(-0.0), &Value::Number(0.0)));
 
@@ -528,6 +574,29 @@ fn a_filter_copies_the_kept_prefix_only_at_the_first_rejection() {
     assert_eq!(many, one);
 }
 
+/// The list is the only allocation: short pieces stand in their values, and a text without the
+/// separator is the piece itself. An empty text has no pieces under an empty separator.
+#[test]
+fn a_split_allocates_only_its_list() {
+    let (plan, s0, s1) = test_plan();
+    let mut a = Asm::new();
+    a.load_slot(s0).load_slot(s1).call(Stdlib::Split);
+    let steps = lower(&a.finish()).unwrap();
+    let split = |text: &str, separator: &str| {
+        let mut scope = TestScope::new(vec![Value::str(text), Value::str(separator)]);
+        allocations::measure(|| run(&steps, &plan, &mut scope).unwrap())
+    };
+    let whole = "a text too long to stand in its value";
+    let (value, one, _, _) = split(whole, "\n");
+    assert_eq!(value, Value::list(vec![Value::str(whole)]));
+    let (value, many, _, _) = split(&"line\n".repeat(63), "\n");
+    let mut lines = vec![Value::str("line"); 63];
+    lines.push(Value::str(""));
+    assert_eq!(value, Value::list(lines));
+    assert_eq!(many, one);
+    assert_eq!(split("", "").0, Value::list(vec![]));
+}
+
 #[test]
 fn field_callbacks_share_the_native_loop_and_preserve_traps() {
     let plan = contract::compile(
@@ -607,6 +676,41 @@ fn selection_count_uses_includes_equality_and_charges_each_visited_item_once() {
         count(vec![Number(0.); 3], first()),
         Err(Trap::IterationLimit { .. })
     ));
+}
+
+#[test]
+fn whole_lists_keep_their_storage_and_charge_their_steps() {
+    let (plan, s0, s1) = test_plan();
+    let xs = Value::list(vec![Value::Number(-0.0), Value::Number(f64::NAN)]);
+    let empty = Value::list(Vec::new());
+    let call = |op, left, right| {
+        let mut a = Asm::new();
+        a.load_slot(s0);
+        match op {
+            Stdlib::Slice => a.number(-2.0).number(f64::MAX),
+            Stdlib::Concat => a.load_slot(s1),
+            _ => &mut a,
+        };
+        a.call(op);
+        run(
+            &lower(&a.finish()).unwrap(),
+            &plan,
+            &mut TestScope::new(vec![left, right]),
+        )
+    };
+    for (op, left, right) in [
+        (Stdlib::Slice, xs.clone(), Value::Unit),
+        (Stdlib::Concat, xs.clone(), empty.clone()),
+        (Stdlib::Concat, empty.clone(), xs.clone()),
+        (Stdlib::Flat, Value::list(vec![xs.clone()]), Value::Unit),
+    ] {
+        assert!(exact_core_eval::same(&call(op, left, right).unwrap(), &xs));
+    }
+    let too_many = vec![Value::Unit; exact_plan::bytecode::MAX_LIST_STEPS as usize + 1];
+    assert_eq!(
+        call(Stdlib::Concat, empty, Value::list(too_many)),
+        Err(Trap::IterationLimit { pc: 10 })
+    );
 }
 
 #[test]
@@ -706,5 +810,184 @@ fn retention_checks_numbers_inside_and_beside_a_measured_list() {
         let retained = scratch.run_retained(&steps, &plan, &mut scope).unwrap();
         assert!(!equivalent(&raw, &retained));
         assert!(equivalent(&exact_core_eval::one_nan(raw), &retained));
+    }
+}
+
+#[test]
+fn adjacent_bindings_charge_the_same_list_without_a_second_visit_table() {
+    let (plan, slot, _) = test_plan();
+    let mut wire = Asm::new();
+    wire.load_slot(slot).list(1);
+    let steps = lower(&wire.finish()).unwrap();
+    let mut scratch = Scratch::default();
+    // Warm the stack with a larger collection that the next binding replaces.
+    let mut scope = TestScope::new(vec![Value::list(vec![Value::Unit; 128])]);
+    scratch.run(&steps, &plan, &mut scope).unwrap();
+    let mut read = |value| {
+        scope.slots[0] = value;
+        let (answer, count, _, _) = allocations::measure(|| scratch.run(&steps, &plan, &mut scope));
+        (answer, count)
+    };
+    let row = Value::list(vec![Value::Unit; 64]);
+    let (first, cold) = read(row.clone());
+    let (second, warm) = read(row);
+    assert_eq!(first.unwrap(), second.unwrap());
+    assert!(warm < cold);
+    let page = Value::list(vec![Value::str(&"x".repeat(1024)); 1024]);
+    read(page.clone()).0.unwrap();
+    let large = Value::list(vec![page; 65]);
+    assert_eq!(read(large).0, Err(Trap::ValueTooLarge { pc: 5 }));
+}
+
+fn callback_paths(code: &[u8]) -> [Vec<Step>; 2] {
+    [
+        lower(code).unwrap(),
+        exact_core_eval::lower_linked(code, |op, _| exact_core_eval::handler(op)).unwrap(),
+    ]
+}
+
+#[test]
+fn a_measured_callback_preserves_retained_numbers_and_depth() {
+    let (plan, slot, _) = test_plan();
+    for op in [Opcode::Filter, Opcode::Map] {
+        let mut wire = Asm::new();
+        let end = wire.label();
+        wire.load_slot(slot)
+            .each_item(op, end)
+            .load_local(0)
+            .field(u16::from(op == Opcode::Filter))
+            .place(end);
+        let pc = wire.position() as usize;
+        wire.list(1);
+        let code = wire.finish();
+        for steps in callback_paths(&code) {
+            let check = |value| {
+                let row = Value::record(vec![value, Value::Bool(true)]);
+                TestScope::new(vec![Value::list(vec![row; 64])])
+            };
+            let mut scope = check(Value::Number(f64::from_bits(0xfff8_0000_0000_0001)));
+            let raw = Scratch::default().run(&steps, &plan, &mut scope).unwrap();
+            let retained = Scratch::default()
+                .run_retained(&steps, &plan, &mut scope)
+                .unwrap();
+            assert!(!equivalent(&raw, &retained));
+            assert!(equivalent(&exact_core_eval::one_nan(raw), &retained));
+
+            let mut child = Value::Unit;
+            for _ in 0..(63 - usize::from(op == Opcode::Filter)) {
+                child = Value::some(child);
+            }
+            assert_eq!(
+                Scratch::default().run(&steps, &plan, &mut check(child)),
+                Err(Trap::ValueTooDeep { pc })
+            );
+        }
+    }
+}
+
+#[test]
+fn a_whole_unicode_slice_keeps_its_storage() {
+    let (plan, _, slot) = test_plan();
+    let mut wire = Asm::new();
+    wire.load_slot(slot)
+        .number(0.)
+        .number(f64::MAX)
+        .call(Stdlib::Slice);
+    let text = Value::str("The whole text includes 漢 and 😀.");
+    let mut scope = TestScope::new(vec![Value::Unit, text.clone()]);
+    let result = run(&lower(&wire.finish()).unwrap(), &plan, &mut scope).unwrap();
+    assert!(exact_core_eval::same(&result, &text));
+}
+
+#[test]
+fn chained_callbacks_reuse_the_final_size_while_the_result_is_shared() {
+    let (plan, slot, _) = test_plan();
+    let mut wrap = Asm::new();
+    wrap.load_slot(slot).list(1);
+    let wrap = lower(&wrap.finish()).unwrap();
+    let row = |keep| {
+        let flag = Value::Bool(keep);
+        let item = Value::record(vec![Value::Number(1.), flag.clone()]);
+        Value::record(vec![item, flag])
+    };
+    let mut rows = vec![row(true); 64];
+    rows.push(row(false));
+    for ops in [[Opcode::Filter, Opcode::Map], [Opcode::Map, Opcode::Filter]] {
+        let mut wire = Asm::new();
+        wire.load_slot(slot);
+        for op in ops {
+            let end = wire.label();
+            wire.each_item(op, end)
+                .load_local(0)
+                .field(u16::from(op == Opcode::Filter))
+                .place(end);
+        }
+        let code = wire.finish();
+        for steps in callback_paths(&code) {
+            let mut scope = TestScope::new(vec![Value::list(rows.clone())]);
+            let mut scratch = Scratch::default();
+            let first = scratch.run(&steps, &plan, &mut scope).unwrap();
+            let second = scratch.run(&steps, &plan, &mut scope).unwrap();
+            // The first result still has a reader. Only the second needs a visit table.
+            let mut charge = |value| {
+                scope.slots[0] = value;
+                allocations::measure(|| scratch.run(&wrap, &plan, &mut scope).unwrap()).1
+            };
+            let warm = charge(first);
+            let cold = charge(second);
+            assert!(warm < cold, "{ops:?}: {warm} vs {cold}");
+        }
+    }
+}
+
+#[test]
+fn retention_replaces_nested_numbers_and_shares_the_clean_prefix_and_suffix() {
+    use exact_core_eval::{one_nan, same, ONE_NAN};
+    let dirty = Value::Number(f64::from_bits(0xfff8_0000_0000_0001));
+    let clean = Value::list(vec![
+        Value::Number(-0.),
+        Value::Number(f64::from_bits(ONE_NAN)),
+    ]);
+    let nested = Value::some(Value::some(Value::record(vec![
+        clean.clone(),
+        dirty.clone(),
+    ])));
+    let original = Value::list(vec![
+        clean.clone(),
+        nested,
+        clean.clone(),
+        dirty,
+        clean.clone(),
+    ]);
+    let normalized = one_nan(original);
+    let expected = Value::Number(f64::from_bits(ONE_NAN));
+    let Value::List(items) = &normalized else {
+        panic!()
+    };
+    for i in [0, 2, 4] {
+        assert!(same(&items[i], &clean));
+    }
+    let child = Value::some(Value::some(Value::record(vec![clean, expected.clone()])));
+    assert!(equivalent(&items[1], &child));
+    assert!(same(&items[3], &expected));
+    assert!(same(&normalized, &one_nan(normalized.clone())));
+}
+
+#[test]
+fn scratch_releases_a_new_list_after_each_binding() {
+    let (plan, slot, _) = test_plan();
+    let mut wire = Asm::new();
+    for _ in 0..64 {
+        wire.load_slot(slot);
+    }
+    wire.list(64);
+    let steps = lower(&wire.finish()).unwrap();
+    let mut scratch = Scratch::default();
+    let mut scope = TestScope::new(vec![Value::Number(-0.)]);
+    for run in [Scratch::run, Scratch::run_retained] {
+        let Value::List(items) = run(&mut scratch, &steps, &plan, &mut scope).unwrap() else {
+            panic!()
+        };
+        assert_eq!(exact_plan::Items::strong_count(&items), 1);
     }
 }

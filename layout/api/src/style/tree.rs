@@ -261,7 +261,7 @@ impl LayoutTree for SimpleTree {
         if k.is_anonymous_text() {
             return &[];
         }
-        &self.node(k).children
+        self.node(k).children()
     }
     #[inline]
     fn parent(&self, k: NodeKey) -> Option<NodeKey> {
@@ -318,6 +318,10 @@ impl LayoutTree for SimpleTree {
         self.node(k).style_epoch
     }
     #[inline]
+    fn turn_epoch(&self) -> Option<Epoch> {
+        Some(self.turn)
+    }
+    #[inline]
     fn natural_gen(&self) -> Option<u64> {
         Some(self.natural_gen)
     }
@@ -362,7 +366,7 @@ impl LayoutTree for SimpleTree {
         } else {
             NodeInfo {
                 style: &n.style,
-                children: &n.children,
+                children: n.children(),
                 deps: &n.deps,
                 hints: n.hints,
                 epoch: n.epoch,

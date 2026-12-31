@@ -42,6 +42,9 @@ pub(super) struct Sockets<L, const ENABLED: bool> {
     views: Vec<SocketView>,
     geometry: Vec<(u64, Vec<u8>)>,
     blended: Vec<u64>,
+    /// Late places that show no model. Nothing is drawn at a joint there, also
+    /// once the next model's skeleton has come.
+    empty: Vec<u64>,
     pipelines: Vec<(PipelineId, PipelineId)>,
 }
 fn insert<T: Ord>(rows: &mut Vec<T>, value: T) {
@@ -65,6 +68,7 @@ impl<L: Layer, const ENABLED: bool> Sockets<L, ENABLED> {
             views: vec![],
             geometry: vec![],
             blended: vec![],
+            empty: vec![],
             pipelines: vec![],
         }
     }
@@ -119,6 +123,30 @@ impl<L: Layer, const ENABLED: bool> Sockets<L, ENABLED> {
                     insert(&mut self.pending, key);
                 }
             }
+        }
+    }
+    /// Asks again for what is attached with or to a model that came or went.
+    fn replaced(&mut self, handle: u64) {
+        {
+            let p = self.palettes.borrow();
+            for row in &self.rows {
+                if p.find(row.key.0, &row.key.1).is_some_and(|i| {
+                    p.models[p.instances[i].as_ref().expect("socket instance").model].handle
+                        == handle
+                }) {
+                    insert(&mut self.pending, row.key.clone());
+                }
+            }
+        }
+        let keys: Vec<_> = self
+            .hosts
+            .iter()
+            .filter(|h| h.model == Some(handle))
+            .map(|h| h.key.clone())
+            .collect();
+        for key in keys {
+            self.invalidate(&key);
+            self.queue_host(&key);
         }
     }
     fn queue_host(&mut self, key: &Key) {
@@ -222,7 +250,11 @@ impl<L: Layer, const ENABLED: bool> Sockets<L, ENABLED> {
         #[cfg(debug_assertions)]
         let mut resolved = false;
         let mut error = error;
-        if let Some(n) = found.filter(|_| error.is_none()) {
+        let shown = |n: &usize| {
+            let model = p.instances[*n].as_ref().expect("host instance").model;
+            self.empty.binary_search(&p.models[model].handle).is_err()
+        };
+        if let Some(n) = found.filter(|n| error.is_none() && shown(n)) {
             p.evaluate(n, time);
             let instance = p.instances[n].as_ref().expect("host instance");
             let model = &p.models[instance.model];
@@ -323,32 +355,23 @@ impl<L: Layer, const ENABLED: bool> Motion for Sockets<L, ENABLED> {
         } else {
             self.blended.retain(|h| *h != handle);
         }
-        {
-            let p = self.palettes.borrow();
-            for row in &self.rows {
-                if p.find(row.key.0, &row.key.1).is_some_and(|i| {
-                    p.models[p.instances[i].as_ref().expect("socket instance").model].handle
-                        == handle
-                }) {
-                    insert(&mut self.pending, row.key.clone());
-                }
-            }
-        }
         match self.geometry.binary_search_by_key(&handle, |s| s.0) {
             Ok(at) => self.geometry[at].1.clone_from(&bytes),
             Err(at) => self.geometry.insert(at, (handle, bytes.clone())),
         }
-        let keys: Vec<_> = self
-            .hosts
-            .iter()
-            .filter(|h| h.model == Some(handle))
-            .map(|h| h.key.clone())
-            .collect();
-        for key in keys {
-            self.invalidate(&key);
-            self.queue_host(&key);
-        }
+        self.replaced(handle);
         Ok(bytes)
+    }
+    fn close(&mut self, handle: u64) {
+        self.palettes.borrow_mut().close(handle);
+        self.blended.retain(|h| *h != handle);
+        self.geometry.retain(|g| g.0 != handle);
+        insert(&mut self.empty, handle);
+        self.replaced(handle);
+    }
+    fn shown(&mut self, handle: u64) {
+        self.empty.retain(|h| *h != handle);
+        self.replaced(handle);
     }
     fn material(&self, handle: u64, part: usize, bytes: &mut [u8]) {
         self.palettes.borrow().material(handle, part, bytes);

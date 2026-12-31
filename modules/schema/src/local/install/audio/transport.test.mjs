@@ -19,16 +19,16 @@ test("a take has one frame origin and only its owner can stop it", async () => {
       return source = {connect() {}, start(t) { this.startAt = t; }, stop() { this.stopped = true; }};
     }
   }
-  const player = implementation({}, {AudioContext});
+  const player = implementation({}, {AudioContext, performance: {now: () => 8923.25}});
   const cue = {atMs: 1.25, gain: 0.5, sample: 0};
   const half = {sample: 1, atMs: 1 / 96, gain: 0.2};
   const args = {durationMs: 100, samples: ["AEAAwA==", "yTI=", "AEA="], cues: [
     half, {...half, gain: 0.1},
     cue, {...cue, sample: 2, atMs: 0}, {...cue, gain: 1},
   ]};
-  const other = implementation({}, {AudioContext});
+  const other = implementation({}, {AudioContext, performance: {now: () => 8923.25}});
   const take = await player.scheduleSounds(args);
-  assert.deepEqual(other.transportTime(), {take: 0, timeMs: 0, startClockMs: null});
+  assert.deepEqual(other.transportTime(), {clockMs: 8923.25, take: 0, timeMs: 0, startClockMs: null});
   assert.deepEqual([frames[0], frames[59], frames[60], frames[61]], [0.25, 0, 0.75, -0.75]);
   assert.equal(frames[1], Math.fround(0.119027704));
   const first = source;
@@ -38,7 +38,7 @@ test("a take has one frame origin and only its owner can stop it", async () => {
   await assert.rejects(player.scheduleSounds({...args, samples: ["AA=="]}));
   assert.equal(first.stopped, undefined);
   audio.currentTime = first.startAt + 0.0625;
-  assert.deepEqual(player.transportTime(), {take, timeMs: 62.5, startClockMs: null});
+  assert.deepEqual(player.transportTime(), {clockMs: 8923.25, take, timeMs: 62.5, startClockMs: null});
   // A browser can have no time for the output yet.
   for (const performanceTime of [undefined, NaN, 0, Infinity]) {
     audio.stamp = {contextTime: first.startAt + 0.0425, performanceTime};
@@ -58,12 +58,12 @@ test("a take has one frame origin and only its owner can stop it", async () => {
     await assert.rejects(start, /cancelled/);
   };
   await abortStart();
-  assert.deepEqual(player.transportTime(), {take, timeMs: 62.5, startClockMs});
+  assert.deepEqual(player.transportTime(), {clockMs: 8923.25, take, timeMs: 62.5, startClockMs});
   first.onended();
   assert.ok(audio.closed, "aborted replacement kept the context open");
   await abortStart();
   assert.ok(audio.closed);
-  assert.deepEqual(player.transportTime(), {take, timeMs: 100, startClockMs});
+  assert.deepEqual(player.transportTime(), {clockMs: 8923.25, take, timeMs: 100, startClockMs});
 
   // The app first asks after the end.
   const unread = await player.scheduleSounds(args);
@@ -80,13 +80,13 @@ test("a take has one frame origin and only its owner can stop it", async () => {
   previous.onended();
   // The output still plays what came before the first frame.
   audio.stamp = {contextTime: source.startAt - 0.01, performanceTime: 8000};
-  assert.deepEqual(player.transportTime(), {take: next, timeMs: 0, startClockMs: null});
+  assert.deepEqual(player.transportTime(), {clockMs: 8923.25, take: next, timeMs: 0, startClockMs: null});
   source.onended();
-  assert.deepEqual(player.transportTime(), {take: next, timeMs: 100, startClockMs: null});
+  assert.deepEqual(player.transportTime(), {clockMs: 8923.25, take: next, timeMs: 100, startClockMs: null});
   const pending = player.scheduleSounds(args);
   player.stopTransport();
   await assert.rejects(pending);
-  assert.deepEqual(player.transportTime(), {take: 0, timeMs: 0, startClockMs: null});
+  assert.deepEqual(player.transportTime(), {clockMs: 8923.25, take: 0, timeMs: 0, startClockMs: null});
   await player.scheduleSounds(args);
   const replacing = player.scheduleSounds(args);
   player.destroy();
@@ -110,7 +110,7 @@ test("only a successful start supersedes another pending resume", async () => {
     }
     createBuffer() { return {getChannelData: () => new Float32Array(48)}; }
   }
-  const player = implementation({}, {AudioContext});
+  const player = implementation({}, {AudioContext, performance: {now: () => 8923.25}});
   const args = {durationMs: 1, samples: ["AAA="], cues: [{sample: 0, atMs: 0, gain: 1}]};
   const first = player.scheduleSounds(args);
   const cancel = new AbortController();
@@ -128,7 +128,7 @@ test("only a successful start supersedes another pending resume", async () => {
   await assert.rejects(stale, /cancelled/);
   resumes[3]();
   const take = await fresh;
-  assert.deepEqual(player.transportTime(), {take, timeMs: 0, startClockMs: null});
+  assert.deepEqual(player.transportTime(), {clockMs: 8923.25, take, timeMs: 0, startClockMs: null});
   player.stopTransport();
 
   const controller = new AbortController();
@@ -154,21 +154,21 @@ test("a loop keeps its first output timestamp across passes", async () => {
     }
     getOutputTimestamp() { return {contextTime: this.currentTime, performanceTime: this.now}; }
   }
-  const player = implementation({}, {AudioContext});
+  const player = implementation({}, {AudioContext, performance: {now: () => audio.now}});
   const args = {durationMs: 100, samples: ["AEA="], cues: [{sample: 0, atMs: 0, gain: 1}]};
   const take = await player.loopSounds(args);
   assert.ok(source.loop && frames.length === 4800 && frames[0] === 0.5);
   audio.currentTime = source.startAt;
   audio.now = 1000;
-  assert.deepEqual(player.transportTime(), {take, timeMs: 0, startClockMs: 1000});
+  assert.deepEqual(player.transportTime(), {clockMs: 1000, take, timeMs: 0, startClockMs: 1000});
   audio.currentTime += 0.25;
   audio.now = 1251;
-  assert.deepEqual(player.transportTime(), {take, timeMs: 250, startClockMs: 1000});
+  assert.deepEqual(player.transportTime(), {clockMs: 1251, take, timeMs: 250, startClockMs: 1000});
   await assert.rejects(player.scheduleSounds({...args, durationMs: 60001}));
   assert.ok(!source.stopped);
   player.stopTransport();
   assert.ok(source.stopped);
-  assert.deepEqual(player.transportTime(), {take: 0, timeMs: 0, startClockMs: null});
+  assert.deepEqual(player.transportTime(), {clockMs: 1251, take: 0, timeMs: 0, startClockMs: null});
   await player.scheduleSounds({...args, durationMs: 60000});
   assert.equal(frames.length, 2880000);
   assert.ok(!source.loop);

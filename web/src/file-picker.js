@@ -49,7 +49,17 @@ for (const type of ['change', 'cancel']) r.addEventListener(type, ({target}) => 
     const picked = await app.pickFiles(data.files);
     if (gone()) return;
     if (!Array.isArray(picked)) throw Error('pickFiles must return an array');
-    return handler.call(this, {...data, picked, stopPropagation() {}});
+    /*shown{*/// An `app:` path means nothing to a browser. The page keeps an address for each stored file
+    // while it is open, as a native host keeps its copies.
+    for (const {path} of picked) {
+      const file = /^app:/.test(path) && await app.__exactStoredFile?.(path).catch(() => null);
+      if (gone()) return;
+      if (!file) continue;
+      const shown = r._picked ??= new Map();
+      if (shown.has(path)) URL.revokeObjectURL(shown.get(path));
+      shown.set(path, URL.createObjectURL(file));
+    }
+    /*}else{*//*}shown*/return handler.call(this, {...data, picked, stopPropagation() {}});
   };
 }
 /*drag{*/function fileDrop(handler) {

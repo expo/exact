@@ -206,9 +206,9 @@ impl<'a> NodeContext<'a> {
         node: exact_plan::NodesRow,
         part: grouped::Part,
     ) -> Checked<(
-        Option<Scope>,
+        Option<Box<Scope>>,
         Option<String>,
-        impl FnOnce(&mut Census, &Scope, Content) -> Checked<Option<String>> + 'a,
+        Box<impl FnOnce(&mut Census, &Scope, Content) -> Checked<Option<String>> + 'a>,
     )> {
         let Self {
             view,
@@ -426,11 +426,17 @@ impl<'a> NodeContext<'a> {
             root_background: view.parent.is_none(),
             document_root,
         };
+        if plan.marked_scroller(node_site) {
+            attrs.push("'data-exact-scroll':''".into());
+        }
         if crate::scroll_start::opens_at_end(plan, node_site, &node) {
             attrs.push(format!("'{}':''", crate::scroll_start::ATTRIBUTE));
         }
         if crate::text_fit::wraps(plan, node_site, &node) {
             attrs.push(format!("'{}':''", crate::text_fit::ATTRIBUTE));
+        }
+        if crate::view_that_fits::chooses(plan, node_site, &node) {
+            attrs.push(format!("'{}':''", crate::view_that_fits::ATTRIBUTE));
         }
         if crate::scroll_clip::margin(plan, &node).is_some() {
             attrs.push(format!("'{}':{node_site}", crate::scroll_clip::ATTRIBUTE));
@@ -716,6 +722,9 @@ impl<'a> NodeContext<'a> {
                             plan, node_site, prop, b.expr, &value, tag, namespace, scope, census,
                             keep,
                         )?;
+                        if expr.is_empty() {
+                            return Ok(());
+                        }
                         if tag == "img" && prop == PropId::Loading {
                             attrs.insert(0, expr);
                         } else {
@@ -754,7 +763,7 @@ impl<'a> NodeContext<'a> {
             editor_rows.map(|v| format!("(({v})>=1?'--exact-rows:'+Math.trunc({v})+';':'')")),
         );
         if let Some(number) = census.control_number(id) {
-            attrs.push(format!("'data-exact-control':'{number}'"));
+            attrs.push(format!("'data-exact-control-{number}':''"));
         }
         let layout = census.layout_marker(plan, node_id, tag, is_heading, pressable, declared);
         if let Some(marker) = layout.filter(|_| !editable_button) {
@@ -1175,7 +1184,10 @@ impl<'a> NodeContext<'a> {
                 })
                 .map(|kind| events::node_field(plan, node_id, kind))
                 .unwrap_or_default();
-            let mut fields = range_rows::fields(census, scope, id, level, &attrs);
+            let own_site = level.is_none()
+                && shell_children.is_none()
+                && range_rows::own_site(plan, scope, row_plan.as_ref());
+            let mut fields = range_rows::fields(census, scope, id, level, own_site, &attrs);
             fields.push_str(&plan.facts.motion.exit_row(
                 plan,
                 scope,
@@ -1236,7 +1248,7 @@ impl<'a> NodeContext<'a> {
                 None => row,
             }))
         };
-        Ok((node_scope, content, finish))
+        Ok((node_scope.map(Box::new), content, Box::new(finish)))
     }
 }
 
@@ -1410,6 +1422,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
     let view_fns = census.view_functions.take();
     js.push_str(&view_body);
     js.push_str(if turned { ";" } else { ")} " });
+    plan.facts.append_actions(&mut js);
     js.push_str(&view_fns);
     let mut template = runtime(simple_get, dependent, turned || sources::can_reask(plan));
     let embedded = census.fragment.is_some() || census.embed.is_some();

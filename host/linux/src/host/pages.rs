@@ -1,5 +1,5 @@
 //! The documents of each `iframe`, for a window that shows them in web views (LLP 1271.009).
-pub use super::asks::{Ask, Told};
+pub use super::asks::{Ask, Forms, Told};
 use super::Host;
 use crate::{keys::parse_chord, Calls, Http, Rect};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -188,6 +188,8 @@ impl<
 
     /// The document in an `iframe` has the keyboard, as after a click.
     pub fn enter_page(&mut self, node: u32) {
+        #[cfg(feature = "focus-groups")]
+        self.leave_stop();
         self.stale |= self.focus != Some(node);
         self.focus = Some(node);
     }

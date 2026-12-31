@@ -2,9 +2,12 @@
 //! literal pixel height or min-height without `content-visibility`.
 use crate::plan::{first_style, style_literal};
 use crate::{bindings::constant_value, plan::Plan, projection::styles};
+use exact_core_plan::Mounts;
 use exact_kernel_style::{Dimension, NodeType, RowValue, StyleId, StyleProps, StyleValue};
 use exact_plan::bytecode::MAX_LIST_STEPS;
-use exact_plan::{Code, NodesRow, Opcode, RegionKind, RegionsId, Stdlib, TypeKind, TypesId, Value};
+use exact_plan::{
+    Code, NodesId, NodesRow, Opcode, RegionKind, RegionsId, Stdlib, TypeKind, TypesId, Value,
+};
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -44,6 +47,8 @@ pub(crate) fn collect_cached(
         let mut selected = plan.selection();
         selected.facts.route_arms = Some(route_arms.clone()).into();
         let mut found = Vec::new();
+        let mut index = Default::default();
+        let mounts = Mounts::new(plan, &mut index);
         for (idx, region) in plan.regions.iter().enumerate() {
             if region.kind != RegionKind::Each {
                 continue;
@@ -55,12 +60,12 @@ pub(crate) fn collect_cached(
             if !may_be_long(plan, region_id) {
                 continue;
             }
-            if has_scroll_ancestor(plan, region_id) {
-                continue;
-            }
             let Some((_, row_id, row)) = crate::list_window::single_row(plan, &region) else {
                 continue;
             };
+            if !scrolls_with_page(plan, &mounts, NodesId(row_id as u32)) {
+                continue;
+            }
             if first_style(plan, &row, StyleId::ContentVisibility)
             .is_some()
             {
@@ -217,23 +222,29 @@ pub(crate) fn literal_range(plan: &Plan, code: Code) -> Option<f64> {
 
 pub(crate) fn literal_list_count(plan: &Plan, code: Code) -> Option<usize> {
     let ops: Vec<_> = crate::plan::decode(plan, code).ok()?;
-    if ops.len() < 2 || ops.last()?.op != Opcode::Return {
+    let [body @ .., list, ret] = ops.as_slice() else {
+        return None;
+    };
+    if list.op != Opcode::List || ret.op != Opcode::Return {
         return None;
     }
-    if ops
-        .iter()
-        .any(|op| matches!(op.op, Opcode::Jump | Opcode::JumpIfFalse))
-    {
-        return None;
-    }
-    let list_op = &ops[ops.len() - 2];
-    (list_op.op == Opcode::List).then_some(list_op.args[0] as usize)
+    // A branch inside an element is fine if every path builds the list.
+    let bypass = body.iter().any(|op| match op.op {
+        Opcode::Return => true,
+        Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone | Opcode::Map | Opcode::Filter => {
+            op.args[0] as usize > list.pc
+        }
+        _ => false,
+    });
+    (!bypass).then_some(list.args[0] as usize)
 }
 
-fn has_scroll_ancestor(plan: &Plan, region_id: RegionsId) -> bool {
-    let region = plan.region(region_id);
-    let parent = crate::mode::dom_parent(plan, region.parent, region.arm);
-    crate::mode::ancestry(plan, parent).any(|id| is_scroll_container(plan, &plan.node(id)))
+/// Whether no scroller is around the row in one of its mounts. The scroller can be in the body of a
+/// component that draws the row as its `children`, or around a call of the component with the row.
+fn scrolls_with_page(plan: &Plan, mounts: &Mounts<'_>, row: NodesId) -> bool {
+    mounts.can_mount_through(row, |id| {
+        id == row || !is_scroll_container(plan, &plan.node(id))
+    })
 }
 
 fn is_scroll_container(plan: &Plan, node: &NodesRow) -> bool {

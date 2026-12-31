@@ -2,7 +2,8 @@
 
 use super::{bindings, slice_of, write, Result, INVOKE, RUNTIME};
 use exact_module_schema::local::media::{
-    AUDIO, CAMERA, PHOTO, PLAYBACK, PLAYBACK_LEVEL, START, START_VIDEO, STILL, STILL_PHOTO, VIDEO,
+    AUDIO, CAMERA, MUTE_VIDEO, PHOTO, PLAYBACK, PLAYBACK_LEVEL, START, START_VIDEO, STILL,
+    STILL_PHOTO, VIDEO,
 };
 use exact_module_schema::{codegen::generate_kotlin_package, ModuleSchema};
 use std::path::Path;
@@ -29,6 +30,7 @@ pub(super) struct Staged {
     pub held: String,
     pub closes: Vec<&'static str>,
     pub camera: bool,
+    pub shared_take: bool,
     pub sources: usize,
 }
 
@@ -37,6 +39,8 @@ pub(super) fn stage(
     schema: &ModuleSchema,
     permissions: &[String],
     dir: &Path,
+    reports: bool,
+    rate: bool,
 ) -> Result<Staged> {
     let mut staged = Staged::default();
     let mut add = |name: &str, text: &str| {
@@ -45,6 +49,11 @@ pub(super) fn stage(
     };
     let mut targets = Vec::new();
     let (mut open, mut close) = (String::new(), "");
+    let reports = reports && schema.slice(CAMERA).is_some();
+    if reports || schema.slice(VIDEO).is_some() {
+        let (name, text) = source!("RecordingFormats.kt");
+        add(name, text)?;
+    }
     if schema.slice(CAMERA).is_some() {
         staged.camera = true;
         let mut photo = slice_of(schema, CAMERA);
@@ -59,13 +68,36 @@ pub(super) fn stage(
         } else {
             "Preview"
         };
+        let preview_source = |text: &str| {
+            if rate {
+                text.replace("/*rate*/ ", "")
+            } else {
+                text.split_inclusive('\n')
+                    .filter(|line| !line.trim_start().starts_with("/*rate*/"))
+                    .collect()
+            }
+        };
         let (name, text) = source!("Viewfinder.kt");
-        add(name, text)?;
+        add(name, &preview_source(text))?;
         let package = "exact.modules.exact_media.photo";
         let mut binding = bindings(&photo, package, None)?.ok_or("Missing photo operation")?;
+        let preview = if rate {
+            let (name, text) = source!("PreviewRate.kt");
+            add(name, text)?;
+            binding.push_str(&format!("\ninternal typealias BasePreview = {preview}\n"));
+            "RatedPreview"
+        } else {
+            preview
+        };
+        if reports {
+            let (name, text) = source!("CameraReport.kt");
+            add(name, text)?;
+        } else {
+            binding.push_str("\ninternal fun Preview.watchSettings(info: android.hardware.camera2.CameraCharacteristics, buffer: android.util.Size): ((android.hardware.camera2.CaptureRequest) -> Unit)? = null\n");
+        }
         if schema.slice(VIDEO).is_some() {
             let (name, text) = source!("MoviePreview.kt");
-            add(name, text)?;
+            add(name, &preview_source(text))?;
         } else {
             binding.push_str("\ninternal typealias Shutter = CameraShutter\n");
         }
@@ -105,7 +137,13 @@ pub(super) fn stage(
         let (field, class, start, sources) = if slice == VIDEO {
             staged.camera = true;
             let mut sources = vec![source!("VideoProvider.kt"), source!("MovieTake.kt")];
+            sources.push(if part.operations.iter().any(|op| op.name == MUTE_VIDEO) {
+                source!("MutingRecorder.kt")
+            } else {
+                source!("MovieRecorder.kt")
+            });
             if schema.slice(CAMERA).is_some() {
+                staged.shared_take = true;
                 sources.push(source!("SharedTake.kt"));
             } else {
                 sources.push((
@@ -145,7 +183,13 @@ pub(super) fn stage(
         staged
             .presentations
             .push_str(&format!("        \"{id}/{start}\" -> setOf({asked})\n"));
-        targets.push(("operation.endsWith(\"VideoRecording\")".into(), field));
+        let condition = part
+            .operations
+            .iter()
+            .map(|op| format!("operation == \"{}\"", op.name))
+            .collect::<Vec<_>>()
+            .join(" || ");
+        targets.push((condition, field));
     }
     let (_, last) = targets.pop().ok_or("Missing media operations")?;
     let mut call = format!("        \"{id}\" -> {open}");
@@ -154,4 +198,17 @@ pub(super) fn stage(
     }
     staged.calls = format!("{call}{last}.{INVOKE}{close}\n");
     Ok(staged)
+}
+
+pub(super) fn stage_take(dir: &Path, analyze: bool) -> Result<()> {
+    if analyze {
+        let (name, source) = source!("MovieAnalysis.kt");
+        write(dir, name, source)
+    } else {
+        write(
+            dir,
+            "Take.kt",
+            "package exact.modules.exact_media\ninternal typealias Take = SharedTake\n",
+        )
+    }
 }

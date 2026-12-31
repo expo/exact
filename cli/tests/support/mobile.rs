@@ -550,11 +550,13 @@ component Notes:
     refuse(&bundled, "bundled `app.ibc`");
     let window = "supports plain windows";
     let inputs =
-        "Remove delivery.json, app.ts, worlds, surfaces, shader canvases and host.macos.store from";
-    let native = "supports plain text";
-    for file in ["delivery.json", "app.ts"] {
-        refuse(&[account[0], account[1], (file, b"")], inputs);
-    }
+        "Remove delivery.json, worlds, surfaces, shader canvases and host.macos.store from";
+    let native = "supports text, input";
+    refuse(&[account[0], account[1], ("delivery.json", b"")], inputs);
+    refuse(
+        &[account[0], account[1], ("app.ts", b"")],
+        "Declare dataActor",
+    );
     use serde_json::json;
     for (path, value, reason) in [
         ("/host/macos/window/keepRunning", json!(true), window),
@@ -614,6 +616,7 @@ component Notes:
         &[("app.contract", opens.as_bytes()), account[1]],
     );
     assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
+    change("whoAmI() when", "readProfile() when", "Declare dataActor");
     change(
         column,
         &linked(""),
@@ -625,7 +628,6 @@ component Notes:
             "action signIn:\n    openURL(\"https://example.org/\")",
         ),
         ("font-weight=500", "font-family=\"Menlo\""),
-        ("whoAmI() when", "readProfile() when"),
         (
             column,
             "main navigationKey=`${top(nav).id}` navigate=typeDraft:",
@@ -663,7 +665,7 @@ fn seeded_account_typescript_call_selects_the_host_product() {
     let (mac, _) = super::run("exact check macos", files);
     assert_eq!(mac.verdict, Verdict::Findings, "{:?}", mac.findings);
     let why = &mac.findings[0].message;
-    assert!(why.contains("Remove delivery.json, app.ts"), "{why}");
+    assert!(why.contains("Declare dataActor"), "{why}");
     if cfg!(target_os = "macos") {
         let (build, dir) = super::run("exact build macos --unsigned", files);
         assert_eq!(build.verdict, Verdict::Findings, "{build:?}");
@@ -1118,13 +1120,17 @@ fn seeded_a_release_that_links_any_expression_takes_a_new_condition() {
     };
     let installed = compile("count == 1", "24", "");
     let record = release_record(&installed, &bootstrap, true);
-    let mut lacking = release_record(&installed, &bootstrap, true);
+    let mut earlier = record.clone();
+    earlier.links.styles = build_record(&installed, &bootstrap).links.styles;
+    let mut lacking = record.clone();
     let names = &mut lacking.links.any_expression.as_mut().unwrap().instructions;
     names.retain(|name| name != "opcode.Lt");
     let mut legacy = build_record(&installed, &bootstrap);
     legacy.links.kinds = None;
     let insets = "\"env(safe-area-inset-top)\"";
     let added = "      text \"New\"\n";
+    let paints = "      text \"New\" letter-spacing=2\n".repeat(4)
+        + "      view background-image=\"linear-gradient(red, blue)\"\n";
     for (record, next, refusal) in [
         (
             legacy,
@@ -1147,9 +1153,28 @@ fn seeded_a_release_that_links_any_expression_takes_a_new_condition() {
             None,
         ),
         (
-            record.clone(),
-            compile("count == 1", insets, ""),
+            earlier,
+            compile("count > 0 && count < 3", insets, ""),
             Some("style.value-unlinked: 1 binding"),
+        ),
+        (
+            record.clone(),
+            compile("count > 0 && count < 3", insets, ""),
+            None,
+        ),
+        (
+            record.clone(),
+            compile(
+                "count == 1",
+                r#""calc(env(safe-area-inset-bottom) + 8px)""#,
+                "",
+            ),
+            None,
+        ),
+        (
+            record.clone(),
+            compile("count == 1", insets, &paints),
+            Some("background-image at offset"),
         ),
         (
             record,

@@ -1,6 +1,15 @@
 //! `contract rust` (LLP 1054.000 R4): a struct per shape, its fields in
 //! declaration order, converting to and from the runner's positional record.
 
+use super::diagnostics::App;
+use std::process::Command;
+
+fn rust_cli(app: &App) -> Command {
+    let mut cli = Command::new(env!("CARGO_BIN_EXE_contract"));
+    cli.current_dir(&app.0).args(["rust", "app.contract"]);
+    cli
+}
+
 const CONTRACT: &str = r#"
 type Author = {
   handle: string,
@@ -59,7 +68,11 @@ fn a_struct_per_shape_in_declaration_order() {
     .map(|f| to.find(f).unwrap())
     .collect();
     assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
-    assert!(to.contains("like_count: ContractValue::from_value(&fields[2])?,"));
+    let read = to
+        .find("let field2 = ContractValue::from_value(&fields[2])?;")
+        .unwrap();
+    let build = to.find("Some(Self {").unwrap();
+    assert!(read < build && to[build..].contains("like_count: field2,"));
 }
 
 #[test]
@@ -261,7 +274,6 @@ fn dispatches_typed_sources() {
 
 #[test]
 fn llp1260_rust_plan_value_typed_sources_and_zero_dep_json() {
-    use std::process::Command;
     let src = r#"type Hud = {
   score: number,
   label: string,
@@ -284,18 +296,10 @@ component App:
         );
         String::from_utf8(out.stdout).unwrap()
     };
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("exact_llp1260_json_{nanos}"));
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("app.contract"), src).unwrap();
-    let rust = || {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_contract"));
-        cmd.current_dir(&dir).args(["rust", "app.contract"]);
-        cmd
-    };
+    let app = App::new();
+    app.write("app.contract", src);
+    let dir = &app.0;
+    let rust = || rust_cli(&app);
     assert_eq!(
         run(&mut rust()),
         contract::rust(&plan, &Default::default()).unwrap()
@@ -338,5 +342,150 @@ component App:
         .arg("-o")
         .arg(&bin));
     run(&mut Command::new(&bin));
-    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn source_dir_writes_the_app_calls_and_types_without_the_view() {
+    use exact_plan::Plan;
+    let source = r#"type Page = { platform: string }
+
+type Row = {
+  id: string = "Acre",
+  level: enum<"low", "high">,
+  tags: string[3],
+}
+
+source remote() as shape Row[]
+  url "https://example.com/rows"
+
+component App:
+  resource page = exactPage() as shape Page
+  resource rows = remote()
+  resource stats = loadStats("a", 2) as shape Row
+  resource names = listRows() as shape Row[]
+  view:
+    text `${page.platform} ${rows.length} ${stats.id} ${names.length} a string of the view`
+"#;
+    let app = App::new();
+    app.write("app.contract", source);
+    let rust = |args: &[&str]| rust_cli(&app).args(args).output().unwrap();
+    let written = |name: &str| std::fs::read(app.0.join("out/worker").join(name)).unwrap();
+    let with_dir = ["--sources", "--source-dir", "out/worker"];
+
+    let first = rust(&with_dir);
+    assert!(first.status.success(), "{first:?}");
+    assert_eq!(first.stdout, rust(&["--sources"]).stdout);
+    let printed = String::from_utf8(first.stdout).unwrap();
+    assert!(printed.contains("fn load_stats("), "{printed}");
+    assert!(!printed.contains("fn exact_page("), "{printed}");
+
+    let bytes = written("sources.plan");
+    let schema = Plan::decode(&bytes).unwrap();
+    let (plan, _) = contract::compile_path_for_rust(&app.0.join("app.contract")).unwrap();
+    let names = ["listRows", "loadStats"];
+    assert_eq!(exact_core_plan::app_sources(&schema), names);
+    assert_eq!(written("sources.json"), br#"["listRows","loadStats"]"#);
+    // Compare the generated worker ABI, independent of each Plan's table ids.
+    let bindings = |p: &Plan| {
+        let standalone = p.types.iter().map(|t| p.str(t.name).to_owned()).collect();
+        let opts = contract::RustOptions {
+            emit_sources: true,
+            emit_value: true,
+            ..Default::default()
+        };
+        contract::rust_with_options(p, &standalone, &opts).unwrap()
+    };
+    assert_eq!(bindings(&schema), bindings(&plan));
+
+    let [list, stats] = schema.sources.as_slice() else {
+        panic!("expected the two app sources");
+    };
+    assert_eq!(schema.type_(list.ty).elem, Some(stats.ty));
+    let field = |name| {
+        schema
+            .type_(stats.ty)
+            .fields
+            .iter()
+            .find(|&id| schema.str(schema.field(id).name) == name)
+            .unwrap()
+    };
+    let d = schema.default_for(field("id")).unwrap();
+    assert_eq!(schema.str(d.literal), "Acre");
+    let tags = schema.field(field("tags")).ty;
+    assert_eq!(schema.list_maximum(tags).unwrap().get(), 3);
+    let level = schema.type_(schema.field(field("level")).ty);
+    let words: Vec<_> = level
+        .fields
+        .iter()
+        .map(|i| schema.str(schema.field(i).name))
+        .collect();
+    assert_eq!(words, ["low", "high"]);
+    assert!(schema.nodes.is_empty() && schema.fetches.is_empty());
+    assert!(!schema.strings.iter().any(|s| s.contains("of the view")));
+
+    let publish = |source: &str| {
+        app.write("app.contract", source);
+        let output = rust(&with_dir);
+        assert!(output.status.success(), "{output:?}");
+        written("sources.plan")
+    };
+    let view = format!("type Pane = {{ expanded: bool }}\n\n{source}")
+        .replace("  view:", "  state pane = Pane(expanded=true)\n  view:")
+        .replace("of the view", "of the view ${pane.expanded}");
+    assert!(
+        bytes == publish(&view),
+        "View state changed the worker Plan"
+    );
+    assert_ne!(bytes, publish(&source.replace("Acre", "Bluff")));
+    app.write("app.contract", source);
+
+    std::fs::write(app.0.join("out/worker/sources.plan"), "stale").unwrap();
+    let index = app.0.join("out/worker/sources.json");
+    std::fs::remove_file(&index).unwrap();
+    std::fs::create_dir(&index).unwrap();
+    assert!(!rust(&with_dir).status.success());
+    assert_eq!(written("sources.plan"), b"stale");
+    assert!(index.is_dir());
+
+    std::fs::remove_dir(&index).unwrap();
+    std::fs::write(&index, "stale").unwrap();
+    let with_output = |path: &str| rust(&[&with_dir[..], &["-o", path]].concat());
+    for path in [
+        "missing/shapes.rs",
+        "out/worker/sources.json",
+        "out/worker/sources.plan",
+    ] {
+        let refused = with_output(path);
+        assert_eq!(refused.status.code(), Some(1), "{path}: {refused:?}");
+        assert_eq!(written("sources.plan"), b"stale", "{path}");
+        assert_eq!(written("sources.json"), b"stale", "{path}");
+    }
+    let retry = with_output("shapes.rs");
+    assert!(
+        retry.status.success() && retry.stdout.is_empty(),
+        "{retry:?}"
+    );
+    assert_eq!(
+        std::fs::read(app.0.join("shapes.rs")).unwrap(),
+        printed.as_bytes()
+    );
+    assert_eq!(written("sources.plan"), bytes);
+    assert_eq!(written("sources.json"), br#"["listRows","loadStats"]"#);
+
+    for args in [
+        &["--source-dir", "other"][..],
+        &["--sources", "--source-dir"],
+        &["--sources", "--source-dir", ""],
+        &[
+            "--sources",
+            "--source-dir",
+            "other",
+            "--source-dir",
+            "other",
+        ],
+    ] {
+        assert_eq!(rust(args).status.code(), Some(2), "{args:?}");
+    }
+    assert!(!app.0.join("other").exists());
+    assert!(!app.0.join("sources.plan").exists());
 }

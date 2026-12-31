@@ -212,10 +212,17 @@ pub(super) struct Bindings {
 impl Bindings {
     pub fn read(surface: &backend::Surface<'_>, visit: u64) -> Self {
         let (scene, companion) = (surface.view.snapshot, surface.view.companion);
+        // A dialog that is not open has no place in the window.
+        let closed = |node| {
+            let mut around = std::iter::successors(Some(node), |&n| scene.parent(n));
+            let dialog = around.find(|&n| companion.modal_box(n));
+            dialog.is_some_and(|n| companion.closed_dialog(n))
+        };
         let mut items = surface.engine.desktop_commands(
             scene,
             |node| {
-                !surface.inert(node)
+                !closed(node)
+                    && !surface.inert(node)
                     && !companion.behind_dialog(scene, node)
                     && !companion.unseen(scene, node)
             },

@@ -291,6 +291,10 @@ final class MacControlServer {
   @MainActor
   private func handleRequest(_ request: Message?) async -> Message {
     guard let cmd = request else { return Self.failure("invalid request") }
+    if let host, let answer = previewRequest(host, cmd) {
+      inspected = nil
+      return answer
+    }
     if attached { return sessionRecord(cmd) }
     guard let host else { return Self.failure("host closed") }
     func currentURL() -> String { host.session.map { queryAppSessionURL($0) } ?? "/" }
@@ -300,7 +304,7 @@ final class MacControlServer {
         host.snapshot.map { scene in
           scene.all.compactMap { id in
             let text = scene.text(id)
-            return text.isEmpty ? nil : text
+            return text.isEmpty || host.inClosedDialog(id) ? nil : text
           }
         } ?? []
       return [
@@ -358,9 +362,11 @@ final class MacControlServer {
       let key = keys.first ?? "offset"
       guard let value = cmd[key] == nil ? 0 : number(key)
       else { return Self.failure("\(key) must be a number") }
+      guard cmd["settle"] == nil || cmd["settle"] is Bool
+      else { return Self.failure("settle must be true or false") }
       let commits = trace?.commits
       let ok = scriptAppScroll(host, id, value, relative: key == "deltaY")
-      if ok { _ = scriptAppScrollSettle(host, id) }
+      if ok, cmd["settle"] as? Bool != false { _ = scriptAppScrollSettle(host, id) }
       // A scroll that mounts no rows commits nothing, but the window shows another picture.
       if ok, trace?.commits == commits { trace?.record(host) }
       return show(ok)
@@ -415,14 +421,8 @@ final class MacControlServer {
     case "key":
       let chars = (cmd["key"] as? String) ?? (cmd["chars"] as? String) ?? ""
       let code = UInt16((cmd["keyCode"] as? NSNumber)?.intValue ?? 0)
-      guard !chars.isEmpty || code != 0,
-        let ev = NSEvent.keyEvent(
-          with: .keyDown, location: .zero, modifierFlags: [],
-          timestamp: ProcessInfo.processInfo.systemUptime,
-          windowNumber: host.window?.windowNumber ?? 0, context: nil, characters: chars,
-          charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)
-      else { return Self.failure("invalid key") }
-      return show(host.dispatchMacKeyEvent(ev))
+      guard !chars.isEmpty || code != 0 else { return Self.failure("invalid key") }
+      return show(host.pressScriptKey(chars, code))
     case "submit":
       guard let id = target() else { return missing("field") }
       return show(deliverAppFieldSubmit(host, id))
@@ -453,6 +453,11 @@ final class MacControlServer {
       return Self.failure("unknown op \(op)")
     }
   }
+}
+
+@inline(__always) private func previewSites(_: some NSView) -> URL? { nil }
+@inline(__always) private func previewRequest(_: some NSView, _: [String: Any]) -> [String: Any]? {
+  nil
 }
 
 extension MacControlServer {
@@ -503,7 +508,9 @@ extension MacControlServer {
         return Self.failure("No mounted node named \(name)")
       }
       if inspected !== view {
-        guard let url = Bundle.main.url(forResource: "app", withExtension: "sites"),
+        guard
+          let url = previewSites(view)
+            ?? Bundle.main.url(forResource: "app", withExtension: "sites"),
           let data = try? Data(contentsOf: url), installMacSites(session, data)
         else { return Self.failure("This build has no development source table.") }
         inspected = view

@@ -1,9 +1,6 @@
 //! Off-main app work for Apple sessions (LLP 1208, LLP 1252, P2, P14).
 //! Only owned requests cross the thread boundary. Session pointers stay on the caller's thread.
-#[cfg(any(
-    all(feature = "ibex-carrier", any(exact_app_http, test)),
-    all(exact_app_library, exact_app_http)
-))]
+#[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
 use crate::url_session;
 use crate::{BootBytes, Interim, Session};
 use exact_engine_api::{Call, CallFailure, CallFailureKind, Engine, Reply};
@@ -13,11 +10,11 @@ use exact_js_ibex::IbexAppCarrier;
 use std::sync::Arc;
 #[cfg(exact_live_queries)]
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Mutex,
+    atomic::{AtomicBool, Ordering},
 };
 use std::{
-    ffi::{c_char, c_void, CStr},
+    ffi::{CStr, c_char, c_void},
     slice,
     sync::mpsc,
     thread,
@@ -58,10 +55,7 @@ impl Drop for Wake {
     }
 }
 
-#[cfg(all(exact_live_queries, target_os = "watchos"))]
-pub use crate::watch_queries::Queries;
-
-#[cfg(all(exact_live_queries, not(target_os = "watchos")))]
+#[cfg(exact_live_queries)]
 pub type Queries = Box<dyn FnMut(&str, &[u8], &dyn Fn() -> bool) -> Reply>;
 
 /// The queries that the session waits for, by ticket.
@@ -193,6 +187,10 @@ impl Runtime {
                 let awaited = self.awaited.upgrade();
                 awaited.is_some_and(|a| a.lock().unwrap().contains_key(&ticket))
             };
+            // The engine can withdraw a send while an earlier call of its batch runs.
+            if !waits() {
+                return Self::unavailable("The session no longer waits for this call");
+            }
             (self.queries)(name, args, &waits)
         }
         #[cfg(not(any(feature = "ibex-carrier", exact_live_queries)))]
@@ -211,7 +209,7 @@ mod library;
 #[cfg(feature = "data-actor")]
 pub(crate) mod actor;
 #[cfg(all(feature = "data-actor", any(exact_app_socket, test)))]
-mod sockets;
+use crate::actor_sockets as sockets;
 
 enum Request {
     #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
@@ -239,7 +237,12 @@ enum Request {
     Discard(Wake),
 }
 
+#[cfg(any(test, exact_mac_save))]
+mod save;
+
 struct Worker {
+    #[cfg(any(test, exact_mac_save))]
+    save: Option<Box<save::Save>>,
     #[cfg(exact_app_secrets)]
     unlocks: exact_apple_keychain::Unlocks,
     #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
@@ -482,6 +485,8 @@ impl Worker {
             upload: None,
             #[cfg(all(feature = "ibex-carrier", any(exact_app_download, test)))]
             download: None,
+            #[cfg(any(test, exact_mac_save))]
+            save: None,
             waiting: 0,
             #[cfg(exact_app_library)]
             libraries,
@@ -519,7 +524,7 @@ impl Worker {
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    return Err("Mac app worker stopped".into())
+                    return Err("Mac app worker stopped".into());
                 }
             };
         }
@@ -532,6 +537,12 @@ impl Worker {
         }
         #[cfg(exact_app_library)]
         answers.extend(self.libraries.answers());
+        #[cfg(any(test, exact_mac_save))]
+        if let Some(save) = &mut self.save {
+            for (cap, reply) in &answers {
+                save.answer(Interim::info(cap).ticket, reply);
+            }
+        }
         #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
         self.http
             .finish(answers.iter().map(|a| Interim::info(&a.0).ticket));
@@ -539,6 +550,12 @@ impl Worker {
         self.forget(answers.iter().map(|a| Interim::info(&a.0).ticket));
         #[cfg_attr(not(exact_app_library), allow(unused_mut))]
         let mut calls = next(self, answers)?;
+        #[cfg(any(test, exact_mac_save))]
+        if let Some(save) = &mut self.save {
+            for call in &calls {
+                save.issue(call, Interim::info(&call.capability).ticket);
+            }
+        }
         #[cfg(exact_app_library)]
         self.libraries.take(&mut calls);
         #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
@@ -591,9 +608,18 @@ impl Worker {
     fn pump(&mut self, session: &mut Session) -> Result<(), String> {
         #[cfg(exact_app_library)]
         {
-            let engine = &session.engine()?.engine;
+            let engine = &mut session.engine()?.engine;
+            let fenced = engine.sync_auth_fence();
             if !self.libraries.has_plan() {
                 self.libraries.set_plan(engine.plan());
+                self.libraries
+                    .init_account(engine.navigation_epoch(), engine.account_seal());
+            } else {
+                self.libraries.sync_account(
+                    engine.navigation_epoch(),
+                    engine.account_seal(),
+                    fenced,
+                );
             }
             self.libraries.retain(|cap| engine.accepts_reply(cap));
         }
@@ -655,6 +681,16 @@ impl Worker {
                     settle(loaded);
                 }
             }
+            #[cfg(exact_app_library)]
+            {
+                let engine = &mut session.engine()?.engine;
+                let fenced = engine.sync_auth_fence();
+                _worker.libraries.sync_account(
+                    engine.navigation_epoch(),
+                    engine.account_seal(),
+                    fenced,
+                );
+            }
             #[cfg(feature = "data-actor")]
             {
                 // A reply handler can itself reset navigation before issuing the next call.
@@ -680,7 +716,14 @@ impl Worker {
                     settle(loaded);
                 }
             }
-            session.ordinary_calls()
+            #[cfg_attr(not(exact_live_queries), allow(unused_mut))]
+            let mut calls = session.ordinary_calls()?;
+            #[cfg(exact_live_queries)]
+            {
+                let engine = &session.engine()?.engine;
+                calls.retain(|call| engine.accepts_reply(&call.capability));
+            }
+            Ok(calls)
         })
     }
 }
@@ -739,10 +782,7 @@ pub unsafe extern "C" fn exact_mac_calls_transfer(raw: *mut c_void, session: *mu
 /// The owner exclusively borrows a live worker before pumping it. The callbacks live for the
 /// worker's lifetime. The sender borrows the buffers only during preparation. The delegate
 /// serializes events off the worker and waits for resume before reporting any response.
-#[cfg(any(
-    all(feature = "ibex-carrier", any(exact_app_http, test)),
-    all(exact_app_library, exact_app_http)
-))]
+#[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_http_sender_install(
     raw: *mut c_void,
@@ -752,31 +792,87 @@ pub unsafe extern "C" fn exact_http_sender_install(
     let Some(worker) = raw.cast::<Worker>().as_ref() else {
         return false;
     };
-    #[cfg(all(exact_app_library, exact_app_http))]
-    worker.libraries.send_with(url_session::Sender {
-        owner: std::sync::Weak::new(),
+    let sender = url_session::Sender {
+        owner: std::sync::Arc::downgrade(&worker.http),
         start,
         control,
         #[cfg(any(exact_app_upload, test))]
-        upload: None,
+        upload: worker.upload,
         #[cfg(any(exact_app_download, test))]
-        download: None,
+        download: worker.download.clone(),
+    };
+    worker.requests.send(Request::Configure(sender)).is_ok()
+}
+
+/// Installs the pooled `URLSession` transport for compiled app code (LLP 1279, step 2).
+///
+/// # Safety
+/// The owner exclusively borrows a live worker before installing libraries. The callbacks live
+/// for the process lifetime and follow the `LibraryHttpPool` ownership contract.
+#[cfg(all(exact_app_library, exact_app_http))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_library_http_install(
+    raw: *mut c_void,
+    open: crate::library_http::OpenPool,
+    start: crate::library_http::StartHop,
+    cancel: crate::library_http::CancelHop,
+    close: crate::library_http::ClosePool,
+) -> bool {
+    let Some(worker) = raw.cast::<Worker>().as_ref() else {
+        return false;
+    };
+    worker.libraries.send_with(crate::library_http::Hooks {
+        open,
+        start,
+        cancel,
+        close,
     });
-    #[cfg(not(feature = "ibex-carrier"))]
-    return true;
-    #[cfg(feature = "ibex-carrier")]
-    {
-        let sender = url_session::Sender {
-            owner: std::sync::Arc::downgrade(&worker.http),
-            start,
-            control,
-            #[cfg(any(exact_app_upload, test))]
-            upload: worker.upload,
-            #[cfg(any(exact_app_download, test))]
-            download: worker.download.clone(),
-        };
-        worker.requests.send(Request::Configure(sender)).is_ok()
-    }
+    true
+}
+
+/// Installs per-session Apple Step 5a services (timers, app life, Keychain/Enclave LAContext,
+/// folders/picker/leases, and background scheduling) for compiled app code (LLP 1279 step 5).
+/// Returns an opaque thread-safe `LifePusher` pointer released with `exact_library_life_free`.
+///
+/// # Safety
+/// The owner exclusively borrows a live worker before installing libraries. `host` is a retained
+/// Swift `ExactLibraryServicesHost` pointer released once via `hooks.release_host`.
+#[cfg(all(
+    exact_app_library,
+    any(
+        exact_app_timers,
+        exact_app_life,
+        exact_app_library_secrets,
+        exact_app_files,
+        exact_app_background
+    )
+))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_library_services_install(
+    raw: *mut c_void,
+    host: *mut c_void,
+    hooks: *const crate::library_services::bridge::ExactAppleServicesHooks,
+    folders: *const crate::library_services::bridge::ExactAppleFolders,
+    access_group: *const u8,
+    access_group_len: usize,
+) -> *mut c_void {
+    let (Some(worker), Some(hooks)) = (raw.cast::<Worker>().as_ref(), hooks.as_ref()) else {
+        if !host.is_null() {
+            if let Some(hooks) = hooks.as_ref() {
+                (hooks.release_host)(host);
+            }
+        }
+        return std::ptr::null_mut();
+    };
+    let config = crate::library_services::bridge::config_from_swift(
+        host,
+        *hooks,
+        folders,
+        access_group,
+        access_group_len,
+    );
+    let pusher = worker.libraries.install_services(config);
+    Box::into_raw(Box::new(pusher)).cast()
 }
 
 /// Let the sender that is installed next send app files.
@@ -1031,6 +1127,53 @@ pub unsafe extern "C" fn exact_mac_calls_idle(raw: *mut c_void) -> bool {
     })
 }
 
+/// # Safety
+/// Main owns this worker and supplies the installed NUL-separated binding.
+#[cfg(any(test, exact_mac_save))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_mac_calls_begin_save(
+    raw: *mut c_void,
+    binding: *const u8,
+    count: usize,
+) -> bool {
+    if !exact_mac_calls_idle(raw) {
+        return false;
+    }
+    let worker = &mut *raw.cast::<Worker>();
+    let Ok(names) = std::str::from_utf8(slice::from_raw_parts(binding, count)) else {
+        return false;
+    };
+    let Some(write) = names.splitn(3, '\0').nth(2) else {
+        return false;
+    };
+    if worker.save.is_some() {
+        return false;
+    }
+    worker.save = Some(Box::new(save::Save::Armed(write.into())));
+    true
+}
+
+/// # Safety
+/// Only the owning window may inspect the live worker on the main thread.
+#[cfg(any(test, exact_mac_save))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_mac_calls_save_answered(raw: *mut c_void) -> bool {
+    let worker = &*raw.cast::<Worker>();
+    matches!(worker.save.as_deref(), Some(save::Save::Finished(_)))
+}
+
+/// # Safety
+/// Main owns the live worker whose review is finishing or being cancelled.
+#[cfg(any(test, exact_mac_save))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_mac_calls_end_save(raw: *mut c_void) -> bool {
+    let worker = &mut *raw.cast::<Worker>();
+    matches!(
+        worker.save.take().as_deref(),
+        Some(save::Save::Finished(true))
+    )
+}
+
 /// An acknowledged discard is never queued behind a save already publishing.
 /// # Safety
 /// Only the owning window may call this after the user confirms discard. As with
@@ -1071,6 +1214,8 @@ pub unsafe extern "C" fn exact_mac_calls_close(raw: *mut c_void) {
         worker.http.retain(|_| false);
         #[cfg(exact_app_secrets)]
         worker.unlocks.revoke_all();
+        #[cfg(exact_app_library)]
+        worker.libraries.clear_life_targets();
         drop(worker);
     }
 }

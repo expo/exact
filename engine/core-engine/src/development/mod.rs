@@ -283,6 +283,7 @@ pub(super) struct DevState {
     transport: Option<Box<transport::Recorder>>,
     pub(super) authored: bool,
     views: Option<Rc<BTreeMap<String, views::View>>>,
+    captures: Vec<(Mount, String, CanvasCapture)>,
     focused: Option<Mount>,
     /// The finger of a test's drag, from its touch to its lift.
     contact: Option<touch::Contact>,
@@ -322,6 +323,7 @@ impl DevState {
             transport: None,
             authored: false,
             views: None,
+            captures: Vec::new(),
             focused: None,
             contact: None,
             timed_out: Vec::new(),
@@ -777,6 +779,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .is_some();
         if pasted {
             let mut fields = vec![Value::str(data), Value::list(vec![])];
+            if exact_core_plan::paste_items_required(&self.plan) {
+                fields.push(Value::list(vec![]));
+            }
             if exact_core_plan::paste_html_required(&self.plan) {
                 fields.push(Value::NONE);
             }

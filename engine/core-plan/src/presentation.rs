@@ -258,10 +258,24 @@ pub fn planar_degrees(([x, y, z], angle): ([f32; 3], f32)) -> Option<f32> {
     (x == 0. && y == 0.).then_some(if z < 0. { -angle } else { angle })
 }
 
-/// The matrix of a `transform` list.
-#[cfg(not(exact_core_product))]
-pub fn list_matrix(text: &str) -> Option<[f32; 6]> {
-    exact_motion::transform::TransformList::parse(text).map(|list| list.matrix())
+/// A box whose resting style can move its pixels away from its layout.
+/// A shape inside an SVG applies its own transform in the drawing.
+pub fn transforms_box(plan: &Plan, node: &NodesRow) -> bool {
+    !crate::sites::svg_part(node) && node_bindings(plan, node).any(|b| transform_binding(&b))
+}
+
+/// Whether a binding can move a box without changing layout.
+pub fn transform_binding(b: &BindingsRow) -> bool {
+    matches!(
+        b.style_id(),
+        Some(
+            StyleId::Scale
+                | StyleId::Translate
+                | StyleId::TranslatePercent
+                | StyleId::Rotate
+                | StyleId::Transform
+        )
+    )
 }
 
 impl Presentation {
@@ -328,7 +342,9 @@ impl Presentation {
                 return None;
             };
             match &first {
-                Some(base) => (base.compatible(&list) && (choices || base == &list)).then_some(()),
+                Some(base) => (base.compatible(&list)
+                    && (choices || base.layer().eq(list.layer())))
+                .then_some(()),
                 None => {
                     first = Some(list);
                     Some(())
@@ -481,6 +497,13 @@ pub fn refuses_condition(plan: &Plan, site: crate::AdmissionSite) -> bool {
             Some(Moving | Still)
         )
         && !scalar_choice::<ROTATION_GUARDS>(plan, plan.node(node).arm, &b, true, false)
+}
+
+pub fn uikit_carries(plan: &Plan, binding: &BindingsRow) -> bool {
+    if binding.is_style(StyleId::Transition) {
+        return transition_supported(plan, binding, AdmissionHost::UIKit, css_declaration);
+    }
+    carries(plan, binding)
 }
 
 pub fn carries(plan: &Plan, binding: &BindingsRow) -> bool {
@@ -682,14 +705,7 @@ pub fn grouped_row(b: &BindingsRow) -> bool {
     !b.written && b.is_prop(PropId::GroupedRowSeparator)
 }
 
-/// Whether `b` can say no more than that root tabs may be a sidebar. A host without one draws the
-/// row where it is written.
-pub fn optional_sidebar(plan: &Plan, b: &BindingsRow) -> bool {
-    b.is_prop(PropId::ToolbarPlacement)
-        && crate::literal_values(plan, b).is_some_and(|all| {
-            (all.iter()).all(|v| matches!(v.as_str(), Some("" | "sidebar-adaptable")))
-        })
-}
+pub use literals::optional_sidebar;
 
 fn generated_delete(plan: &Plan, b: &BindingsRow) -> bool {
     !b.written && b.is_prop(PropId::SwipeTrailing) && swipe_group(plan, b).is_none()
@@ -814,15 +830,11 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
         }
         let mut row = Presentation::default();
         let mut transition = None;
-        if uikit || host == AdmissionHost::AppKit {
-            if let Some(scale) = template_scale(plan, &node) {
-                row.grouped_edges = scale << 14;
-            }
-        }
-        if uikit && list_symbol(plan, &node) {
-            row.grouped_edges = 8;
-        }
+        let mut scale = None;
         for b in node_bindings(plan, &node) {
+            if (uikit || host == AdmissionHost::AppKit) && b.is_prop(PropId::SemanticTag) {
+                scale = b.direct_text(plan).and_then(crate::sites::report_scale);
+            }
             if (uikit || host == AdmissionHost::AppKit)
                 && b.is_prop(PropId::ListStyle)
                 && (b.direct_text(plan) == Some("sidebar")
@@ -909,6 +921,11 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
                     row.photo = photo;
                 }
             }
+        }
+        if uikit && list_symbol(plan, &node) {
+            row.grouped_edges |= 8;
+        } else if let Some(scale) = scale {
+            row.grouped_edges |= scale << 14;
         }
         // Only a `scroll` that zooms tells `manipulation` from `auto`.
         if row.touch == 32 && !node_bindings(plan, &node).any(|b| b.is_prop(PropId::MaxZoom)) {

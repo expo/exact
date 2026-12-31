@@ -108,6 +108,36 @@ final class Observe: XCTestCase {
     XCTAssertEqual(feed.frame.minY, scrolled, accuracy: 1)
   }
 
+  func testTouchFacts() throws {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    func contact(_ name: String, _ target: String) throws -> [Substring] {
+      let fields = app.staticTexts[name].label.split(separator: " ")
+      XCTAssertEqual(fields.first, Substring(target))
+      let size = fields.dropFirst().prefix(2).compactMap { Double($0) }
+      let width = try XCTUnwrap(size.first)
+      XCTAssertGreaterThan(width, 0)
+      XCTAssertEqual(size, [width, width])
+      return fields
+    }
+    let drag = app.staticTexts["Drag"]
+    XCTAssertTrue(drag.waitForExistence(timeout: 10))
+    let start = CGPoint(x: drag.frame.minX + 10, y: drag.frame.midY)
+    let end = CGPoint(x: start.x + 120, y: start.y + 80)
+    try touches([[(start, 0), (end, 0.3), (end, 0.4)]])
+    _ = try contact("start", "handle")
+    let result = app.staticTexts["end"].label.split(separator: " ")
+    guard result.count == 4 else { return XCTFail(app.debugDescription) }
+    XCTAssertEqual(result.prefix(2), ["card", "true"])
+    XCTAssertEqual(try XCTUnwrap(Double(result[2])), 120, accuracy: 2)
+    XCTAssertEqual(try XCTUnwrap(Double(result[3])), 80, accuracy: 2)
+    app.staticTexts["Hold"].press(forDuration: 1)
+    XCTAssertEqual(try contact("menu", "label").dropFirst(3), ["0", "0", "false", "false", "-1"])
+    app.staticTexts["Second"].tap()
+    XCTAssertEqual(app.staticTexts["hit"].label, "second at 100")
+  }
+
   func testPointerPad() throws {
     let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
     app.launch()
@@ -1132,7 +1162,6 @@ final class Observe: XCTestCase {
     app.launch()
     defer { app.terminate() }
     continueAfterFailure = false
-    let archive = app.buttons["Archive"].firstMatch
     let b = app.staticTexts["B"]
     XCTAssertTrue(b.waitForExistence(timeout: 5))
     let closed = b.frame.minX
@@ -1160,12 +1189,12 @@ final class Observe: XCTestCase {
     tap.tap()
     XCTAssertTrue(
       app.staticTexts["Archived [B]"].waitForExistence(timeout: 4), app.debugDescription)
-    for (row, keys) in [("D", "D"), ("B", "A,B,C")] {
-      let target = app.descendants(matching: .any)[row].firstMatch
-      XCTAssertTrue(target.waitForExistence(timeout: 5))
-      target.press(forDuration: 1)
-      XCTAssertTrue(
-        archive.wait(for: \.isHittable, toEqual: true, timeout: 4), app.debugDescription)
+    for (row, title, keys) in [("D", "Clear all", "D"), ("B", "Clear 3 Items", "A,B,C")] {
+      app.staticTexts[row].press(forDuration: 1)
+      let archive = app.buttons["Archive"].firstMatch
+      XCTAssertTrue(archive.wait(for: \.isHittable, toEqual: true, timeout: 4))
+      XCTAssertEqual(app.buttons["Rename"].exists, row == "D")
+      XCTAssertEqual(app.buttons[title].firstMatch.isEnabled, row == "D")
       archive.tap()
       XCTAssertTrue(app.staticTexts["Archived [\(keys)]"].waitForExistence(timeout: 4))
     }
@@ -1185,6 +1214,7 @@ final class Observe: XCTestCase {
     _ = swipe(d)
     XCTAssertEqual(d.frame.minX, closed, accuracy: 1)
     d.press(forDuration: 1)
+    let archive = app.buttons["Archive"].firstMatch
     XCTAssertTrue(archive.waitForExistence(timeout: 4))
     XCTAssertFalse(archive.isEnabled)
   }

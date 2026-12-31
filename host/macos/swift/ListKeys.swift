@@ -1,11 +1,15 @@
 import AppKit
 
+// The list itself uses the row bit to enable Delete.
+@MainActor func macSelectionRow(_ scene: Snapshot, _ id: UInt32) -> Bool {
+  selectionState(scene, id) & (macBoundListMask | macBoundRowMask) == macBoundRowMask
+}
+
 /// Linked only with a list that has `bind=` or is a sidebar. A click on a row gives its list the
 /// keys, as in AppKit's table, unless the row leaves the focus where it is.
 @MainActor func focusMacList(_ row: SceneControlView) {
   guard let host = row.enclosingSessionView(), let scene = host.snapshot, let window = row.window,
-    selectionState(scene, row.nodeId) & macBoundRowMask != 0
-      || host.sidebarLists.holds(row.nodeId),
+    macSelectionRow(scene, row.nodeId) || host.sidebarLists.holds(row.nodeId),
     !macRetainsFocus(scene, row.nodeId)
   else { return }
   let owners = sequence(first: row as NSView, next: \.superview)
@@ -30,7 +34,7 @@ import AppKit
 /// `NSScrollView` hands the focus to its document view, so a list is a Tab stop as that view.
 @MainActor func macListKeyView(_ view: NSView) -> NSView? {
   let document = view as? FlippedDocumentView ?? (view as? SceneScrollView)?.flippedDoc
-  return document?.selects == true ? document : nil
+  return document?.acceptsFirstResponder == true ? document : nil
 }
 
 /// A list keeps the focus when the app ends selecting. Tab goes on from its place in the page.
@@ -49,6 +53,16 @@ import AppKit
   return authored?.state ?? 0
 }
 
+extension SceneScrollView {
+  /// AppKit focuses a document that is pressed. The space below the last row, and all of an empty
+  /// list, belongs to the clip view, which leaves the focus where it is.
+  override func mouseDown(with event: NSEvent) {
+    let below = !flippedDoc.bounds.contains(flippedDoc.convert(event.locationInWindow, from: nil))
+    if below, flippedDoc.bound || flippedDoc.hearsPaste { window?.makeFirstResponder(flippedDoc) }
+    super.mouseDown(with: event)
+  }
+}
+
 extension FlippedDocumentView {
   fileprivate var selects: Bool { sidebar != nil || bound }
 
@@ -58,18 +72,18 @@ extension FlippedDocumentView {
   }
 
   // Without a selection in the state its rows do not offer one, and the list has no keys.
-  private var bound: Bool {
+  fileprivate var bound: Bool {
     guard let scroll = scrollOwner, let scene = scroll.host?.snapshot,
       selectionState(scene, scroll.nodeId) & macBoundListMask != 0
     else { return false }
     return scene.children(scroll.nodeId).contains { child in
       ([child] + scene.children(child)).contains {
-        selectionState(scene, $0) & macBoundRowMask != 0
+        macSelectionRow(scene, $0)
       }
     }
   }
 
-  override var acceptsFirstResponder: Bool { selects }
+  override var acceptsFirstResponder: Bool { selects || hearsPaste }
 
   /// The list has `delete=` and a selection.
   private var deletes: Bool {
@@ -80,6 +94,7 @@ extension FlippedDocumentView {
   // Edit > Select All and Edit > Delete look for the first responder that has the method.
   override func responds(to selector: Selector!) -> Bool {
     switch selector {
+    case #selector(NSText.paste(_:)): return offersPaste
     case #selector(selectAll(_:)): return bound
     case #selector(NSText.delete(_:)): return deletes
     default: return offersListEdit(selector) ?? super.responds(to: selector)
@@ -95,11 +110,17 @@ extension FlippedDocumentView {
     let erases =
       (key == .delete || key == .deleteForward) && deletes
       && event.modifierFlags.isDisjoint(with: [.command, .control, .option])
-    guard selects, let scroll = scrollOwner, let host = scroll.host, let key,
-      erases || keys.contains(key)
+    let text = window?.firstResponder === self ? sidebar?.typedText(event) : nil
+    let opens = macListPrimary && opensSelection(event)
+    guard selects, let scroll = scrollOwner, let host = scroll.host,
+      erases || key.map(keys.contains) == true || text != nil || opens
     else { return super.keyDown(with: event) }
     // An app's `keydown` hears the key first and can prevent what the list does with it.
     if host.editorData.delivered !== event, host.dispatchMacKeyEvent(event, defaultOf: self) {
+      return
+    }
+    if opens {
+      if !event.isARepeat { move(32) }
       return
     }
     let clip = scroll.contentView
@@ -124,24 +145,22 @@ extension FlippedDocumentView {
       // The bits of `keys` in the engine's `selection.rs`.
       let flags = event.modifierFlags
       if let sidebar {
-        guard
-          let row = sidebar.move(
-            host, up: key == .upArrow, toEnd: flags.contains(.option), at: event.timestamp)
-        else { return }
-        let frame = row.convert(row.bounds, to: clip)
-        let top = clip.bounds.minY + clip.contentInsets.top
-        let bottom = clip.bounds.maxY - clip.contentInsets.bottom
-        if frame.minY < top {
-          show(at.y + frame.minY - top)
-        } else if frame.maxY > bottom {
-          show(at.y + frame.maxY - bottom)
-        }
+        guard let row = sidebar.move(host, event: event, text: text) else { return }
+        if let target = scroll.sidebarTarget(row) { show(target.y) }
         return
       }
       move(
         (key == .upArrow ? 1 : 0) | (flags.contains(.shift) ? 2 : 0)
           | (flags.contains(.option) ? 4 : 0))
     }
+  }
+
+  private func opensSelection(_ event: NSEvent) -> Bool {
+    guard event.keyCode == 36 || event.keyCode == 76,
+      event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]),
+      let scroll = scrollOwner, let node = scroll.host?.snapshot?.node(scroll.nodeId)
+    else { return false }
+    return node.flags & (SceneFlag.pressable | SceneFlag.disabled) == SceneFlag.pressable
   }
 
   private func move(_ key: Int) {
@@ -156,5 +175,18 @@ extension FlippedDocumentView {
     if postAppNativeEvent(session, target, kind, String(key), scene) || !macCoreOffMain {
       host.take()
     }
+  }
+}
+
+extension SceneScrollView {
+  func sidebarTarget(_ row: NSView) -> CGPoint? {
+    let clip = contentView
+    let frame = row.convert(row.bounds, to: clip)
+    let top = clip.bounds.minY + clip.contentInsets.top
+    let bottom = clip.bounds.maxY - clip.contentInsets.bottom
+    let delta = frame.minY < top ? frame.minY - top : max(0, frame.maxY - bottom)
+    let at = clip.scrollPosition
+    let target = min(clip.scrollRange.height, max(0, at.y + delta))
+    return target == at.y ? nil : CGPoint(x: at.x, y: target)
   }
 }

@@ -25,13 +25,12 @@ pub mod actor;
 mod artifact;
 use artifact::{check_profile, verified_module, VerifiedModule};
 pub use artifact::{
-    fetch_grants, grants_plain_http, has_direct_trailer, secret_grants, socket_grants,
+    fetch_grants, grant_lines, grants_plain_http, has_direct_trailer, secret_grants, socket_grants,
     verify_ibc_bytes,
 };
 pub mod capsec;
 #[cfg(feature = "direct")]
 pub mod capsec_direct;
-mod capsec_disclosure;
 pub mod capsec_secrets;
 pub mod carrier;
 pub use actor::{ActorState, IbexActorRuntime};

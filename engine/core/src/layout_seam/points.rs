@@ -230,18 +230,22 @@ impl PlatformText {
                 language: r.language,
             }
         }
-        let (mut inline, mut heap) = ([TextRunSpan::default(); 8], Vec::new());
-        let run_spans: &[TextRunSpan<'_>] = if runs.len() <= inline.len() {
+        let (mut inline, mut heap);
+        let run_spans: &[TextRunSpan<'_>] = if runs.is_empty() {
+            &[]
+        } else if runs.len() <= 8 {
+            inline = [TextRunSpan::default(); 8];
             for (i, (dst, r)) in inline.iter_mut().zip(runs).enumerate() {
                 *dst = span(r, &displayed, i);
             }
             &inline[..runs.len()]
         } else {
+            heap = Vec::new();
             heap.try_reserve_exact(runs.len())?;
             heap.extend(runs.iter().enumerate().map(|(i, r)| span(r, &displayed, i)));
             &heap
         };
-        let p = (self.0)(&TextRequest {
+        let mut p = (self.0)(&TextRequest {
             text,
             runs: run_spans,
             size: size.points(),
@@ -265,6 +269,11 @@ impl PlatformText {
             #[cfg(exact_host_appkit)]
             control: None,
         });
+        // A negative letter spacing can be larger than the letters it follows. NaN and the
+        // infinities stay refused.
+        if (f32::MIN..0.).contains(&p[0]) {
+            p[0] = 0.;
+        }
         if p[2] > p[1] {
             return Err(CoreFault::OutOfBounds);
         }

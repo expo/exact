@@ -180,6 +180,7 @@ fn seeded_missing_auth_manifest_for_account_origin_is_refused() {
             callback: "com.example.app:/oauth".into(),
             record: "unsigned".into(),
             windows: false,
+            observes_locale: false,
         }))
     }
     assert!(!refuses_unsigned(ignoring), "the check passed the seed");
@@ -1028,11 +1029,7 @@ export function welcome() {
 }"#,
     )
     .unwrap();
-    let error = build(Options::development(true)).err().unwrap();
-    assert!(
-        error.contains("WebSocket") && error.contains("declared HTTP"),
-        "{error}"
-    );
+    build(Options::development(true)).unwrap();
     fs::write(
         app.path().join("app.ts"),
         r#"import { fetch } from "exact:http"
@@ -1043,12 +1040,23 @@ export async function welcome() {
 }"#,
     )
     .unwrap();
-    let error = build(Options::development(true)).err().unwrap();
+    build(Options::development(true)).unwrap();
+    let script = app.path().join("app.ts");
+    let http = fs::read_to_string(&script).unwrap();
+    let keeps = r#"import { read } from "exact:secrets"
+export const grants = "secret.keep session.refresh"
+export async function welcome() {
+  return {subject: (await read("session.refresh")) ?? ""}
+}"#;
+    fs::write(&script, keeps).unwrap();
+    let why = build(Options::development(true)).err().unwrap();
     assert!(
-        error.contains("fetch") && error.contains("declared HTTP"),
-        "{error}"
+        why.contains("exact:secrets") && why.contains("keeps the login"),
+        "{why}"
     );
-    fs::remove_file(app.path().join("app.ts")).unwrap();
+    fs::write(&script, http.replace("exact:http", "exact:fetch")).unwrap();
+    build(Options::development(true)).unwrap();
+    fs::remove_file(script).unwrap();
     assert!(super::selected(app.path()).unwrap_err().contains("welcome"));
 }
 

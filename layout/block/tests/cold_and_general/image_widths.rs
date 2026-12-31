@@ -26,10 +26,13 @@ fn fitted(width: f32, direction: FlexDirection, image: &BoxStyle) -> Node {
 fn a_container_is_as_wide_as_the_image_in_it() {
     let [row, column] = [FlexDirection::Row, FlexDirection::Column];
     let all = LengthValue::Percent(1.);
+    fn narrowest() -> LengthValue {
+        LengthValue::Keyword(SizeKeyword::MinContent)
+    }
     type Shape = (FlexDirection, fn(&mut BoxStyle), [[f32; 3]; 2]);
     // The widths of the container, then the width and the height of the image, in a column of
     // no width and in one of 320.
-    let shapes: [Shape; 15] = [
+    let shapes: [Shape; 18] = [
         (row, |s| s.size[0] = px(80.), [[130., 80., 40.]; 2]),
         (
             row,
@@ -62,6 +65,25 @@ fn a_container_is_as_wide_as_the_image_in_it() {
                 s.align_self = AlignSelf::Center;
             },
             [[60., 40., 20.]; 2],
+        ),
+        // Beside a percentage, a keyword still means the width of the image.
+        (
+            row,
+            |s| (s.size[0], s.max_size[0]) = (LengthValue::Percent(0.5), narrowest()),
+            [[50., 25., 12.5], [90., 40., 20.]],
+        ),
+        (
+            row,
+            |s| (s.size[0], s.min_size[0]) = (LengthValue::Percent(0.5), narrowest()),
+            [[90., 40., 20.]; 2],
+        ),
+        (
+            row,
+            |s| {
+                (s.size[0], s.max_size[0]) = (LengthValue::Percent(0.5), narrowest());
+                s.flex_shrink = 0.;
+            },
+            [[50., 25., 12.5], [90., 40., 20.]],
         ),
         // A percentage lets the image shrink to its minimum (CSS Sizing 3 §5.2.2), but not one
         // that keeps its flex base size.
@@ -104,7 +126,7 @@ fn a_container_is_as_wide_as_the_image_in_it() {
             image.align_self = AlignSelf::FlexStart;
         }
         edit(&mut image);
-        if which >= 10 {
+        if which >= 13 {
             image.max_size[0] = all;
         }
         for (width, expected) in [0., 320.].into_iter().zip(expected) {
@@ -114,8 +136,9 @@ fn a_container_is_as_wide_as_the_image_in_it() {
                 let [_, _, w, h] = boxes[2];
                 assert_eq!([boxes[1][2], w, h], expected, "{which} in {width}");
             }
-            // The fast path leaves the layout of these images with a flex basis.
-            if image.flex_basis == LengthValue::Auto {
+            // The fast path leaves the layout of these images with a flex basis or a keyword.
+            let keyword = [image.min_size[0], image.max_size[0]].contains(&narrowest());
+            if image.flex_basis == LengthValue::Auto && !keyword {
                 assert_cold_with_flex(&root);
             }
         }

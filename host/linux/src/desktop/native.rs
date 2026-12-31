@@ -10,8 +10,11 @@ use gtk4::{
 use std::cell::LazyCell;
 use std::fmt::Write;
 
+mod css;
 #[cfg(feature = "glass-trial")]
 mod glass;
+use css::{push_fill, push_insets};
+pub(super) use css::{push_radii, Background};
 
 /// GTK keeps a direction for each widget, so the parts of a control do not follow it by themselves.
 fn turn(widget: &Widget, direction: gtk4::TextDirection) {
@@ -49,7 +52,7 @@ struct Heard {
 
 impl DialogWidgets {
     /// Report what the dialog itself hears. All dialogs share these widgets.
-    pub(super) fn listen(&self, modal: &worker::Modal, tx: &Sender<Action>) {
+    pub(super) fn listen(&self, modal: &worker::Modal, mounts: &Mounts, tx: &Sender<Action>) {
         let (target, meta) = (modal.target, &modal.meta);
         let ignored = meta.pointer_ignored;
         let last = self.heard.take();
@@ -76,12 +79,19 @@ impl DialogWidgets {
             true => vec![self.content.clone().upcast()],
             false => vec![self.card.clone().upcast(), self.backdrop.clone().upcast()],
         };
+        let queue = || &mounts.pointer.get_or_init(Box::default).queue;
         let attach = |widget: &Widget| {
             if meta.has_hover {
                 let content = self.content.downgrade();
                 let shown = move |_: &Widget, _| Some(content.upgrade()?.upcast());
                 let over = (target, layers::crosses(meta));
-                watch_hover(widget, vec![(over, hovered.clone())], shown, tx.clone());
+                watch_hover(
+                    widget,
+                    vec![(over, hovered.clone())],
+                    queue().clone(),
+                    shown,
+                    tx.clone(),
+                );
             }
             #[cfg(feature = "context-menus")]
             if layers::asks_context(meta) {
@@ -96,6 +106,7 @@ impl DialogWidgets {
                     meta.pointer,
                     over,
                     trail.clone(),
+                    queue(),
                     tx.clone(),
                 );
             }
@@ -198,108 +209,9 @@ pub(super) fn wheel_step(
     shift == 0 && events.any(|(unit, stop)| unit == gdk::ScrollUnit::Wheel && !stop)
 }
 
-#[derive(Default)]
-pub(super) struct Background(Option<(gtk4::CssProvider, String)>);
-
-impl Background {
-    pub fn apply(&mut self, w: &impl IsA<Widget>, properties: String) {
-        self.set(w, properties, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
-    }
-
-    /// Style the widget over what `apply` gives it.
-    pub fn cover(&mut self, w: &Widget, properties: String) {
-        self.set(w, properties, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
-    }
-
-    // Keep the provider local to the widget and its session.
-    fn set(&mut self, w: &impl IsA<Widget>, properties: String, priority: u32) {
-        let sheet = if properties.is_empty() {
-            properties
-        } else {
-            format!("* {{{properties}}}")
-        };
-        self.load(w, sheet, priority);
-    }
-
-    /// Replace what `apply` gave the widget with a whole style sheet.
-    fn style(&mut self, w: &impl IsA<Widget>, sheet: String) {
-        self.load(w, sheet, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
-    }
-
-    #[allow(deprecated)]
-    fn load(&mut self, w: &impl IsA<Widget>, sheet: String, priority: u32) {
-        if sheet.is_empty() && self.0.is_none() {
-            return;
-        }
-        let (css, old) = self.0.get_or_insert_with(|| {
-            let css = gtk4::CssProvider::new();
-            w.style_context().add_provider(&css, priority);
-            (css, String::new())
-        });
-        if sheet != *old {
-            css.load_from_string(&sheet);
-            // Clearing the last declaration can leave a cached background
-            // in the next child snapshot, even after the style is empty.
-            if sheet.is_empty() {
-                w.queue_draw();
-            }
-            *old = sheet;
-        }
-    }
-}
-
 #[cfg(test)]
 #[path = "../../tests/desktop/native.rs"]
 mod tests;
-
-fn push_fill(css: &mut String, kind: Kind, rgba: u32) {
-    write!(css, "background: #{rgba:08x};").unwrap();
-    if kind == Kind::Pressable {
-        // The scene owns the fill, including any intermediate colors.
-        css.push_str(" transition: none;");
-    }
-}
-
-// A percentage of a box that is not square, and a corner that follows the box around it, can have
-// another radius down than across.
-pub(super) fn push_radii(css: &mut String, p: &exact_scene::Paint) {
-    write!(
-        css,
-        "border-radius: {}px {}px {}px {}px / {}px {}px {}px {}px;",
-        p.top_left_x,
-        p.top_right_x,
-        p.bottom_right_x,
-        p.bottom_left_x,
-        p.top_left_y,
-        p.top_right_y,
-        p.bottom_right_y,
-        p.bottom_left_y
-    )
-    .unwrap();
-}
-
-// Insets keep GTK from adding border widths to the engine's allocation.
-fn push_insets(css: &mut String, p: &exact_scene::Paint) {
-    let start = css.len();
-    for (x, y, colour) in [
-        (0., p.top, p.top_light),
-        (-p.right, 0., p.right_light),
-        (0., -p.bottom, p.bottom_light),
-        (p.left, 0., p.left_light),
-    ] {
-        if (x != 0. || y != 0.) && colour & 255 != 0 {
-            let prefix = if css.len() == start {
-                "box-shadow: "
-            } else {
-                ", "
-            };
-            write!(css, "{prefix}inset {x}px {y}px 0 #{colour:08x}").unwrap();
-        }
-    }
-    if css.len() != start {
-        css.push(';');
-    }
-}
 
 pub(super) struct Native {
     #[cfg(feature = "providers")]
@@ -346,6 +258,15 @@ pub(super) struct Native {
     tint: Option<gtk4::CssProvider>,
 }
 
+/// A picture of what a widget shows now.
+pub(super) fn image(widget: &Widget) -> gdk::Paintable {
+    #[cfg(feature = "uniform")]
+    if let Some(image) = uniform::image(widget) {
+        return image;
+    }
+    gtk4::WidgetPaintable::new(Some(widget)).current_image()
+}
+
 /// The widget that a screen reader reads: the label of a paragraph, whose own text has its spacers,
 /// and the editor of a text area, which is in a scroller.
 pub(super) fn spoken(widget: &Widget) -> Widget {
@@ -368,7 +289,7 @@ pub(super) fn stop(widget: &Widget) -> Option<Widget> {
 
 /// GTK takes the hidden state away from a widget right after its `map` signal. Set it again before
 /// the frame is drawn.
-fn keep_unread(widget: &Widget, unread: impl Fn() -> bool + 'static) {
+pub(super) fn keep_unread(widget: &Widget, unread: impl Fn() -> bool + 'static) {
     let unread = Rc::new(unread);
     widget.connect_map(move |widget| {
         let (widget, unread) = (widget.downgrade(), unread.clone());
@@ -507,6 +428,12 @@ fn selection_keys(button: &Button) {
         }
         let current = keys.widget().unwrap();
         let parent = current.parent().unwrap();
+        if current.accessible_role() == Ar::Radio
+            && std::iter::successors(Some(parent.clone()), WidgetExt::parent)
+                .any(|w| w.accessible_role() == Ar::RadioGroup)
+        {
+            return glib::Propagation::Proceed;
+        }
         let mut next = current.clone();
         loop {
             let sibling = if forward {
@@ -645,6 +572,8 @@ mod fading;
 mod fields;
 mod hints;
 mod hollow;
+#[cfg_attr(not(feature = "commands"), path = "native/no_ink.rs")]
+mod ink;
 mod lined;
 mod pressable;
 #[cfg(feature = "commands")]
@@ -658,6 +587,8 @@ use crossing::watch_hover;
 pub(super) use fields::named;
 pub(super) use fields::{editor, focused_node, keep_language, name_node, Editors};
 use fields::{field_hints, field_state, FieldEdit};
+#[cfg(feature = "uniform")]
+pub(super) use hollow::hollowed;
 pub(super) use hollow::{concealed, hollow, hollows, take_name};
 pub(super) use pressable::{plain_caption, solid};
 use pressable::{ButtonLook, Pressable};
@@ -668,9 +599,22 @@ use roles::{role, standalone_image};
 pub(super) use rows::{plain as plain_row, Mounts};
 pub(super) mod history;
 
+/// Whether the uniform renderer draws what this control shows.
+pub(super) fn drawn(_c: &Control) -> bool {
+    #[cfg(feature = "uniform")]
+    return uniform::draws(_c);
+    #[cfg(not(feature = "uniform"))]
+    false
+}
+
 impl Native {
     pub(super) fn hidden(&self) -> bool {
         self.unseen || self.unread.as_ref().is_some_and(|flag| flag.get())
+    }
+
+    /// Whether other controls can be inside this one.
+    pub fn holds(&self) -> bool {
+        self.content.is_some() || self.scroll.is_some() || self.widget.is::<Fixed>()
     }
 
     pub fn container(&self) -> &Fixed {
@@ -785,6 +729,8 @@ impl Native {
                 content = Some(view.clone().upcast());
                 view.upcast()
             }
+            #[cfg(feature = "videos")]
+            Kind::Video => video::View::new(tx.clone(), mounts.rates.clone()).upcast(),
             #[cfg(feature = "canvas-trial")]
             Kind::Canvas => {
                 let layer = gtk4::Overlay::new();
@@ -966,7 +912,7 @@ impl Native {
                 true => Some(widget.clone()),
                 false => named(widget.root()?.upcast_ref(), over),
             };
-            watch_hover(&widget, hovered, shown, motion);
+            watch_hover(&widget, hovered, pointer().queue.clone(), shown, motion);
         }
         #[cfg(feature = "commands")]
         if c.meta.pointer.any() {
@@ -980,6 +926,7 @@ impl Native {
                 c.meta.pointer,
                 over,
                 trail,
+                &pointer().queue,
                 contacts.clone(),
             );
         }
@@ -1003,6 +950,7 @@ impl Native {
                     hears,
                     contacts::Over::Fixed,
                     pointer().trails.of(owner),
+                    &pointer().queue,
                     context.clone(),
                 );
             }
@@ -1212,16 +1160,14 @@ impl Native {
                 "background: #{colour:08x}; box-shadow: inset 0 0 0 1px #18224020, inset 0 1px #ffffffaa;"
             ));
         }
-        #[cfg(feature = "uniform")]
-        let drawn = uniform::draws(c);
-        #[cfg(not(feature = "uniform"))]
-        let drawn = false;
+        let drawn = drawn(c);
         let solid = !drawn && pressable.is_some_and(|button| button.update_face(c));
         if let Some(p) = c.background.filter(|_| !solid && !drawn) {
             if p.background_light & 255 != 0 {
                 push_fill(&mut properties, c.kind, p.background_light);
             }
             if c.material.is_some()
+                || c.kind == Kind::Video
                 || p.background_light & 255 != 0
                 || p.top + p.right + p.bottom + p.left > 0.
             {
@@ -1229,14 +1175,14 @@ impl Native {
             }
             push_insets(&mut properties, &p);
         }
-        if !drawn {
-            hover::apply(&mut self.background, w, c, properties, tinted);
-        } else if let Some(p) = c.background.filter(|_| w.is::<Button>()) {
-            // The ring around the focus has the box's corners.
-            let mut corners = String::new();
-            push_radii(&mut corners, &p);
-            self.background.apply(w, corners);
+        if drawn {
+            properties.clear();
+            if let Some(p) = c.background.filter(|_| w.is::<Button>()) {
+                // The ring around the focus has the box's corners.
+                push_radii(&mut properties, &p);
+            }
         }
+        hover::apply(&mut self.background, w, c, properties, tinted && !drawn);
         w.set_sensitive(c.enabled);
         // A group can have a descendant that restores pointer-events:auto.
         w.set_can_target(c.group || !c.meta.pointer_ignored);
@@ -1257,14 +1203,13 @@ impl Native {
         if let Some(view) = w.downcast_ref::<surface::View>() {
             view.apply(c);
         }
+        #[cfg(feature = "videos")]
+        if let Some(view) = w.downcast_ref::<video::View>() {
+            view.apply(c, sources);
+        }
         #[cfg(feature = "uniform")]
         class(uniform::DRAWN, drawn);
-        w.set_opacity(match drawn {
-            // A paragraph with links has them in what it draws.
-            true if w.is::<inline::Paragraph>() => 0.,
-            true => 1.,
-            false => hover::widget_opacity(c),
-        });
+        w.set_opacity(hover::widget_opacity(c));
         let use_title = c.name.is_empty() && c.kind != Kind::Field;
         let name = if use_title { &c.title } else { &c.name };
         if let Some(unread) = &self.unread {
@@ -1389,7 +1334,6 @@ impl Native {
         } else if let Some(field) = w.downcast_ref::<Entry>() {
             field.set_editable(field_state(field, c));
             field.set_placeholder_text(c.meta.placeholder.as_deref());
-            fields::speak_entry(field, c.language);
             field.set_visibility(!c.meta.secure);
             let (purpose, hints) = field_hints(&c.meta);
             field.set_input_purpose(purpose);
@@ -1403,12 +1347,24 @@ impl Native {
                     .and_then(|p| p.enter_key.as_deref())
                     == Some("next"),
             );
+            if !edit.ink.borrow().any(c) {
+                fields::speak_entry(field, c.language);
+            }
+            let inks = edit.ink.borrow().differs(c);
             let differs = || field.text().as_str() != c.title;
-            if edit.ready(ack, differs) && differs() {
-                self.applying.set(true);
-                history::invalidate(edit);
-                replace_entry(field, &c.title);
-                self.applying.set(false);
+            if edit.ready(ack, || inks || differs()) {
+                // Without its ranges, the field does not paint them in each step of the write.
+                let ink = inks.then(|| edit.ink.take());
+                if differs() {
+                    self.applying.set(true);
+                    history::invalidate(edit);
+                    replace_entry(field, &c.title);
+                    self.applying.set(false);
+                }
+                if let Some(mut ink) = ink {
+                    ink.show(&ink::Editor::Entry(field), c, edit);
+                    edit.ink.replace(ink);
+                }
             }
             if let Some(text) = field
                 .first_child()
@@ -1453,8 +1409,10 @@ impl Native {
             let markdown = c.meta.markup_markdown || self.markdown.is_some();
             #[cfg(not(feature = "commands"))]
             let markdown = false;
-            if edit.ready(ack, || markdown || differs()) {
+            let inks = !markdown && edit.ink.borrow().differs(c);
+            if edit.ready(ack, || markdown || inks || differs()) {
                 self.applying.set(true);
+                let ink = inks.then(|| edit.ink.take());
                 if markdown {
                     #[cfg(feature = "commands")]
                     self.markdown
@@ -1465,6 +1423,10 @@ impl Native {
                         .show(field, c.meta.markup_markdown, &c.title);
                 } else if differs() {
                     replace_text(field, &c.title);
+                }
+                if let Some(mut ink) = ink {
+                    ink.show(&ink::Editor::Area(&buffer), c, edit);
+                    edit.ink.replace(ink);
                 }
                 self.applying.set(false);
             }

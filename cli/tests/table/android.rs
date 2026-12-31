@@ -923,11 +923,16 @@ fn native_checks_explain_how_to_float_a_video_or_omit_it() {
     let error = finding(&out, "command.requestPictureInPicture").unwrap();
     assert!(error.message.contains("needs a `video`"), "{error:?}");
     let (out, _) = run("exact check linux", &[app]);
-    assert_eq!(out.findings.len(), 1, "{:?}", out.findings);
-    let error = finding(&out, "node.video").unwrap();
-    assert!(error.range.is_some() && error.expected.as_deref().unwrap().contains("Omit"));
-    assert!(error.message.contains("requestPictureInPicture"));
-    assert!(!error.message.contains('{'));
+    let own = finding(&out, "node.video").unwrap();
+    assert!(own.range.is_some() && own.message.contains("assets/clip.mp4"));
+    for key in [
+        "command.requestPictureInPicture",
+        "handlers.event.enterpictureinpicture",
+    ] {
+        let floats = finding(&out, key).unwrap();
+        let repair = "Remove the picture-in-picture commands and listeners.";
+        assert!(floats.range.is_some() && floats.message.contains(repair));
+    }
 }
 
 #[test]

@@ -1,7 +1,8 @@
 //! `contract forma gen` (LLP 1121 D12, stage 5, commit 4): every language's
 //! generated names over the one table, from the design's IR.
 
-use std::path::{Path, PathBuf};
+use crate::folder::Folder;
+use std::path::Path;
 use std::process::Command;
 
 /// What `contract forma gen rust` writes for [`DESIGN`], kept as the test's
@@ -13,10 +14,8 @@ mod golden;
 
 const DESIGN: &str = "forma shelf\n\naxes\n  dark-style = black | dim  under scheme=dark\n\ntheme\n  brand = #c8102e\n  surface.card = light-dark(#ffffff, #000000)\n    when dark-style=dim: light-dark(#ffffff, #161e27)\n  CanvasText = #101010\n";
 
-fn app(name: &str, design: &str, view: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("exact3-gen-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+fn app(design: &str, view: &str) -> Folder {
+    let dir = Folder::new();
     std::fs::write(dir.join("app.forma"), design).unwrap();
     std::fs::write(dir.join("app.contract"), view).unwrap();
     dir
@@ -38,7 +37,7 @@ fn gen(target: &str, dir: &Path) -> (bool, String) {
 /// an unchanged design (and not written again), the Rust as the golden.
 #[test]
 fn the_generated_files_are_byte_stable_in_the_apps_exact_directory() {
-    let dir = app("stable", DESIGN, "component App\n  view\n    column\n");
+    let dir = app(DESIGN, "component App\n  view\n    column\n");
     let (ok, said) = gen("rust", &dir);
     assert!(ok, "{said}");
     let rust = std::fs::read_to_string(dir.join(".exact/forma/forma.rs")).unwrap();
@@ -60,7 +59,6 @@ fn the_generated_files_are_byte_stable_in_the_apps_exact_directory() {
         std::fs::read_to_string(dir.join(".exact/forma/forma.ts")).unwrap(),
         ts
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Names that collide after mapping are refused, naming both; a reserved
@@ -68,7 +66,6 @@ fn the_generated_files_are_byte_stable_in_the_apps_exact_directory() {
 #[test]
 fn a_collision_after_mapping_is_refused() {
     let dir = app(
-        "collide",
         "forma t\n\ntheme\n  surface.card = #ffffff\n  surface-card = #000000\n",
         "component App\n  view\n    column\n",
     );
@@ -82,9 +79,7 @@ fn a_collision_after_mapping_is_refused() {
         !dir.join(".exact/forma/forma.ts").exists(),
         "nothing written"
     );
-    let _ = std::fs::remove_dir_all(&dir);
     let dir = app(
-        "reserved",
         "forma t\n\ntheme\n  default = #ffffff\n",
         "component App\n  view\n    column\n",
     );
@@ -92,7 +87,6 @@ fn a_collision_after_mapping_is_refused() {
     assert!(ok, "{said}");
     let ts = std::fs::read_to_string(dir.join(".exact/forma/forma.ts")).unwrap();
     assert!(ts.contains("  default: { name: \"default\""), "{ts}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A role override named bare (`secondary-label`) is generated as the IR
@@ -103,7 +97,6 @@ fn a_collision_after_mapping_is_refused() {
 fn roles_are_generated_as_they_resolve_and_read_outside_exact() {
     let design = "forma t\n\nexports\n  canvastext\n  secondary-label\n  text.label\n\ntheme\n  CanvasText = #101010\n  secondary-label = #202020\n  text.label = -exact-label\n  secret.ink = #303030\n";
     let dir = app(
-        "roles",
         design,
         "component App\n  view\n    column\n      map-view\n",
     );
@@ -132,7 +125,6 @@ fn roles_are_generated_as_they_resolve_and_read_outside_exact() {
         "an Exact role is no CSS value: {css}"
     );
     assert!(css.contains("--canvasText:#101010ff;"), "{css}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The tint's override (`AccentColor`, the one tint role a theme may
@@ -140,7 +132,6 @@ fn roles_are_generated_as_they_resolve_and_read_outside_exact() {
 #[test]
 fn the_tints_override_resolves_to_the_role() {
     let dir = app(
-        "tint",
         "forma t\n\ntheme\n  AccentColor = #ff00ff\n",
         "component App\n  view\n    column\n      map-view\n",
     );
@@ -156,20 +147,18 @@ fn the_tints_override_resolves_to_the_role() {
         rust.contains(r#"pub const ACCENT_COLOR: Token<Color> = Token::new("AccentColor");"#),
         "{rust}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The generated directory is the app's, wherever its design file is.
 #[test]
 fn the_generated_directory_is_the_apps() {
-    let dir = app("dir", DESIGN, "component App\n  view\n    column\n");
+    let dir = app(DESIGN, "component App\n  view\n    column\n");
     std::fs::create_dir_all(dir.join("design")).unwrap();
     std::fs::rename(dir.join("app.forma"), dir.join("design/theme.forma")).unwrap();
     std::fs::write(dir.join("app.json"), r#"{"name": "T", "app": {"id": "com.exact.t", "name": "T"}, "forma": "design/theme.forma"}"#).unwrap();
     let (ok, said) = gen("rust", &dir);
     assert!(ok, "{said}");
     assert!(dir.join(".exact/forma/forma.rs").is_file(), "{said}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// `contract types`' declarations name the design's colour tokens as a
@@ -178,12 +167,10 @@ fn the_generated_directory_is_the_apps() {
 #[test]
 fn the_types_carry_a_colour_token_union() {
     let dir = app(
-        "types",
         DESIGN,
         "component App\n  view\n    column background-color=\"surface.card\"\n      text \"a\" color=\"brand\"\n",
     );
     let plan = contract::compile_path(&dir.join("app.contract")).unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
     let types = contract::typescript(&plan).unwrap();
     assert!(
         types.contains(r#"export type ColorToken = "brand" | "surface.card" | "CanvasText";"#),
@@ -196,7 +183,6 @@ fn the_types_carry_a_colour_token_union() {
 #[test]
 fn exports_bound_the_generated_names() {
     let dir = app(
-        "exports",
         "forma t\n\nexports\n  badge.ink\n\ntheme\n  brand = #c8102e\n  badge.ink = #123456\n",
         "component App\n  view\n    column\n",
     );
@@ -205,7 +191,6 @@ fn exports_bound_the_generated_names() {
     let rust = std::fs::read_to_string(dir.join(".exact/forma/forma.rs")).unwrap();
     assert!(rust.contains("pub const BADGE_INK: Token<Color>"), "{rust}");
     assert!(!rust.contains("BRAND"), "{rust}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// `contract types` bounds its union by the design's `exports`, as the
@@ -213,7 +198,6 @@ fn exports_bound_the_generated_names() {
 #[test]
 fn contract_types_follows_exports() {
     let dir = app(
-        "types-exports",
         "forma t\n\nexports\n  badge.ink\n\ntheme\n  brand = #c8102e\n  badge.ink = #123456\n",
         "component App\n  view\n    column\n      text \"a\" color=\"brand\"\n",
     );
@@ -228,7 +212,6 @@ fn contract_types_follows_exports() {
         types.contains(r#"export type ColorToken = "badge.ink";"#),
         "{types}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// `gen swift` writes an `ExactFormaToken` member per colour token, a Swift
@@ -236,7 +219,6 @@ fn contract_types_follows_exports() {
 #[test]
 fn swift_names_each_token_as_a_member() {
     let dir = app(
-        "swift",
         "forma t\n\ntheme\n  surface.card = #ffffff\n  default = #000000\n",
         "component App\n  view\n    column\n",
     );
@@ -257,7 +239,6 @@ fn swift_names_each_token_as_a_member() {
     );
     let (ok, said) = gen("swift", &dir);
     assert!(ok && said.is_empty(), "unchanged, not written: {said}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Stage 6 G: each kind with a binding gets its constant, and outside Exact
@@ -265,7 +246,7 @@ fn swift_names_each_token_as_a_member() {
 #[test]
 fn every_kind_with_a_binding_is_generated() {
     let design = "forma kinds\n\ntheme\n  ink = #111111\n  space.row = 12px\n  size.title = -exact-title1\n  opacity.faded: number = 0.5\n  type.body = -exact-body/1.35 Inter\n  shadow.card: box-shadow = 0 1px 2px #000\n";
-    let dir = app("kinds", design, "component App\n  view\n    column\n");
+    let dir = app(design, "component App\n  view\n    column\n");
     assert!(gen("rust", &dir).0);
     let rust = std::fs::read_to_string(dir.join(".exact/forma/forma.rs")).unwrap();
     assert!(
@@ -291,5 +272,4 @@ fn every_kind_with_a_binding_is_generated() {
     assert!(css.contains("px at the default root size"), "{css}");
     assert!(css.contains("--sizeTitle:27px;"), "{css}");
     assert!(css.contains("--typeBody:16px/1.35 Inter;"), "{css}");
-    let _ = std::fs::remove_dir_all(&dir);
 }

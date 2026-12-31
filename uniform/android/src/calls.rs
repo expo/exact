@@ -1,9 +1,10 @@
 //! The functions of `exact.android.UniformNative`, which the host calls on one thread.
 use crate::{
     bitmap::Bitmap,
+    decode::Opened,
     pace::Due,
     screen::Screen,
-    view::{Acts, Moved, View, log},
+    view::{Acts, First, Moved, View, log},
 };
 use exact_gpu_device::Size;
 use exact_scene::{Array, Fill, Header, Placed, Revision};
@@ -11,15 +12,24 @@ use exact_uniform::Scheme;
 use jni::objects::{JByteArray, JByteBuffer, JClass, JFloatArray, JIntArray, JObject, JString};
 use jni::sys::{JNIEnv as RawEnv, jboolean, jfloat, jint, jintArray, jlong, jobject, jstring};
 use jni::{Env, EnvUnowned, errors::LogErrorAndDefault};
-use std::{cell::UnsafeCell, ffi::c_void, mem, ptr, slice, sync::Mutex};
+use std::os::fd::{FromRawFd, OwnedFd};
+use std::{
+    cell::UnsafeCell,
+    ffi::c_void,
+    mem, ptr, slice,
+    sync::{Arc, Mutex},
+    thread::{self, JoinHandle},
+};
 
 /// A revision, and the engine's faces of Android's fonts when there are others than before.
-struct Given(Revision, Option<Vec<String>>);
+struct Given(Arc<Revision>, Option<Vec<String>>);
 
 /// What the host holds. The engine gives revisions on its own thread, and everything else is
 /// called on the one that draws.
 struct Open {
     given: Mutex<Vec<Given>>,
+    /// A thread that reads the scene of this revision, which has all of it.
+    first: Mutex<Option<(u64, JoinHandle<Option<First>>)>>,
     view: UnsafeCell<View>,
 }
 
@@ -68,6 +78,13 @@ unsafe extern "C" fn apply(
             .map(String::from)
             .collect()
     });
+    let revision = Arc::new(revision);
+    if revision.header.whole != 0 {
+        let whole = revision.clone();
+        let reads = thread::Builder::new().name("uniform scene".into());
+        let reads = reads.spawn(move || First::read(&whole)).ok();
+        *open.first.lock().unwrap() = reads.map(|reads| (revision.header.revision, reads));
+    }
     open.given.lock().unwrap().push(Given(revision, faces));
 }
 
@@ -104,8 +121,8 @@ pub extern "system" fn Java_exact_android_UniformNative_open(
     match View::open(cache.resolve::<LogErrorAndDefault>().into()) {
         Ok(view) => {
             let view = UnsafeCell::new(view);
-            let given = Mutex::default();
-            Box::into_raw(Box::new(Open { given, view })) as jlong
+            let (given, first) = Default::default();
+            Box::into_raw(Box::new(Open { given, first, view })) as jlong
         }
         Err(why) => {
             log(&format!("The uniform renderer cannot draw here: {why}"));
@@ -169,6 +186,21 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_place(
             }
         });
     unsafe { up_to(open, revision) }.place(boxes);
+}
+
+/// Gives the palette of the platform's colours, as `ExactDynamicPalette` reads it.
+///
+/// # Safety
+/// The view is open.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_exact_android_UniformNative_colours(
+    env: EnvUnowned,
+    _: JClass,
+    view: jlong,
+    palette: JIntArray,
+) {
+    let palette = numbers(env, &palette).try_into().ok();
+    unsafe { held(view) }.colours(palette);
 }
 
 /// Gives the app's vector drawings, as `bake-vectors` of `exact-android-tool` writes them.
@@ -319,6 +351,116 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_picture(
     .resolve::<LogErrorAndDefault>()
 }
 
+/// Opens the file of a picture, `bytes` or what `file` has, and gives what [`Opened`] says of it. 0 if only
+/// Java's decoder can read it.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_exact_android_DecoderNative_open(
+    mut env: EnvUnowned,
+    _: JClass,
+    bytes: JByteArray,
+    file: jint,
+    into: JIntArray,
+) -> jlong {
+    env.with_env(|env| -> jni::errors::Result<_> {
+        let bytes = match bytes.is_null() {
+            true => vec![],
+            false => env.convert_byte_array(&bytes)?,
+        };
+        // SAFETY: The caller gives it away, or has none.
+        let file = (file >= 0).then(|| unsafe { OwnedFd::from_raw_fd(file) });
+        let Some((opened, info)) = Opened::new(bytes, file) else {
+            return Ok(0);
+        };
+        into.set_region(env, 0, &info)?;
+        Ok(Box::into_raw(opened) as jlong)
+    })
+    .resolve::<LogErrorAndDefault>()
+}
+
+/// # Safety
+/// The file is open.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_exact_android_DecoderNative_sampled(
+    _: EnvUnowned,
+    _: JClass,
+    opened: jlong,
+    sample: jint,
+) -> jlong {
+    let [width, height] = unsafe { &*(opened as *const Opened) }.sampled(sample);
+    i64::from(width) << 32 | i64::from(height)
+}
+
+/// Writes it into a bitmap, or into none, and closes it.
+///
+/// # Safety
+/// The file is open.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_exact_android_DecoderNative_decode(
+    mut env: EnvUnowned,
+    _: JClass,
+    opened: jlong,
+    bitmap: JObject,
+) -> jboolean {
+    env.with_env(|env| -> jni::errors::Result<_> {
+        let opened = unsafe { Box::from_raw(opened as *mut Opened) };
+        Ok(!bitmap.is_null() && opened.decode(env, &bitmap))
+    })
+    .resolve::<LogErrorAndDefault>()
+}
+
+/// Names all text fields in scrollers, which whole frames show from pictures.
+///
+/// # Safety
+/// The view is open.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_exact_android_UniformNative_fields(
+    env: EnvUnowned,
+    _: JClass,
+    view: jlong,
+    nodes: JIntArray,
+) {
+    let nodes: Vec<u32> = numbers(env, &nodes)
+        .iter()
+        .map(|node| *node as u32)
+        .collect();
+    unsafe { held(view) }.set_fields(&nodes);
+}
+
+/// Whether there is no picture of one of them.
+///
+/// # Safety
+/// The view is open.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_exact_android_UniformNative_lacks(
+    _: EnvUnowned,
+    _: JClass,
+    view: jlong,
+    node: jint,
+) -> jboolean {
+    unsafe { held(view) }.lacks_field(node as u32)
+}
+
+/// Gives a picture of one of them.
+///
+/// # Safety
+/// The view is open.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_exact_android_UniformNative_field(
+    mut env: EnvUnowned,
+    _: JClass,
+    view: jlong,
+    node: jint,
+    bitmap: JObject,
+) {
+    env.with_env(|env| -> jni::errors::Result<_> {
+        if let Some(bitmap) = Bitmap::of(env, &bitmap)? {
+            unsafe { held(view) }.draw_field(node as u32, &bitmap);
+        }
+        Ok(())
+    })
+    .resolve::<LogErrorAndDefault>()
+}
+
 /// Forgets a picture that the scene names no more.
 ///
 /// # Safety
@@ -337,7 +479,7 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_forget(
     .resolve::<LogErrorAndDefault>()
 }
 
-/// Drops the pixels of a picture that the host has no room for.
+/// Drops the pixels of a picture that the host has no room for. Whether no thread reads them.
 ///
 /// # Safety
 /// The view is open.
@@ -347,10 +489,9 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_drop(
     _: JClass,
     view: jlong,
     source: JString,
-) {
+) -> bool {
     env.with_env(|env| -> jni::errors::Result<_> {
-        unsafe { held(view) }.drop(&source.try_to_string(env)?);
-        Ok(())
+        Ok(unsafe { held(view) }.drop(&source.try_to_string(env)?))
     })
     .resolve::<LogErrorAndDefault>()
 }
@@ -370,7 +511,7 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_rest(
 }
 
 /// The source of a picture that the renderer has no more use for now, or null. The host can let go of its
-/// bitmap too, if it can give it again.
+/// bitmap too, if it can give it again. After null, pictures made since are for the next time.
 ///
 /// # Safety
 /// The view is open.
@@ -642,7 +783,8 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_tile(
 unsafe fn up_to<'a>(open: jlong, revision: jlong) -> &'a mut View {
     let view = unsafe { held(open) };
     // Those after it are for a scene that the host does not show yet.
-    let mut given = unsafe { &*(open as *const Open) }.given.lock().unwrap();
+    let open = unsafe { &*(open as *const Open) };
+    let mut given = open.given.lock().unwrap();
     let later = given.partition_point(|Given(given, _)| given.header.revision <= revision as u64);
     let later = given.split_off(later);
     let given = mem::replace(&mut *given, later);
@@ -650,7 +792,11 @@ unsafe fn up_to<'a>(open: jlong, revision: jlong) -> &'a mut View {
         if let Some(faces) = faces {
             view.faces(faces);
         }
-        view.apply(&revision);
+        let mut first = open.first.lock().unwrap();
+        let first = first.take_if(|(of, _)| *of == revision.header.revision);
+        // Without what the thread has read, the view reads the scene itself and says what is wrong.
+        let first = first.and_then(|(_, reads)| reads.join().ok().flatten());
+        view.apply(&revision, first);
     }
     view
 }

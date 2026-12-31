@@ -65,10 +65,23 @@ macro_rules! launch_jni {
 
 #[cfg(exact_activities)]
 mod activities;
-#[cfg(exact_app_http)]
+#[cfg(all(exact_app_http, feature = "ibex-carrier", exact_local_calls))]
 mod app_http;
 #[cfg(exact_app_library)]
 mod app_library;
+#[cfg(all(exact_app_library, exact_app_http))]
+mod app_library_http;
+#[cfg(all(
+    exact_app_library,
+    any(
+        exact_app_timers,
+        exact_app_life,
+        exact_app_library_secrets,
+        exact_app_files,
+        exact_app_background
+    )
+))]
+mod app_library_services;
 #[cfg(all(target_os = "android", feature = "clipboard-writer"))]
 mod clipboard;
 #[cfg(exact_dynamic_colours)]
@@ -166,7 +179,14 @@ const JNI_VERSION_1_6: JInt = 0x0001_0006;
 union JValue {
     z: JBoolean,
     i: JInt,
-    #[cfg(exact_app_http)]
+    #[cfg(any(
+        exact_app_http,
+        exact_app_timers,
+        exact_app_life,
+        exact_app_library_secrets,
+        exact_app_files,
+        exact_app_background
+    ))]
     j: JLong,
     f: JFloat,
     l: JObject,
@@ -961,11 +981,16 @@ pub unsafe extern "C" fn Java_exact_android_FocusNative_order(
     _: JClass,
     data: JByteArray,
     focused: JInt,
+    key: JInt,
+    options: JInt,
 ) -> JIntArray {
     let Some(bytes) = read_byte_array(env, data) else {
         return ptr::null_mut();
     };
-    raw::new_int_array(env, &crate::focus::focus_order(&bytes, focused))
+    raw::new_int_array(
+        env,
+        &crate::focus::focus_order(&bytes, focused, key, options),
+    )
 }
 
 #[cfg(all(exact_native, exact_key_routes))]
@@ -981,7 +1006,7 @@ session_jni!(Java_exact_android_KeyNative_send(
     u8::from(session.key(revision as u64, node as u32, generation as u32, key, now_ms.max(0) as u64))
 });
 
-/// The atoms of a plain field's text, which its editor asks for after each edit.
+/// The atoms of a field's text, which its editor asks for after each edit.
 #[cfg(all(exact_native, exact_inline_atoms))]
 #[no_mangle]
 pub unsafe extern "C" fn Java_exact_android_AtomNative_tokens(
@@ -990,10 +1015,14 @@ pub unsafe extern "C" fn Java_exact_android_AtomNative_tokens(
     source: JString,
     kinds: JString,
     faces: JString,
+    plain: JBoolean,
 ) -> JString {
     let source = try_read_utf16(env, source).unwrap_or_default();
     let [kinds, faces] = [kinds, faces].map(|text| read_jstring(env, text));
-    new_jstring(env, &crate::fields::atoms(&source, &kinds, &faces))
+    new_jstring(
+        env,
+        &crate::fields::atoms(&source, &kinds, &faces, plain != 0),
+    )
 }
 
 session_jni!(Java_exact_android_Native_nativeEvent(
@@ -1186,6 +1215,20 @@ session_jni!(Java_exact_android_Native_setSurfaceRecord(
     u8::from(session.set_surface_record(&target, &payload))
 });
 
+#[cfg(exact_android_world)]
+session_jni!(Java_exact_android_WorldMotionNative_pending(
+    _env, session: &Session
+) -> JBoolean, fallback(0) {
+    u8::from(session.engine.motion_target().is_some())
+});
+
+#[cfg(exact_android_world)]
+session_jni!(Java_exact_android_WorldMotionNative_answer(
+    _env, session: &mut Session, ready: JBoolean, available: JBoolean,
+) -> (), fallback(()) {
+    session.engine.answer_motion((ready != 0).then_some(available != 0));
+});
+
 session_jni!(Java_exact_android_Native_takeSurfaceMessage(
     env, session: &mut Session
 ) -> JObjectArray, fallback(ptr::null_mut()) {
@@ -1311,6 +1354,14 @@ session_jni!(Java_exact_android_LocalCalls_take(
     } else {
         new_byte_array(env, &bytes)
     }
+});
+
+#[cfg(all(exact_local_calls, not(exact_no_module_calls)))]
+session_jni!(Java_exact_android_LocalCalls_signedOut(
+    _env, session: &mut Session, now: JLong,
+) -> JBoolean, fallback(0) {
+    session.account_signed_out(now as u64);
+    1
 });
 
 #[cfg(all(exact_local_calls, not(exact_no_module_calls)))]

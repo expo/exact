@@ -6,14 +6,17 @@ use crate::components::{
     SiteContexts,
 };
 use crate::components_admit_sites::{
-    attr_is_literal, attrs_of, holding, holding_slot_wrappers, places_scroller,
-    propagate_dimension_props, prune_elements, Selection, SiteFilter, UseContexts, ID_REFS,
+    attr_is_literal, attrs_of, holding, places_scroller, propagate_dimension_props, prune_elements,
+    Selection, SiteFilter, UseContexts, ID_REFS,
 };
 use crate::components_empty;
-use crate::components_frames::{action_prop_params, is_scroller, Signatures, SVG_INNER_TAGS};
+use crate::components_frames::{
+    action_prop_params, is_scroller, plain_scroller, Signatures, SVG_INNER_TAGS,
+};
 use crate::components_inputs::{expanded_input_refusals, shared_inputs, text_menu_needs_caller};
+use crate::components_slots::{one_place, one_scroller, Scrolled};
 use crate::labelled_by::untyped;
-use contract_syntax::{is_scroll_document, Attr, Component, Expr, File, Node, Span};
+use contract_syntax::{inline::calls, is_scroll_document, Attr, Component, Expr, File, Node, Span};
 use contract_types::Checked;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -39,7 +42,7 @@ const BODY_TAGS: &[&str] = &[
 ];
 /// A use can share a body under these parents. Section containers, `ul`, `ol`, `li` and
 /// table cells lower to a `view` whose semantic tag leaves child lowering unchanged. A
-/// `list` that [`reads_rows`] is excepted.
+/// `list` that [`reads_rows`] is excepted, and a `scroll` counts if it is a [`plain_scroller`].
 const PLAIN: &[&str] = &[
     "view", "column", "row", "button", "link", "main", "header", "section", "nav", "article",
     "aside", "dialog", "footer", "fieldset", "legend", "list", "ul", "ol", "li", "td", "th",
@@ -73,7 +76,7 @@ const DERIVE_DEPTH: usize = 64 - crate::sharing::MAX_SHARED_DEPTH - 1;
 
 /// Whether an attribute's lowering reads its place, or binds an event.
 fn placed(a: &Attr) -> bool {
-    PLACED_ATTRS.contains(&a.name.as_str())
+    crate::style_names::contains!(PLACED_ATTRS, a.name.as_str())
         || a.name.starts_with("navigation")
         || contract_analyze::is_handler(&a.name, &a.value)
 }
@@ -94,7 +97,7 @@ fn display_only(c: &Component, classes: bool) -> bool {
     let in_svg = root_tag == "svg";
     Node::walk(&c.view).all(|n| match n {
         Node::Element { tag, attrs, .. } => {
-            BODY_TAGS.contains(&tag.as_str())
+            crate::style_names::contains!(BODY_TAGS, tag.as_str())
                 && (in_svg || !SVG_INNER_TAGS.contains(&tag.as_str()))
                 && (!in_svg || tag == "svg" || SVG_INNER_TAGS.contains(&tag.as_str()))
                 && attrs.iter().all(|a| {
@@ -304,7 +307,7 @@ fn use_contexts<'a>(
                 let reads_place = at.dialog && around.reads_dialog(file, name, args, children)
                     || at.scroller && scrollers.contains(name.as_str());
                 let sized_scroll = strict
-                    && around.sized_children.contains(name.as_str())
+                    && around.scrolled.in_sized_box(name)
                     && around.children_may_scroll(children);
                 let (context, bad_kind) = if !fully_bound(name, args) {
                     (None, Some("unproved_action"))
@@ -314,6 +317,8 @@ fn use_contexts<'a>(
                     (None, Some("open-guard"))
                 } else if holds_page(children) {
                     (None, Some("page_scroll"))
+                } else if around.scrolled.reads_children(name, children) {
+                    (None, Some("scroller_reads_children"))
                 } else if sized_scroll {
                     (None, Some("sized_children_scroll"))
                 } else if (at.plain || at.in_text)
@@ -337,8 +342,10 @@ fn use_contexts<'a>(
                 out.entry(name.as_str())
                     .or_default()
                     .push((*span, chain, context, bad_kind));
+                at.bad |= around.scrolled.in_list(name);
             }
             Node::WithStyle { .. } => at.bad |= strict,
+            Node::Element { children, .. } if children.is_empty() => continue,
             Node::Element { tag, attrs, .. } => {
                 let bad_button =
                     tag == "button" && !attr_is_literal(attrs, styles, "appearance", "none");
@@ -348,7 +355,9 @@ fn use_contexts<'a>(
                 let merges = attrs.iter().filter(|a| a.name == "a11y-merge");
                 let bad_a11y_merge = merges.clone().any(|a| !matches!(a.value, Expr::Bool(..)));
                 let dialog = tag == "dialog";
-                at.plain = PLAIN.contains(&tag.as_str()) && !bad_button && !reads_rows(tag, attrs);
+                at.plain = !bad_button
+                    && !reads_rows(tag, attrs)
+                    && (PLAIN.contains(&tag.as_str()) || tag == "scroll" && plain_scroller(attrs));
                 at.popover = contract_syntax::inline::is_popover(attrs);
                 at.merged |= merges
                     .clone()
@@ -428,8 +437,7 @@ struct Around<'a> {
     runs: bool,
     /// Those with a `scroll` (directly or through a callee), for `sized-children` call checks.
     scroll_holders: BTreeSet<&'a str>,
-    /// Components that wrap `children` inside a call-sized box (directly or through a callee).
-    sized_children: BTreeSet<&'a str>,
+    scrolled: Scrolled<'a>,
 }
 
 /// Supply the same bare callback signatures to preview stubs and compiled components.
@@ -440,7 +448,7 @@ pub fn preview_types(checked: Checked<'_>) -> contract_types::Types {
         file,
         &types,
         &checked.expanded,
-        &Around::new(file, false, false).tied,
+        &Around::new(file, false, None).tied,
     );
     let known = signatures
         .into_iter()
@@ -450,7 +458,7 @@ pub fn preview_types(checked: Checked<'_>) -> contract_types::Types {
 }
 
 impl<'a> Around<'a> {
-    fn new(file: &'a File, runs: bool, mounted: bool) -> Self {
+    fn new(file: &'a File, runs: bool, web: Option<bool>) -> Self {
         let components = &file.components;
         let naming: BTreeSet<_> = (components.iter())
             .filter(|c| !names_elsewhere(c).is_empty())
@@ -460,7 +468,7 @@ impl<'a> Around<'a> {
         let scrolls = |n: &Node| matches!(n, Node::Element { tag, .. } if is_scroller(tag));
         let has_scroll = |n: &Node| matches!(n, Node::Element { tag, .. } if tag == "scroll");
         Self {
-            mounted: mounted.then(|| {
+            mounted: web.unwrap_or(false).then(|| {
                 let naming = holding(components, |c| naming.contains(c.name.as_str()));
                 components_empty::names_nothing(file, naming)
             }),
@@ -468,16 +476,10 @@ impl<'a> Around<'a> {
                 naming.contains(c.name.as_str()) || !naming.is_empty() && ids(c)
             }),
             scrollers: holding(components, |c| Node::walk(&c.view).any(scrolls)),
+            scrolled: Scrolled::new(file, web.is_none()),
             ids: holding(components, ids),
             runs,
             scroll_holders: holding(components, |c| Node::walk(&c.view).any(has_scroll)),
-            sized_children: holding_slot_wrappers(components, |c| {
-                Node::walk(&c.view).any(|n| {
-                    matches!(n, Node::Element { attrs, children, .. }
-                        if crate::scroll_bounds::sized_by_call(c, attrs)
-                            && Node::walk(children).any(|k| matches!(k, Node::Children { .. })))
-                })
-            }),
         }
     }
 
@@ -557,7 +559,8 @@ pub(crate) struct Prepared {
     keep: BTreeSet<String>,
     empty_guard_props: BTreeMap<String, BTreeSet<String>>,
     filter: Option<SiteFilter>,
-    // Retain at most the initial and final expansions of the same candidates.
+    // Publication may first drop whole components, then filter individual calls.
+    initial: Option<Box<(BTreeSet<String>, Selection)>>,
     unfiltered: Option<Box<Selection>>,
     pub(crate) types: Option<contract_types::Types>,
     pub(crate) expanded: contract_syntax::Expanded,
@@ -657,11 +660,7 @@ pub(crate) fn prepare_with_expanded_tier(
     // Without the checks that `keep_keyed_calls` leaves out, a shared body can lose a style or
     // a native look of its caller.
     let strict = !allow_frames || !file.vnext().is_some_and(|v| v.keep_keyed_calls);
-    let anchored = |c: &Component| {
-        Node::walk(&c.view).any(|n| {
-            matches!(n, Node::Element { attrs, .. } if attrs.iter().any(|a| a.name == "contextTarget"))
-        })
-    };
+    let anchored = |c: &Component| crate::tags::has_context_target(&c.view);
     if file.components.len() <= 1 || file.components.iter().any(anchored) {
         if let Some(cs) = census.as_deref_mut() {
             cs.reject_all_unset("has-context-target");
@@ -694,8 +693,10 @@ pub(crate) fn prepare_with_expanded_tier(
     };
     let mut inline_edits = HashSet::new();
     for (action, &instance) in expanded.root.actions.iter().zip(&expanded.action_instances) {
-        if instance != 0 && contract_syntax::inline::calls::joins_record_edits(action) {
-            inline_edits.insert(&expanded.instances[instance as usize].component);
+        let component = &expanded.instances[instance as usize].component;
+        let large = || !single_use(component) && !calls::fits_once(action);
+        if instance != 0 && (calls::joins_record_edits(action) || large()) {
+            inline_edits.insert(component);
         }
     }
     let keep_ids = needs_expanded_ids(file, expanded);
@@ -746,8 +747,8 @@ pub(crate) fn prepare_with_expanded_tier(
     let mut no_label_template = BTreeSet::new();
     let mut candidates = BTreeMap::new();
     let mut images = BTreeMap::new();
-    let mounted = options.web_target && options.web_mounted_references;
-    let around = std::cell::LazyCell::new(|| Around::new(file, !options.android_target, mounted));
+    let web = options.web_target.then_some(options.web_mounted_references);
+    let around = std::cell::LazyCell::new(|| Around::new(file, !options.android_target, web));
     let signatures = std::cell::LazyCell::new(|| {
         crate::components_frames::bare_signatures(file, types, expanded, &around.tied)
     });
@@ -832,7 +833,13 @@ pub(crate) fn prepare_with_expanded_tier(
                 &signatures,
                 classes,
                 &style_map,
-                (keyed.contains(c.name.as_str()), strict, draws(c)),
+                (
+                    keyed.contains(c.name.as_str()),
+                    strict,
+                    draws(c),
+                    one_scroller(c, &file.components, &style_map),
+                    options.web_target || one_place(c, &file.components, &style_map),
+                ),
                 &around.tied,
                 &options.declared_views,
             )
@@ -1046,6 +1053,7 @@ pub(crate) fn prepare_with_expanded_tier(
         .collect();
     let boxed = |name: &str| options.in_box.contains(name);
     let mut allowed_sites: Option<SiteFilter> = None;
+    let mut initial = None;
     let mut unfiltered = None;
     loop {
         if keep.is_empty() {
@@ -1064,15 +1072,18 @@ pub(crate) fn prepare_with_expanded_tier(
         }) {
             Some((p.expanded, p.called))
         } else {
-            previous
-                .as_mut()
-                .filter(|p| {
-                    p.keep == keep
-                        && p.empty_guard_props == empty_guard_props
-                        && allowed_sites.is_none()
-                })
-                .and_then(|p| p.unfiltered.take())
-                .map(|s| *s)
+            previous.as_mut().and_then(|p| {
+                if allowed_sites.is_some() {
+                    return None;
+                }
+                if p.keep == keep && p.empty_guard_props == empty_guard_props {
+                    return p.unfiltered.take().map(|s| *s);
+                }
+                if !empty_guard_props.is_empty() || !nested_inputs.is_empty() {
+                    return None;
+                }
+                p.initial.take_if(|s| s.0 == keep).map(|s| s.1)
+            })
         };
         let reused = cached.and_then(|selection| prune_elements(file, &keep, selection));
         let (ex, called, errors) = match reused {
@@ -1379,6 +1390,16 @@ pub(crate) fn prepare_with_expanded_tier(
             }
         }
         if next_keep != keep {
+            // The full pass keeps both arms, so it never supplies empty guards.
+            if initial.is_none()
+                && expanded.decided_arms
+                && expanded.owning_arms
+                && allowed_sites.is_none()
+                && nested_inputs.is_empty()
+                && errors.is_empty()
+            {
+                initial = Some(Box::new((keep, (ex, called))));
+            }
             unfiltered = None;
             keep = next_keep;
             allowed_sites = None;
@@ -1454,6 +1475,7 @@ pub(crate) fn prepare_with_expanded_tier(
         return Some(Prepared {
             keep,
             empty_guard_props,
+            initial,
             unfiltered,
             filter: allowed_sites,
             types: crate::components_frames::with_signatures(

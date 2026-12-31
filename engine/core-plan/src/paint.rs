@@ -82,6 +82,13 @@ pub fn rotates(b: &BindingsRow) -> bool {
         && (b.id == StyleId::Rotate as u16 || b.id == StyleId::RotateAxis as u16)
 }
 
+/// A time of the session clock in milliseconds that wrap at 2^32, so a session of any age keeps
+/// them whole. Two times less than 24 days apart still compare. Rounds to the nearest
+/// millisecond, and refuses a time past 2^53, where an `f64` no longer counts each one.
+pub fn session_ms(at: f64) -> Option<u32> {
+    (at.abs() <= 9_007_199_254_740_992.).then(|| (at + 0.5_f64.copysign(at)) as i64 as u32)
+}
+
 pub fn symbol_level(value: f32) -> u32 {
     if value < 0. {
         0
@@ -150,6 +157,12 @@ pub struct ColourScope {
 }
 
 impl PaintInputs<'_> {
+    #[cfg(any(not(exact_core_product), exact_box_transforms))]
+    pub fn matrix(&self) -> Option<[f32; 6]> {
+        self.transform_list
+            .map(|list| list.matrix.map(f32::from_bits))
+    }
+
     pub fn colour_scope(&self) -> Option<ColourScope> {
         let dark = match self.color_scheme {
             Some(1) => Some(false),
@@ -185,7 +198,7 @@ pub use accents::{AccentPairs, AccentUse};
 #[path = "paint/concentric.rs"]
 mod concentric;
 mod display;
-pub use concentric::{Concentric, Corners, Declared, Following};
+pub use concentric::{Concentric, Corners, Declared, Following, WindowCorners};
 pub use display::DisplayRadius;
 mod offset;
 pub use offset::{Calculation, Offset, OffsetReader};
@@ -230,7 +243,9 @@ pub struct PaintInputs<'a> {
     pub popover_side: u32,
     pub foreground_blur: Option<f32>,
     pub symbol_rendering: u32,
-    pub symbol_scale: u32,
+    pub symbol_scale: u8,
+    pub symbol_color_rendering_mode: u8,
+    pub symbol_variable_value_mode: u8,
     /// One plus the binary32 bits, so an absent declaration differs from zero.
     pub symbol_value: u32,
     pub symbol_replace: bool,
@@ -264,11 +279,9 @@ pub struct PaintInputs<'a> {
     pub transition: Option<&'a crate::presentation::CssList>,
     /// The duration a mount's layout choice selects, in seconds.
     pub layout_duration: Option<f32>,
-    /// The text of a `transform` list, for a host that draws one on a box.
+    /// The parsed transform and its text, borrowed from the selected declaration.
     #[cfg(any(not(exact_core_product), exact_box_transforms))]
-    pub transform_list: Option<&'a str>,
-    #[cfg(exact_box_transforms)]
-    pub matrix: Option<[f32; 6]>,
+    pub transform_list: Option<&'a BoxList>,
     pub scale_origin: Option<ScaleOrigin>,
     pub color_scheme: Option<u8>,
     pub accent_color: Option<ScopeColor>,
@@ -287,6 +300,8 @@ pub struct PaintInputs<'a> {
     pub press_owner: Option<u32>,
     /// Enter and exit tracks borrow the selected operation, including dynamic choices.
     pub animations: [&'a [AnimEntry]; 2],
+    /// When the enter tracks start, as [`session_ms`].
+    pub animation_start: Option<u32>,
     pub timeline: TimelineInputs<'a>,
     pub scroll_edge_effect: u16,
     pub scroll_edge_hidden: u8,
@@ -305,7 +320,9 @@ impl PaintInputs<'_> {
         // ImageStyle reserves the low two bits for the kernel rendering mode.
         let flags = self.symbol_rendering
             | (u32::from(self.symbol_replace) << 2)
-            | (self.symbol_scale << 3);
+            | (u32::from(self.symbol_scale) << 3)
+            | (u32::from(self.symbol_color_rendering_mode) << 7)
+            | (u32::from(self.symbol_variable_value_mode) << 5);
         (flags, self.symbol_value, palette)
     }
 }
@@ -473,6 +490,8 @@ pub(super) fn translate_kind(ordinal: u16) -> Option<PaintField> {
 pub(super) fn inline_kind(ordinal: u16) -> Option<PaintField> {
     if ordinal == crate::vocab::StyleId::Scale as u16 {
         Some(PaintField::Scale)
+    } else if ordinal == crate::vocab::StyleId::AnimationStartTime as u16 {
+        Some(PaintField::AnimationStart)
     } else {
         translate_kind(ordinal)
     }
@@ -912,6 +931,10 @@ fn read<'a, const BOUND: bool, const DYNAMIC: bool>(
                 out.symbol_value = props.style_choice(o).unwrap_or_default();
                 continue;
             }
+            Source::Inline(o, PaintField::AnimationStart) if DYNAMIC => {
+                out.animation_start = props.style_choice(o);
+                continue;
+            }
             Source::Dynamic(o) if DYNAMIC && o == crate::vocab::StyleId::Rotate as u16 => {
                 out.rotation = props
                     .style_choice(o)
@@ -971,13 +994,7 @@ fn read<'a, const BOUND: bool, const DYNAMIC: bool>(
             Op::Gradient(g) => out.gradient = g.clone(),
             Op::Shadows(s) => (s.read)(s, &mut out),
             #[cfg(any(not(exact_core_product), exact_box_transforms))]
-            Op::TransformList(list) => {
-                out.transform_list = Some(&list.text);
-                #[cfg(exact_box_transforms)]
-                {
-                    out.matrix = Some(list.matrix.map(f32::from_bits));
-                }
-            }
+            Op::TransformList(list) => out.transform_list = Some(list),
             #[cfg(not(exact_core_no_std))]
             Op::Transition(list) => out.transition = Some(list),
             Op::Timeline(t) => t.apply(&mut out.timeline),
@@ -1071,10 +1088,14 @@ fn prepare_node<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(
             if !BOUND {
                 return None;
             }
+            // The session clock looks up a panel's timing by the same choice
+            // as the layer, including in a plan without repeated rows.
+            let index = rows.mounted
+                || cfg!(exact_visibility_motion) && crate::visibility::timed_binding(p, &b);
             if let Some((choices, ops)) =
                 cache
                     .keys
-                    .add::<ROWS>(p, &b, rows.parse, rows.mounted, rows.ops.len.get())
+                    .add::<ROWS>(p, &b, rows.parse, index, rows.ops.len.get())
             {
                 for op in ops {
                     rows.ops.push(op)?;

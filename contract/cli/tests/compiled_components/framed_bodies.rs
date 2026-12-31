@@ -267,7 +267,7 @@ component Card(pick: action):
 }
 
 /// Both plans of `src` for the web, or for no named host.
-fn lowered_for(src: &str, web_target: bool) -> (Plan, Plan) {
+pub(super) fn lowered_for(src: &str, web_target: bool) -> (Plan, Plan) {
     let file = contract_syntax::parse(src).unwrap();
     let checked = contract_types::check(&file, contract_lower::tags::style).unwrap();
     let analysis = contract_analyze::check(&checked).unwrap();
@@ -327,4 +327,37 @@ fn the_web_shares_a_body_with_a_computed_drawing() {
         .replace("size=12)\n", "size=12):\n        path d=\"M0 0L10 10\"\n")
         .replace("  state n = 0\n", "  slot\n  state n = 0\n");
     only_the_web_shares("children", &filled, &[]);
+}
+
+/// The caller of a shared body lowers its `children`, and shapes need the `svg` around them.
+#[test]
+fn a_root_svg_with_children_stays_inline() {
+    let marks = "Marks(line=\"M0 0L10 10\")";
+    for (inner, fill) in [
+        ("children", marks),
+        ("children", "path d=\"M0 0L10 10\""),
+        ("children", "text \"A\" x=1 y=5"),
+        ("g opacity=0.5:\n        children", marks),
+    ] {
+        let src = format!(
+            r#"component App:
+  view:
+    column:
+      Box(height=20):
+        {fill}
+      Box(height=40):
+        {fill}
+component Box(height: number):
+  slot
+  view:
+    svg viewBox="0 0 10 10" width=100 height=height:
+      {inner}
+component Marks(line: string):
+  view:
+    path d=line fill="red"
+    path d=line fill="none" stroke="blue"
+"#
+        );
+        only_the_web_shares(&format!("{fill} in {inner}"), &src, &[]);
+    }
 }

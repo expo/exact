@@ -77,6 +77,57 @@ fn lift<const HARDWARE: bool>(
     }
 }
 
+impl Painted {
+    pub(crate) fn menu_anchor(
+        &self,
+        companion: &TerminalCompanion,
+        menu: &exact_core_engine::terminal_menus::Binding,
+    ) -> Option<Rect> {
+        if let Some([x, y, w, h]) = menu.anchor {
+            return Some(Rect::new(x, y, w, h));
+        }
+        let panel = companion.panel(menu.root.node);
+        let named = companion.anchor(menu.root.node);
+        let named = named.and_then(|id| self.anchors.iter().find(|b| b.0 == id && !b.2.is_empty()));
+        if named.is_some() || panel.is_some_and(|p| p.anchored) {
+            return named.map(|b| b.1);
+        }
+        let button = self.controls.iter().find(|c| {
+            c.node == menu.opener.node && (panel.is_none() || !c.rect.intersect(c.clip).is_empty())
+        });
+        button.map(|c| c.rect)
+    }
+
+    fn empty(frame: Frame) -> Self {
+        Self {
+            frame,
+            controls: Vec::new(),
+            #[cfg(feature = "toggles")]
+            labels: Vec::new(),
+            scrollers: Vec::new(),
+            #[cfg(feature = "poses")]
+            posed: Vec::new(),
+            #[cfg(feature = "pointing")]
+            hovers: Vec::new(),
+            #[cfg(feature = "pointer-events")]
+            pointers: Vec::new(),
+            #[cfg(feature = "places")]
+            places: Vec::new(),
+            anchors: Vec::new(),
+            #[cfg(feature = "native-fields")]
+            covers: None,
+            #[cfg(feature = "pages")]
+            pages: Vec::new(),
+            #[cfg(feature = "desktop-video")]
+            video: None,
+            #[cfg(feature = "dialogs")]
+            card: None,
+            visited: 0,
+            rows: None,
+        }
+    }
+}
+
 pub(crate) fn paint_with<const HARDWARE: bool>(
     view: &View<'_>,
     sampling: crate::frame::Sampling,
@@ -121,41 +172,25 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
     }
     let spare = previous.and_then(|old| old.rows.as_ref());
     let controls = spare.map(|run| std::mem::take(&mut *run.spare.lock().unwrap()));
-    let menus = || view.menus.into_iter().flat_map(|m| m.layers());
-    let named = menus().filter_map(|m| view.companion.anchor(m.root.node));
-    let mut out = Painted {
-        frame,
-        controls: controls.unwrap_or_default(),
-        #[cfg(feature = "toggles")]
-        labels: Vec::new(),
-        scrollers: Vec::new(),
-        #[cfg(feature = "poses")]
-        posed: Vec::new(),
-        #[cfg(feature = "pointing")]
-        hovers: Vec::new(),
-        #[cfg(feature = "pointer-events")]
-        pointers: Vec::new(),
-        #[cfg(feature = "places")]
-        places: Vec::new(),
-        anchors: named
-            .map(|b| (b, Rect::default(), Rect::default()))
-            .collect(),
-        #[cfg(feature = "native-fields")]
-        covers: None,
-        #[cfg(feature = "pages")]
-        pages: Vec::new(),
-        #[cfg(feature = "desktop-video")]
-        video: None,
-        #[cfg(feature = "dialogs")]
-        card: None,
-        visited: 0,
-        rows: None,
+    let menus = || {
+        view.menus
+            .into_iter()
+            .flat_map(|m| m.layers())
+            .filter(|b| !cfg!(feature = "status-item") || !view.companion.system_menu(b.root.node))
     };
+    let named = menus().filter_map(|m| view.companion.anchor(m.root.node));
+    let mut out = Painted::empty(frame);
+    out.controls = controls.unwrap_or_default();
+    out.anchors = named
+        .map(|b| (b, Rect::default(), Rect::default()))
+        .collect();
     let whole = Inherited {
         sampling,
         palette,
         surface: presentation,
         moving: native.composes(),
+        #[cfg(feature = "poses")]
+        posed: false,
         origin: (0.0, 0.0),
         #[cfg(feature = "pointing")]
         edges: (None, 0.0),
@@ -185,12 +220,114 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
             .or_else(|| scene.row::<Paint>(id));
         (effect(id), paint.map(|r| &r.0))
     };
+    #[cfg(feature = "custom-sidebar")]
+    let aside = view
+        .sidebar_host
+        .and_then(|_| view.companion.custom_sidebar());
+    #[cfg(feature = "custom-sidebar")]
+    let main_offset = match (view.sidebar_host, aside) {
+        (Some(sidebar), Some(_)) if !sidebar.separated => {
+            (sidebar.width as i32).min(view.size.0 as i32)
+        }
+        _ => 0,
+    };
+    #[cfg(feature = "custom-sidebar")]
+    let main_from = if main_offset > 0 {
+        Inherited {
+            origin: (main_offset as f32, 0.0),
+            clip: Clip::to(Rect::new(
+                main_offset,
+                0,
+                (view.size.0 as i32 - main_offset).max(0),
+                view.size.1 as i32,
+            )),
+            ..whole
+        }
+    } else {
+        whole
+    };
+    #[cfg(not(feature = "custom-sidebar"))]
+    let main_from = whole;
     lift::<HARDWARE>(&mut out.frame, &[], &mut batch, native);
     for &root in scene.roots() {
         node::<HARDWARE>(
-            view, &mut out, root, whole, false, navigation, native, &mut batch, &index, sample,
+            view, &mut out, root, main_from, false, navigation, native, &mut batch, &index, sample,
             previous,
         );
+    }
+    #[cfg(feature = "custom-sidebar")]
+    if let (Some(sidebar), Some(aside_id)) = (view.sidebar_host, aside) {
+        if sidebar.width > 0 {
+            let sw = sidebar.width as i32;
+            let sh = if sidebar.height > 0 {
+                sidebar.height as i32
+            } else {
+                view.size.1 as i32
+            };
+            if !sidebar.separated {
+                let grid = native.grid();
+                let pane_w = (sw - 1).max(0);
+                let divider = if palette.dark {
+                    0x3838_3eff
+                } else {
+                    0xe0e0_e0ff
+                };
+                let pane_rect = grid.rect(Rect::new(0, 0, pane_w, sh));
+                let div_rect = grid.rect(Rect::new(pane_w, 0, 1, sh));
+                finish::<HARDWARE>(&mut out.frame, &mut batch, native);
+                if pane_w > 0 {
+                    // Clear to transparent black (0x00000000) so Windows 11 DWM Mica shows through.
+                    out.frame.clear(pane_rect, SQUARE, Clip::to(pane_rect));
+                }
+                out.frame
+                    .fill(div_rect, SQUARE, Clip::to(div_rect), divider);
+                let sidebar_from = Inherited {
+                    palette: palette.at(scene, view.companion, scene.parent(aside_id)),
+                    origin: (0.0, 0.0),
+                    clip: Clip::to(Rect::new(0, 0, pane_w, sh)),
+                    ..whole
+                };
+                node::<HARDWARE>(
+                    view,
+                    &mut out,
+                    aside_id,
+                    sidebar_from,
+                    true,
+                    navigation,
+                    native,
+                    &mut batch,
+                    &index,
+                    sample,
+                    None,
+                );
+            } else if native.separates_sidebar() {
+                // The host draws the pane, so its pixels go nowhere. Its controls and scrollers
+                // still take input with those of the page. Their boxes start at the pane's corner.
+                let page = std::mem::replace(&mut out.frame, Frame::new(0, 0, 0));
+                let sidebar_from = Inherited {
+                    palette: palette.at(scene, view.companion, scene.parent(aside_id)),
+                    origin: (0.0, 0.0),
+                    clip: Clip::to(Rect::new(0, 0, sw, sh)),
+                    ..whole
+                };
+                native.set_sidebar(true);
+                node::<HARDWARE>(
+                    view,
+                    &mut out,
+                    aside_id,
+                    sidebar_from,
+                    true,
+                    navigation,
+                    native,
+                    &mut None,
+                    &index,
+                    sample,
+                    None,
+                );
+                native.set_sidebar(false);
+                out.frame = page;
+            }
+        }
     }
     let dialogs = open_dialogs(view.companion).map(|id| (id, None));
     let menus = menus().map(|m| (m.root.node, Some(m)));
@@ -204,13 +341,9 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
         let record = item.node;
         let (x, y) = if let Some(menu) = menu {
             let opener = menu.opener.node;
-            let button = || out.controls.iter().find(|c| c.node == opener);
-            let asked = menu.anchor.map(|[x, y, w, h]| Rect::new(x, y, w, h));
-            let named = view.companion.anchor(id);
-            let named = named.and_then(|named| out.anchors.iter().find(|b| b.0 == named));
-            let asked = asked.or(named.filter(|b| !b.2.is_empty()).map(|b| b.1));
-            let r = match asked.or_else(|| Some(button()?.rect)) {
+            let r = match out.menu_anchor(view.companion, menu) {
                 Some(anchor) => anchor,
+                None if view.companion.panel(id).is_some() => continue,
                 // A menu lifted above a folded pane keeps its projected anchor.
                 None if scene.parent(id).is_none() && scene.navigation_covered(opener) => {
                     let Some((x, y, w, h)) = scene.window_frame(opener) else {
@@ -281,6 +414,19 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
                 )
             }
         };
+        #[cfg(feature = "dialogs")]
+        if view.companion.panel(id).is_some_and(|p| p.default_surface) && !scene.display_none(id) {
+            finish::<HARDWARE>(&mut out.frame, &mut batch, native);
+            let rect = Rect::snap(x, y, record.width, record.height);
+            #[cfg(any(feature = "native-fields", feature = "desktop-video"))]
+            out.cover_native(rect);
+            card::surface(
+                &mut out.frame,
+                native.grid(),
+                rect,
+                palette.at(scene, view.companion, Some(id)),
+            );
+        }
         lift::<HARDWARE>(&mut out.frame, &[(id, (x, y))], &mut batch, native);
         let from = Inherited {
             palette: palette.at(scene, view.companion, scene.parent(id)),
@@ -307,4 +453,17 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
         out.frame.materialize();
     }
     out
+}
+
+/// The picture that a node shows. A video shows its poster, and `image_source` names the movie.
+pub(crate) fn still<'a>(
+    _page: &'a TerminalCompanion,
+    _id: &u32,
+    meta: &'a TerminalNodeMeta,
+) -> Option<&'a str> {
+    #[cfg(feature = "video-feed")]
+    if let Some(video) = _page.videos.get(_id) {
+        return video.poster.as_deref();
+    }
+    meta.image_source.as_deref()
 }

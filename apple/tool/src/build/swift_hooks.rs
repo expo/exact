@@ -82,7 +82,7 @@ mod hook_selection;
 #[path = "host_hooks.rs"]
 mod host_hooks;
 #[path = "row_raster.rs"]
-mod row_raster;
+pub(super) mod row_raster;
 pub use row_raster::{emit_row_raster_list_links, WORKER_ENGINE_C_HEADER};
 #[path = "page_ground.rs"]
 mod page_ground;
@@ -529,6 +529,7 @@ pub(super) struct SwiftHooks {
     pub image_edges: bool,
     pub symbol_paint: bool,
     pub symbol_replace: bool,
+    pub symbol_modes: bool,
     pub symbol_scale: bool,
     pub symbol_value: bool,
     pub reader: Option<super::reader::Reader>,
@@ -583,6 +584,7 @@ pub(super) struct SwiftHooks {
     pub refresh: bool,
     pub motion: bool,
     pub shared_press: bool,
+    pub animation_start: bool,
     pub scroll_timelines: bool,
     pub view_timelines: bool,
     pub drag_timelines: bool,
@@ -606,8 +608,10 @@ pub(super) struct SwiftHooks {
     pub accent_follows_dial: bool,
     pub window_tint: bool,
     pub hover: bool,
+    pub hover_pointer: bool,
     pub pointer_events: bool,
     pub pointer_samples: bool,
+    pub touch_facts: bool,
     pub context_events: bool,
     pub visual_effects: bool,
     pub snap: bool,
@@ -658,6 +662,7 @@ pub(super) struct SwiftHooks {
     pub contact_surfaces: Vec<(String, u8)>,
     pub surfaces: bool,
     pub surface_colours: bool,
+    pub surface_editor: bool,
     pub shaders: bool,
     pub canvas_capture: bool,
     pub surface_events: bool,
@@ -690,6 +695,8 @@ pub(super) struct SwiftHooks {
     pub ibex_carrier: bool,
     pub app_code: bool,
     pub app_code_loaded: bool,
+    pub app_services: bool,
+    pub app_group: Option<String>,
     pub secret_unlocks: bool,
     pub rust_queries: bool,
     pub app_http: bool,
@@ -723,6 +730,7 @@ pub(super) struct SwiftHooks {
     pub modal_sheets: bool,
     /// A page of a stack can continue its fill behind the bar and the safe areas.
     pub page_grounds: bool,
+    pub inspector_widths: String,
     pub route_splits: Vec<(u32, u32, u32, u32)>,
     pub route_sheet_sizes: Vec<(exact_plan::RoutesId, bool, Option<f64>)>,
     pub route_detents: Vec<(u32, Vec<String>)>,
@@ -793,7 +801,11 @@ pub(super) fn launch_hooks(
         let _ = writeln!(out, "typealias LaunchScreen = {screen}");
         let _ = writeln!(out, "typealias LaunchAppDelegate = {delegate}");
         out += "@inline(__always) func observeLaunchForeground(_ screen: ScreenController) {}\n";
-        out += swift(origin_observation, "@MainActor @inline(__always) func observeLaunchCommit(_ view: SessionView, _ revision: UInt64) { originEditApplied(view, revision) }\n", "@inline(__always) func observeLaunchCommit(_ view: SessionView, _ revision: UInt64) {}\n");
+        out += swift(
+            origin_observation,
+            "@MainActor @inline(__always) func observeLaunchCommit(_ view: SessionView, _ revision: UInt64) { originEditApplied(view, revision) }\n",
+            "@inline(__always) func observeLaunchCommit(_ view: SessionView, _ revision: UInt64) {}\n",
+        );
     } else if !audit {
         out += "@inline(__always) func readLaunchAudit(_ view: SessionView) {}\n";
     }
@@ -879,6 +891,44 @@ impl SwiftHooks {
             || self.dialog_access_fixture
             || self.nav_pop_acceptance
             || self.native_callback_acceptance
+    }
+
+    pub(super) fn emit_pointer_stubs(&self, out: &mut String) {
+        out.when(
+            self.pointer_events && !self.touch_facts,
+            r#"
+@MainActor struct TouchFacts {
+  @inline(__always) func sample(_: UITouch, _: CGPoint, _: CGPoint, _: Bool, on _: UIGestureRecognizer) {}
+  @inline(__always) static func locks(_: UIKeyModifierFlags) -> Int { 0 }
+  @inline(__always) func value(_ point: String, _: Bool) -> String { point }
+}
+"#,
+        );
+        out.when(
+            self.context_events && !self.touch_facts,
+            r#"
+@MainActor struct MenuFacts {
+  @inline(__always) func sample(_: UITouch) {}
+  @inline(__always) func forView(_: UIView, observedBy _: UIGestureRecognizer) -> Self { self }
+  @inline(__always) func flags(_: UIKeyModifierFlags, _ flags: Int) -> Int { flags }
+  @inline(__always) func value(_ point: String) -> String { point }
+}
+"#,
+        );
+        out.when(
+            self.pointer_events && !self.pointer_samples,
+            r#"
+@MainActor struct PointerSamples {
+  @inline(__always) static func location(_ touch: UITouch, in view: UIView?) -> CGPoint {
+    touch.location(in: view)
+  }
+  @inline(__always) static func history(_: UIEvent, _: UITouch) -> [UITouch]? { nil }
+  @inline(__always) var full: Bool { false }
+  @inline(__always) func append(_: CGPoint, _: UITouch) {}
+  @inline(__always) func take() -> String { "" }
+}
+"#,
+        );
     }
 
     pub(super) fn emit(&self, out: &mut String) {
@@ -978,7 +1028,11 @@ impl SwiftHooks {
         let _ = writeln!(
             out,
             "typealias PlatformControl = {}\ntypealias PlatformScroll = {}\ntypealias PlatformBox = {}\ntypealias PlatformLabel = {}",
-            swift(self.press_activation && !self.appearance, "PressControl", swift(self.appearance, "SceneControl", self.plain_control())),
+            swift(
+                self.press_activation && !self.appearance,
+                "PressControl",
+                swift(self.appearance, "SceneControl", self.plain_control())
+            ),
             swift(self.appearance, "SceneScroll", scroll),
             swift(self.appearance, "SceneBox", "UIView"),
             swift(self.typography, "TypographyLabel", label)
@@ -1018,20 +1072,7 @@ struct HistoryPop {
             self.sdui => ["typealias ExactSduiHostRef = ExactSduiSessionBridge\n"]
                 else "typealias ExactSduiHostRef = Void\n";
         }
-        out.when(
-            self.pointer_events && !self.pointer_samples,
-            r#"
-@MainActor struct PointerSamples {
-  @inline(__always) static func location(_ touch: UITouch, in view: UIView?) -> CGPoint {
-    touch.location(in: view)
-  }
-  @inline(__always) static func history(_: UIEvent, _: UITouch) -> [UITouch]? { nil }
-  @inline(__always) var full: Bool { false }
-  @inline(__always) func append(_: CGPoint, _: UITouch) {}
-  @inline(__always) func take() -> String { "" }
-}
-"#,
-        );
+        self.emit_pointer_stubs(out);
         out.when(!self.pointer_events, "@inline(__always) func applyPointer(_: SessionView, _: Snapshot, _: UIView, _: UInt32, _: Bool) {}\n");
         out.when(self.shaders, "@MainActor func isShaderCanvas(_ view: UIView) -> Bool { (view as? SurfaceView)?.isShader == true }\n");
         out.push_str("extension SessionView {\n");
@@ -1081,6 +1122,9 @@ struct HistoryPop {
         let menu_interactions = self.uses_menu_interactions();
         let controls = self.inline_controls;
         if self.tier2_text {
+            methods! { out;
+                self.appearance, "labelInk(_ ink: ExactSceneTextColour?) -> UIColor", ".label";
+            }
             out.push_str("  func tier2TextViewType(_ id: UInt32) -> UIView.Type? { (snapshot?.row(id, .glyphlines) as ExactSceneGlyphLines?) != nil ? GlyphTextView.self : nil }\n");
             out.push_str("  func isNonInteractiveTextView(_ view: UIView) -> Bool {\n");
             out.when(
@@ -1192,7 +1236,7 @@ struct HistoryPop {
             self.visual_effects, "applyNativeAppearances(_ touched: Set<UInt32>, _ gates: Set<UInt32>)";
             self.shortcuts || self.icon_rows || self.keyboard_actions, "updateShortcutMenu(_ revision: Revision, _ whole: Bool, _ generations: [UInt32], _ rootsChanged: Bool, _ reordered: [UInt32])" =>
                 &[swift(self.menu_commands, "updatePlacedCommands(self, revision, whole || rootsChanged || !reordered.isEmpty || !generations.isEmpty)",
-                    swift(self.shortcuts, "if whole || !generations.isEmpty || revision.tableMask & (1 << SceneTable.shortcut.rawValue) != 0, usesShortcutMenu { UIMenuSystem.main.setNeedsRebuild() }", "")),
+                    swift(self.shortcuts, "if whole || !generations.isEmpty || revision.tableMask & (1 << SceneTable.shortcut.rawValue) != 0 || ShortcutOwners.changed(self), usesShortcutMenu { UIMenuSystem.main.setNeedsRebuild() }", "")),
                   swift(self.keyboard_actions, "\n    refreshKeyboardActions()\n ", ""),
                   swift(self.icon_rows, "\n    updateIconMenu(self, revision, whole)\n ", "")].concat();
             self.document_head, "presentDocumentTitle()";
@@ -1347,7 +1391,9 @@ pub fn frame_layer_hook(viewport: bool, transform: bool) -> String {
     );
     let f = format!("if l.frame != f {{ {j}{{ l.frame = f }} }}");
     let body = if transform {
-        format!("if CATransform3DIsIdentity(l.transform) {{ {f} }} else {{ let c = CGPoint(x: f.midX, y: f.midY); if l.bounds.size != f.size || l.position != c {{ {j}{{ (l.bounds.size, l.position) = (f.size, c) }} }} }}")
+        format!(
+            "if CATransform3DIsIdentity(l.transform) {{ {f} }} else {{ let c = CGPoint(x: f.midX, y: f.midY); if l.bounds.size != f.size || l.position != c {{ {j}{{ (l.bounds.size, l.position) = (f.size, c) }} }} }}"
+        )
     } else {
         f
     };

@@ -1294,6 +1294,7 @@ mod tab_stacks;
 #[test]
 fn reorder_viewport_tracks_the_native_row_during_inset_changes() {
     let src = include_str!("../../motion/ReorderGesture.swift");
+    let directions = include_str!("../../transform/PanDirections.swift");
     let tiles = include_str!("../../motion/ReorderTiles.swift");
     let axis = include_str!("../../motion/AppleReorder.swift")
         .split_once("@MainActor\nextension GestureSessionHost")
@@ -1312,7 +1313,7 @@ fn reorder_viewport_tracks_the_native_row_during_inset_changes() {
         "../../swift/Applier.swift"
     ));
     check_gesture_probe(
-        &format!("{resize}\n{axis}\n{geometry}\n{tiles}\n{recognizer}\n{helpers}\n{modals}"),
+        &format!("{directions}\n{resize}\n{axis}\n{geometry}\n{tiles}\n{recognizer}\n{helpers}\n{modals}"),
         include_str!("gestures/ReorderViewport.swift"),
         "reorder geometry passed",
     );
@@ -1320,6 +1321,9 @@ fn reorder_viewport_tracks_the_native_row_during_inset_changes() {
 
 #[path = "gestures/pan.rs"]
 mod pan;
+
+#[path = "video/home.rs"]
+mod home;
 
 #[path = "video/retirement.rs"]
 mod retirement;
@@ -1345,6 +1349,7 @@ fn a_floating_video_tells_the_app_and_outlives_its_page() {
             &format!("{policy}{view}  func retireVideoView({retire}"),
             include_str!("../../video/VideoPicture.swift"),
             include_str!("../../video/VideoPictureUIKit.swift"),
+            include_str!("../../video/VideoAutomatic.swift"),
             include_str!("../../video/PlaybackControls.swift"),
             include_str!("../../image-pipeline/ExactAppFiles.swift"),
             &probe,

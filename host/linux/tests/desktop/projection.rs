@@ -10,6 +10,8 @@ mod captions;
 mod composition;
 #[path = "count.rs"]
 mod count;
+#[path = "cuts.rs"]
+mod cuts;
 #[path = "dialogs.rs"]
 mod dialogs;
 #[cfg(feature = "commands")]
@@ -37,6 +39,8 @@ mod intersect;
 mod lines;
 #[path = "motion.rs"]
 mod motion;
+#[path = "named_actions.rs"]
+mod named_actions;
 #[path = "offsets.rs"]
 mod offsets;
 #[path = "opacity.rs"]
@@ -48,7 +52,7 @@ mod row_program;
 #[path = "schemes.rs"]
 mod schemes;
 #[path = "semantics.rs"]
-mod semantics;
+pub(in crate::desktop) mod semantics;
 #[path = "sets.rs"]
 mod sets;
 #[path = "text_selection.rs"]
@@ -834,7 +838,7 @@ fn replies_showing<const MOTION: bool>(
     .unwrap()
 }
 
-fn worker_frames(
+pub(in crate::desktop) fn worker_frames(
     options: Options,
     actions: impl IntoIterator<Item = Action>,
     run: impl FnOnce(Channels) -> Result<(), String>,
@@ -854,6 +858,7 @@ fn worker_frames(
         streams: String::new(),
         settings: options.settings,
         seen: Default::default(),
+        turns: None,
         entry: Default::default(),
         #[cfg(feature = "commands")]
         commands: options.commands.is_some(),

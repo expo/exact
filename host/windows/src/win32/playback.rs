@@ -1,14 +1,26 @@
-//! A single MTA worker owns playback for one window. Never hold the
-//! mailbox lock while calling a decoder or delivering a Contract event.
+//! Each MTA worker owns one player. Release the mailbox lock before calling
+//! a decoder or delivering a Contract event.
 #[path = "../audio.rs"]
 mod audio;
+#[cfg(feature = "video-feed")]
+#[path = "network.rs"]
+mod network;
+#[cfg(feature = "video-feed")]
+#[path = "../opening.rs"]
+mod opening;
+#[path = "parts.rs"]
+mod parts;
+#[path = "../players.rs"]
+mod players;
 #[path = "video.rs"]
 mod video;
 
-use crate::{AudioEvent, AudioTrack, MediaFiles};
+use crate::{AudioEvent, AudioTrack, Display, MediaFiles, Sources};
 pub(super) use audio::{button, media_key, Target};
 pub(crate) use audio::{Admission, Status};
 use audio::{Sample, State};
+use players::Video;
+pub(super) use players::{Playback, Players};
 use std::{
     sync::{mpsc, Arc, Mutex},
     thread,
@@ -25,11 +37,6 @@ use windows::{
     Win32::{System::WinRT::*, UI::Shell::SHCreateMemStream},
 };
 
-pub(super) struct Playback {
-    state: Arc<Mutex<State>>,
-    signal: Arc<mpsc::SyncSender<()>>,
-}
-
 impl Playback {
     pub(super) fn start<'scope>(
         scope: &'scope thread::Scope<'scope, '_>,
@@ -45,11 +52,15 @@ impl Playback {
         // The open callback must not keep the worker alive after the window closes.
         let opened = Arc::downgrade(&signal);
         let state = Arc::new(Mutex::new(State::default()));
+        state.lock().unwrap().timed = timed;
+        state.lock().unwrap().seekable = seekable;
         let shared = state.clone();
         let wake = Arc::new(wake);
         scope.spawn(move || {
             let runtime = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
             let mut current = None;
+            #[cfg(feature = "video-feed")]
+            let mut pending: Option<opening::Opening<Result<MediaSource>>> = None;
             loop {
                 // SeekCompleted carries no token. A lost acknowledgment
                 // retires this decoder before another seek can start.
@@ -74,17 +85,25 @@ impl Playback {
                 } else if incoming.recv().is_err() {
                     break;
                 }
-                let (load, track, video) = {
+                let (load, track, video, part) = {
                     let state = shared.lock().unwrap();
-                    (state.load, state.track.clone(), state.video)
+                    (state.load, state.track.clone(), state.video, state.part)
                 };
                 if current.as_ref().is_some_and(|p: &Player| p.load != load) {
                     current = None;
                 }
+                #[cfg(feature = "video-feed")]
+                opening::Opening::retire(
+                    &mut pending,
+                    track.as_ref().is_some_and(|t| t.paused && part.is_none()),
+                );
                 let Some(track) = track else {
                     publish(None);
                     continue;
                 };
+                if current.is_none() && shared.lock().unwrap().over(load) {
+                    continue;
+                }
                 let mailbox = shared.clone();
                 let notify = wake.clone();
                 let finish = Arc::new(move |event| {
@@ -95,12 +114,54 @@ impl Playback {
                 let latest =
                     |state: &State| state.load == load && state.track.as_ref() == Some(&track);
                 let result = match &mut current {
-                    Some(active) => active.update(&shared, wake.as_ref()),
-                    None if track.paused => Ok(()),
+                    Some(active) => (|| {
+                        if let Some(part) = part.filter(|_| active.parts.is_none()) {
+                            active.player.Pause()?;
+                            let parts = parts::Parts::attach(&active.player, part, opened.clone())?;
+                            shared.lock().unwrap().attached(load, parts.start());
+                            active.parts = Some(parts);
+                        }
+                        active.update(&shared, wake.as_ref())
+                    })(),
+                    None if track.paused && part.is_none() => Ok(()),
                     None => runtime.clone().and_then(|_| {
-                        let source = files
-                            .source(&track.source, video, || shared.lock().unwrap().reader(load))?;
+                        let local = || {
+                            files.source(&track.source, video, || {
+                                shared.lock().unwrap().reader(load)
+                            })
+                        };
+                        #[cfg(not(feature = "video-feed"))]
+                        let source = local()?;
+                        #[cfg(feature = "video-feed")]
+                        let source = match &files {
+                            files if video && files.remote(&track.source) => {
+                                let room = {
+                                    let state = shared.lock().unwrap();
+                                    state.best.map(|cover| exact_linux_api::videos::Room {
+                                        size: state.room,
+                                        cover,
+                                    })
+                                };
+                                let Some(source) = opening::Opening::poll(
+                                    &mut pending,
+                                    || shared.lock().unwrap().reader(load),
+                                    &opened,
+                                    || network::open(track.source.clone(), room),
+                                )
+                                .transpose()?
+                                else {
+                                    return Ok(());
+                                };
+                                if !latest(&shared.lock().unwrap()) {
+                                    let _ = source.Close();
+                                    return Ok(());
+                                }
+                                source
+                            }
+                            _ => local()?,
+                        };
                         let mut reader = None;
+                        let mut parts = None;
                         let (mailbox, signal) = (shared.clone(), opened.clone());
                         let stop = Arc::new(move |event| {
                             if mailbox.lock().unwrap().stop(load, event) {
@@ -111,7 +172,10 @@ impl Playback {
                         });
                         let mut active = Player::open(load, source, stop, |player| {
                             if timed {
-                                listen(player, load, &shared, &wake, seekable)?;
+                                listen(player, load, &shared, &wake, seekable && part.is_none())?;
+                            }
+                            if let Some(part) = part {
+                                parts = Some(parts::Parts::attach(player, part, opened.clone())?);
                             }
                             if video {
                                 reader = Some(video::attach(
@@ -120,6 +184,7 @@ impl Playback {
                                     shared.clone(),
                                     opened.clone(),
                                     handle,
+                                    wake.clone(),
                                 )?);
                             }
                             if video || shared.lock().unwrap().pending_rate(load).is_some() {
@@ -147,6 +212,7 @@ impl Playback {
                             Ok(())
                         })?;
                         active.reader = reader;
+                        active.parts = parts;
                         active.update(&shared, wake.as_ref())?;
                         current = Some(active);
                         Ok(())
@@ -163,6 +229,8 @@ impl Playback {
                     publish(status);
                 }
             }
+            #[cfg(feature = "video-feed")]
+            drop(pending);
             drop(current);
             if runtime.is_ok() {
                 unsafe { RoUninitialize() };
@@ -171,68 +239,16 @@ impl Playback {
         Self { state, signal }
     }
 
+    #[cfg(test)]
     pub(super) fn pictures(&self) -> display::Pictures {
         let state = self.state.clone();
         Box::new(move |key| state.lock().unwrap().take_frame(key))
     }
 
+    #[cfg(test)]
     pub(super) fn seeker(&self) -> impl Fn(&AudioTrack, f64) + 'static + use<> {
         let state = self.state.clone();
         move |track, seconds| state.lock().unwrap().seek(track, seconds)
-    }
-
-    /// DirectComposition reports a lost device through WM_PAINT. A paused
-    /// video has no next frame to wake the worker for a device check.
-    pub(super) fn expose(&self) {
-        let state = self.state.lock().unwrap();
-        if let Some(audio::FrameRequest {
-            target: Target::Visual(..),
-            paused: Some(_),
-            ..
-        }) = state.frame_request(state.load)
-        {
-            let _ = self.signal.try_send(());
-        }
-    }
-
-    pub(super) fn update(
-        &self,
-        next: Option<&AudioTrack>,
-        volume: Option<f64>,
-        rate: Option<f64>,
-        // The size of the box of a video, in pixels.
-        video: Option<((u32, u32), Target)>,
-        minimized: bool,
-        admission: Option<&Admission>,
-        idle: impl FnOnce() -> bool,
-    ) -> (Option<AudioEvent>, bool) {
-        let mut state = self.state.lock().unwrap();
-        state.video = video.is_some();
-        let (room, target) = video.unwrap_or_default();
-        state.room = room;
-        let moved = state.place(target);
-        let restored = state.minimized && !minimized;
-        state.minimized = minimized;
-        let changed = state.request_rate(rate) | state.update_playback(next, volume);
-        if moved
-            || restored
-            || changed
-            || state.ready()
-            || (target != Target::Hidden && state.wants_still(state.load))
-        {
-            let _ = self.signal.try_send(());
-        }
-        let event = match admission {
-            Some(gate) => gate.next(&mut state, idle),
-            None => state.take_event(idle()),
-        };
-        (event, std::mem::take(&mut state.clear_picture))
-    }
-}
-
-impl Drop for Playback {
-    fn drop(&mut self) {
-        self.state.lock().unwrap().update(None);
     }
 }
 
@@ -304,6 +320,10 @@ impl MediaFiles {
         reader: impl FnOnce() -> std::sync::Weak<()>,
     ) -> Result<MediaSource> {
         let (mime, bytes) = match self {
+            #[cfg(feature = "video-feed")]
+            Self::Online(files, _) => {
+                return Self::Snapshots(files.clone()).source(id, video, reader)
+            }
             Self::Snapshots(files) => {
                 let file = files.get(id).ok_or_else(Error::empty)?;
                 (
@@ -333,6 +353,7 @@ struct Player {
     volume: Option<f64>,
     released: bool,
     reader: Option<video::Reader>,
+    parts: Option<parts::Parts>,
 }
 
 impl Player {
@@ -355,9 +376,13 @@ impl Player {
             if !validated {
                 return Ok(());
             }
-            let session = self.player.PlaybackSession()?;
-            let matches = || session.PlaybackRate().ok() == Some(speed);
-            let accepted = matches() || session.SetPlaybackRate(speed).is_ok() && matches();
+            let accepted = if let Some(parts) = &self.parts {
+                parts.rate(speed)
+            } else {
+                let session = self.player.PlaybackSession()?;
+                let matches = || session.PlaybackRate().ok() == Some(speed);
+                matches() || session.SetPlaybackRate(speed).is_ok() && matches()
+            };
             if shared
                 .lock()
                 .unwrap()
@@ -371,15 +396,36 @@ impl Player {
             self.player.SetIsMuted(false)?;
             self.released = true;
         }
+        if let Some(parts) = &mut self.parts {
+            if validated && desired() == Some(settings) {
+                parts.update(&self.player, self.load, shared, paused, wake)?;
+                if let Some(reader) = &mut self.reader {
+                    if parts.holding_last_frame() {
+                        reader.hold(self.load, shared, wake)?;
+                    } else {
+                        reader.show(&self.player, self.load, shared, wake)?;
+                    }
+                }
+            }
+            return Ok(());
+        }
         if self.paused != paused {
-            if paused {
+            let notify = if paused {
                 self.player.Pause()?;
+                let mut state = shared.lock().unwrap();
+                state.running(self.load, false) && !state.minimized
             } else if desired() == Some(settings) {
-                self.player.Play()?;
+                let Some(notify) = State::start(shared, self.load, || self.player.Play())? else {
+                    return Ok(());
+                };
+                notify
             } else {
                 return Ok(());
-            }
+            };
             self.paused = paused;
+            if notify {
+                wake();
+            }
         }
         let target = shared.lock().unwrap().begin_seek(self.load);
         if let Some(ticks) = target {
@@ -417,6 +463,7 @@ impl Player {
             volume: None,
             released: false,
             reader: None,
+            parts: None,
         };
         let player = &active.player;
         player.SetAutoPlay(false)?;
@@ -443,6 +490,9 @@ impl Drop for Player {
     }
 }
 
+#[cfg(test)]
+#[path = "../../tests/player/parts.rs"]
+mod part_tests;
 #[cfg(test)]
 #[path = "../../tests/player/still.rs"]
 mod still;

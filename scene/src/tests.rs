@@ -819,21 +819,23 @@ fn snapshot_apply_refuses_invalid_press_feedback_and_keyframe_anim_rows() {
         let mut snap = Snapshot::default();
         assert!(snap.apply(&make_rev(&sides)).is_err(), "expected refusal for {pf:?}");
     }
-    // Invalid KeyframeAnim: flags > 3, corrupt EXKA wire, flags/wire mismatch
+    // Invalid KeyframeAnim: flags > 7, corrupt EXKA wire, flags/wire mismatch
     let mut bad_flags = Sides::default();
     bad_flags
         .keyframe_anims
-        .insert(1, (KeyframeAnim::new(1, 4), encode_base64_wire(&[], &[]).unwrap()));
+        .insert(1, (KeyframeAnim::new(1, 8, 0), encode_base64_wire(&[], &[]).unwrap()));
     assert!(Snapshot::default().apply(&make_rev(&bad_flags)).is_err());
 
     let mut bad_wire = Sides::default();
-    bad_wire.keyframe_anims.insert(1, (KeyframeAnim::new(1, anim_flag::HAS_ENTER), "AAAA".into()));
+    bad_wire
+        .keyframe_anims
+        .insert(1, (KeyframeAnim::new(1, anim_flag::HAS_ENTER, 0), "AAAA".into()));
     assert!(Snapshot::default().apply(&make_rev(&bad_wire)).is_err());
 
     let mut mismatch = Sides::default();
     mismatch.keyframe_anims.insert(
         1,
-        (KeyframeAnim::new(1, anim_flag::HAS_ENTER), encode_base64_wire(&[], &[]).unwrap()),
+        (KeyframeAnim::new(1, anim_flag::HAS_ENTER, 0), encode_base64_wire(&[], &[]).unwrap()),
     );
     assert!(Snapshot::default().apply(&make_rev(&mismatch)).is_err());
 
@@ -853,7 +855,7 @@ fn snapshot_apply_refuses_invalid_press_feedback_and_keyframe_anim_rows() {
     let mut ok = Sides::default();
     ok.keyframe_anims.insert(
         1,
-        (KeyframeAnim::new(1, anim_flag::HAS_ENTER), encode_base64_wire(&enter, &[]).unwrap()),
+        (KeyframeAnim::new(1, anim_flag::HAS_ENTER, 0), encode_base64_wire(&enter, &[]).unwrap()),
     );
     assert_eq!(Snapshot::default().apply(&make_rev(&ok)).is_ok(), motion::KEYFRAME_WIRE);
 }
@@ -999,4 +1001,27 @@ fn uikit_presents_search_and_widget_roles_as_these_containers_and_traits() {
         );
         assert!(ACCESSIBILITY_SWIFT.contains(&case), "{role} is not{case}");
     }
+}
+
+#[test]
+fn in_place_publication_installs_the_staged_text_buffer() {
+    let mut producer = Producer::new(1, 1).unwrap();
+    producer.walked(text("old")).unwrap().unwrap();
+    producer.acknowledge(&ack(1)).unwrap();
+    let staged = text("new").sides;
+    let buffer = staged.texts[&2].1.as_ptr();
+    let delta = producer
+        .publish_delta_in_place(
+            &[1],
+            &[],
+            staged,
+            vec![],
+            |_, _| {},
+            |tables, rows| tables.sides.texts.extend(rows.texts),
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(delta.utf8, b"new");
+    producer.acknowledge(&ack(2)).unwrap();
+    assert_eq!(producer.acknowledged_tables().unwrap().sides.texts[&2].1.as_ptr(), buffer);
 }

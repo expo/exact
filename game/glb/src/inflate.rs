@@ -6,7 +6,7 @@
 use crate::{Seed, Seeds};
 
 /// Bits, least significant first.
-struct Bits<'a> {
+pub(crate) struct Bits<'a> {
     data: &'a [u8],
     at: usize,
     held: u64,
@@ -15,7 +15,17 @@ struct Bits<'a> {
 
 const TRUNCATED: &str = "its compressed data ends before its pixels do";
 
-impl Bits<'_> {
+impl<'a> Bits<'a> {
+    pub(crate) fn new(data: &'a [u8]) -> Self {
+        let (at, held, count) = (0, 0, 0);
+        Self {
+            data,
+            at,
+            held,
+            count,
+        }
+    }
+
     fn need(&mut self, n: u32) -> Result<(), &'static str> {
         while self.count < n {
             let byte = *self.data.get(self.at).ok_or(TRUNCATED)?;
@@ -26,7 +36,7 @@ impl Bits<'_> {
         Ok(())
     }
 
-    fn take(&mut self, n: u32) -> Result<u32, &'static str> {
+    pub(crate) fn take(&mut self, n: u32) -> Result<u32, &'static str> {
         self.need(n)?;
         let v = (self.held & ((1u64 << n) - 1)) as u32;
         self.held >>= n;
@@ -35,15 +45,16 @@ impl Bits<'_> {
     }
 }
 
-/// A canonical code: how many codes of each length, and the symbols in code order.
-struct Huffman {
-    count: [u16; 16],
+/// A canonical code: how many codes of each length, at most 16 bits, and the
+/// symbols in code order.
+pub(crate) struct Huffman {
+    count: [u16; 17],
     symbol: Vec<u16>,
 }
 
 impl Huffman {
-    fn new(lengths: &[u8]) -> Result<Huffman, &'static str> {
-        let mut count = [0u16; 16];
+    pub(crate) fn new(lengths: &[u8]) -> Result<Huffman, &'static str> {
+        let mut count = [0u16; 17];
         lengths.iter().for_each(|l| count[*l as usize] += 1);
         let mut left: i32 = 1;
         for n in &count[1..] {
@@ -52,8 +63,8 @@ impl Huffman {
                 return Err("a Huffman table has more codes than its lengths allow");
             }
         }
-        let mut offs = [0u16; 16];
-        for len in 1..15 {
+        let mut offs = [0u16; 17];
+        for len in 1..16 {
             offs[len + 1] = offs[len] + count[len];
         }
         let mut symbol = vec![0; lengths.len()];
@@ -64,9 +75,9 @@ impl Huffman {
         Ok(Huffman { count, symbol })
     }
 
-    fn decode(&self, bits: &mut Bits) -> Result<u16, &'static str> {
+    pub(crate) fn decode(&self, bits: &mut Bits) -> Result<u16, &'static str> {
         let (mut code, mut first, mut index) = (0i32, 0i32, 0i32);
-        for len in 1..16 {
+        for len in 1..17 {
             code |= bits.take(1)? as i32;
             let count = i32::from(self.count[len]);
             if code - count < first {
@@ -125,12 +136,7 @@ pub fn zlib(data: &[u8], expect: usize, seeds: Seeds) -> Result<Vec<u8>, &'stati
         return Err("its compressed data names a preset dictionary");
     }
     let mut out = Vec::new();
-    let mut bits = Bits {
-        data: &data[2..],
-        at: 0,
-        held: 0,
-        count: 0,
-    };
+    let mut bits = Bits::new(&data[2..]);
     loop {
         let last = bits.take(1)?;
         match bits.take(2)? {

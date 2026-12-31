@@ -118,13 +118,17 @@ pub(super) fn presentation(envelope: &CollectionPlan, part: &str) -> Result<(), 
         }
         for event in node.handlers.iter().map(|i| p.handler(i).event) {
             match event {
-                Press | Input | Change | Scroll | Focusin | Focusout | Intersect | Resize => {}
+                Press | Input | Change | Scroll | Focusin | Focusout | Intersect | Resize
+                | Truncationchange => {}
                 Contextmenu if presenter::COLLECTION_MENUS => {}
                 #[cfg(feature = "providers")]
                 Navigate if exact_module_schema::local::routed_reminders(p) => {}
                 Hover | Pointerdown | Pointermove | Pointerup | Pointercancel | Selectionchange
                     if cfg!(feature = "commands") => {}
                 Cancel | Close if cfg!(feature = "commands") && tag("dialog") => {}
+                // `videos::admit` checks the video.
+                Play | Playing | Pause | Ended | Error | Timeupdate | Durationchange
+                    if NodeType::from_wire(node.node_type) == Some(NodeType::Video) => {}
                 // `surfaces::admit` checks the canvas.
                 Message | Error if canvas => {}
                 Cancel | Error
@@ -148,7 +152,6 @@ pub fn local_path(path: &str) -> bool {
 }
 
 /// A reminder can name a section of a page.
-#[cfg(feature = "providers")]
 pub fn reminder_path(path: &str) -> bool {
     local_path(&path.replace('#', "-"))
 }
@@ -198,6 +201,7 @@ pub fn field_actions(plan: &Plan) -> bool {
                 || handles(Submit)
                 || handles(Intersect)
                 || handles(Resize)
+                || handles(Truncationchange)
                 || (handles(Input) && handles(Change))
         })
 }

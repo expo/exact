@@ -166,10 +166,11 @@ struct MacProjectedMenuItem: Equatable {
   let nodeId: UInt32
   let generation: UInt32
   let chord: MacKeyChord?
-  let enabled: Bool
+  var enabled: Bool
   let checked: Bool
   let startsSection: Bool
   let toolTip: String?
+  var physical = false
   var inDock = false
   var inSearch = false
   var inStatusBar: Bool { menuTitle == nil && !inDock && !inSearch }
@@ -178,7 +179,8 @@ struct MacProjectedMenuItem: Equatable {
   func sameCommand(as other: Self) -> Bool {
     nodeId == other.nodeId && generation == other.generation
       && menuTitle == other.menuTitle && startsSection == other.startsSection
-      && chord == other.chord && isDefaultSettings == other.isDefaultSettings
+      && physical == other.physical && chord == other.chord
+      && isDefaultSettings == other.isDefaultSettings
   }
 }
 
@@ -316,8 +318,8 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   weak var host: SessionView?
   struct Command: Equatable {
     let nodeId: UInt32
-    let item: MacProjectedMenuItem?
-    let chords: [MacKeyChord]
+    var item: MacProjectedMenuItem?
+    var chords: [MacKeyChord]
   }
 
   // Apply already includes every descendant affected by inertness or a cover.
@@ -380,7 +382,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       if syncSubmenus(snapshot, changed: changed, removed: removed) {
         return refreshMenuKeys()
       }
-      if commandsChanged { updateShortcutIndex(commands.values) }
+      if commandsChanged { updateShortcutIndex(currentCommands) }
     }
     if commandsChanged { syncEditorKeys(refresh: macMenuSubmenus && changed == nil) }
   }
@@ -414,7 +416,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     removeProjectedMenusFromMainMenu()
     offerSidebarKey(mainMenu)
     guard !projectedItems.isEmpty else {
-      if macMenuSubmenus { updateShortcutIndex(commands.values) }
+      if macMenuSubmenus { updateShortcutIndex(currentCommands) }
       return
     }
     let sections = Dictionary(grouping: projectedItems, by: \.menuTitle)
@@ -462,6 +464,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
         let item = NSMenuItem(
           title: entry.title, action: #selector(handleProjectedMenuItem(_:)),
           keyEquivalent: "")
+        if entry.physical { item.allowsAutomaticKeyEquivalentMirroring = false }
         item.keyEquivalentModifierMask = entry.chord?.modifiers ?? []
         item.target = self
         item.tag = Int(entry.nodeId)
@@ -520,7 +523,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       if let chord = entry.chord { register(chord, item) }
       if macMenuSubmenus { macSubmenuKeys(item, register) }
     }
-    if macMenuSubmenus { updateShortcutIndex(commands.values) }
+    if macMenuSubmenus { updateShortcutIndex(currentCommands) }
     syncEditorKeys(refresh: true)
   }
 
@@ -604,7 +607,14 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
 
   @MainActor
   private func removeMenuKeys() {
-    for (chord, items) in keyItems { items.standard?.keyEquivalent = chord.key }
+    for (chord, items) in keyItems {
+      guard let standard = items.standard else { continue }
+      // AppKit refuses a duplicate equivalent while the old row is still mounted.
+      for item in items.commands where item.keyEquivalent == chord.key {
+        item.keyEquivalent = ""
+      }
+      standard.keyEquivalent = chord.key
+    }
     editorKeys.removeAll(keepingCapacity: true)
     keyItems.removeAll(keepingCapacity: true)
   }
@@ -660,8 +670,20 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     }
   }
 
+  // Native dialogs can cover a toolbar without a scene revision.
+  @MainActor var currentCommands: [Command] {
+    var ordered = commands.values
+    if let host, macModalDialog(host) != nil, let snapshot = host.snapshot {
+      for index in ordered.indices where isAppToolbarChromeNode(snapshot, ordered[index].nodeId) {
+        ordered[index].item?.enabled = false
+        ordered[index].chords = []
+      }
+    }
+    return ordered
+  }
+
   @MainActor func publishCommands() {
-    let ordered = commands.values
+    let ordered = currentCommands
     // A sheet can receive shortcuts while the window's menu bar stays mounted.
     if !macMenuSubmenus || host?.isWindowKey != true { updateShortcutIndex(ordered) }
     // Keep one standard Settings slot for the first eligible owner of ⌘,.
@@ -804,7 +826,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   }
 
   /// A toolbar item covers the button it stands for, and the button still takes its clicks.
-  private func reachable(_ node: ExactSceneNode, _ snapshot: Snapshot) -> Bool {
+  func reachable(_ node: ExactSceneNode, _ snapshot: Snapshot) -> Bool {
     !snapshot.inert(node.node) || snapshot.acceptsTarget(node.node, generation: node.generation)
   }
 
@@ -947,14 +969,12 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       return false
     }
     if item.action == #selector(handleProjectedMenuItem(_:)) {
-      guard let main = NSApp.mainMenu,
+      guard macListAllows(self, snapshot, id, item), let main = NSApp.mainMenu,
         item.menu?.supermenu === main || macSubmenuAttached(item, host, snapshot, main),
         host.hasCommandLayout(node, in: snapshot)
       else { return false }
-      guard macListAllows(self, snapshot, id) else { return false }
-      if macBarShortcut(snapshot, node) { return true }
     }
-    return (node.flags & SceneFlag.disabled) == 0 && !snapshot.inert(id)
+    return (node.flags & SceneFlag.disabled) == 0 && reachable(node, snapshot)
       && snapshotEffectRow(snapshot, id)?.interactive != 0
   }
 

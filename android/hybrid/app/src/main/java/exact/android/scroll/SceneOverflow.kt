@@ -8,6 +8,8 @@ internal class SceneOverflowIndex {
     var reading: HashMap<Int, ReadingRow?>? = null
     private var overflowingNodes: HashSet<Int>? = null
     private var overflowAncestors: HashSet<Int>? = null
+    /** The same, in order. Every node asks at every frame, and a set would box each number. */
+    private var ancestorIds = IntArray(0)
     private var ancestorsDirty: Boolean = false
     private var manualMode: Boolean = true
     private var manualRev: Long = Long.MIN_VALUE
@@ -16,6 +18,7 @@ internal class SceneOverflowIndex {
     fun clear() {
         overflowingNodes?.clear()
         overflowAncestors?.clear()
+        ancestorIds = IntArray(0)
         ancestorsDirty = false
         manualRev = Long.MIN_VALUE
         manualCount = -1
@@ -103,9 +106,10 @@ internal class SceneOverflowIndex {
                     depth++
                 }
             }
+            ancestorIds = ancs.toIntArray().apply { sort() }
             ancestorsDirty = false
         }
-        return overflowAncestors?.contains(id) == true
+        return ancestorIds.binarySearch(id) >= 0
     }
 }
 
@@ -154,6 +158,7 @@ internal class ReadingRow(port: SceneNode, row: SceneNode, val offset: Float, re
     val endDue = request != null && request.reportDue && !request.layoutOnly
     val owner = ScrollOwner(port)
     val width = port.width
+    val height = port.height
     val id = row.id
     val token = row.inputIdentity()
 }
@@ -240,7 +245,8 @@ internal fun SceneState.restoreReadingRows(): Boolean {
     var moved = false
     for ((id, anchor) in saved) {
         val port = nodes[id] ?: continue
-        if (anchor == null || port.width == anchor.width || !anchor.owner.matches(port) ||
+        // The keyboard changes the height alone, and the top edge then stays where it is.
+        if (anchor == null || port.width == anchor.width && port.height != anchor.height || !anchor.owner.matches(port) ||
             !plainList(port) || wroteScroll(id, false)) continue
         val row = nodes[anchor.id] ?: continue
         if (row.inputToken !== anchor.token || row.height <= 0f || row.width <= 0f || row.unseen) continue

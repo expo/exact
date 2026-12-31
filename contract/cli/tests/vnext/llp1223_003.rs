@@ -5,6 +5,7 @@
 //! - D3: Multi-file `why --json` and hostless-verified `previews --verify --json`.
 //! - D4: Real-app canonical Option B dogfooding (`apps/shop`, `apps/caltrain`, `apps/hello`, `apps/notes`).
 
+use crate::folder::Folder;
 /// `1223.003/bidirectional-typed-holes` (D1):
 /// Verifies `Expected::ViewNode`, exact `for`/`match`/`let`/callback binder types,
 /// deduplicated authored-scope recording (zero `#N` leaks), `type-cannot-infer` suppression
@@ -205,9 +206,7 @@ component Child(users: User[], picked: User?, save: action()):
 /// `"possibly-wrong"` non-auto-applied fixes, and synced `vocab/card.md` (`<= 12,288 B`).
 #[test]
 fn llp1223_multifile_check_and_machine_fixes() {
-    let dir = std::env::temp_dir().join(format!("exact_llp1223_003_d2_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
 
     // Multi-file companion defining `Badge` so `app.contract` triggers missing-`use` fix.
     let parts_path = dir.join("parts.contract");
@@ -531,8 +530,6 @@ fn llp1223_multifile_check_and_machine_fixes() {
         !card.contains("find some every"),
         "vocab/card.md still claims find/some/every are absent"
     );
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// `1223.003/multifile-why-and-verified-previews` (D3):
@@ -629,9 +626,7 @@ fn llp1223_multifile_why_and_verified_previews() {
     );
 
     // 2. Hostless-verified `previews --verify --json`:
-    let dir = std::env::temp_dir().join(format!("exact_llp1223_003_d3_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
 
     let card_src = r#"type ThemeCtx = {
   accent: string
@@ -774,8 +769,6 @@ preview "Bad · Missing Prop" (width=320, height=180):
     let bad_prop = by_name("Bad · Missing Prop");
     assert_eq!(bad_prop["status"], "error");
     assert!(!bad_prop["diagnostics"].as_array().unwrap().is_empty());
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// `1223.003/real-app-vnext-dogfooding` (D4):

@@ -1,10 +1,10 @@
 # LLP 1277: What a build derives, and what it learns by running
 
 **Type:** RFC
-**Status:** Implemented, 2026-12-26
+**Status:** Implemented, 2026-12-26; D7, 2026-12-30
 **Systems:** Contract lowering, virtualized lists, the native release recipe
 **Related:** LLP 1010 §6, LLP 1172 (P9, P13, P18), LLP 1172.006 (E10, §5, §6), LLP 1190 (C8, C9), LLP 1242
-**Scope:** Values that change how fast an app is and not what it means. Implementer: the toolchain lane. Consumers: `apps/files`, `apps/player` and `apps/notes` for D2; the iOS, Mac and Android releases of `apps/notes` for D3; every app that links the engine for D5 and D6.
+**Scope:** Values that change how fast an app is and not what it means. Implementer: the toolchain lane. Consumers: `apps/files`, `apps/player` and `apps/notes` for D2; the iOS, Mac and Android releases of `apps/notes` for D3; every app that links the engine for D5 and D6; the iPhone and Mac releases of every app for D7.
 **Governs:** `contract/lower/src/collection.rs`, `kernel/sort/`, `toolchain/device/release.toml`, `toolchain/device/remap-rustc`, `engine/core-cost/tests/deciding.rs`, `loop/tables/units/core-cost-deciding-hourly.toml`
 
 ## Properties
@@ -111,7 +111,7 @@ A map or set built directly by insertion needs no sort. Nested row writes,
 sibling positions and scene entry keys use that path so that each iterator
 does not bring its own sort into the product.
 
-The sort is stable. It inserts up to 16 elements in place. It merges a longer slice from the runs already in order, because the engine sorts long lists that have a few rows out of place. That merge makes one allocation of three words for each element.
+The sort is stable. It inserts up to 16 elements in place. On longer slices it reverses a strictly decreasing run at the start, then fixes adjacent inversions in place. It makes one longer insertion if that finishes the sort, and otherwise merges the remaining runs. The work before the merge is linear. Only the merge allocates, once at three words per element. On 100 rows, an adjacent swap in the middle takes 100 comparisons and a reversal takes 99 (`kernel/sort/tests/order.rs`).
 
 For an iPhone, `apps/notes` goes from 4,650,192 B to 4,469,968 B, and a fixed text from 764,568 B to 731,800 B. Over the 108 readings of D4 the instructions rise by 0.21 % on average and by 1.19 % at most, and every bound holds without a change.
 
@@ -119,12 +119,9 @@ Use the standard sort where a measured path needs it. `route/src/project.rs` and
 
 ## D6. Copy fewer functions into their callers
 
-Two settings in `toolchain/device/release.toml` make the shipped code smaller:
+`toolchain/device/release.toml` sets `-inlinehint-threshold=100`. LLVM copies a function marked `#[inline]` into its caller while its estimated cost is under a threshold, 325 by default. Thresholds of 50 and 25 give the same size as 100.
 
-- `-inlinehint-threshold=100`. LLVM copies a function marked `#[inline]` into its caller while its estimated cost is under a threshold, 325 by default. Thresholds of 50 and 25 give the same size as 100.
-- `exact-layout-flex` compiles at level "s". The Mac release outlines the crates that are not built for speed, and `toolchain/device/remap-rustc` exempts this level as it does level 3.
-
-Together they take 60,450 B from `apps/notes` for an iPhone. The instructions of D4 rise by 0.03 % on average and by 2.7 % at most, on a repeated list reply. The recipe also builds the Mac and Android releases. If a later LLVM drops the option, the build stops with an unknown argument.
+With `exact-layout-flex` at level "s", which D7 replaces, the setting takes 60,450 B from `apps/notes` for an iPhone. The instructions of D4 rise by 0.03 % on average and by 2.7 % at most, on a repeated list reply. The recipe also builds the Mac releases and, on Android, the fixed-text release and the library that draws surfaces. If a later LLVM drops the option, the build stops with an unknown argument.
 
 These settings are not taken:
 
@@ -133,6 +130,21 @@ These settings are not taken:
 - `exact-core-regions` and `exact-core-eval` at "s" pass 29 more bounds, for 32,879 B.
 
 The readings of D4 lay out few paragraphs. A change to a layout crate's level is also measured by `bounded_runs` in `exact-layout-block`, run with this recipe.
+
+## D7. Compile layout for speed
+
+`exact-layout-flex` and `exact-layout-grid` compile at level 3, as `exact-layout` and `exact-layout-block` do. Layout runs on each first frame, resize and edit, and its speed was chosen over the size of the shipped code (2026-12-30).
+
+Retired instructions of a layout by this recipe, with both crates at level 3 against flex at "s" and grid at "z", on the benchmark trees (x86-64, with the engine's own text leaf and stored text widths). No tree needs more:
+
+| | Median | Mean |
+|---|---:|---:|
+| First layout | −9.4 % | −11.1 % |
+| Resize | −10.4 % | −10.8 % |
+| Text edit | −6.9 % | −7.1 % |
+| Text edit and resize in turn | −7.0 % | −8.0 % |
+
+In the iPhone archives of `apple/ledger.toml`, flex grows by 41,604 to 44,416 B and grid by 85,636 B. `exact-layout` shrinks by 5,136 to 7,736 B. The code of a product grows by about 35 KB, and that of Notebook, the only one with grid, by 123 KB. The fixed-text Android release links neither crate and keeps its size.
 
 ## Not proposed
 

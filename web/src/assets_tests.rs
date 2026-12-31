@@ -57,12 +57,21 @@ fn walk_images(source: &str) -> (Vec<String>, Visits) {
         .filter(|b| b.kind == BindingKind::Prop && b.id == PropId::ImageSource as u16)
         .map(|b| (b.expr, None))
         .collect();
+    assert!(map_images(&plan).is_empty());
     let mut walker = AssetWalker::new(&plan, &seeds);
+    assert!(walker.sources.stores.get().is_none());
     let images = walker.run();
+    let writers = &plan.facts.publication_work.asset_writers;
+    let reached = writers.get();
     let single = |(code, arm)| literals(&plan, code, arm);
     let mut paths = seeds.into_iter().flat_map(single);
     assert!(paths.all(|path| images.contains(&path)));
     assert_eq!(plan.facts.publication_work.asset_indexes.get(), 1);
+    assert_eq!(
+        writers.get(),
+        reached,
+        "each action body is read once across images"
+    );
     (images, walker.visits)
 }
 
@@ -226,7 +235,7 @@ component App:
         assert!(html.contains(&format!(
             r#"mask="url(/{asset}) center/var(--exact-mask-size) no-repeat""#
         )));
-        assert!(html.contains(&format!(r#"<image href="/{asset}""#)));
+        assert!(html.contains(&format!(r#"<image href="/{asset}" crossorigin="""#)));
         assert!(!html.contains("<circle"));
     }
     options.out = dir.path().join("refused");
@@ -799,4 +808,27 @@ expect({{alt:'',role:'button'}},{{role:'button','aria-label':''}});
 expect({{alt:'','aria-hidden':false}},{{'aria-hidden':false,'aria-label':''}});"#,
         include_str!("symbol.js")
     ));
+}
+
+#[test]
+fn shared_action_calls_supply_images_without_component_frames() {
+    let source = format!(
+        r#"component App:
+  state selected = "assets/start"
+  action pick(path: string):
+{}    selected = path
+  action tap:
+    pick("assets/chosen")
+  view:
+    column:
+      image selected alt="Choice" width=32 height=32
+      button "Pick" press=tap
+"#,
+        (0..14)
+            .map(|n| format!("    let n{n} = {n}\n"))
+            .collect::<String>()
+    );
+    let (mut found, _) = walk_images(&source);
+    found.sort();
+    assert_eq!(found, ["assets/chosen", "assets/start"]);
 }

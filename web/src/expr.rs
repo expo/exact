@@ -81,6 +81,9 @@ impl Scope {
     }
 }
 
+// Quoted strings escape control characters. NUL already marks shared literals.
+pub(crate) const REPLY_READ: char = '\x02';
+
 #[derive(Clone, Default)]
 pub(crate) struct Scope {
     fn_arity: u16,
@@ -92,6 +95,7 @@ pub(crate) struct Scope {
     pub turns: bool,
     proofs: Option<std::rc::Rc<analysis::ProofCache>>,
     proof_kind: Option<analysis::ProofKind>,
+    inline: Option<std::rc::Rc<printer::Inline>>,
     pub(crate) pending_derives: Option<crate::derive::Pending>,
     /// Compiler-owned callee capture used during single-pass derive lowering.
     pub(crate) derive_callees: Option<crate::derive::CalleeMap>,
@@ -117,6 +121,8 @@ pub(crate) struct Scope {
     pub(crate) instances: bool,
     /// The visit whose own state a request reads, by name.
     pub(crate) visit: Option<&'static str>,
+    /// Mark reads of this mutation's result until its handler has a caller.
+    pub(crate) reply_slot: Option<u32>,
     pub(crate) qualified_keys: bool,
     pub alternatives: bool,
     pub(crate) lazy_conditions: bool,
@@ -145,12 +151,16 @@ pub(crate) struct Scope {
     pub(crate) component_def_has_slot: bool,
     pub(crate) enclosing_list: Option<std::rc::Rc<str>>,
     pub(crate) enclosing_kept: Option<std::rc::Rc<str>>,
+    /// A direct call appends writes to its caller's turn.
+    pub(crate) shared_stores: bool,
+    /// A caller of this action can lengthen a list that the action reads.
+    counts_steps: bool,
     frames: Vec<Frame>,
     // The innermost frames still exist where an owner's expression runs.
     shift: u32,
 }
 
-/// A printed value: its script, whether it is a number, string or bool,
+/// A printed value: its script, whether it is a number, string, bool or null,
 /// whether it is an option, a failure record, and its value when the build
 /// knows it.
 #[derive(Clone, Default)]
@@ -192,6 +202,8 @@ struct Entry {
     scalar_text: bool,
     bool_val: bool,
     lazy_derive: Option<(u32, Option<exact_plan::ArmsId>)>,
+    // A root list already held for the lifetime of a callback's enclosing derive.
+    callback_list: Option<(char, u32)>,
 }
 
 #[derive(Clone, Default)]
@@ -255,6 +267,33 @@ fn entry(js: String, scalar: bool) -> Entry {
         js,
         scalar,
         ..Entry::default()
+    }
+}
+
+/// A store or the second of two literal suffixes can consume a checked join
+/// directly. Keep a computed pair available to share across choice arms.
+fn consumes_concat(
+    next: &[exact_plan::bytecode::Instruction],
+    args: &[Entry],
+    scope: &Scope,
+    call: Option<usize>,
+    join: Option<usize>,
+    callback: Option<usize>,
+) -> bool {
+    match next {
+        [store, ..] if store.op == Opcode::StoreSlot => true,
+        [suffix, outer, ..] if suffix.op == Opcode::Str && outer.op == Opcode::Concat => {
+            !scope.page
+                && scope.budget.is_none()
+                && !scope.string_choices
+                && args[1].const_literal
+                && !args[0].js.starts_with("$concat(")
+                && [call, join, callback]
+                    .into_iter()
+                    .flatten()
+                    .all(|end| outer.pc < end)
+        }
+        _ => false,
     }
 }
 

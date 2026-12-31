@@ -16,7 +16,9 @@ const GROUPED: u8 = 3;
 pub(super) struct ElementStep<'n> {
     pub(super) id: NodesId,
     pub(super) radio_group: bool,
-    pub(super) control_size: Option<Box<Attr>>,
+    /// The rows that its children take where they have none: a group's control size, or how the
+    /// caption of a button that Exact draws fits.
+    pub(super) carried: Vec<Attr>,
     pub(super) group: Option<Box<fieldset::Group>>,
     pub(super) children: std::borrow::Cow<'n, [Node]>,
     pub(super) tag: &'n str,
@@ -272,9 +274,8 @@ impl Lowerer<'_> {
         crate::attrs::check_control_appearance(tag, class, attrs)?;
         let mut button =
             self.button_appearance(tag, class, attrs, children, button_context, *span)?;
-        // The platform presents an alert, so its buttons are the platform's.
-        let alert = self.menu_parent == Some(menu_rows::Parent::Alert);
-        let ours = |b: &&mut ButtonSite| b.native && self.cx.drawn_controls && !alert;
+        let ours =
+            |b: &&mut ButtonSite| b.native && self.cx.drawn_controls && !self.platform_presents();
         let drawn = button
             .as_mut()
             .filter(ours)
@@ -297,9 +298,14 @@ impl Lowerer<'_> {
             grouped::native_rows(&mut sheet, margins);
         }
         let undrawn;
+        let mut carried = Vec::new();
         let attrs = if drawn {
             let said: Vec<_> = class.iter().chain(attrs).collect();
-            sheet.splice(0..0, crate::drawn::button(&said, *span));
+            carried = crate::drawn::caption(&said, *span);
+            sheet.splice(
+                0..0,
+                crate::drawn::button(&said, self.row_depth == 1, *span),
+            );
             let face = |a: &Attr| crate::drawn::FACE.contains(&&*a.name);
             expanded
                 .iter_mut()
@@ -387,6 +393,12 @@ impl Lowerer<'_> {
         let control_size =
             self.apply_control_size(tag, native_button, &mut expanded, &mut class_len)?;
         let expanded = &*expanded;
+        if matches!(self.cx.shortcut_platform, Some("ios" | "macos")) {
+            if let Some(dir) = expanded.iter().rev().find(|a| a.name == "direction") {
+                self.shortcut_direction =
+                    Some(std::rc::Rc::new((dir.value.clone(), scope.clone())));
+            }
+        }
         if matches!(tag.as_str(), "column" | "row" | "view" | "box") {
             if let Some(attr) = expanded.iter().find(|a| a.name == "disabled") {
                 if self.has_form_controls(children) {
@@ -485,7 +497,7 @@ impl Lowerer<'_> {
         } else {
             controls::check_rel_and_tab_role(tag, in_text, expanded)?;
         }
-        let control = controls::control(tag, expanded, button.as_ref().is_some_and(|b| b.native))?;
+        let control = controls::control(tag, expanded, native_button, drawn)?;
         let wheel = options::wheel(tag, expanded, children)?;
         let expanded = wheel.as_ref().map_or(expanded, |(rest, _)| rest);
         let stepper = controls::stepper_attrs(control, expanded)?;
@@ -507,7 +519,7 @@ impl Lowerer<'_> {
             self.menu_indicator(
                 a,
                 expanded,
-                native_button,
+                native_button || drawn,
                 face.as_deref().unwrap_or(children),
                 *instance,
             )?
@@ -735,12 +747,12 @@ impl Lowerer<'_> {
             .any(|a| contract_syntax::state::state_of(&a.name).is_some());
         checks::check_state_parts(run, has_state_part, expanded, &named.rows)?;
         self.list_actions.instance = *instance;
-        let disabled = if tag == "button" && !self.list_actions.actions.is_empty() {
-            self.list_disabled(expanded)
+        let list_button = if tag == "button" && !self.list_actions.actions.is_empty() {
+            self.list_button_attrs(expanded)
         } else {
             None
         };
-        let expanded = disabled.as_deref().unwrap_or(expanded);
+        let expanded = list_button.as_deref().unwrap_or(expanded);
         let states = if has_state_part {
             let mut implied: Vec<(&str, Expr)> = t
                 .fixed_styles
@@ -777,12 +789,22 @@ impl Lowerer<'_> {
         let mut bindings: Vec<BindingsRow> =
             Vec::with_capacity(t.fixed_styles.len() + t.fixed_props.len() + expanded.len());
         let mut handlers: Vec<(EventKind, exact_plan::ActionsId, Vec<Code>)> = Vec::new();
-        if let Some(&action) = self.list_actions.captures.get(&(*span, *instance)) {
-            handlers.push((EventKind::Contextmenu, action, vec![]));
-            // A menu command is disabled while no row is selected.
-            let menu = expanded.iter().find(|a| a.name == "contextPopover");
-            if let Some(menu) = menu.filter(|_| !expanded.iter().any(|a| a.name == "delete")) {
-                bindings.push(self.selection_binding(menu, expanded, scope, locals)?);
+        if let Some((action, origin)) = self.list_actions.captures.get_mut(&(*span, *instance)) {
+            *origin = arm;
+            handlers.push((EventKind::Contextmenu, *action, vec![]));
+        }
+        // Return and menu commands are available only with a selection.
+        if tag == "list" && !expanded.iter().any(|a| a.name == "delete") {
+            let menu = self.list_actions.captures.contains_key(&(*span, *instance));
+
+            if let Some(reader) = expanded.iter().find(|a| {
+                (menu && a.name == "contextPopover")
+                    || (a.name == "press"
+                        && self
+                            .handler_target(a)
+                            .is_ok_and(|(_, _, _, tys)| Ty::list_action(tys)))
+            }) {
+                bindings.push(self.selection_binding(reader, expanded, scope, locals)?);
             }
         }
         let mut surface: Option<exact_plan::SurfacesId> = None;
@@ -1022,6 +1044,10 @@ impl Lowerer<'_> {
         for (index, a) in expanded.iter().enumerate() {
             let first_binding = bindings.len();
             if let Some(e) = flex.and_then(|f| tags::multicol_on_flex(f, a).err()) {
+                self.errors.push(e);
+                continue;
+            }
+            if let Err(e) = crate::containment::check_view_that_fits(tag, a, expanded) {
                 self.errors.push(e);
                 continue;
             }
@@ -1318,10 +1344,12 @@ impl Lowerer<'_> {
         let is_button = native_button || t.node_type == NodeType::Pressable;
         let (menu_parent, button_context) =
             menu_rows::Parent::step(self.menu_parent, tag, control, is_button, expanded);
+        let radio_group = self.radio_picker(expanded, &children, control_size.as_deref());
+        carried.extend(control_size.map(|size| *size));
         Ok(ElementStep {
             id,
-            radio_group: self.radio_picker(expanded, &children, control_size.as_deref()),
-            control_size,
+            radio_group,
+            carried,
             group,
             children,
             tag,

@@ -8,6 +8,31 @@ const BUILD: &str = concat!(
 
 #[cfg(unix)]
 #[test]
+fn cleartext_reaches_native_view_staging_without_app_code() {
+    let args = BUILD
+        .split_once("set -- \"$stage/assets/app.plan\"")
+        .unwrap()
+        .1;
+    let (args, _) = args.split_once("EXACT_AAPT2=").unwrap();
+    for (allow, expected) in [(0, ""), (1, "--allow-cleartext")] {
+        let probe = format!(
+            r#"set -eu
+stage=. app_dir=. nv_stage=. offline=0 has_app_code=0 allow_cleartext={allow}
+set -- app.plan {args}
+printf %s "${{4:-}}""#
+        );
+        let output = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(probe)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn packaged_native_library_must_match_the_link_recipe() {
     let start = BUILD.find("android_recipe() {").unwrap();
     let end = BUILD[start..].find("\nout_apk=").unwrap();
@@ -91,7 +116,18 @@ fn only_an_app_that_can_do_without_vulkan_installs_without_it() {
         let status = std::process::Command::new("python3")
             .args(["-c", edit, source])
             .arg(&out)
-            .args(["org.example", "Fog", drawn, "", "29", "", "", optional])
+            .args([
+                "org.example",
+                "Fog",
+                drawn,
+                "",
+                "29",
+                "",
+                "",
+                optional,
+                "0",
+                "0",
+            ])
             .status();
         assert!(status.unwrap().success());
         std::fs::read_to_string(&out).unwrap()
@@ -244,6 +280,7 @@ echo "app$rustflags""#
         "text_line_ink",
         "scroll_clip",
         "hover_look",
+        "key_routes",
     ] {
         let [plain, with] = [0, 1].map(|value| run(name, value));
         let flag = format!("--cfg exact_{name}");
@@ -300,6 +337,7 @@ fn a_build_that_compiles_the_host_again_says_why() {
         std::fs::write(dir.path().join("links.rs"), links).unwrap();
         let probe = format!(
             "set -eu; exec 3>&1; storage=$PWD stage=$PWD/stage links=links.rs installed=0 {hosts} \
+             plan_variables='has_accent_color sound_session' has_accent_color=${{accent:-0}} sound_session=0 \
              profile=host-dev cargo_feature_flags= rustflags='{flags}'; mkdir -p stage\n\
              {block}\n{done}\ncp \"$links\" core-links.rs"
         );
@@ -326,6 +364,15 @@ fn a_build_that_compiles_the_host_again_says_why() {
         links.starts_with("Compiling part of the Android host again"),
         "{links}"
     );
+    let accent = build_as(
+        "accent=1 all_features=0 dev_host=0 has_tier2=1",
+        "--cfg exact_native --cfg exact_scene_admission",
+        "b",
+    );
+    assert!(
+        accent.ends_with("the last one has: accent_color motion scene_admission\n"),
+        "{accent}"
+    );
     let own = "needs a host of its own";
     let shaped = build_as(
         "all_features=1 dev_host=0 has_tier2=1",
@@ -339,6 +386,8 @@ fn a_build_that_compiles_the_host_again_says_why() {
         "b",
     );
     assert!(shared.contains("for development") && !shared.contains(own));
+    // The first development host is not compared with the host of one app.
+    assert!(!shared.contains("last one"), "{shared}");
 }
 
 #[cfg(unix)]
@@ -482,15 +531,12 @@ fn app_modules_compile_each_route_once_and_name_only_jars_that_exist() {
     let script = BUILD;
     let part = |from: &str, to: &str| {
         let part = &script[script.find(from).expect(from)..];
-        &part[..part.find(to).expect(to) + to.len()]
+        part.split_once(to).expect(to).0
     };
-    let host = part(
-        "if [ \"$has_native_views$has_local_calls\" = 00 ]; then\n    for",
-        "\nfi\n",
-    );
+    let host = part("module_inputs=", "\nprintf");
     let modules = part(
-        "    if [ \"$has_native_views$has_local_calls$has_frame_tabs$has_share_pictures$has_show_file\" != \"00000\" ]; then",
-        "\n    fi\n",
+        "    if [ \"$module_inputs\" != \"00000\" ]; then",
+        "\n    set -- \"$stage/app-classes.jar\"",
     );
     let probe = format!(
         r#"set -eu
@@ -501,8 +547,15 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 nv_stage="$stage/nv"
 mkdir -p "$nv_stage/src"
-touch "$nv_stage/src/ExactProtocol.kt" "$nv_stage/src/LauncherIcons.kt" "$nv_stage/src/release.kt"
-compile_kotlin() {{ printf '%s\n' "$@" >> "$stage/compiled"; }}
+touch "$nv_stage/src/CarMessagingService.kt" "$nv_stage/src/ExactProtocol.kt" "$nv_stage/src/LauncherIcons.kt" "$nv_stage/src/release.kt"
+compile_kotlin() {{
+    printf '%s\n' "$@" >> "$stage/compiled"
+    # release.kt constructs the service, so both must compile together.
+    printf '%s\n' "$@" | grep -qxF "$nv_stage/src/CarMessagingService.kt" || {{
+        echo "release.kt needs CarMessagingService.kt for $choices, shown $has_show_file" >&2
+        exit 1
+    }}
+}}
 for has_show_file in 0 1; do
 for choices in 0000 0001 0010 0011 0100 0101 0110 0111 1000 1001 1010 1011 1100 1101 1110 1111; do
     used=${{choices%?}}
@@ -523,6 +576,7 @@ for choices in 0000 0001 0010 0011 0100 0101 0110 0111 1000 1001 1010 1011 1100 
     if [ "$(grep -cxF "$nv_stage/src/SharedPngs.kt" "$stage/compiled")" != "$has_share_pictures" ] ||
         [ "$(grep -cxF "$nv_stage/src/ShownFiles.kt" "$stage/compiled")" != "$has_show_file" ] ||
         [ "$(grep -cxF "$nv_stage/src/ExactProtocol.kt" "$stage/compiled")" != 1 ] ||
+        [ "$(grep -cxF "$nv_stage/src/CarMessagingService.kt" "$stage/compiled")" != 1 ] ||
         [ "$(grep -cxF "$nv_stage/src/LauncherIcons.kt" "$stage/compiled")" != 1 ] ||
         grep -q exact-native-api.jar "$stage/compiled"; then
         echo "views, calls, tabs, pictures $choices, shown $has_show_file:" >&2
@@ -966,7 +1020,7 @@ has_native_views=0
 has_native_slots=0
 has_local_calls=0
 has_quiet_push=0
-has_uniform=0
+world_game=
 installed=0
 export_kit=
 has_clipboard_html=0
@@ -1003,9 +1057,11 @@ has_text_language=0
 has_text_line_ink=0
 has_scroll_clip=0
 has_hover_look=0
+has_key_routes=0
 has_atoms=0
 has_atom_press=0
 has_field_decorations=0
+has_field_toolbar=0
 has_markdown_field=0
 has_video_poster=0
 has_scene_admission=0
@@ -1300,6 +1356,9 @@ test "$4 $5" = "--pg-conf $nv_stage/src/layouts.pro"
 
 #[path = "build_script/abis.rs"]
 mod abis;
+
+#[path = "build_script/signing.rs"]
+mod signing;
 #[cfg(unix)]
 #[test]
 fn rust_query_services_link_only_for_their_grants() {
@@ -1379,5 +1438,52 @@ cat "$stage/jni.map"
                 );
             }
         }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn gles_fallback_checks_the_second_bake_before_exporting_its_pin() {
+    let stage = tempfile::tempdir().unwrap();
+    std::fs::create_dir(stage.path().join("assets")).unwrap();
+    std::fs::write(
+        stage.path().join("world-table.meta"),
+        "world_baker=shaders\n",
+    )
+    .unwrap();
+    let script = r#"
+set -eu
+world_game=cup world_crate=cup vulkan_optional=1
+cargo() {
+    while [ "$1" != --contract ]; do shift; done
+    printf abc > "$3"
+    if [ "$2" = vulkan ]; then
+        printf 'renderer=baked\nbundle_sha256=abc\nmanifest_sha256=def\n' > "$5"
+    else
+        test "$2" = gles
+        printf '%s\n' "$meta" > "$5"
+    fi
+}
+. ./bake-world.sh
+sh -c 'test "$EXACT_GLES_BUNDLE_SHA256" = "$pin"'
+"#;
+    let pin = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    let valid = format!("renderer=baked\nbundle_sha256={pin}\nmanifest_sha256={pin}");
+    for meta in [
+        valid.clone(),
+        valid.replace("baked", "none"),
+        valid.replace("manifest_sha256", "missing"),
+        valid.replace("bundle_sha256=b", "bundle_sha256=c"),
+    ] {
+        let output = std::process::Command::new("sh")
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .args(["-c", script])
+            .env("stage", stage.path())
+            .env("pin", pin)
+            .env("meta", &meta)
+            .env_remove("EXACT_GLES_BUNDLE_SHA256")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.success(), meta == valid, "{meta}: {output:?}");
     }
 }

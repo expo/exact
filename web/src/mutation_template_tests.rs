@@ -158,15 +158,18 @@ fn seeded_checkpoint_requires_each_save_and_restore_once() {
     for writes in [false, true] {
         let template = whole_template(include_str!("mutation.js"), writes);
         let wire = |source: &str| super::checkpoint(source, false, true, Some(&slots));
+        let instances = "instances:[...routeLocals].map(([k,v])=>[k,{...v}])";
         let installed = wire(&template).unwrap();
-        assert!(installed.contains(",instances:structuredClone(routeLocals)};"));
-        assert!(installed.contains("routeLocals=saved.instances;}"));
+        assert!(installed.contains(&format!(",{instances}}};")));
+        assert!(installed.contains("routeLocals=new Map(saved.instances);}"));
         let retained = super::checkpoint(&template, false, false, Some(&kept)).unwrap();
-        assert!(retained.contains("kept:keptBegin(),instances:structuredClone(routeLocals)};"));
-        assert!(retained.contains("routeLocals=saved.instances;keptFinish(saved.kept,true);}"));
+        assert!(retained.contains(&format!("kept:keptBegin(),{instances}}};")));
+        assert!(
+            retained.contains("routeLocals=new Map(saved.instances);keptFinish(saved.kept,true);}")
+        );
         let local = super::checkpoint(&template, true, false, Some(&kept)).unwrap();
         let local = crate::routes::select_template(&local, "delivery", false);
-        assert!(local.contains("slots:read(),/*guard.save*//*hold.save*//*split-push.save*/kept:keptBegin(),instances:structuredClone(routeLocals)};"));
+        assert!(local.contains(&format!("slots:read(),/*guard.save*//*hold.save*//*split-push.save*/kept:keptBegin(),{instances}}};")));
         let plain = super::checkpoint(&template, false, false, None).unwrap();
         assert!(!plain.contains("routeLocals"));
         for name in [
@@ -567,4 +570,25 @@ fn the_inspector_only_lists_touch_callout_when_bound() {
         push_host_style_schema(&Plan::new(&compiled), &mut schema);
         assert_eq!(schema.contains("\"touch_callout\":"), !attr.is_empty());
     }
+}
+
+#[test]
+fn buffered_writes_settle_once_and_roll_back_together() {
+    let compiled =
+        contract::compile(include_str!("../../apps/web-fixture/requests/app.contract")).unwrap();
+    let helper = crate::tx_opt::apply_write(&Plan::new(&compiled), false);
+    let runtime = transaction_template(include_str!("mutation.js"), true)
+        .unwrap()
+        .replace("/*mode.body*/", "body();");
+    let check = r#"
+const writes=[-1,-1];
+let slots=[0,0], installs=0;
+const read=()=>slots.slice(), restore=a=>{slots=a;installs++};
+const r={},view=()=>read(),patch=(_,a)=>{if(a[0]<0)throw Error('refused')};
+if(turn(()=>{write(0,1);slots[1]=2;write(0,3)})!=='Accepted')throw turn.error;
+if(String(slots)!=='3,2'||installs!==1)throw Error('expected one install, got '+installs);
+if(turn(()=>{write(0,-1);write(1,4)})!=='CommitRefused'||String(slots)!=='3,2')throw Error('rollback');
+if(turn(()=>{})!=='Accepted'||installs!==3)throw Error('empty turn');
+"#;
+    crate::tests::run_js(&format!("{runtime}{helper}{check}"));
 }

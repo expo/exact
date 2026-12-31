@@ -29,6 +29,24 @@ import kotlin.math.roundToInt
 internal const val UNIFORM = true
 private const val REST_MS = 1000L
 
+/** How often the pixels of pictures are let go while pages are drawn. A scroll brings many, and each is a megabyte. */
+private const val PIXELS_MS = 250L
+
+internal object DecoderNative {
+    /** Whether the renderer's library is here, which has these. */
+    @Volatile var isHere = false
+
+    /**
+     * Opens a picture, and reads its width and height, its type and whether it is opaque. It is [bytes], or what [file] has,
+     * a descriptor that this closes. 0 if only Java's decoder can read it.
+     */
+    @JvmStatic external fun open(bytes: ByteArray?, file: Int, read: IntArray): Long
+    /** The width and the height with only each [sample]th row and column. */
+    @JvmStatic external fun sampled(opened: Long, sample: Int): Long
+    /** Writes the picture into [bitmap], if there is one, and closes the file. */
+    @JvmStatic external fun decode(opened: Long, bitmap: Bitmap?): Boolean
+}
+
 internal object UniformNative {
     init {
         System.loadLibrary("exact_uniform")
@@ -39,13 +57,17 @@ internal object UniformNative {
     @JvmStatic external fun open(cache: String): Long
     @JvmStatic external fun close(view: Long)
     @JvmStatic external fun end(view: Long, top: Int)
+    @JvmStatic external fun colours(view: Long, palette: IntArray)
     @JvmStatic external fun drawings(view: Long, catalogue: ByteArray)
     @JvmStatic external fun picture(view: Long, source: String, bitmap: Bitmap)
     @JvmStatic external fun forget(view: Long, source: String)
+    @JvmStatic external fun fields(view: Long, nodes: IntArray)
+    @JvmStatic external fun lacks(view: Long, node: Int): Boolean
+    @JvmStatic external fun field(view: Long, node: Int, bitmap: Bitmap)
     @JvmStatic external fun face(view: Long): String?
     @JvmStatic external fun font(view: Long, face: String, file: ByteBuffer?, index: Int, axes: String)
-    /** Drops the pixels of a picture. [missing] names it when they are wanted again. */
-    @JvmStatic external fun drop(view: Long, source: String)
+    /** Drops the pixels of a picture, and says if no thread reads them. [missing] names it when they are wanted again. */
+    @JvmStatic external fun drop(view: Long, source: String): Boolean
     @JvmStatic external fun wanted(view: Long): String?
     @JvmStatic external fun letter(view: Long, bitmap: Bitmap, edges: FloatArray)
     @JvmStatic external fun scroll(view: Long, node: Int, x: Float, y: Float)
@@ -78,6 +100,9 @@ internal fun bundledFont(face: Int, size: Float): Font = Font.Builder(UniformSce
     .setFontVariationSettings("'wght' ${face and 0xffff}, 'opsz' $size").build()
 
 internal fun uniformPage() = UniformPage()
+
+/** Stands for the pixels that the renderer has and the store of pictures let go of. */
+internal val GIVEN: Bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
 
 /** A layer of tiles that the scroller [node] moves, or that none does, for 0. Or a box that moves, which is [node]. */
 private class Item(val at: Int, val node: Int, val moves: Boolean)
@@ -173,6 +198,8 @@ private class Shown {
 internal class UniformPage {
     @Volatile private var view = 0L
     private var opened = false
+    /** The palette that the renderer has. */
+    private var coloured: IntArray? = null
     /** The tiles that are shown or can be shown again, by their textures. */
     private val tiles = HashMap<Int, Bitmap>()
     /** What the last refresh shows of the page for 0 and of each dialog or sheet, and of the boxes that move in it. */
@@ -182,8 +209,11 @@ internal class UniformPage {
     private var screen: UniformScreen? = null
     private var window: SurfaceHolder? = null
     private var windowed = false
-    /** The width of each picture that the renderer has, by its source. */
-    private val given = HashMap<String, Int>()
+    private val known = KnownPictures { url ->
+        UniformNative.forget(view, url)
+        // The store may have dropped the pixels, which the renderer had. Now nothing has them.
+        images?.takeBack(url)
+    }
     /** The revision of the scene whose pictures were given, unless one has arrived since. */
     private var looked = -1L
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -205,6 +235,8 @@ internal class UniformPage {
     private var images: ImageStore? = null
     /** When a page or dialog was drawn last. */
     private var drawn = 0L
+    /** When [givePixels] ran last. */
+    private var gave = 0L
     /** Whether [rest] is to run. */
     private var rests = false
     /** The number of the last frame that was drawn. */
@@ -220,7 +252,10 @@ internal class UniformPage {
             if (rests || view == 0L) return
             val covered = UniformNative.rest(view)
             letGo()
-            while (true) images?.give(UniformNative.letGo(view) ?: break)
+            givePixels(drawn)
+            images?.rest()
+            screen?.fields?.rest()
+            page?.fieldHost?.settle()
             if (covered) screen?.freeWindow()
         }
     }
@@ -243,11 +278,17 @@ internal class UniformPage {
         val opened = UniformNative.open(shaders(cache))
         if (opened != 0L) UniformScenes.join(session, opened, UniformNative.apply())
         view = opened
+        DecoderNative.isHere = opened != 0L
     }
 
     /** The host has a picture that it did not have before. */
     fun pictureArrived() {
         looked = -1
+    }
+
+    /** The system is short of memory. */
+    fun trim() {
+        if (view != 0L) known.trim()
     }
 
     /** Ends all of it, once the session is gone. */
@@ -278,6 +319,9 @@ internal class UniformPage {
             val drawings = runCatching { host.context.assets.open("vectors.bin").use { it.readBytes() } }
             drawings.getOrNull()?.let { UniformNative.drawings(view, it) }
         }
+        val palette: IntArray? = host.themeState.roles
+        if (palette != null && palette !== coloured) UniformNative.colours(view, palette)
+        coloured = palette
         val fonts = scene.tier2.renderer
         giveFonts(fonts)
         // A picture of what is zoomed is asked for as it is drawn.
@@ -318,6 +362,9 @@ internal class UniformPage {
         page = host
     }
 
+    /** Whether whole frames show the page, with the text fields in its scrollers. */
+    fun shows(host: ExactCanvasView?) = host != null && host === page && screen?.shows == true
+
     /** Asks for a frame of the page, if whole frames show it. */
     fun redraws(host: ExactCanvasView): Boolean {
         val screen = screen?.takeIf { it.shows && host === page } ?: return false
@@ -333,6 +380,7 @@ internal class UniformPage {
         val colour = if (ground == 0 && !behind) host.themeState.surfaceArgb(host.isDarkMode) else ground
         if (!windowed) UniformNative.window(view, window?.surface)
         windowed = true
+        screen.fields.give(view)
         val pulled = if (host.edges.active) host.activeScrollId else 0
         if (pulled != 0) screen.pull(pulled)
         val news = if (ids.size > still.size) -1 else UniformNative.whole(
@@ -358,6 +406,13 @@ internal class UniformPage {
         if (news and 1 != 0) host.postInvalidateOnAnimation()
         if (news and 2 != 0) askAgain(host)
         if (news and 4 != 0) letGo()
+        if (drawn - gave >= PIXELS_MS) givePixels(drawn)
+    }
+
+    /** Has the store let go of the pixels that the renderer has made its own pictures of. */
+    private fun givePixels(now: Long) {
+        gave = now
+        while (true) images?.give(UniformNative.letGo(view) ?: break)
     }
 
     private fun letGo() {
@@ -505,7 +560,9 @@ internal class UniformPage {
             val x = (scene.shownScrollX(node) * density).roundToInt().toFloat()
             val y = (scene.shownScrollY(node) * density).roundToInt().toFloat()
             canvas.translate(-x, -y)
-            (host.parent as? FieldScrollLayout)?.drawFields(canvas, node.id)
+            (host.parent as? FieldScrollLayout)?.drawFields(
+                canvas, node.id, port.left - port.left.roundToInt(), port.top - port.top.roundToInt(),
+            )
             canvas.translate(x, y)
         }
         if (PULL_REFRESH && scene.drawRefresh(host, canvas, node, node.shownWidth * density, node.shownHeight * density)) {
@@ -596,10 +653,11 @@ internal class UniformPage {
      * The boxes that move now, or whose picture the host may take at any time: for each its node, how far it is moved
      * and its colour, which a press can change.
      */
-    private fun moves(host: ExactCanvasView): IntArray {
+    internal fun moves(host: ExactCanvasView): IntArray {
         val scene = host.scene
         ids.clear()
         still.clear()
+        scene.transforms.addStickyTo(ids)
         host.gestures.forEachMoved { ids.add(it) }
         if (PRESS_FEEDBACK) host.press?.forEachPressed { ids.add(it) }
         if (LAYOUT_MOTION) scene.layoutMotion.forEachNode { if (scene.nodes[it]?.animatingLayout == true) ids.add(it) }
@@ -622,7 +680,7 @@ internal class UniformPage {
             val moved = host.gestureTransform(id)
             moves[at++] = id
             moves[at++] = ((node.shownX - node.x + scene.transforms.dx(node) + (moved?.tx ?: 0f)) * density).roundToInt()
-            moves[at++] = ((node.shownY - node.y + scene.transforms.dy(node) + (moved?.ty ?: 0f)) * density).roundToInt()
+            moves[at++] = ((node.shownY - node.y + scene.transforms.dy(node, density) + (moved?.ty ?: 0f)) * density).roundToInt()
             moves[at++] = node.bgColor
         }
         return moves
@@ -665,34 +723,26 @@ internal class UniformPage {
         while (true) {
             val url = UniformNative.missing(view) ?: break
             host.images.takeBack(url)
-            given.remove(url)
+            known.lose(url)
             for (id in host.scene.imageNodesByUrl[url].orEmpty()) host.scene.nodeById(id)?.let { host.imageBitmap(it) }
         }
         givePictures(host)
     }
 
-    private fun forget(host: ExactCanvasView, url: String) {
-        UniformNative.forget(view, url)
-        // The store may have dropped the pixels, which the renderer had. Now nothing has them.
-        host.images.takeBack(url)
-    }
-
     /** Gives the bitmaps that the store has for the scene and that the view does not have yet. */
     private fun givePictures(host: ExactCanvasView) {
         val scene = host.scene
-        given.keys.removeAll { url -> (url !in scene.imageNodesByUrl).also { if (it) forget(host, url) } }
-        while (true) {
-            val url = host.images.evicted() ?: break
-            if (given.remove(url) != null) UniformNative.drop(view, url)
-        }
+        images = host.images
+        known.sync(scene.imageNodesByUrl.keys, host.images::stays)
+        host.images.evicted { url -> known.lose(url) && UniformNative.drop(view, url) }
         host.images.looking {
             for ((url, nodes) in scene.imageNodesByUrl) {
                 val picture = nodes.mapNotNull { id -> scene.nodeById(id)?.let { host.imageBitmap(it, draws = false) } }
                     .maxByOrNull { it.width } ?: continue
-                if (given.getOrDefault(url, 0) >= picture.width) continue
+                if (known.has(url, picture.width)) continue
                 val bytes = if (picture.config == Bitmap.Config.ARGB_8888) picture else picture.copy(Bitmap.Config.ARGB_8888, false)
                 UniformNative.picture(view, url, bytes)
-                given[url] = picture.width
+                known.add(url, picture.width)
             }
         }
     }

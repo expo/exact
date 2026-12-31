@@ -1,4 +1,4 @@
-check = "cargo test --release --manifest-path game/physics/2d/Cargo.toml --test sweep the_pinned_swept_trace -- --ignored --nocapture"
+check = "cargo test --release --manifest-path game/physics/2d/Cargo.toml --test all sweep::the_pinned_swept_trace -- --ignored --nocapture"
 
 gate = false
 

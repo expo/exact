@@ -44,10 +44,6 @@ pub(super) struct Stack {
 }
 
 impl Stack {
-    pub fn hint_open(&self) -> bool {
-        self.hint.is_some()
-    }
-
     #[cfg(test)]
     pub fn shown(&self) -> (u64, u64) {
         (self.active, self.serial)
@@ -236,6 +232,13 @@ struct Layer {
     items: Vec<(Widget, bool)>,
 }
 
+impl Layer {
+    /// The items that no `visibility` hides now.
+    fn shown(&self) -> impl Iterator<Item = &(Widget, bool)> {
+        self.items.iter().filter(|(w, _)| !native::concealed(w))
+    }
+}
+
 #[derive(Default)]
 struct Shown {
     stack: Stack,
@@ -267,13 +270,14 @@ impl Shown {
             }
             return closes;
         };
-        let at = top.items.iter().position(|(w, _)| w.has_focus());
-        let len = top.items.len();
+        let items: Vec<_> = top.shown().collect();
+        let at = items.iter().position(|(w, _)| w.has_focus());
+        let len = items.len();
         use gdk::Key as K;
         match key {
             K::Left | K::Escape => self.dismiss(tx, depth),
             K::Right => {
-                if let Some((widget, true)) = at.and_then(|i| top.items.get(i)) {
+                if let Some((widget, true)) = at.map(|i| items[i]) {
                     if let Some(button) = widget.downcast_ref::<Button>() {
                         button.emit_clicked();
                     }
@@ -287,7 +291,7 @@ impl Shown {
                     K::Home => 0,
                     _ => len - 1,
                 };
-                top.items[next].0.grab_focus();
+                items[next].0.grab_focus();
             }
             _ => return false,
         }
@@ -437,6 +441,12 @@ impl Display {
         move || shown.borrow().seen().is_some()
     }
 
+    /// Whether a person sees a hint now.
+    pub fn hint_seen(&self) -> impl Fn() -> bool + Clone {
+        let hints = Rc::downgrade(&self.hints);
+        move || (hints.upgrade()).is_some_and(|h| h.get().is_some_and(|h| h.seen()))
+    }
+
     /// The first button with a hint sets up what a window needs to show one.
     pub fn watch_hint(&self, button: &Widget, target: Target) {
         self.hints
@@ -459,9 +469,6 @@ impl Display {
                     node: o.node,
                     generation: o.generation,
                 };
-                // A box around the hint can hide it.
-                let root = widgets.get(&target(hint.root));
-                root.filter(|n| n.widget.is_child_visible())?;
                 let opener = target(hint.opener);
                 Some((opener, &widgets.get(&opener)?.widget))
             });
@@ -554,7 +561,7 @@ impl Display {
         } else {
             layers
                 .last()
-                .and_then(|l| l.items.first())
+                .and_then(|l| l.shown().next())
                 .map(|(w, _)| w.clone())
         };
         *previous = Shown {

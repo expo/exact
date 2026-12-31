@@ -13,6 +13,7 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata
+import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.os.Bundle
@@ -75,6 +76,7 @@ internal class Finder(
     private var active = false
     private var asking = false
     private var denied = false
+    /*rate*/ private var frameRate: String? = null
     private var facing = "environment"
     var live: Preview? = null
         private set
@@ -115,6 +117,7 @@ internal class Finder(
             photo = null
         }
         if (expired) active = false
+        /*rate*/ frameRate = props["frameRate"]
         sync(previous != facing)
         if (expired) refuse("expired")
     }
@@ -123,7 +126,11 @@ internal class Finder(
 
     private fun sync(switched: Boolean = false) {
         val wanted = active && shown && !stopped && still.parent == null
-        if (wanted && live?.facing == facing) return
+        val current = live
+        if (wanted && current?.facing == facing) {
+            /*rate*/ current.setRate(frameRate)
+            return
+        }
         stop()
         if (!wanted) return release()
         if (shutter.active != null && shutter.active !== this) {
@@ -150,6 +157,8 @@ internal class Finder(
                 refuse(reason)
             }
         }
+        preview.report = { if (live === preview) events.event("settingschange", it) }
+        /*rate*/ preview.setRate(frameRate)
         live = preview
         view.addView(preview)
     }
@@ -232,13 +241,29 @@ internal class Finder(
 internal open class Preview(
     protected val activity: Activity, val facing: String, private val refuse: (Preview, String) -> Unit,
 ) : TextureView(activity), TextureView.SurfaceTextureListener {
-    protected var device: CameraDevice? = null
+    internal var report: (org.json.JSONObject) -> Unit = {}
+    var device: CameraDevice? = null
+        protected set
+    internal val executor get() = activity.mainExecutor
+    protected var onRequest: ((CaptureRequest) -> Unit)? = null
+        private set
     protected var target: Surface? = null
     private var size: Size? = null
     private var rotation = 0
     protected var ready = false
     open val available get() = ready
     protected var streaming = false
+    /*rate*/ protected open val controlsPreview get() = streaming
+
+    /*rate*/ open fun setRate(value: String?) {}
+    /*rate*/ protected open fun prepare(info: CameraCharacteristics, buffer: Size) {}
+
+    protected open fun startPreview(session: CameraCaptureSession, request: CaptureRequest.Builder) {
+        val repeating = request.build()
+        session.setRepeatingRequest(repeating, null, null)
+        streaming = true
+        onRequest?.invoke(repeating)
+    }
 
     init {
         isOpaque = false
@@ -250,6 +275,7 @@ internal open class Preview(
         ready = false
         val camera = device
         val surface = target ?: return
+        onRequest = null
         device = null
         target = null
         release(camera, surface)
@@ -298,6 +324,8 @@ internal open class Preview(
                     if (surface !== target) return camera.close()
                     device = camera
                     try {
+                        /*rate*/ prepare(info, buffer)
+                        onRequest = watchSettings(info, buffer)
                         configure(camera, surface)
                     } catch (_: Exception) { fail("failed") }
                 }
@@ -327,8 +355,7 @@ internal open class Preview(
                     try {
                         val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
                         request.addTarget(surface)
-                        session.setRepeatingRequest(request.build(), null, null)
-                        streaming = true
+                        startPreview(session, request)
                     } catch (_: Exception) { fail("failed") }
                 }
                 override fun onConfigureFailed(session: CameraCaptureSession) {

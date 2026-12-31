@@ -27,6 +27,37 @@ fn pair_modal_blurs(commands: &mut [(String, Vec<Value>)]) {
     }
 }
 
+// Mount and each commit checked the previous value against this type.
+// In a list of records an insertion can shift a whole unchanged suffix.
+fn reuses_check(plan: &Plan, ty: exact_plan::TypesId, held: &Value, value: &Value) -> bool {
+    use exact_core_eval::same;
+    let (Value::List(old), Value::List(new)) = (held, value) else {
+        return matches!(value, Value::Record(_) | Value::Option(Some(_))) && same(held, value);
+    };
+    if exact_plan::Items::ptr_eq(old, new) {
+        return true;
+    }
+    let Some(elem) = plan.type_(ty).elem else {
+        return false;
+    };
+    if plan.type_(elem).kind != exact_plan::TypeKind::Record
+        || plan.list_length_violation(ty, new.len()).is_some()
+    {
+        return false;
+    }
+    let prefix = old.iter().zip(new).take_while(|(a, b)| same(a, b)).count();
+    let tail = &new[prefix..];
+    let suffix = old[prefix..]
+        .iter()
+        .rev()
+        .zip(tail.iter().rev())
+        .take_while(|(a, b)| same(a, b))
+        .count();
+    let changed = &tail[..tail.len() - suffix];
+    // For larger edits, the bulk check shares field lookups across rows.
+    changed.len() <= new.len() / 8 && changed.iter().all(|item| item.conforms(plan, elem))
+}
+
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// Observe the selected visit without issuing work or waiting for covered visits.
     pub fn restoration_lookup(&self, resource: usize) -> Option<(u64, crate::VisitLookup)> {
@@ -195,7 +226,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .then(|| state.data.as_ref()?.mutation_rows())
             .flatten();
         #[cfg(exact_confirm_leave)]
-        let mut departing = Vec::new();
+        let mut departing = None;
         let operation = |turn: &mut Turn<'_>| {
             let ActionIntents {
                 #[cfg(exact_confirm_leave)]
@@ -284,6 +315,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             for (id, value) in &writes {
                 let row = self.plan.slot(*id);
+                let held = &state.graph.slots[id.0 as usize].value;
+                if row.owner.is_none() && reuses_check(&self.plan, row.ty, held, value) {
+                    continue;
+                }
                 let name = self.plan.str(row.name);
                 check_value(&self.plan, row.ty, value, false)
                     .map_err(|e| refuse(ActionError::write(e, name), CoreFault::TypeMismatch))?;
@@ -355,7 +390,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             };
             #[cfg(feature = "app-modules")]
             for (resource, sample) in samples {
-                staging.sample(turn, resource, sample, &mut settled_view)?;
+                staging.sample::<SELECT>(turn, resource, sample, &mut settled_view)?;
             }
             if did_reset && !self.plan.route_guards.is_empty() {
                 settled_view.clean = None;
@@ -670,7 +705,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         }
                         Destination::Derive(slot, ty, id) => {
                             let v = value.ok_or(CoreFault::TypeMismatch)?;
-                            check_derive(&self.plan, ty, id, &v, pc)
+                            let held = &state.graph.slots[slot.0 as usize].value;
+                            check_derive(&self.plan, ty, id, held, &v, pc)
                                 .map_err(|cause| refuse(cause, CoreFault::TypeMismatch))?;
                             staging.stage(turn, slot.0 as usize, v)?;
                         }
@@ -736,8 +772,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     .as_ref()
                     .is_some_and(|r| r.departure.is_some())
             {
-                departing = guards::departures(&self.plan, state, &staging.candidate.changes, turn);
-                if !departing.is_empty() {
+                let changes = &staging.candidate.changes;
+                let visits = guards::departures(&self.plan, state, changes, turn);
+                if !visits.is_empty() {
+                    let slot = self.plan.router.unwrap().0 as usize;
+                    departing = Some((visits, changes[&slot].clone()));
                     // Roll back the entire proposal, including writes made alongside navigation.
                     return Err(CoreFault::InvalidPlan);
                 }
@@ -975,7 +1014,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             refused_style.report(&mut journal);
             let live_times = if let Some(lt) = state.live_times.as_deref() {
-                let (next, _) = lt.stage(turn, &mut names, state.now_ms, &lt.context)?;
+                let still = cfg!(exact_visibility_motion)
+                    && commands.iter().any(|(name, _)| name == "motion");
+                let (next, _) =
+                    lt.stage_update(turn, &mut names, state.now_ms, &lt.context, still)?;
                 Some(Box::new(next))
             } else {
                 None
@@ -1203,14 +1245,20 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .as_mut()
             .and_then(|r| r.departure.as_mut())
         {
-            check.withheld = !departing.is_empty();
-            if check.withheld {
-                check.visits = departing;
+            check.withheld = departing.is_some();
+            if let Some((visits, target)) = departing {
+                // The question already on screen describes the first move.
+                if check.target.is_none() {
+                    check.ticket += 1;
+                    check.visits = visits;
+                    check.target = Some(target);
+                }
                 return Ok(Vec::new());
             }
             if let Ok((_, written)) = &result {
                 if self.plan.router.is_some_and(|id| written.contains(&id)) {
                     check.visits.clear();
+                    check.target = None;
                 }
             }
         }

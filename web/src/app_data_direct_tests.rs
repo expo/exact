@@ -22,17 +22,31 @@ use exact_types::{Order, Summary};
 
 #[derive(Default)]
 struct Orders;
-exact_app::export!(Orders: sumScreen; best, boom, checkBool);
+exact_app::export!(Orders: sumScreen; best, boom, checkBool, makeOrders, countOwned);
 
 impl Orders {
     async fn sum_screen(&self, orders: Table<Order>, min_price: f64) -> Result<f64, Error> {
-        Ok(orders.rows(|rows| {
-            rows.iter()
-                .filter(|r| r.active() && r.price() >= min_price)
-                .map(|r| r.price() * r.quantity())
-                .sum::<f64>()
-        }))
+        Ok(orders
+            .iter()
+            .filter(|r| r.active() && r.price() >= min_price)
+            .map(|r| r.price() * r.quantity())
+            .sum::<f64>())
     }
+}
+
+fn makeOrders(count: f64) -> Table<Order> {
+    (0..count as usize)
+        .map(|i| Order {
+            price: (i as f64 + 1.0) * 10.0,
+            quantity: 2.0,
+            active: i % 2 == 0,
+            name: format!("row-{i}"),
+        })
+        .collect()
+}
+
+fn countOwned(orders: Table<Order>) -> f64 {
+    orders.len() as f64
 }
 
 fn best(orders: Rows<'_, Order>, min_price: f64) -> Summary {
@@ -54,7 +68,7 @@ fn checkBool(flag: bool) -> bool {
     flag
 }
 "#;
-    let app_ts = r#"import { best, boom, checkBool } from "exact:app";
+    let app_ts = r#"import { best, boom, checkBool, makeOrders, countOwned } from "exact:app";
 import { table } from "exact:table";
 
 const catalog = table.Order([
@@ -64,6 +78,8 @@ const catalog = table.Order([
 ]);
 
 export function scoreCatalog(minPrice: number) {
+  const extra = makeOrders(1);
+  if (countOwned(extra) !== 1) return { total: -1, matched: 0 };
   return checkBool(true) ? best(catalog, minPrice) : { total: boom(), matched: 0 };
 }
 "#;
@@ -116,6 +132,19 @@ if (!oob) throw new Error('expected RangeError on out-of-bounds get');
 
 const first = direct.best(t, 10);
 if (first.total !== 79 || first.matched !== 2) throw new Error('unexpected first: ' + JSON.stringify(first));
+
+// Direct function returning Table<Order> + lazy .get() + zero-copy pass-back to Table<Order>.
+const made = direct.makeOrders(5);
+if (made.length !== 5 || made.get(2).price !== 30 || made.get(2).name !== 'row-2') {{
+  throw new Error('bad direct returned table: ' + JSON.stringify(made.get(2)));
+}}
+const scoredMade = direct.best(made, 20);
+if (scoredMade.total !== 160 || scoredMade.matched !== 2) {{
+  throw new Error('bad best(made): ' + JSON.stringify(scoredMade));
+}}
+if (direct.countOwned(made) !== 5 || direct.countOwned(t) !== 2) {{
+  throw new Error('bad countOwned');
+}}
 
 // 2.7: finite number, strict bool, exact arity.
 let badNum = false;
@@ -426,12 +455,12 @@ component App:
     fs::create_dir_all(app5.join("modules/one/web")).unwrap();
     fs::write(
         app5.join("modules/one/web/index.mjs"),
-        "export async function ping() { return 1; }\n",
+        "export async function ping() { return 1; }\nexport async function* ticks() { yield 1; }\n",
     )
     .unwrap();
     fs::write(
         app5.join("modules/one/module.contract"),
-        "module:\n  async ping() -> number\n",
+        "module:\n  async ping() -> number\n  stream ticks: number latest-value\n",
     )
     .unwrap();
     let local_manifest =
@@ -499,7 +528,7 @@ component App:
                 Ok((
                     "exact-direct.0123456789ab.mjs".into(),
                     std::collections::BTreeMap::new(),
-                    "assets/app.0123456789ab.wasm".into(),
+                    vec!["assets/app.0123456789ab.wasm".into()],
                 ))
             }),
         }),
@@ -585,26 +614,117 @@ console.log(String(mod.score()));
         "12"
     );
 
-    // Replacing app.rs with app.c while app.ts imports exact:app is refused naming app.c.
+    // Direct-only app.kt works on the web identically to app.rs and app.c!
     fs::remove_file(app6.join("app.rs")).unwrap();
+    if exact_library_build::check_kotlin_wasm_tools().is_ok() {
+        fs::write(
+            app6.join("app.kt"),
+            r#"import exact.app.*
+import exact.types.*
+fun best(orders: Rows<Order>): Double {
+    var sum = 0.0
+    for (r in orders) {
+        if (r.active) sum += r.price
+    }
+    return sum
+}
+val exactApp = exactExport(direct = listOf("best"))
+"#,
+        )
+        .unwrap();
+        let out_kt = t6.path().join("out-kt");
+        let built_kt = crate::build(&Build {
+            app: app6.clone(),
+            out: out_kt.clone(),
+            development: true,
+            fragment: None,
+        });
+        assert_eq!(built_kt.verdict, Verdict::Pass, "{built_kt:?}");
+        let assets_kt = out_kt.join("assets");
+        let entry_kt = fs::read_dir(&assets_kt)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| {
+                let n = p.file_name().unwrap().to_str().unwrap();
+                n.starts_with("app.") && n.ends_with(".mjs")
+            })
+            .unwrap();
+        let wasm_kt = fs::read_dir(&assets_kt)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| p.extension().is_some_and(|e| e == "wasm"))
+            .unwrap();
+        let call_kt = format!(
+            r#"
+import {{ readFileSync }} from 'node:fs';
+import {{ pathToFileURL }} from 'node:url';
+const wasmBytes = readFileSync({wasm_path});
+globalThis.fetch = async () => new Response(wasmBytes, {{ status: 200, headers: {{ 'Content-Type': 'application/wasm' }} }});
+const mod = await import(pathToFileURL({entry_path}).href);
+console.log(String(mod.score()));
+"#,
+            wasm_path = serde_json::to_string(&wasm_kt.to_string_lossy().as_ref()).unwrap(),
+            entry_path = serde_json::to_string(&entry_kt.to_string_lossy().as_ref()).unwrap(),
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&crate::tests::run_js(&call_kt)).trim(),
+            "12"
+        );
+        fs::remove_file(app6.join("app.kt")).unwrap();
+    }
+
+    // Direct-only app.c works on the web identically to app.rs!
     fs::write(
         app6.join("app.c"),
-        "EXACT_EXPORT(a, b, c, d, \"desktopOnly\");\n",
+        r#"#include "exact_types.h"
+static double best(OrderRows orders) {
+    double sum = 0.0;
+    for (size_t i = 0; i < orders.len; i++) {
+        OrderRow r = OrderRows_get(orders, i);
+        if (OrderRow_active(r)) sum += OrderRow_price(r);
+    }
+    return sum;
+}
+EXACT_EXPORT_DIRECT(best);
+"#,
     )
     .unwrap();
-    let refused6 = crate::build(&Build {
+    let out_c = t6.path().join("out-c");
+    let built_c = crate::build(&Build {
         app: app6,
-        out: t6.path().join("out-c"),
-        development: true,
+        out: out_c.clone(),
+        development: false,
         fragment: None,
     });
-    assert_eq!(refused6.verdict, Verdict::Findings);
-    assert!(
-        refused6
-            .findings
-            .iter()
-            .any(|f| f.message.contains("app.c") && f.message.contains("exact:app")),
-        "{:?}",
-        refused6.findings
+    assert_eq!(built_c.verdict, Verdict::Pass, "{built_c:?}");
+    let assets_c = out_c.join("assets");
+    let wasm_c = fs::read_dir(&assets_c)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|e| e == "wasm"))
+        .unwrap();
+    let entry_c = fs::read_dir(&assets_c)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| {
+            let n = p.file_name().unwrap().to_string_lossy();
+            n.starts_with("app.") && n.ends_with(".mjs")
+        })
+        .unwrap();
+    let call_c = format!(
+        r#"
+import {{ readFileSync }} from 'node:fs';
+import {{ pathToFileURL }} from 'node:url';
+const wasmBytes = readFileSync({wasm_path});
+globalThis.fetch = async () => new Response(wasmBytes, {{ status: 200, headers: {{ 'Content-Type': 'application/wasm' }} }});
+const mod = await import(pathToFileURL({entry_path}).href);
+console.log(String(mod.score()));
+"#,
+        wasm_path = serde_json::to_string(&wasm_c.to_string_lossy().as_ref()).unwrap(),
+        entry_path = serde_json::to_string(&entry_c.to_string_lossy().as_ref()).unwrap(),
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&crate::tests::run_js(&call_c)).trim(),
+        "12"
     );
 }

@@ -12,7 +12,7 @@ mod children;
 mod deferred;
 pub(crate) use children::Bookmarks;
 pub use children::{ChildAnswers, ChildResume, CompletedChildren, SavedChildren};
-pub(crate) use deferred::Deferred;
+pub(crate) use deferred::{Deferred, Runs};
 mod observe;
 #[doc(hidden)]
 pub use observe::RENEWED_CHILDREN;
@@ -82,6 +82,7 @@ pub(crate) enum TxnUndo {
         key: NodeKey,
         snapshot: Box<crate::style::NodeFieldsSnapshot>,
     },
+    RootSize(crate::style::RootSize),
     TextField {
         key: NodeKey,
         field: crate::style::TextFieldUndo,
@@ -235,6 +236,8 @@ pub(crate) struct TxnState {
     pub(crate) flushed_since_turn: bool,
     pub(crate) dirty: Chunked<NodeKey>,
     other_dirty: bool,
+    /// Whether a text with lines of its own changed, which has no source.
+    new_lines: bool,
     pub(crate) dirty_set: NodeMarks,
     pub(crate) undo: Chunked<TxnUndo>,
     pub(crate) observed_saved: NodeMarks,
@@ -273,6 +276,9 @@ pub(crate) struct TxnState {
     /// The box that an edit reached from a child marked `Missed::Unmatched`.
     pub(crate) over_gap: Option<NodeKey>,
     as_wide: AsWide,
+    /// Whether the boxes around the one asked last are known to be as wide as before only if it
+    /// gives its recorded answers again.
+    by_answers: bool,
     /// The charges of the widths asked for `as_wide`.
     pub(crate) spent_alone: u32,
     /// A box got another parent in this turn, or lost its own.
@@ -282,6 +288,9 @@ pub(crate) struct TxnState {
     /// The fragments of the last turn, if a rollback undid it.
     #[cfg(debug_assertions)]
     pub(crate) undone: Option<core::ops::Range<FragmentId>>,
+    /// The lengths of `forgotten` and `edited` before the turn.
+    #[cfg(debug_assertions)]
+    notes: [usize; 2],
     /// Frames of this turn recorded what they asked while the fast run around them waits.
     pub(crate) framed: bool,
     /// The boxes handed over in the turn, each with a layout it got and the run that made that,
@@ -420,6 +429,7 @@ impl TxnState {
         self.undo.settle();
         self.dirty.settle();
         self.other_dirty = false;
+        self.new_lines = false;
         self.removed_on_commit.clear();
         release_empty(&mut self.removed_on_commit);
         release_empty(&mut self.retired);
@@ -697,7 +707,10 @@ impl LayoutJob {
         self.cancel();
         self.settle();
         #[cfg(debug_assertions)]
-        self.assert_no_undone_layout();
+        {
+            self.assert_no_undone_layout();
+            self.state.txn.notes = [self.state.forgotten.len(), self.state.edited.len()];
+        }
         self.state.refused = None;
         self.state.txn.run_before = self.state.pass_serial;
         self.state.txn.active = true;
@@ -863,6 +876,31 @@ impl LayoutJob {
         self.txn_set_shared_style(key, alloc::rc::Rc::new(style));
     }
 
+    /// As [`Self::txn_set_style`] for a root of which only the size changes, in pixels before and
+    /// after. The rest of its style is neither compared nor copied. `false` changes nothing: the
+    /// caller then sets a whole style. The resizes that wait are recorded when the next one is laid
+    /// out, as where only the root's space changes.
+    #[must_use]
+    pub fn txn_resize_root(&mut self, key: NodeKey, size: [f32; 2]) -> bool {
+        in_turn!(self, "txn_resize_root");
+        let size = size.map(crate::style::LengthValue::Px);
+        if !self.tree.resizes_in_place(key, size) {
+            return false;
+        }
+        if self.tree.style(key).size == size {
+            return true;
+        }
+        self.ensure_txn_turn();
+        // What resumes from a bookmark does not ask for which size of the box it was made.
+        self.state.bookmarks.remove(&self.state.arena, &key);
+        let before = self.tree.resize_root(key, size);
+        if self.state.txn.saves_fields(key) {
+            self.state.txn.undo.push(TxnUndo::RootSize(before));
+        }
+        self.state.txn.mark_dirty(key);
+        true
+    }
+
     /// As [`Self::txn_set_style`], the box sharing a style other boxes may hold.
     pub fn txn_set_shared_style(&mut self, key: NodeKey, style: alloc::rc::Rc<BoxStyle>) {
         if *self.tree.style(key) == *style {
@@ -955,7 +993,9 @@ impl LayoutJob {
         }
         self.begin_edit_in(key);
         self.state.bookmarks.remove(&self.state.arena, &key);
-        let is_image = self.tree.style(key).is_image_of_auto_width();
+        // One that filled its width before was laid out at a given one, on record around it.
+        let can_begin_to_fill =
+            self.tree.style(key).is_image_of_auto_width() && !self.fills_its_width(key);
         // Its epoch tells it from the memo of the new source: see `keeps_widths`.
         if self.tree.epoch(key) == self.tree.turn() {
             self.state.leaf_memos.remove(&key);
@@ -988,7 +1028,7 @@ impl LayoutJob {
                 self.state.txn.mark_dirty(p);
             }
         }
-        if is_image {
+        if can_begin_to_fill {
             self.mark_around_filling_image(key);
         }
     }
@@ -1060,10 +1100,24 @@ impl LayoutJob {
                 old_epoch: self.tree.epoch(key),
             });
         }
+        // Words in place of others, in a box of nothing else, are what another source is for a
+        // text that a host measures. Beside other boxes they can become an item or stop being one.
+        let words = |text: &str| !text.trim().is_empty();
+        let replaced = self.state.txn.active
+            && !self.state.txn.inserted(key)
+            && self.tree.children(key).is_empty()
+            && self.tree.style(key).display.child_solver() == Solver::Block
+            && words(&text)
+            && words(self.tree.text(key));
         let txn = &mut self.state.txn;
         self.tree
             .set_text_inner(key, text, Some(&mut |anc| txn.mark_dirty(anc)));
-        self.state.txn.mark_dirty(key);
+        if replaced {
+            txn.new_lines = true;
+            txn.queue(key);
+        } else {
+            txn.mark_dirty(key);
+        }
     }
 
     pub fn txn_reparent(&mut self, key: NodeKey, parent: NodeKey, index: usize) {
@@ -1273,6 +1327,14 @@ impl LayoutJob {
         room == 0
     }
 
+    /// Whether the image `node` of automatic width has a ratio alone.
+    #[inline(never)]
+    fn fills_its_width(&self, node: NodeKey) -> bool {
+        (self.tree.measured_leaf(node))
+            .and_then(|source| source.measure([None; 2]).ok())
+            .is_some_and(|natural| natural.has_only_a_ratio(self.tree.style(node)))
+    }
+
     /// Marks every box around the image `node` of automatic width if it has a ratio alone and so
     /// fills the width it is given. Its content width is zero, so a box as wide as its content can
     /// come out as before when it is asked without a width, while its layout at that width is
@@ -1280,9 +1342,7 @@ impl LayoutJob {
     #[cold]
     #[inline(never)]
     fn mark_around_filling_image(&mut self, mut node: NodeKey) {
-        let fills = (self.tree.measured_leaf(node))
-            .and_then(|source| source.measure([None; 2]).ok())
-            .is_some_and(|natural| natural.has_only_a_ratio(self.tree.style(node)));
+        let fills = self.fills_its_width(node);
         while let Some(parent) = self.tree.parent(node).filter(|_| fills) {
             self.mark_dirty_unchecked(parent);
             node = parent;

@@ -2,9 +2,7 @@
 use crate::plan::Plan;
 use exact_core_eval::{lower, run, ResourcePart, Scope, Step, Trap};
 use exact_plan::{ArgsId, ArmsId, Code, Opcode, SlotsId, Stdlib, Value};
-use std::collections::HashSet;
-
-use super::{changing_slots, fixed_slot};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 pub(crate) fn evaluate(plan: &Plan, code: Code) -> Option<Value> {
     evaluate_with(plan, code, fixed_slot)
@@ -24,8 +22,7 @@ fn evaluate_with(plan: &Plan, code: Code, readable: fn(&Plan, u32) -> bool) -> O
     Constants {
         plan,
         readable,
-        slots: vec![Value::Unit; plan.slots.len()],
-        derives: vec![None; plan.derives.len()],
+        known: HashMap::new(),
         evaluating: HashSet::new(),
     }
     .value(code)
@@ -34,8 +31,7 @@ fn evaluate_with(plan: &Plan, code: Code, readable: fn(&Plan, u32) -> bool) -> O
 struct Constants<'a> {
     readable: fn(&Plan, u32) -> bool,
     plan: &'a Plan<'a>,
-    slots: Vec<Value>,
-    derives: Vec<Option<Value>>,
+    known: HashMap<(Opcode, u32), Value>,
     evaluating: HashSet<Code>,
 }
 
@@ -45,6 +41,8 @@ struct Constants<'a> {
 pub(crate) struct ConstantScope<'a> {
     /// Only the proof that checks every derive body may execute it at a read.
     pub plan: Option<&'a exact_plan::Plan>,
+    /// Values reached by one binding proof, keyed by the load and its operand.
+    pub known: Option<&'a HashMap<(Opcode, u32), Value>>,
     pub slots: &'a [Value],
     pub derives: &'a [Option<Value>],
     pub resources: &'a [Option<Value>],
@@ -58,13 +56,19 @@ impl Scope for ConstantScope<'_> {
     fn slot(&mut self, slot: SlotsId, pc: usize) -> Result<Value, Trap> {
         self.slots
             .get(slot.0 as usize)
+            .or_else(|| self.known?.get(&(Opcode::LoadSlot, slot.0)))
             .cloned()
             .ok_or(Trap::Malformed { pc })
     }
 
     fn derive(&mut self, index: u32, pc: usize) -> Result<Value, Trap> {
-        if let Some(val) = self.derives.get(index as usize).and_then(Clone::clone) {
-            return Ok(val);
+        if let Some(value) = self
+            .derives
+            .get(index as usize)
+            .and_then(Option::as_ref)
+            .or_else(|| self.known?.get(&(Opcode::LoadDerive, index)))
+        {
+            return Ok(value.clone());
         }
         let (Some(plan), Some((depth, values))) = (self.plan, self.lazy_derives.as_mut()) else {
             return Err(Trap::Malformed { pc });
@@ -138,28 +142,26 @@ impl Constants<'_> {
         for instruction in exact_plan::bytecode::instructions(plan.code(code)) {
             use Opcode::*;
             let instruction = instruction.ok()?;
-            let id = instruction.args[0] as usize;
-            match instruction.op {
-                LoadSlot if (self.readable)(plan, id as u32) => {
-                    if matches!(self.slots[id], Value::Unit) {
-                        self.slots[id] = self.value(plan.slots[id].init)?;
-                    }
+            let id = instruction.args[0] as u32;
+            let input = match instruction.op {
+                LoadSlot if (self.readable)(plan, id) => plan.slots[id as usize].init,
+                LoadDerive if plan.derives[id as usize].owner.is_none() => {
+                    plan.derives[id as usize].body
                 }
-                LoadDerive if plan.derives[id].owner.is_none() => {
-                    if self.derives[id].is_none() {
-                        self.derives[id] = Option::Some(self.value(plan.derives[id].body)?);
-                    }
-                }
-                op if keeps(op, instruction.args[0]) => {}
+                op if keeps(op, instruction.args[0]) => continue,
                 _ => return Option::None,
+            };
+            let key = (instruction.op, id);
+            if !self.known.contains_key(&key) {
+                let value = self.value(input)?;
+                self.known.insert(key, value);
             }
         }
         self.evaluating.remove(&code);
         let steps = lower(plan.code(code)).ok()?;
         let mut scope = ConstantScope {
             plan: Some(plan),
-            slots: &self.slots,
-            derives: &self.derives,
+            known: Some(&self.known),
             ..Default::default()
         };
         run(&steps, plan, &mut scope).ok()
@@ -235,4 +237,119 @@ fn pure(f: Stdlib) -> bool {
     use Stdlib::*;
     // The evaluator traps localized calls outside the default locale.
     exact_core_eval::calls::pure(f) && f != EncodeRouteSegment
+}
+
+fn changing_slots<'a>(plan: &'a Plan<'_>) -> &'a BTreeSet<u32> {
+    plan.facts.changing_slots.get_or_init(|| {
+        // Resource values have their own table. Mutation replies also write a slot.
+        let delivered = plan.mutations.iter().map(|mutation| mutation.slot);
+        let host = [plan.router, plan.locale, plan.format, plan.covered_slot()];
+        let others = delivered.chain(host.into_iter().flatten());
+        crate::active::writable(plan)
+            .iter()
+            .copied()
+            .chain(others.map(|slot| slot.0))
+            .collect()
+    })
+}
+
+/// Whether one value stands for a slot on the whole page. Each use of a component starts its own
+/// state, so there the start value has to be a literal.
+pub(crate) fn fixed_slot(plan: &Plan, id: u32) -> bool {
+    let slot = &plan.slots[id as usize];
+    let shared = || crate::plan::scalar_literal(plan, slot.init).is_some();
+    (slot.owner.is_none() || shared()) && !slot.persist && !changing_slots(plan).contains(&id)
+}
+
+/// The value of a condition that never changes. It may read a derived value, which the plan makes of
+/// an enum argument.
+pub(crate) fn constant_condition(plan: &Plan, region: &exact_plan::RegionsRow) -> Option<bool> {
+    let when = region.kind == exact_plan::RegionKind::When;
+    Some(when.then(|| constant_arm(plan, region))?? == 0)
+}
+
+/// The arm that an `if` or a `match` always takes, when its subject never changes.
+pub(crate) fn constant_arm(plan: &Plan, region: &exact_plan::RegionsRow) -> Option<usize> {
+    use exact_plan::{RegionKind, Value};
+    // A shared input belongs to the component's arm. The evaluator already
+    // rejects owned derives, including those reached through another derive.
+    if region.kind == RegionKind::Each {
+        return None;
+    }
+    match (region.kind, evaluate(plan, region.subject)?) {
+        (RegionKind::When, Value::Bool(yes)) => Some(usize::from(!yes)),
+        (RegionKind::Match, Value::Option(value)) => Some(usize::from(value.is_none())),
+        _ => None,
+    }
+}
+
+/// Give what the arms of a constant condition declare to the arm around the condition, or to the
+/// page, as the emitted plan has it. Only a check reads the result, and a state that cannot start
+/// does not end that check, so an arm that never shows is treated alike.
+pub(crate) fn lift_constant_arms(compiled: &mut exact_plan::Plan) {
+    let plan = Plan::new(compiled);
+    let mut around = BTreeMap::new();
+    for region in plan.regions.iter() {
+        if constant_condition(&plan, region).is_some() {
+            around.extend(region.arms.iter().map(|arm| (arm, region.arm)));
+        }
+    }
+    let slots = compiled.slots.iter_mut().map(|s| &mut s.owner);
+    for owner in slots.chain(compiled.derives.iter_mut().map(|d| &mut d.owner)) {
+        while let Some(outer) = owner.and_then(|arm| around.get(&arm)) {
+            *owner = *outer;
+        }
+    }
+}
+
+pub(crate) fn fixed_style(plan: &Plan, binding: &exact_plan::BindingsRow) -> bool {
+    use crate::projection::styles::{disposition, Disposition};
+    binding.kind == exact_plan::BindingKind::Style
+        && exact_kernel_style::StyleId::from_bit(binding.id.into())
+            .is_some_and(|id| matches!(disposition(id), Disposition::Print(_)))
+        && fixed_value(plan, binding.expr).is_some()
+}
+
+pub(crate) fn fixed_value(plan: &Plan, code: Code) -> Option<exact_plan::Value> {
+    let key = (code.offset, code.len);
+    if let Some(value) = plan.facts.fixed_values.borrow().get(&key) {
+        return value.clone();
+    }
+    let slots = crate::active::access(plan, code, Opcode::LoadSlot);
+    let value = (!slots.is_empty() && slots.iter().all(|&id| fixed_slot(plan, id)))
+        .then(|| evaluate(plan, code))
+        .flatten();
+    plan.facts
+        .fixed_values
+        .borrow_mut()
+        .insert(key, value.clone());
+    value
+}
+
+#[test]
+fn a_slot_and_a_derive_with_the_same_index_keep_their_own_values() {
+    let raw = contract::compile(
+        r#"component App:
+  state price = 3
+  state units = 1
+  derive tax = price + 1
+  derive cost = price + tax + tax
+  derive bill = cost * units
+  action more:
+    units = units + 1
+  view:
+    column:
+      text `Total ${bill}`
+      button "More" press=more
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&raw);
+    assert_eq!(
+        evaluate(&plan, raw.derives[1].body),
+        Some(Value::Number(11.))
+    );
+    let bill = raw.derives[2].body;
+    assert_eq!(evaluate(&plan, bill), None);
+    assert_eq!(initial(&plan, bill), Some(Value::Number(11.)));
 }

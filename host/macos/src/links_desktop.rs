@@ -1,6 +1,4 @@
-//! Opt-in macOS link emitters for native form controls (`Select`/`Checkbox`/`Switch`/`Range`),
-//! multi-layer `BoxShadow`, `Shortcut`s, `ContextMenu`s, `ExactApp` multi-window, ordered
-//! `HostCommand`s and text selection (`LLP 1258.001` D1-D3, `LLP 1258.003` D2, `P9`).
+//! Emit only the AppKit links the plan needs (LLP 1258.001 D1 to D3, LLP 1258.003 D2, P9).
 
 use crate::build::SelectedPlan;
 use crate::links::{bindings, hooks, optional};
@@ -20,6 +18,7 @@ pub(crate) fn emit_selection(selected: &SelectedPlan, swift: &mut String) {
     ]);
     swift_sources!(swift; selected.popover_range => [include_str!("../swift/PopoverRange.swift")]);
     swift.push_str("@MainActor struct MacEditorData {\n  let textExport = MacTextExport()\n");
+    swift_sources!(swift; selected.archive_plan.confirm_leave => ["  var departure: MacDeparture?\n"]);
     swift_sources!(swift; selected.archive_plan.mac_show_file => ["  let filePreview = MacFilePreview()\n"]);
     swift_sources!(swift; selected.tier2 => ["  weak var glyphAnchor: MacGlyphTextView?\n"]);
     swift_sources!(swift; selected.selection_groups && selected.native_hints => [
@@ -258,8 +257,14 @@ pub(crate) fn emit_spoken_details(selected: &SelectedPlan, swift: &mut String) {
 }
 
 pub(crate) fn emit_route_owners(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
-    swift_sources!(swift; selected.native_chain => [include_str!("../swift/SheetChain.swift")]
-        else include_str!("../swift/PlainSheet.swift"));
+    if selected.native_chain {
+        swift.push_str(include_str!("../swift/SheetChain.swift"));
+        swift_sources!(swift; selected.tab_sidebar && selected.archive_plan.mac_sidebar_content => [
+            include_str!("../swift/SidebarGeometry.swift")
+        ] else "private typealias RouteSource = SheetSource\n");
+    } else {
+        swift.push_str(include_str!("../swift/PlainSheet.swift"));
+    }
     swift.push_str(include_str!("../swift/RouteOwners.swift"));
     swift_sources!(swift; selected.field => [r#"extension AppRoutePane {
   override func mouseDown(with event: NSEvent) {
@@ -283,6 +288,7 @@ pub(crate) fn emit_route_owners(selected: &SelectedPlan, header: &mut String, sw
     }
     swift_sources!(swift; !worker => ["private func macOwnersReleased(_ session: UnsafeMutableRawPointer) -> Bool { true }\n"]);
     swift_sources!(swift; selected.route_inspectors && !selected.scroll => ["@MainActor func saveMacInspectorReader(_ host: SessionView, _ id: ExactContentOwnerId) {}\n"]);
+    swift.push_str(&selected.inspector_widths);
     swift_sources!(swift; selected.route_inspectors => [include_str!("../swift/Inspector.swift")]
         else include_str!("../swift/NoInspector.swift"));
 }
@@ -317,7 +323,7 @@ pub(crate) fn emit_workspace_links(selected: &SelectedPlan, swift: &mut String) 
         @MainActor "canCloseMacWorkspace(_ window: ExactWindow) -> Bool" =>
             "(window.sessionView?.workspaceStorage as? MacWorkspace)?.windowShouldClose(window) ?? true", "true";
         @MainActor "reviewMacQuit(_ completion: @escaping @MainActor (Bool) -> Void) -> NSApplication.TerminateReply" => [r#"{
-  MacWorkspace.review(windows: NSApp.windows.compactMap { $0 as? ExactWindow }, completion: completion)
+  MacWorkspace.review(windows: NSApp.windows.compactMap { $0 as? ExactWindow }, quitting: true, completion: completion)
 }"#], ".terminateNow";
     }
     swift_sources!(swift; !selected.workspace => ["@inline(__always) func trimMacWorkspaceCaches(_ host: SessionView) {}\n"]);
@@ -356,6 +362,7 @@ pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, s
         }
         swift.push_str("]\n");
         swift.push_str(include_str!("../swift/SplitPreferences.swift"));
+        let prefix = selected.view_prefix();
         bindings! { header, swift, prefix;
             true, "int32_t", "set_split_width", "void *, uint32_t, uint32_t" => "private let macSetSplitWidth";
         }
@@ -469,7 +476,7 @@ struct MacExportCommand {
   @inline(__always) mutating func consume(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) -> Bool { false }
 }
 "#);
-    swift_sources!(swift; selected.mouse_press || export => ["let macMouseActivation: UInt32? = SceneNativeEvent.activate.rawValue\n"]
+    swift_sources!(swift; selected.mouse_press || selected.archive_plan.list_selection || export => ["let macMouseActivation: UInt32? = SceneNativeEvent.activate.rawValue\n"]
         else "let macMouseActivation: UInt32? = nil\n");
     emit_window_page(selected, header, swift);
     emit_video_and_world_links(selected, swift);
@@ -518,9 +525,18 @@ struct TextLanguage: Hashable {}
             include_str!("../swift/InlineSymbols.swift")
         ),
     ));
+    let reader = selected.text_selection && selected.native_hints;
+    swift_sources!(swift; selected.custom_fonts && (selected.growing_textarea || reader) => [
+        include_str!("../../../apple/fonts/LayoutLines.swift"),
+        optional(selected.growing_textarea, include_str!("../../../apple/fonts/EditorLines.swift")),
+        optional(reader, concat!(
+            include_str!("../../../apple/fonts/ReaderLayout.swift"),
+            include_str!("../swift/ReaderMetrics.swift")
+        ))
+    ]);
     swift_sources!(swift; selected.archive_plan.inline_atoms || selected.run_room => [
         include_str!("../../../apple/fonts/ShownWords.swift"),
-        optional(selected.text_selection && selected.native_hints, include_str!("../swift/AtomReader.swift"))
+        optional(reader, include_str!("../swift/AtomReader.swift"))
     ]);
     swift_sources!(swift; selected.inline_paragraphs || selected.origin => [
         include_str!("../swift/InlineRuns.swift"),
@@ -584,7 +600,7 @@ extension SceneLinkTextView {
   @inline(__always) func textChanged(_ view: SceneTextView) {}
 }
 "#);
-    swift_sources!(swift; selected.text_selection && selected.native_hints => [
+    swift_sources!(swift; reader => [
         include_str!("../../../apple/selection/ParagraphStorage.swift"),
         if selected.selectable_articles {
             concat!(
@@ -935,7 +951,7 @@ struct MacVideoSeek {{
   }
   let paint: ExactScenePaint? = snapshot.row(id, .paint)
   vid.axHidden = snapshot.isAccessibilityHidden(id)
-"#, ready, report, r#"  vid.configure(
+"#, ready, report, optional(selected.video_start, "  shareVideoRates(vid, host)\n"), r#"  vid.configure(
     source: src, flags: row?.flags ?? 1, fit: row?.fit ?? 0, label: snapshot.name(id), paint: paint,
     volume: row?.volume ?? 1, rate: row?.rate ?? 1, position: row?.position ?? -1,
     viewport: (snapshot.node(id)?.frame.size ?? .zero, SceneVideoView.displayScale(host.window)))
@@ -984,11 +1000,7 @@ extension SurfaceView {
     );
     swift_sources!(swift; selected.surfaces => ["extension SessionView {\n", &surfaces, "}\n"]);
     if selected.worlds {
-        swift_sources! { swift;
-            true => ["@MainActor func makeAppWorldView(_ id: UInt32, _ snapshot: Snapshot) -> MacWorldView {\n"];
-            selected.surfaces => ["  if drawsSurface(worldSurface(snapshot.row(id, .site))) { return SurfaceView(frame: .zero) }\n"];
-            true => ["  return MacWorldView(frame: .zero)\n}\n"];
-        }
+        crate::links::emit_world_view(selected, swift);
         hooks! { swift, selected.surfaces;
             @MainActor "attachMacSurface(_ view: MacWorldView, _ host: SessionView, _ id: UInt32, _ snapshot: Snapshot)" => [r#"{
   guard let view = view as? SurfaceView else { return }
@@ -1045,6 +1057,7 @@ extension SurfaceView {
       }
     }
   }
+  host.answerMotion()
 }"#];
         @MainActor "closeMacWorldViews(_ host: SessionView)" => [r#"{
   for v in host.views.values {

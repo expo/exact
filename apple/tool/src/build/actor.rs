@@ -28,12 +28,12 @@ pub fn link_interactive(app: &Path, out: &Path) -> super::Result<Product> {
     if !out.exists() {
         crate::first_build();
     }
-    let action = BuildAction::LinkPath {
-        core: true,
-        out: Some(out),
-    };
+    let action = BuildAction::LinkInteractive(out);
     Options::development(true).link_standalone("actor", &app.join("app.contract"), action)
 }
+
+/// A fresh token accompanies each executable linked for Simulator saves.
+pub const EDIT_LINK: &str = "ExactEditLink";
 
 pub fn has_widget_bundle(manifest: &contract::Manifest) -> bool {
     [
@@ -114,6 +114,7 @@ pub(super) fn entitlements(
     // Kept secrets live in the app's private Keychain group, as account records do.
     let account = origin.is_some_and(|origin| origin.account.is_some())
         || own.config.app_secrets
+        || own.config.app_services.secrets
         || own
             .config
             .queries
@@ -133,6 +134,7 @@ pub(super) fn signed_product(
     inputs: super::BuildInputs<'_>,
     out: &Path,
     prepare: &Prepare<'_>,
+    compiled: Vec<super::extensions::Compiled>,
 ) -> super::Result<Product> {
     let identifier = inputs.manifest_id.as_deref().expect("checked signing ID");
     let mut app = entitlements(
@@ -151,7 +153,13 @@ pub(super) fn signed_product(
         .share_handler
         .as_ref()
         .is_some_and(|h| !h.secrets.is_empty());
-    let extensions = publication::declared_extensions(&app, &inputs.manifest, reads);
+    let extensions = publication::declared_extensions(
+        &app,
+        &inputs.manifest,
+        reads,
+        compiled,
+        SdkTarget::Device,
+    );
     let signer = prepare(&app, extensions)?;
     let stage = Staged::new(out, SdkTarget::Device, true).map_err(|e| Failure::check(e.message))?;
     let work = tempfile::tempdir_in(stage.path())?;

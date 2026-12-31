@@ -20,56 +20,44 @@ private final class EditorLines: NSObject, NSTextContentStorageDelegate {
       let base = text.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
     else { return nil }
     let strut = font as! CTFont
-    let line = CTLineCreateWithAttributedString(text)
     let own = lineBox([strut])
-    let box = lineBox(lineFonts(line).fonts + [strut])
-    guard box != own, let container = content.textLayoutManagers.first?.textContainer,
-      !editorWraps(text, container.size.width - 2 * container.lineFragmentPadding)
+    guard lineBox(lineFonts(text) + [strut]) != own,
+      let container = content.textLayoutManagers.first?.textContainer
     else { return nil }
+    let width = container.size.width - 2 * container.lineFragmentPadding
+    let typesetter = CTTypesetterCreateWithAttributedString(text)
     let copy = NSMutableAttributedString(attributedString: text)
-    let all = NSRange(location: 0, length: text.length)
-    let style = base.mutableCopy() as! NSMutableParagraphStyle
-    style.maximumLineHeight = box.above + box.below
-    copy.addAttribute(.paragraphStyle, value: style, range: all)
-    copy.removeAttribute(.baselineOffset, range: all)
-    for run in CTLineGetGlyphRuns(line) as! [CTRun] {
-      let span = CTRunGetStringRange(run)
-      if let face = (CTRunGetAttributes(run) as NSDictionary)[kCTFontAttributeName] {
-        copy.addAttribute(
-          .font, value: face, range: NSRange(location: span.location, length: span.length))
+    var start = 0
+    while start < text.length {
+      // A container without a width does not wrap its lines.
+      let wraps = width > 0 && width.isFinite
+      let count = wraps ? CTTypesetterSuggestLineBreak(typesetter, start, width) : text.length
+      let row = NSRange(location: start, length: min(max(1, count), text.length - start))
+      start = NSMaxRange(row)
+      let line = CTTypesetterCreateLine(
+        typesetter, CFRange(location: row.location, length: row.length))
+      let box = lineBox(lineFonts(line).fonts + [strut])
+      guard box != own else { continue }
+      let style = base.mutableCopy() as! NSMutableParagraphStyle
+      style.maximumLineHeight = box.above + box.below
+      copy.addAttribute(.paragraphStyle, value: style, range: row)
+      copy.removeAttribute(.baselineOffset, range: row)
+      for run in CTLineGetGlyphRuns(line) as! [CTRun] {
+        let span = CTRunGetStringRange(run)
+        if let face = (CTRunGetAttributes(run) as NSDictionary)[kCTFontAttributeName] {
+          copy.addAttribute(
+            .font, value: face, range: NSRange(location: span.location, length: span.length))
+        }
       }
     }
     return NSTextParagraph(attributedString: copy)
   }
 }
 
-@MainActor func editorFallback(_ manager: NSTextLayoutManager?, _ enabled: Bool) {
-  guard let content = manager?.textContentManager as? NSTextContentStorage,
-    content.delegate == nil || content.delegate is EditorLines,
-    enabled != (content.delegate != nil)
-  else { return }
-  let delegate = enabled ? EditorLines() : nil
-  let key = Unmanaged.passUnretained(EditorLines.self as AnyObject).toOpaque()
-  objc_setAssociatedObject(content, key, delegate, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-  content.delegate = delegate
-  delegate?.width = manager?.textContainer?.size.width
-  refreshParagraphs(content)
+@MainActor @inline(__always) func editorFallback(_ manager: NSTextLayoutManager?, _ enabled: Bool) {
+  installLines(manager, enabled, EditorLines(), width: \.width)
 }
 
-// TextKit caches the delegate's paragraph even after its container changes width.
-@MainActor func resizeEditorLines(_ manager: NSTextLayoutManager?) {
-  guard let content = manager?.textContentManager as? NSTextContentStorage,
-    let delegate = content.delegate as? EditorLines,
-    let width = manager?.textContainer?.size.width, delegate.width != width
-  else { return }
-  delegate.width = width
-  refreshParagraphs(content)
-}
-
-@MainActor private func refreshParagraphs(_ content: NSTextContentStorage) {
-  if let storage = content.textStorage {
-    storage.beginEditing()
-    storage.edited(.editedAttributes, range: NSRange(0..<storage.length), changeInLength: 0)
-    storage.endEditing()
-  }
+@MainActor @inline(__always) func resizeEditorLines(_ manager: NSTextLayoutManager?) {
+  resizeLines(manager, \EditorLines.width)
 }

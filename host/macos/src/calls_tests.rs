@@ -79,7 +79,11 @@ fn only_an_app_with_app_rs_links_a_library() {
     };
     let (selected, swift) = links(&config);
     assert!(
-        selected && swift.contains("exact_app_libraries_install(worker, exact_app_libraries())")
+        selected
+            && swift.contains(
+                "func loadAppCodeLibraries() -> UnsafeRawPointer? { exact_app_libraries() }"
+            )
+            && swift.contains("exact_app_libraries_install(worker, loadAppCodeLibraries())")
     );
     let (selected, swift) = links(&MacosAppConfig {
         app_code: false,
@@ -98,10 +102,7 @@ fn app_c_and_swift_coexist_with_app_ts_and_main_apps_are_never_refused() {
         "app.contract",
         "component App:\n  resource fast = quick(2) as shape string\n  resource slow = script(3) as shape string\n  view:\n    column:\n      text fast\n      text slow\n",
     );
-    write(
-        "app.c",
-        "EXACT_EXPORT(app_open, app_turn, app_release, app_close, \"quick\", \"iosOnly\");\n",
-    );
+    write("app.c", "EXACT_EXPORT(App, quick, iosOnly);\n");
     write(
         "helpers.ts",
         "export function script(n: number): string { return `${n}`; }\n",
@@ -129,23 +130,20 @@ fn app_c_and_swift_coexist_with_app_ts_and_main_apps_are_never_refused() {
     );
     fs::remove_file(dir.path().join("app.c")).unwrap();
 
-    // Swift is refused below macOS 15.0 and coexists with app.ts when host.macos.minimumOS >= 15.0.
+    // Swift is refused below macOS 14.0 and coexists with app.ts at default macOS 14.0+.
     write(
         "app.swift",
         "let exactApp = exactExport(Notes.self, \"quick\")\n",
     );
-    let config_14 = MacosAppConfig::load(dir.path()).unwrap();
-    let min_err = compile(&plan, dir.path(), &config_14, false, false).unwrap_err();
+    let mut config_13 = MacosAppConfig::load(dir.path()).unwrap();
+    config_13.minimum_os = "13.0".to_owned();
+    let min_err = compile(&plan, dir.path(), &config_13, false, false).unwrap_err();
     assert!(
-        min_err.contains("host.macos.minimumOS") && min_err.contains("15.0"),
+        min_err.contains("host.macos.minimumOS") && min_err.contains("14.0"),
         "{min_err}"
     );
-    write(
-        "app.json",
-        r#"{"app":{"id":"dev.exact.swift","name":"Swift"},"host":{"macos":{"minimumOS":"15.0"}}}"#,
-    );
-    let config_15 = MacosAppConfig::load(dir.path()).unwrap();
-    assert!(compile(&plan, dir.path(), &config_15, false, false)
+    let config_14 = MacosAppConfig::load(dir.path()).unwrap();
+    assert!(compile(&plan, dir.path(), &config_14, false, false)
         .unwrap()
         .is_some());
 
@@ -295,19 +293,21 @@ fn external_c_header_is_watched_by_macos_dev_even_after_a_failed_first_build() {
     let header = shared.join("h.h");
     fs::write(&header, "#define BROKEN syntax_error_here(\n").unwrap();
     fs::write(
+        app_dir.join("app.contract"),
+        "component App:\n  resource g = greeting() as shape string\n  view:\n    text g\n",
+    )
+    .unwrap();
+    fs::write(
         app_dir.join("app.c"),
-        r#"#include "exact_app.h"
+        r#"#include "exact_types.h"
 #include "../shared/h.h"
-static void *app_open(const exact_host *h) { (void)h; return (void *)1; }
-static int32_t app_turn(void *a, const exact_batch *e, exact_batch *w) {
-    (void)a; (void)e;
+typedef struct { int unused; } App;
+static void greeting(App *a, exact_call *call) {
+    (void)a;
     int x = BROKEN; (void)x;
-    w->records.data = NULL; w->records.length = 0; w->views = NULL; w->view_count = 0;
-    return 0;
+    exact_answer_greeting(call, exact_str_lit("ok"));
 }
-static void app_release(void *a) { (void)a; }
-static void app_close(void *a) { (void)a; }
-EXACT_EXPORT(app_open, app_turn, app_release, app_close, "greeting");
+EXACT_EXPORT(App, greeting);
 "#,
     )
     .unwrap();
@@ -385,23 +385,62 @@ fn direct_only_and_unused_source_app_rs_stay_used_and_non_rust_direct_is_refused
     }
     fs::remove_file(dir.path().join("app.rs")).unwrap();
 
-    for (file, body) in [
-        ("app.c", "EXACT_EXPORT(a, b, c, d, \"iosOnly\");\n"),
-        (
-            "app.swift",
-            "let exactApp = exactExport(App.self, \"iosOnly\")\n",
-        ),
-    ] {
-        write(file, body);
-        let config = MacosAppConfig::load(dir.path()).unwrap();
-        let err = compile_mapped(&plan, dir.path(), None, &config, false, false, None)
-            .err()
-            .expect("non-Rust direct import must fail");
-        assert!(
-            err.message.contains(file) && err.message.contains("exact:app"),
-            "{file}: {}",
-            err.message
-        );
-        fs::remove_file(dir.path().join(file)).unwrap();
-    }
+    // app.c direct functions stay built and linked on macOS just like app.rs.
+    write(
+        "app.c",
+        "EXACT_EXPORT_DIRECT(best);\nstatic double best(void) { return 1.0; }\n",
+    );
+    let config = MacosAppConfig::load(dir.path()).unwrap();
+    let used_c = compile_mapped(&plan, dir.path(), None, &config, false, false, None).unwrap();
+    assert!(
+        used_c.uses_app_code && used_c.ibc.is_some(),
+        "app.c exporting a direct function must stay built and linked"
+    );
+    fs::remove_file(dir.path().join("app.c")).unwrap();
+
+    // app.swift direct functions stay built and linked on macOS just like app.rs and app.c.
+    write(
+        "app.swift",
+        "func best() -> Double { 1.0 }\nlet exactApp = exactExport(direct: \"best\")\n",
+    );
+    let config = MacosAppConfig::load(dir.path()).unwrap();
+    let used_swift = compile_mapped(&plan, dir.path(), None, &config, false, false, None).unwrap();
+    assert!(
+        used_swift.uses_app_code && used_swift.ibc.is_some(),
+        "app.swift exporting a direct function must stay built and linked"
+    );
+    fs::remove_file(dir.path().join("app.swift")).unwrap();
+
+    // `code.swift.infoPlist` and `code.swift.entitlements` merge into macOS Info.plist and
+    // entitlements plist cleanly.
+    write(
+        "app.json",
+        r#"{
+            "app":{"id":"dev.exact.macswift","name":"MacSwift"},
+            "code":{
+                "swift":{
+                    "infoPlist":{"NSBluetoothAlwaysUsageDescription":"Talk to sensors"},
+                    "entitlements":{"com.apple.security.device.bluetooth":true}
+                }
+            }
+        }"#,
+    );
+    let swift_cfg = MacosAppConfig::load(dir.path()).unwrap();
+    let plist_xml = crate::plist::render_info_plist(&swift_cfg).unwrap();
+    assert!(
+        plist_xml.contains("NSBluetoothAlwaysUsageDescription")
+            && plist_xml.contains("Talk to sensors"),
+        "{plist_xml}"
+    );
+    let ent_xml = crate::plist::module_entitlements_with_extra(
+        &Default::default(),
+        &swift_cfg.bundle_id,
+        false,
+        &[],
+        &swift_cfg.swift_entitlements,
+    );
+    assert!(
+        ent_xml.contains("<key>com.apple.security.device.bluetooth</key><true/>"),
+        "{ent_xml}"
+    );
 }

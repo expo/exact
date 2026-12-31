@@ -6,13 +6,19 @@
 
 mod address;
 pub mod download;
+mod exchange;
 pub mod upload;
 
-use address::{check_resolved_ip, choose_address, crosses_local_network};
+pub use address::check_resolved_ips;
+use address::crosses_local_network;
 use download::{Download, StagedFile, Written};
 use exact_grants::{origin_of, HttpMethod, Operation, Origin};
 use exact_service_authority::{
-    sanitize_summary, BudgetDebit, BudgetLease, CapSecSession, DenialReason, DenialRecord,
+    BudgetDebit, BudgetLease, CapSecSession, DenialReason, DenialRecord,
+};
+pub use exchange::{
+    AdmittedHop, AsyncHttpClient, HopOutcome, HopReply, HopRequest, HopTimeout, HttpExchange,
+    OnHopDone,
 };
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -489,44 +495,19 @@ impl ExactHttpCarrier {
             _ => None,
         };
         for hop in 0..=MAX_REDIRECT_HOPS {
-            let (current_origin, url) = parse_http_origin(&current_url)?;
-            if let Some(ref prev) = prev_origin {
-                if crosses_local_network(prev, &current_origin) {
-                    return Err(CarrierError::Transport(format!(
-                        "a redirect may not lead from {} to {}: one is on the local network and the other is not",
-                        prev.host, current_origin.host
-                    )));
-                }
-                if prev != &current_origin {
-                    strip_cross_origin_credentials(&mut current_headers);
-                }
-            }
-
-            let size = current_body
-                .len()
-                .saturating_add(header_bytes(&current_headers));
-            if size > max_bytes {
-                return Err(CarrierError::HeapBudgetExceeded(request_too_large(
-                    max_bytes,
-                )));
-            }
             let file_bytes = current_file.as_ref().map_or(0, |file| file.len);
-            let req_bytes = (size as u64).saturating_add(file_bytes);
-            let op = Operation::FetchMethod {
-                origin: current_origin.clone(),
-                method: current_method,
-            };
-            let debit = BudgetDebit {
-                calls: 1,
-                request_bytes: req_bytes,
-                response_bytes: 0,
-                bytes_out: req_bytes,
-                hold_concurrency: true,
-            };
-            let lease = self
-                .session
-                .authorize_at_epoch(principal, &op, debit, Some(epoch))
-                .map_err(CarrierError::Denied)?;
+            let (current_origin, url, lease) = prepare_hop_admission(
+                &self.session,
+                principal,
+                epoch,
+                &current_url,
+                current_method,
+                &mut current_headers,
+                current_body.len(),
+                file_bytes,
+                Some(max_bytes),
+                prev_origin.as_ref(),
+            )?;
 
             // Connect-time resolved-IP validation: blocks cloud metadata always and blocks DNS
             // rebinding to private/link-local/loopback IPs unless admitted for that class.
@@ -535,36 +516,13 @@ impl ExactHttpCarrier {
                 .debit_response_bytes(&lease, 0)
                 .map_err(CarrierError::Denied)?;
             let ips = ips.map_err(CarrierError::Transport)?;
-            if ips.is_empty() {
-                return Err(CarrierError::Transport(
-                    "DNS resolution returned no addresses".into(),
-                ));
-            }
-            for &ip in &ips {
-                if let Err(suggested_minimal_grant) = check_resolved_ip(
-                    &self.session,
-                    principal,
-                    &current_origin,
-                    current_method,
-                    ip,
-                ) {
-                    let denial = DenialRecord {
-                        turn_id: self.session.turn_id(),
-                        principal: principal.to_string(),
-                        cap: "net.fetch".into(),
-                        operation_summary: sanitize_summary(&format!(
-                            "resolved-ip blocked {} -> {ip}",
-                            current_origin.host
-                        )),
-                        reason: DenialReason::OutsideGrant,
-                        untrusted: true,
-                        suggested_minimal_grant,
-                    };
-                    self.session.emit_denial(&denial);
-                    return Err(CarrierError::Denied(denial));
-                }
-            }
-            let ip = choose_address(&current_origin, &ips)?;
+            let ip = check_resolved_ips(
+                &self.session,
+                principal,
+                &current_origin,
+                current_method,
+                &ips,
+            )?;
 
             let req = HttpRequest {
                 url,
@@ -596,30 +554,21 @@ impl ExactHttpCarrier {
             let resp = resp?;
             // Enforce the minimum even for in-memory transports with no delegate.
             reserve(header_bytes(&resp.headers).saturating_add(3))?;
-            let location =
-                find_header(&resp.headers, "location").filter(|_| is_redirect_status(resp.status));
-            if let Some(location) = location {
-                if hop == MAX_REDIRECT_HOPS {
-                    return Err(CarrierError::Transport("too many HTTP redirects".into()));
-                }
+            current_headers = req.headers;
+            current_body = req.body;
+            current_file = req.file;
+            if let Some((next_url, body_cleared)) = apply_redirect(
+                hop,
+                resp.status,
+                &resp.headers,
+                &req.url,
+                &mut current_method,
+                &mut current_headers,
+                &mut current_body,
+            )? {
                 // Charge intermediate bodies under their own leases.
                 read_response(&self.session, &lease, resp.body, max_bytes, reserved)?;
-                let next_url = resolve_redirect_url(&req.url, location)?;
-                current_headers = req.headers;
-                current_body = req.body;
-                current_file = req.file;
-                if resp.status == 303
-                    || ((resp.status == 301 || resp.status == 302)
-                        && current_method == HttpMethod::Post)
-                {
-                    current_method = HttpMethod::Get;
-                    current_body.clear();
-                    // They describe the body that is gone (RFC 9110 §15.4).
-                    current_headers.retain(|(name, _)| {
-                        !["type", "encoding", "language", "location"]
-                            .iter()
-                            .any(|rest| name.eq_ignore_ascii_case(&format!("content-{rest}")))
-                    });
+                if body_cleared {
                     if let Some(file) = current_file.take() {
                         file.progress.begin(0);
                     }
@@ -769,6 +718,89 @@ fn read_response(
         }
         body.extend_from_slice(&chunk[..count]);
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn prepare_hop_admission(
+    session: &CapSecSession,
+    principal: &str,
+    epoch: u64,
+    current_url: &str,
+    method: HttpMethod,
+    headers: &mut Vec<(String, String)>,
+    body_bytes: usize,
+    file_bytes: u64,
+    max_bytes: Option<usize>,
+    prev_origin: Option<&Origin>,
+) -> Result<(Origin, String, BudgetLease), CarrierError> {
+    let (origin, url) = parse_http_origin(current_url)?;
+    if let Some(prev) = prev_origin {
+        if crosses_local_network(prev, &origin) {
+            return Err(CarrierError::Transport(format!(
+                "a redirect may not lead from {} to {}: one is on the local network and the other is not",
+                prev.host, origin.host
+            )));
+        }
+        if prev != &origin {
+            strip_cross_origin_credentials(headers);
+        }
+    }
+
+    let size = body_bytes.saturating_add(header_bytes(headers));
+    if let Some(max) = max_bytes {
+        if size > max {
+            return Err(CarrierError::HeapBudgetExceeded(request_too_large(max)));
+        }
+    }
+    let req_bytes = (size as u64).saturating_add(file_bytes);
+    let op = Operation::FetchMethod {
+        origin: origin.clone(),
+        method,
+    };
+    let debit = BudgetDebit {
+        calls: 1,
+        request_bytes: req_bytes,
+        response_bytes: 0,
+        bytes_out: req_bytes,
+        hold_concurrency: true,
+    };
+    let lease = session
+        .authorize_at_epoch(principal, &op, debit, Some(epoch))
+        .map_err(CarrierError::Denied)?;
+    Ok((origin, url, lease))
+}
+
+pub(crate) fn apply_redirect(
+    hop: usize,
+    status: u16,
+    reply_headers: &[(String, String)],
+    req_url: &str,
+    method: &mut HttpMethod,
+    req_headers: &mut Vec<(String, String)>,
+    body: &mut Vec<u8>,
+) -> Result<Option<(String, bool)>, CarrierError> {
+    let Some(location) =
+        find_header(reply_headers, "location").filter(|_| is_redirect_status(status))
+    else {
+        return Ok(None);
+    };
+    if hop == MAX_REDIRECT_HOPS {
+        return Err(CarrierError::Transport("too many HTTP redirects".into()));
+    }
+    let next_url = resolve_redirect_url(req_url, location)?;
+    let mut cleared = false;
+    if status == 303 || ((status == 301 || status == 302) && *method == HttpMethod::Post) {
+        *method = HttpMethod::Get;
+        body.clear();
+        // They describe the body that is gone (RFC 9110 §15.4).
+        req_headers.retain(|(name, _)| {
+            !["type", "encoding", "language", "location"]
+                .iter()
+                .any(|rest| name.eq_ignore_ascii_case(&format!("content-{rest}")))
+        });
+        cleared = true;
+    }
+    Ok(Some((next_url, cleared)))
 }
 
 fn parse_http_origin(url: &str) -> Result<(Origin, String), CarrierError> {

@@ -1,16 +1,15 @@
 # Develop and build for Android
 
-By default, Exact builds an Android app as an APK for 64-bit Arm phones and emulators. For a 32-bit Arm device, build from a source checkout on macOS or Linux with `host.android.abis` set to `["armeabi-v7a"]`. First [check the Rust target and app limits](../../../@main/contract/reference/APP-JSON.md#identity-and-install). There is no `exact dev android` yet: develop the views with `exact dev` on the web or iOS, check them with `exact check android`, then rebuild and reinstall the APK to try them on Android.
+By default, Exact builds an Android app as an APK for 64-bit Arm phones and emulators. `exact build android` writes an APK, and from a source checkout on macOS or Linux, `exact dev android` runs the app on a phone or emulator with live reload. For a 32-bit Arm device, build from a source checkout on macOS or Linux with `host.android.abis` set to `["armeabi-v7a"]` and [check the Rust target and app limits](../../../@main/contract/reference/APP-JSON.md#identity-and-install).
 
 ## Install the tools
 
-On a Mac or Linux computer, follow [Install Exact](../start.md#install-exact), then install:
+Follow [Install Exact](../start.md#install-exact) on macOS, Linux or Windows, then install:
 
-- JDK 17 or later. Set `JAVA_HOME` if the build cannot find it.
-- The `zip` command on your `PATH`.
-- The Android SDK with platform 36 or later, platform-tools for `adb`, build-tools 37.0.0 and NDK 27.1.12297006 or later. The build uses the newest NDK in the SDK. Set `ANDROID_HOME` to the SDK directory. Without it, the build looks in `$HOME/Library/Android/sdk` on macOS and `$HOME/Android/Sdk` on Linux.
-- A Kotlin compiler. On macOS the build uses the one in Android Studio. Otherwise put `kotlinc` on your `PATH` or set `KOTLINC` to it.
-- Python 3, as `python3` on your `PATH`.
+- JDK 17 or later. On a Mac the build finds one from Homebrew, an installer or Android Studio, and on Linux under `/usr/lib/jvm`. Set `JAVA_HOME` on Windows, or to choose another on macOS or Linux.
+- The Android SDK with platform 36 or later, platform-tools for `adb`, build-tools 37.0.0 and NDK 27.1.12297006. macOS and Linux use the newest NDK in the SDK from 27.1.12297006 on; Windows uses 27.1.12297006. Set `ANDROID_HOME` (or `ANDROID_SDK_ROOT`) to the SDK directory. Without either, the build looks in `$HOME/Library/Android/sdk` on macOS, `$HOME/Android/Sdk` on Linux and `%LOCALAPPDATA%\Android\Sdk` on Windows.
+- A Kotlin compiler. On macOS the build uses the one in Android Studio, or `kotlinc` on your `PATH` or in `KOTLINC`. On Linux put `kotlinc` on your `PATH` or set `KOTLINC`. On Windows set `KOTLIN_HOME` to the absolute path of a Kotlin compiler distribution whose `lib` directory holds `kotlin-compiler.jar` and `kotlin-stdlib.jar`.
+- On macOS and Linux, the `zip` command and Python 3 (`python3`) on your `PATH`. Windows uses `aapt` from build-tools instead of `zip`, and needs `python3` (3.9 or later) on your `PATH` only for [offline Play exports](../../../@main/toolchain/guides/store.md#export-for-play).
 - The Rust target for Android, added from the clone so that it matches the pinned Rust version.
 
 ```sh
@@ -18,13 +17,35 @@ sdkmanager 'platform-tools' 'platforms;android-36' 'build-tools;37.0.0' 'ndk;27.
 rustup target add aarch64-linux-android
 ```
 
-Run `exact setup --check` to check the SDK platform, build tools, NDK, JDK, Kotlin, Python and `zip`. For a build from the clone, it also checks Cargo and the Android target for the pinned Rust version. In an app's folder, it also checks what that app's Android build needs, such as `spirv-val` for its `surfaces`. If a tool is missing, setup tells you how to install or select it.
+Run `exact setup --check` to check the SDK platform, build tools, NDK and JDK (plus Kotlin, Python and `zip` on macOS and Linux). For a build from the clone, it also checks Cargo, the Android target for the pinned Rust version and, on Windows, `KOTLIN_HOME`. On macOS and Linux, running it in an app's folder also checks what that app's Android build needs, such as `spirv-val` for its `surfaces`. If a tool is missing, setup tells you how to install or select it.
 
-An app with an `app.ts` also needs the [TypeScript tools](../start.md#typescript-tools), including `exact-ts-build`. `exact build android` names a missing one before it compiles anything.
+On macOS and Linux, an app with an `app.ts` also needs the [TypeScript tools](../start.md#typescript-tools), including `exact-ts-build`. `exact build android` names a missing one before it compiles anything.
+
+## Run the app
+
+`exact dev android` needs macOS or Linux and a CLI built from an Exact checkout. On Windows, or with an installed toolchain, [build and install the APK](#build-and-install-the-app) instead.
+
+Start an emulator or connect a phone with USB debugging enabled. With the default ABI, an emulator needs a 64-bit Arm system image. Then run the command in the app directory.
+
+```sh
+exact dev android
+```
+
+It checks the app as `exact check android` does, builds a development APK, installs it and opens the app. With several devices connected, name one in `ANDROID_SERIAL`. The APK is for the first ABI in `host.android.abis` that the device supports, or `arm64-v8a` if the app sets none.
+
+The first build from a source checkout compiles the Android host, which can take 20 minutes. It prints each step as it starts. Later builds reuse the host and take seconds. For 64-bit Arm, the development build carries most host features, used or not, so an edit that starts to use one rarely compiles the host again.
+
+When you save an edit, Exact builds and installs the APK again and restarts the app.
+
+- An app with [compiled app code](../rust.md) (`app.rs`, `app.c` or `app.kt`) reopens at the page it showed. Other apps reopen at their starting screen.
+- An edit to compiled app code alone is faster: Exact compiles only that code and sends it to the installed app. If the edit changes which functions the file exports, or the signature of one that `app.ts` calls, Exact builds the whole APK.
+- If the check or build fails after an edit, the terminal shows the error and the installed app stays as it was. Save a fix to try again. A failure when the command starts ends it.
+
+Press `r` to build and install the whole APK again, `w` to also serve the web build and open it in your browser, or `q` to quit. To build the APK without a device, pass `--once`. It uses the first ABI in `host.android.abis`, or `arm64-v8a` if the app sets none, and prints the path of the APK.
 
 ## Build and install the app
 
-Start an emulator or connect a phone with USB debugging enabled. Run the following commands in the app directory.
+To build an APK and install it yourself, start an emulator or connect a phone as above. Run the following commands in the app directory.
 
 ```sh
 exact check android
@@ -32,13 +53,49 @@ exact build android
 adb install -r .exact/build/android/app.apk
 ```
 
-The APK is in `.exact/build/android/` in the app's directory. Pass `--out` to write it elsewhere. A local test key signs it, so it installs on your own phones and emulators but is not for distribution. An emulator needs a 64-bit Arm system image. Open the app from the launcher, or start it with `adb`, replacing `com.example.myapp` with the [package name](#app-settings) from your build.
+The APK is in `.exact/build/android/` in the app's directory. Pass `--out` to write it elsewhere. A local test key signs it, so it installs on your own phones and emulators but is not for distribution. [Sign with your own key](#sign-with-your-own-key) to give the app to others. Open the app from the launcher, or start it with `adb`, replacing `com.example.myapp` with the [package name](#app-settings) from your build.
 
 ```sh
 adb shell am start -n com.example.myapp/exact.android.ExactActivity
 ```
 
-The first build from a source checkout compiles the Android host, which can take 20 minutes. It prints each step as it starts. After an edit, build and install again: a rebuild reuses the host and takes seconds. This development build carries most host features, used or not, so an edit that starts to use one rarely compiles the host again. For an APK to give to someone, or to measure its size, run `exact build android --profile app-drop`. Its host has only what the app uses, and compiles once more when that changes. So does the host of an app with text that needs the full text engine, such as `overflow-wrap="anywhere"`.
+After an edit, build and install again. The first build from a source checkout compiles the host, as described above, and later builds reuse it. On macOS and Linux, run `exact build android --profile app-drop` for an APK to give to someone or to measure its size. Its host has only what the app uses, and compiles once more when that changes. So does the host of an app with text that needs the full text engine, such as `overflow-wrap="anywhere"`.
+
+### Build on Windows
+
+From a source checkout on Windows, `exact build android` builds a test-signed `arm64-v8a` development APK (`--profile direct`) for plain Contract apps: views, text, bundled images, buttons, keyed rows, text inputs with local state, declared sounds and `event_streams`. Run `exact build android --plan` first to check the Android SDK, NDK Clang for `host.android.minSdkVersion` (default 29), `KOTLIN_HOME` and plan compatibility before compiling.
+
+To package an APK on Windows from a prepared Android host stage, pass `--host-pack <dir>` (Windows only, with `--profile direct` and without `--release`). The stage provides `unsigned.apk`, `unstripped/libexact_android.so` and either `dex/classes.dex`, `app-classes.jar` with `kotlin-stdlib.jar`, or `kotlin/ExactActivity.kt` (the Kotlin form needs `KOTLIN_HOME` and a JDK with `jar.exe`). Add `--link-resources` to relink the manifest, `app.plan` and bundled images for a plain Contract app with text or images after text or image edits; layout, style, action or minimum-SDK changes require restaging the host. An installed Windows toolchain with an `android-builder` part uses its prebuilt hosts for matching plain apps without local Rust or `KOTLIN_HOME`.
+
+Windows Android builds refuse the following (build on macOS or Linux instead):
+
+- `--release` (except offline Play exports below), `--profile app-drop`, `--abis` and any `host.android.abis` other than `["arm64-v8a"]`. Signed updates (`delivery.json`) are left out with a warning.
+- `app.ts`, compiled app code (such as `app.rs`, `app.c` or `app.kt`), `collection` declarations, embedded games (`worlds`), GPU canvases (`surfaces`), `rust.module.package` live queries and apps that read or offer home-screen widgets (declared home-screen widgets are omitted).
+- In a source build without `--host-pack`, features outside the plain Contract subset above, such as `routes`, `timers`, `keyframes`, `persist`, custom fonts, vectors, video, audio, native views, sign-in (`auth`), packages and composition events (`compositionstart`, `compositionend` and `isComposing`).
+- With `--host-pack`, `event_streams`, app sources, native views and `local/*` modules. Adding `--link-resources` also refuses custom fonts, vectors, video, audio, declared sounds, sign-in and package extensions.
+
+Preparing a Google Play input (`toolchain/mobile_worker.py android`) requires macOS or Linux, while signing and exporting an approved Play input (`exact release android --store-input ... --expect ...` or `exact build android --release --profile play --store-input ... --expect ...`) also runs on Windows with `python3` (3.9 or later) and JDK 17 or later (`java`, `jarsigner` and `keytool`) on your `PATH`, `EXACT_BUNDLETOOL`, and the upload-key settings in [Export for Play](../../../@main/toolchain/guides/store.md#export-for-play).
+
+### Sign with your own key
+
+Android installs an update only if [the same key](https://developer.android.com/studio/publish/app-signing#considerations) signed it. An APK that people install directly needs a key that you keep. Make one once, outside the folder of the app, and back it up.
+
+```sh
+mkdir -p ../keys
+keytool -genkeypair -keystore ../keys/myapp.p12 -alias myapp -keyalg RSA -keysize 4096 -validity 10000
+```
+
+Set the keystore, the alias and the password, then build. A relative path starts at the folder of the app.
+
+```sh
+export EXACT_STORE_KEYSTORE=../keys/myapp.p12 EXACT_STORE_ALIAS=myapp
+read -rs EXACT_STORE_PASSWORD && export EXACT_STORE_PASSWORD
+exact build android --profile app-drop
+```
+
+Set `EXACT_KEY_PASSWORD` too if the key has a password of its own. The build checks the key before it compiles anything. `--release` uses the key as well. A development build keeps the test key, and so does every build without these settings. A phone that has the app with the test key needs it uninstalled first, which deletes its data.
+
+If you already set these variables for Play, the same upload key signs your direct APKs. With `--json`, a build reports `"signing": "keystore"` for your key and `"signing": "local-test"` for the test key. Play signs the APKs it delivers with the app signing key. When that key differs from the upload key, a Play install and a direct install cannot update each other.
 
 ## Keep a secret
 
@@ -52,7 +109,7 @@ In both cases the app keeps each value in its own file under `noBackupFilesDir`,
 
 ## Test the app on a device
 
-Test what the app does with [`exact test --target android`](../testing.md#run-the-tests-as-another-platform), which needs no device. On Android, `exact press` is the only command that drives a running app. For the rest, use `adb`. `exact press` and the [list of elements](#list-the-elements-on-the-screen) need a development build, which is what `exact build android` makes.
+Test what the app does with [`exact test --target android`](../testing.md#run-the-tests-as-another-platform), which needs no device. Of the commands that drive a running app, only `exact press` works on Android. For the rest, use `adb`. `exact press` and the [list of elements](#list-the-elements-on-the-screen) need a development build, which `exact dev android` and `exact build android` make.
 
 ### Press by testId
 
@@ -79,11 +136,13 @@ adb shell dumpsys activity com.example.app | grep '^ *element '
 adb shell input tap 540 1200
 ```
 
-The first command prints a line for each element that the page and its open sheets, dialogs and popovers show, also while something keeps changing:
+In a development build, the first command prints a line for each element that the page and its open sheets, dialogs and popovers show, also while something keeps changing:
 
 ```
   element [63,373][1017,499] testId="save" text="Save"
 ```
+
+An APK from `--profile app-drop` or a release prints no elements. There, `adb shell uiautomator dump` lists the elements once the page has been still for a second, with each `testId` as the `resource-id`.
 
 The numbers are the left, top, right and bottom edges in pixels of the screen. The text is the element's text or its `aria-label`, and it is empty for a password field. The page behind an open modal dialog is left out, as are the contents of a web view. This script taps the middle of the element with a `testId`:
 
@@ -96,7 +155,7 @@ tap() {
 tap save
 ```
 
-`adb exec-out screencap -p > page.png` takes a screenshot. An APK from `--profile app-drop` or a release prints no elements. There, `adb shell uiautomator dump` lists them once the page has been still for a second.
+`adb exec-out screencap -p > page.png` takes a screenshot.
 
 ## Diagnose a style refusal
 
@@ -114,12 +173,21 @@ Check and build flag invalid width and stacking literals, including those in a c
 ## App settings
 
 - Set `host.android.applicationId` to use an existing package name. The default is `app.id` with each hyphen replaced by an underscore. `app.name` is the label under the icon.
-- Set `host.android.minSdkVersion` in `app.json` to an integer from 29 through 36 supported by your NDK. The default is Android 10 (API 29). Apps with a game under `worlds` or a canvas under `surfaces` default to API 33 and [require at least Android 11 (API 30)](../../../@main/game/GUIDE.md#android-below-api-33) and Vulkan 1.1. A direct APK with an embedded game can include both Arm ABIs. The standalone `game.apk` requires ARM64 and API 33. The target stays at API 36.
+- Set `host.android.minSdkVersion` in `app.json` to an integer from 29 through 36 supported by your NDK. The default is Android 10 (API 29). Apps with a game under `worlds` or a canvas under `surfaces` default to API 33 and [require at least Android 11 (API 30)](../../../@main/game/GUIDE.md#android-below-api-33) and Vulkan 1.1. A direct APK with an embedded game can include both Arm ABIs. The standalone `game.apk` requires ARM64 and API 33.
+- Set `host.android.targetSdkVersion` to `37` to opt into [Android 17 behavior](https://developer.android.com/about/versions/17/behavior-changes-17) without raising the minimum. The default is `36`. Keep `36` if the app uses `@exact/local-network`. The package cannot yet request local network access.
 - To open links to your website in the app, list its hosts in `host.android.appLinks`. See [Web links on Android](../../../@main/contract/reference/APP-JSON.md#web-links-on-android).
 - Every app can use the network. Other permissions come from the packages the app uses, and `app.json` names them in two places. For a standard package such as `@exact/location`, write each permission with its usage text in the top-level `permissions`. For a module of the app's own, list the names in `android.permissions`, as [Ask for access](../../../@main/modules/AUTHORING.md#ask-for-access) describes.
 - A local build shows the largest PNG in `icons` of `app.json` as its app icon, taking one with the `maskable` purpose first. Without a PNG, Android shows its default icon, and `exact check android` warns when `icons` lists only other formats, such as SVG.
 - To let a person choose another icon, list it in `alternate_icons` and use [`@exact/app-icon`](../../../@main/modules/PACKAGES.md#exactapp-icon).
 - `app.version` is the version name and `host.android.buildNumber` the version code. When you [export a mobile package](../../../@main/toolchain/guides/store.md), `--version`, `--build-number` and `--icon` set them and the icon instead.
+
+If your app posts [messaging notifications](https://developer.android.com/training/cars/communication/notification-messaging), add this setting to `app.json` to use the [built-in messaging screen](https://developer.android.com/reference/androidx/car/app/messaging/MessagingServiceConstants) in the Android Auto launcher.
+
+```json
+{ "host": { "android": { "carMessagingService": true } } }
+```
+
+Exact writes the service, its filter and the Android Auto descriptor. Leave them out of your manifests. The service returns no binder. Your app still posts `MessagingStyle` notifications and handles their reply and mark-as-read actions. The screen shows messages received during the current drive.
 
 ## What Android shows
 
@@ -130,11 +198,30 @@ Exact draws most of an Android app itself, on one canvas: boxes, text, buttons, 
 - The menu that a `select` opens (`PopupMenu`, or `ListPopupWindow` when an option has a second line)
 - The calendar of a date input (`DatePickerDialog`)
 - The clock of a time input (`TimePickerDialog`), in 12 or 24 hours as the phone is set. A date with a time opens the calendar and then the clock
-- The document picker of a file input (`ACTION_OPEN_DOCUMENT`), which needs no permission
+- The system picker for files (`ACTION_OPEN_DOCUMENT`) and folders (`ACTION_OPEN_DOCUMENT_TREE`). [Set `accept` from state](../contract-grammar.md#records-and-lists) to change the filter between picks.
 - Pickers that a package opens, such as the photo picker
 - Web views and video
 - The share sheet, and the app that `showFile` opens
 - Haptic feedback for gestures and the `haptic` command, predictive back, dynamic color and scroll physics
+
+Use `webkitdirectory=true` to import a folder. Try creating a folder called `Album` inside Downloads, then put pictures in it and in a subfolder. Choose `Album` in the system picker. This example lists the first 100 matching paths, such as `Album/2026/a.jpg`.
+
+```contract
+component Album:
+  state status = "Choose an album"
+  action picked(files: Picked[]):
+    status = files.length == 0 ? "No pictures" : files.slice(0, 100).map(f => f.relativePath).join(", ")
+  action failed(message: string):
+    status = message
+  view:
+    column:
+      input type="file" webkitdirectory=true accept="image/*" change=picked error=failed aria-label="Choose album"
+      text status
+```
+
+If a cloud provider is still loading the folder, the picker sends `copy-failed` to `error` without importing a partial list. Wait for the folder to finish loading in the provider’s app and choose it again.
+
+The app gets copies and keeps no permission to reopen the folder. To edit a document in place, save one or keep access to a folder, [install the documents module](../../../@main/modules/AUTHORING.md#edit-documents-in-place-on-android).
 
 A [run-time dial](../forma.md#let-a-person-change-a-dial) recolours the canvas, text fields and an open sheet. To change the colour behind the system bars too, set `viewport-fit="cover"` and give the root a background that follows the dial. With the default `auto`, that area keeps the system colour. Android's own colours stay in alerts, in the menus and pickers of the list above, and in the handles and highlight of a text selection.
 
@@ -160,10 +247,9 @@ An APK holds bundled videos of up to 10 MiB each and 32 MiB together. `exact che
 
 `exact check android` refuses these, which other platforms accept:
 
-- A `webkitdirectory` or computed `accept` on `input type="file"`. The input gives the app copies. To edit a document in place, save one or open a folder, [install the documents module](../../../@main/modules/AUTHORING.md#edit-documents-in-place-on-android).
 - A `transition` that animates `opacity` on a box with a `gesture`. Put the `opacity` and its `transition` on a `view` around that box or inside it. The box itself can animate `translate`, `scale` and, where the rotation rules below allow it, `rotate`.
-- A `transition` that animates `opacity`, `rotate`, `scale` or `translate` with an easing Android cannot play (`steps()`, `step-start`, `step-end` or `linear()`), or beside another entry Android cannot play (such as `color`). One such entry stops the whole list. See [Motion](../motion.md#animate-a-change-with-transition).
-- `transform-origin` on a box that slides, turns or has a `gesture`. Use it on a box that only scales.
+- A `transition` of `visibility` that takes time or starts after a delay. This includes `transition="all 200ms"`. For `opacity`, `rotate`, `scale`, `transform` and `translate`, one unsupported property or easing in the list stops the whole list. Examples include `color`, `steps()`, `step-start`, `step-end` and `linear()`. See [Transitions](../motion.md#animate-a-change-with-transition).
+- `transform-origin` on a box with a `gesture`. On other boxes, use it for `scale` alone unless the box has a [`transform` list](../motion.md#play-a-sequence-with-keyframes) at rest or in every choice of `animation`. With such a list, you can also use `translate`, `rotate` or `-exact-layout-transition`. Exact keeps `transform="skewX(10deg)"` as a list, but treats `transform="rotate(10deg)"` on its own as `rotate`.
 - A `rotate` that turns outside the display plane, or turns a text field, a control such as a `select`, or a scroller, also inside the box, or turns a `text` with styled parts such as a `strong`. On other boxes, texts, images and buttons, use a number of degrees such as `rotate=(distance * 5)` or choose between literal angles with `rotate=(picked ? "90deg" : "0deg")`.
 - `-exact-layout-transition` on a `scroll`, a box with `overflow="auto"` or `"scroll"`, a field, a video, a native view or a `button` with children. Put it on a `view` around the element. A `dialog` or a popover cannot play one either.
 - `copyText` unless clipboard write access is granted in `app.json`.

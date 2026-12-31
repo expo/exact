@@ -86,6 +86,11 @@ pub(in super::super) fn exercise_list_fixture(
         "app":{"name":name,"id":format!("org.example.{}",name.to_lowercase())},
         "host":{"macos":{"workerEngine":worker,"window":{"keepRunning":matches!(case, "Windows" | "RenameRetirement" | "Audio"), "compactToolbar":compact_toolbar}}}
     });
+    if case == "Paste" {
+        manifest["packages"] =
+            serde_json::json!([exact_module_schema::local::clipboard::PACKAGE_ID]);
+        manifest["grants"] = serde_json::json!(["clipboard.write"]);
+    }
     if case == "OpenURL" {
         manifest["open_url"] = serde_json::json!({"schemes":["reader"]});
     }
@@ -109,6 +114,9 @@ pub(in super::super) fn exercise_list_fixture(
             "panes":["left","right"], "dividers":["divider"], "rows":"scroll",
             "documentField":"draft", "documentTitle":"find"
         });
+    }
+    if case == "Sidebar" && worker {
+        manifest["start_url"] = "/deck/2/cards?q=owl".into();
     }
     if case == "Restore" {
         manifest["start_url"] = "/library".into();

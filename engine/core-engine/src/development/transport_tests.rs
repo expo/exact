@@ -211,6 +211,20 @@ fn a_refusal_names_what_the_silent_session_cannot_do() {
     }
 }
 
+#[test]
+fn a_silent_preview_leaves_share_for_the_recorder_to_refuse() {
+    let (_dir, app) = compile(
+        "  action send:\n    share(text=\"beat\")\n",
+        "      button \"Share\" press=send testId=\"share\"\n",
+    );
+    let mut engine = CoreEngine::compiled(&app, 1).unwrap();
+    engine.open("/").unwrap();
+    let turn = engine.next_turn_index();
+    assert_eq!(press(&mut engine, "share"), Verdict::AppRefused);
+    let reason = engine.detail(turn).unwrap().refusal.as_deref().unwrap();
+    assert!(reason.contains("share"), "{reason}");
+}
+
 /// A timer's refusal keeps its reason within an advance.
 #[test]
 fn an_advance_names_what_a_timer_asked_of_a_device() {

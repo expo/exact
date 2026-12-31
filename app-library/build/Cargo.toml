@@ -11,6 +11,7 @@ doctest = false
 bench = false
 
 [dependencies]
+cc = "1"
 contract-syntax = { path = "../../contract/syntax" }
 exact-grants = { path = "../../grants" }
 exact-js-api = { path = "../../js/api" }
@@ -23,5 +24,10 @@ serde_json = "1"
 syn = { version = "2", features = ["full"] }
 toml = "1"
 
+[build-dependencies]
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+
 [dev-dependencies]
+exact-slab = { path = "../slab", features = ["plan", "test-golden"] }
 tempfile = "3"

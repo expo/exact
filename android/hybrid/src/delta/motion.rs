@@ -10,6 +10,7 @@ pub(super) fn encode_motion(
     snapshot: &Snapshot,
     patch: Option<&Revision>,
     nodes: &[(u32, u8)],
+    #[cfg(any(test, exact_android_animation_start))] origin_ms: u32,
     dark: impl Fn(u32) -> bool,
 ) {
     use exact_scene::{KeyframeAnim, NativeEvent};
@@ -81,7 +82,8 @@ pub(super) fn encode_motion(
         };
         let keyframes = (snapshot.row::<KeyframeAnim>(id))
             .filter(|(row, _)| KEYFRAMES && row.flags & anim_flag::HAS_ENTER != 0);
-        let t = snapshot.row::<Transform>(id).map(|(t, _)| *t);
+        let transform = snapshot.row::<Transform>(id);
+        let t = transform.map(|(t, _)| *t);
         let t = if keyframes.is_some() {
             Some(observed(t.unwrap_or(Transform {
                 node: id,
@@ -109,7 +111,15 @@ pub(super) fn encode_motion(
         let translate = style(4);
         let rotate = style(128);
         // It disables every timing at once. Keyframes also mark values as untimed, without this bit.
-        let none = style(1 | 2 | 4 | 128).filter(|t| t.scale_timing.curve == u32::MAX);
+        let none = style(1 | 2 | 4 | 128 | 256).filter(|t| t.scale_timing.curve == u32::MAX);
+        #[cfg(exact_list_transitions)]
+        let list = style(exact_core_plan::presentation::LIST_TRANSITION)
+            .and(transform)
+            .filter(|(t, _)| {
+                t.has_list != 0 && (t.rotate_timing.curve == u32::MAX) == none.is_some()
+            });
+        #[cfg(not(exact_list_transitions))]
+        let list: Option<&(Transform, String)> = None;
         // Untimed observations keep the starting values for the next timed change.
         let flag = |curve, bit| if curve == u32::MAX { bit << 2 } else { bit };
         let flags = u32::from(scale.is_some())
@@ -118,7 +128,8 @@ pub(super) fn encode_motion(
             | translate.map_or(0, |t| flag(t.translate_timing.curve, 8))
             | rotate.map_or(0, |t| flag(t.rotate_timing.curve, 64))
             | keyframes.map_or(0, |_| 128)
-            | none.map_or(0, |_| 512);
+            | none.map_or(0, |_| 512)
+            | list.map_or(0, |_| 1024);
         push_u32(buf, flags);
         encode_timing(buf, scale.map(|t| t.scale_timing).unwrap_or_default());
         if let Some(t) = layout {
@@ -140,13 +151,27 @@ pub(super) fn encode_motion(
             // The transform section has the angle within one turn. A transition plays every turn.
             push_floats(buf, [if t.axis_z < 0. { -t.angle } else { t.angle }]);
         }
-        if let Some((_, wire)) = keyframes {
+        if let Some((_row, wire)) = keyframes {
             let wire = followers.get(&id).map_or(wire.as_ref(), String::as_str);
             #[cfg(any(test, exact_android_keyframes))]
             let shaded = shaded(wire, dark(id));
             #[cfg(any(test, exact_android_keyframes))]
             let wire = shaded.as_deref().unwrap_or(wire);
+            #[cfg(any(test, exact_android_animation_start))]
+            let timed = (_row.flags & anim_flag::HAS_START != 0).then(|| {
+                // The canvas reads elapsedRealtime, which starts at device boot.
+                let start = origin_ms.wrapping_add(_row.start) as i32;
+                format!("@{start}:{wire}")
+            });
+            #[cfg(any(test, exact_android_animation_start))]
+            let wire = timed.as_deref().unwrap_or(wire);
             push_str(buf, wire);
+        }
+        if let Some((t, functions)) = list {
+            if none.is_none() {
+                encode_timing(buf, t.rotate_timing);
+            }
+            push_str(buf, functions);
         }
     }
 }

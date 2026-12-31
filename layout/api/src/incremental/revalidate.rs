@@ -230,6 +230,8 @@ impl LayoutJob {
         // Check if any root is newly added or changed its ConstraintSpace/Solver.
         for &(r, ref space, solver) in roots {
             slices.charge().await;
+            let first = *self.state.first_env.get_or_insert(space.env);
+            self.state.several_envs |= first != space.env;
             if !self.tree.contains(r) {
                 continue;
             }
@@ -264,8 +266,8 @@ impl LayoutJob {
         heap.clear();
         // Only a turn of distinct source replacements has a saved source for each
         // dirty node in the same order. A repeated post or another edit takes the full path.
-        let posts =
-            !self.state.txn.other_dirty && self.state.txn.dirty.len() == self.state.txn.undo.len();
+        let txn = &self.state.txn;
+        let posts = !txn.other_dirty && !txn.new_lines && txn.dirty.len() == txn.undo.len();
         self.state.txn.walked = None;
         self.state.txn.over_gap = None;
         self.state.txn.as_wide = AsWide::No;
@@ -346,6 +348,12 @@ impl LayoutJob {
             }
         }
         self.state.txn.dirty_set.reclaim(&self.state.arena);
+        // An edited root leaves the records of its last resize waiting, as its next resize takes
+        // their place. Beside another edited box or root, its layout is recorded at once instead.
+        let edited = |r| single_root == Some(r) || self.state.txn.scratch_queued.contains(&r);
+        if !resized && self.state.deferred.waiting.iter().any(|w| edited(w.root)) {
+            self.asking().apply_waiting();
+        }
         self.state.deferred.edits.count(resized);
         let result: Result<(), LayoutRefusal> = async {
             while let Some((depth, node)) =
@@ -441,11 +449,13 @@ impl LayoutJob {
                     let parent = obs.parent()?;
                     let refused = walked == Some(true)
                         || obs.missed != Missed::Nothing
-                        || obs.questions.as_slice().first().is_none_or(|old| {
-                            // The texts no longer answer a question of an earlier environment.
-                            let env = old.env(&self.state.arena);
-                            roots.iter().any(|(_, now, _)| now.env != env)
-                        })
+                        || obs.questions.as_slice().is_empty()
+                        // The texts no longer answer a question of an earlier environment.
+                        || self.state.several_envs
+                            && obs.questions.as_slice().iter().any(|old| {
+                                let env = old.env(&self.state.arena);
+                                roots.iter().any(|(_, now, _)| now.env != env)
+                            })
                         || !self.tree.contains(parent)
                         || self.tree.style(node).display == Display::None
                         || self.state.txn.scratch_queued.contains(&parent)
@@ -507,6 +517,13 @@ impl LayoutJob {
                     self.state.pass_serial = self.state.pass_serial.wrapping_add(1).max(1);
                     self.state.pass_serial
                 });
+                // The parent reads both widths again where one of them has changed.
+                let whole = obs.questions.iter().any(|q| match q {
+                    ObservedEntry::Box(..) => false,
+                    ObservedEntry::Intrinsic(_, old) | ObservedEntry::Allows(_, old) => {
+                        !old.input().max_content_only
+                    }
+                });
                 let mut updated = HeldAnswers::new(&self.state.arena, &obs.questions, &mut answers);
                 for ans in updated.answers.iter_mut() {
                     let solver = ans.solver();
@@ -521,6 +538,7 @@ impl LayoutJob {
                         | ObservedEntry::Allows(_, ref old) => {
                             let mut input = old.input();
                             input.epoch = node_epoch;
+                            input.max_content_only &= !whole;
                             QuestionKind::Intrinsic(input)
                         }
                     };
@@ -686,7 +704,12 @@ impl LayoutJob {
                     }
                     self.queue_above((depth, node), parent, &mut heap, slices)
                         .await;
-                    self.state.txn.walked.get_or_insert((parent, false));
+                    if core::mem::take(&mut self.state.txn.by_answers) {
+                        // Nothing is known yet of the widths above.
+                        self.state.txn.walked = None;
+                    } else {
+                        self.state.txn.walked.get_or_insert((parent, false));
+                    }
                 }
             }
             while let Some((node, run)) = answered.pop() {

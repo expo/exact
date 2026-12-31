@@ -1,7 +1,7 @@
 // The instance of app.ts that `dataActor` keeps on a page: its state, its timers, its sockets and
 // what ends them.
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { webPublisher } from './support/browser.mjs';
@@ -705,22 +705,191 @@ component App:
     'app.ts': 'export async function* batch() { yield { token: null } }',
   }));
   expect(out.ok).toBe(false);
-  expect(out.text).toContain('Check `batch`. Only dataActor sources used exclusively for resources without pages or `each`');
+  expect(out.text).toContain('Check `batch`. Only dataActor sources used exclusively for resources without pages');
 });
 
-test('an actor answers each keyed member once', () => {
-  const out = build(app('iterator-each', {
-    dataActor: { scope: 'session-reset', sources: ['item'] },
+test('a page whose actor resources all have pages carries no code that asks again', () => {
+  const site = published(app('pages-reset', { dataActor: { scope: 'session-reset', sources: ['batch'] } }, {
+    'app.contract': `type Page = { token: string? }
+routes nav:
+  home "/"
+  detail "/detail"
+
+component App:
+  resource feed = batch(cursor)
+    pages cursor: string
+    next page => page.token
+    limit 3
+    as shape Page
+  action leave:
+    nav = reset(nav, "/")
+  view:
+    column:
+      text \`\${feed.length} \${top(nav).url}\`
+      button "Leave" press=leave
+`,
+    'app.ts': 'export function batch(cursor: string | null) { return { token: null } }',
+  }));
+  const scripts = readdirSync(site, { recursive: true }).filter(name => /\.(html|js)$/.test(name))
+    .map(name => readFileSync(join(site, name), 'utf8')).join('\n');
+  expect(scripts).toContain('$clientOpen');
+  expect(scripts).not.toMatch(/\$client(Restart|Gates)/);
+});
+
+test('each screen and each item of a list follows its own iterator', async () => {
+  site = published(app('iterator-screen', {
+    dataActor: { scope: 'session-reset', sources: ['list', 'add'] },
+  }, {
+    'app.contract': `routes nav:
+  home "/" Home
+  chat "/chat/:room" Chat
+
+component App:
+  state rooms = ["x"]
+  state user = ""
+  resource feeds = list(room + user) for room in rooms key=room as shape string
+  mutation saved as shape string
+  action save(text: string):
+    send saved = add(text)
+  action more:
+    rooms = ["y", "x", "quiet"]
+  action open(room: string):
+    nav = push(nav, path("chat", room))
+  action follow(url: string):
+    nav = go(nav, url)
+  action leave:
+    nav = reset(nav, path("chat", "c"))
+  action switch:
+    user = "z"
+    nav = reset(nav, path("chat", "c"))
+  view:
+    main navigationKey=\`\${top(nav).id}\` navigate=follow:
+      text feeds.join(" ") testId="items"
+      text (match saved { case some(s) => s, case none => "" }) testId="saved"
+      button "Open" press=open("a")
+      button "Next" press=open("b")
+      button "Send" press=save("two")
+      button "Again" press=save("three")
+      button "More" press=more
+      button "Leave" press=leave
+      button "Switch" press=switch
+      outlet
+
+component Home:
+  view:
+    text "Home"
+
+component Chat:
+  props:
+    room: string
+  resource feed = list(room) as shape string else empty()
+  view:
+    text feed testId="feed"
+`,
+    'app.ts': `const open = new Map<string, (text: string) => void>()
+let starts = 0
+export function list(room: string): AsyncIterator<string> {
+  const id = room + ++starts, ready = room.startsWith("quiet") ? [] : [id]
+  let wake = () => {}
+  open.set(id, text => { ready.push(id + text); wake() })
+  return {
+    async next(): Promise<IteratorResult<string>> {
+      while (!ready.length) await new Promise<void>(resolve => { wake = resolve })
+      return { done: false, value: ready.shift()! }
+    },
+    async return() {
+      open.delete(id)
+      console.log("unsubscribe " + id)
+      return { done: true, value: undefined }
+    }
+  }
+}
+export function add(text: string) {
+  for (const push of open.values()) push(text)
+  return [...open.keys()].join(",") + " " + text
+}
+`,
+  }));
+  await open(async ({ page, press, items, errors }) => {
+    const stops = [];
+    page.on('console', line => {
+      if (line.text().startsWith('unsubscribe ')) stops.push(line.text().slice(12));
+    });
+    const feed = page.getByTestId('feed').filter({ visible: true });
+    const shows = text => feed.getByText(text, { exact: true }).waitFor();
+    const lists = text => until(text, async () => await items() === text);
+    await lists('x1');
+    await press('Open');
+    await shows('a2');
+    await press('Send');
+    await shows('a2two');
+    await press('Next');
+    await shows('b3');
+    await press('Again');
+    await shows('b3three');
+    await lists('x1three');
+    expect(stops).toEqual([]);
+    // The covered screen has taken the value too.
+    await page.goBack();
+    await shows('a2three');
+    await until('one unsubscribe', () => stops.length === 1);
+    await press('More');
+    await lists('y4 x1three ');
+    await press('Send');
+    await shows('a2two');
+    await lists('y4two x1two quiet5two');
+    await page.getByText('x1,a2,y4,quiet5 two', { exact: true }).waitFor();
+    await page.goBack();
+    await page.getByText('Home', { exact: true }).waitFor();
+    await until('two unsubscribes', () => stops.length === 2);
+    expect(stops).toEqual(['b3', 'a2']);
+    await press('Leave');
+    // The new client has no value for the last item yet, and the page shows none of the old one.
+    await until('a new client', async () => /^y\d x\d $/.test(await items()));
+    await press('Send');
+    await until('live again', async () => /^y\dtwo x\dtwo quiet\dtwo$/.test(await items()));
+    await feed.getByText(/^c\dtwo$/).waitFor();
+    // The new client has these four subscriptions alone.
+    await page.getByTestId('saved').getByText(/^\w+\d,\w+\d,\w+\d,\w+\d two$/).waitFor();
+    expect(stops.length).toBe(5);
+    // New arguments in the action of the reset do not keep the old values either.
+    await press('Switch');
+    await until('another user', async () => /^yz\d+ xz\d+ $/.test(await items()));
+    expect(errors).toEqual([]);
+  });
+}, 15000);
+
+test('a list does not start from the open iterator of another', async () => {
+  site = published(app('iterator-peer', {
+    dataActor: { scope: 'session-reset', sources: ['list'] },
   }, {
     'app.contract': `component App:
-  resource parts = item(part) for part in ["a", "b"] key=part as shape string
+  state rooms: string[] = []
+  resource first = list(room) for room in ["x"] key=room as shape string
+  resource second = list(room) for room in rooms key=room as shape string
+  action more:
+    rooms = ["x"]
   view:
-    text parts.join(",")
+    column:
+      text \`\${first.join(" ")}, \${second.join(" ")} \${pending(second)}\` testId="items"
+      button "More" press=more
 `,
-    'app.ts': 'export async function* item(part: string) { yield part }',
+    // Only the first call has an answer.
+    'app.ts': `let starts = 0
+export async function* list(room: string) {
+  if (starts++) await new Promise<void>(() => {})
+  yield room + starts
+  await new Promise<void>(() => {})
+}
+`,
   }));
-  expect(out.ok).toBe(false);
-  expect(out.text).toContain('Check `item`. Only dataActor sources used exclusively for resources without pages or `each`');
+  await open(async ({ press, items, errors }) => {
+    await until('the first list', async () => await items() === 'x1,  false');
+    await press('More');
+    await until('the second list', async () => (await items()).endsWith('true'));
+    expect(await items()).toBe('x1,  true');
+    expect(errors).toEqual([]);
+  });
 });
 
 test('an iterator must answer an actor resource with its declared shape', () => {
@@ -808,5 +977,448 @@ export function add(kind: string): string | Promise<string> {
     await press('Soon');
     await saw.filter({ hasText: /;.*;/ }).waitFor();
     expect(await saw.textContent()).toBe('row3;row6;');
+  });
+}, 15000);
+
+// Each client answers once somebody signs in to it. The end of an iterator lets its client's calls
+// answer late.
+const mailbox = `let person = ""
+let waiting: ((name: string) => void)[] = []
+function answer(name: string) { for (const go of waiting.splice(0)) go(name) }
+export function signIn(name: string) {
+  person = name
+  answer(name)
+  return name
+}
+function signedIn(but: string): Promise<string> {
+  if (person !== but) return Promise.resolve(person)
+  return new Promise(resolve => { waiting.push(resolve) })
+}
+export function profile() { return signedIn("") }
+export function mail(folder: number): AsyncIterator<string> {
+  let shown = ""
+  return {
+    async next(): Promise<IteratorResult<string>> {
+      shown = await signedIn(shown)
+      return { done: false, value: shown + " " + folder }
+    },
+    async return() {
+      answer("late")
+      return { done: true, value: undefined }
+    }
+  }
+}
+`;
+const accounts = `routes nav:
+  notes "/" Notes:
+    when signedIn else redirect login
+  login "/login" Login
+
+component App:
+  state me = "ada" persist
+  state folder = 1
+  state ratio = 0
+  derive signedIn = me != ""
+  resource inbox = mail(folder) as shape string else empty()
+  resource who = profile() as shape string else empty()
+  mutation entered as shape string
+  action enter(name: string):
+    me = name
+    send entered = signIn(name)
+  action leave:
+    me = ""
+    nav = reset(nav, path("login"))
+  action switch:
+    folder = folder + 1
+    nav = reset(nav, path("notes"))
+  action refuse:
+    nav = reset(nav, path("login"))
+    ratio = 1 / 0
+  view:
+    main:
+      text \`\${inbox}/\${pending(inbox)}/\${failed(inbox)}\` testId="items"
+      text (current(inbox) ? "ready" : "waiting") testId="current"
+      text \`\${who}/\${pending(who)}/\${failed(who)}\` testId="who"
+      button "Ada" press=enter("ada")
+      button "Kit" press=enter("kit")
+      button "Leave" press=leave
+      button "Switch" press=switch
+      button "Refuse" press=refuse
+      outlet
+
+component Notes:
+  view:
+    text "Notes"
+
+component Login:
+  view:
+    text "Sign in"
+`;
+const mailing = { dataActor: { scope: 'session-reset', sources: ['signIn', 'profile', 'mail'] } };
+
+for (const engine of ['chromium', 'firefox', 'webkit']) {
+  test(`a reset clears what the last person saw and asks the next client (${engine})`, async () => {
+    site = published(app('accounts-' + engine, mailing, { 'app.contract': accounts, 'app.ts': mailbox }));
+    const other = engine === 'chromium' ? browser : await suiteBrowser(engine);
+    await open(async ({ page, press, items, errors }) => {
+      const who = () => page.getByTestId('who').textContent();
+      const shows = (mail, name) => until(`${mail} and ${name}`, async () => await items() === mail && await who() === name);
+      // What the page shows as soon as the action has run.
+      const after = name => page.getByRole('button', { name, exact: true }).evaluate(button => {
+        button.click();
+        return ['items', 'who'].map(id => document.querySelector(`[data-testid=${id}]`).textContent);
+      });
+
+      // Both reads wait for a client that has not loaded, and then for one that has.
+      let load;
+      const loads = new Promise(resolve => { load = resolve; });
+      await page.route('**/assets/app.*.mjs', async route => { await loads; await route.continue(); });
+      await page.reload();
+      await shows('/true/false', '/true/false');
+      expect(await after('Switch')).toEqual(['/true/false', '/true/false']);
+      load();
+      await press('Ada');
+      await shows('ada 2/false/false', 'ada/false/false');
+      await page.reload();
+      await shows('/true/false', '/true/false');
+      await press('Switch');
+      await press('Kit');
+      await shows('kit 2/false/false', 'kit/false/false');
+
+      // A refused turn keeps the client and what it answered.
+      expect(await after('Refuse')).toEqual(['kit 2/false/false', 'kit/false/false']);
+      await press('Ada');
+      await shows('ada 2/false/false', 'kit/false/false');
+
+      // A completed single answer is no longer a read of the client.
+      const current = () => page.getByTestId('current').textContent();
+      expect(await current()).toBe('ready');
+      expect(await after('Leave')).toEqual(['/true/false', 'kit/false/false']);
+      expect(await current()).toBe('waiting');
+      await page.getByText('Sign in', { exact: true }).waitFor();
+      await press('Kit');
+      await shows('kit 2/false/false', 'kit/false/false');
+      // New arguments in the same action do not keep the old value.
+      expect(await after('Switch')).toEqual(['/true/false', 'kit/false/false']);
+      await press('Ada');
+      await shows('ada 3/false/false', 'kit/false/false');
+
+      const second = await page.context().newPage();
+      await second.goto(server.url.href);
+      await second.getByRole('button', { name: 'Kit' }).click();
+      await second.getByTestId('items').getByText('kit 1/false/false').waitFor();
+      await press('Leave');
+      await second.getByText('Sign in', { exact: true }).waitFor();
+      expect(await second.getByTestId('items').textContent()).toBe('/true/false');
+      expect(await second.getByTestId('current').textContent()).toBe('waiting');
+      expect(errors).toEqual([]);
+    }, other).finally(() => other === browser || other.close());
+  }, 30000);
+}
+
+// An account page that only another tab can sign out.
+const fenced = accounts.replace(/  action (leave|switch|refuse):\n(    .*\n)+/g, '').replace(/.*press=(leave|switch|refuse)\n/g, '');
+// What the browser sends when another tab clears the storage of the site, on a page whose history
+// entry refuses the first change.
+const refusedSignOut = page => page.evaluate(() => {
+  const update = navigation.updateCurrentEntry;
+  let refused = false;
+  navigation.updateCurrentEntry = () => {
+    navigation.updateCurrentEntry = update;
+    refused = true;
+    throw new DOMException('Refused', 'SecurityError');
+  };
+  dispatchEvent(new StorageEvent('storage', { key: null }));
+  return [refused, ...['items', 'who'].map(id => document.querySelector(`[data-testid=${id}]`).textContent)];
+});
+
+test('a sign-out in another tab clears a page that has no reset of its own', async () => {
+  site = published(app('accounts-fence', mailing, { 'app.contract': fenced, 'app.ts': mailbox }));
+  await open(async ({ page, press, items }) => {
+    await press('Ada');
+    await until('the mail', async () => await items() === 'ada 1/false/false');
+    // What the browser sends when another tab clears the storage of the site.
+    await page.evaluate(() => { dispatchEvent(new StorageEvent('storage', { key: null })); });
+    expect(await items()).toBe('/true/false');
+    await press('Kit');
+    await until('the mail of the next person', async () => await items() === 'kit 1/false/false');
+    // A failed history write cannot undo another tab's sign-out.
+    expect((await refusedSignOut(page)).slice(0, 2)).toEqual([true, '/true/false']);
+    await press('Ada');
+    await until('the new subscription', async () => await items() === 'ada 1/false/false');
+  });
+}, 15000);
+
+test('a refused sign-out from another tab gives a waiting resource no old answer of another', async () => {
+  site = published(app('accounts-shared', { dataActor: { scope: 'session-reset', sources: ['signIn', 'mail'] } }, {
+    'app.contract': fenced
+      .replace('who = profile()', 'who = mail(1) when more')
+      .replace('  state ratio', '  state more = false\n  state ratio')
+      .replace('  view:', '  action open:\n    more = true\n  view:')
+      .replace('      outlet', '      button "More" press=open\n      outlet'),
+    // A list that opens after a sign-in waits for the next person.
+    'app.ts': mailbox.replace('let shown = ""', 'let shown = person'),
+  }));
+  await open(async ({ page, press, items }) => {
+    const both = async () => [await items(), await page.getByTestId('who').textContent()].join(' ');
+    await press('Ada');
+    await until('the mail', async () => await items() === 'ada 1/false/false');
+    await press('More');
+    await until('the second list', async () => await both() === 'ada 1/false/false /true/false');
+    expect(await refusedSignOut(page)).toEqual([true, '/true/false', '/true/false']);
+    await press('Kit');
+    await until('the mail of the next person', async () => await both() === 'kit 1/false/false kit 1/false/false');
+  });
+}, 15000);
+
+test('a field that takes back a reset keeps the subscription and its value', async () => {
+  site = published(app('cancel-reset', { dataActor: { scope: 'session-reset', sources: ['mail', 'signIn', 'batch'] } }, {
+    'app.contract': `type Page = { token: string?, name: string }
+routes nav:
+  home "/"
+  detail "/detail"
+
+component App:
+  state saved = nav
+  state canceled = false
+  resource inbox = mail(1) as shape string else empty()
+  resource feed = batch(cursor)
+    pages cursor: string
+    next page => page.token
+    limit 3
+    as shape Page
+  mutation entered as shape string
+  action enter(name: string):
+    send entered = signIn(name)
+  action visit:
+    nav = push(nav, "/detail")
+  action leave:
+    saved = nav
+    nav = reset(nav, "/")
+  action cancel:
+    canceled = true
+    nav = saved
+  view:
+    column:
+      text inbox testId="items"
+      text feed.map(page => page.name).join("/") testId="pages"
+      text (canceled ? "kept" : top(nav).url) testId="route"
+      input blur=cancel aria-label="Draft"
+      button "Visit" press=visit
+      button "Ada" press=enter("ada")
+      button "Kit" press=enter("kit")
+      button "Leave" press=leave
+`,
+    'app.ts': mailbox.replace('answer("late")', 'console.log("unsubscribe")') + `export function batch(cursor: string | null) { return { token: null, name: "page" } }
+`,
+  }));
+  await open(async ({ page, press, items }) => {
+    const stops = [];
+    page.on('console', line => { if (line.text() === 'unsubscribe') stops.push(line.text()); });
+    await press('Ada');
+    await until('the mail', async () => await items() === 'ada 1');
+    await press('Visit');
+    await page.getByLabel('Draft').focus();
+    // A keyboard command can leave the field focused until the router commits.
+    const shown = await page.getByRole('button', { name: 'Leave' }).evaluate(button => {
+      button.click();
+      return document.querySelector('[data-testid=items]').textContent;
+    });
+    expect(await page.getByTestId('route').textContent()).toBe('kept');
+    expect(new URL(page.url()).pathname).toBe('/detail');
+    expect(shown).toBe('ada 1');
+    expect(await page.getByTestId('pages').textContent()).toBe('page');
+    await press('Kit');
+    await until('the next value', async () => await items() === 'kit 1');
+    expect(stops).toEqual([]);
+  });
+}, 15000);
+
+// Changes the script of a published page to report what it does.
+function instrument(site, code, reporting) {
+  let found = 0;
+  for (const file of readdirSync(site, { recursive: true }).filter(name => /\.(html|m?js)$/.test(name))) {
+    const text = readFileSync(join(site, file), 'utf8').replaceAll('integrity', 'unchecked');
+    const seen = text.replace(code, () => reporting);
+    if (seen !== text) found++;
+    writeFileSync(join(site, file), seen);
+  }
+  expect(found).toBeGreaterThan(0);
+}
+
+test('a field that saves a draft during a reset asks each resource once', async () => {
+  site = published(app('draft-reset', mailing, {
+    'app.contract': `routes nav:
+  home "/"
+  detail "/detail"
+
+component App:
+  state draft = ""
+  resource inbox = mail(1) as shape string else empty()
+  resource who = profile() as shape string else empty()
+  mutation entered as shape string
+  action enter(name: string):
+    send entered = signIn(name)
+  action leave:
+    nav = reset(nav, "/")
+  action keep:
+    draft = "saved"
+  view:
+    column:
+      text inbox testId="items"
+      text (draft + top(nav).url) testId="draft"
+      text \`\${who}/\${pending(who)}\` testId="who"
+      input blur=keep aria-label="Draft"
+      button "Ada" press=enter("ada")
+      button "Kit" press=enter("kit")
+      button "Leave" press=leave
+`,
+    'app.ts': mailbox,
+  }));
+  // The page skips a job that a later one replaced, so read the jobs where it starts them.
+  instrument(site, 'const jobs=$appPending;', 'const jobs=$appPending;(globalThis.asked??=[]).push(...jobs.map(job=>job[2]));');
+  await open(async ({ page, press, items }) => {
+    await press('Ada');
+    await until('the mail', async () => await items() === 'ada 1');
+    await page.getByLabel('Draft').focus();
+    const asked = await page.getByRole('button', { name: 'Leave' }).evaluate(button => {
+      globalThis.asked = [];
+      button.click();
+      return globalThis.asked;
+    });
+    expect(await page.getByTestId('draft').textContent()).toBe('saved/');
+    expect(asked).toEqual(['mail']);
+    expect(await items()).toBe('');
+    await press('Kit');
+    await until('the next mail', async () => await items() === 'kit 1');
+  });
+}, 15000);
+
+test('a reset closes a gated iterator and reissues every item if one still waits', async () => {
+  site = published(app('reset-family', mailing, {
+    'app.contract': `routes nav:
+  home "/"
+
+component App:
+  state show = true
+  state rooms = ["one", "two"]
+  resource inbox = mail(1) when show as shape string else empty()
+  resource names = profile(room) for room in rooms key=room as shape string
+  mutation entered as shape string
+  action enter(name: string):
+    send entered = signIn(name)
+  action leave:
+    show = false
+    nav = reset(nav, "/")
+  action reopen:
+    show = true
+  view:
+    column:
+      text inbox testId="items"
+      text names.join("/") testId="names"
+      button "Reopen" press=reopen
+      button "Ada" press=enter("ada")
+      button "Kit" press=enter("kit")
+      button "Leave" press=leave
+`,
+    'app.ts': mailbox.replace('function profile() { return signedIn("") }', `async function profile(room: string) {
+  const name = await signedIn("")
+  return room === "two" && name === "ada" ? signedIn(name) : name
+}`),
+  }));
+  await open(async ({ page, press, items }) => {
+    const names = () => page.getByTestId('names').textContent();
+    await press('Ada');
+    await until('one answer and one waiting', async () => await items() === 'ada 1' && await names() === 'ada/');
+    await press('Leave');
+    expect(await items()).toBe('');
+    await press('Reopen');
+    expect(await items()).toBe('');
+    await press('Kit');
+    await until('both new answers', async () => await names() === 'kit/kit' && await items() === 'kit 1');
+  });
+}, 15000);
+
+test('a request that needs the live answer waits for the next client after a reset', async () => {
+  site = published(app('reset-gate', mailing, {
+    'app.contract': `routes nav:
+  home "/"
+
+source sender(folder: number) -> string:
+  url "http://127.0.0.1:${server.port}/sender/{folder}"
+
+component App:
+  state rooms = ["one"]
+  resource inbox = mail(1) as shape string else empty()
+  resource from = sender(1) when current(inbox) else empty()
+  resource names = profile(room) for room in rooms key=room as shape string
+  mutation entered as shape string
+  action enter(name: string):
+    send entered = signIn(name)
+  action leave:
+    nav = reset(nav, "/")
+  view:
+    column:
+      text (current(inbox) ? inbox + from : "waiting") testId="items"
+      text names.join("/") testId="names"
+      button "Ada" press=enter("ada")
+      button "Kit" press=enter("kit")
+      button "Leave" press=leave
+`,
+    'app.ts': mailbox.replace('function profile()', 'function profile(room: string)'),
+  }));
+  await open(async ({ page, press, items, errors }) => {
+    let asked = 0;
+    await page.route('**/sender/1', route => route.fulfill({ json: ` from ${++asked}` }));
+    await press('Ada');
+    await until('the mail and its sender', async () => await items() === 'ada 1 from 1');
+    const shown = await page.getByRole('button', { name: 'Leave' }).evaluate(button => {
+      button.click();
+      return document.querySelector('[data-testid=items]').textContent;
+    });
+    expect(shown).toBe('waiting');
+    // A request from the reset would arrive before the answer to this one.
+    await page.evaluate(() => fetch('/sender/1'));
+    expect(asked).toBe(2);
+    await press('Kit');
+    await until('the next mail and its sender', async () => await items() === 'kit 1 from 3');
+    expect(asked).toBe(3);
+    expect(errors).toEqual([]);
+  });
+}, 15000);
+
+test('a reset clears each item of a list once', async () => {
+  const folders = Array.from({ length: 50 }, (_, i) => i + 1);
+  site = published(app('reset-many', { dataActor: { scope: 'session-reset', sources: ['mail', 'signIn'] } }, {
+    'app.contract': `routes nav:
+  home "/"
+
+component App:
+  state folders = [${folders.join(', ')}]
+  resource inboxes = mail(folder) for folder in folders key=folder as shape string
+  mutation entered as shape string
+  action enter(name: string):
+    send entered = signIn(name)
+  action leave:
+    nav = reset(nav, "/")
+  view:
+    column:
+      text inboxes.join("/") testId="items"
+      button "Ada" press=enter("ada")
+      button "Leave" press=leave
+`,
+    'app.ts': mailbox,
+  }));
+  instrument(site, 'initial:()=>""', 'initial:()=>(globalThis.cleared=(globalThis.cleared??0)+1,"")');
+  await open(async ({ page, press, items }) => {
+    await press('Ada');
+    await until('every inbox', async () => await items() === folders.map(folder => `ada ${folder}`).join('/'));
+    const cleared = await page.getByRole('button', { name: 'Leave' }).evaluate(button => {
+      globalThis.cleared = 0;
+      button.click();
+      return globalThis.cleared;
+    });
+    expect(await items()).toBe('/'.repeat(49));
+    expect(cleared).toBe(50);
   });
 }, 15000);

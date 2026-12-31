@@ -354,12 +354,7 @@ mod account_tests;
 mod tests;
 
 pub fn native_hints(plan: &Plan) -> bool {
-    uikit_native_hints(plan, true)
-}
-
-/// The local origin archive reports scroll offsets without the native list placement table.
-pub(crate) fn uikit_native_hints(plan: &Plan, list_placement: bool) -> bool {
-    shared_hints(plan, list_placement)
+    shared_native_hints(plan)
         || exact_apple_stamp::classify::unlinked_template(plan).is_some()
         || fields::number_field(plan)
         || exact_apple_stamp::classify::url_results(plan)
@@ -441,25 +436,34 @@ pub(crate) fn undo_button(plan: &Plan) -> bool {
     command_button(plan, "z", true)
 }
 
-/// A computed shortcut can name a system command after launch.
+/// Whether a list menu button handles Copy or Cut.
+pub(crate) fn list_edit(plan: &Plan) -> bool {
+    (plan.nodes.iter())
+        .filter(|node| exact_core_plan::lists::takes_menu_keys(plan, node))
+        .any(|node| takes_command(plan, &node, &["c", "x"], false))
+}
+
 fn command_button(plan: &Plan, letter: &str, allow_shift: bool) -> bool {
+    (plan.nodes.iter()).any(|node| takes_command(plan, &node, &[letter], allow_shift))
+}
+
+/// A computed shortcut can name a system command after launch.
+fn takes_command(plan: &Plan, node: &NodesRow, letters: &[&str], allow_shift: bool) -> bool {
     let matches = |chord: &str| {
+        let chord = chord.strip_prefix("Physical+").unwrap_or(chord);
         let parts: Vec<_> = chord.split('+').map(str::to_ascii_lowercase).collect();
         let command = |part: &String| matches!(part.as_str(), "meta" | "command" | "cmd");
         parts.split_last().is_some_and(|(key, held)| {
-            key == letter
+            letters.contains(&key.as_str())
                 && held.iter().any(command)
                 && held
                     .iter()
                     .all(|p| command(p) || allow_shift && p == "shift")
         })
     };
-    plan.nodes.iter().any(|node| {
-        node_bindings(plan, &node).any(|b| {
-            b.is_prop(PropId::AccessibilityKeyShortcuts)
-                && literal_string(plan, b.expr)
-                    .is_none_or(|keys| keys.split_whitespace().any(matches))
-        })
+    node_bindings(plan, node).any(|b| {
+        b.is_prop(PropId::AccessibilityKeyShortcuts)
+            && literal_string(plan, b.expr).is_none_or(|keys| keys.split_whitespace().any(matches))
     })
 }
 
@@ -489,10 +493,6 @@ pub(crate) fn control_hints(plan: &Plan) -> bool {
 }
 
 pub fn shared_native_hints(plan: &Plan) -> bool {
-    shared_hints(plan, true)
-}
-
-fn shared_hints(plan: &Plan, list_placement: bool) -> bool {
     let mut tabs = plan.routes.iter().filter(|route| route.tab);
     tabs.nth(1).is_some()
         || exact_core_plan::share_results_required(plan)
@@ -521,7 +521,7 @@ fn shared_hints(plan: &Plan, list_placement: bool) -> bool {
         || authored_native_hints(plan)
         || exact_core_plan::presentation::has_section_disclosures(plan)
         // The placement table is native (LLP 1172.002.001).
-        || list_placement && exact_core_plan::lists::places(plan)
+        || exact_core_plan::lists::places(plan)
         || exact_core_plan::lists::has_scroll_from_end(plan)
 }
 
@@ -531,6 +531,10 @@ fn authored_native_hints(plan: &Plan) -> bool {
             && PropId::from_wire(b.id)
                 .is_some_and(|p| exact_scene::NATIVE_PROPS.contains(&p.name()))
     }) || native_style_group(plan, "fields")
+}
+
+pub(crate) fn focus_look(plan: &Plan) -> bool {
+    exact_core_plan::uikit_focus_looks(plan) && keyboard_controls(plan, false)
 }
 
 /// Authored appearance is a separate Swift source, absent from a plan that uses none.
@@ -649,11 +653,13 @@ pub fn inline_paragraphs(plan: &Plan) -> bool {
     container_nodes(plan).any(|parent| plan.node(parent).node_type == NodeType::Text as u8)
 }
 
-/// A leaf's authored state is already applied by the accessibility presenter.
+/// A leaf's authored state is already applied by the accessibility presenter. A box of versions
+/// hides those that layout does not choose.
 pub(crate) fn accessibility_hidden(plan: &Plan) -> bool {
     container_nodes(plan).any(|id| {
         node_bindings(plan, &plan.node(id)).any(|b| {
             b.is_prop(PropId::AccessibilityElementsHidden)
+                || b.is_style(StyleId::ViewThatFits)
                 || b.is_style(StyleId::Display) && may_return_word(plan, &b, "none")
         })
     })
@@ -793,7 +799,7 @@ pub(crate) fn composition_start(plan: &Plan) -> bool {
 }
 
 /// Whether a text field hands pasted text and files to the app.
-pub(crate) fn paste(plan: &Plan) -> bool {
+pub fn paste(plan: &Plan) -> bool {
     field_handles(plan, EventKind::Paste)
 }
 
@@ -984,14 +990,16 @@ pub(crate) fn style_refusals_for_product(
         }
     }
     let leaf = exact_core_plan::leaf_test(plan);
-    let hidden = mounts.hidden_content(&leaf);
+    let passive = mounts.hidden_content(&leaf);
+    let projected = mounts.apple_visibility(true);
     let anchored = exact_apple_stamp::popovers::anchored(mounts, crate::admit::inactive_site);
     let gaps_lines = &exact_core_plan::gaps_lines(plan);
     classify::uikit_style_nodes(plan, vectors)
         .flat_map(|(i, n, styles)| {
             let gesture = exact_apple_stamp::gesture::has_gesture(plan, &n);
             let site = NodesId(i as u32);
-            let mut style = classify::uikit_node_style(site, &opt_outs, &leaf, &hidden, &anchored);
+            let mut style =
+                classify::uikit_node_style(site, &opt_outs, &leaf, &passive, &projected, &anchored);
             let reorder_handle = has_prop(plan, &n, PropId::ReorderFor);
             let (parents, promoted) = (&parents, &promoted);
             let promoted_here = std::cell::LazyCell::new(move || {
@@ -1209,6 +1217,20 @@ pub fn symbol_value(plan: &Plan) -> bool {
         .any(|b| b.is_style(StyleId::SymbolValue))
 }
 
+pub fn animation_start(plan: &Plan) -> bool {
+    selects_style(plan, |style| style == StyleId::AnimationStartTime)
+        && exact_core_link::plan_uses_entry_keyframes(plan)
+}
+
+pub fn symbol_modes(plan: &Plan) -> bool {
+    selects_style(plan, |style| {
+        matches!(
+            style,
+            StyleId::SymbolVariableValueMode | StyleId::SymbolColorRenderingMode
+        )
+    })
+}
+
 pub fn symbol_scale(plan: &Plan) -> bool {
     selects_style(plan, |style| style == StyleId::SymbolScale)
 }
@@ -1295,6 +1317,28 @@ pub fn appearance_effects(plan: &Plan) -> bool {
 
 pub use exact_core_plan::route_sheets;
 
+/// Both Apple hosts index column preferences by the scene's one-based route.
+pub fn inspector_widths(plan: &Plan) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    if !plan.route_inspector_widths.is_empty() && attached_inspectors(plan) {
+        out.push_str("func inspectorWidth(_ host: SessionView, _ route: UInt32) -> (width: CGFloat, min: CGFloat, max: CGFloat)? {\n  switch route {\n");
+        for r in &plan.route_inspector_widths {
+            writeln!(
+                out,
+                "  case {}: return ({}, {}, {})",
+                r.route.0 + 1,
+                r.width,
+                r.min_pane,
+                r.max_pane
+            )
+            .unwrap();
+        }
+        out.push_str("  default: return nil\n  }\n}\n");
+    }
+    out
+}
+
 /// An inspector attaches beside a page of a split. Without one it is only a sheet.
 pub fn attached_inspectors(plan: &Plan) -> bool {
     !plan.route_inspectors.is_empty() && !plan.route_splits.is_empty()
@@ -1348,7 +1392,8 @@ pub(crate) use bars::{
 };
 pub use bars::{
     clear_bars, header_search, header_shortcuts, header_subtitle, hidden_bars, navigation_chrome,
-    search_controls, tab_contexts, tab_drops, tab_fade, tab_menus, uikit_search,
+    navigation_controls, search_controls, tab_contexts, tab_drops, tab_fade, tab_menus,
+    uikit_search,
 };
 use bars::{is_header, projects_bar};
 
@@ -1408,8 +1453,9 @@ pub(crate) use inset_readers::style_reads;
 mod viewport;
 pub use viewport::glass_availability;
 pub use viewport::{
-    appkit_viewport, appkit_window_insets, color_differentiation, fold_env, geometry_scroll,
-    keyboard_geometry, show_borders, viewport, viewport_preferences,
+    appkit_viewport, appkit_viewport_reads, appkit_window_insets, color_differentiation, fold_env,
+    geometry_scroll, keyboard_geometry, show_borders, viewport, viewport_preferences,
+    window_corners,
 };
 pub(crate) use viewport::{keyboard_drag, reads_layout_region, resource_usage, screen_turn};
 

@@ -75,9 +75,23 @@ pub(super) fn script(
                 return Ok(None);
             }
             let action = plan.action(h.action);
-            if plan.any_instruction(vec![action.body], |op| {
-                op.op == Opcode::Command || reads_frame(op)
-            }) {
+            let ops = active::walk(plan, vec![action.body]);
+            let params = |ops: &[exact_plan::bytecode::Instruction]| {
+                ops.iter().filter(|op| op.op == Opcode::LoadParam).count()
+            };
+            // Each action that this one calls gets its parameters from the call.
+            let mut passed = 0;
+            for id in plan.action_targets(vec![h.action]) {
+                if id != h.action {
+                    let body = crate::plan::decode(plan, plan.action(id).body);
+                    passed += params(&body.map_err(|e| format!("{e:?}"))?);
+                }
+            }
+            if params(&ops) > passed
+                || ops.iter().any(|op| {
+                    op.op == Opcode::Command || op.op != Opcode::LoadParam && reads_frame(op)
+                })
+            {
                 return Ok(None);
             }
             written.extend(active::access(plan, action.body, Opcode::StoreSlot));
@@ -95,7 +109,7 @@ pub(super) fn script(
         if plan.query_params.is_empty() && shown().chain(passed()).any(reads_url) {
             return Ok(None);
         }
-        return Ok(native_navigation(plan, runner)?.then(String::new));
+        return Ok((!redirects(plan)).then(String::new));
     }
     // The text of a component reads the value that it gets, not the state behind it, so this
     // script would not write it.
@@ -284,6 +298,7 @@ pub(super) fn script(
             selector(site)
         ));
     }
+    plan.facts.append_actions(&mut js);
     let finite = crate::expr::finite_helper(plan);
     let helpers = plan
         .facts
@@ -297,39 +312,6 @@ pub(super) fn script(
     Ok(Some(format!(
         "{finite}{helpers}{encoder}{maximum}{fns}{js}"
     )))
-}
-
-fn native_navigation(plan: &Plan, runner: &DevStyleSnapshot) -> Result<bool, String> {
-    for handler in plan
-        .handlers
-        .iter()
-        .filter(|h| h.event == EventKind::Navigate)
-    {
-        let ops = crate::plan::decode(plan, plan.action(handler.action).body)
-            .map_err(|e| format!("{e:?}"))?;
-        if ops.iter().any(|op| super::writes_router(plan, op))
-            && !super::forwards_link(plan, handler)
-        {
-            return Ok(false);
-        }
-        for (index, op) in ops.iter().enumerate().filter(|(_, i)| {
-            i.op == Opcode::StoreSlot && Some(exact_plan::SlotsId(i.args[0] as u32)) != plan.router
-        }) {
-            let Some(previous) = index.checked_sub(1).map(|i| ops[i]) else {
-                return Ok(false);
-            };
-            let value = match previous.op {
-                Opcode::Number => Value::Number(previous.number),
-                Opcode::Bool => Value::Bool(previous.args[0] != 0),
-                Opcode::Str => Value::str(plan.str(exact_plan::StrId(previous.args[0] as u32))),
-                _ => return Ok(false),
-            };
-            if evaluate(plan, runner, plan.slots[op.args[0] as usize].init)? != value {
-                return Ok(false);
-            }
-        }
-    }
-    Ok(true)
 }
 
 #[cfg(test)]

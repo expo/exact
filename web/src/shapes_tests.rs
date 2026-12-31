@@ -186,7 +186,8 @@ function check(read,first,last){
 for(const retained of [8,64]){
   bindingCache.clear();
   leafClear();
-  for(let i=0;i<retained;i++)kept('retained'+i,key,[i],compute,site);
+  for(let i=0;i<retained;i++)kept(i,key,[i],compute,site);
+  if(routeSeen.children?.has('0|fixed'))throw Error('value binding owns a scope');
   check(frame=>kept('row',key,[slot,frame],(items,k)=>({value:[items?.[0],k]})),['Before',key],['After',key]);
   slot=1;
   calls=comparisons=0;
@@ -242,6 +243,10 @@ for(const retained of [8,64]){
             assert!(!result.status.success() && error.contains(why), "{error}");
         };
         refused(seed, "shared environment did not repaint");
+        if scoped {
+            let seed = bindings.replace("typeof id==='number'", "false");
+            refused(run(&seed, &scopes, &leaf), "value binding owns a scope");
+        }
         let excess = crate::active::events::replace_once(
             &bindings,
             "measuredEqual(a[i],b[i])",
@@ -268,6 +273,22 @@ for(const retained of [8,64]){
             refused(run(&bindings, &scopes, &seed), why);
         }
     }
+}
+
+#[test]
+fn repeated_rows_share_only_the_same_list_comparison() {
+    let bindings = form(crate::bindings::RUNTIME, &["shaped"]);
+    let lists = form(include_str!("cache-lists.js"), &["lists"]);
+    let checks = r#"
+let reads=0;
+const list=end=>Array.from({length:512},(_,i)=>i===511?end:NaN);
+const a=new Proxy(list(0),{get(t,k){if(k==='0')reads++;return t[k]}});
+const b=list(0),c=list(-0);
+for(let i=0;i<16;i++)if(!cacheEqual(a,b))throw Error('equal lists');
+for(let i=0;i<16;i++)if(cacheEqual(a,c))throw Error('changed last element');
+if(reads!==2||!cacheEqual(b,a)||cacheEqual(c,b))throw Error('comparison partners');
+"#;
+    crate::tests::run_js(&format!("{lists}{bindings}{checks}"));
 }
 
 #[test]
@@ -445,7 +466,8 @@ component App:
         false,
     );
     assert_eq!(page.matches("routeWrite(42,k,").count(), 1);
-    assert!(page.contains(r#"(k,1,"count#1",0);"#) && page.contains(r#"(k,3,"count#2",2);"#));
+    // Both slots are read before the first write checks its number.
+    assert!(page.contains(r#"(k,1,0,"count#1");"#) && page.contains(r#"(k,3,2,"count#2");"#));
 }
 
 #[test]
@@ -563,4 +585,85 @@ fn inline_lists_share_the_builder_and_keep_their_own_keys() {
         if (key(p,3,'c')!==JSON.stringify([[1,'a"b'],[3,'c']])) throw Error("nested key");
         "#
     ));
+}
+
+#[test]
+fn interned_functions_keep_their_component_prefix_and_arguments() {
+    let mut functions = ViewFunctions::with_prefix("card".into());
+    let name = functions.declare("v", "return v");
+    assert_eq!(functions.declare("v", "return v"), name);
+    assert_ne!(functions.declare("v,k", "return v"), name);
+    assert_eq!(functions.take().matches("function jcard").count(), 2);
+}
+
+#[test]
+fn repeated_symbols_share_their_fixed_fields_but_keep_their_labels() {
+    let source = r#"component App:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    column:
+      button "Change" press=flip
+      if on:
+        image "symbol:add" alt="First"
+        image "symbol:add" alt="Second"
+"#;
+    let page = document(&app(source), false);
+    let js = crate::component_factories::component_dom::extract_scripts(&page);
+    assert_eq!(js.matches("'data-symbol':").count(), 1);
+    assert!(js.contains("First") && js.contains("Second"));
+    assert!(!page.contains('\0'));
+}
+
+#[test]
+fn a_standalone_row_can_leave_its_siblings_out_of_the_frame() {
+    let source = r#"type Screen = { width: number }
+type Shelf = { id: number, rows: number[] }
+component App:
+  resource screen = exactViewport() as shape Screen
+  state count = 3
+  action set(value: number):
+    count = value
+  view:
+    column:
+      text screen.width.toString()
+      for shelf in [Shelf(id=count, rows=range(count))] key=0:
+        for item in shelf.rows key=item:
+          button item.toString() press=set(item)
+"#;
+    let emit = |s: &str| crate::expr_tests::build(s).unwrap();
+    assert!(emit(source).contains("[k,undefined]"));
+    for read in ["shelf.rows.length", "shelf.id"] {
+        let js = emit(&source.replace("set(item)", &format!("set({read})")));
+        assert!(js.contains("[k,v]"), "{read}");
+    }
+    let alias = source
+        .replace("for item in", "let id = shelf.id\n        for item in")
+        .replace("set(item)", "set(id)");
+    assert!(emit(&alias).contains("[k,v]"));
+    let by_key = source.replace("key=item", "key=(item + shelf.id)");
+    assert!(emit(&by_key).contains("[k,v]"));
+    let indexed = source
+        .replace("for shelf in", "for shelf, bin in")
+        .replace("set(item)", "set(item + bin)");
+    assert!(emit(&indexed).contains("[k,[undefined,x]]"));
+}
+
+#[test]
+fn a_symbol_used_once_keeps_its_fields_in_its_own_record() {
+    let source = r#"component App:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    column:
+      button "Change" press=flip
+      if on:
+        image "symbol:add" alt="Only"
+"#;
+    let page = document(&app(source), false);
+    let js = crate::component_factories::component_dom::extract_scripts(&page);
+    assert_eq!(js.matches("'data-symbol':").count(), 1);
+    assert!(js.contains("attrs:{viewBox:"), "{js}");
 }

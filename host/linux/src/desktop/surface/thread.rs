@@ -2,8 +2,8 @@
 //! surface asks for something.
 #[path = "library.rs"]
 mod library;
-pub use library::Point;
 use library::{Again, Session, Text, Told};
+pub use library::{Key, Point};
 
 use std::{
     collections::VecDeque,
@@ -33,6 +33,8 @@ pub trait Output {
     fn say(&self, said: Said);
     fn picture(&self, width: u32, height: u32, rgba: &[u8]);
     fn describe(&self, text: String);
+    /// The left edge, the top and the height of the text cursor in points.
+    fn caret(&self, place: [f32; 3]);
 }
 /// The most messages that wait in either direction, and the bytes of those from the app.
 const MESSAGES: usize = 64;
@@ -46,7 +48,13 @@ pub const HOVER: u8 = 4;
 pub enum Input {
     Args(Vec<u8>),
     Message(String),
-    Key { code: &'static str, down: bool },
+    Key(Key),
+    /// The text that an input method has yet to commit.
+    Draft(String),
+    /// The input method selected one clause, in UTF-16 units.
+    Marked(String, [u32; 2]),
+    /// Ends the draft and inserts this text.
+    Commit(String),
     Point(Point),
     Focus(bool),
     Show(bool),
@@ -87,6 +95,9 @@ struct State {
     closed: bool,
     /// The window has yet to paint the last picture.
     unpainted: bool,
+    /// When the surface draws again by itself. It is due while it has a turn.
+    #[cfg(any(test, feature = "surface-rest"))]
+    due: Option<u64>,
     /// Messages that the app has yet to hear.
     said: usize,
 }
@@ -189,6 +200,17 @@ impl Inbox {
     pub fn closed(&self) -> bool {
         self.state().closed
     }
+    /// Whether the window shows what the surface draws for all that it was passed, and the
+    /// surface asked for no picture within the next frame.
+    #[cfg(any(test, feature = "surface-rest"))]
+    pub fn resting(&self) -> bool {
+        let state = self.state();
+        // The period is zero until the window has painted a picture.
+        let soon = self.now() + state.period.max(16_666_667);
+        !(state.asked || state.unpainted)
+            && state.inputs.is_empty()
+            && state.due.is_none_or(|due| due > soon)
+    }
     pub fn push(&self, input: Input) {
         self.change(|state| {
             if state.closed {
@@ -232,6 +254,10 @@ impl Inbox {
     /// Sleeps until there is something to do, or until `due` when the surface can draw then.
     fn wait(&self, due: Option<u64>) -> Option<Turn> {
         let mut state = self.state();
+        #[cfg(any(test, feature = "surface-rest"))]
+        {
+            state.due = due;
+        }
         loop {
             if state.closed {
                 return None;
@@ -242,6 +268,10 @@ impl Inbox {
             if draws || !state.inputs.is_empty() {
                 let inputs = std::mem::take(&mut state.inputs);
                 state.messages = (0, 0);
+                #[cfg(any(test, feature = "surface-rest"))]
+                {
+                    state.due = Some(0);
+                }
                 // Whatever came in can ask for a draw.
                 state.asked = can.is_none();
                 // A read queued during this draw belongs to a later turn.
@@ -326,10 +356,16 @@ fn draw(
             match input {
                 Input::Args(args) => session.pass(at, Text::Args, &args),
                 Input::Message(text) => session.pass(at, Text::Message, text.as_bytes()),
-                Input::Key { code, down } => {
-                    let kind = if down { Text::KeyDown } else { Text::KeyUp };
-                    session.pass(at, kind, code.as_bytes());
+                Input::Key(key) => session.key(at, key),
+                Input::Draft(text) => session.pass(at, Text::Draft, text.as_bytes()),
+                Input::Marked(text, [start, end]) => {
+                    let mut bytes = Vec::with_capacity(8 + text.len());
+                    bytes.extend(start.to_le_bytes());
+                    bytes.extend(end.to_le_bytes());
+                    bytes.extend(text.as_bytes());
+                    session.pass(at, Text::Marked, &bytes);
                 }
+                Input::Commit(text) => session.pass(at, Text::Commit, text.as_bytes()),
                 Input::Point(point) => session.point(at, point),
                 Input::Focus(focused) => session.focus(at, focused),
                 Input::Show(shown) => session.show(at, shown),
@@ -356,12 +392,7 @@ fn draw(
                 out.picture(w, h, rgba);
             }
         }
-        if let Some(record) = session.take(Told::Record) {
-            out.say(Said::Record(record));
-        }
-        if let Some(text) = session.take(Told::Description) {
-            out.describe(text);
-        }
+        tell(|kind| session.take(kind), out);
         messages(inbox, |kind| session.take(kind), |said| out.say(said))?;
         #[cfg(feature = "surface-snapshots")]
         if let Some((size, picture)) = completed {
@@ -369,6 +400,48 @@ fn draw(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn a_surface_rests_once_the_window_shows_its_last_arguments() {
+    let inbox = Inbox::default();
+    inbox.push(Input::Args(vec![40]));
+    assert!(!inbox.resting());
+    inbox.resize(([1, 1], 1.));
+    assert!(inbox.wait(None).unwrap().draw.is_some());
+    // The turn took the arguments and has yet to draw them.
+    assert!(!inbox.resting());
+    inbox.state().unpainted = true;
+    inbox.state().due = None;
+    assert!(!inbox.resting());
+    inbox.painted(1);
+    assert!(inbox.resting());
+    inbox.push(Input::Args(vec![75]));
+    assert!(!inbox.resting());
+}
+
+#[cfg(test)]
+#[test]
+fn a_surface_with_a_picture_due_within_a_frame_does_not_rest() {
+    let rests = |due| {
+        let inbox = Inbox::default();
+        inbox.painted(16_666_667);
+        // The surface's thread returns from its wait at once.
+        inbox.close();
+        assert!(inbox.wait(due).is_none());
+        inbox.resting()
+    };
+    assert!(rests(None));
+    assert!(rests(Some(u64::MAX)));
+    for due in [0, 10_000_000] {
+        assert!(!rests(Some(due)));
+    }
+    // One that has yet to show its first picture.
+    let inbox = Inbox::default();
+    inbox.close();
+    assert!(inbox.wait(Some(inbox.now() + 10_000_000)).is_none());
+    assert!(!inbox.resting());
 }
 
 impl Inbox {
@@ -414,6 +487,42 @@ fn snapshot_waits_for_the_draw_after_arguments_even_with_a_picture_in_flight() {
         hidden.try_recv(),
         Err(std::sync::mpsc::TryRecvError::Disconnected)
     ));
+}
+
+fn tell(mut take: impl FnMut(Told) -> Option<String>, out: &impl Output) {
+    if let Some(record) = take(Told::Record) {
+        out.say(Said::Record(record));
+    }
+    if let Some(text) = take(Told::Description) {
+        out.describe(text);
+    }
+    if let Some(text) = take(Told::Caret) {
+        let mut numbers = text.split(' ').filter_map(|number| number.parse().ok());
+        out.caret([(); 3].map(|()| numbers.next().unwrap_or_default()));
+    }
+}
+#[cfg(test)]
+#[test]
+fn the_window_hears_where_the_text_cursor_is() {
+    struct Window(std::cell::Cell<[f32; 3]>);
+    impl Output for Window {
+        fn name(&self) -> &str {
+            "typed"
+        }
+        fn say(&self, _: Said) {}
+        fn picture(&self, _: u32, _: u32, _: &[u8]) {}
+        fn describe(&self, _: String) {}
+        fn caret(&self, place: [f32; 3]) {
+            self.0.set(place);
+        }
+    }
+    let window = Window(Default::default());
+    let mut told = Some("40 30.5 20".into());
+    tell(
+        |kind| told.take_if(|_| matches!(kind, Told::Caret)),
+        &window,
+    );
+    assert_eq!(window.0.get(), [40., 30.5, 20.]);
 }
 
 fn messages(

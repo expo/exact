@@ -28,9 +28,15 @@ exact-engine-api = { path = "../engine/api" }
 exact-engine-carrier = { path = "../engine/carrier", features = ["build", "files"] }
 exact-js-value = { path = "../js/value" }
 exact-js-api = { path = "../js/api" }
-exact-js-ibex = { path = "../js/ibex", features = ["test-zone"] }
+exact-js-ibex = { path = "../js/ibex", features = ["test-zone", "direct"] }
 exact-js-ibex-compile = { path = "../js/ibex-compile" }
+exact-library-build = { path = "../app-library/build" }
+exact-library-session = { path = "../app-library/session", features = ["http", "host-load", "timers", "secrets", "files", "background"] }
 exact-service-http = { path = "../services/http" }
+exact-service-secrets = { path = "../services/secrets", features = ["memory-keys"] }
+exact-service-timers = { path = "../services/timers" }
+exact-service-files = { path = "../services/files" }
+exact-pkg-background = { path = "../modules/packages/background" }
 exact-kernel-style = { path = "../kernel/style" }
 exact-location = { path = "../location" }
 exact-plan = { path = "../plan" }

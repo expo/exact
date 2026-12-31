@@ -338,6 +338,10 @@ component App
 - The chevron is the row's last child with no colour or size of yours: UIKit's grey
   disclosure. A row that wraps (`flex-wrap`) at large text sizes wraps its parts in a `row
   flex=1 min-width=0 flex-wrap="wrap"` and leaves the chevron after it, at the trailing edge.
+- Which item a screen shows goes in its path, never in a root `state` set beside the `push`.
+  iOS and Android bring the stack back after the system ended the app, and the web after a
+  reload, but an ordinary `state` starts from its declared value, so the screen would wait for
+  its item for good. A test that starts with `at "/recipe/Ramen"` checks the return.
 - Each route keeps its own scroll: a pushed screen opens at its top, and Back returns to the
   list where it was left. What an `if` swaps inside one route's scroll keeps that scroll's
   place, as a web page's does, so the stages a person moves through (a quiz's start, its
@@ -683,6 +687,7 @@ component Home
 
 - A guard also covers the routes indented under its route.
 - `reset` ends every visit, so the browser's Back opens none of the last person's screens.
+- A mutation of the root can answer after the sign-out. Set it to `none` in `signOut`.
 
 More: docs/site/pages/sign-in.md
 
@@ -1219,7 +1224,7 @@ The web, Android, Linux and Windows refuse this `appearance`. Remove it there fo
 ## color-picker: the platform's own picker for a color
 names: color-well, colour-picker, UIColorWell, UIColorPickerViewController, NSColorWell, NSColorPanel
 
-`input type="color"` opens the picker of the browser, iOS, macOS or Linux. Its value is
+`input type="color"` opens the picker of the browser, iOS, macOS, Linux or Windows. Its value is
 `#rrggbb` text by default. On iOS and macOS, add `alpha=true` to edit opacity
 and receive `#rrggbbaa`, such as `"#ffff0099"` for yellow at 60% opacity.
 `input` runs for each color a person tries and
@@ -1239,9 +1244,9 @@ component App:
       text "Highlighted text" background-color=tint
 ```
 
-On Linux it opens GTK's color dialog, which gives one color when the person
-presses Select, so `input` and `change` run once each. Android and Windows refuse
-it. Offer the colors as buttons or in a `select` there.
+Linux opens GTK's color dialog and Windows its own. Each gives one color when the
+person confirms it, so `input` and `change` run once each. Android refuses the
+control. Offer the colors as buttons or in a `select` there.
 
 ## gradients: CSS backgrounds and masks
 names: background-image, mask-image, repeating-linear-gradient
@@ -2117,11 +2122,13 @@ audio and video. The limit on iOS and Windows is 16 MiB.
 names: share-sheet, sharesheet, UIActivityViewController, NSSharingServicePicker, navigator.share, Share.share, Sharing.shareAsync, shareAsync, share-card, share-image, share-png
 
 `share(title=, text=, html=, url=, files=, preview=)` opens the system share sheet. Pass
-`text=` for a message or `url=` for a link. On iOS, macOS and Android, each
+`text=` for a message or `url=` for a link. A browser can lack a share sheet, and
+then nothing opens. Share where `page.canShare` is true and call `copyText`
+elsewhere, where `page` is an `exactPage()` resource. On iOS, macOS and Android, each
 `"#id"` in `files=` shares a picture of that element as it appears on
 screen. iOS and macOS can also draw a column that only arranges its
 children. The web rejects a picture outside
-`if page.canSharePictures`, where `page` is an `exactPage()` resource.
+`if page.canSharePictures`.
 On the web, `files=` takes the `app:/` paths of files that the app holds:
 enable `app-sources` in `app.json` and export `shareFiles(paths)` from
 `app.ts`, which returns a `File` for each path. Its `name` is what the
@@ -2198,9 +2205,22 @@ learn how the share ended. iOS and macOS give `"completed"` or `"cancelled"`.
 The web gives `"handoff"` or `"cancelled"`. A refusal or error sets `failed(outcome)`.
 Omit `preview=` when using `send`. Android, Linux and Windows refuse this form.
 
-A browser can lack a share sheet. Show the button where the `canShare` field
-of `exactPage()` is true, and a `copyText` button elsewhere. When a host
-refuses a share, nothing opens and its log says why. Closing the sheet is
+To share or copy with one button, add `"clipboard.write"` to `grants` in `app.json`:
+
+```contract
+type Page = { canShare: bool }
+component App:
+  resource page = exactPage() as shape Page
+  action send:
+    if page.canShare:
+      share(text="12 reviewed")
+    else:
+      copyText("12 reviewed")
+  view:
+    button (page.canShare ? "Share" : "Copy") press=send
+```
+
+When a host refuses a share, nothing opens and its log says why. Closing the sheet is
 not an error.
 
 In standalone iOS and macOS apps, `share(files=["app:/data/words.csv"])` sends a copy named
@@ -2297,13 +2317,13 @@ Contract has no camera tag. A camera is a view of a package.
   `android.permissions`.
 - To show the camera and take a photo on iOS, Android or the web, list `@exact/media` in
   `packages` and write `use Viewfinder as camera-view, takePhoto from "@exact/media"`.
-  Set `facingMode="user"` for the front camera.
-- To read a QR code or barcode from the live picture on iOS, Android and the web, list
-  `@exact/barcode-scanner` in `packages` and import its view `barcode-scanner`. `facing="user"`
-  scans with the front camera.
-- To read one on macOS and Linux too, copy `modules/camera` from
-  `apps/stocktake`. It works on iOS, macOS, Android, the web and Linux, and also needs the
-  libraries that the README there names.
+  Set `facingMode="user"` for the front camera. `startVideoRecording` and
+  `stopVideoRecording` record a video with sound from the same view.
+- To read a QR code or barcode from the live picture on iOS, macOS, Android and the web, list
+  `@exact/barcode-scanner` in `packages` and import its view `barcode-scanner`, as below.
+  `facing="user"` scans with the front camera.
+- To read one on Linux, copy `modules/camera` from `apps/stocktake`, with the libraries that the
+  README there names. Its camera runs until the view is removed, also while another tab shows.
 - To read codes from the bytes of a picture on iOS and macOS, run
   `exact module install scanner` and call `readBarcodes(image=)`.
 - To show a QR code, copy `modules/labels` from `apps/stocktake`.
@@ -2312,30 +2332,34 @@ List the grant `media.camera` in `app.json`, and a sentence for `NSCameraUsageDe
 under `apple.permissions`. On Android, also list `android.permission.CAMERA`.
 
 ```text
-use { requestCamera, camera-box } from "local/camera"
+use barcode-scanner, DetectedBarcode, ScannerRefusal from "@exact/barcode-scanner"
 
 component App
   state live = false
   state code = ""
-  mutation allowed as shape bool then opened
+  state problem = ""
   action scan
-    send allowed = requestCamera()
-  action opened
-    live = allowed ?? false
-  action scanned(value: string)
-    code = value
+    live = true
+    problem = ""
+  action found(seen: DetectedBarcode)
+    code = seen.rawValue
     live = false
-  action unavailable(reason: string)
+  action refused(refusal: ScannerRefusal)
+    problem = refusal.message
     live = false
   view
     column
       button "Scan" press=scan
       if live
-        camera-box width="100%" height=300 scanned=scanned unavailable=unavailable presentationFailed=unavailable
+        barcode-scanner width="100%" height=300 detect=found unavailable=refused
       text code
+      text problem role="status"
 ```
 
-More: docs/examples/stocktake, modules/AUTHORING.md (Install a device module)
+These views turn the camera off while another tab or page hides them. A view of your own has to
+do that itself.
+
+More: modules/PACKAGES.md (`@exact/barcode-scanner`), modules/AUTHORING.md (Stop the camera while the view is hidden)
 
 ## svg: a vector drawing (an icon, a chart, a QR code)
 names: Svg, vector, SvgXml, Path, Circle, Rect, drawing
@@ -2403,10 +2427,12 @@ names: env(), safe-area-inset, safe-area-inset-top, safe-area-inset-bottom, safe
 Inside a route, leave it unsaid: the host keeps the route's content clear of the status bar
 and its bars (UIKit's inset on the route's scroller, else the route's padding), and a
 scroller's end clear of the home indicator, as a hand-built screen is. `env()` is CSS's, in
-any length (`padding-bottom="calc(env(safe-area-inset-bottom) + 16px)"`). On a native host
-under the default `viewport-fit="auto"` it is 0, so `env()` padding inside a route adds
-nothing; under the root's `viewport-fit="cover"` it is the device's insets, and a route's
-content goes under the bar unless its column pads `var(--exact-safe-area-inset-top)`, as
+any length (`padding-bottom="calc(env(safe-area-inset-bottom) + 16px)"`). Under the default
+`viewport-fit="auto"` it is 0 on Android. On iOS it can still be the window's inset, as in an
+app with tabs, and as padding inside a route it then doubles the gap: read
+`var(--exact-safe-area-inset-top)`, which is 0 where the route is already clear. Under the
+root's `viewport-fit="cover"` it is the device's insets, and a route's content goes under
+the bar unless its column pads `var(--exact-safe-area-inset-top)`, as
 `env()` leaves out the navigation bar. On the web it is the browser's. `env(-exact-layout-margins-inset-left)` is UIKit's layout margin.
 
 `var(--exact-safe-area-inset-top)` (and `-right`, `-bottom`, `-left`) is the safe area where
@@ -2687,7 +2713,7 @@ component App:
 
 - The value is one or more literal ids, separated by spaces. Each belongs to a `button` with `press` in the same component and, in a `for`, in the same row.
 - Use it on a `text`, a `button`, a `link`, a box with `role="group" a11y-merge=true` or an element with a widget role.
-- VoiceOver on iOS and macOS and TalkBack on Android offer the press under the button's name, except while the button is disabled or not shown. The web writes the attribute for browsers that support it. Linux and Windows refuse it.
+- VoiceOver on iOS and macOS and TalkBack on Android offer the press under the button's name, except while the button is disabled or not shown. The web writes the attribute for browsers that support it, and an app on Windows 11 names the buttons in the same UI Automation property as Chromium browsers. Linux offers the press too, but refuses the attribute on a `summary` and on an element that has its own `press` or `href`.
 
 ## aria-details: more to hear on demand
 names: accessibilityCustomContent
@@ -2729,7 +2755,7 @@ component App:
         text name
 ```
 
-- To send the file on iOS, macOS or Linux, pass its `path` to a function in `app.ts` that calls
+- To send the file on Android, iOS, macOS, Linux or Windows, pass its `path` to a function in `app.ts` that calls
   `fetch(url, { method: "PUT", exactBodyFrom: path })`, with the grant `fs.read app:/tmp`
   (`docs/site/pages/typescript.md#send-an-app-file`).
 - `app.ts` cannot read the bytes there. To compute a SHA-256 or read a header on iOS or macOS,
@@ -2737,4 +2763,5 @@ component App:
   (`modules/AUTHORING.md#hash-a-picked-file`).
 - On the web, `pickFiles(files)` in the page module receives the browser's `File` objects, which
   `crypto.subtle.digest` can hash (`web/DATA.md#trusted-browser-sources`).
-- Android and Windows refuse `input type="file"`. Pick the file in a module there.
+- On Windows, `multiple` takes up to 64 files at once. To take every matching file of a folder, use
+  `webkitdirectory=true` on every host.

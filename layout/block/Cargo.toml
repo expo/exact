@@ -1,5 +1,7 @@
 [package]
 name = "exact-layout-block"
+# Add new suites to tests/all.rs. Keep allocator, macOS timing and linker-map suites separate.
+autotests = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -21,3 +23,19 @@ exact-layout-grid = { path = "../grid" }
 exact-layout-shapes = { path = "../shapes" }
 exact-text-balance = { path = "../../text/balance" }
 libc = "0.2"
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[[test]]
+name = "bounded_runs"
+path = "tests/bounded_runs.rs"
+
+[[test]]
+name = "paid_by_use"
+path = "tests/paid_by_use.rs"
+
+[[test]]
+name = "pending_lines_alloc"
+path = "tests/pending_lines_alloc.rs"

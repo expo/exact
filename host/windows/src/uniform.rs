@@ -2,16 +2,20 @@
 //! before, on a clear sheet over the page, and those of each dialog and popover on a sheet over that.
 mod present;
 mod sheets;
+mod turned;
 
 use crate::artwork::Artwork;
-use crate::picture::{Codec, FileBytes};
+mod files;
 use crate::Host;
+#[cfg(feature = "motion")]
+use display::host::motion::Stated;
 use display::{
     paint::{Label, Palette, View},
     Calls, Frame, Rect,
 };
 use exact_scene::{exgl, flag, GlyphLines, Kind};
-use exact_uniform_windows::{self as uniform, Look, State};
+use exact_uniform_windows::{self as uniform, Colours, Look, Other, State, Use};
+pub(crate) use files::{File, Files};
 pub(crate) use present::Presenter;
 use sheets::Sheets;
 use std::{
@@ -19,8 +23,10 @@ use std::{
     collections::{BTreeSet, HashMap, HashSet},
     ops::Range,
     rc::Rc,
-    sync::{Arc, Mutex},
+    sync::Arc,
 };
+pub(crate) use turned::Changes;
+use turned::Turned;
 
 #[cfg(not(exact_tier2_text))]
 compile_error!("the uniform renderer lays its own text out, which needs --cfg exact_tier2_text");
@@ -28,81 +34,17 @@ compile_error!("the uniform renderer lays its own text out, which needs --cfg ex
 /// Names the page among the parts of a window, whose other parts have the names of their nodes.
 const PAGE: u32 = u32::MAX;
 
-/// A picture's file, and its upright size. The renderer decodes it for each size that a box shows.
-#[derive(Clone)]
-pub(crate) struct File {
-    bytes: FileBytes,
-    size: [u32; 2],
-    codec: Codec,
-}
-
-impl File {
-    pub fn new(bytes: FileBytes, (width, height): (u32, u32), codec: &Codec) -> Self {
-        Self {
-            bytes,
-            size: [width, height],
-            codec: codec.clone(),
-        }
-    }
-
-    pub fn len(&self) -> usize {
-        (*self.bytes).as_ref().len()
-    }
-
-    fn read(&self) -> Result<exact_linux_api::Raster, String> {
-        let bytes = (*self.bytes).as_ref();
-        if exact_linux_api::heif(bytes) {
-            let decode = self.codec.0.lock().unwrap();
-            return decode(bytes, u16::MAX).map(|(raster, ..)| raster);
-        }
-        let whole = (u32::MAX, u32::MAX);
-        exact_linux_api::own_still(bytes, whole).map(|still| still.raster)
-    }
-}
-
-impl uniform::Encoded for File {
-    fn decode(&self) -> uniform::Picture {
-        let read = self.read();
-        let read = read.map_err(|why| eprintln!("Windows cannot show a picture: {why}"));
-        let (size, pixels) = read.map_or(([1; 2], vec![0; 4]), |raster| {
-            ([raster.width, raster.height], raster.rgba)
-        });
-        uniform::Picture {
-            size,
-            pixels: pixels.into(),
-        }
-    }
-}
-
-/// The files of the pictures that the page shows, by source.
-#[derive(Clone, Default)]
-pub(crate) struct Files(Arc<Mutex<Given>>);
-
-#[derive(Default)]
-struct Given {
-    files: HashMap<String, File>,
-    /// Those that the renderer has not heard of.
-    new: HashSet<String>,
-}
-
-impl Files {
-    pub fn give(&self, source: &str, file: &File) {
-        let mut all = self.0.lock().unwrap();
-        let known = all.files.insert(source.to_owned(), file.clone());
-        if !known.is_some_and(|known| Arc::ptr_eq(&known.bytes, &file.bytes)) {
-            all.new.insert(source.to_owned());
-        }
-    }
-}
-
 /// What the last page was made from.
 #[derive(PartialEq)]
 struct Made {
     revision: u64,
-    dark: bool,
+    palette: Palette,
     scale: f32,
     parts: Vec<u32>,
     links: Vec<Links>,
+    /// The boxes that are turned, and what motion shows of which nodes, both in order.
+    turned: Vec<u32>,
+    played: Vec<(u32, std::mem::Discriminant<Other>)>,
 }
 
 /// A text with links: its node, the bytes of those in its words, and whether it is shown dark.
@@ -116,6 +58,7 @@ pub(crate) struct Uniform {
     /// Where the boxes of each text's links are in it, for the revision that they were found in.
     lines: (u64, HashMap<u32, uniform::Lines>),
     made: Option<Made>,
+    turned: Turned,
     sheets: Sheets,
     /// The colours of the node that the walk is at.
     dark: bool,
@@ -140,6 +83,7 @@ impl Uniform {
             files,
             lines: Default::default(),
             made: None,
+            turned: Turned::default(),
             sheets: Sheets::default(),
             dark: false,
             links: Vec::new(),
@@ -168,9 +112,25 @@ impl Uniform {
         self.symbols = symbols.map(|row| row.node).collect();
         self.links.clear();
         self.sheets.begin();
+        self.look(host);
+    }
+
+    /// Read what the states change of the page.
+    fn look<C: Calls>(&mut self, host: &Host<C>) {
         self.looks = looks(host, host.palette());
         let states = self.looks.iter();
         self.states = states.map(|look| (look.state, look.element)).collect();
+    }
+
+    /// What the states of elements make of each box now.
+    #[cfg(feature = "motion")]
+    pub fn stated<C: Calls>(&mut self, host: &Host<C>) -> HashMap<u32, Stated> {
+        if host.stale() {
+            self.look(host);
+        }
+        turned::stated(&self.looks, &self.now(host), |node| {
+            host.palette_at(node).dark
+        })
     }
 
     /// Whether the page shows a node otherwise under the pointer.
@@ -185,7 +145,7 @@ impl Uniform {
 
     /// The states that change the page now.
     fn now<C: Calls>(&self, host: &Host<C>) -> Vec<(State, u32)> {
-        let over = host.hovered().iter().map(|node| (State::Over, *node));
+        let over = host.hovered().map(|node| (State::Over, node));
         let keyed = host.view().focus.map(|node| (State::Keyed, node));
         let held = host.active().map(|node| (State::Held, node));
         let all = over.chain(keyed).chain(held);
@@ -249,8 +209,9 @@ impl Uniform {
         palette: Palette,
         frame: &mut Frame,
         size: (u32, u32),
+        changes: &Changes<'_>,
     ) -> Result<(), String> {
-        let update = self.update(host, palette, frame, size);
+        let update = self.update(host, palette, frame, size, changes);
         match &self.presenter {
             Some(presenter) => presenter.show(update),
             None => Ok(()),
@@ -263,6 +224,7 @@ impl Uniform {
         palette: Palette,
         frame: &mut Frame,
         (width, height): (u32, u32),
+        changes: &Changes<'_>,
     ) -> present::Update {
         let fresh = self.is_lost() || self.made.is_none();
         if fresh {
@@ -273,48 +235,86 @@ impl Uniform {
         let sheets = self.sheets.end(frame);
         let new = self.follow_pictures(host, fresh);
         let scene = host.snapshot();
+        // As the host itself fades what it paints, so that a disabled control is faint too.
+        let opacity = |node: u32, own: Option<f32>| {
+            let (Some(item), Some(meta)) = (scene.item(node), host.companion().node(node)) else {
+                return own.unwrap_or(1.);
+            };
+            let styled = meta.disabled_styled || palette.contrast().is_some();
+            item.node.drawn_opacity(own.unwrap_or(meta.opacity), styled)
+        };
         let boxes = sheets.iter().flat_map(|sheet| &sheet.boxes);
+        let tops: HashSet<u32> = boxes.clone().map(|(node, _)| *node).collect();
+        let before = &self.turned;
+        let now = changes.find(host, opacity, &self.looks, before, self.scale, &tops);
+        let before = std::mem::replace(&mut self.turned, now);
+        let mut turned: Vec<u32> = self.turned.poses.keys().copied().collect();
+        turned.sort_unstable();
+        let played = self.turned.played.iter();
         let made = Made {
             revision: scene.header.revision,
-            dark: palette.dark,
+            palette,
             scale: self.scale,
             parts: boxes.map(|(node, _)| *node).collect(),
             links: std::mem::take(&mut self.links),
+            turned,
+            played: played
+                .filter(|look| !self.looks.iter().any(|other| other.alike(look)))
+                .map(|look| (look.node, std::mem::discriminant(&look.other)))
+                .collect(),
         };
         let again = new || self.made.as_ref() != Some(&made);
         let meta = host.companion().nodes.iter();
-        let layers = meta.filter(|(_, meta)| {
-            meta.popover.is_some() || meta.semantic_tag.as_deref() == Some("dialog")
+        // The button of a menu has the facts of a popover too, and belongs to the page.
+        let layers = meta.filter(|(node, meta)| {
+            meta.popover.is_some() && host.companion().menu_root(**node)
+                || meta.semantic_tag.as_deref() == Some("dialog")
         });
         let layers: Vec<u32> = layers.map(|(node, _)| *node).collect();
-        // As the host itself fades what it paints, so that a disabled control is faint too.
-        let faded = host.companion().nodes.iter().filter_map(|(node, meta)| {
-            let styled = meta.disabled_styled || palette.contrast().is_some();
-            let shown = &scene.item(*node)?.node;
-            let opacity = shown.drawn_opacity(meta.opacity, styled);
-            (opacity < 1.).then_some((*node, opacity))
-        });
+        let nodes = host.companion().nodes.keys();
+        let nodes = nodes.filter(|node| scene.item(**node).is_some());
+        let faded = nodes.map(|node| (*node, opacity(*node, None)));
+        let faded = faded.filter(|(_, opacity)| *opacity < 1.);
         let mut faded: Vec<_> = faded.collect();
         faded.sort_unstable_by_key(|(node, _)| *node);
+        let mut looks = self.looks.clone();
+        looks.extend(&self.turned.played);
+        looks.sort_by_key(|look| look.node);
         let known = uniform::Known {
             layers: &layers,
+            moving: &[],
             links: &made.links,
             faded: &faded,
-            looks: &self.looks,
+            looks: &looks,
+            lines: &[],
+            posed: &made.turned,
+            colours: Colours {
+                of: &colours(host, palette),
+                all: varies(host, palette),
+            },
         };
         let scheme = match palette.dark {
             true => uniform::Scheme::Dark,
             false => uniform::Scheme::Light,
         };
-        let (reader, scale) = (&mut self.reader, self.scale);
+        let (reader, scale, now) = (&mut self.reader, self.scale, &self.turned);
         let mut part = |top: Option<u32>, (x, y): (f32, f32)| {
             let frame = top.and_then(|top| scene.window_frame(top));
             let place = frame.map_or([0.; 2], |(left, top, ..)| [left - x, top - y]);
             let ground = top.is_none().then(|| palette.canvas().to_be_bytes());
-            let sheet = again.then(|| reader.read(scene, top, &known, scheme, scale));
+            let sheet = match top.filter(|top| now.poses.contains_key(top)) {
+                Some(top) => {
+                    let mut played = now.played.iter().filter(|look| look.node == top);
+                    let own = played.find_map(Look::opacity).map(|(_, own)| own);
+                    let own = own.unwrap_or_else(|| opacity(top, None));
+                    Some(uniform::Sheet::of_posed(top, own))
+                }
+                None if again => reader.read(scene, top, &known, scheme, scale),
+                None => None,
+            };
             uniform::Part {
                 name: top.unwrap_or(PAGE),
-                sheet: sheet.flatten(),
+                sheet,
                 corner: place.map(|by| (by * scale).round() as i32),
                 ground: ground.map(|[red, green, blue, _]| [red, green, blue]),
             }
@@ -333,6 +333,20 @@ impl Uniform {
             }
         });
         let storeys = storeys.collect();
+        let turned = made.turned.iter().map(|node| {
+            let (scale, by) = now.upright[node];
+            let same = !again && before.upright.get(node) == Some(&(scale, by));
+            let sheet = (!same).then(|| reader.read_posed(scene, *node, &known, scheme, scale, by));
+            uniform::Turned {
+                node: *node,
+                sheet: sheet.flatten(),
+                scale,
+                by,
+                pose: now.poses[node],
+            }
+        });
+        let turned = turned.collect();
+        let played = now.played.clone();
         self.made = Some(made);
         self.shown = self.now(host);
         let items = (0..scene.node_count()).filter_map(|place| scene.item_at(place));
@@ -346,6 +360,9 @@ impl Uniform {
             frame: uniform::Update {
                 size: [width, height],
                 storeys,
+                turned,
+                scale,
+                played,
                 scrolled: scrolled.filter(|(_, by)| *by != [0; 2]).collect(),
                 states: self.shown.clone(),
             },
@@ -354,52 +371,69 @@ impl Uniform {
 
     /// Give the reader the files of new pictures, and forget those that no image names.
     fn follow_pictures<C: Calls>(&mut self, host: &Host<C>, fresh: bool) -> bool {
-        let given = &mut *self.files.0.lock().unwrap();
         let named = host.companion().nodes.values();
         let named: HashSet<&str> = named.filter_map(|m| m.image_source.as_deref()).collect();
-        let (reader, new) = (&mut self.reader, &mut given.new);
-        given.files.retain(|source, file| {
-            if !named.contains(source.as_str()) {
-                reader.forget(source);
-                return false;
-            }
-            if fresh || new.contains(source) {
-                reader.picture(source, file.size, file.clone());
-            }
-            true
-        });
-        !std::mem::take(new).is_empty()
+        self.files.follow(&mut self.reader, &named, fresh)
     }
+}
+
+/// Each node's colours, as the host has them for what it paints itself.
+fn colours<C: Calls>(
+    host: &Host<C>,
+    palette: Palette,
+) -> impl Fn(u32, Use, u32, [u32; 2]) -> Option<[u32; 2]> + '_ {
+    let palettes = palette.each(host.snapshot(), host.companion());
+    move |node, of, role, own| {
+        let palette = palettes(node);
+        let role = exact_scene::ColourRole::of(role)?;
+        let colour = match of {
+            Use::Ground => palette.shade(role, own, |c| c.window),
+            Use::Edge => palette.shade(role, own, |c| c.text),
+            Use::Ink | Use::Tint => palette.words(role, own),
+            Use::Line if palette.contrast().is_some() => return None,
+            Use::Line | Use::Own => palette.role(role).unwrap_or_else(|| palette.pick(own)),
+        };
+        Some([colour; 2])
+    }
+}
+
+/// Whether a part of the page has other colours than its scheme says.
+fn varies<C: Calls>(host: &Host<C>, palette: Palette) -> bool {
+    host.companion().has_colour_scopes() || palette.contrast().is_some()
 }
 
 /// What the page shows otherwise under the pointer, with the keyboard's focus and while pressed.
 fn looks<C: Calls>(host: &Host<C>, palette: Palette) -> Vec<Look> {
     let scene = host.snapshot();
-    let role = |role| {
-        let role = exact_scene::ColourRole::of(role)?;
-        palette.role(role).map(|colour| [colour; 2])
+    let colours = Colours {
+        of: &colours(host, palette),
+        all: varies(host, palette),
     };
-    let mut looks = uniform::hovered(scene, role);
+    let mut looks = uniform::hovered(scene, colours);
     for (node, meta) in &host.companion().nodes {
         if let Some(held) = meta.held.as_deref() {
             for (state, row) in [(State::Keyed, held.focus), (State::Held, held.press)] {
-                looks.extend(Look::of(scene, state, *node, &row, role));
+                looks.extend(Look::of(scene, state, *node, &row, colours));
             }
         }
     }
     if palette.contrast().is_some() {
         // The system's colours replace the app's in each state too.
-        looks.retain(|look| look.fades().is_some());
+        looks.retain(|look| matches!(look.other, Other::Opacity(_) | Other::Scale(_)));
     }
     looks.sort_by_key(|look| look.node);
     looks
 }
 
-/// Measures the page's text in the fonts that the renderer draws.
-pub(crate) fn measure(engine: &mut exact_core_engine::CoreEngine) {
+/// Measures the page's text in the fonts that the renderer draws, among them those of the app.
+pub(crate) fn measure(
+    engine: &mut exact_core_engine::CoreEngine,
+    packed: Option<Arc<crate::Fonts>>,
+) {
     engine.set_tier2_layout_factory(
-        Box::new(|| {
-            let shaper = Rc::new(RefCell::new(uniform::shaper()));
+        Box::new(move || {
+            let packed = packed.clone().map(|fonts| fonts as Arc<_>);
+            let shaper = Rc::new(RefCell::new(uniform::shaper(packed)));
             exact_core_layout::driver_all_with_inline(shaper)
         }),
         Box::new(()),

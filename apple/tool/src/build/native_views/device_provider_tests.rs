@@ -211,6 +211,7 @@ class UISceneSession {{
 }}
 class SceneDelegate {{}}
 func appSceneDelegate(_ type: AnyClass) -> AnyClass {{ type }}
+@MainActor func prepareRenderer(_: UIApplication) {{}}
 {hooks}
 @MainActor class AppDelegate {{
 {method}
@@ -305,7 +306,7 @@ fn camera_prompt_guide() -> crate::Result<()> {
   for sentence in ["Read this aloud.", "Try the next sentence."] {
     try! feed.setProps(["front": "false", "sentence": sentence])
   }
-  print((feed.view as! Surface).model.sentence)
+  print((feed.view.subviews[0] as! Surface).model.sentence)
 }
 #endif
 "#,
@@ -625,12 +626,6 @@ fn audio_mixes_before_replacement_and_retires_pending_starts() {
             .replace("#if os(iOS)", "#if true")
             .replace("import UIKit", ""),
     );
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn speech_stop_waits_for_the_last_words() {
-    run_installed("speech", include_str!("../../../tests/SpeechTest.swift"));
 }
 
 #[cfg(target_os = "macos")]
@@ -969,15 +964,8 @@ extension CaptionLabel {
 }
 
 #[cfg(target_os = "macos")]
-#[test]
-#[ignore = "compiles the installed camera state with a stand-in lens"]
-fn camera_review_keeps_the_shot_until_retake() {
-    run_provider(
-        include_str!("../../../tests/CameraPreview.swift"),
-        &fs::read_to_string(root().join("modules/schema/src/local/install/camera/Preview.swift"))
-            .unwrap(),
-    );
-}
+#[path = "camera_tests.rs"]
+mod camera;
 
 #[cfg(target_os = "macos")]
 #[test]
@@ -1035,73 +1023,8 @@ component App:
 mod window_scene;
 
 #[cfg(target_os = "macos")]
-#[test]
-fn system_audio_records_two_channels_and_refuses_invalid_processes() {
-    run_installed(
-        "system-audio",
-        include_str!("../../../tests/SystemAudioTest.swift"),
-    );
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn system_audio_builds_without_microphone_access() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = dir.path();
-    for (file, content) in local::install::files("system-audio").unwrap() {
-        let path = app.join("modules/system-audio").join(file);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, content).unwrap();
-    }
-    let entry = app.join("app.contract");
-    fs::write(
-        &entry,
-        r#"use openProcessAudio, readProcessAudio, ProcessAudioRead, closeProcessAudio, startProcessRecording, stopProcessRecording from "local/system-audio"
-
-component App:
-  mutation started as shape bool
-  mutation recording as shape bool
-  mutation opened as shape bool
-  mutation level as shape ProcessAudioRead
-  mutation closed as shape bool
-  action monitor:
-    send opened = openProcessAudio(pid=123)
-  action sample:
-    send level = readProcessAudio()
-  action release:
-    send closed = closeProcessAudio()
-  action start:
-    send started = startProcessRecording(pid=123)
-  action stop:
-    send recording = stopProcessRecording()
-  view:
-    column:
-      button "Monitor" press=monitor
-      button "Read" press=sample
-      button "Close" press=release
-      button "Record" press=start
-      button "Stop" press=stop
-"#,
-    )
-    .unwrap();
-    fs::write(
-        app.join("app.json"),
-        r#"{
-        "app":{"id":"dev.exact.meeting","name":"Meeting"},
-        "packages":["local/system-audio"],
-        "grants":["device.system-audio-recording"],
-        "apple":{"permissions":{"NSAudioCaptureUsageDescription":"Record the meeting."}}
-    }"#,
-    )
-    .unwrap();
-    let selected = packages_for(app, "macos");
-    assert_eq!(selected.purposes.len(), 1);
-    assert_eq!(
-        selected.purposes["NSAudioCaptureUsageDescription"],
-        "Record the meeting."
-    );
-    compile("macos", &selected);
-}
+#[path = "process_audio_tests.rs"]
+mod process_audio;
 
 #[cfg(target_os = "macos")]
 #[test]
@@ -1127,6 +1050,36 @@ fn reading_text_preserves_the_selected_base() {
         app,
         &packages_for(app, "macos"),
         Some("ReadingSentence.swift"),
+    );
+    assert!(program.status().unwrap().success());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_reading_editor_preserves_annotations() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    for (name, content) in local::install::files("reading-editor").unwrap() {
+        let file = app.join("modules/reading-editor").join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, content).unwrap();
+    }
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.reading","name":"Reading"},"packages":["local/reading-editor"]}"#,
+    )
+    .unwrap();
+    let guide = fs::read_to_string(root().join("modules/AUTHORING.md")).unwrap();
+    let example = guide_code(&guide, "contract\nuse reading-editor");
+    fs::write(
+        app.join("app.contract"),
+        example.strip_prefix("contract\n").unwrap(),
+    )
+    .unwrap();
+    let mut program = build_view(
+        app,
+        &packages_for(app, "macos"),
+        Some("MacReadingEdits.swift"),
     );
     assert!(program.status().unwrap().success());
 }

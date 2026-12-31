@@ -232,6 +232,7 @@ fn a_reading_keeps_its_base_selectable() -> exact_apple_tool::Result<()> {
         [
             out.join("LocalReadingTextBindings.swift"),
             module.join("apple/Reading.swift"),
+            module.join("apple/ReadingFont.swift"),
             module.join("ios/ReadingView.swift"),
             repo_root().join("apple/tool/tests/native_views/ReadingLayout.swift"),
         ]
@@ -246,7 +247,7 @@ fn a_reading_keeps_its_base_selectable() -> exact_apple_tool::Result<()> {
         output.status.success() && output.stdout.starts_with(b"passed"),
         "{output:?}"
     );
-    assert_eq!(simctl(&["pbpaste", &device.id])?, "明日は東京に行きます。");
+    assert_eq!(simctl(&["pbpaste", &device.id])?, "今空欄空欄む");
     let source = include_str!("Readings.swift").replace("PRODUCT_IDENTIFIER", &product.identifier);
     xctest::run_xctest(&device, "testReadings", &source)?;
     assert_eq!(simctl(&["pbpaste", &device.id])?, "東京");
@@ -306,6 +307,17 @@ fn a_reader_keeps_its_viewport_range_under_a_bar() -> exact_apple_tool::Result<(
         );
     }
     device.delete()
+}
+
+#[test]
+#[ignore = "taps links in a scripted document on an owned iOS simulator"]
+fn a_reader_reports_only_a_tapped_link() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "reader-taps",
+        "reader/taps.contract",
+        "testLinks",
+        include_str!("../reader/Taps.swift"),
+    )
 }
 
 #[test]
@@ -989,7 +1001,7 @@ fn readings_follow_the_original_replacement_range() -> exact_apple_tool::Result<
             "swiftc",
             "-parse-as-library",
             types.to_str().unwrap(),
-            app.join("modules/reading-editor/ios/ReadingDocument.swift")
+            app.join("modules/reading-editor/apple/ReadingDocument.swift")
                 .to_str()
                 .unwrap(),
             "apple/tool/tests/native_views/DocumentEdits.swift",

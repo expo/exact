@@ -39,6 +39,10 @@ mod grid_heights;
 mod grid_placement;
 #[path = "cold_and_general/grids_in_rows.rs"]
 mod grids_in_rows;
+#[path = "cold_and_general/growing_items.rs"]
+mod growing_items;
+#[path = "cold_and_general/handed_up.rs"]
+mod handed_up;
 #[path = "cold_and_general/image_cells.rs"]
 mod image_cells;
 #[path = "cold_and_general/image_widths.rs"]
@@ -69,6 +73,8 @@ mod positioned;
 mod ratios;
 #[path = "cold_and_general/relative.rs"]
 mod relative;
+#[path = "cold_and_general/resized_lines.rs"]
+mod resized_lines;
 #[path = "cold_and_general/scroll.rs"]
 mod scroll;
 #[path = "cold_and_general/sheets.rs"]
@@ -199,6 +205,8 @@ enum Source {
     Drawing,
     /// An SVG with a `viewBox` so many times as wide as high, which gives it that ratio and no size.
     ViewBox(u8),
+    /// A text of three words, which the solver of lines breaks.
+    Lines,
 }
 struct Node(BoxStyle, Source, Vec<Node>);
 
@@ -228,7 +236,9 @@ fn node(s: BoxStyle, children: Vec<Node>) -> Node {
 
 fn insert(tree: &mut SimpleTree, parent: Option<NodeKey>, node: &Node) -> NodeKey {
     let key = tree.insert(parent, node.0.clone());
-    if node.1 != Source::None {
+    if node.1 == Source::Lines {
+        tree.set_text(key, "ab cde f".into());
+    } else if node.1 != Source::None {
         let epoch = tree.epoch(key);
         let source: Rc<dyn MeasureLeaf> = match node.0.leaf_sizing {
             LeafSizing::Replaced { ratio_from_host } => {

@@ -205,7 +205,8 @@ fn what_follows_the_height_of_an_item_is_laid_out_at_the_height_of_its_row() {
 }
 
 /// Each further grid adds as much to the first layout and to a resize as it does where nothing in
-/// the item has a percentage. A percentage in the item refers to a box in it.
+/// the item has a percentage. A percentage in the item refers to a box in it. The general solver
+/// takes the resize in both, as each grid has more than four items and no columns of its own.
 #[test]
 fn an_item_as_high_as_its_row_is_laid_out_once() {
     let work = |around: Display, height: LengthValue, depth: usize| {
@@ -213,7 +214,9 @@ fn an_item_as_high_as_its_row_is_laid_out_once() {
         let item = node(style(Display::Block), vec![part]);
         let mut inside = node(style(around), vec![item, fixed(px(20.), 60.)]);
         for _ in 0..depth {
-            inside = node(style(Display::Grid), vec![node(column(), vec![inside])]);
+            let mut items = vec![node(column(), vec![inside])];
+            items.extend((0..4).map(|_| high(0.)));
+            inside = node(style(Display::Grid), items);
         }
         let narrower = [Edit::Style(0, page(290.))];
         assert_fresh(node(page(300.), vec![inside]), &narrower)[0].clone()
@@ -265,7 +268,7 @@ fn an_item_that_stands_is_found_when_its_grid_is_laid_out_again() {
 
 /// An edit in a card after a resize costs as much for each further card as where no box in the
 /// cards has a percentage height. Here the percentage refers to a box in the card. The general
-/// solver takes the edit, as the grid has no columns of its own.
+/// solver takes the edit, as the grid has more than four cards and no columns of its own.
 #[test]
 fn an_edit_after_a_resize_lays_out_no_other_card() {
     let work = |height: LengthValue, cards: usize| {
@@ -283,7 +286,7 @@ fn an_edit_after_a_resize_lays_out_no_other_card() {
         assert_fresh(root, &edits)[0].clone()
     };
     let added = |height: LengthValue| {
-        let [more, less] = [8, 4].map(|cards| work(height.clone(), cards));
+        let [more, less] = [12, 8].map(|cards| work(height.clone(), cards));
         more[2] - less[2]
     };
     assert_eq!(added(HALF), added(LengthValue::Auto));
@@ -463,5 +466,32 @@ fn a_percentage_row_of_lanes_counts_in_the_row_of_the_lanes() {
             let (_, _, size, (over, _)) = &boxes[0][1];
             assert_eq!([size.height, over.height], [height, scrolled].map(units));
         }
+    }
+}
+
+/// Texts in one flexible column, narrower than it, whose height follows from that of their row.
+#[test]
+fn an_edit_in_a_flexible_column_shows_at_a_height_that_follows_the_row() {
+    let ratio = |s: &mut BoxStyle| s.aspect_ratio = Some(AspectRatio::new(2., 1.));
+    let half = |s: &mut BoxStyle| s.size[1] = HALF;
+    let full = |s: &mut BoxStyle| s.size[1] = FULL;
+    for given in [&ratio as &dyn Fn(&mut BoxStyle), &half, &full] {
+        let words = |n| text(with(style(Display::Block), given), n);
+        let mut around = style(Display::Grid);
+        around.grid.columns = vec![GridTrackSize::Fr(1.); 2];
+        let items = vec![words(3), high(50.), words(5), words(2)];
+        let tree = node(page(300.), vec![node(around, items)]);
+        let width = |width| Edit::Style(0, page(width));
+        let edits = [
+            Edit::Text(2, 9),
+            width(200.),
+            Edit::Text(4, 12),
+            Edit::Text(2, 1),
+            width(90.),
+            Edit::Text(5, 7),
+            Edit::Style(3, high(20.).0),
+            Edit::Text(4, 2),
+        ];
+        assert_fresh(tree, &edits);
     }
 }

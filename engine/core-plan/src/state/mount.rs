@@ -132,9 +132,10 @@ pub(super) fn boot_admitted<const DATA: bool, const SELECT: u32, const CARRY: bo
     };
     let stateful_flag = needs_session(p, used, links.opcodes);
     // The column that carries `visibility` is a session's.
-    #[cfg(not(exact_core_product))]
-    let stateful_flag =
-        stateful_flag || links.carries_visibility() && crate::visibility::selected(used);
+    let stateful_flag = stateful_flag
+        || SELECT & crate::HIDDEN_TEXT != 0
+            && links.carries_visibility()
+            && crate::visibility::selected(used);
     if SELECT & crate::MOUNTED_STYLE != 0 && links.mounts_scene() {
         session.styles = crate::baked::mount_operands(&session.plan, links, stateful_flag);
         #[cfg(exact_dials)]
@@ -282,20 +283,24 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     } else {
         (None, None)
     };
+    #[cfg(not(exact_core_no_std))]
+    let layout_reads = LayoutReads::of(used);
+    #[cfg(not(exact_core_no_std))]
+    if layout_reads.any && !LayoutReads::LINKED {
+        return Err("Actions read layout. Regenerate the product links for this plan".into());
+    }
     let mut state = State {
         #[cfg(exact_dials)]
         dials: crate::dials::Inks::of(p, &links),
         #[cfg(not(exact_core_no_std))]
         settings: admitted.settings.clone(),
         #[cfg(not(exact_core_no_std))]
-        layout_reads: {
-            let reads = LayoutReads::of(used);
-            if reads.any && !LayoutReads::LINKED {
-                return Err(
-                    "Actions read layout. Regenerate the product links for this plan".into(),
-                );
-            }
-            reads
+        layout_reads,
+        #[cfg(not(exact_core_no_std))]
+        layout_actions: if layout_reads.any {
+            vec![core::cell::OnceCell::new(); p.actions.len()].into_boxed_slice()
+        } else {
+            Box::default()
         },
         #[cfg(not(exact_core_product))]
         sent: admitted
@@ -337,6 +342,22 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             .map(|k| Box::new(k.clone())),
         ..State::default()
     };
+    #[cfg(all(exact_visibility_motion, not(exact_core_no_std)))]
+    if let Some(columns) = links
+        .selected_columns::<SELECT>()
+        .filter(|c| c.projects_visibility())
+    {
+        if crate::visibility::selected(used) && crate::visibility::timed(p) {
+            let times =
+                state.live_times.take().map(|t| *t).unwrap_or_else(|| {
+                    crate::live_time::LiveTimes::new(columns, host_facts.as_ref())
+                });
+            let rows = session.styles.as_ref().and_then(|s| s.paint());
+            let mut times = times.with_panels(p, order, rows)?;
+            times.preferences(viewport_sample.preferences);
+            state.live_times = Some(Box::new(times));
+        }
+    }
     // A slot initializer can read the locale before its row exists. The launch
     // sample is available here even when the plan has no host resources.
     let mut changes = BTreeMap::new();
@@ -741,10 +762,12 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             link = list::select(p, parent, link);
         }
         links.regions = Some(link);
+        // A direct window owns its rows even when it lists routes. Elsewhere a page
+        // renders by sites so a change can reach just one part of it.
         let mut keyed = link
             .kept
             .and_then(|k| (k.rows)(program.as_ref()))
-            .filter(|_| !windowed || direct);
+            .filter(|&region| direct || (!windowed && !rows::beside::pages(p, region)));
         let regions = if const { SELECT & crate::WINDOWS != 0 } && has_lists && !direct {
             crate::lists::window_regions(p, &links)
                 .map(|(i, _)| i)
@@ -758,7 +781,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             keyed.is_none()
                 && !windowed
                 && regions.is_empty()
-                && crate::links::forest(program.as_ref()).is_ok()
+                && crate::links::forest(crate::lists::cells::authored(program.as_ref())).is_ok()
                 && rows::beside::has_lists(p)
         });
         if let Some((kept, fns)) = link.kept.as_mut().zip(beside) {

@@ -13,6 +13,11 @@ import AppKit
   let selectionWatch = MacDocumentSelection()
   private var links: ParagraphLinks?
 
+  override func setFrameSize(_ size: NSSize) {
+    super.setFrameSize(size)
+    resizeReader(textLayoutManager)
+  }
+
   override func hitTest(_ point: NSPoint) -> NSView? {
     acceptsPointer ? super.hitTest(point) : nil
   }
@@ -24,7 +29,8 @@ import AppKit
 
   static func display(_ reader: MacParagraph, _ source: NSAttributedString) {
     guard let storage = reader.textStorage else { return }
-    let lines = readerLines(readerPunctuation(source, reader), reader)
+    let words = readerPunctuation(source, reader)
+    let lines = drawnLines(words, reader) ?? readerLines(words, reader)
     let text = placeAtoms(reader.links?.applying(.link, to: lines) ?? lines, reader)
     // Editing the empty buffer makes AppKit discover keyboard input sources.
     if storage.length == 0, text.length > 0, let content = reader.textContentStorage {
@@ -85,15 +91,16 @@ import AppKit
     if let label = view.label, let container = text.textContainer {
       orientReader(text, label, rect)
       let links = ParagraphLinks(snapshot, id, matching: label.text)
+      let redrawn = takeDrawnLines(text, host, snapshot, id, links)
       // VoiceOver reads this text, and AppKit redraws a covered window later.
       if ((label.ellipsis || macosHasTextHighlights) && view.needsDisplay)
-        || macosHasLanguages || links != text.links
+        || macosHasLanguages || redrawn || links != text.links
         || !text.string.utf8.elementsEqual(label.text.utf8)
       {
         text.links = links
         display(text, view.readerText(label))
       }
-      label.smoothing.apply(to: text)
+      if !macosIsUniform { label.smoothing.apply(to: text) }
       let clamp = label.clamp
       let mode: NSLineBreakMode =
         label.ellipsis && clamp > 0
@@ -118,4 +125,13 @@ import AppKit
 // A text with inline atoms links the concrete overload.
 @inline(__always) private func placeAtoms<T>(_ text: T, _: some NSView) -> T { text }
 
+// A text that the uniform renderer draws links the concrete overloads.
+@inline(__always) private func takeDrawnLines<T>(
+  _: MacParagraph, _: SessionView, _: Snapshot, _: UInt32, _: T
+) -> Bool { false }
+
+@inline(__always) private func drawnLines<T>(_: T, _: NSTextView) -> T? { nil }
+
 @inline(__always) private func readerPunctuation<T>(_ source: T, _: NSTextView) -> T { source }
+
+@inline(__always) private func resizeReader<T>(_: @autoclosure () -> T) {}

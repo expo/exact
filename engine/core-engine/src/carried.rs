@@ -395,6 +395,8 @@ fn video_flags(set: &dyn Set, src: &str) -> u32 {
     let continues = cfg!(any(test, exact_video_policy))
         && column_text(set, PropId::AudiovisualBackgroundPlaybackPolicy)
             .is_some_and(|word| word == &"continuesIfPossible");
+    let automatic = cfg!(any(test, exact_video_picture))
+        && enabled(PropId::CanStartPictureInPictureAutomaticallyFromInline);
     let stays = cfg!(any(test, exact_video_picture)) && enabled(PropId::Disablepictureinpicture);
     let stacked = cfg!(any(test, exact_video_alpha)) && column_text(set, PropId::Alpha).is_some();
     let best = cfg!(any(test, exact_video_start)) && column_text(set, PropId::VideoStart).is_some();
@@ -408,6 +410,7 @@ fn video_flags(set: &dyn Set, src: &str) -> u32 {
         | (u32::from(stays) << 8)
         | (u32::from(stacked) << 9)
         | (u32::from(best) << 11)
+        | (u32::from(automatic) << 12)
 }
 
 #[cfg(test)]
@@ -517,7 +520,7 @@ impl<const SELECT: u32> crate::publication::Sites<SELECT> {
 
 #[cfg(all(exact_native, exact_box_transforms))]
 fn box_list(p: &exact_core_plan::paint::PaintInputs<'_>) -> Option<[f32; 6]> {
-    p.matrix.or_else(|| {
+    p.matrix().or_else(|| {
         p.animations
             .iter()
             .flat_map(|entries| entries.iter())
@@ -796,7 +799,7 @@ pub(super) fn keyframe_anim_row(
                 transform_stops: e.transform_stops,
                 #[cfg(exact_box_transforms)]
                 transforms: e
-                    .samples(paint.transform_list)
+                    .samples(paint.transform_list.map(|list| list.text.as_ref()))
                     .iter()
                     .map(|s| s.map(f32::from_bits))
                     .collect(),
@@ -836,11 +839,14 @@ pub(super) fn keyframe_anim_row(
     };
     let enter_wire = map_entries(enter);
     let exit_wire = map_entries(exit);
+    let start = paint.animation_start.filter(|_| !enter_wire.is_empty());
     let flags = u32::from(!enter_wire.is_empty()) * anim_flag::HAS_ENTER
-        | u32::from(!exit_wire.is_empty()) * anim_flag::HAS_EXIT;
+        | u32::from(!exit_wire.is_empty()) * anim_flag::HAS_EXIT
+        | u32::from(start.is_some()) * anim_flag::HAS_START;
     let wire = encode_base64_motion(&enter_wire, &exit_wire, timeline.as_ref())
         .map_err(|e| format!("node {node} keyframe animation wire encoding failed: {e}"))?;
-    Ok(Some((exact_scene::KeyframeAnim::new(node, flags), wire)))
+    let row = exact_scene::KeyframeAnim::new(node, flags, start.unwrap_or_default());
+    Ok(Some((row, wire)))
 }
 
 #[cfg(all(exact_native, any(exact_host_appkit, exact_pointer_events)))]
@@ -1351,20 +1357,28 @@ pub(super) fn access_options(
     Ok(Some(row))
 }
 
+/// Whether a control of this kind shows its value as text, in its own `color`.
+fn shows_value(kind: exact_scene::Kind) -> bool {
+    use exact_scene::Kind;
+    matches!(kind, Kind::Field | Kind::Select)
+        || (exact_core_plan::COLOR_WELLS && kind == Kind::Color)
+        || (cfg!(all(
+            exact_native,
+            any(not(exact_core_product), exact_date_input)
+        )) && matches!(kind, Kind::Date | Kind::Time | Kind::DateTimeLocal))
+}
+
+/// Whether an element of this kind draws text in its own `color`.
+pub(crate) fn draws_text(kind: exact_scene::Kind) -> bool {
+    kind == exact_scene::Kind::Text || shows_value(kind)
+}
+
 pub(super) fn display_fields(
     row: &exact_core::scene_delta::TextNode,
     kind: exact_scene::Kind,
 ) -> Result<exact_core::scene_delta::DisplayFields, exact_core::CoreFault> {
     use exact_scene::Kind;
-    let mut fields = row.display_fields(
-        kind == Kind::Text,
-        matches!(kind, Kind::Field | Kind::Select)
-            || (exact_core_plan::COLOR_WELLS && kind == Kind::Color)
-            || (cfg!(all(
-                exact_native,
-                any(not(exact_core_product), exact_date_input)
-            )) && matches!(kind, Kind::Date | Kind::Time | Kind::DateTimeLocal)),
-    )?;
+    let mut fields = row.display_fields(kind == Kind::Text, shows_value(kind))?;
     // An empty bound value can match an option. Only an unbound select defaults
     // to its first enabled option.
     #[cfg(any(not(exact_core_product), exact_select_control))]

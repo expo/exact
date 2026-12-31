@@ -11,6 +11,8 @@ mod intersect;
 mod menus;
 #[path = "origin_tests/motions.rs"]
 mod motions;
+#[path = "origin_tests/opening.rs"]
+mod opening;
 #[path = "origin_tests/pickers.rs"]
 mod pickers;
 #[path = "origin_tests/pointers.rs"]
@@ -83,6 +85,7 @@ pub(in crate::desktop) fn channels(
         streams: String::new(),
         settings: None,
         seen: Default::default(),
+        turns: None,
         entry,
         #[cfg(feature = "commands")]
         commands,
@@ -950,8 +953,12 @@ fn seeded_stale_reminder_keeps_the_collection_open() {
         |input, pages| {
             let list = page(pages);
             input.send(Action::Presented(list.receipt.id)).unwrap();
-            input.send(Action::Reminder("/removed/42".into())).unwrap();
-            input.send(Action::Reminder("/notes/42".into())).unwrap();
+            input
+                .send(Action::Reminder(reminders::Tap::Open("/removed/42".into())))
+                .unwrap();
+            input
+                .send(Action::Reminder(reminders::Tap::Open("/notes/42".into())))
+                .unwrap();
             let note = wait_for(input, pages, |f| f.url == "/notes/42");
             assert!(target(&note, "Note 42").is_some());
         },
@@ -1204,8 +1211,8 @@ component Notebook:
       button "Add" press=add
       text `Pressed ${pressed}`
       text (pending(notes) ? "Reading" : "Read")
-      dialog id="cover":
-        text "Cover"
+      dialog id="cover" popover="auto" role="menu":
+        button "Toggle" role="menuitem" popovertarget="cover"
       list virtualized=true height=96 estimated-item-height=48:
         for note in notes:
           text note.title height=48
@@ -1280,6 +1287,15 @@ impl Shown {
         })
     }
 
+    fn wait_for_read(&mut self) {
+        let limit = Instant::now() + LIMIT;
+        while self.find("Reading").is_some() {
+            assert!(Instant::now() < limit, "the first read has no answer");
+            std::thread::sleep(Duration::from_millis(10));
+            self.settle();
+        }
+    }
+
     fn press(&mut self, name: &str) {
         self.input(Action::Press(self.find(name).unwrap()));
     }
@@ -1305,12 +1321,7 @@ fn seeded_a_press_posts_its_edit_in_the_same_turn() {
         true,
     );
     let mut shown = Shown::open(root.path(), &channels);
-    let limit = Instant::now() + LIMIT;
-    while shown.find("Reading").is_some() {
-        assert!(Instant::now() < limit, "the first read has no answer");
-        std::thread::sleep(Duration::from_millis(10));
-        shown.settle();
-    }
+    shown.wait_for_read();
     shown.press("Add");
     assert!(shown.find("New").is_some());
     assert!(shown.session.engine.0.take_collection_work().is_empty());

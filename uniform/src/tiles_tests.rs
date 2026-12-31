@@ -835,6 +835,30 @@ fn a_page_that_is_cleared_lets_go_of_its_pictures() {
     assert_eq!(pictures::made(&frame), [0, window.pictures]);
 }
 
+#[test]
+fn a_picture_that_ends_frees_its_textures_of_every_size() {
+    let mut window = Window::new(&album(40));
+    window.plan(0);
+    let wanted = window.wanted.clone();
+    for has_textures in [false, true] {
+        for key in &wanted {
+            window.tiles.give(*key, key.resample(&halves(4, 2)));
+        }
+        if has_textures {
+            window.plan(0);
+        }
+        let mut frame = Frame::default();
+        window.tiles.end_picture(wanted[0].picture + 1, &mut frame);
+        assert_eq!(pictures::made(&frame), [0, 0], "another picture");
+        let held = wanted.iter().filter(|key| window.tiles.has(key)).count();
+        assert!(held > 1);
+        window.tiles.end_picture(wanted[0].picture, &mut frame);
+        assert!(!wanted.iter().any(|key| window.tiles.has(key)));
+        let ended = if has_textures { held } else { 0 };
+        assert_eq!(pictures::made(&frame), [0, ended]);
+    }
+}
+
 /// Such a host keeps no tile that is scrolled away, and a scroll back draws it without making its
 /// pictures again.
 #[test]
@@ -898,10 +922,10 @@ fn a_page_is_lowered_again_only_for_a_late_picture_near_the_screen() {
     let having = pictures::having(&halves(4, 2));
     assert!(!lacks(&window, &none, 0, 0));
     assert!(lacks(&window, &having, 0, 0));
-    // The list ends 3200 down, and two screens are 1280.
-    assert!(lacks(&window, &having, 0, -3200 - 1200));
-    assert!(!lacks(&window, &having, 0, -3200 - 1400));
-    assert!(!lacks(&window, &having, 640 + 1400, 0));
+    // The list ends 3200 down, and a screen is 640.
+    assert!(lacks(&window, &having, 0, -3200 - 600));
+    assert!(!lacks(&window, &having, 0, -3200 - 700));
+    assert!(!lacks(&window, &having, 640 + 700, 0));
     window.tiles.show(&album_of(20, &having)).unwrap();
     assert!(!lacks(&window, &having, 0, 0));
 }
@@ -1043,6 +1067,7 @@ fn a_scroller_in_a_translucent_box_stays_in_the_layer_of_the_box() {
         let faded = std::sync::Arc::new(Faded {
             node: 4,
             opacity,
+            casts: vec![],
             within: None,
             around: None,
         });

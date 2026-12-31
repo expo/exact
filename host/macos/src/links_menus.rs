@@ -33,7 +33,10 @@ pub(crate) fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut St
         include_str!("../swift/ListMenus.swift")
     ] else r#"@inline(__always) func takeMacListKeys(_: SessionView, _: Snapshot, _: ExactSceneNode, shortcut: Bool) -> Bool? { nil }
 "#);
-    swift_sources!(swift; selected.sidebar_list => [include_str!("../swift/SidebarList.swift")]
+    swift_sources!(swift; selected.sidebar_list => [
+        include_str!("../../../apple/panes/SidebarSelection.swift"),
+        include_str!("../swift/SidebarList.swift")
+    ]
         else r#"@inline(__always) func syncMacSidebarFocus(_: ExactWindow) {}
 struct MacSidebarLists {
   @MainActor @inline(__always) func track(_ view: NSView, in page: NSView) -> NSLayoutConstraint {
@@ -44,7 +47,10 @@ struct MacSidebarLists {
     view.convert(view.bounds, to: page)
   }
   @inline(__always) func clear() {}
-  @inline(__always) func updateFocus() {}
+  @inline(__always) func windowFocusChanged(_: SessionView) {}
+  @inline(__always) func countColours(
+    _: SessionView, _: Snapshot, _: UInt32, _: inout (UInt32, UInt32)?, _: inout ExactScenePaint?
+  ) {}
   @inline(__always) func holds(_: UInt32) -> Bool { false }
   @inline(__always) func sync(_: SessionView, _: Snapshot, _: Revision, _: Set<UInt32>) {}
 }
@@ -53,13 +59,24 @@ struct MacSidebarLists {
     // A list with `bind=` that is no sidebar.
     swift_sources!(swift; selected.list_keys() && !selected.sidebar_list => [r#"@MainActor struct MacSidebarColumn {
   var rows: [UInt32] { [] }
-  func move(_: SessionView, up: Bool, toEnd: Bool, at: TimeInterval) -> NSView? { nil }
+  func typedText(_: NSEvent) -> String? { nil }
+  func move(_: SessionView, event: NSEvent, text: String?) -> NSView? { nil }
 }
 extension MacSidebarLists {
   @inline(__always) func column(_: UInt32) -> MacSidebarColumn? { nil }
 }
 "#]);
     if selected.list_keys() {
+        swift_sources!(swift; selected.list_paste => [
+            include_str!("../swift/ListPaste.swift")
+        ] else r#"extension FlippedDocumentView {
+  var hearsPaste: Bool { false }
+  var offersPaste: Bool { false }
+}
+"#);
+        swift_sources!(swift; selected.private_paste => [
+            include_str!("../../../apple/scene/PrivatePaste.swift")
+        ]);
         swift_sources!(swift; selected.list_menus && selected.shortcuts => [
             include_str!("../swift/ListClipboard.swift")
         ] else r#"extension FlippedDocumentView {
@@ -74,7 +91,7 @@ extension MacSidebarLists {
     set {}
   }
 }
-@inline(__always) func macListAllows(_: MacMenuHost, _: Snapshot, _: UInt32) -> Bool { true }
+@inline(__always) func macListAllows(_: MacMenuHost, _: Snapshot, _: UInt32, _ item: NSMenuItem) -> Bool { item.isEnabled }
 @inline(__always) func macListMenuEmpty(_: Snapshot, _: UInt32?, _: UInt32) -> Bool { false }
 @inline(__always) func pressMacMenuItem(_ menus: MacMenuHost, _ id: UInt32) { _ = menus.host?.performAccessiblePress(id) }
 @inline(__always) func pressMacBarItem(_: MacMenuHost, _: UInt32) -> Bool { false }
@@ -183,7 +200,22 @@ private func decodeLenPrefixed3(_ raw: String) -> (String, String, String) {
         swift_sources!(swift; selected.dock => [include_str!("../swift/Dock.swift")]
             else "@inline(__always) func activateMacDock(_ controller: MacMainMenuController, _ owner: MacMenuHost) {}\n");
     }
-    swift_sources!(swift; menus => [r#"private func macMenuChord(_ chords: [MacKeyChord]) -> MacKeyChord? {
+    swift_sources!(swift; menus => [r#"private extension MacKeyChord {
+  // The policy belongs to the displayed binding. Dispatch compares only the effective keys.
+  static func bindings(_ keys: String) -> (chords: [MacKeyChord], physical: Bool) {
+    var physical: Bool?
+    let chords = keys.split(whereSeparator: \.isWhitespace).compactMap { word -> MacKeyChord? in
+      let fixed = word.hasPrefix("Physical+")
+      guard let chord = parse(String(fixed ? word.dropFirst("Physical+".count) : word)) else {
+        return nil
+      }
+      if physical == nil && macMenuChord([chord]) != nil { physical = fixed }
+      return chord
+    }
+    return (chords, physical ?? false)
+  }
+}
+private func macMenuChord(_ chords: [MacKeyChord]) -> MacKeyChord? {
   "#, if selected.pad_buttons { r"chords.first(where: \.showsInMenu)" } else { "chords.first" }, r#"
 }
 @MainActor func activateAppWindowMenus(_ host: SessionView) {
@@ -222,19 +254,12 @@ private func decodeLenPrefixed3(_ raw: String) -> (String, String, String) {
     let menu: ExactSceneMenuCommand? = snapshot.row(id, .menucommand)
     let shortcut: ExactSceneShortcut? = snapshot.row(id, .shortcut)
     guard menu != nil || shortcut != nil, let node = snapshot.node(id) else { return nil }
-    let enabled = (node.flags & SceneFlag.disabled) == 0 && "#,
-        match (selected.menu_shortcuts, selected.search_menu) {
-            (false, false) => "!snapshot.inert(id)",
-            (true, false) => "(!snapshot.inert(id) || macBarShortcut(snapshot, node))",
-            (false, true) => "(!snapshot.inert(id) || macHeaderSearchCommand(snapshot, node))",
-            (true, true) => "(!snapshot.inert(id) || macBarShortcut(snapshot, node) || macHeaderSearchCommand(snapshot, node))",
-        },
-        r#"
+    let enabled = (node.flags & SceneFlag.disabled) == 0 && menuHost.reachable(node, snapshot)
       && ((menu?.flags ?? 0) & 1) == 0 && host.hasCommandLayout(node, in: snapshot)
       && snapshotEffectRow(snapshot, id)?.interactive != 0
     let spec = menu.map { _ in decodeLenPrefixed3(snapshot.sideText(id, .menucommand)) }
     let keys = shortcut.map { _ in snapshot.sideText(id, .shortcut) } ?? spec?.1 ?? ""
-    let chords = keys.split(whereSeparator: \.isWhitespace).compactMap { MacKeyChord.parse(String($0)) }
+    let (chords, physical) = MacKeyChord.bindings(keys)
     var item: MacProjectedMenuItem?
     if let menu, let (placement, _, title) = spec, let destination = macMenuPlacement(placement) {
       let label = title.isEmpty ? snapshot.name(id) : title
@@ -242,7 +267,7 @@ private func decodeLenPrefixed3(_ raw: String) -> (String, String, String) {
         menuTitle: destination.title, title: label.isEmpty ? "Command" : label, nodeId: id,
         generation: node.generation, chord: macMenuChord(chords), enabled: enabled,
         checked: (menu.flags & 2) != 0, startsSection: destination.startsSection,
-        toolTip: macAdvisoryTitle(snapshot, id), inDock: destination.dock, inSearch: destination.search)
+        toolTip: macAdvisoryTitle(snapshot, id), physical: physical, inDock: destination.dock, inSearch: destination.search)
     } else if (spec?.0 ?? "").isEmpty && chords.contains(.settings) {
       item = MacProjectedMenuItem(
         menuTitle: "", title: macMenuTitle("Settings…"), nodeId: id,
@@ -290,8 +315,6 @@ private func decodeLenPrefixed3(_ raw: String) -> (String, String, String) {
         "appDialogRowsChanged(_ revision: Revision) -> Bool" => ["{ !revision.dialogs.isEmpty }"], "false";
         "retireAppPresentations(_ host: SessionView)" => "(host.dialogHostStorage as? MacDialogHost)?.retirePresentations()";
         "appRemovesDialog(_ row: ExactSceneRemoval) -> Bool" => ["{ row.table == SceneTable.dialog.rawValue }"], "false";
-        "frontAppDialog(_ host: SessionView) -> NSView?" =>
-            ["{ (host.dialogHostStorage as? MacDialogHost)?.frontSheet }"], "nil";
         "isExternallyHostedAppDialog(_ host: SessionView, _ dialogId: UInt32) -> Bool" =>
             "(host.dialogHostStorage as? MacDialogHost)?.isExternallyHostedDialog(dialogId) ?? false", "false";
         "macInputWindow(_ host: SessionView) -> NSWindow?" =>

@@ -448,11 +448,13 @@ pub(crate) fn sized_input(tag: &str, attrs: &[contract_syntax::Attr]) -> bool {
 /// The form control an element is (LLP 1069.001 D1), refusing a bound
 /// `type` that could name a control: the node type is chosen when the view
 /// compiles, from the literal. A choice between text fields' types stays a
-/// text field and is bound. A `select` is one; it takes no `type`.
+/// text field and is bound. A `select` is one; it takes no `type`. A button that Exact `drawn`s
+/// is none, and is as wide as the titles it names.
 pub(crate) fn control(
     tag: &str,
     attrs: &[contract_syntax::Attr],
     native_button: bool,
+    drawn: bool,
 ) -> Result<Option<&'static str>, LowerError> {
     text_axis::vertical(tag, attrs)?;
     if tag != "textarea" {
@@ -486,7 +488,8 @@ pub(crate) fn control(
         a.written
             && match a.name.as_str() {
                 "-exact-control-size" => !sized_input(tag, attrs),
-                "-exact-corner-style" | "-exact-sizing-titles" => true,
+                "-exact-sizing-titles" => !drawn,
+                "-exact-corner-style" => true,
                 _ => false,
             }
     }) {
@@ -635,7 +638,7 @@ fn email_input(attrs: &[contract_syntax::Attr]) -> bool {
 /// A filter for this input only (LLP 1069.002 D1).
 pub const PICKER_ADMISSION: &str = "Use a comma-separated list of extensions (.zip), MIME types (application/zip), image/*, audio/* or video/*. Omit `accept` for any file.";
 
-const DROP_ADMISSION: &str = "Name one type of your app, such as `x-exact/landmark`. On macOS and the web, list extensions (`.zip`), MIME types (`application/zip`), `image/*`, `audio/*`, `video/*` or `files` for any file, separated by commas. Only the web takes `text/plain` and `text/uri-list`.";
+const DROP_ADMISSION: &str = "Name one type of your app, such as `x-exact/landmark`. On iOS, macOS, Linux and the web, list extensions (`.zip`), MIME types (`application/zip`), `image/*`, `audio/*`, `video/*` or `files` for any file, separated by commas. Only the web takes `text/plain` and `text/uri-list`.";
 
 use exact_kernel_style::control::file_filter;
 

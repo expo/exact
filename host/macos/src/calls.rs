@@ -99,7 +99,11 @@ pub(crate) fn compile_mapped(
         "Use Browser in a standalone app without collections.");
     reject_if!(origin && local::has_calls(plan) =>
         "macOS Origin collections cannot run app-owned Swift calls yet");
-    reject_if!(origin && (has_ts || config.store) =>
+    let account_actor = origin
+        && map
+            .and_then(|map| map.admitted_manifest())
+            .is_some_and(|(manifest, _)| !manifest.data_actor().is_empty());
+    reject_if!(origin && (has_ts && !account_actor || config.store) =>
         "macOS Origin collections cannot run an app.ts or store.rs worker. Use an ordinary plan for app calls.");
     let signatures = widgets
         .filter(|w| w.has_refresh())
@@ -111,23 +115,36 @@ pub(crate) fn compile_mapped(
     let mut elsewhere = config.store_sources.clone();
     let mut uses_app_code = false;
     if config.app_code {
-        let (lang, _) = app_code::detect_for(dir, app_code::Host::Macos)?
+        let langs = app_code::detect_all_for(dir, app_code::Host::Macos)?;
+        let (first_lang, _) = langs
+            .first()
             .ok_or_else(|| "missing compiled app code file".to_owned())?;
-        let file = lang.file_name();
-        if lang == app_code::Language::Swift
-            && config.deployment_target().is_ok_and(|ver| ver[0] < 15)
-        {
-            return Err(
-                "app.swift requires macOS 15.0 or later; set host.macos.minimumOS to \"15.0\" or later in app.json."
-                    .to_owned()
-                    .into(),
-            );
+        let file = first_lang.file_name();
+        for (lang, _) in &langs {
+            if let Some(req) = app_code::capabilities::minimum_os(lang.id(), app_code::Host::Macos)
+            {
+                if config
+                    .deployment_target()
+                    .map_or(true, |ver| ver[0] < req.major)
+                {
+                    return Err(req.refusal.to_owned().into());
+                }
+            }
         }
         reject_if!(origin || config.store =>
             format!("Use {file} in a standalone app without collections and without host.macos.store.").into());
-        reject_if!(dir.join("delivery.json").exists() =>
+        reject_if!(contract::delivery_file(dir).exists() =>
             format!("An app with {file} takes no signed updates yet. Remove delivery.json.").into());
-        let own = app_code::check_sources(dir, lang, &all_sources)?;
+        let manifest_json = map
+            .and_then(|m| m.admitted_manifest())
+            .map(|(m, _)| m.json.clone())
+            .or_else(|| contract::Manifest::read(dir).ok().map(|m| m.json))
+            .unwrap_or(serde_json::Value::Null);
+        app_code::check_service_grants(dir, &manifest_json, Some(app_code::Host::Macos))?;
+        let own: Vec<String> = app_code::check_all_sources(dir, &all_sources)?
+            .into_iter()
+            .flat_map(|(_, srcs)| srcs)
+            .collect();
         uses_app_code = sources.iter().any(|source| own.contains(source));
         sources.retain(|source| !own.contains(source));
         elsewhere.extend(own);
@@ -165,7 +182,7 @@ pub(crate) fn compile_mapped(
                 };
                 reject_if!(has_actor =>
                     "Remove dataActor for rust.module.package queries, or implement the actor in app.ts.");
-                let selected = queries::select(dir, package, plan, origin)?;
+                let selected = queries::select(dir, package, origin)?;
                 reject_if!(selected.drawing =>
                     "rust.module.package `{package}` exports a Canvas drawer, and a Mac window cannot show its canvas. Build the app for iOS, Android or Linux, or remove the canvas and `export_draw!`.");
                 return Ok(Provider {
@@ -173,7 +190,10 @@ pub(crate) fn compile_mapped(
                     ..Default::default()
                 });
             }
-            return Err(format!("Use host.macos.store with store.rs to call {package} on the Mac, or supply app.ts.").into());
+            return Err(format!(
+                "Use host.macos.store with store.rs to call {package} on the Mac, or supply app.ts."
+            )
+            .into());
         }
         return Err(format!(
             "Missing app.ts for {}. Provide an exported function for each app source.",
@@ -227,8 +247,11 @@ pub(crate) fn compile_mapped(
         direct_surface.as_ref(),
     )
     .map_err(|error| app_refusal(dir, error))?;
-    exact_apple_tool::build::admit_kept("macOS", &bytes, &reserved, &actor)
+    exact_apple_tool::build::admit_kept("macOS", &bytes, &reserved)
         .map_err(|why| format!("app.ts: {why}"))?;
+    if account_actor {
+        exact_apple_tool::build::admit_account_actor(&bytes)?;
+    }
     let uses_direct = config.app_code && exact_apple_tool::build::app_direct(Some(&bytes));
     Ok(Provider {
         ibc: (!sources.is_empty()).then_some(bytes),
@@ -272,8 +295,66 @@ void exact_mac_calls_close(void *);
   return macEditsSettled(host) && exact_mac_calls_idle(worker.raw)
 }
 "#] else "@MainActor @inline(__always) func macLocalTurnsSettled(_ host: SessionView) -> Bool { macEditsSettled(host) }\n");
+    if selected.workspace_save.is_some() {
+        header.push_str("bool exact_mac_calls_begin_save(void *, const uint8_t *, size_t);\nbool exact_mac_calls_save_answered(void *);\nbool exact_mac_calls_end_save(void *);\n");
+        swift.push_str(r#"let macSaveButton: String? = String(decoding: macSaveBinding.prefix { $0 != 0 }, as: UTF8.self)
+@MainActor func beginWorkspaceSave(_ host: SessionView) -> Bool {
+  guard let worker = host.callsStorage as? MacCalls else { return false }
+  guard exact_mac_calls_begin_save(worker.raw, macSaveBinding, macSaveBinding.count) else { return false }
+  worker.draft = .saving
+  return true
+}
+@MainActor func workspaceSaveStopped(_ host: SessionView) -> Bool {
+  host.retired || host.session == nil || (host.callsStorage as? MacCalls)?.draft != .saving
+}
+@MainActor func workspaceSaveSettled(_ host: SessionView) -> Bool {
+  guard let worker = host.callsStorage as? MacCalls, macEditsSettled(host) else { return false }
+  // A successful write can start a refresh. A press that sent nothing also settles.
+  return exact_mac_calls_save_answered(worker.raw) || exact_mac_calls_idle(worker.raw)
+}
+@MainActor func endWorkspaceSave(_ host: SessionView) -> Bool {
+  guard let worker = host.callsStorage as? MacCalls else { return false }
+  worker.draft = .paused
+  return exact_mac_calls_end_save(worker.raw)
+}
+"#);
+    } else if selected.workspace {
+        swift.push_str(
+            r#"let macSaveButton: String? = nil
+@inline(__always) func beginWorkspaceSave(_ host: SessionView) -> Bool { false }
+@inline(__always) func workspaceSaveStopped(_ host: SessionView) -> Bool { true }
+@inline(__always) func workspaceSaveSettled(_ host: SessionView) -> Bool { false }
+@inline(__always) func endWorkspaceSave(_ host: SessionView) -> Bool { false }
+"#,
+        );
+    }
     let sources = &archive.mac_store_sources;
-    if sources.iter().any(|s| s == "discardDraft") {
+    let discard = sources.iter().any(|s| s == "discardDraft");
+    if discard || archive.mac_save {
+        swift.push_str(
+            r#"@MainActor func macDraftReady(_ host: SessionView) -> Bool {
+  guard let worker = host.callsStorage as? MacCalls else { return false }
+  return worker.draft == .editing && !macWorkspaceComposing(host) && macLocalTurnsSettled(host)
+}
+@MainActor func pauseMacDraft(_ host: SessionView, _ paused: Bool) {
+  (host.callsStorage as? MacCalls)?.draft = paused ? .paused : .editing
+"#,
+        );
+        // A press samples the live clock even after the host cancels its wake timer.
+        // The monotonic clock holds its last sample while the callback returns zero.
+        swift_sources!(swift; selected.clock && archive.mac_save => [r#"  if let session = host.session {
+    if paused { _ = exact_session_live_clock(session, { 0 }) }
+    else if host.wakeStorage != nil { _ = exact_session_live_clock(session, macHostNowMs) }
+  }
+"#]);
+        swift.push_str("  if !paused { host.take() }\n}\n");
+    } else {
+        swift_sources!(swift; selected.workspace => ["@MainActor func macDraftReady(_ host: SessionView) -> Bool { macEditsSettled(host) && !macWorkspaceComposing(host) }\n"]);
+        swift.push_str(
+            "@inline(__always) func pauseMacDraft(_ host: SessionView, _ paused: Bool) {}\n",
+        );
+    }
+    if discard {
         header.push_str("void exact_mac_calls_discard(void *, void *, void (*)(void *, bool), void (*)(void *));\n");
         swift.push_str(r#"private final class MacDiscardReply: @unchecked Sendable {
   let completion: @MainActor (Bool) -> Void
@@ -281,16 +362,11 @@ void exact_mac_calls_close(void *);
   init(_ completion: @escaping @MainActor (Bool) -> Void) { self.completion = completion }
   deinit {
     // Release is guaranteed even on worker shutdown. A missing answer is a failure.
-    DispatchQueue.main.async { [completion, ok] in completion(ok) }
+    RunLoop.main.perform(inModes: [.common, .modalPanel]) { [completion, ok] in
+      MainActor.assumeIsolated { completion(ok) }
+    }
+    CFRunLoopWakeUp(CFRunLoopGetMain())
   }
-}
-@MainActor func macDraftReady(_ host: SessionView) -> Bool {
-  guard let worker = host.callsStorage as? MacCalls else { return false }
-  return !worker.reviewing && !macWorkspaceComposing(host) && macLocalTurnsSettled(host)
-}
-@MainActor func pauseMacDraft(_ host: SessionView, _ paused: Bool) {
-  (host.callsStorage as? MacCalls)?.reviewing = paused
-  if !paused { host.take() }
 }
 @MainActor func discardMacDraft(_ host: SessionView, _ completion: @escaping @MainActor (Bool) -> Void) {
   guard let worker = host.callsStorage as? MacCalls else { completion(false); return }
@@ -304,10 +380,13 @@ void exact_mac_calls_close(void *);
     })
 }
 "#);
-    } else {
-        swift_sources!(swift; selected.workspace => ["@MainActor func macDraftReady(_ host: SessionView) -> Bool { macEditsSettled(host) && !macWorkspaceComposing(host) }\n"]);
-        swift.push_str(r#"@inline(__always) func pauseMacDraft(_ host: SessionView, _ paused: Bool) {}
-@MainActor func discardMacDraft(_ host: SessionView, _ completion: @escaping @MainActor (Bool) -> Void) { completion(true) }
+    } else if selected.workspace {
+        // AppKit needs the terminateLater return before the reply, even without a store.
+        swift.push_str(r#"@MainActor func discardMacDraft(_ host: SessionView, _ completion: @escaping @MainActor (Bool) -> Void) {
+  RunLoop.main.perform(inModes: [.common, .modalPanel]) {
+    MainActor.assumeIsolated { completion(true) }
+  }
+}
 "#);
     }
     if selected.embedded_session {
@@ -319,12 +398,17 @@ void exact_mac_calls_close(void *);
         return;
     }
     if !calls {
+        if archive.app_socket {
+            header.push_str(exact_apple_tool::build::APP_SOCKET_HEADER);
+        }
         swift.push_str("@inline(__always) func startMacCalls(_ host: SessionView, _ plan: Data) -> Bool { true }\n");
         swift_sources!(swift; archive.app_modules => ["@MainActor func pumpMacCalls(_ host: SessionView) { host.pumpAppModules() }\n"]
             else "@inline(__always) func pumpMacCalls(_ host: SessionView) {}\n");
         return;
     }
-    if archive.app_http {
+    let ibex_http = archive.app_http && (archive.ibex_carrier || !archive.app_code);
+    let library_http = archive.app_http && archive.app_code;
+    if ibex_http {
         header.push_str(exact_apple_tool::build::APP_HTTP_HEADER);
         use exact_apple_tool::build as tool;
         swift.push_str(tool::http_reader_link(!archive.data_actor.is_empty()));
@@ -352,6 +436,48 @@ void exact_mac_calls_close(void *);
         }
     } else {
         swift.push_str(exact_apple_tool::build::APP_HTTP_STUB);
+    }
+    if library_http {
+        header.push_str(exact_apple_tool::build::LIBRARY_HTTP_HEADER);
+    } else {
+        swift.push_str(exact_apple_tool::build::LIBRARY_HTTP_STUB);
+    }
+    let library_services = archive.app_code && archive.app_services.any();
+    if library_services {
+        header.push_str(exact_apple_tool::build::LIBRARY_SERVICES_HEADER);
+        let group = selected
+            .app_group
+            .as_deref()
+            .map(|g| serde_json::to_string(g).expect("string"))
+            .unwrap_or_else(|| "nil".into());
+        let _ = writeln!(
+            swift,
+            "@inline(__always) func exactLibraryAppGroupId() -> String? {{ {group} }}"
+        );
+        if archive.app_services.background {
+            let http_run = if library_http {
+                "var httpHooks = ExactAppleHttpHooks(open: openLibraryHTTP, start: startLibraryHTTP, cancel: cancelLibraryHTTP, close: closeLibraryHTTP)\n      _ = exactWithAppleFolders(appGroupId: exactLibraryAppGroupId()) { folders in\n        withUnsafePointer(to: &httpHooks) { httpPtr in\n          src.withCString { exact_library_background_run(libs, $0, 25_000, nil, folders, nil, 0, httpPtr) }\n        }\n      }"
+            } else {
+                "_ = exactWithAppleFolders(appGroupId: exactLibraryAppGroupId()) { folders in\n        src.withCString { exact_library_background_run(libs, $0, 25_000, nil, folders, nil, 0, nil) }\n      }"
+            };
+            let _ = write!(
+                swift,
+                "func exactLibraryBackgroundOp(\n\
+                 \x20 _ host: AnyObject?, _ action: UInt8, _ taskId: String, _ kind: String, _ source: String,\n\
+                 \x20 _ earliestMs: Int64, _ reqNet: Bool, _ reqPower: Bool\n\
+                 ) -> String? {{\n\
+                 \x20 guard let host = host as? ExactLibraryServicesHost else {{ return \"missing services host\" }}\n\
+                 \x20 return host.macBackgroundOp(action: action, taskId: taskId, source: source, earliestMs: earliestMs) {{ src in\n\
+                 \x20   guard let libs = loadAppCodeLibraries() else {{ return }}\n\
+                 \x20   {http_run}\n\
+                 \x20 }}\n\
+                 }}\n"
+            );
+        } else {
+            swift.push_str(exact_apple_tool::build::LIBRARY_BG_OP_STUB);
+        }
+    } else {
+        swift.push_str(exact_apple_tool::build::LIBRARY_SERVICES_STUB);
     }
     if archive.app_code {
         header.push_str(app_code::HEADER);

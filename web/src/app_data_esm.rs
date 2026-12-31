@@ -70,7 +70,7 @@ pub(crate) struct AppModule {
     pub(super) assets: BTreeMap<String, Vec<u8>>,
     pub(crate) local_imports: bool,
     pub(crate) client: Option<Client>,
-    pub(crate) wasm_path: Option<String>,
+    pub(crate) wasm_paths: Vec<String>,
     pub(crate) extra_modules: Vec<String>,
     pub(crate) fetch_origins: Vec<String>,
 }
@@ -88,7 +88,7 @@ impl AppModule {
     }
 
     pub(crate) fn links_wasm(&self) -> bool {
-        self.wasm_path.is_some()
+        !self.wasm_paths.is_empty()
     }
 
     pub(crate) fn has_owned_sources(&self) -> bool {
@@ -189,7 +189,7 @@ pub(crate) struct DirectLink<'a> {
         dyn FnOnce(
                 &BTreeSet<String>,
                 bool,
-            ) -> Result<(String, BTreeMap<String, Vec<u8>>, String), String>
+            ) -> Result<(String, BTreeMap<String, Vec<u8>>, Vec<String>), String>
             + 'a,
     >,
 }
@@ -262,6 +262,9 @@ pub(crate) fn prepare_with_direct(
             .semantic;
         // Linking consumes runtime imports. Only the checker needs the rest.
         let mut imports = parsed.module_record.requested_modules;
+        if (imports.keys()).any(|id| id.starts_with(exact_js_ts_build::CONVEX)) {
+            return Err(exact_js_ts_build::CONVEX_NEEDS_MODULE.into());
+        }
         let link = |specifier: &str, names: Vec<String>| {
             imports.remove(specifier);
             if specifier == "exact:app" {
@@ -281,12 +284,8 @@ pub(crate) fn prepare_with_direct(
                 if direct_surface.is_none_or(|s| s.functions.is_empty()) {
                     return Err(exact_js_api::direct::NO_DIRECT_TABLE_REFUSAL.to_owned());
                 }
-                for imported in &names {
-                    if imported != "table" {
-                        return Err(format!(
-                            "exact:table only exports `table`, not `{imported}`"
-                        ));
-                    }
+                if let Some(other) = names.iter().find(|name| *name != "table") {
+                    return Err(format!("exact:table only exports `table`, not `{other}`"));
                 }
                 direct_table = true;
                 return Ok(DIRECT_SENTINEL.to_owned());
@@ -294,7 +293,9 @@ pub(crate) fn prepare_with_direct(
             if specifier.starts_with("local/") || specifier.starts_with("@exact/") {
                 for name in names {
                     if !plan.modules.iter().any(|m| {
-                        m.send && plan.str(m.package) == specifier && plan.str(m.declared) == name
+                        (m.send || m.live && specifier.starts_with("local/"))
+                            && plan.str(m.package) == specifier
+                            && plan.str(m.declared) == name
                     }) {
                         return Err(format!("{specifier} has no selected operation {name}"));
                     }
@@ -435,12 +436,12 @@ pub(crate) fn prepare_with_direct(
     }
     let mut direct_assets = BTreeMap::new();
     let mut direct_extra_modules = Vec::new();
-    let mut direct_wasm_path = None;
+    let mut direct_wasm_paths = Vec::new();
     if has_direct_imports {
         let Some(direct) = direct else {
-            return Err("exact:app requires app.rs in the app directory".into());
+            return Err("exact:app requires a compiled app file (such as app.rs or app.c) in the app directory".into());
         };
-        let (direct_file, extra, wasm_path) =
+        let (direct_file, extra, wasm_paths) =
             (direct.build)(&direct_fns, direct_table).map_err(Refused::from)?;
         let rel = if grouped {
             format!("../{direct_file}")
@@ -463,7 +464,7 @@ pub(crate) fn prepare_with_direct(
             }
         }
         direct_assets = extra;
-        direct_wasm_path = Some(wasm_path);
+        direct_wasm_paths = wasm_paths;
     }
     let mut digest = Sha256::new();
     for (js, _) in &modules {
@@ -503,7 +504,7 @@ pub(crate) fn prepare_with_direct(
             client,
             exports: required_exports.iter().cloned().collect(),
             assets,
-            wasm_path: direct_wasm_path,
+            wasm_paths: direct_wasm_paths,
             extra_modules: direct_extra_modules,
             ..AppModule::default()
         },
@@ -1089,8 +1090,11 @@ pub(crate) fn resource_row(plan: &Plan, row: &ResourcesRow) -> Result<String, St
         ""
     };
     let gate = crate::mutation::resource_gate(&gates, &initial);
+    let first = optional(super::client::row_restarts(plan, row), || {
+        format!("initial:()=>{initial},")
+    });
     Ok(format!(
-        "{{appEsm:{},{deferred}value:{initial},pending:false,failed:false,failure:null,active:null,{args},lastKey:null,seq:0,gate:{},decode:v=>{decode},source:{}}}",
+        "{{appEsm:{},{deferred}{first}value:{initial},pending:false,failed:false,failure:null,active:null,{args},lastKey:null,seq:0,gate:{},decode:v=>{decode},source:{}}}",
         quote(source_name),
         gate,
         quote(source_name),
@@ -1188,9 +1192,16 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     } else {
         (String::new(), "", "settle(true,v)")
     };
+    let wasm = module.links_wasm();
     let call = choose(owned, "$sourceCall(fn,args)", "fn(...args)");
     let live = "{read:seq,live:()=>resources[i]?.seq===seq&&resources[i].pending}";
+    let release_inner = if wasm {
+        "m['exact:with']?m['exact:with']($ac.signal,()=>fn(...args)):fn(...args)"
+    } else {
+        call
+    };
     let call = crate::test_hooks::source_call(plan, "fnName", "args", call, live);
+    let release_call = crate::test_hooks::source_call(plan, "fnName", "args", release_inner, live);
     let id = request_id(plan);
     let counter = pick(!account, "$appSeq=0,");
     let retired = if account { "null" } else { id };
@@ -1231,7 +1242,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
         )
     } else {
         (
-            if module.client.is_some() {
+            if module.client.is_some() || wasm {
                 "false"
             } else if owned {
                 "$appMod&&$appMod[fnName]?.pure===true"
@@ -1279,11 +1290,25 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     } else {
         ("", "const args=row.args(),key=JSON.stringify(args);")
     };
+    let wasm_decl = pick(wasm, "const $appAborts=new Map();");
+    let wasm_retire = pick(
+        wasm,
+        "for(const [i,[seq,ac]]of $appAborts)if(hidden||!resources[i]?.pending||resources[i].seq!==seq){$appAborts.delete(i);ac.abort();}",
+    );
+    let wasm_start = pick(
+        wasm,
+        "const $ac=new AbortController();$appAborts.set(i,[seq,$ac]);",
+    );
+    let wasm_done = pick(
+        wasm,
+        "if($appAborts.get(i)?.[0]===seq)$appAborts.delete(i);",
+    );
+    let wasm_aborted = pick(wasm, "||$ac.signal.aborted");
     // Rollback replaces the pending row. Mark its spent answer before the recovery snapshot.
     format!(
         "{stream}{fields}function $appMessage(e){{try{{return String(e?.message??e)}}catch{{return 'module failure'}}}}\
          function $appCode(e){{try{{for(let o=e,n=0;o&&(typeof o==='object'||typeof o==='function')&&n<32;n++,o=Object.getPrototypeOf(o)){{const d=Object.getOwnPropertyDescriptor(o,'code');if(d)return 'value' in d&&typeof d.value==='string'&&/^[\\x21-\\x7e]{{1,64}}$/.test(d.value)?d.value:'error';}}}}catch{{}}return 'error';}}\
-         let $appMod=null,$appModP=null,{counter}$appPending=[];\
+         let $appMod=null,$appModP=null,{counter}$appPending=[];{wasm_decl}\
          {dispatch}{loader}\
          function appEsmSync(clear=true{selection}){{\
            if(clear)$appPending=[];\
@@ -1313,11 +1338,11 @@ pub(crate) fn runtime(plan: &Plan) -> String {
            return esmChanged;\
          }}\
          function appEsmRelease(){{\
-           {retire}const jobs=$appPending;$appPending=[];{retire_stream}\
+           {retire}{wasm_retire}const jobs=$appPending;$appPending=[];{retire_stream}\
            {release}\
              if(!prom&&({stale}hidden||resources[i]?.seq!==seq))continue;\
-             const settle=(ok,val)=>{{\
-               const cur=resources[i];if({stale}hidden||!cur||cur.seq!==seq)return;\
+             {wasm_start}const settle=(ok,val)=>{{\
+               {wasm_done}const cur=resources[i];if({stale}hidden||!cur||cur.seq!==seq)return;\
                const verdict=turn(()=>{{\
                  cur.pending=false;\
                  if(ok){{\
@@ -1332,8 +1357,8 @@ pub(crate) fn runtime(plan: &Plan) -> String {
                }}\
              }};\
              (prom||$appLoad(fnName{owner}).then(m=>{{\
-               if({stale}hidden||resources[i]?.seq!==seq)return;\
-               const fn=m[fnName];if(typeof fn!=='function')throw Error('missing export '+fnName);return {call};\
+               if({stale}hidden||resources[i]?.seq!==seq{wasm_aborted})return;\
+               const fn=m[fnName];if(typeof fn!=='function')throw Error('missing export '+fnName);return {release_call};\
              }})).then(v=>{start},e=>settle(false,e));\
            }}\
          }}"
@@ -1377,13 +1402,25 @@ pub(crate) fn wire(plan: &Plan, mut runtime: String, delivery: bool) -> Result<S
         }
         let exports = &plan.facts.app_module.exports;
         let packages = exports.iter().any(|name| plan.module_named(name).is_some());
-        if packages && runtime.contains("async function appMutationStart(") {
-            // A cancelled mutation aborts its package call.
-            runtime.patch(
-                "const call = module[appSource];",
-                "const run=module[appSource],\
-                 call=Object.hasOwn($packageCalls,appSource)?options=>run(options,(entry.controller??=new AbortController()).signal):run;",
-            )?;
+        let wasm = plan.facts.app_module.links_wasm();
+        if (packages || wasm) && runtime.contains("async function appMutationStart(") {
+            // A cancelled mutation aborts its package or compiled app call.
+            let patched = match (packages, wasm) {
+                (true, true) => {
+                    "const run=module[appSource],sig=(entry.controller??=new AbortController()).signal,\
+                     call=Object.hasOwn($packageCalls,appSource)?options=>run(options,sig):(...a)=>module['exact:with']?module['exact:with'](sig,()=>run(...a)):run(...a);"
+                }
+                (true, false) => {
+                    "const run=module[appSource],\
+                     call=Object.hasOwn($packageCalls,appSource)?options=>run(options,(entry.controller??=new AbortController()).signal):run;"
+                }
+                (false, true) => {
+                    "const run=module[appSource],sig=(entry.controller??=new AbortController()).signal,\
+                     call=(...a)=>module['exact:with']?module['exact:with'](sig,()=>run(...a)):run(...a);"
+                }
+                (false, false) => unreachable!(),
+            };
+            runtime.patch("const call = module[appSource];", patched)?;
         }
         if crate::resource::sources::app_records(plan)
             && runtime.contains("function appMutationReply(")
@@ -1429,13 +1466,8 @@ pub(crate) fn wire(plan: &Plan, mut runtime: String, delivery: bool) -> Result<S
         } else if runtime.contains("forced.clear();}") {
             runtime = runtime.replacen("forced.clear();}", "appEsmSync();forced.clear();}", 1);
         }
-        let resets = plan.facts.app_module.client.is_some() && super::client::resets(plan);
         runtime.after("function release(){", "appEsmRelease();")?;
-        if resets {
-            runtime.after("function release(){", "$clientTurn();")?;
-            runtime.after("function snapshot(){return {", "client:$clientReset,")?;
-            runtime.after("function putBack(saved){", "$clientReset=saved.client;")?;
-        }
+        super::client::wire(plan, &mut runtime)?;
         // Each gate pass starts a fresh queue. A synchronous turn during commit
         // must return the enclosing turn's jobs after releasing its own. A routed
         // blur skips release and joins its jobs to the enclosing turn instead.

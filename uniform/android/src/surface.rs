@@ -69,6 +69,12 @@ fn property(name: &str) -> String {
     value.to_string_lossy().into_owned()
 }
 
+/// Gives this thread the priority of `Process.THREAD_PRIORITY_URGENT_DISPLAY`, as the main thread can wait
+/// for it.
+pub fn hurry() {
+    setpriority(0, 0, -8);
+}
+
 /// What the thread that has the GPU is asked for.
 enum Work {
     Draw {
@@ -266,6 +272,8 @@ pub struct Look {
     pub by: [f32; 2],
     /// The colour of the box that it is for, as 0xRRGGBBAA, if the host gives one.
     pub fill: Option<u32>,
+    /// Whether it has the text fields in scrollers. The host draws them over tiles itself.
+    pub fields: bool,
 }
 
 pub struct Surface {
@@ -337,9 +345,7 @@ impl Gpu {
         let (opened, answer) = channel();
         let thread = std::thread::Builder::new().name("uniform GPU".into());
         let started = thread.spawn(move || {
-            // The number of `Process.THREAD_PRIORITY_URGENT_DISPLAY`, as the main thread can wait for
-            // this one.
-            setpriority(0, 0, -8);
+            hurry();
             // A frame that the window system draws late is seen, and a tile ahead of a scroll is not.
             let mut kept = Cache::read(cache);
             // SAFETY: The host names a file in the app's own directory for compiled code, and only
@@ -390,7 +396,7 @@ impl Gpu {
     }
 
     /// Gives the thread a frame, and gives its number.
-    fn give(&mut self, frame: Frame, new: Vec<(u32, [u32; 2])>) -> u64 {
+    pub fn give(&mut self, frame: Frame, new: Vec<(u32, [u32; 2])>) -> u64 {
         self.send(frame, new, None);
         self.given
     }
@@ -788,7 +794,7 @@ fn made(new: &[(u32, [u32; 2])], usage: TextureUsage) -> Vec<Command> {
 }
 
 /// A frame that ends textures of these numbers.
-fn ends(numbers: impl Iterator<Item = u32>) -> Frame {
+pub fn ends(numbers: impl Iterator<Item = u32>) -> Frame {
     let commands = numbers.flat_map(|at| {
         [
             Command::Destroy(Kind::TextureView, Handle::new(at, 1)),

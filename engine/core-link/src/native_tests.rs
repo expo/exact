@@ -585,7 +585,9 @@ fn android_link_checks_both_animation_bindings() {
 }
 
 #[test]
-fn open_and_baked_button_families_preserve_explicit_inheritance() {
+fn open_and_baked_families_keep_inheritance_and_the_implied_title() {
+    use exact_core::style_ir::TITLE_FAMILY;
+    use exact_core_plan::{parse_scalar_open, Declaration, StyleValue};
     let plan = contract::compile(
         r#"component App:
   state fam = "inherit"
@@ -594,27 +596,22 @@ fn open_and_baked_button_families_preserve_explicit_inheritance() {
 "#,
     )
     .unwrap();
-    let binding = plan
+    let mut binding = plan
         .bindings
         .iter()
         .find(|b| b.is_style(StyleId::FontFamily))
         .unwrap();
-    for family in ["inherit", "unset", ""] {
+    let check = |b: &BindingsRow, family, face| {
         let value = exact_plan::Value::str(family);
-        let inherited = Some(exact_core_plan::Declaration::Set(
-            exact_core_plan::StyleValue::Auto,
-        ));
-        assert_eq!(
-            crate::parse_style(&plan, &binding, &value),
-            inherited,
-            "{family}"
-        );
-        assert_eq!(
-            exact_core_plan::parse_scalar_open(&plan, &binding, &value),
-            inherited,
-            "{family}"
-        );
+        let expected = Some(Declaration::Set(face));
+        assert_eq!(crate::parse_style(&plan, b, &value), expected, "{family}");
+        assert_eq!(parse_scalar_open(&plan, b, &value), expected, "{family}");
+    };
+    for family in ["inherit", "unset", ""] {
+        check(&binding, family, StyleValue::Auto);
     }
+    binding.written = false;
+    check(&binding, "-exact-title", StyleValue::Keyword(TITLE_FAMILY));
 }
 
 #[test]
@@ -806,6 +803,11 @@ component App:
     check(&plan, [0xffffff80, 0x000000ff]);
     update(&mut plan, "rgba(1, 2, 3, .5)");
     check(&plan, [0x01020380; 2]);
+    update(
+        &mut plan,
+        "-exact-platform-color(ios systemTealColor, light-dark(#30b0c7, #40c8e0))",
+    );
+    check(&plan, [0x30b0c7ff, 0x40c8e0ff]);
     // A role has a pair on UIKit. One that follows the tint has none.
     update(&mut plan, "-exact-label");
     let links = emit_uikit(&plan, false, false, true, false).unwrap();
@@ -1032,6 +1034,7 @@ fn only_a_shrinking_text_or_a_replaceable_plan_selects_text_fit() {
         ("", false, false),
         (r#"white-space="nowrap""#, true, false),
         (r#"white-space="nowrap" text-fit="shrink 90%""#, true, true),
+        (r#"text-fit="shrink 90%""#, true, true),
     ] {
         let plan = contract::compile(&format!(
             "component App:\n  view:\n    text \"Wednesday\" {style}\n"
@@ -1212,6 +1215,30 @@ component App:
 }
 
 #[test]
+fn only_a_plan_that_calls_an_action_links_the_call() {
+    use exact_plan::code_links::ACTION_CALLS;
+    for (statements, linked) in [(1, false), (16, true)] {
+        let lets: String = (0..statements)
+            .map(|i| format!("    let n{i} = {i}\n"))
+            .collect();
+        let plan = contract::compile(&format!(
+            "component App:\n  state count = 0\n  action add:\n{lets}    count = count + 1\n  action go:\n    add()\n  view:\n    button \"Go\" press=go\n"
+        ))
+        .unwrap();
+        let archive = crate::archive_code(&plan);
+        assert_eq!(archive.links(ACTION_CALLS), linked);
+        assert!(archive.with_any_expression().links(ACTION_CALLS));
+        // Development links serve the next edit too, which can cross the limit.
+        let development = emit_module_development(&plan, false, false).unwrap();
+        assert!(development.contains(ACTION_CALLS));
+        for emit in [emit_uikit, emit_appkit] {
+            let links = emit(&plan, false, false, true, false).unwrap();
+            assert_eq!(links.contains(ACTION_CALLS), linked);
+        }
+    }
+}
+
+#[test]
 fn only_authored_swipe_groups_move_cell_insets() {
     use exact_plan::code_links::SWIPE_GROUPS;
     let group = r#"swipeContent="body" swipeTrailing=SwipeActions(ids=["save"])"#;
@@ -1272,6 +1299,11 @@ component App:
         let refusal = emit_android(&plan).expect_err("the field would stay behind");
         assert!(refusal.contains("cannot move this `input`"), "{refusal}");
     }
+    let resting = source.replace(
+        "class=Moving",
+        r#"transform="skewX(10deg)" transition="transform 0s""#,
+    );
+    emit_android(&contract::compile(&resting).unwrap()).unwrap();
     let look = source.replace(
         " class=Moving:",
         ":\n      :hover:\n        animation=\"sway 1s\"",
@@ -1312,4 +1344,157 @@ component App:
         }
     }
     assert!(admitted.is_empty(), "admitted {admitted:?}");
+}
+
+#[test]
+fn only_a_bottom_bar_links_the_sibling_lookup() {
+    use exact_plan::code_links::BOTTOM_BAR;
+    for (bar, linked) in [
+        ("", false),
+        (r##" -exact-scroll-content-inset="bottom #books""##, true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  view:
+    column position="relative" height=120:
+      scroll id="books" flex=1 -exact-scroll-content-inset="4px"
+      row position="absolute" bottom=0{bar}:
+        text "Review"
+"#
+        ))
+        .unwrap();
+        assert_eq!(crate::archive_code(&plan).links(BOTTOM_BAR), linked);
+        for emit in [emit_uikit, emit_appkit] {
+            let mut links = emit(&plan, false, false, true, false).unwrap();
+            assert_eq!(links.contains(BOTTOM_BAR), linked);
+            enable_plan_updates(&mut links);
+            assert_eq!(links.matches(BOTTOM_BAR).count(), 1);
+        }
+    }
+}
+
+#[test]
+fn apple_visibility_selects_only_hosts_that_can_empty_the_whole_box() {
+    for (element, projects) in [
+        (r#"text "Measure" visibility="hidden""#, Some(false)),
+        (
+            r#"text "Label" visibility=(open ? "visible" : "hidden")"#,
+            Some(true),
+        ),
+        (
+            r#"button "Go" visibility=(open ? "visible" : "hidden")"#,
+            Some(true),
+        ),
+        (
+            r#"column visibility=(open ? "visible" : "hidden"):
+      button "Status" press=toggle -exact-menu="status""#,
+            None,
+        ),
+        (
+            r#"column visibility=(open ? "visible" : "hidden"):
+      row role="toolbar" toolbarPlacement="bottom":
+        button "Close" press=toggle"#,
+            None,
+        ),
+        (
+            r#"column visibility=(open ? "visible" : "hidden"):
+      column navigationScroll="content""#,
+            None,
+        ),
+        (
+            r#"row role="toolbar" toolbarPlacement="bottom":
+      button "Close" press=toggle visibility=(open ? "visible" : "hidden")"#,
+            None,
+        ),
+        (
+            r#"button visibility=(open ? "visible" : "hidden"):
+      text "Caption" visibility="visible""#,
+            None,
+        ),
+        (
+            r#"column visibility="hidden":
+      input aria-label="Name""#,
+            None,
+        ),
+        (
+            r#"text:
+      text "Run" visibility=(open ? "visible" : "hidden")"#,
+            None,
+        ),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state open = true\n  action toggle:\n    open = !open\n  view:\n    {element}\n"
+        ))
+        .unwrap();
+        for emit in [emit_uikit, emit_appkit] {
+            let result = emit(&plan, false, false, true, false);
+            if let Some(expected) = projects {
+                assert_eq!(
+                    result.unwrap().contains("with_apple_visibility"),
+                    expected,
+                    "{element}"
+                );
+            } else {
+                assert!(result.is_err_and(|e| e.contains("visibility")), "{element}");
+            }
+        }
+    }
+}
+
+#[test]
+fn apple_visibility_keeps_native_tab_items_together() {
+    let source = r#"routes nav:
+  tab inbox "/"
+  tab settings "/settings"
+component App:
+  state open = true
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main navigationKey=`${top(nav).id}`:
+      column flex=1 navigationKey=`${top(nav).id}`:
+        text "Page"
+      row role="tablist":
+        row role="tab" press=pick("inbox"):
+          image "symbol:home"
+          text "Inbox"
+        row role="tab" press=pick("settings"):
+          image "symbol:settings"
+          text "Settings"
+"#;
+    for target in [
+        r#"role="tablist""#,
+        r#"role="tab""#,
+        r#"image "symbol:home""#,
+    ] {
+        let bound = source.replacen(
+            target,
+            &format!(r#"{target} visibility=(open ? "visible" : "hidden")"#),
+            1,
+        );
+        let plan = contract::compile(&bound).unwrap();
+        assert!(crate::plan_uses_native_tab_bar(&plan));
+        let result = emit_uikit(&plan, true, false, true, false);
+        assert!(result.is_err_and(|e| e.contains("visibility")), "{target}");
+        emit_appkit(&plan, true, false, true, false).unwrap();
+        let drawn = bound.replace(r#"role="tablist""#, r#"role="tablist" appearance="none""#);
+        let plan = contract::compile(&drawn).unwrap();
+        emit_uikit(&plan, true, false, true, false).unwrap();
+    }
+}
+
+#[test]
+fn only_timed_keyframes_link_the_session_clock() {
+    for (value, timed) in [("", false), ("1000", true), ("count", true)] {
+        let start = if value.is_empty() {
+            String::new()
+        } else {
+            format!(" -exact-animation-start-time={value}")
+        };
+        let plan = feedback_plan(&format!(r#"text "C" animation="breathe 1s"{start}"#));
+        assert_eq!(
+            crate::command::answer(&plan, "--has-animation-start"),
+            Some(timed)
+        );
+    }
 }

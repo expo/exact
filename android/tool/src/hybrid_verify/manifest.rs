@@ -175,6 +175,65 @@ pub(super) fn playback_tree(tree: &str) -> Result<String> {
     Ok(rest)
 }
 
+const LIBRARY_BG_SERVICE: &str = "exact.android.LibraryBackgroundService";
+const LIBRARY_BG_BOOT_PERMISSION: &str = "android.permission.RECEIVE_BOOT_COMPLETED";
+
+/// Remove the JobService and boot-completed permission added for compiled app-code background
+/// tasks after the library manifest preview, validating exact attributes (`P13`).
+pub(crate) fn library_background_tree(tree: &str) -> Result<String> {
+    let mut seen_service = false;
+    let mut seen_boot = false;
+    let mut rest = String::new();
+    let mut lines = tree.split_inclusive('\n').peekable();
+    while let Some(line) = lines.next() {
+        let service = line.starts_with("          E: service ");
+        if !service && !line.starts_with("      E: uses-permission ") {
+            rest.push_str(line);
+            continue;
+        }
+        let indent = if service { "           " } else { "       " };
+        let mut block = line.to_owned();
+        while let Some(row) = lines.next_if(|r| r.starts_with(indent)) {
+            block.push_str(row);
+        }
+        let element = if service {
+            "          E: service "
+        } else {
+            "      E: uses-permission "
+        };
+        let attr = |key| verify::attribute(&block, element, key);
+        let names = attr("name(0x01010003)");
+        let Some([value]) = names.as_deref() else {
+            rest.push_str(&block);
+            continue;
+        };
+        let name = verify::quoted(value).unwrap_or_default();
+        if service && name == LIBRARY_BG_SERVICE {
+            let perm = attr("permission(0x01010006)")
+                .and_then(|v| v.first().and_then(|s| verify::quoted(s)).map(str::to_owned));
+            let valid = block.lines().count() == 4
+                && attr("exported(0x01010010)") == Some(vec!["false"])
+                && perm.as_deref() == Some("android.permission.BIND_JOB_SERVICE");
+            reject_if!(!valid => "Unexpected library background service declaration. Rebuild the APK.");
+            reject_if!(seen_service => "Duplicate library background service declaration. Rebuild the APK.");
+            seen_service = true;
+            continue;
+        }
+        if !service && name == LIBRARY_BG_BOOT_PERMISSION {
+            reject_if!(block.lines().count() != 2 =>
+                "Unexpected RECEIVE_BOOT_COMPLETED permission declaration. Rebuild the APK.");
+            reject_if!(seen_boot =>
+                "Duplicate RECEIVE_BOOT_COMPLETED permission declaration. Rebuild the APK.");
+            seen_boot = true;
+            continue;
+        }
+        rest.push_str(&block);
+    }
+    reject_if!(!seen_service || !seen_boot =>
+        "Missing library background service or RECEIVE_BOOT_COMPLETED declaration. Rebuild the APK.");
+    Ok(rest)
+}
+
 /// Holds an app that draws with Vulkan to the one row that tells a store so.
 pub(crate) fn check_vulkan(tree: &str, required: bool) -> Result<()> {
     const ANDROID: &str = "        A: http://schemas.android.com/apk/res/android:";
@@ -198,9 +257,10 @@ pub(crate) fn check_vulkan(tree: &str, required: bool) -> Result<()> {
 
 /// Separate the library subtrees from the launcher protocol audit. Hash the same
 /// AAPT2 output at preview and verification, including nested filters and metadata.
-pub(crate) fn component_tree(tree: &str) -> (Option<[u8; 32]>, String) {
+pub(crate) fn component_tree(tree: &str) -> (Option<[u8; 32]>, String, usize) {
     let mut host = String::new();
     let mut components = Sha256::new();
+    let mut aliases = 0;
     let mut required = false;
     let mut application = false;
     let mut lines = tree.split_inclusive('\n').peekable();
@@ -235,6 +295,18 @@ pub(crate) fn component_tree(tree: &str) -> (Option<[u8; 32]>, String) {
         if queries {
             host.push_str(&block);
         }
+        if tag == Some("activity-alias") && block.lines().count() == 4 {
+            let attr = |key| verify::attribute(&block, "          E: activity-alias ", key);
+            let value = |key| attr(key)?.first().and_then(|v| verify::quoted(v));
+            if value("name(0x01010003)") == Some("exact.android.ReminderTap")
+                && value("targetActivity(0x01010202)") == Some(HYBRID_ACTIVITY)
+                && attr("exported(0x01010010)") == Some(vec!["false"])
+            {
+                aliases += 1;
+                host.push_str(&block);
+                continue;
+            }
+        }
         if tag == Some("activity") {
             let attr = |key| verify::attribute(&block, "          E: activity ", key);
             let name = attr("name(0x01010003)");
@@ -258,7 +330,11 @@ pub(crate) fn component_tree(tree: &str) -> (Option<[u8; 32]>, String) {
             // The host declares this one itself for foldables.
             let device_library =
                 tag == Some("uses-library") && !block.contains(&format!("\"{WINDOW_EXTENSIONS}\""));
-            required |= attribute
+            let metadata_file = tag == Some("meta-data")
+                && verify::attribute(&block, "          E: meta-data ", "resource(0x01010025)")
+                    .is_some_and(|values| !values.is_empty());
+            required |= metadata_file
+                || attribute
                 || permission
                 || device_library
                 || matches!(
@@ -278,11 +354,12 @@ pub(crate) fn component_tree(tree: &str) -> (Option<[u8; 32]>, String) {
             components.update(b"\n");
         }
     }
-    if required {
+    let (digest, host) = if required {
         (Some(components.finalize().into()), host)
     } else {
         (None, tree.into())
-    }
+    };
+    (digest, host, aliases)
 }
 
 /// A manifest reference must resolve to this file in every configuration.

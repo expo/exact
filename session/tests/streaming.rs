@@ -66,6 +66,9 @@ fn a_stream_from_a_thread_reaches_the_view() {
         r#"{"name":"Feed","app":{"id":"com.example.feed","name":"Feed"}}"#,
     )
     .unwrap();
+    // The data crate says that a carrier answers; this test never builds it.
+    std::fs::create_dir(app.join("data")).unwrap();
+    std::fs::write(app.join("data/Cargo.toml"), "").unwrap();
     let carrying: exact_session::Carrying = Arc::new(|_| {
         Ok(Box::new(|| {
             let mut command = std::process::Command::new(std::env::current_exe().unwrap());

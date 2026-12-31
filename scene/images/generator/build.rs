@@ -504,15 +504,13 @@ fn colour_roles(table: &Value, kernel: &Value, rust: &mut String) {
         .collect::<Vec<Value>>();
     enumeration_with_default(rust, &mut String::new(), "ColourRole", &roles, Some("none"));
     let roles = lines(fields(), |f| format!("({:?}, self.{}),", s(&f[2]), s(&f[0])));
-    w!(rust, "impl ColourRoles {{\n\
+    w!(
+        rust,
+        "impl ColourRoles {{\n\
         /// The authored property and its role, in field order.\n\
         pub fn roles(&self) -> impl Iterator<Item = (&'static str, ColourRole)> {{\n\
-        [{roles}].into_iter().filter(|&(_, role)| role != ColourRole::None)\n}}\n\
-        #[cold]\npub fn refusal(&self, reader: &str) -> Option<String> {{\n\
-        let (property, role) = self.roles().next()?;\n\
-        let name = role.name();\n\
-        let prefix = if name.starts_with(|c: char| c.is_ascii_lowercase()) {{ \"-exact-\" }} else {{ \"\" }};\n\
-        Some(format!(\"{{reader}} does not present platform colour role `{{prefix}}{{name}}` for {{property}} (node {{}}); select a reader for that role\", self.node))\n}}\n}}\n");
+        [{roles}].into_iter().filter(|&(_, role)| role != ColourRole::None)\n}}\n}}\n"
+    );
 }
 
 fn swift_traits(v: &Value) -> String {
@@ -724,6 +722,15 @@ fn main() {
     fs::write(out.join("MotionWire.swift"), motion_swift).unwrap();
     fs::copy("src/revision.rs", out.join("body-images.rs")).unwrap();
     let mut table = read_table("tables/scene.json");
+    // The Apple build tool needs the record layouts before it selects the app's sparse tables.
+    if !images && env::var_os("CARGO_FEATURE_NATIVE_HEADERS").is_some() {
+        for name in ["HoverFeedback", "FocusFeedback"] {
+            let row = list(&table["tables"]).iter().find(|row| row["name"] == name).unwrap();
+            let mut header = String::new();
+            record(&mut String::new(), &mut header, name, list(&row["fields"]), &[], &[]);
+            fs::write(out.join(format!("{name}.h")), header).unwrap();
+        }
+    }
     if !optional::named("inset_clip") {
         omit(&mut table, &["tables"], "inset_clip");
     }

@@ -369,6 +369,8 @@ describe('delivery byte table', () => {
       await writeFile(join(root, sidecar), '[]');
       await assert.rejects(verifyByteTable(root, table, read), /refusals.json changed/);
       await writeFile(join(root, sidecar), '{}');
+      await verifyByteTable(root, { ...table, onGlb: [row] }, read);
+      await assert.rejects(verifyByteTable(root, { ...table, onGlb: [{ ...row, brotli: row.brotli + 1 }] }, read), /converter byte rows differ/);
       row.gzip++;
       await assert.rejects(verifyByteTable(root, table, read), /byte table files differ/);
       row.gzip--;
@@ -734,6 +736,7 @@ const ALLOWANCES = {
   "starter-3d-stable": [19456, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and procedural PBR surface patterns, animated water, sky clouds, backlit foliage translucency, beveled/architectural Shape builders, ShadowQuality::High, horizon-based GTAO, and ContactShadows in starter-3d, and LLP 1232 multi-pass bilateral GTAO, denoised ContactShadows, capability admission, and compressed-texture pipeline updates. Bound vertex and index staging at startup and after device loss (LLP 1183.007)."],
   "vector-swarm-contract-web-nightly": [53248, "Vector Swarm compute-culled DrawIndexedIndirect overlay, exact-gpu-painter Slice 2 EXGL glyph atlas + GPU two-pass Gaussian blur WGSL, and WebCanvas2D OffscreenCanvas OS text bridge"],
   "vector-swarm-contract-web-stable": [68608, "the stable toolchain's prebuilt std with panic messages and formatting, plus Vector Swarm compute-culled DrawIndexedIndirect overlay, exact-gpu-painter Slice 2 EXGL glyph atlas + GPU two-pass Gaussian blur WGSL, and WebCanvas2D OffscreenCanvas OS text bridge"],
+  "model-preview-stable": [10240, "the lit renderer and the catalogue reader are what a previewer is for"],
   "stage-nightly": [12288, "the lit renderer, its patterns, lamps, particles and lights are what the stage is for"],
   "stage-stable": [31744, "the lit renderer, its patterns, lamps, particles and lights are what the stage is for. Bound vertex and index staging at startup and after device loss (LLP 1183.007)."],
 };
@@ -1129,12 +1132,13 @@ describe('delivery JavaScript bundling and minification', () => {
       'game/web/pages.mjs', 'game/web/device-seams.mjs', 'game/web/gamepad.mjs', 'game/web/shake.mjs',
       'game/dev/content.mjs', 'game/dev/line.mjs', 'game/dev/place.mjs',
       'game/dev/presentation.mjs',
-      'game/web/head.mjs',
+      'game/web/glb.mjs', 'game/web/head.mjs',
       'game/post/tests/linked.mjs',
       'game/web/host.mjs',
       'game/web/worker.mjs',
       'game/web/os-text.mjs',
       'game/web/refusal.mjs',
+      'game/web/convert.mjs',
       'game/web/wire.mjs',
       'game/web/record.mjs',
       'game/web/messages.json',
@@ -1168,6 +1172,7 @@ describe('delivery JavaScript bundling and minification', () => {
           './host.mjs': soundGate(await readFile('game/web/host.mjs', 'utf8'), false),
           './worker.mjs': soundGate(await readFile('game/web/worker.mjs', 'utf8'), false),
           './refusal.mjs': await readFile('game/web/refusal.mjs', 'utf8'),
+          './convert.mjs': await readFile('game/web/convert.mjs', 'utf8'),
           './wire.mjs': await readFile('game/web/wire.mjs', 'utf8'),
           './record.mjs': await readFile('game/web/record.mjs', 'utf8'),
           './ring/ring.mjs': await readFile('gpu/ring/ring.mjs', 'utf8'),

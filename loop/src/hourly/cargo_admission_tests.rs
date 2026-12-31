@@ -150,12 +150,28 @@ fn cargo_output_selectors_used_by_hourly_rows_are_admitted() {
     repo.write("target/linking-control/.keep", "");
     let cases: &[(&[&str], &str, i32)] = &[
         (
+            &["apple-tool-phone-check"],
+            r#"cargo build --help --target-dir "$EXACT_HOURLY_PRODUCTS/simulator-phone-check-release/app-code/17.0/cargo""#,
+            0,
+        ),
+        (
+            &["apple-tool-phone-check"],
+            r#"cargo build --help --target-dir "$fixture/products/simulator-phone-check-release/app-code/17.0/cargo""#,
+            125,
+        ),
+        (
+            &["android-hybrid-phone-check"],
+            r#"test "$EXACT_HOURLY_DEVICE_RECIPE" = 1 &&
+cargo build --help --target-dir "$PWD/target/android/app-code-arm64/cargo""#,
+            0,
+        ),
+        (
             &["apple-tool-scene-admission"],
             r#"cargo test --help --config "build.rustflags=['--cfg','exact_scene_admission']""#,
             0,
         ),
         (
-            &["apple-tool-scene-admission"],
+            &["apple-tool-scene-admission", "apple-tool-paste-ignored"],
             "cargo rustc --help --target-dir target/skelios/rust-admission",
             125,
         ),
@@ -167,6 +183,7 @@ fn cargo_output_selectors_used_by_hourly_rows_are_admitted() {
                 "apple-tool-canvas-registry-links", "apple-tool-delivery-simulator",
                 "apple-tool-modal-dialog-animations-ignored", "apple-tool-native-bar-ignored",
                 "apple-tool-text-styles-ignored", "apple-tool-core-products", "apple-tool-painted-back",
+                "apple-tool-paste-ignored", "apple-tool-host-apps",
             ],
             r#"product="$EXACT_HOURLY_PRODUCTS/simulator-fixture-core-release"
 directory="$product/rust-core"
@@ -175,6 +192,8 @@ mkdir -p "$directory" && cp "$published" "$snapshot" && chmod 555 "$snapshot" &&
 RUSTC_WRAPPER="$snapshot" RUSTC_WORKSPACE_WRAPPER= cargo rustc --help \
   --target-dir "$directory" --config toolchain/device/release.toml \
   --config "env.EXACT_CORE_LINKS.value=\"$product/core-links.rs\"" --config env.EXACT_CORE_LINKS.force=true \
+  --config 'env.EXACT_EVENT_STREAMS.value="event record - - 3600000 0 1"' --config env.EXACT_EVENT_STREAMS.force=true \
+  --config 'env.EXACT_DATA_ACTOR.value="feed"' --config env.EXACT_DATA_ACTOR.force=true \
   --config "build.rustflags=['--cfg','exact_core_product']" \
   --config "build.build-dir=\"$directory/inputs-$digest\"" --config "build.rustc-wrapper=\"$snapshot\"""#,
             0,
@@ -203,7 +222,7 @@ RUSTC_WRAPPER="$snapshot" RUSTC_WORKSPACE_WRAPPER= cargo rustc --help \
             125,
         ),
         (
-            &["apple-tool-app-worker"],
+            &["apple-tool-app-worker", "apple-tool-paste-ignored"],
             r#"cargo rustc --help --target-dir "$fixture/products/simulator-fixture-core-release/rust-core""#,
             125,
         ),
@@ -245,6 +264,11 @@ RUSTC_WRAPPER="$snapshot" RUSTC_WORKSPACE_WRAPPER= cargo rustc --help \
         (
             &["apple-tool-publish-device"],
             r#"cargo build --help --config env.EXACT_ANDROID_PLAN.force=true"#,
+            125,
+        ),
+        (
+            &["apple-tool-publish-device"],
+            r#"cargo build --help --config env.EXACT_EVENT_STREAMS.force=true"#,
             125,
         ),
         (
@@ -402,6 +426,21 @@ RUSTC_WRAPPER="$snapshot" RUSTC_WORKSPACE_WRAPPER= cargo rustc --help \
         (
             &["session-verify-ignored"],
             r#"env -u CARGO_TARGET_DIR cargo build --help --manifest-path "$fixture/.exact/drawing/$other/Cargo.toml" --target-dir "$fixture/.exact/drawing/target""#,
+            125,
+        ),
+        (
+            &["session-verify-ignored"],
+            "cargo build --help --target-dir target/app-code-check/caltrain/cargo",
+            0,
+        ),
+        (
+            &["session-verify-ignored"],
+            "cargo build --help --target-dir target/app-code-check/cargo",
+            125,
+        ),
+        (
+            &["session-verify-ignored"],
+            "cargo build --help --target-dir target/app-code-check/caltrain/other",
             125,
         ),
         (
@@ -1322,6 +1361,52 @@ fn isolated_checkout_requires_its_own_wrapper_snapshot() {
         "{}",
         pkg_out.log
     );
+}
+
+#[test]
+fn a_canvas_host_staged_outside_the_checkout_takes_the_wrapper_of_the_crates_it_links() {
+    let repo = Repo::new();
+    let other = Repo::new();
+    repo.write("toolchain/device/release.toml", "[profile.release]\nopt-level = 1\n");
+    published_wrapper(repo.directory.path());
+    let mut guard = Guard::new(repo.directory.path(), repo.cache.path(), true, 1).unwrap();
+    let target = repo.directory.path().canonicalize().unwrap().join("target/hourly/catalogue");
+    guard.own_target(&target);
+    let (environment, wrapper) =
+        device_snapshot(repo.directory.path(), &target.join("device-link-inputs"));
+    let staged = tempfile::tempdir().unwrap();
+    let shim = staged.path().canonicalize().unwrap().join("app/canvas-host/canvas-link");
+    std::fs::create_dir_all(shim.join("src")).unwrap();
+    std::fs::write(shim.join("src/lib.rs"), "pub fn shim() -> u8 { leaf::value() }\n").unwrap();
+    for (linked, admitted) in [(&repo, true), (&other, false)] {
+        let leaf = linked.directory.path().canonicalize().unwrap().join("leaf");
+        std::fs::write(
+            shim.join("Cargo.toml"),
+            format!(
+                "[package]\nname = \"canvas-shim\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
+                 [dependencies]\nleaf = {{ path = \"{}\" }}\n[workspace]\n",
+                leaf.display(),
+            ),
+        )
+        .unwrap();
+        let output = guard
+            .shell(
+                &format!(
+                    "CARGO_TARGET_DIR='{}' EXACT_HOURLY_NATIVE_CACHE=1 {environment}cargo rustc \
+                     --offline --release --manifest-path '{}' --lib \
+                     --config toolchain/device/release.toml {wrapper}",
+                    target.display(),
+                    shim.join("Cargo.toml").display(),
+                ),
+                Instant::now() + Duration::from_secs(30),
+            )
+            .unwrap();
+        let refused = output.code == Some(125)
+            && output.log.contains(
+                "is not the snapshot published from toolchain/device/remap-rustc for this checkout",
+            );
+        assert!(if admitted { output.success } else { refused }, "{admitted}: {}", output.log);
+    }
 }
 
 #[test]

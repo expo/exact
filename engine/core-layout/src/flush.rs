@@ -1,6 +1,7 @@
 //! Root revalidation and delta emission (`flush_at`) for `CoreLayoutDriver` (split from `lib.rs`
 //! to stay under the 1,500-line source cap).
 use super::*;
+use alloc::borrow::Cow;
 
 /// UIKit draws the buttons. A test without a host has its rules.
 pub(super) const UIKIT: bool = cfg!(any(target_os = "ios", all(test, not(exact_host_appkit))));
@@ -166,7 +167,14 @@ impl CoreLayoutDriver {
             let mut titles = None;
             if self.looks_for_titles() {
                 let mut captions = button.captions.iter().flat_map(|c| c.iter());
-                titles = captions.find_map(|id| self.reservations.get(id).cloned());
+                titles = captions.find_map(|id| {
+                    let titles = self.reservations.get(id)?;
+                    let caption = self.nodes.find(&slot_key(*id))?;
+                    Some(match caption.cased(titles) {
+                        Cow::Borrowed(_) => titles.clone(),
+                        Cow::Owned(cased) => cased.into(),
+                    })
+                });
             }
             let effective_font =
                 caption_font.unwrap_or_else(|| font_size(LayoutKind::Button, style));
@@ -352,7 +360,15 @@ impl CoreLayoutDriver {
         let mut stats = DriverStats::default();
         const MAX_PASSES: usize = 8;
         let mut released = BTreeMap::new();
-        for pass in 1..=MAX_PASSES {
+        #[cfg(exact_view_that_fits)]
+        let mut chosen = BTreeMap::new();
+        #[cfg(exact_view_that_fits)]
+        self.measure_versions(true)?;
+        // A box inside a version needs layouts of its own to be measured and to choose.
+        #[cfg(exact_view_that_fits)]
+        let mut choices = MAX_PASSES * self.choosing_depth();
+        let (mut pass, mut first) = (1, true);
+        loop {
             let res = self
                 .job
                 .txn_revalidate_roots(&root_specs, slices)
@@ -431,7 +447,7 @@ impl CoreLayoutDriver {
             }
             // The first pass's removals and geometry edits already saved each box.
             // Absolute boxes and observations can queue other slots after this point.
-            if pass == 1 {
+            if core::mem::take(&mut first) {
                 saved.end = dirty_emit.len();
             }
             if any_moved {
@@ -452,6 +468,15 @@ impl CoreLayoutDriver {
             {
                 stats.measured_leaf_questions += u64::from(res.measured_leaf_questions);
             }
+            // What reads the layout below waits for the versions that stay.
+            #[cfg(exact_view_that_fits)]
+            if choices > 0 && self.choose_versions(&mut chosen, choices == 1)? {
+                choices -= 1;
+                if choices > 0 {
+                    self.measure_versions(false)?;
+                }
+                continue;
+            }
             #[cfg(exact_native_slots)]
             let resized =
                 fit_slots && self.fit_slots(&mut root_specs, &mut dirty_emit, &mut dirty_seen);
@@ -468,7 +493,10 @@ impl CoreLayoutDriver {
             if pass == MAX_PASSES {
                 return Err(LayoutRefusalKey::UNSTABLE_INSETS);
             }
+            pass += 1;
         }
+        #[cfg(exact_view_that_fits)]
+        self.settle_versions();
         let mut i = 0;
         while let Some(&slot) = dirty_emit.get(i) {
             if i % 32 == 0 {

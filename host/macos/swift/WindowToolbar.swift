@@ -4,14 +4,56 @@ extension MacToolbarHost.ItemSpec {
   var isCommand: Bool { identifier.hasPrefix("exact.command.") }
 }
 
-final class MacSavedToolbar: NSToolbar {
+final class MacSavedToolbar: MacToolbarDisplay {
   var defaults: [NSToolbarItem.Identifier] = []
+
+  convenience init(identifier: NSToolbar.Identifier, flags: UInt32) {
+    self.init(identifier: identifier)
+    // AppKit restores the saved mode when the toolbar joins its window.
+    if let mode = DisplayMode(rawValue: UInt(flags >> 26 & 3)), mode != .default {
+      displayMode = mode
+    }
+  }
 }
 
-func macCommandDefaults(_ owner: MacToolbarHost, _ bar: NSToolbar) -> [NSToolbarItem.Identifier]? {
+func macCommandDefaults(_ owner: MacToolbarHost, _ bar: NSToolbar, restoring: Bool)
+  -> [NSToolbarItem.Identifier]?
+{
   if let saved = bar as? MacSavedToolbar { return saved.defaults }
   guard owner.toolbar.allowsUserCustomization else { return nil }
-  return owner.items.filter(\.isCommand).map { NSToolbarItem.Identifier($0.identifier) }
+  let commands = owner.items.filter(\.isCommand).map { NSToolbarItem.Identifier($0.identifier) }
+  // A reset removes omitted items, even immovable ones, and search loses its editor when it
+  // is installed again. The palette also draws this set.
+  return restoring ? owner.pageItems(commands) : commands
+}
+
+/// Stands in for a live item in the palette's picture of the default set.
+/// Copying the item can detach its control or its field editor.
+@MainActor func macItemPreview(_ item: NSToolbarItem) -> NSToolbarItem {
+  let id = item.itemIdentifier
+  let preview =
+    item is NSSearchToolbarItem
+    ? NSSearchToolbarItem(itemIdentifier: id) : NSToolbarItem(itemIdentifier: id)
+  if let tabs = item.view as? NSSegmentedControl {
+    // AppKit's picture leaves out the selected segment, so the copy selects none.
+    let copy = NSSegmentedControl()
+    copy.segmentCount = tabs.segmentCount
+    for index in 0..<tabs.segmentCount {
+      copy.setLabel(tabs.label(forSegment: index) ?? "", forSegment: index)
+      copy.setImage(tabs.image(forSegment: index), forSegment: index)
+      copy.setEnabled(tabs.isEnabled(forSegment: index), forSegment: index)
+    }
+    preview.view = copy
+  } else if let mark = item.view as? NSImageView, let image = mark.image {
+    let copy = NSImageView(image: image)
+    copy.contentTintColor = mark.contentTintColor
+    copy.setAccessibilityElement(mark.isAccessibilityElement())
+    preview.view = copy
+  }
+  preview.label = item.label
+  preview.paletteLabel = item.label
+  preview.visibilityPriority = item.visibilityPriority
+  return preview
 }
 
 @MainActor func macCommandItem(
@@ -46,6 +88,9 @@ private func updateCommand(
   MainActor.assumeIsolated {
     macApplyPriority(item, spec.flags)
     owner.configureAction(item, spec, spoken: spec.detail)
+    if spec.selected {
+      (item.view as? NSButton)?.action = #selector(owner.pressSelected(_:))
+    }
   }
 }
 
@@ -149,13 +194,10 @@ private final class MacPageToolbar: NSToolbar {
       }
     }
     presented = owner.items
-    let start = macSidebarItems(owner) ?? []
-    let back = owner.showBackButton ? [MacToolbarHost.backId] : []
     let commands = saved.items.map(\.itemIdentifier).filter { id in
       presented.contains { $0.isCommand && $0.identifier == id.rawValue }
     }
-    let page = owner.identifiers.filter { !$0.rawValue.hasPrefix("exact.command.") }
-    reconcile(self, start + back + commands + page)
+    reconcile(self, owner.pageItems(commands))
     centeredItemIdentifiers = Set(owner.segments.map(\.itemIdentifier))
   }
 
@@ -175,8 +217,20 @@ private final class MacPageToolbar: NSToolbar {
 }
 
 extension MacToolbarHost {
+  // AppKit toggles before dispatch. Only a change in the scene can release the button.
+  @objc fileprivate func pressSelected(_ button: NSButton) {
+    button.state = .on
+    handleItem(button)
+  }
+
   func toolbarImmovableItemIdentifiers(_ toolbar: NSToolbar) -> Set<NSToolbarItem.Identifier> {
     Set(toolbar.items.map(\.itemIdentifier).filter { !$0.rawValue.hasPrefix("exact.command.") })
+  }
+
+  /// The commands among the controls of the sidebar and the page.
+  fileprivate func pageItems(_ commands: [NSToolbarItem.Identifier]) -> [NSToolbarItem.Identifier] {
+    (macSidebarItems(self) ?? []) + (showBackButton ? [Self.backId] : []) + commands
+      + identifiers.filter { !$0.rawValue.hasPrefix("exact.command.") }
   }
 
   var savedToolbar: NSToolbar { (toolbar as? MacPageToolbar)?.saved ?? toolbar }

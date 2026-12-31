@@ -3,6 +3,7 @@
 //! own layout other than the space above and below it and whether it shows,
 //! written on it or given by its class.
 
+use crate::folder::Folder;
 #[path = "../../../../plan/tests/support/digests.rs"]
 mod digests;
 
@@ -610,8 +611,7 @@ component Deck:
 "#
         )
     };
-    let dir = std::env::temp_dir().join(format!("exact-mac-sidebar-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     let compile = |style: &str, host: &str| {
         std::fs::write(&path, source(style)).unwrap();
@@ -623,6 +623,25 @@ component Deck:
             Ok(contract::PortCompiled::Ordinary(plan, _)) => plan,
             Ok(_) => panic!("{host} has another plan"),
             Err(errors) => panic!("{host}: {errors:?}"),
+        };
+        let plan = if host == "macos" {
+            use exact_plan::{Plan, Value};
+            contract::check(&plan).unwrap();
+            let baked = contract::bake(plan, ()).unwrap();
+            let size = Plan::SIDEBAR_SIZE;
+            let row = baked
+                .resources
+                .iter()
+                .find(|r| baked.str(r.name) == size)
+                .unwrap();
+            assert_eq!(row.initial.len, 0);
+            let snapshot = exact_core_engine::project_static_snapshot(&baked, &[]).unwrap();
+            let medium = Value::record(vec![Value::Bool(false); 2]);
+            assert_eq!(snapshot.resource(size), Some(&medium));
+            assert!(!snapshot.resource_is_placeholder(size));
+            baked
+        } else {
+            plan
         };
         let links: Vec<_> = plan
             .nodes
@@ -640,7 +659,11 @@ component Deck:
         (
             exact_core_plan::presentation::has_grouped_rows(&plan),
             images.count(),
-            height == Some(exact_plan::Value::Number(32.0)),
+            height.is_none()
+                && plan
+                    .resources
+                    .iter()
+                    .any(|r| plan.str(r.name) == exact_plan::Plan::SIDEBAR_SIZE),
         )
     };
     assert_eq!(look("ios"), (true, 3, false));
@@ -649,5 +672,4 @@ component Deck:
         assert!(compile("sidebar", host).is_err(), "{host}");
         assert!(compile("inset-grouped", host).is_ok(), "{host}");
     }
-    std::fs::remove_dir_all(dir).unwrap();
 }

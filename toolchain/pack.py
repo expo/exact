@@ -358,19 +358,23 @@ def stage_module_guide(core, tracked):
     # Keep the example paths relative to the guide, including its widget links.
     guides = {
         "modules/AUTHORING.md", "modules/packages/calls/README.md", "apps/shop/app.contract",
+        "modules/schema/src/local/install/audio/drill.contract",
         "modules/schema/src/local/install/audio/practice.contract",
         "modules/schema/src/local/install/documents/editor.contract",
         "modules/schema/src/local/install/documents/text.contract",
+        "modules/schema/src/local/install/fit-actions/Provider.swift",
         "modules/schema/src/local/install/maps/metro.contract",
         "modules/schema/src/local/install/microphone/clap-along.contract",
         "modules/schema/src/local/install/microphone/clap-along.ts",
         "modules/schema/src/local/install/midi/play-along.contract",
+        "modules/schema/src/local/install/reading-editor/readings.contract",
         "modules/schema/src/local/install/reading-text/sentence.contract",
         "modules/schema/src/local/install/speech/commands.contract",
         "toolchain/README.md", "toolchain/guides/store.md",
         "android/hybrid/tests/assistive/README.md", "android/hybrid/tests/apps.rs",
         "android/hybrid/tests/jvm/SupabaseTest.kt",
-        "llp/1172.008.002-reusing-the-native-host.rfc.md",
+        "llp/1172.008.002-reusing-the-native-host.rfc.md", "apple/embedding/SceneSurface.swift",
+        "apple/tool/tests/typography/MacSceneProbe.swift",
     }
     examples = (
         "apps/live-video/", "apps/process-identity/", "apps/shop/modules/", "apps/stocktake/",

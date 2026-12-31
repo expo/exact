@@ -7,7 +7,7 @@ use exact_plan::{ArmsId, BindingKind, EventKind, NodesId, Opcode, Stdlib};
 use serde_json::{json, Value};
 use std::{
     cell::RefCell,
-    collections::{BTreeMap, HashMap},
+    collections::{hash_map::Entry, BTreeMap, HashMap},
 };
 
 #[derive(Clone, Copy)]
@@ -31,6 +31,7 @@ pub(crate) struct Shapes {
 /// the values they had when the view prepared the record.
 #[derive(Default)]
 pub(crate) struct ViewFunctions {
+    prefix: String,
     bodies: Vec<String>,
     interned: HashMap<(String, String), String>,
     action_uses: Option<HashMap<exact_plan::Code, usize>>,
@@ -83,25 +84,53 @@ impl ViewFunctions {
         let (declarations, names) = shared_constants(literals, "j", self.bodies.len());
         for body in self.bodies.iter_mut().chain([view]) {
             if body.contains('\0') {
-                *body = body
-                    .split('\0')
-                    .enumerate()
-                    .map(|(i, part)| {
-                        if i % 2 == 0 {
-                            part
-                        } else {
-                            names.get(part).map_or(part, String::as_str)
+                let mut text = String::with_capacity(body.len());
+                for (i, part) in body.split('\0').enumerate() {
+                    let name = names.get(part).filter(|_| i % 2 == 1);
+                    let fields = part.strip_prefix('{').and_then(|p| p.strip_suffix('}'));
+                    match (name, fields) {
+                        (Some(name), _) => text.push_str(name),
+                        // An unshared record needs no object of its own to spread.
+                        (None, Some(fields)) if i % 2 == 1 && text.ends_with("...") => {
+                            text.truncate(text.len() - "...".len());
+                            text.push_str(fields);
                         }
-                    })
-                    .collect();
+                        _ => text.push_str(part),
+                    }
+                }
+                *body = text;
             }
         }
         self.bodies.extend(declarations);
     }
 
+    pub fn with_prefix(prefix: String) -> Self {
+        Self {
+            prefix,
+            ..Self::default()
+        }
+    }
+
+    pub fn merge_from(&mut self, other: Self) {
+        if other.retained && !self.retained {
+            self.retained = true;
+            self.bodies.extend(other.bodies);
+        } else if other.retained && self.retained {
+            let retained_decl = crate::tokens::retained(true);
+            for b in other.bodies {
+                if b != retained_decl {
+                    self.bodies.push(b);
+                }
+            }
+        } else {
+            self.bodies.extend(other.bodies);
+        }
+        self.literals |= other.literals;
+    }
+
     pub fn constant(&mut self, value: &str, template: Option<&mut String>) -> String {
         let prefix = template.as_ref().map_or("j", |_| "routeMemberTable");
-        let name = format!("{prefix}{}", self.bodies.len());
+        let name = format!("{prefix}{}{}", self.prefix, self.bodies.len());
         let declaration = format!("const {name}={value};");
         if let Some(template) = template {
             template.push_str(&declaration);
@@ -112,12 +141,13 @@ impl ViewFunctions {
 
     pub fn declare(&mut self, params: &str, body: &str) -> String {
         let key = (params.to_owned(), body.to_owned());
-        if let Some(existing) = self.interned.get(&key) {
-            return existing.clone();
-        }
-        let name = format!("j{}", self.bodies.len());
+        let name = match self.interned.entry(key) {
+            Entry::Occupied(entry) => return entry.get().clone(),
+            Entry::Vacant(entry) => entry
+                .insert(format!("j{}{}", self.prefix, self.bodies.len()))
+                .clone(),
+        };
         self.declare_named(&name, params, body);
-        self.interned.insert(key, name.clone());
         name
     }
 
@@ -549,7 +579,7 @@ impl Shapes {
         let value = choose(site.stringify, "String(env[0])", "env[0]");
         let count = if dev { "$work.bindings++;" } else { "" };
         let read = self.row_function(&format!("{count}return {value}"));
-        format!("kept('binding:'+s[3],k,[{slot}],{read},s)")
+        format!("kept(s[3],k,[{slot}],{read},s)")
     }
     pub fn data(&self) -> String {
         if self.groups.is_empty() {

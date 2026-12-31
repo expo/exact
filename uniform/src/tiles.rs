@@ -31,8 +31,8 @@ const SHORTEST: i32 = 128;
 /// How far ahead of a scroll, in parts of the view, pictures are wanted once it has begun.
 const WANTED: f32 = 1.;
 /// How far from the screen, in parts of it, a picture that comes later is worth lowering the page
-/// for. That is before a tile there is drawn.
-const LATE: f32 = 2.;
+/// for. It is wanted no sooner. A host that decodes further ahead has others by then, which come with it.
+const LATE: f32 = WANTED;
 /// How many plans a tile on the screen shows what it did before while a picture is not there.
 const PATIENCE: u8 = 12;
 
@@ -396,9 +396,7 @@ impl Tiles {
         pictures: &Pictures,
         scrolled: impl Fn(u32) -> [i32; 2],
     ) -> bool {
-        let is_here = |lack: &&Lack| pictures.size(&lack.source).is_some();
-        let mut here = self.lacks.iter().filter(is_here).peekable();
-        if here.peek().is_none() {
+        if self.lacks.is_empty() {
             return false;
         }
         let page = Placed {
@@ -410,13 +408,25 @@ impl Tiles {
         };
         let placed = placed_in(&self.renderer.groups, page, scrolled);
         let screen = [size.width as f32, size.height as f32];
-        here.any(|lack| placed[lack.group].away(lack.edges, screen) <= LATE)
+        let is_near = |lack: &&Lack| placed[lack.group].away(lack.edges, screen) <= LATE;
+        let mut near = self.lacks.iter().filter(is_near);
+        near.any(|lack| pictures.size(&lack.source).is_some())
     }
 
     /// The pixels of a picture, as [`RasterKey::resample`] makes them.
     pub fn give(&mut self, key: RasterKey, pixels: Bytes) {
         self.rests = false;
         self.renderer.give(key, pixels);
+    }
+
+    /// Whether it has a picture.
+    pub fn has(&self, key: &RasterKey) -> bool {
+        self.renderer.has(key)
+    }
+
+    /// Adds to a frame what frees the textures of a picture that no page shows again.
+    pub fn end_picture(&mut self, number: u32, frame: &mut Frame) {
+        self.renderer.end_picture(number, frame);
     }
 
     /// Takes a picture in memory of the host's, as [`Renderer::lend`] does.
@@ -593,9 +603,9 @@ impl Tiles {
                     || !shows && !passes.is_empty()
             });
             if waits || missing {
-                for picture in pictures {
-                    if needs.insert(picture) && !self.renderer.has(&picture) {
-                        plan.wanted.push(picture);
+                for picture in &pictures {
+                    if needs.insert(*picture) && !self.renderer.has(picture) {
+                        plan.wanted.push(*picture);
                     }
                 }
             }
@@ -608,6 +618,9 @@ impl Tiles {
                 continue;
             }
             kept.waited = 0;
+            for picture in &pictures {
+                self.renderer.make_wash(picture);
+            }
             let (sides, within, pass) = self.compose(cell);
             let look = Look {
                 hash: wants,
@@ -943,6 +956,9 @@ impl Tiles {
         let [mut offset, mut from] = [[0; 2]; 2];
         let mut clip = self.screen();
         let mut round = None;
+        if M::TILES == 1 {
+            from = self.corner;
+        }
         if let Some(scroller) = plane.scroller {
             let Placed {
                 offset: by,
@@ -1018,7 +1034,7 @@ impl Tiles {
             .max(SHORTEST.min(long));
             // A view that the keyboard makes shorter or longer at each refresh keeps the length of its
             // tiles, so that they are not all drawn again.
-            let before = moved.sides[axis].filter(|_| divided);
+            let before = moved.sides[axis].filter(|_| divided && M::TILES > 1);
             let side = before
                 .filter(|&side| side <= 2 * fits && fits <= 2 * side)
                 .unwrap_or(fits);

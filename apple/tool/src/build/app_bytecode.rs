@@ -47,15 +47,9 @@ pub(super) fn admit_origin(plan: &Plan, map: &SourceMap) -> super::Result<()> {
 /// select the store. A precompiled module can be older than the names that `app.json` and the
 /// plan reserve now, and `app.ts` can import a file that the check of the Contract does not read.
 /// `host` names the platform in a refusal of a presence policy.
-pub fn admit_kept(
-    host: &str,
-    bytes: &[u8],
-    reserved: &Reservations,
-    actor: &[String],
-) -> Result<(), String> {
+pub fn admit_kept(host: &str, bytes: &[u8], reserved: &Reservations) -> Result<(), String> {
     let kept = &exact_js_ibex::secret_grants(bytes).unwrap_or_default();
     return_if!(kept.is_empty() => Ok(()));
-    reject_if!(!actor.is_empty() => "A dataActor cannot load `exact:secrets`.");
     let names = kept
         .iter()
         .filter_map(|line| line.split_whitespace().nth(1));
@@ -65,6 +59,15 @@ pub fn admit_kept(
     exact_js_ts_build::unapplied_policy(host, kept).map_or(Ok(()), Err)
 }
 
+pub fn admit_account_actor(bytes: &[u8]) -> Result<(), String> {
+    reject_if!(super::app_secrets(Some(bytes)) =>
+        "An account dataActor cannot load `exact:secrets`. The account keeps the login and adds it to requests at the issuer origin. Remove the import.");
+    if super::app_upload(Some(bytes)) || super::app_download(Some(bytes)) {
+        return Err("An account dataActor cannot transfer files. Remove exactBodyFrom and exactBodyTo and use an in-memory body.".into());
+    }
+    Ok(())
+}
+
 /// Select one byte stream for both the delivery manifest and the installed carrier.
 pub fn resolve(
     dir: &Path,
@@ -72,6 +75,17 @@ pub fn resolve(
     map: &SourceMap,
     development: bool,
     resident: bool,
+) -> Result<Option<Vec<u8>>, String> {
+    resolve_for_host(dir, plan, map, development, resident, false)
+}
+
+pub(super) fn resolve_for_host(
+    dir: &Path,
+    plan: &Plan,
+    map: &SourceMap,
+    development: bool,
+    resident: bool,
+    host_answers: bool,
 ) -> Result<Option<Vec<u8>>, String> {
     // Only an account collection can supply app sources on iOS.
     let store = exact_js_ts_build::secret_store("ios", map.collection_source().is_some());
@@ -129,22 +143,23 @@ pub fn resolve(
             &reserved,
             direct_surface.as_ref(),
         )?;
-        admit_kept(store, &bytes, &reserved, &actor).map_err(|why| format!("app.ts: {why}"))?;
-        if map.collection_source().is_some()
-            && !actor.is_empty()
-            && (super::app_http(Some(&bytes)) || super::app_socket(Some(&bytes), &actor))
-        {
-            return Err("An iOS account dataActor cannot use fetch or WebSocket. Use a declared HTTP source and pass its result to the actor.".into());
+        admit_kept(store, &bytes, &reserved).map_err(|why| format!("app.ts: {why}"))?;
+        if map.collection_source().is_some() && !actor.is_empty() {
+            admit_account_actor(&bytes)?;
         }
         return Ok(Some(bytes));
     }
     if !authored && (!sources.is_empty() || own.is_empty()) && sidecar.is_file() {
-        let bytes = fs::read(&sidecar).map_err(|e| format!("read {}: {e}", sidecar.display()))?;
-        admit_kept(store, &bytes, &reserved()?, &actor)
+        let bytes = if host_answers {
+            super::EmbeddedSwift::read_bytecode(&sidecar, plan)?
+        } else {
+            fs::read(&sidecar).map_err(|e| format!("read {}: {e}", sidecar.display()))?
+        };
+        admit_kept(store, &bytes, &reserved()?)
             .map_err(|why| format!("app.ibc keeps a secret this app cannot give it. {why}"))?;
         return Ok(Some(bytes));
     }
-    if !sources.is_empty() && !(development && resident) {
+    if !host_answers && !sources.is_empty() && !(development && resident) {
         let flavor = if development {
             "standalone development"
         } else {

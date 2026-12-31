@@ -28,7 +28,7 @@
 //! A named rectangle is a record's ([`RECT`] bytes), its place in layer pixels.
 //! The rows of named rectangles take them in row order, each after the last.
 
-use crate::model_picture::{Encoding, EncodingSet};
+use crate::model_picture::{pool, Encoding, EncodingSet, POOLS};
 use crate::record::{cell, product, put_rect, rect_from, sized, u32_at, u64_at};
 use crate::record::{ReadSeed, Rect, Refused, Sampling, Seeded, RECT};
 use crate::Kind;
@@ -115,7 +115,7 @@ impl<'a> Catalogue<'a> {
     /// emitting a clean single-encoding v1 catalogue with any `EXCV1` trailer
     /// stripped (LLP 1232.006 D2).
     ///
-    /// For each of the 6 `(size_class, srgb)` model-picture pools independently,
+    /// For each `(size_class, srgb)` model-picture pool independently,
     /// selects the first encoding in [`Encoding::PRIORITY`] that is both present in
     /// `supported` and available for every `ModelPicture` entry in that pool.
     /// Returns [`Refused::UnsupportedEncoding`] (`E0839`) if no encoding qualifies.
@@ -551,8 +551,7 @@ pub fn digests(bytes: &[u8]) -> Result<Vec<u64>, Refused> {
 }
 
 fn pool_of_row(row: &[u8]) -> usize {
-    let size = u32_at(row, 48);
-    (size.trailing_zeros() - 8) as usize + if row[32] == 1 { 0 } else { 3 }
+    pool(u32_at(row, 48), row[32] == 1)
 }
 
 fn base_len(bytes: &[u8]) -> Result<usize, Refused> {
@@ -614,14 +613,14 @@ fn variant_slice(tail: &[u8]) -> Result<(usize, &[u8]), Refused> {
 }
 
 /// Validates all `EXCV1` variant rows against `cat` in a single `O(rows + variants)` pass,
-/// returning `(pool_has, pool_common)` bitmasks across the 6 `(size_class, srgb)` pools.
+/// returning `(pool_has, pool_common)` bitmasks across the `(size_class, srgb)` pools.
 fn validate_variants(
     cat: &Catalogue<'_>,
     var_count: usize,
     var_bytes: &[u8],
-) -> Result<([bool; 6], [u8; 6]), Refused> {
-    let mut pool_has = [false; 6];
-    let mut pool_common = [EncodingSet::ALL.bits(); 6];
+) -> Result<([bool; POOLS], [u8; POOLS]), Refused> {
+    let mut pool_has = [false; POOLS];
+    let mut pool_common = [EncodingSet::ALL.bits(); POOLS];
     let mut v_idx = 0usize;
     let mut prev: Option<(u64, u8)> = None;
     for i in 0..cat.len() {
@@ -699,8 +698,8 @@ fn select_encoding(bytes: &[u8], supported: EncodingSet) -> Result<Vec<u8>, Refu
     let cat = Catalogue::read(base)?;
     let (var_count, var_bytes) = variant_slice(&bytes[base_len..])?;
     let (pool_has, pool_common) = validate_variants(&cat, var_count, var_bytes)?;
-    let mut chosen = [Encoding::Rgba8; 6];
-    for p in 0..6 {
+    let mut chosen = [Encoding::Rgba8; POOLS];
+    for p in 0..POOLS {
         if !pool_has[p] {
             continue;
         }

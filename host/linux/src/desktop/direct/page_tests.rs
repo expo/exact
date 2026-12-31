@@ -41,6 +41,7 @@ impl Window {
             streams: String::new(),
             settings,
             seen: Default::default(),
+            turns: None,
             entry: LaunchUrl::default(),
             #[cfg(feature = "commands")]
             commands: false,
@@ -50,7 +51,8 @@ impl Window {
             input: input.clone(),
             events,
         };
-        let symbols = api::Images::symbols(&plan).unwrap();
+        // A page with other pictures shows none of them here.
+        let symbols = api::Images::symbols(&plan).unwrap_or_default();
         let start = worker::work::<false, (), ()>(plan, false, Default::default(), |_| {
             Ok((symbols, (), ()))
         });
@@ -288,6 +290,29 @@ fn seeded_partial_painting_leaves_the_pixels_of_a_full_repaint() {
         window.host.resize(280, 200, scale).unwrap();
         window.next();
     }
+}
+
+#[test]
+fn seeded_a_touchpad_moves_and_flings_the_page_as_gtk_does() {
+    let mut window = Window::open(CARDS, ONE);
+    let mut swipe = |pixels, time, ended| {
+        let travel = Travel {
+            pixels,
+            time,
+            ended,
+            finger: true,
+            ..Travel::default()
+        };
+        window.host.wheel(100., 150., travel);
+        window.host.offsets.values().copied().sum::<f64>()
+    };
+    let moved = [0, 10, 20].map(|time| swipe(4., time, false));
+    assert_eq!(moved, [10., 20., 30.]);
+    // A finger on the display holds the page.
+    swipe(0., 20, true);
+    assert!(window.host.fling.is_some());
+    window.host.drag(100., 150., 4., 30);
+    assert_eq!(window.host.offsets.values().copied().sum::<f64>(), 34.);
 }
 
 #[test]
@@ -546,6 +571,56 @@ fn seeded_a_click_lands_on_what_the_page_showed_before_it_scrolled() {
     window.host.scroll_by(10., 100., Amount::Pixels(60.));
     window.click(10., 70.);
     assert_eq!(window.pixel(300, 10), 0x0000aa);
+}
+
+/// The pictures of a page wait until they are near what shows, so the worker needs to know where the
+/// page and each scroller are.
+#[test]
+fn seeded_a_page_with_pictures_tells_each_quarter_of_the_window_that_it_scrolls() {
+    for picture in [true, false] {
+        let source = r##"component App
+  view
+    column
+      scroll height=200 flex-shrink=0
+        view height=900 flex-shrink=0
+        PICTURE
+      view height=900 flex-shrink=0
+"##;
+        let image = "image \"https://photos.example/a.jpg\" width=40 height=40 flex-shrink=0";
+        let view = "view width=40 height=40 flex-shrink=0";
+        let source = source.replace("PICTURE", if picture { image } else { view });
+        let mut window = Window::open(&source, 1);
+        assert_eq!(window.host.frame.pictured, picture);
+        let (input, sent) = mpsc::channel();
+        let worker = std::mem::replace(&mut window.host.input, input);
+        let mut told = |window: &mut Window, y, by| {
+            window.host.scroll_by(20., y, Amount::Pixels(by));
+            let mut told = Vec::new();
+            for action in sent.try_iter() {
+                match action {
+                    Action::Page(at) => told.push(("page", at[1])),
+                    Action::Scrolled(_, at) => told.push(("scroller", at.unwrap()[1])),
+                    _ => {}
+                }
+            }
+            told
+        };
+        // A quarter of the window is 60 pixels.
+        let steps = [
+            told(&mut window, 20., 50.),
+            told(&mut window, 20., 20.),
+            told(&mut window, 20., 50.),
+            told(&mut window, 220., 100.),
+        ];
+        let all = [
+            vec![],
+            vec![("scroller", 70.)],
+            vec![],
+            vec![("page", 100.)],
+        ];
+        assert_eq!(steps, if picture { all } else { Default::default() });
+        window.host.input = worker;
+    }
 }
 
 #[test]
@@ -1075,6 +1150,35 @@ fn a_hidden_control_outside_a_group_keeps_the_focus() {
     window.next();
     assert!(window.host.frame.controls.iter().any(|c| c.hidden));
     assert_eq!(window.host.focused, Some(hit));
+}
+
+#[test]
+fn radio_arrows_press_once_and_leave_other_buttons_their_keys_on_wayland() {
+    let mut window = Window::open(crate::desktop::groups::RADIOS, 1);
+    window.host.window_focus(true);
+    window.host.focus(window.find("Before"));
+    let pressed = |window: &mut Window, log: &str| {
+        while !window.host.frame.controls.iter().any(|c| c.title == log) {
+            window.next();
+        }
+    };
+    window.key("Tab");
+    assert_eq!(window.host.focused, window.find("B"));
+    window.key("Right");
+    pressed(&mut window, "Picked A");
+    assert_eq!(window.host.focused, window.find("A"));
+    for (key, label) in [
+        ("Tab", "More"),
+        ("shift+Tab", "A"),
+        ("Tab", "More"),
+        ("Down", "C"),
+    ] {
+        window.key(key);
+        assert_eq!(window.host.focused, window.find(label), "{key}");
+    }
+    window.key("Right");
+    pressed(&mut window, "Picked A D");
+    assert_eq!(window.host.focused, window.find("D"));
 }
 
 #[test]

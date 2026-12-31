@@ -7,10 +7,10 @@ use std::collections::BTreeMap;
 impl Parser<'_> {
     fn layout_dimension(&mut self) -> R<String> {
         if let TokenKind::Ident(word) = self.peek_kind() {
-            if crate::LAYOUT_MEASURES.contains(&word.as_str()) {
+            if crate::LAYOUT_MEASURES.contains(&word.as_ref()) {
                 let word = word.clone();
                 self.next();
-                return Ok(word);
+                return Ok(word.to_string());
             }
         }
         self.err(

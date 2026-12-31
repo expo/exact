@@ -1,16 +1,15 @@
 use crate::{
+    Activity, AnswerValue, Asked, Failure, Library, Message, Reply, Request, Services, Table,
+    Token, Waker,
     batch::{self, Events, Work},
-    Asked, Failure, Library, Message, Reply, Request, Services, Table, Token, Waker,
+    service_ops::{ServiceError, ServiceOp, ServiceReply, ServiceWork},
 };
 use exact_library_abi::{Batch, Bytes};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::c_void,
-    sync::mpsc::Receiver,
+    sync::{Arc, mpsc::Receiver},
 };
-
-/// The bytes that one library may keep.
-const KEPT: usize = 256 << 20;
 
 struct Call {
     /// `None` once nobody waits for the call.
@@ -24,10 +23,11 @@ struct Opening {
     calls: BTreeMap<u64, Call>,
     /// The call of each request whose reply has not come.
     requests: BTreeMap<u64, u64>,
+    /// The call (or `SESSION`) that owns each active timer id.
+    timers: BTreeMap<u64, u64>,
     last_request: u64,
     last_handle: u64,
     kept: BTreeMap<u64, Table>,
-    kept_bytes: usize,
     events: Events,
     dropped: BTreeSet<u64>,
     /// Whether to run a turn even without events.
@@ -40,6 +40,7 @@ pub(crate) struct Worker<S> {
     library: Library,
     services: S,
     waker: &'static Waker,
+    activity: Arc<Activity>,
     openings: u64,
     opening: Option<Opening>,
     failed: bool,
@@ -48,11 +49,17 @@ pub(crate) struct Worker<S> {
 }
 
 impl<S: Services> Worker<S> {
-    pub fn new(library: Library, services: S, waker: &'static Waker) -> Self {
+    pub fn new(
+        library: Library,
+        services: S,
+        waker: &'static Waker,
+        activity: Arc<Activity>,
+    ) -> Self {
         Self {
             library,
             services,
             waker,
+            activity,
             openings: 0,
             opening: None,
             failed: false,
@@ -61,20 +68,29 @@ impl<S: Services> Worker<S> {
     }
 
     pub fn run(mut self, inbox: &Receiver<Message>) {
+        let mut taken = 0usize;
         loop {
             let ready = |opening: &Opening| opening.again || !opening.events.is_empty();
             if !self.opening.as_ref().is_some_and(ready) {
+                if taken > 0 {
+                    self.activity.finish(taken);
+                    taken = 0;
+                }
                 let Ok(message) = inbox.recv() else { break };
+                taken += 1;
                 if !self.take(message) {
                     break;
                 }
             }
             // One message at least, so that a library with full batches still hears that it closes.
             while let Ok(message) = inbox.try_recv() {
+                taken += 1;
                 if !self.take(message) {
-                    return self.close("the session closed");
+                    self.close("the session closed");
+                    self.activity.clear();
+                    return;
                 }
-                if (self.opening.as_ref()).is_some_and(|opening| opening.events.is_full()) {
+                if (self.opening.as_ref()).is_some_and(|opening| opening.events.is_chunk_ready()) {
                     break;
                 }
             }
@@ -83,6 +99,7 @@ impl<S: Services> Worker<S> {
             }
         }
         self.close("the session closed");
+        self.activity.clear();
     }
 
     fn take(&mut self, message: Message) -> bool {
@@ -98,11 +115,50 @@ impl<S: Services> Worker<S> {
                 }
             }
             Message::Reply(token, reply) => self.reply(token, reply),
+            Message::TimerFired(opening_num, timer_id) => {
+                if let Some(opening) = &mut self.opening {
+                    if opening.number == opening_num && opening.timers.remove(&timer_id).is_some() {
+                        opening.events.timer_fired(timer_id);
+                    }
+                }
+            }
+            Message::Life(opening_opt, event) => {
+                if let Some(opening) = &mut self.opening {
+                    if opening_opt.is_none_or(|n| n == opening.number) {
+                        opening.events.life(event);
+                    }
+                }
+            }
+            Message::FileChanged(opening_num, event) => {
+                if let Some(opening) = &mut self.opening {
+                    if opening.number == opening_num {
+                        opening.events.file_changed(event);
+                    }
+                }
+            }
+            Message::ServiceReply(token, reply) => {
+                if let Some(opening) = &mut self.opening {
+                    if opening.number == token.opening
+                        && opening.requests.remove(&token.request).is_some()
+                    {
+                        opening.events.service_reply(
+                            token.request,
+                            reply,
+                            &mut opening.last_handle,
+                        );
+                    }
+                }
+            }
             Message::Wake(number) => {
                 self.waker.heard();
                 if let Some(opening) = &mut self.opening {
                     opening.again |= opening.number == number;
                 }
+            }
+            Message::Reset(why) => {
+                self.failed = false;
+                self.ended = None;
+                self.close(&why);
             }
             Message::Close => return false,
         }
@@ -155,10 +211,10 @@ impl<S: Services> Worker<S> {
             number: self.openings,
             calls: BTreeMap::new(),
             requests: BTreeMap::new(),
+            timers: BTreeMap::new(),
             last_request: 0,
             last_handle: 0,
             kept: BTreeMap::new(),
-            kept_bytes: 0,
             events,
             dropped: BTreeSet::new(),
             again: false,
@@ -182,23 +238,45 @@ impl<S: Services> Worker<S> {
     fn turn(&mut self) {
         let opening = self.opening.as_mut().expect("an open library");
         opening.again = false;
-        let events = std::mem::take(&mut opening.events);
+        let mut events = std::mem::take(&mut opening.events);
+        if let Some(sample) = self.services.clock() {
+            events.prepend_clock(sample);
+        }
         let dropped = std::mem::take(&mut opening.dropped);
         match opening.run(&self.library, &events) {
             Ok(work) => {
                 let reopen = work.iter().any(|work| matches!(work, Work::Reopen));
                 for work in work {
                     // A library that closes starts nothing new.
-                    if !reopen || matches!(work, Work::Answer(..) | Work::Fail(..)) {
+                    if !reopen
+                        || matches!(
+                            work,
+                            Work::Answer(..)
+                                | Work::AnswerView(..)
+                                | Work::AnswerHandle(..)
+                                | Work::Fail(..)
+                        )
+                    {
                         opening.start(work, &events, &mut self.services);
                     }
                 }
                 if !dropped.is_empty() {
                     opening.calls.retain(|id, _| !dropped.contains(id));
                     let stopped = |_: &u64, call: &mut u64| dropped.contains(call);
-                    for (request, _) in opening.requests.extract_if(.., stopped) {
+                    for (request, call) in opening.requests.extract_if(.., stopped) {
                         let opening = opening.number;
-                        self.services.stop(Token { opening, request });
+                        self.services.stop(Token {
+                            opening,
+                            request,
+                            call,
+                        });
+                    }
+                    let stopped_timers = |_: &u64, call: &mut u64| dropped.contains(call);
+                    for (timer_id, _) in opening.timers.extract_if(.., stopped_timers) {
+                        self.services.service(ServiceOp::TimerClear {
+                            opening: opening.number,
+                            timer_id,
+                        });
                     }
                 }
                 if reopen {
@@ -220,10 +298,15 @@ impl<S: Services> Worker<S> {
         let Some(opening) = self.opening.take() else {
             return;
         };
-        for request in opening.requests.into_keys() {
+        for (request, call) in opening.requests {
             let opening = opening.number;
-            self.services.stop(Token { opening, request });
+            self.services.stop(Token {
+                opening,
+                request,
+                call,
+            });
         }
+        self.services.close_opening(opening.number);
         // SAFETY: `app` is open, and nothing uses it after this call. What the library kept is
         // freed after it, with `opening`.
         unsafe { (self.library.table.close)(opening.app) };
@@ -257,8 +340,9 @@ impl Opening {
         if code != 0 {
             return Err(format!("the library failed with code {code}"));
         }
-        // SAFETY: the work of a turn that returned 0 is valid until `release`.
-        let copied = unsafe { batch::copied(&out) };
+        // SAFETY: the work of a turn that returned 0 is valid until `release`; nonzero handles
+        // stay valid until `drop_view`.
+        let copied = unsafe { batch::copied(&out, library.drop_view()) };
         unsafe { (table.release)(self.app) };
         let refused =
             |why: &dyn std::fmt::Display| format!("the library's work was refused: {why}");
@@ -271,20 +355,30 @@ impl Opening {
     fn check(&self, work: &[Work], events: &Events) -> Result<(), &'static str> {
         let mut answered = BTreeSet::new();
         let mut kept: BTreeSet<_> = self.kept.keys().copied().collect();
+        let mut timers: BTreeSet<_> = self.timers.keys().copied().collect();
         let mut last_request = self.last_request;
         for work in work {
             let waits = |id: &u64, answered: &BTreeSet<u64>| {
                 self.calls.contains_key(id) && !answered.contains(id)
             };
             match work {
-                Work::Answer(id, _) | Work::Fail(id, ..) => {
+                Work::Answer(id, _) | Work::AnswerView(id, _) | Work::Fail(id, ..) => {
                     if !waits(id, &answered) {
                         return Err("an answer to a call that does not wait");
                     }
                     answered.insert(*id);
                 }
-                Work::Send(id, request, _) => {
+                Work::AnswerHandle(id, handle) => {
                     if !waits(id, &answered) {
+                        return Err("an answer to a call that does not wait");
+                    }
+                    if events.viewed(*handle).is_none() && !kept.contains(handle) {
+                        return Err("it answers with a handle that it does not hold");
+                    }
+                    answered.insert(*id);
+                }
+                Work::Send(id, request, _) => {
+                    if *id != exact_library_abi::SESSION && !waits(id, &answered) {
                         return Err("a request for a call that does not wait");
                     }
                     if *request <= last_request {
@@ -304,6 +398,32 @@ impl Opening {
                     }
                 }
                 Work::Again | Work::Reopen => {}
+                Work::Service(op) => match op {
+                    ServiceWork::TimerSet { call, timer_id, .. } => {
+                        if *call != exact_library_abi::SESSION && !waits(call, &answered) {
+                            return Err("a timer for a call that does not wait");
+                        }
+                        if !timers.insert(*timer_id) {
+                            return Err("the number of a timer is already active");
+                        }
+                    }
+                    ServiceWork::TimerClear { timer_id } => {
+                        timers.remove(timer_id);
+                    }
+                    ServiceWork::LifeBeginTask { call, request, .. }
+                    | ServiceWork::Secret { call, request, .. }
+                    | ServiceWork::File { call, request, .. }
+                    | ServiceWork::Bg { call, request, .. } => {
+                        if *call != exact_library_abi::SESSION && !waits(call, &answered) {
+                            return Err("a request for a call that does not wait");
+                        }
+                        if *request <= last_request {
+                            return Err("the number of a request is used twice");
+                        }
+                        last_request = *request;
+                    }
+                    ServiceWork::LifeEndTask { .. } => {}
+                },
             }
         }
         Ok(())
@@ -311,29 +431,125 @@ impl Opening {
 
     fn start(&mut self, work: Work, events: &Events, services: &mut impl Services) {
         match work {
-            Work::Answer(id, value) => self.answer(id, Ok(value)),
+            Work::Answer(id, value) => self.answer(id, Ok(AnswerValue::Bytes(value))),
+            Work::AnswerView(id, table) => self.answer(id, Ok(AnswerValue::Table(table))),
+            Work::AnswerHandle(id, handle) => {
+                let table = self
+                    .kept
+                    .get(&handle)
+                    .or_else(|| events.viewed(handle))
+                    .expect("a checked handle")
+                    .clone();
+                self.answer(id, Ok(AnswerValue::Table(table)));
+            }
             Work::Fail(id, code, message) => self.answer(id, Err(Failure::App { code, message })),
             Work::Send(id, number, request) => self.send(id, number, request, services),
             Work::Keep(handle) => {
-                let viewed = events
-                    .viewed(handle)
-                    .filter(|_| !self.kept.contains_key(&handle));
-                let bytes = self.kept_bytes + viewed.map_or(0, |table| table.bytes().len());
-                let fits = bytes <= KEPT;
-                if let (true, Some(table)) = (fits, viewed) {
-                    self.kept.insert(handle, table.clone());
-                    self.kept_bytes = bytes;
+                if !self.kept.contains_key(&handle) {
+                    if let Some(table) = events.viewed(handle) {
+                        self.kept.insert(handle, table.clone());
+                    }
                 }
-                self.events.kept(handle, fits);
+                self.events.kept(handle, true);
             }
             Work::Release(handle) => {
-                if let Some(table) = self.kept.remove(&handle) {
-                    self.kept_bytes -= table.bytes().len();
-                }
+                self.kept.remove(&handle);
             }
             Work::Again => self.again = true,
             Work::Reopen => {}
+            Work::Service(op) => self.start_service(op, services),
         }
+    }
+
+    fn start_service(&mut self, op: ServiceWork, services: &mut impl Services) {
+        let opening = self.number;
+        match op {
+            ServiceWork::TimerSet {
+                call,
+                timer_id,
+                delay,
+            } => {
+                if call != exact_library_abi::SESSION
+                    && self
+                        .calls
+                        .get(&call)
+                        .is_none_or(|entry| entry.answer.is_none())
+                {
+                    return;
+                }
+                self.timers.insert(timer_id, call);
+                services.service(ServiceOp::TimerSet {
+                    opening,
+                    call,
+                    timer_id,
+                    delay,
+                });
+            }
+            ServiceWork::TimerClear { timer_id } => {
+                if self.timers.remove(&timer_id).is_some() {
+                    services.service(ServiceOp::TimerClear { opening, timer_id });
+                }
+            }
+            ServiceWork::LifeEndTask { task_id } => {
+                services.service(ServiceOp::LifeEndTask { opening, task_id });
+            }
+            ServiceWork::LifeBeginTask {
+                call,
+                request,
+                name,
+            } => {
+                if let Some(token) = self
+                    .admit_service_request(call, request, |err| ServiceReply::LifeTask(Err(err)))
+                {
+                    services.service(ServiceOp::LifeBeginTask { token, name });
+                }
+            }
+            ServiceWork::Secret { call, request, req } => {
+                if let Some(token) =
+                    self.admit_service_request(call, request, |err| ServiceReply::Secret(Err(err)))
+                {
+                    services.service(ServiceOp::Secret { token, req });
+                }
+            }
+            ServiceWork::File { call, request, req } => {
+                if let Some(token) =
+                    self.admit_service_request(call, request, |err| ServiceReply::File(Err(err)))
+                {
+                    services.service(ServiceOp::File { token, req });
+                }
+            }
+            ServiceWork::Bg { call, request, req } => {
+                if let Some(token) =
+                    self.admit_service_request(call, request, |err| ServiceReply::Bg(Err(err)))
+                {
+                    services.service(ServiceOp::Bg { token, req });
+                }
+            }
+        }
+    }
+
+    fn admit_service_request(
+        &mut self,
+        call: u64,
+        request: u64,
+        dropped_reply: impl FnOnce(ServiceError) -> ServiceReply,
+    ) -> Option<Token> {
+        self.last_request = request;
+        if call != exact_library_abi::SESSION {
+            let entry = self.calls.get(&call).expect("a checked call");
+            if entry.answer.is_none() {
+                let err = ServiceError::new("E_CANCELLED", "nobody waits for this call any more");
+                self.events
+                    .service_reply(request, dropped_reply(err), &mut self.last_handle);
+                return None;
+            }
+        }
+        self.requests.insert(request, call);
+        Some(Token {
+            opening: self.number,
+            request,
+            call,
+        })
     }
 
     fn answer(&mut self, id: u64, value: crate::Answer) {
@@ -346,18 +562,21 @@ impl Opening {
 
     fn send(&mut self, id: u64, number: u64, request: Request, services: &mut impl Services) {
         self.last_request = number;
-        let call = self.calls.get_mut(&id).expect("a checked call");
-        if call.answer.is_none() {
-            let reason = "nobody waits for this call any more".to_owned();
-            return self.events.reply(number, Err(reason), 0);
+        if id != exact_library_abi::SESSION {
+            let call = self.calls.get_mut(&id).expect("a checked call");
+            if call.answer.is_none() {
+                let reason = "nobody waits for this call any more".to_owned();
+                return self.events.reply(number, Err(reason), 0);
+            }
+            call.wrote |= request.writes();
         }
-        call.wrote |= request.writes();
         self.requests.insert(number, id);
         let opening = self.number;
         services.send(
             Token {
                 opening,
                 request: number,
+                call: id,
             },
             request,
         );
@@ -376,6 +595,11 @@ mod tests {
     impl Services for Nothing {
         fn send(&mut self, _: Token, _: Request) {}
         fn stop(&mut self, _: Token) {}
+        fn close_opening(&mut self, _: u64) {}
+        fn clock(&mut self) -> Option<crate::ClockSample> {
+            None
+        }
+        fn service(&mut self, _: ServiceOp) {}
     }
 
     #[test]
@@ -384,7 +608,13 @@ mod tests {
         let library =
             unsafe { Library::new(exact_library_notes_c(&exact_library_abi::Platform::NONE)) }
                 .unwrap();
-        let mut worker = Worker::new(library, Nothing, Waker::new(channel().0));
+        let activity = Activity::new(None);
+        let mut worker = Worker::new(
+            library,
+            Nothing,
+            Waker::new(channel().0, activity.clone()),
+            activity,
+        );
         let ask = |source: &str| {
             Message::Ask(Asked {
                 id: 1,

@@ -14,6 +14,7 @@ mod native;
 pub use native::{
     actor_product, native_product, native_product_with_map, stateless_product_with_direct,
 };
+pub mod signatures;
 mod snapshot;
 mod web;
 pub use admit::{admit_bundle_with_origins, BundleSource, ExportClause};
@@ -23,7 +24,10 @@ use exact_js_admit::secrets;
 /// The names the account door keeps, which `exact:secrets` cannot take, and the refusal of a
 /// presence policy on a host that applies none.
 pub use exact_js_admit::secrets::{secret_store, unapplied_policy, Reservations};
-pub use exact_js_admit::{app_grant_export, check_app_grants, GrantExport, GrantedCapabilities};
+pub use exact_js_admit::{
+    app_grant_export, check_app_grants, GrantExport, GrantedCapabilities, CONVEX,
+    CONVEX_NEEDS_ACTOR, CONVEX_NEEDS_MODULE,
+};
 pub use local::bundle_local_esm;
 pub use snapshot::watch_hoisted_inputs;
 pub use web::{bundle_app_sources, factory_esm, AppBundleCache, Factory, RustBuild, RustModule};
@@ -42,6 +46,11 @@ pub const TOOLS_CACHE_SUBDIR: &str = "esbuild-0.28.2-tsc-7.0.2";
 pub const TARGET_ECMASCRIPT_EDITION: &str = "es2020";
 pub const BUNDLE_FILENAME: &str = "app.bundle.mjs";
 const MAP: &str = "app.bundle.mjs.map";
+/// The declarations of `exact:http` and `exact:fetch` in a session actor.
+const ACTOR_HTTP_TYPES: &str = concat!(
+    include_str!("exact-http-types.d.ts"),
+    include_str!("exact-http-actor.d.ts")
+);
 pub const MANIFEST_FILENAME: &str = "app.bundle.json";
 pub const BYTECODE_FILENAME: &str = "app.ibc";
 
@@ -58,9 +67,18 @@ impl Tools {
     }
 
     pub fn resolve() -> Result<Self, BuildError> {
+        let tools = Self::pinned()?;
+        match env::var(CHECKER_ENV).ok().filter(|v| !v.is_empty()) {
+            Some(checker) => tools.with_checker(Path::new(&checker)),
+            None => Ok(tools),
+        }
+    }
+
+    /// The installed tools, without the checker that the environment names.
+    fn pinned() -> Result<Self, BuildError> {
         let var = |k| env::var(k).ok().filter(|v| !v.is_empty());
-        let tools = if let Some(dir) = var(TOOLS_DIR_ENV) {
-            Self::resolve_in(Path::new(&dir))?
+        if let Some(dir) = var(TOOLS_DIR_ENV) {
+            Self::resolve_in(Path::new(&dir))
         } else {
             let rel = Path::new("exact/ts-tools").join(TOOLS_CACHE_SUBDIR);
             let dir = var("XDG_CACHE_HOME")
@@ -72,11 +90,7 @@ impl Tools {
                         .map(|h| PathBuf::from(h).join(".cache").join(&rel))
                 })
                 .ok_or_else(|| missing_tools("no cache directory"))?;
-            Self::resolve_in(&dir)?
-        };
-        match var(CHECKER_ENV) {
-            Some(checker) => tools.with_checker(Path::new(&checker)),
-            None => Ok(tools),
+            Self::resolve_in(&dir)
         }
     }
 
@@ -500,6 +514,9 @@ fn build_staged(
             include_str!("stream-decoder.mjs"),
         )?;
     }
+    if snapshot.work.convex && !publication.actor() {
+        return Err(BuildError::new("contract-ts-admission", CONVEX_NEEDS_ACTOR));
+    }
     if publication.actor() {
         fs::write(stage.join(ACTOR_GLOBALS), include_str!("exact-actor.mjs"))?;
     }
@@ -512,10 +529,7 @@ fn build_staged(
         types.to_mut().push_str(include_str!("web-storage.d.ts"));
     }
     let http = if publication.actor() {
-        concat!(
-            include_str!("exact-http-types.d.ts"),
-            include_str!("exact-http-actor.d.ts")
-        )
+        ACTOR_HTTP_TYPES
     } else {
         concat!(
             include_str!("exact-http-types.d.ts"),
@@ -687,13 +701,18 @@ pub fn build_with_default_tools(req: &BuildRequest<'_>) -> Result<BuiltBundle, B
 
 /// Compile an admitted [`BuiltBundle`] into verified `ibex3` `.ibc` bytecode (`LLP 1208` S1).
 pub fn compile_to_ibc(built: &BuiltBundle) -> Result<Vec<u8>, BuildError> {
-    if built.secrets.is_some() {
-        return Err(BuildError::new(
-            "contract-ts-admission",
-            "This host cannot load `exact:secrets`. Remove the import from this target's entry.",
-        ));
-    }
+    refuse_secrets(built)?;
     compile_with_reservations(built, &Default::default())
+}
+
+fn refuse_secrets(built: &BuiltBundle) -> Result<(), BuildError> {
+    if built.secrets.is_none() {
+        return Ok(());
+    }
+    Err(BuildError::new(
+        "contract-ts-admission",
+        "This host cannot load `exact:secrets`. Remove the import from this target's entry.",
+    ))
 }
 
 /// A caller with the full Contract and manifest must supply their reserved names.

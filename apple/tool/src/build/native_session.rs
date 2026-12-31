@@ -48,6 +48,7 @@ pub struct Host {
     title_sizing: bool,
     scene_sizing: bool,
     host_visits: bool,
+    screen_orientation: bool,
 }
 
 /// Generated source for the host's build.
@@ -112,6 +113,14 @@ impl Host {
         self
     }
 
+    /// Opt in to screen orientation. Only a plan that reads it needs the viewport companions.
+    /// The scene delegate calls `scheduleViewportUpdate()` on each mounted view
+    /// when the interface orientation changes, even if the bounds stay the same.
+    pub fn screen_orientation(mut self) -> Self {
+        self.screen_orientation = true;
+        self
+    }
+
     /// Link ExactTitleSurface and its SwiftUI view for a single wrapping title.
     /// Publish the resolved UILabel after each applied scene, including Dynamic Type changes.
     pub fn title_sizing(mut self) -> Self {
@@ -147,8 +156,8 @@ impl Host {
         heading => "Use native headings.",
         text_styles => "Link the TEXT_STYLES implementation.",
         typography => "Use TypographyLabel for text.",
-        button => "Use native buttons. [Native hints](Self::native_hints) supply authored face overrides.",
-        field => "Compile Field.swift and KeyboardHost.swift.",
+        button => "Compile Button.swift and Control.swift. [Native hints](Self::native_hints) supply authored face overrides.",
+        field => "Compile Field.swift, KeyboardHost.swift and Control.swift.",
         padded_fields => "Use InsetTextField for fields with padding or borders.",
         spaced_fields => "Draw the letter spacing of one-line fields.",
         field_input => "Deliver edits from [fields](Self::field).",
@@ -178,8 +187,13 @@ impl Host {
     }
 
     /// What the plan needs from this host, and what its presenters need from each other.
-    fn needs(&self, plan: &Plan) -> Result<(impl IntoIterator<Item = Need>, Commands, SwiftFlags)> {
-        super::wakelock::reject_unlinked_screen_readers(plan).map_err(Failure::check)?;
+    fn needs(
+        &self,
+        plan: &Plan,
+        typography: bool,
+    ) -> Result<(impl IntoIterator<Item = Need>, Commands, SwiftFlags)> {
+        super::wakelock::reject_unlinked_screen_readers(plan, self.screen_orientation)
+            .map_err(Failure::check)?;
         if exact_core_plan::page_motion::has_page_motion(plan) {
             return Err(Failure::check(
                 "Use `::view-transition-new` and `::view-transition-old` in a standalone UIKit app or remove both blocks from the embedded view.",
@@ -247,6 +261,11 @@ impl Host {
             .any(|node| super::bridge_events(plan, &node).next().is_some());
         let commands = sharing::select(plan, false, false, false)
             .map_err(|(_, reason)| Failure::check(reason))?;
+        if exact_core_plan::confirms_leave(plan) {
+            return Err(Failure::check(
+                "Use the standalone UIKit app builder to present `-exact-confirm-leave`.",
+            ));
+        }
         if commands.show_picker {
             return Err(Failure::check(
                 "command.showPicker requires the iOS product builder to link the native picker controls",
@@ -293,7 +312,7 @@ impl Host {
             ..Default::default()
         };
 
-        need.images = selection::native(plan, "Image");
+        need.images = selection::native(plan, "Image") || exact_core_plan::atom_faces(plan);
         need.hover = exact_core_plan::hover_looks(plan) || selection::listens(plan, Hover);
         need.clock = selection::clock(plan);
         need.viewport = exact_core_plan::uses_display_corner(plan)
@@ -310,7 +329,7 @@ impl Host {
         need.growing_textarea = selection::growing_textarea(plan);
         need.field_input =
             length || flags.field_change || composition || selection::field_handles(plan, Input);
-        need.typography = selection::inline_paragraphs(plan) || selection::typography(plan);
+        need.typography = typography;
 
         // A declared presenter brings its companions even when the plan does not use it.
         let need_or_host = |need: &SwiftHooks, has: fn(&SwiftHooks) -> bool| has(need) || has(host);
@@ -325,22 +344,22 @@ impl Host {
         need.text_styles = selection::text_styles(plan) || need_or_host(&need, |h| h.typography);
         need.heading = router || selection::heading(plan);
         need.scene_content = router || need_or_host(&need, |h| h.alerts);
-        need.accessibility = selection::accessibility(plan) || need_or_host(&need, |h| h.alerts);
+        need.accessibility = selection::accessibility(plan)
+            || exact_core_plan::atom_press(plan)
+            || need_or_host(&need, |h| h.alerts);
         need.appearance = need.select_appearance(plan, false, &mut sources)
             || host.select_appearance(plan, false, &mut sources)
-            || exact_apple_stamp::classify::vertical_selection(plan);
-        let (inline, text) =
-            swift_link::text_sources(&mut sources, true, need.typography, plan, None);
+            || exact_core_plan::uses_text_selection(plan);
         let presses = need.button
             || need.control_label
-            || inline
-            || text
-            || selection::hrefs(plan)
+            || host.inline_controls
+            || host.text_controls
+            || host.hrefs
             || selection::native(plan, "Pressable");
         let scrolls = selection::native(plan, "Scroll");
         need.scroll_touch = scrolls && presses;
         need.scroll = scrolls || host.scroll_touch;
-        need.native_hints = selection::uikit_native_hints(plan, true)
+        need.native_hints = selection::native_hints(plan)
             || need.needs_native_hints(plan)
             || host.needs_native_hints(plan)
             || flags.field_policy
@@ -419,7 +438,18 @@ impl Host {
         self.hooks.box_transforms = exact_core_link::plan_uses_box_lists(plan);
         self.hooks.list_transitions =
             self.hooks.box_transforms && exact_core_plan::presentation::uses_list_transition(plan);
-        let (needs, commands, flags) = self.needs(plan)?;
+        let mut sources = Vec::new();
+        let typography = selection::inline_paragraphs(plan) || selection::typography(plan);
+        (self.hooks.inline_controls, self.hooks.text_controls) =
+            swift_link::text_companions(&mut sources, typography, plan, None);
+        self.hooks.hrefs = selection::hrefs(plan);
+        sources.swift(self.hooks.hrefs, "controls/LinkFeedbackControl");
+        sources.swift(self.hooks.hrefs, "swift/Href");
+        sources.swift(
+            self.hooks.hrefs && !self.hooks.button && !self.hooks.field,
+            "swift/Control",
+        );
+        let (needs, commands, flags) = self.needs(plan, typography)?;
         let missing: Vec<_> = needs
             .into_iter()
             .filter(|need| need.needed && !need.declared)
@@ -456,8 +486,15 @@ impl Host {
         hooks.text_line_ink = exact_core_plan::decoration_ink(plan);
         hooks.symbol_variants = selection::symbol_variants(plan);
         hooks.symbol_value = hooks.images && selection::symbol_value(plan);
+        hooks.symbol_modes = hooks.images && selection::symbol_modes(plan);
+        hooks.symbol_paint |= hooks.symbol_modes;
         hooks.symbol_scale = hooks.images && selection::symbol_scale(plan);
         hooks.symbol_replace = hooks.images && selection::symbol_replace(plan);
+        hooks.owner.insets.opening_display = selection::screen_turn(plan);
+        sources.swift(
+            hooks.owner.insets.opening_display,
+            "screen-turn/ScreenOrientation",
+        );
         hooks.owner.scroll_geometry = selection::geometry_scroll(plan);
         hooks.owner.scroll_phase = exact_core_plan::geometry_scroll_phase(plan);
         hooks.owner.status_bar_ports = swift_hooks::multiple_ports(plan);
@@ -471,8 +508,7 @@ impl Host {
         hooks.popover_rect = selection::popover_rect(plan);
         hooks.popover_side = hooks.popover_rect;
         hooks.popover_range = exact_core_plan::native_tables::popover_range(plan);
-        let mut sources = Vec::new();
-        if exact_apple_stamp::classify::vertical_selection(plan) {
+        if exact_core_plan::uses_text_selection(plan) {
             hooks.selection_actions = selection::selection_actions(plan);
             sources.swift(hooks.selection_actions, "scene/ActionButtons");
             swift_hooks::window_hooks::attach_text_selection(hooks, plan, false, &mut sources);
@@ -488,6 +524,7 @@ impl Host {
         }
         let number = hooks.field && selection::number_field(plan);
         let editor_find = exact_core_plan::native_tables::editor_find(plan);
+        let language = exact_core_plan::text_language(plan);
         let mut bindings = Bindings {
             vectors,
             header: String::new(),
@@ -506,6 +543,7 @@ impl Host {
                     exact_core_plan::lists::uses_tile_reorder(plan),
                     "exact_tile_reorder",
                 ),
+                (hooks.owner.insets.opening_display, "exact_screen_turn"),
                 (hooks.paragraph_selection, "exact_selection_events"),
                 (commands.share_results, "exact_share_results"),
                 (commands.show_file, "exact_show_file"),
@@ -520,6 +558,8 @@ impl Host {
                 (hooks.popover_rect, "exact_popover_rect"),
                 (scroll_clip, "exact_scroll_clip"),
                 (exact_core_plan::hover_looks(plan), "exact_hover_look"),
+                (super::hover_look::pointer(plan), "exact_hover_pointer"),
+                (selection::focus_look(plan), "exact_focus_look"),
                 (hooks.scroll_zoom, "exact_scroll_zoom"),
                 (hooks.image_fade, "exact_image_fade"),
                 (hooks.inset_clip, "exact_inset_clip"),
@@ -527,6 +567,10 @@ impl Host {
                 (selection::access_disabled(plan), "exact_access_disabled"),
                 (hooks.text_size_limit, "exact_text_size_limit"),
                 (selection::grouped_labels(plan), "exact_grouped_labels"),
+                (language, "exact_text_language"),
+                (selection::markdown_labels(plan), "exact_apple_markdown"),
+                (exact_core_plan::atom_faces(plan), "exact_inline_atoms"),
+                (exact_core_plan::atom_press(plan), "exact_atom_press"),
                 (hooks.text_line_ink, "exact_text_line_ink"),
                 (hooks.vertical_input, "exact_vertical_input"),
                 (hooks.list_rotors, "exact_list_rotors"),
@@ -568,35 +612,30 @@ impl Host {
         let swift = &mut bindings.swift;
         let files = &mut bindings.required_sources;
         let vertical = selection::vertical_text(plan);
-        swift_link::vertical_sources(files, vertical);
         if hooks.box_transforms {
             files.group("transform", &["BoxList", "ListHit"]);
             files.swift(hooks.list_transitions, "transform/ListTransition");
         }
         let display_corner = exact_core_plan::uses_display_corner(plan);
         files.swift(display_corner, "display-corner/DisplayCorner");
+        files.swift(
+            hooks.viewport && selection::window_corners(plan),
+            "display-corner/WindowCorners",
+        );
         if hooks.vectors {
             selected.select_vector_features(plan);
-            let uikit = &selected.config.uikit;
             files.swift(true, "vectors/Host");
-            files.group("vectors/swift", &["VectorRecord", "VectorView"]);
-            files.swift(uikit.vector_gradients, "vectors/swift/VectorGradients");
-            files.swift(hooks.vector_loops, "vectors/swift/VectorLoops");
-            if hooks.vector_motion {
-                files.group("vectors/swift", &["VectorMotion", "VectorDashes"]);
-                files.swift(true, "vectors/Timing");
-                files.swift(true, "transform/TransitionTiming");
-            }
-            let colours = !hooks.vector_colours.is_empty();
-            if colours {
-                *swift += &super::system_colours::swift(&hooks.vector_colours);
-            }
-            bindings.required_flags.extend(swift_defines([
-                (uikit.vector_clips, "VECTOR_CLIPS"),
-                (uikit.vector_gradients, "VECTOR_GRADIENTS"),
-                (hooks.vector_motion, "VECTOR_DASHES"),
-                (colours, "VECTOR_SYSTEM_COLOURS"),
-            ]));
+            files.swift(hooks.vector_motion, "vectors/Timing");
+            files.swift(hooks.vector_motion, "transform/TransitionTiming");
+            bindings
+                .required_flags
+                .extend(swift_defines(super::vectors::reader(
+                    &selected.config.uikit,
+                    hooks,
+                    false,
+                    files,
+                    swift,
+                )));
         }
         files.swift(self.host_visits, "embedding/HostVisits");
         files.swift(self.title_sizing, "embedding/TitleSurface");
@@ -616,8 +655,6 @@ impl Host {
         files.swift(hooks.alerts, "swift/AlertUpdate");
         hooks.link_popover_sources(files);
         files.swift(selection::modal_panels(plan), "controls/ModalPanels");
-        files.swift(hooks.line_room, "fonts/LineRoom");
-        files.swift(selection::grouped_labels(plan), "fonts/GroupedLabel");
         files.swift(selection::rounded_clips(plan), "clip/RoundedClip");
         files.swift(hooks.inset_clip, "clip/InsetClip");
         files.swift(hooks.inset_clip && hooks.button, "clip/ButtonClip");
@@ -666,13 +703,31 @@ impl Host {
             ];
             *swift += &super::moments::moments(sources.into_iter().flatten());
         }
-        if exact_core_plan::hover_looks(plan) {
-            super::hover_look::emit(false, header, swift);
-            files.swift(true, "hover/HoverLook");
+        if hooks.hover {
+            super::hover_look::link_records(plan, false, files);
+            if super::hover_look::pointer(plan) && plan.names_character() {
+                files.swift(true, "selection/CharacterRange");
+                super::swift_link::link_label_layout(files);
+            }
         }
+        super::hover_look::emit_uikit(
+            exact_core_plan::hover_looks(plan),
+            selection::focus_look(plan),
+            false,
+            hooks.scene_content,
+            files,
+            header,
+            swift,
+        );
         if scroll_clip {
             super::scroll_clip::emit(false, header, swift);
             files.swift(true, "clip/ScrollPaint");
+        }
+        if selection::spoken_ranges(plan) {
+            files.group("", &["accessibility/SpokenText", "scene/SceneSpeech"]);
+        }
+        if language {
+            super::text_language::emit(false, header, swift);
         }
         super::text_size_limit::emit(hooks, false, header, swift);
 
@@ -735,7 +790,9 @@ impl Host {
         sharing::emit(Some(carrier), commands, files, header, swift);
         let composition =
             hooks.field && captured_inputs::add_composition_sources(files, plan, false);
-        let native = hooks.press_detail
+        let native = hooks.hrefs
+            || exact_core_plan::atom_press(plan)
+            || hooks.press_detail
             || hooks.paragraph_selection
             || receiver
             || keys

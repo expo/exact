@@ -269,7 +269,116 @@ fn prepare_duo_lab_census() {
 }
 
 #[test]
-#[ignore = "requires the optional exact-web-bake executable"]
+fn duo_lab_app_rs_matches_reference_digests() {
+    use exact_plan::Value;
+    use serde_json::{json, Value as Json};
+    let app = duo_lab();
+    let root = app.parent().unwrap().parent().unwrap();
+    let plan = contract::compile_path(&app.join("app.contract")).unwrap();
+    let plans = contract::app_code_plans(&app, Some(&plan), None).unwrap();
+    let built = exact_library_build::build_host_libraries(&app, root, Some(&plans))
+        .unwrap()
+        .remove(0);
+    let entry = exact_library_session::load_dynamic_entry_named(
+        &built.library,
+        built.language.entry_symbol(),
+    )
+    .unwrap();
+    let mut evaluator = exact_library_session::bake::Evaluator::new(entry, &plan).unwrap();
+
+    fn canonical(value: &Value, orders: &[&[&str]]) -> Json {
+        match value {
+            Value::List(rows) => {
+                Json::Array(rows.iter().map(|row| canonical(row, orders)).collect())
+            }
+            Value::Record(fields) => {
+                let names = orders[0];
+                assert_eq!(names.len(), fields.len());
+                let mut object = std::collections::BTreeMap::new();
+                for (index, (name, field)) in names.iter().zip(fields.iter()).enumerate() {
+                    let order = if *name == "blocks" {
+                        &orders[index + 1..]
+                    } else {
+                        &[]
+                    };
+                    assert!(object.insert(*name, canonical(field, order)).is_none());
+                }
+                json!(object)
+            }
+            Value::Bool(value) => json!(value),
+            Value::Number(value) => {
+                let integer = *value as u32;
+                assert_eq!(*value, f64::from(integer));
+                json!(integer)
+            }
+            text => json!(text.as_str().unwrap()),
+        }
+    }
+
+    let cases: &[(&str, usize, &str, &[&[&str]])] = &[
+        (
+            "items",
+            24,
+            "a0445252987406df93d831de089c9a784587802b851e3c916f5c138bee0f5491",
+            &[&["id", "title", "summary", "body"]],
+        ),
+        (
+            "imageRows",
+            0,
+            "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+            &[&["id", "asset", "caption"]],
+        ),
+        (
+            "document",
+            155,
+            "1cf0a7836b92d47d00d3a81a17ca16b1be11911a07c931b897f8dc2dc65bda2d",
+            &[&["blocks"], &["id", "text"]],
+        ),
+        (
+            "feed",
+            200,
+            "d4a3484287bdd41d9f9e2d64b7f5253788b6530e8b38e329b1dbc21cf60c18e6",
+            &[&["id", "who", "body"]],
+        ),
+        (
+            "keyboardRows",
+            40,
+            "2dd67c59b3bba70bd887562aeecb91846cebc6cc3dac6e74ec7a30fd583cfcdc",
+            &[&["id"]],
+        ),
+    ];
+    for &(source, count, digest, orders) in cases {
+        let value = evaluator.evaluate(source, &[]).unwrap();
+        let answer = canonical(&value, orders);
+        let rows = match source {
+            "document" => answer["blocks"].as_array().unwrap().len(),
+            _ => answer.as_array().unwrap().len(),
+        };
+        assert_eq!(rows, count, "{source}");
+        if source == "items" {
+            assert_eq!(answer[0]["title"].as_str(), Some("The division region"));
+            assert_eq!(
+                answer[0]["summary"].as_str(),
+                Some("Padding commit tab tab continuous layout sheet border list.")
+            );
+        }
+        if source == "feed" {
+            assert_eq!(
+                answer[rows - 1]["body"].as_str(),
+                Some(concat!(
+                    "Right book offset fold contract segment hinge padding contract height image scroll posture column column. ",
+                    "Segment frame runner panel scale book draft keyboard contract cache clock layout posture cache closed row."
+                ))
+            );
+        }
+        let actual = format!("{:x}", Sha256::digest(serde_json::to_vec(&answer).unwrap()));
+        assert_eq!(actual, digest, "{source}");
+    }
+    evaluator.finish().unwrap();
+}
+
+#[test]
+#[ignore = "compiles Duo Lab app.rs and checks web publication refusals"]
 fn duo_lab_publication_matches_its_awaited_refusals() {
     let app = duo_lab();
     let awaited = parse_awaited(&awaited_list(&app));

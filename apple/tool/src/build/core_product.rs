@@ -2,6 +2,8 @@
 pub use super::core_archive::*;
 use super::*;
 
+const BUNDLED_PLAN: &str = include_str!("../../../swift/BundledPlan.swift");
+
 #[path = "watch_state.rs"]
 mod watch_state;
 #[path = "widgets/values.rs"]
@@ -196,8 +198,12 @@ impl Selected {
 
     pub(super) fn of(action: &BuildAction<'_>) -> Self {
         let (own, observed) = match action {
+            BuildAction::ModulePreview(dir) => {
+                return Self::of(&BuildAction::ModuleHost(dir, true))
+            }
             BuildAction::ModuleHost(..) | BuildAction::PhoneHost => (Some(Own::DynamicCore), false),
-            BuildAction::LinkPath { core: true, .. }
+            BuildAction::LinkInteractive(_)
+            | BuildAction::LinkPath { core: true, .. }
             | BuildAction::SignPath { .. }
             | BuildAction::LinkSimulatorApp => (Some(Own::Core), false),
             BuildAction::LinkOwn(own) => (Some(*own), false),
@@ -267,6 +273,7 @@ impl Selected {
         standalone: bool,
     ) -> std::result::Result<(), String> {
         self.select_vector_features(plan);
+        self.config.uikit.push_wakes = crate::admit::push_wakes(plan, standalone)?;
         self.config.module_emissions = exact_core_plan::host_facts::foreground_events(plan);
         self.config.timer_delays = crate::selection::timer_delays(plan, self.config.any_expression);
         self.config.destructive_button = exact_core_link::plan_uses_destructive_button(plan);
@@ -361,7 +368,8 @@ impl Selected {
             && !self.config.playback.needs_own_app()
             && (!standalone || self.config.data_actor.is_empty())
             && (!standalone || self.config.event_streams.is_empty())
-            && !self.uses_local_provider(plan)
+            && !self.config.uikit.push_wakes
+            && !(standalone && self.uses_local_provider(plan))
             && !self.config.field_decorations
             && !self.config.inline_atoms
             && !hatches
@@ -376,6 +384,7 @@ impl Selected {
             && !self.config.sounds
             && !self.config.reader
             && !(per_app && self.config.timer_delays)
+            && !(per_app && self.config.confirm_leave)
             && !self.config.uikit.button_metrics
             && !(per_app && exact_core_plan::max_zoom(plan))
             && !(per_app && exact_core_plan::text_language(plan))
@@ -426,8 +435,11 @@ impl Selected {
             resident || self.is_dynamic_core() || selection::popover_rect(plan);
         self.config.shared_labels =
             resident || self.is_dynamic_core() || selection::shared_labels(plan);
+        self.config.uikit.hover_pointer =
+            resident || self.is_dynamic_core() || hover_look::pointer(plan);
         self.config.hover_look =
             resident || self.is_dynamic_core() || exact_core_plan::hover_looks(plan);
+        self.config.focus_look = self.links_every_reader(resident) || selection::focus_look(plan);
         self.config.scroll_zoom =
             resident || self.is_dynamic_core() || exact_core_plan::max_zoom(plan);
         self.config.scroll_clip =
@@ -445,6 +457,13 @@ impl Selected {
             resident || self.is_dynamic_core() || exact_core_plan::image_fade(plan);
         self.config.background_layers =
             resident || self.is_dynamic_core() || selection::background_layers(plan);
+        let uikit = !has_canvas && !origin && standalone_drawing(manifest);
+        let confirms_leave = exact_core_plan::confirms_leave(plan);
+        if !uikit && confirms_leave {
+            let (reason, remedy) = crate::admit::CONFIRM_LEAVE_REFUSAL;
+            return Err(format!("{reason} {remedy}").into());
+        }
+        self.config.confirm_leave = uikit && (self.links_every_reader(resident) || confirms_leave);
         let choice = exact_apple_stamp::classify::unlinked_pane_choice(plan);
         self.config.pane_choice = resident || self.is_dynamic_core() || choice.is_some();
         self.config.uikit.positions = !has_canvas && !resident && keyed_translation(plan);
@@ -459,9 +478,9 @@ impl Selected {
             }
         }
         let app_host = !resident && !origin && !has_canvas;
-        reject_if!(!app_host && self.uses_local_provider(plan) =>
+        reject_if!(!app_host && !(origin && self.packages.only_call_providers(plan)) && self.uses_local_provider(plan) =>
             "Local Swift providers require a standalone UIKit app".into());
-        let standalone = app_host && !self.config.worlds;
+        let standalone = !resident && uikit;
         self.config.list_strip = exact_core_plan::lists::uses_strip(plan);
         if !app_host {
             list_placement::check_unlinked(plan)?;
@@ -476,10 +495,14 @@ impl Selected {
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_list_selection(plan) {
             reject_if!(!(standalone || origin) || matches!(self.own, Some(Own::Seed | Own::DynamicCore)) => message.into());
             self.config.list_selection = true;
+            self.config.list_primary = plan.has_list_primary();
         }
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_geometry(plan) {
             reject_if!(!(standalone || origin) || matches!(self.own, Some(Own::Seed | Own::DynamicCore)) => message.into());
             self.config.geometry_observers = true;
+        }
+        if let Some((_, message)) = exact_apple_stamp::classify::unlinked_inspector_width(plan) {
+            reject_if!(!standalone || matches!(self.own, Some(Own::Seed | Own::DynamicCore)) => message.into());
         }
         if let Some((_, message)) =
             choice.or_else(|| exact_apple_stamp::classify::unlinked_sidebar(plan))
@@ -667,9 +690,19 @@ impl Selected {
         }
     }
 
-    pub(super) fn select_plan_updates(&mut self, updates: bool, ibc: Option<&[u8]>) {
+    pub(super) fn select_plan_updates(
+        &mut self,
+        updates: bool,
+        ibc: Option<&[u8]>,
+        registry: &mut String,
+    ) {
         if let Some(links) = &mut self.links {
             select_code(links, updates, ibc);
+            if links.starts_with(exact_plan::code_links::header(true)) {
+                self.config.uikit.bundled_plan = true;
+                registry.push('\n');
+                registry.push_str(BUNDLED_PLAN);
+            }
         }
     }
 
@@ -729,13 +762,8 @@ impl Selected {
         }
         self.config.images = images;
         let image_shims = if images { CORE_IMAGE_SHIMS } else { "" };
-        if self.embedded {
-            // The host supplies its own session. Its images live in the primary scene.
-            *registry += image_shims;
-            return Ok(());
-        }
         // The shared text session holds the links of a fixed text.
-        if matches!(self.own, Some(Own::Core | Own::Tier2)) && !self.text_root {
+        if self.embedded || (matches!(self.own, Some(Own::Core | Own::Tier2)) && !self.text_root) {
             self.config.markdown_runs = crate::selection::markdown_labels(plan);
             self.config.control_label = crate::selection::control_label(plan);
             self.config.select_control = exact_core_link::plan_uses_select(plan);
@@ -745,6 +773,7 @@ impl Selected {
             self.config.uikit.key_routes = crate::selection::window_keys(plan);
             self.config.uikit.pointer_events = exact_core_plan::pointer_events(plan);
             self.config.uikit.pointer_samples = plan.names_samples();
+            self.config.uikit.touch_facts = plan.reads_touch_facts();
             self.config.uikit.context_events = crate::selection::context_events(plan);
             self.config.bundle_version = exact_core_plan::host_facts::reads_bundle_version(plan);
             self.config.localized = exact_origin_state::time::reads_region(plan);
@@ -756,6 +785,11 @@ impl Selected {
             self.config.shared_settings =
                 self.config.root_settings && publication::supports_multiple_scenes(plan);
             self.config.uikit.later_rows = exact_core_plan::lists::opens_long_pages(plan);
+            if self.embedded {
+                // The host supplies its own session. Its images live in the primary scene.
+                *registry += image_shims;
+                return Ok(());
+            }
             let mut gaps = exact_core_link::ProductGaps::default();
             self.config.development = self.development;
             let links = self.config.emit_links(
@@ -824,12 +858,7 @@ func initialPublication(_: SessionView.Type) -> FixedTextPublication { .init() }
                 || self.is_dynamic_core()
                 || archive.is_some_and(|a| a.localized)
                 || canvas.is_some_and(|c| c.localized);
-            *registry += "@MainActor private var wallClockNotifications: [Notification.Name] { [UIApplication.significantTimeChangeNotification, .NSSystemTimeZoneDidChange";
-            if localized {
-                *registry += ", NSLocale.currentLocaleDidChangeNotification";
-            }
-            *registry += "] }\n";
-            *registry += include_str!("../../../swift/WallClock.swift");
+            wall_clock::ios(registry, localized);
         }
     }
 
@@ -867,7 +896,7 @@ func initialPublication(_: SessionView.Type) -> FixedTextPublication { .init() }
             tier2_stress_lab: self.has_tier2_stress_lab(),
             text_root: self.text_root,
             host_requires_std,
-            app_modules: self.packages.calls,
+            app_modules: self.packages.calls || self.config.uikit.push_wakes,
             app_module_views: self.packages.local_views(),
             bundle_version: self.config.bundle_version || self.config.uikit.delivery_check,
             ..self.config.clone()
@@ -956,7 +985,9 @@ pub fn link_wall_clock(header: &mut String, swift: &mut String, worker: bool, or
     };
     let entry = format!("exact_{owner}_refresh_wall_clock");
     *header += &format!("bool {entry}(void *);\n");
-    *swift += &format!("let refreshSessionWallClock = {entry}\n");
+    *swift += &format!(
+        "func refreshSessionWallClock(_ session: UnsafeMutableRawPointer, _: Bool) -> Int32 {{ {entry}(session) ? 1 : -1 }}\n"
+    );
 }
 
 #[cfg(test)]

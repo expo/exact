@@ -2,33 +2,12 @@
 //! beside its entry, its tokens under its namespace, set by the app's design
 //! by full name; what a package may not declare, refused.
 
+use crate::folder::Folder;
 use std::path::{Path, PathBuf};
-
-struct Dir(PathBuf);
-impl Dir {
-    fn new(name: &str) -> Self {
-        let path =
-            std::env::temp_dir().join(format!("exact-pkgdesign-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path.canonicalize().unwrap())
-    }
-    fn write(&self, name: &str, source: &str) -> PathBuf {
-        let path = self.0.join(name);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, source).unwrap();
-        path
-    }
-}
-impl Drop for Dir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 /// A package `@acme/<ns>` under the app's node_modules: a `Card` whose view
 /// reads `<ns>.card` (and `<ns>.gap`), with `design` as its `<ns>.forma`.
-fn package(dir: &Dir, ns: &str, design: Option<&str>) {
+fn package(dir: &Folder, ns: &str, design: Option<&str>) {
     let at = format!("app/node_modules/@acme/{ns}");
     dir.write(
         &format!("{at}/package.json"),
@@ -46,7 +25,7 @@ fn package(dir: &Dir, ns: &str, design: Option<&str>) {
     }
 }
 
-fn app(dir: &Dir, uses: &[&str], design: Option<&str>) -> PathBuf {
+fn app(dir: &Folder, uses: &[&str], design: Option<&str>) -> PathBuf {
     if let Some(design) = design {
         dir.write("app/app.forma", design);
     }
@@ -78,10 +57,10 @@ fn a_missing_package_design_watches_its_path_without_watching_the_package_tree()
         contract::rerun_if_changed(Path::new(&root));
         return;
     }
-    let dir = Dir::new("watch-inputs");
+    let dir = Folder::new();
     package(&dir, "reading", None);
     let root = app(&dir, &["reading"], None);
-    let pkg = dir.0.join("app/node_modules/@acme/reading");
+    let pkg = dir.join("app/node_modules/@acme/reading");
     dir.write("app/node_modules/@acme/reading/test/drives.mjs", "test");
     let graph = contract::source_graph(&root);
     assert!(graph.errors.is_empty(), "{:?}", graph.errors);
@@ -100,8 +79,8 @@ fn a_missing_package_design_watches_its_path_without_watching_the_package_tree()
         ])
         .env(CHILD, &root)
         .env("EXACT_BAKE_INPUTS", "fixture")
-        .env("CARGO_MANIFEST_DIR", &dir.0)
-        .env("EXACT_BAKE_PACKAGE_DIR", &dir.0);
+        .env("CARGO_MANIFEST_DIR", &dir)
+        .env("EXACT_BAKE_PACKAGE_DIR", &dir);
     let output = command.output().unwrap();
     assert!(output.status.success(), "{output:?}");
     let stdout = String::from_utf8(output.stdout).unwrap();
@@ -126,7 +105,7 @@ fn a_missing_package_design_watches_its_path_without_watching_the_package_tree()
     for mode in ["bake", "linked", "direct"] {
         if mode == "linked" {
             command.env_remove("EXACT_BAKE_INPUTS");
-            command.env("EXACT_BAKED", dir.0.join("baked"));
+            command.env("EXACT_BAKED", dir.join("baked"));
         } else if mode == "direct" {
             command.env_remove("EXACT_BAKE_PACKAGE_DIR");
             command.env_remove("EXACT_BAKED");
@@ -167,7 +146,7 @@ fn refused(root: &Path) -> contract::CompileError {
 
 #[test]
 fn a_package_design_styles_its_views_and_the_app_sets_its_tokens_by_full_name() {
-    let dir = Dir::new("styles");
+    let dir = Folder::new();
     package(&dir, "reading", Some(READING));
     let root = app(&dir, &["reading"], None);
     let built = plan(&root);
@@ -196,7 +175,7 @@ fn a_package_design_styles_its_views_and_the_app_sets_its_tokens_by_full_name() 
 
 #[test]
 fn a_package_design_is_named_for_its_package_and_its_tokens_under_it() {
-    let dir = Dir::new("names");
+    let dir = Folder::new();
     package(
         &dir,
         "reading",
@@ -222,7 +201,7 @@ fn a_package_design_is_named_for_its_package_and_its_tokens_under_it() {
 
 #[test]
 fn axes_dials_params_lines_and_exports_are_not_a_packages() {
-    let dir = Dir::new("blocks");
+    let dir = Folder::new();
     let cases = [
         ("axes\n  density = compact | roomy\n\n", "an axis"),
         ("dials\n  warmth: number = 0 in 0..1\n\n", "a dial"),
@@ -254,7 +233,7 @@ fn axes_dials_params_lines_and_exports_are_not_a_packages() {
 
 #[test]
 fn a_package_tokens_when_names_only_the_apps_axes() {
-    let dir = Dir::new("whens");
+    let dir = Folder::new();
     let design = "forma reading\n\ntheme\n  reading.card = #112233\n    when density=compact: #000000\n  reading.gap = 12px\n";
     package(&dir, "reading", Some(design));
     let e = refused(&app(&dir, &["reading"], None));
@@ -299,7 +278,7 @@ fn a_package_tokens_when_names_only_the_apps_axes() {
 
 #[test]
 fn one_name_from_two_files_is_refused_unless_the_app_sets_it() {
-    let dir = Dir::new("duplicate");
+    let dir = Folder::new();
     // Twice in one package: the fold's refusal, at its line in the package's file.
     package(&dir, "reading", Some("forma reading\n\ntheme\n  reading.card = #112233\n  reading.gap = 12px\n  reading.card = #332211\n"));
     let e = refused(&app(&dir, &["reading"], None));
@@ -338,7 +317,7 @@ fn one_name_from_two_files_is_refused_unless_the_app_sets_it() {
         "forma reading\n\ntheme\n  reading.card = #030303\n",
     );
     dir.write("app/app.contract", "use ReadingCard from \"@acme/reading\"\nuse OtherCard from \"@other/reading\"\ncomponent App\n  view\n    column\n      ReadingCard()\n      OtherCard()\n");
-    let e = refused(&dir.0.join("app/app.contract"));
+    let e = refused(&dir.join("app/app.contract"));
     assert_eq!(e.id, "forma-package-name", "{e}");
     assert!(
         e.message.contains("`@acme/reading`") && e.message.contains("`@other/reading`"),
@@ -348,7 +327,7 @@ fn one_name_from_two_files_is_refused_unless_the_app_sets_it() {
 
 #[test]
 fn a_package_token_names_its_own_tokens_roles_and_base_names_only() {
-    let dir = Dir::new("references");
+    let dir = Folder::new();
     package(
         &dir,
         "reading",
@@ -389,7 +368,7 @@ fn a_package_token_names_its_own_tokens_roles_and_base_names_only() {
 
 #[test]
 fn what_a_package_token_names_is_judged_as_the_fold_resolves_it() {
-    let dir = Dir::new("resolved");
+    let dir = Folder::new();
     // A family token's word is a font's name alone, and the app's token once the app declares one.
     package(&dir, "reading", Some("forma reading\n\ntheme\n  reading.card = #112233\n  reading.gap = 12px\n  reading.face: family = appFace\n"));
     plan(&app(&dir, &["reading"], None));
@@ -415,7 +394,7 @@ fn what_a_package_token_names_is_judged_as_the_fold_resolves_it() {
 
 #[test]
 fn a_package_may_not_name_a_base_name_nor_reach_outside_itself() {
-    let dir = Dir::new("outside");
+    let dir = Folder::new();
     // A package named `space` defining a base name.
     package(
         &dir,
@@ -428,7 +407,7 @@ fn a_package_may_not_name_a_base_name_nor_reach_outside_itself() {
     assert_eq!(e.id, "forma-package-name", "{e}");
     assert!(e.message.contains("`space.md`"), "{e}");
     // A `"forma"` path out of the package.
-    let dir = Dir::new("outside2");
+    let dir = Folder::new();
     package(&dir, "reading", None);
     dir.write("app/node_modules/@acme/reading/package.json", r#"{"name":"@acme/reading","version":"1.0.0","exports":{".":"./index.contract"},"forma":"../elsewhere.forma"}"#);
     dir.write("app/node_modules/@acme/elsewhere.forma", READING);
@@ -439,7 +418,7 @@ fn a_package_may_not_name_a_base_name_nor_reach_outside_itself() {
 
 #[test]
 fn a_package_installed_under_another_name_keeps_its_own() {
-    let dir = Dir::new("alias");
+    let dir = Folder::new();
     dir.write(
         "app/node_modules/books/package.json",
         r#"{"name":"@acme/reading","version":"1.0.0","exports":{".":"./index.contract"}}"#,
@@ -455,13 +434,13 @@ fn a_package_installed_under_another_name_keeps_its_own() {
 
 #[test]
 fn an_app_with_no_design_of_its_own_still_reads_its_packages() {
-    let dir = Dir::new("alone");
+    let dir = Folder::new();
     package(&dir, "reading", Some(READING));
     // No app.forma, no inline theme.
     let built = plan(&app(&dir, &["reading"], None));
     assert!(built.contains("reading.card"), "{built}");
     // A package without a design reads none (its view's names are unknown, as before).
-    let bare = Dir::new("bare");
+    let bare = Folder::new();
     package(&bare, "reading", None);
     assert!(contract::compile_path(&app(&bare, &["reading"], None)).is_err());
 }
@@ -470,7 +449,7 @@ fn an_app_with_no_design_of_its_own_still_reads_its_packages() {
 fn an_app_with_code_beside_it_keeps_every_package_token() {
     // D7: an app whose code can name a token outside its views keeps every
     // token, its packages' too, with or without a design of its own.
-    let dir = Dir::new("bindable");
+    let dir = Folder::new();
     package(&dir, "reading", Some(READING));
     dir.write("app/data/Cargo.toml", "[package]\nname = \"data\"\n");
     let built = plan(&app(&dir, &["reading"], None));
@@ -479,7 +458,7 @@ fn an_app_with_code_beside_it_keeps_every_package_token() {
 
 #[test]
 fn a_package_token_names_no_dial_no_app_pair_and_no_other_packages_token() {
-    let dir = Dir::new("edges");
+    let dir = Folder::new();
     // A dial, named directly.
     package(
         &dir,
@@ -526,7 +505,7 @@ fn a_package_token_names_no_dial_no_app_pair_and_no_other_packages_token() {
 
 #[test]
 fn a_package_vendored_inside_another_brings_its_design() {
-    let dir = Dir::new("vendored");
+    let dir = Folder::new();
     dir.write(
         "app/node_modules/@acme/shelf/package.json",
         r#"{"name":"@acme/shelf","version":"1.0.0","exports":{".":"./index.contract"}}"#,
@@ -557,21 +536,21 @@ fn a_package_vendored_inside_another_brings_its_design() {
 #[test]
 fn a_dials_name_in_a_package_value_is_a_read_only_where_the_fold_reads_the_dial() {
     // A CSS function or a colour's hex digits spelled like an app dial read no dial.
-    let dir = Dir::new("dialwords");
+    let dir = Folder::new();
     package(&dir, "reading", Some("forma reading\n\ntheme\n  reading.card = rgb(17 34 51)\n  reading.ink = #00face\n  reading.gap = 12px\n"));
     plan(&app(&dir, &["reading"], Some("forma app\n\ndials\n  rgb: color = #123456\n  face: color = #654321\n\ntheme\n  brand = light-dark(rgb, face)\n")));
 }
 
 #[test]
 fn development_links_follow_package_aliases_into_app_overrides() {
-    let dir = Dir::new("links");
+    let dir = Folder::new();
     package(&dir, "reading", Some("forma reading\n\ntheme\n  reading.card = reading.ink\n  reading.ink = #112233\n  reading.gap = 12px\n"));
     let root = app(
         &dir,
         &["reading"],
         Some("forma app\n\ntheme\n  reading.ink = #abcdef\n  reading.gap = 8px\n"),
     );
-    std::fs::rename(dir.0.join("app/app.forma"), dir.0.join("app/look.design")).unwrap();
+    std::fs::rename(dir.join("app/app.forma"), dir.join("app/look.design")).unwrap();
     dir.write(
         "app/app.json",
         r#"{"app":{"id":"test.design","name":"Design"},"forma":"look.design"}"#,
@@ -604,7 +583,7 @@ fn development_links_follow_package_aliases_into_app_overrides() {
 
 #[test]
 fn literal_colours_do_not_link_to_app_names() {
-    let dir = Dir::new("literal-links");
+    let dir = Folder::new();
     dir.write("app/app.ts", "export {};\n");
     package(&dir, "reading", Some("forma reading\n\ntheme\n  reading.card = rgb(17 34 51)\n  reading.ink = #00face\n  reading.gap = 12px\n"));
     let root = app(&dir, &["reading"], Some("forma app\n\ndials\n  face: color = #654321\n\ntheme\n  rgb = #123456\n  brand = light-dark(rgb, face)\n"));
@@ -628,7 +607,7 @@ fn literal_colours_do_not_link_to_app_names() {
 
 #[test]
 fn development_sites_include_a_dial_read_only_by_a_component_param() {
-    let dir = Dir::new("param-dial");
+    let dir = Folder::new();
     dir.write(
         "app/app.forma",
         "forma app\n\ndials\n  accent: color = #123456\n",
@@ -641,7 +620,7 @@ fn development_sites_include_a_dial_read_only_by_a_component_param() {
 
 #[test]
 fn development_sites_accept_profile_colours() {
-    let dir = Dir::new("profile");
+    let dir = Folder::new();
     dir.write(
         "app/app.forma",
         "forma app\n\ntheme\n  ink = color(--press 0.1 0.8 0.2 0.05)\n",
@@ -654,7 +633,7 @@ fn development_sites_accept_profile_colours() {
 
 #[test]
 fn development_links_keep_bare_roles_and_distinguish_params_from_tokens() {
-    let dir = Dir::new("role-links");
+    let dir = Folder::new();
     dir.write("app/app.ts", "export {};\n");
     dir.write("app/app.forma", "forma app\n\ntheme\n  secondary-label = #123456\n  Card.ink = #abcdef\n\nparams\n  Card.ink = #998877\n");
     let root = dir.write("app/app.contract", "component Card\n  params\n    ink: color = \"#112233\"\n  view\n    column background-color=\"param.ink\"\ncomponent App\n  view\n    column background-color=\"Card.ink\"\n      text \"Label\" color=\"secondary-label\"\n      Card()\n");
@@ -680,7 +659,7 @@ fn development_links_keep_bare_roles_and_distinguish_params_from_tokens() {
 
 #[test]
 fn selection_links_follow_each_schemes_alias_and_dial() {
-    let dir = Dir::new("scheme-links");
+    let dir = Folder::new();
     dir.write("app/app.forma", "forma app\n\naxes\n  shade = black | dim  under scheme=dark\n\ndials\n  accent: color = #123456\n\ntheme\n  day = accent\n  night = #111111\n  ink = day\n    when shade=dim: night\n");
     let root = dir.write(
         "app/app.contract",
@@ -711,7 +690,7 @@ fn selection_links_follow_each_schemes_alias_and_dial() {
 
 #[test]
 fn package_links_use_the_manifest_design_path() {
-    let dir = Dir::new("custom-path");
+    let dir = Folder::new();
     package(&dir, "reading", None);
     dir.write("app/node_modules/@acme/reading/package.json",r#"{"name":"@acme/reading","version":"1.0.0","exports":{".":"./index.contract"},"forma":"look.design"}"#);
     dir.write("app/node_modules/@acme/reading/look.design", READING);

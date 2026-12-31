@@ -169,6 +169,7 @@ pub(crate) struct LowerCx {
     pub titled_alerts: std::collections::BTreeSet<Span>,
     pub ios_hints: crate::menu_rows::IosHints,
     pub unnamed_calls: BTreeMap<(Span, String), Vec<Span>>,
+    pub literals: crate::values::LiteralStyles,
     pub style_cache: std::cell::RefCell<StyleValidationCache>,
     /// Resolved icons for this design, and the targets the app ships.
     pub icons: Vec<ResolvedIcon>,

@@ -42,6 +42,8 @@ pub struct Palette {
     pub(crate) accent: Option<[u32; 2]>,
     pub(crate) caret: Option<[u32; 2]>,
     pub(crate) system_accent: Option<u32>,
+    /// The design gives no `AccentColor`, so it is `system_accent` outside every `accent-color`.
+    pub(crate) follows_system: bool,
     #[cfg(feature = "contrast")]
     pub(crate) contrast: Option<Contrast>,
     #[cfg(feature = "clear-ground")]
@@ -75,13 +77,35 @@ impl Palette {
         companion: &TerminalCompanion,
         node: Option<u32>,
     ) -> Self {
-        if companion.scopes.is_none() {
+        if !companion.has_colour_scopes() {
             return self;
         }
         let path: Vec<_> = std::iter::successors(node, |&id| scene.parent(id)).collect();
         path.into_iter()
             .rev()
             .fold(self, |p, id| p.enter(companion, id))
+    }
+
+    /// The palette of each node, where this is the page's. A reader can ask for the same node several times
+    /// over.
+    pub fn each<'a>(
+        self,
+        scene: &'a Snapshot,
+        companion: &'a TerminalCompanion,
+    ) -> impl Fn(u32) -> Self + 'a {
+        let last = std::cell::Cell::new((0, self));
+        move |node| {
+            if last.get().0 != node {
+                let palette = self.at(scene, companion, Some(node));
+                #[cfg(feature = "contrast")]
+                let palette = match quiet(scene, node) {
+                    true => palette.quiet(),
+                    false => palette,
+                };
+                last.set((node, palette));
+            }
+            last.get().1
+        }
     }
 
     pub fn enter(mut self, companion: &TerminalCompanion, node: u32) -> Self {
@@ -133,6 +157,17 @@ impl Palette {
         meta: Option<&TerminalNodeMeta>,
     ) -> u32 {
         let (own, styled) = meta.map_or((1.0, false), |m| (m.opacity, m.disabled_styled));
+        self.faded(parent, node, styled, own)
+    }
+
+    /// As [`Self::opacity`], for a node that shows at `own` now.
+    pub(super) fn faded(
+        self,
+        parent: u32,
+        node: &exact_scene::Node,
+        styled: bool,
+        own: f32,
+    ) -> u32 {
         let styled = styled || self.contrast().is_some();
         (parent as f32 * node.drawn_opacity(own, styled).clamp(0.0, 1.0)).round() as u32
     }
@@ -189,10 +224,9 @@ impl Palette {
     pub(crate) fn tint(self, pair: Option<[u32; 2]>, role: Option<u8>) -> Option<u32> {
         let role = role.and_then(|id| exact_scene::ColourRole::of(id.into()));
         let light_or_dark = |pair| self.pick(pair);
-        let accent = self.accent.map(light_or_dark);
-        let own = pair
-            .map(light_or_dark)
-            .or_else(|| TerminalCompanion::neutral_role(role?, self.dark, accent))?;
+        let own = pair.map(light_or_dark).or_else(|| {
+            TerminalCompanion::neutral_role(role?, self.dark, self.accent_for(role?))
+        })?;
         Some(match self.contrast() {
             Some(c) if own & 255 != 0 => role.and_then(|r| c.text_role(r)).unwrap_or(c.text),
             _ => own,
@@ -216,7 +250,20 @@ impl Palette {
                 _ => Some(c.text),
             };
         }
-        TerminalCompanion::neutral_role(role, self.dark, self.accent.map(|pair| self.pick(pair)))
+        self.app_role(role)
+    }
+
+    fn app_role(self, role: exact_scene::ColourRole) -> Option<u32> {
+        TerminalCompanion::neutral_role(role, self.dark, self.accent_for(role))
+    }
+
+    /// The accent that `role` follows here: the nearest `accent-color`. `AccentColor` and the ink
+    /// on it follow the desktop's without one.
+    fn accent_for(self, role: exact_scene::ColourRole) -> Option<u32> {
+        use exact_scene::ColourRole::{AccentColor, AccentColorText};
+        let system = self.follows_system && matches!(role, AccentColor | AccentColorText);
+        let near = self.accent.map(|pair| self.pick(pair));
+        near.or_else(|| self.system_accent.filter(|_| system))
     }
 
     pub fn text_ink(self, scene: &Snapshot, id: u32) -> Option<u32> {
@@ -261,33 +308,64 @@ impl Palette {
         (lines, Some(inks))
     }
 
+    #[cfg(feature = "app-surfaces")]
+    pub(crate) fn surface_colour(
+        self,
+        colour: exact_core_plan::SurfaceColour<'_>,
+    ) -> Option<[u8; 4]> {
+        // Host::palette has no system accent, so `auto` clears an inherited accent.
+        let local = self
+            .accent
+            .filter(|_| colour.value.eq_ignore_ascii_case("AccentColor"));
+        let rgba = if let Some(pair) = local {
+            self.pick(pair)
+        } else {
+            let value = colour.own.as_deref().unwrap_or(&colour.value);
+            exact_core_plan::scheme_colour(value, self.dark).or_else(|| {
+                let id = exact_core_plan::surface_role(value)?;
+                self.app_role(exact_scene::ColourRole::of(id as u32 + 1)?)
+            })?
+        };
+        Some(
+            self.contrast()
+                .map_or(rgba, |c| shown(rgba, c.window))
+                .to_be_bytes(),
+        )
+    }
+
+    /// The colour of a part of the page: the platform's if it has a `role`, or the app's own. High
+    /// contrast replaces one that shows with `system`.
+    pub fn shade(
+        self,
+        role: exact_scene::ColourRole,
+        own: [u32; 2],
+        system: impl Fn(Contrast) -> u32,
+    ) -> u32 {
+        let own = self.app_role(role).unwrap_or_else(|| self.pick(own));
+        self.contrast().map_or(own, |c| shown(own, system(c)))
+    }
+
+    /// As [`Self::shade`], for text and what is drawn in its colour.
+    pub fn words(self, role: exact_scene::ColourRole, own: [u32; 2]) -> u32 {
+        self.shade(role, own, |c| c.text_role(role).unwrap_or(c.text))
+    }
+
     pub fn box_paint(self, scene: &Snapshot, id: u32) -> Option<Paint> {
         Some(self.resolve(scene, id, scene.row::<Paint>(id)?.0))
     }
     pub(crate) fn resolve(self, scene: &Snapshot, id: u32, mut p: Paint) -> Paint {
-        if let Some(c) = self.contrast() {
-            // What the app shows stays shown, in the system's colours.
-            let shown = |light: u32, dark: u32, ink| match self.pick([light, dark]) & 255 {
-                0 => 0,
-                _ => ink,
-            };
-            p.background_light = shown(p.background_light, p.background_dark, c.window);
-            p.top_light = shown(p.top_light, p.top_dark, c.text);
-            p.right_light = shown(p.right_light, p.right_dark, c.text);
-            p.bottom_light = shown(p.bottom_light, p.bottom_dark, c.text);
-            p.left_light = shown(p.left_light, p.left_dark, c.text);
-            return p;
-        }
-        if !self.dark && scene.rows::<exact_scene::ColourRoles>().is_empty() {
+        let plain = !self.dark && self.contrast().is_none();
+        if plain && scene.rows::<exact_scene::ColourRoles>().is_empty() {
             return p;
         }
         let roles = scene
             .row::<exact_scene::ColourRoles>(id)
             .map(|(r, _)| *r)
             .unwrap_or_default();
-        let color = |light, dark, role| self.role(role).unwrap_or_else(|| self.pick([light, dark]));
+        let color = |light, dark, role| self.shade(role, [light, dark], |c| c.text);
         // The rasterizer and the GTK box both read the light slots of this local copy.
-        p.background_light = color(p.background_light, p.background_dark, roles.background);
+        let ground = [p.background_light, p.background_dark];
+        p.background_light = self.shade(roles.background, ground, |c| c.window);
         p.top_light = color(p.top_light, p.top_dark, roles.top);
         p.right_light = color(p.right_light, p.right_dark, roles.right);
         p.bottom_light = color(p.bottom_light, p.bottom_dark, roles.bottom);
@@ -295,3 +373,28 @@ impl Palette {
         p
     }
 }
+
+/// Whether a node is in a control that is disabled.
+#[cfg(feature = "contrast")]
+fn quiet(scene: &Snapshot, node: u32) -> bool {
+    std::iter::successors(Some(node), |&node| scene.parent(node)).any(|node| {
+        let node = scene.item(node).map(|item| &item.node);
+        node.is_some_and(|node| {
+            let disabled = node.flags & exact_scene::flag::DISABLED != 0;
+            disabled && Kind::of(node.kind) == Some(Kind::Pressable)
+        })
+    })
+}
+
+/// A contrast theme replaces visible colours and leaves transparent areas clear.
+fn shown(rgba: u32, ink: u32) -> u32 {
+    if rgba & 255 == 0 {
+        0
+    } else {
+        ink
+    }
+}
+
+#[cfg(test)]
+#[path = "palette_tests.rs"]
+mod tests;

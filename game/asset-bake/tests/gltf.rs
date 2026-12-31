@@ -1,10 +1,8 @@
-#[path = "common/encode.rs"]
-mod encode;
-mod models;
+use crate::common::encode;
+use crate::models;
 #[path = "models/packing.rs"]
 mod packing;
-#[path = "models/skin.rs"]
-mod skin;
+use crate::skin;
 
 use exact_game_asset::model::ModelRecord;
 use exact_game_asset::{Catalogue, Kind, Model};
@@ -316,11 +314,11 @@ fn malformed_image_sources_refuse_in_both_bake_paths() {
         ),
         (
             r#""bufferView":0"#,
-            "images[0]: set the embedded image mimeType to image/png or image/jpeg",
+            "images[0]: set the embedded image mimeType to image/png, image/jpeg or image/ktx2",
         ),
         (
             r#""bufferView":0,"mimeType":"image/webp""#,
-            "images[0]: set the embedded image mimeType to image/png or image/jpeg",
+            "images[0]: set the embedded image mimeType to image/png, image/jpeg or image/ktx2",
         ),
         (
             r#""bufferView":99,"mimeType":"image/png""#,

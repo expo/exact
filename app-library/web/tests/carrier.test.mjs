@@ -133,7 +133,7 @@ async function withInstanceSpy(fn) {
 /** Builds a minimal valid wasm32 binary with customizable header/imports/exports for refusal tests. */
 function bareWasm({
   version = 1,
-  size = 40,
+  size = 44,
   libraryPtr = 64,
   exportsBytes = encodeValue(list([])),
   exportsPtr = 128,
@@ -215,7 +215,7 @@ function bareWasm({
   ];
   const codeSec = sec(10, [...uleb(bodies.length), ...bodies.flat()]);
 
-  const table = new Uint8Array(40);
+  const table = new Uint8Array(44);
   const dv = new DataView(table.buffer);
   dv.setUint32(0, version, true);
   dv.setUint32(4, size, true);
@@ -258,9 +258,10 @@ describe('app-library wasm32 carrier', () => {
       expect(values[2]).toBe(16); // sizeof(View)
       expect(values[4]).toBe(16); // sizeof(Batch)
       expect(values[7]).toBe(16); // sizeof(Host)
-      expect(values[10]).toBe(40); // sizeof(Library)
-      expect(values[18]).toBe(4096);
-      expect(values[19]).toBe(16 << 20);
+      expect(values[10]).toBe(44); // sizeof(Library)
+      expect(values[18]).toBe(40); // offsetof(Library, drop_view)
+      expect(values[19]).toBe(4096);
+      expect(values[20]).toBe(16 << 20);
     } finally {
       rustSession.close();
       cSession.close();
@@ -620,8 +621,34 @@ describe('app-library wasm32 carrier', () => {
     const largeErr = await large.catch((e) => e);
     expect(largeErr.kind).toBe('app');
     expect(largeErr.code).toBe('E_TOO_LARGE');
+    expect(largeErr.message).toContain('WebAssembly memory limit');
     expect(decodeValue(await post)).toEqual(num(1));
     session.close();
+  });
+
+  test('a library hands over a table (copied once) and passes one through without copying', async () => {
+    const input = new Uint8Array(4096);
+    for (let i = 0; i < input.length; i++) input[i] = i % 251;
+    await eachLanguage(async (language, mod) => {
+      const session = openSession(mod);
+      const made = await session.ask('makeTable', [num(4096)]);
+      expect(made.length, language).toBe(4096);
+      expect(made[0], language).toBe(0);
+      expect(made[4095], language).toBe(4095 % 251);
+
+      // Same-turn passthrough via WORK_ANSWER_HANDLE returns the exact same Uint8Array without copying.
+      const echoedNow = await session.ask('echoTable', [num(0)], [input]);
+      expect(echoedNow, language).toBe(input);
+
+      // Kept across an HTTP turn and returned via WORK_ANSWER_HANDLE without copying.
+      const echoedLaterPromise = session.ask('echoTable', [num(1)], [input]);
+      const [token] = await session.sent();
+      session.replies.give(token, okReply(200, 'ok'));
+      const echoedLater = await echoedLaterPromise;
+      expect(echoedLater, language).toBe(input);
+
+      session.close();
+    });
   });
 
   test('a dropped call leaves nothing behind that another waits for', async () => {
@@ -819,6 +846,46 @@ describe('app-library wasm32 carrier', () => {
       session.carrier.drop(read2.id);
       expect(await session.get('count')).toEqual(countVal(2, false));
       expect(read2Settled).toBe(false);
+      session.close();
+    });
+  });
+
+  test('fanOut runs 200 concurrent requests with timeout and spawnWork outlives caller drop', async () => {
+    await eachLanguage(async (language, mod) => {
+      const session = openSession(mod);
+      const fan = session.ask('fanOut', [num(200)]);
+      const tokens = [];
+      for (let i = 0; i < 200; i++) {
+        const [token, req] = await session.sent();
+        expect(req.method, language).toBe('GET');
+        expect(req.timeout, language).toBe(2500);
+        tokens.push(token);
+      }
+      for (const token of tokens) {
+        session.replies.give(token, okReply(200, 'ok'));
+      }
+      expect(decodeValue(await fan), language).toEqual(num(200));
+
+      const spawn = session.ask('spawnWork');
+      let fgToken = null;
+      let bgToken = null;
+      for (let i = 0; i < 2; i++) {
+        const [token, req] = await session.sent();
+        if (req.url.endsWith('/bg')) {
+          expect(req.timeout, language).toBe(0);
+          bgToken = token;
+        } else if (req.url.endsWith('/fg')) {
+          expect(req.timeout, language).toBeNull();
+          fgToken = token;
+        }
+      }
+      expect(fgToken, language).not.toBeNull();
+      expect(bgToken, language).not.toBeNull();
+      session.carrier.drop(spawn.id);
+      expect(await session.stopped(), language).toEqual(fgToken);
+      expect(session.events.length, language).toBe(0);
+      expect(await session.get('signOut'), language).toEqual(unit());
+      expect(await session.stopped(), language).toEqual(bgToken);
       session.close();
     });
   });

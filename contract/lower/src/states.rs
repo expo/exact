@@ -38,7 +38,7 @@ const RUNNER_ROWS: [&str; 6] = [
 /// The rows `:hover` and `:focus-visible` take. Their `color` reaches the
 /// subtree as the node's own does (a descendant that writes its own keeps
 /// it). The web draws them; the other hosts show the resting style.
-const HOST_ROWS: [&str; 11] = [
+pub(crate) const HOST_ROWS: [&str; 11] = [
     "scale",
     "background-color",
     "color",
@@ -584,8 +584,10 @@ impl Lowerer<'_> {
             }
         }
         if let Some(target) = target {
+            // What Exact's own look adds is not the author's to remove.
             let refused = parts
                 .iter()
+                .filter(|(_, row, _)| row.written)
                 .find_map(|(state, row, _)| Some((refused_target(target, state, &row.name)?, row)));
             if let Some((why, row)) = refused {
                 return err("lower-state-target", why, row.span);

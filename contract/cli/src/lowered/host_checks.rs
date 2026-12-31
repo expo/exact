@@ -268,11 +268,22 @@ pub(super) fn alternates(file: &File) -> Result<(), contract_lower::LowerError> 
     // The one shortcut of a button on a Mac: Option, its other modifiers and its key.
     let chord = |keys: &str| {
         let mut keys = keys.split_whitespace();
-        let (held, key) = contract_analyze::split_chord(keys.next()?, "Meta").ok()?;
+        let chord = keys.next()?;
+        let bare = chord.strip_prefix("Physical+").unwrap_or(chord);
+        let (held, key) = contract_analyze::split_chord(bare, "Meta").ok()?;
         let key = if key == "+" { "Plus" } else { key };
         let others = ["Meta", "Control", "Shift"].map(|name| held.contains(&name));
         let option = held.contains(&"Alt");
-        (keys.next().is_none()).then(|| (option, others, key.to_lowercase()))
+        (keys.next().is_none()).then(|| {
+            (
+                option,
+                (
+                    others,
+                    bare != chord && contract_lower::opposite_shortcut(bare).is_some(),
+                ),
+                key.to_lowercase(),
+            )
+        })
     };
     let folds = |base: &str, keys: &str| match (chord(base), chord(keys)) {
         (Some((false, base, key)), Some((true, held, same))) => base == held && key == same,
@@ -299,7 +310,7 @@ pub(super) fn alternates(file: &File) -> Result<(), contract_lower::LowerError> 
                 {
                     return Err(contract_lower::LowerError {
                         id: "lower-menu-placement",
-                        message: r#"A command with `alternate` replaces the button directly before it while Option is held. Put both in the same menu, give that button one shortcut, and give this one the same shortcut with Alt, as in `aria-keyshortcuts="Mod+Shift+C"` and `"Mod+Alt+Shift+C"`. To list both commands, remove `alternate`"#.into(),
+                        message: r#"A command with `alternate` replaces the button directly before it while Option is held. Put both in the same menu, give that button one shortcut, and give this one the same shortcut with Alt, as in `aria-keyshortcuts="Mod+Shift+C"` and `"Mod+Alt+Shift+C"`. For directional keys, use `Physical+` on both shortcuts or neither. To list both commands, remove `alternate`"#.into(),
                         span: (attrs.iter().rev())
                             .find(|a| a.name == "-exact-menu")
                             .map_or(node.span(), |a| a.span),
@@ -616,6 +627,10 @@ fn window_toolbar(file: &File, host: Option<&str>) -> Result<(), contract_lower:
             || word(attrs, "id").is_none_or(|s| s.trim().is_empty())
         {
             "needs one row with role=\"toolbar\" and a literal id directly under the window root."
+        } else if attrs.iter().any(|a| a.name == "value")
+            && !matches!(word(attrs, "value"), Some("icons" | "labels" | "both"))
+        {
+            r#"takes a literal value of "icons", "labels" or "both". Use change to read the saved choice."#
         } else if children.is_empty()
             || !children.iter().all(|child| {
                 matches!(child, Node::Element {tag, attrs, ..} if tag == "button"
@@ -637,10 +652,15 @@ fn window_toolbar(file: &File, host: Option<&str>) -> Result<(), contract_lower:
     Ok(())
 }
 
-fn sidebar_sections_only(nodes: &[contract_syntax::Node]) -> bool {
+fn sidebar_children(nodes: &[contract_syntax::Node]) -> bool {
     nodes.iter().all(|node| match node {
-        contract_syntax::Node::Element { tag, .. } => tag == "section",
-        _ => node.child_lists().all(sidebar_sections_only),
+        contract_syntax::Node::Element { tag, attrs, .. } => {
+            matches!(tag.as_str(), "section" | "header" | "footer")
+                || (tag == "row"
+                    && word(attrs, "role") == Some("toolbar")
+                    && word(attrs, "toolbarPlacement") == Some("bottom"))
+        }
+        _ => node.child_lists().all(sidebar_children),
     })
 }
 
@@ -710,14 +730,14 @@ pub(super) fn sidebar_tabs(
             "sidebar" | "sidebar-collapsed" | "sidebar-adaptable"
         ) {
             continue;
+        } else if tag == "aside" && placement == "sidebar" {
+            continue;
         } else if placement != "sidebar-adaptable" {
             if !matches!(host, None | Some("ios" | "macos")) {
                 "requires iOS 18 or later or macOS. Remove the placement and show ordinary links on this host."
-            } else if host == Some("macos")
-                && placement == "sidebar"
-                && !sidebar_sections_only(children)
+            } else if host == Some("macos") && placement == "sidebar" && !sidebar_children(children)
             {
-                "on macOS supports sections only. Move the header, footer or bottom toolbar into the page."
+                "on macOS takes sections, a header, a footer and a bottom toolbar. Write row role=\"toolbar\" toolbarPlacement=\"bottom\" for the toolbar."
             } else if !matches!(
                 (tag.as_str(), placement),
                 ("column", "sidebar") | ("section", "sidebar-collapsed")
