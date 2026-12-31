@@ -425,3 +425,55 @@ component App:
     );
     server.join().unwrap();
 }
+
+#[test]
+#[ignore = "reads the active suggestion through AppKit while the field keeps focus"]
+fn combobox() {
+    exercise_list_fixture(
+        false,
+        "Combobox",
+        combobox_recipe(),
+        include_str!("ComboboxWindow.swift"),
+    );
+}
+
+fn combobox_recipe() -> &'static str {
+    include_str!("../../../../contract/reference/docs/recipes/combobox.md")
+        .split_once("```contract\n")
+        .unwrap()
+        .1
+        .split_once("```")
+        .unwrap()
+        .0
+}
+
+#[test]
+#[ignore = "checks a command palette in a dialog after a reply drops the active option"]
+fn combobox_palette() {
+    let (actions, view) = combobox_recipe().split_once("  view:\n").unwrap();
+    let body = view
+        .replace(
+            "for name, i in hits key=name:",
+            "for name, i in hits.filter(n => !removed || n != \"Apple\") key=name:",
+        )
+        .lines()
+        .map(|line| format!("    {line}\n"))
+        .collect::<String>();
+    let palette = format!(
+        r#"{actions}  state removed = false
+  action reply:
+    removed = true
+  view:
+    column:
+      button "Open" commandfor="palette" command="show-modal" testId="open"
+      dialog id="palette" aria-label="Commands":
+{body}          button "Reply" testId="reply" retainFocus=true press=reply
+"#
+    );
+    exercise_list_fixture(
+        true,
+        "ComboboxPalette",
+        &palette,
+        include_str!("ComboboxWindow.swift"),
+    );
+}

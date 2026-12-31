@@ -768,6 +768,11 @@ func macMouseGesture(_: Snapshot, _: UInt32) -> Bool { true }
             @MainActor "macLookPath(_ host: SessionView) -> [ExactSceneTarget]" => ["{ host.hoverPath }"], "[]";
         }
     }
+    if selected.archive_plan.mac_combobox {
+        header.push_str(
+            "const uint8_t *exact_snapshot_combo_reference(const void *, uint32_t, size_t *);\n",
+        );
+    }
     if selected.archive_plan.focus_look {
         header.push_str("uint32_t exact_snapshot_focus_look(const void *, uint32_t, ExactSceneHoverFeedback *);\n");
         swift.push_str(include_str!("../swift/FocusLook.swift"));

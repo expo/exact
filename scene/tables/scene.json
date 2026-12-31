@@ -5787,6 +5787,17 @@
         "outline": "0 keeps the platform effect, 1 hides it, 2 draws the colour pair and 3 draws the control's tint.",
         "flags": "The opacity, scale and background bits of HoverFeedback for the element's own keyboard focus."
       }
+    },
+    {
+      "name": "ComboReference",
+      "rows": "combo_references",
+      "feature": "mac_combobox",
+      "sparse_extension": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["names", "str", "The id of a listbox or option. On a combobox, the controlled list id and active option id separated by a newline."]
+      ]
     }
   ],
   "uikit_styles": {

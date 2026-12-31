@@ -1145,3 +1145,20 @@ pub unsafe extern "C" fn exact_snapshot_visit_shared_labels(
         visit(context, row.node, name.as_ptr(), name.len());
     }
 }
+
+/// # Safety
+/// The caller holds the snapshot unchanged until it has copied the names.
+#[cfg(exact_mac_combobox)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_snapshot_combo_reference(
+    raw: *const c_void,
+    node: u32,
+    count: *mut usize,
+) -> *const u8 {
+    let scene = &(*raw.cast::<Held>()).scene;
+    let names = scene
+        .row::<exact_scene::ComboReference>(node)
+        .map_or("", |(_, text)| text.as_str());
+    *count = names.len();
+    names.as_ptr()
+}

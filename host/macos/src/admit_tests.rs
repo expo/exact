@@ -538,3 +538,34 @@ component App:
     }
     check_macos_product(&sheet, dir.path(), None, true, false, true, false).unwrap();
 }
+
+#[test]
+fn combobox_needs_a_single_line_text_field() {
+    let dir = tempfile::tempdir().unwrap();
+    for (tag, ok) in [
+        ("input", true),
+        (r#"input type="text""#, true),
+        ("textarea", false),
+        ("box", false),
+        (r#"input type="password""#, false),
+    ] {
+        let source =
+            format!("component App:\n  view:\n    {tag} role=\"combobox\" aria-label=\"Fruit\"\n");
+        let plan = contract::compile(&source).unwrap();
+        let result = admit_plan(&plan, dir.path(), false);
+        if ok {
+            result.unwrap();
+        } else {
+            assert!(
+                result.unwrap_err().iter().any(|error| {
+                    error.key.as_deref() == Some("host.macos.unpresented-role.combobox")
+                        && error
+                            .guidance
+                            .as_deref()
+                            .is_some_and(|hint| hint.contains("input"))
+                }),
+                "{tag}"
+            );
+        }
+    }
+}
