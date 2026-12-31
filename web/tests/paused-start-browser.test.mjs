@@ -130,6 +130,11 @@ const sources = {
     state: '  state allowed = true persist\n  action out:\n    allowed = false\n    nav = reset(nav, "/")\n',
     view: '      button "Out" press=out\n      text top(nav).name testId="page"\n',
   }),
+  asked: app({
+    routes: '  closed "/closed" render=request\n    when me.signedIn else redirect home\nsource getMe() -> Me:\n  origin serving\n  url "/me"\ntype Me = {signedIn: bool}\n',
+    state: '  resource me = getMe() as shape Me\n  action out:\n    nav = reset(nav, "/")\n',
+    view: '      button "Out" press=out\n      text top(nav).name testId="page"\n',
+  }),
   pictured: app({
     state: '  action loaded:\n    log = log + "load "\n  action failed(message: string):\n    log = log + "error "\n',
     view: '      image "https://pictures.test/a.png" alt="Picture" width=20 height=20 load=loaded\n      image "https://pictures.test/b.png" alt="Picture" width=20 height=20 error=failed\n',
@@ -211,6 +216,12 @@ beforeAll(() => {
     sites[name] = publishLiteral(dir, name, source, cli);
     expect(sites[name].ok, JSON.stringify(sites[name].findings)).toBe(true);
   }
+  // A server adds the answer that it rendered the page with.
+  sites.answered = {out: sites.asked.out, edit: (html, origin) => {
+    const answers = {1: {[`${origin}/me`]: {status: 200, body: '{"signedIn":true}'}}};
+    const plan = /exactPlan!=="(\w+)"/.exec(html)[1], at = html.lastIndexOf('<script>');
+    return `${html.slice(0, at)}<script type="application/json" data-exact-answers="1" data-exact-plan="${plan}" data-exact-url="/closed" data-exact-waves="1">${JSON.stringify(answers)}</script>${html.slice(at)}`;
+  }};
 }, 120000);
 afterAll(() => { if (dir) rmSync(dir, {recursive: true, force: true}); });
 
@@ -277,11 +288,12 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
     const browser = await suiteBrowser(engine);
     let send;
     const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch(request) {
-      const {pathname} = new URL(request.url), headers = {'content-type': 'text/html; charset=utf-8'};
+      const {pathname, origin} = new URL(request.url), headers = {'content-type': 'text/html; charset=utf-8'};
       if (pathname === '/favicon.ico') return new Response(null, {status: 204});
-      const {out} = sites[site];
+      if (pathname === '/me') return Response.json({signedIn: true});
+      const {out, edit = html => html} = sites[site];
       if (pathname.endsWith('.js') || pathname.endsWith('.mjs')) return new Response(Bun.file(join(out, pathname)));
-      const html = documentOf(out, pathname);
+      const html = edit(documentOf(out, pathname), origin);
       if (!parts) return new Response(html, {headers});
       const [first, ...rest] = parts(html).map(part => new TextEncoder().encode(part));
       return new Response(new ReadableStream({start(stream) {
@@ -414,31 +426,26 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
     alike('routed', '/', inOtherTab('Swap'), page => text(page, 'units'), 'F'), 60000);
   test(`${engine} a pause takes a reset in another tab`,
     alike('fenced', '/closed', inOtherTab('Out'), place, ['/', 'home']), 60000);
-  // Keeps what the other tab sends, so that the test can deliver it in either order.
-  const holdReset = `(${holdTasks})();(${() => {
-    self.sent = {storage: [], channel: []};
-    addEventListener('storage', e => {
-      if (!e.isTrusted) return;
-      e.stopImmediatePropagation();
-      const {key, oldValue, newValue, url} = e;
-      sent.storage.push(() => dispatchEvent(new StorageEvent('storage', {key, oldValue, newValue, url, storageArea: localStorage})));
-    }, true);
-    const Channel = BroadcastChannel;
-    self.BroadcastChannel = class extends Channel {
-      set onmessage(hear) { this.addEventListener('message', e => sent.channel.push(() => hear.call(this, e))); }
-    };
-    self.left = 0;
-    for (const move of ['pushState', 'replaceState']) {
-      const run = history[move];
-      history[move] = function (state, title, url) { if (url === '/') left++; return run.call(this, state, title, url); };
-    }
-  }})();`;
+  // The document has passed the guard. After a reset the guard must ask again, so the page leaves.
+  const countLeft = `(${holdTasks})();self.left = 0;for (const move of ['pushState', 'replaceState']) {
+    const run = history[move];
+    history[move] = function (...of) { if (of[2] === '/') left++; return run.apply(this, of); };
+  }`;
   for (const order of [['channel', 'storage'], ['storage', 'channel']])
-    test(`${engine} a pause takes a reset once when the ${order[0]} tells of it first`, alike('fenced', '/closed', async (page, tools) => {
-      await inOtherTab('Out')(page, tools);
-      await page.waitForFunction(() => sent.channel.length && sent.storage.length > 1);
-      for (const way of order) await page.evaluate(way => { for (const send of sent[way]) send(); }, way);
-    }, async page => [...await place(page), await page.evaluate(() => left)], ['/', 'home', 1], {init: holdReset}), 60000);
+    test(`${engine} a pause takes a reset once when the ${order[0]} tells of it first`, alike('answered', '/closed', page => page.evaluate(async order => {
+      const key = /exact:af:[^']*/.exec(document.documentElement.innerHTML)[0], reset = {g: String(Date.now()), n: 'other tab', u: '/'};
+      const channel = new BroadcastChannel(key), newValue = JSON.stringify(reset);
+      for (const way of order) {
+        if (way === 'channel') channel.postMessage(reset);
+        else {
+          localStorage.setItem(key, newValue);
+          dispatchEvent(new StorageEvent('storage', {key, newValue, storageArea: localStorage}));
+        }
+        // A message arrives in a later task.
+        await new Promise(done => setTimeout(done, 50));
+      }
+      channel.close();
+    }, order), async page => [...await place(page), await page.evaluate(() => left)], ['/', 'home', 1], {init: countLeft}), 60000);
 
   test(`${engine} an image that settles in a pause tells its action once`, () => visit('pictured', async (page, {context}) => {
     const address = page.url();

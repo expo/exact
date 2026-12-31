@@ -38,8 +38,8 @@ const ENDS: [&str; 15] = [
 /// A pause stops no event. Capture on the window starts the page before the event reaches the
 /// document. A browser fill can send input and change with no key or press. As in a lazy script,
 /// `r._ed` keeps adoption from delivering that edit, and the start leaves the control the value
-/// that the event reports. A page pauses only while its log is empty, so an edit that ends a pause
-/// can leave only itself there, and the start drops it for the event to deliver.
+/// that the event reports. The recorder of early choices hears an edit before the start does. A page
+/// pauses only while that log is empty, so the start clears it and the event delivers the edit.
 fn paused(
     plan: &Plan,
     (guards, routed): (bool, bool),
@@ -88,7 +88,8 @@ fn paused(
         open = open,
         close = close,
         mark = choose(cold.edits(), "if(edit){r._ed=e;if(r._log)r._log.length=0;}", pick(text, "if(edit)r._ed=e;")),
-        // The channel on which another tab tells of a reset (`route-session.js`).
+        // `routeFenceSync` takes a reset in another tab. It hears the channel, which is no event of
+        // the window, and `storage` before the start, whose listener on the window is younger.
         resets = pick(guards, "turn.start=start;"),
         still = pick(hovers, "&&!matchMedia('(any-hover:hover)').matches"),
         draw = draw,
@@ -302,10 +303,7 @@ pub(super) fn activate(
                             .view_nodes()
                             .any(|(site, _)| crate::projection::styles::manual_tooltip(plan, site));
                     if guards {
-                        js.after(
-                            "routeAfKey);c.unref?.();c.onmessage=e=>{",
-                            "turn.start?.();",
-                        )?;
+                        head.after("if(ng<0||(!cleared&&ng<=cur))return;", "turn.start?.();")?;
                     }
                     js.push_str(&paused(
                         plan,
