@@ -1010,9 +1010,7 @@ impl Reads<'_> {
         use exact_kernel_style::PropId;
         let view = matches!(self, Self::View(_));
         // A cold document has no slots for arguments used only on another route.
-        if !crate::regions::included(plan, parent, arm)
-            || !view && arm.is_some_and(|id| dead_length_arms(plan).contains(&id))
-        {
+        if !crate::regions::included(plan, parent, arm) {
             return;
         }
         for (id, node) in plan.nodes_at(parent, arm) {

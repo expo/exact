@@ -181,6 +181,11 @@ component App:
         column:
           for product in catalog.products key=product:
             text product
+            match some("In stock"):
+              some(label):
+                text label
+              none:
+                text catalog.label width=(catalog.updated ? 100 : 50)
 "#,
     )
     .unwrap();

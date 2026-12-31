@@ -525,8 +525,6 @@ pub(crate) fn repeat_keys_qualified(plan: &Plan, instances: bool, census: &Censu
 /// A region whose rows are ready to lower: what its arms and the row around them share.
 struct Region {
     id: usize,
-    /// The arm that this route shows.
-    selected: Option<usize>,
     subject: String,
     /// The names of the row and of its index.
     item: String,
@@ -565,8 +563,8 @@ pub(super) fn regions(
         };
         let listed = plan.regions[id].arms;
         let mut arms = Arms::with_capacity(listed.len as usize);
-        for (n, arm) in listed.iter().enumerate() {
-            if enter_arm(view, census, &region, n, arm, &mut arms) {
+        for arm in listed.iter() {
+            if enter_arm(view, census, &region, arm, &mut arms) {
                 let (body, inner) = arms.last_mut().expect("the entered arm");
                 *body = Some(super::nested(plan, None, Some(arm), census, inner, split)?);
             }
@@ -676,7 +674,6 @@ fn enter(
     }
     Ok(Entered::Region(Box::new(Region {
         id,
-        selected,
         subject,
         item,
         index,
@@ -693,14 +690,11 @@ fn enter_arm(
     view: super::View<'_>,
     census: &mut Census,
     region: &Region,
-    n: usize,
     arm: ArmsId,
     arms: &mut Arms,
 ) -> bool {
     let super::View { plan, scope, .. } = view;
-    if !plan.baked_arm(arm)
-        || crate::bindings::dead_length_arms(plan).contains(&arm)
-        || region.selected.is_some_and(|selected| selected != n)
+    if !crate::regions::included(plan, None, Some(arm))
         || census.literal_regions && plan.empty_arm(arm)
     {
         let empty = (!census.literal_regions).then(|| "[]".to_owned());
@@ -746,7 +740,6 @@ fn leave(
         reader,
         joined,
         inputs,
-        ..
     } = region;
     let (id, reader, joined) = (*id, *reader, *joined);
     let region = &plan.regions[id];
