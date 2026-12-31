@@ -7,6 +7,9 @@ use std::sync::Mutex;
 #[cfg(all(feature = "clipboard", feature = "clipboard-rich", feature = "script"))]
 #[path = "account_tests/clipboard.rs"]
 mod clipboard;
+#[cfg(feature = "login-item")]
+#[path = "account_tests/login.rs"]
+mod login;
 #[cfg(feature = "videos")]
 #[path = "account_tests/video.rs"]
 mod video;
@@ -955,7 +958,7 @@ fn seeded_repeated_dialog_back_cannot_leave_the_editor() {
         .replace(
             "          if !pending(saved):",
             r#"          button "Ask" press=ask
-          dialog id="confirm" width="12rem" padding=8:
+          dialog id="confirm" aria-label="Confirm" width="12rem" padding=8:
             text "Confirm"
           if !pending(saved):"#,
         );

@@ -90,7 +90,7 @@ pub fn links(plan: &Plan) -> exact_core_plan::Links {
 }
 
 impl Account {
-    /// Whether the app builds the presenter, which then links the clipboard.
+    /// Whether the app builds the presenter, which then links its packages.
     pub(super) fn is_linked(&self) -> bool {
         #[cfg(feature = "providers")]
         return self.linked.is_some();

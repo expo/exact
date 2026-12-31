@@ -322,7 +322,7 @@ component App:
 - `openLoginItemSettings()` opens the list of startup apps on GNOME, KDE Plasma, Cinnamon, MATE and Xfce. It fails if the desktop has no such program, for example on a GNOME without Tweaks.
 - In a Flatpak, `setLoginItem` asks the [Background portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Background.html). It fails if the portal refuses. The sandbox hides the desktop's own settings, so `login.enabled` then shows what the app set last.
 
-An app with a collection cannot use the package on Linux.
+An app with a [collection](../data.md) offers the setting in the same way, also with an account or `app.ts`. The setting belongs to the installed app, so it stays when a person signs out.
 
 ## Show a sidebar
 

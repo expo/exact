@@ -263,6 +263,17 @@ fn verify_queries(
     check_surfaces(&app)
 }
 
+/// The arguments of a launch, without the one that says that the login made it.
+pub(super) fn launch_arguments(
+    #[cfg_attr(not(feature = "login-item"), allow(unused_mut))] mut args: Vec<OsString>,
+) -> Vec<OsString> {
+    #[cfg(feature = "login-item")]
+    if crate::providers::login::starts(&args) {
+        args.remove(0);
+    }
+    args
+}
+
 pub(super) fn package_for<const MOTION: bool>(
     provider: api::Provider,
 ) -> Result<Option<(Package, bool, LaunchUrl)>, String> {
@@ -273,13 +284,10 @@ pub(super) fn package_for<const MOTION: bool>(
 
 fn package_at<const MOTION: bool>(
     provider: api::Provider,
-    #[cfg_attr(not(feature = "login-item"), allow(unused_mut))] mut args: Vec<OsString>,
+    args: Vec<OsString>,
     path: std::path::PathBuf,
 ) -> Result<Option<(Package, bool, LaunchUrl)>, String> {
-    #[cfg(feature = "login-item")]
-    if crate::providers::login::starts(&args) {
-        args.remove(0);
-    }
+    let args = launch_arguments(args);
     let (entry, args) = LaunchUrl::split(&args)?;
     if args.len() == 1 && args[0] == "--protocol" {
         print_protocol(provider);

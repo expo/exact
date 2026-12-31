@@ -7,6 +7,12 @@ use futures_channel::mpsc::UnboundedReceiver;
 pub(in crate::desktop) mod clipboard;
 #[path = "origin_tests/intersect.rs"]
 mod intersect;
+#[cfg(any(feature = "clipboard-rich", feature = "login-item"))]
+#[path = "origin_tests/linked.rs"]
+pub(in crate::desktop) mod linked;
+#[cfg(feature = "login-item")]
+#[path = "origin_tests/login.rs"]
+mod login;
 #[path = "origin_tests/menus.rs"]
 mod menus;
 #[path = "origin_tests/motions.rs"]
