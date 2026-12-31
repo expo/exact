@@ -114,6 +114,10 @@ pub(super) fn row_scalar(plan: &Plan, body: Code, remaining: &mut usize) -> bool
                     && !effects(plan, body).instance
             }
             Neg | Add | Sub | Mul => !effects(plan, body).instance,
+            // A record that holds only the literal compares like the literal.
+            Record => {
+                short_text && plan.type_(exact_plan::TypesId(i.args[0] as u32)).fields.len == 1
+            }
             Eq | Ne => numeric || short_text,
             Lt | Gt | Le | Ge => numeric,
             Call => {
@@ -146,9 +150,34 @@ pub(super) fn row_scalar(plan: &Plan, body: Code, remaining: &mut usize) -> bool
             joins.push(i.args[0]);
         }
         numeric = matches!(i.op, Number | LoadIndex);
-        short_text = i.op == Str && plan.str(exact_plan::StrId(i.args[0] as u32)).len() <= 32;
+        short_text = i.op == Record && cheap
+            || i.op == Str && plan.str(exact_plan::StrId(i.args[0] as u32)).len() <= 32;
         cheap
     })
+}
+
+// Matching an optional record reads it once from its own cache. One arm is a
+// field of it and the other a literal, so neither adds an input.
+pub(super) fn optional_field(plan: &Plan, body: Code) -> bool {
+    use Opcode::*;
+    let ops: Vec<_> = instructions(plan.code(body))
+        .map(|i| i.unwrap().op)
+        .collect();
+    // `item?.field ?? literal` wraps the field and unwraps it again.
+    let through = [
+        Some, DropLocal, Jump, Pop, None, JumpIfNone, Unwrap, BindLocal, LoadLocal,
+    ];
+    let Option::Some(rest) =
+        ops.strip_prefix(&[LoadDerive, JumpIfNone, Unwrap, BindLocal, LoadLocal, Field])
+    else {
+        return false;
+    };
+    plan.facts.derive_cache.get()
+        && matches!(
+            rest.strip_prefix(&through).unwrap_or(rest),
+            [DropLocal, Jump, Pop, Str | Number | Bool, Return]
+        )
+        && !effects(plan, body).instance
 }
 
 // A single source checks its own inputs. A projection or comparison

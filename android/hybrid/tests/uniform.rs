@@ -249,6 +249,33 @@ fn open<'a>(serial: &'a str, app: &Path) -> InstalledApk<'a> {
     installed
 }
 
+/// Apple's page without what Android's host does not take.
+fn page_for_android(mut page: String) -> String {
+    let refused = [
+        " filter=\"drop-shadow(-52px 0 0 #ff8000)\"",
+        " filter=\"blur(1px)\"",
+        " -exact-safe-area-extend=\"bottom\" testId=\"bar\"",
+    ];
+    for attribute in refused {
+        assert!(page.contains(attribute), "{attribute}");
+        page = page.replace(attribute, "");
+    }
+    // A gradient, a clip path and a colour that plays, each in a row with an `svg`.
+    for words in ["Painted", "Turning"] {
+        let from = page
+            .find(&format!(
+                "      row:\n        text \"{words}\"\n        svg "
+            ))
+            .unwrap_or_else(|| panic!("{words}"));
+        let row = &page[from..];
+        let inner = row.split_inclusive('\n').skip(1);
+        let inner = inner.take_while(|line| line.starts_with("        "));
+        let end = "      row:\n".len() + inner.map(str::len).sum::<usize>();
+        page.replace_range(from..from + end, "");
+    }
+    page
+}
+
 #[test]
 #[ignore = "builds an APK and drives it on an Android emulator"]
 fn the_drawing_is_where_the_host_says() {
@@ -270,13 +297,7 @@ fn the_drawing_is_where_the_host_says() {
     let blue = "          text \"Blue\"\n";
     assert_eq!(page.matches(blue).count(), 1);
     let page = page.replace(blue, &format!("{blue}{FIELD}"));
-    // Android's host takes no filter.
-    let filters = ["drop-shadow(-52px 0 0 #ff8000)", "blur(1px)"];
-    let page = filters.into_iter().fold(page, |page, filter| {
-        let filter = format!(" filter=\"{filter}\"");
-        assert!(page.contains(&filter));
-        page.replace(&filter, "")
-    });
+    let page = page_for_android(page);
     // One text is in a font of the app.
     let font = root.join("uniform/text/fonts/InterVariable.ttf");
     fs::copy(font, app.join("assets/fonts/Own.ttf")).unwrap();

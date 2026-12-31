@@ -10,6 +10,9 @@ void exact_ibex_carrier_free(void *);\n";
 pub(in crate::build) const APP_WORKER_HEADER: &str = "void *exact_mac_calls_start(const uint8_t *, size_t, const uint8_t *, size_t, const char *, void *, void (*)(void *, bool), void (*)(void *));\n\
 bool exact_mac_calls_pump(void *, void *);\n\
 void exact_mac_calls_close(void *);\n";
+const ORIGIN_WORKER_HEADER: &str = "void *exact_mac_calls_start(const uint8_t *, size_t, const uint8_t *, size_t, const char *, void *, void (*)(void *, bool), void (*)(void *));\n\
+bool exact_origin_app_calls_pump(void *, void *);\n\
+void exact_mac_calls_close(void *);\n";
 
 /// Off-main `CoreEngine` worker C header declarations (`LLP 1250.001`, `P2`, `P9`).
 pub const WORKER_ENGINE_C_HEADER: &str = "\
@@ -280,23 +283,41 @@ impl SwiftHooks {
             sources.swift(self.native_views, "transform/TouchOwner");
             pan.companions(sources);
         }
-        let worker = self.ibex_carrier || self.rust_queries || self.app_code;
-        let queries = self.rust_queries || (self.app_code && !self.ibex_carrier);
+        let worker =
+            !self.account_view && (self.ibex_carrier || self.rust_queries || self.app_code);
+        let queries =
+            !self.account_view && (self.rust_queries || (self.app_code && !self.ibex_carrier));
         header.when(self.ibex_carrier, IBEX_CARRIER_C_HEADER);
-        header.when(worker, APP_WORKER_HEADER);
-        header.when(self.app_code, super::super::app_code::HEADER);
+        header.when(
+            worker,
+            if self.local_collection {
+                ORIGIN_WORKER_HEADER
+            } else {
+                APP_WORKER_HEADER
+            },
+        );
+        header.when(worker && self.app_code, super::super::app_code::HEADER);
+        header.when(
+            self.account_view && self.app_code,
+            super::super::app_code::ACCOUNT_HEADER,
+        );
         sources.swift(worker, "native-views/AppWorker");
         sources.swift(queries, "queries/Queries");
         sources.swift(self.ibex_carrier, "swift/IbexCarrier");
         header.when(self.secret_unlocks, "const void *exact_secret_begin(const void *, const uint8_t *, size_t, bool, const void **);\n\
             bool exact_secret_set(const void *, const uint8_t *, size_t, bool, const void *, void (*)(const void *), const void **);\n");
         sources.swift(self.secret_unlocks, "native-views/SecretUnlocks");
-        let ibex_http = self.app_http && (self.ibex_carrier || !self.app_code);
+        let ibex_http =
+            !self.account_view && self.app_http && (self.ibex_carrier || !self.app_code);
         let library_http = self.app_http && self.app_code;
-        let library_services = self.app_code && self.app_services;
+        let library_services = self.app_code && self.app_services.any();
         header.when(ibex_http, super::super::APP_HTTP_HEADER);
         sources.swift(ibex_http, "native-views/HttpSender");
         header.when(library_http, super::super::LIBRARY_HTTP_HEADER);
+        header.when(
+            self.account_view && library_http,
+            super::super::app_code::ACCOUNT_HTTP_HEADER,
+        );
         sources.swift(library_http, "native-views/LibraryHttp");
         header.when(library_services, super::super::LIBRARY_SERVICES_HEADER);
         sources.swift(library_services, "native-views/LibraryServices");

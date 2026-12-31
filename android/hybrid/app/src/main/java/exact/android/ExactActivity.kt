@@ -278,7 +278,7 @@ open class ExactActivity : SourcePictureActivity() {
                     return@postBoot false
                 }
                 if (LIST_PLACEMENT) PlacementNative.scale(h, windowInsets.density)
-                if (UNIFORM) scene.uniform.join(h, codeCacheDir)
+                if (UNIFORM) scene.uniform.join(h, codeCacheDir, density, bootDark, bootPalette)
                 if (VIDEO_PICTURE) offerPicture(h)
                 if (FRAME_COUNTS) countFrames(h)
                 // `run` keeps the captures in the order of their first use, which R8 packs best.

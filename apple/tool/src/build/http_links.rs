@@ -42,7 +42,7 @@ typedef struct ExactAppleHttpHooks {\n\
 void *exact_library_services_install(void *, void *, const ExactAppleServicesHooks *, const ExactAppleFolders *, const uint8_t *, size_t);\n\
 void exact_library_push_life(void *, uint8_t, uint64_t);\n\
 void exact_library_life_free(void *);\n\
-int32_t exact_library_background_run(const void *, const char *, uint64_t, void *, const ExactAppleFolders *, const uint8_t *, size_t, const ExactAppleHttpHooks *);\n\
+int32_t exact_library_background_run(const uint8_t *, size_t, const void *, const uint8_t *, size_t, const uint8_t *, size_t, uint64_t, void *, const ExactAppleFolders *, const uint8_t *, size_t, const ExactAppleHttpHooks *, void *, void (*)(void *, const uint8_t *, size_t));\n\
 void *exact_library_background_cancel_new(void);\n\
 void exact_library_background_cancel_trigger(void *);\n\
 void exact_library_background_cancel_free(void *);\n";

@@ -2,9 +2,12 @@
 //!
 //! Curves and arcs become straight parts no farther than [`NEAR`] from them, by arithmetic and
 //! square roots alone, because sines differ between machines.
-use crate::Shape as Box;
+use crate::{
+    Shape as Box,
+    shade::{over_each, part_of_255},
+};
 use exact_uniform_text::{GlyphKey, Line, Mask, Point, Rule, bounds, crossing, fill};
-use exact_vector::record::{Cap, Geometry, Join, Seg, Shape};
+use exact_vector::record::{self, Cap, Geometry, Join, Seg, Shape};
 use std::{
     hash::{Hash, Hasher},
     sync::Arc,
@@ -31,8 +34,78 @@ pub struct Outline {
     drawn: Drawn,
     /// The most that shows of it: its left, top, right and bottom edges.
     within: [i32; 4],
+    clip: Option<Arc<Clip>>,
     /// All that its mask depends on.
     bits: Vec<u64>,
+}
+
+/// A clip path: what any of its outlines covers shows, inside the clip paths around it (CSS Masking 1 §7).
+#[derive(Debug)]
+pub(crate) struct Clip {
+    outlines: Vec<Outline>,
+    around: Option<Arc<Clip>>,
+}
+
+impl Clip {
+    /// `matrix` maps the units of the node that has the clip path to device pixels.
+    pub(crate) fn new(
+        outlines: &[record::Outline],
+        matrix: Matrix,
+        within: [i32; 4],
+        around: Option<Arc<Self>>,
+    ) -> Self {
+        let outline = |outline: &record::Outline| {
+            let matrix = then(outline.transform.map(f64::from), matrix);
+            let drawn = Drawn::Fill(rule(outline.even_odd));
+            Outline::new(&outline.geometry, matrix, within, drawn)
+        };
+        Self {
+            outlines: outlines.iter().map(outline).collect(),
+            around,
+        }
+    }
+
+    /// Takes from a mask what does not show.
+    fn cut(&self, mask: &mut Mask) {
+        let (width, corner) = (mask.width as usize, [mask.left, mask.top]);
+        let within = [0, 1, 2, 3].map(|i| match i {
+            0 | 1 => corner[i],
+            2 => corner[0] + mask.width as i32,
+            _ => corner[1] + mask.height as i32,
+        });
+        let both = |a: u8, b: u8| part_of_255(u32::from(a) * u32::from(b));
+        // The part of each pixel that no outline covers.
+        let mut bare = vec![255; mask.coverage.len()];
+        for outline in &self.outlines {
+            if let Some(part) = outline.between(within).rasterize() {
+                let from = [part.left - corner[0], part.top - corner[1]];
+                over_each(&mut bare, width, from, &part, |bare, part| {
+                    both(bare, 255 - part)
+                });
+            }
+        }
+        for (covered, bare) in mask.coverage.iter_mut().zip(bare) {
+            *covered = both(*covered, 255 - bare);
+        }
+        if let Some(around) = &self.around {
+            around.cut(mask);
+        }
+    }
+}
+
+/// First `inner` and then `outer`.
+pub(crate) fn then(inner: Matrix, outer: Matrix) -> Matrix {
+    let [a, b, c, d, e, f] = outer;
+    let turned = |x: f64, y: f64| [a * x + c * y, b * x + d * y];
+    let [x, y, moved] = [0, 2, 4].map(|i| turned(inner[i], inner[i + 1]));
+    [x[0], x[1], y[0], y[1], moved[0] + e, moved[1] + f]
+}
+
+fn rule(even_odd: bool) -> Rule {
+    match even_odd {
+        true => Rule::EvenOdd,
+        false => Rule::NonZero,
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -56,11 +129,8 @@ pub(crate) struct Pen {
 
 impl Outline {
     pub(crate) fn fill(shape: &Shape, matrix: Matrix, within: [i32; 4]) -> Self {
-        let rule = match shape.even_odd {
-            true => Rule::EvenOdd,
-            false => Rule::NonZero,
-        };
-        Self::new(&shape.geometry, matrix, within, Drawn::Fill(rule))
+        let drawn = Drawn::Fill(rule(shape.even_odd));
+        Self::new(&shape.geometry, matrix, within, drawn)
     }
 
     pub(crate) fn stroke(shape: &Shape, matrix: Matrix, within: [i32; 4]) -> Self {
@@ -86,6 +156,7 @@ impl Outline {
             matrix: [scale, 0., 0., scale, f64::from(key.quarter) / 4., 0.],
             drawn: Drawn::Fill(Rule::NonZero),
             within: [i32::MIN, i32::MIN, i32::MAX, i32::MAX],
+            clip: None,
             bits: vec![font, glyph, key.scale.into()],
         }
     }
@@ -95,6 +166,32 @@ impl Outline {
         Self {
             drawn: Drawn::Glyph(*key),
             ..Self::letter(Arc::new([]), key)
+        }
+    }
+
+    /// What shows of it inside a clip path.
+    pub(crate) fn inside(mut self, clip: Option<Arc<Clip>>) -> Self {
+        let mut next = clip.as_deref();
+        while let Some(Clip { outlines, around }) = next {
+            self.bits.push(outlines.len() as u64);
+            for outline in outlines {
+                self.bits.push(outline.bits.len() as u64);
+                self.bits.extend(&outline.bits);
+            }
+            next = around.as_deref();
+        }
+        self.clip = clip;
+        self
+    }
+
+    /// What it covers between these edges.
+    pub(crate) fn between(&self, within: [i32; 4]) -> Self {
+        let mut bits = self.bits.clone();
+        bits.extend(within.map(|edge| edge as u64));
+        Self {
+            within,
+            bits,
+            ..self.clone()
         }
     }
 
@@ -112,14 +209,7 @@ impl Outline {
         let from = |start: i32, end: i32| (start..end).step_by(LONGEST as usize);
         let corners = from(top, bottom).flat_map(|y| from(left, right).map(move |x| [x, y]));
         let piece = |[x, y]: [i32; 2]| {
-            let within = [x, y, (x + LONGEST).min(right), (y + LONGEST).min(bottom)];
-            let mut bits = self.bits.clone();
-            bits.extend(within.map(|edge| edge as u64));
-            Self {
-                within,
-                bits,
-                ..self.clone()
-            }
+            self.between([x, y, (x + LONGEST).min(right), (y + LONGEST).min(bottom)])
         };
         corners.map(piece).collect()
     }
@@ -178,6 +268,7 @@ impl Outline {
             matrix,
             drawn,
             within,
+            clip: None,
             bits: vec![],
         };
         new.bits = new.bits();
@@ -214,7 +305,11 @@ impl Outline {
     /// The outline's coverage, or `None` when it covers nothing.
     pub fn rasterize(&self) -> Option<Mask> {
         let (lines, rule) = self.lines();
-        fill(&lines, rule, self.within.map(f64::from))
+        let mut mask = fill(&lines, rule, self.within.map(f64::from))?;
+        if let Some(clip) = &self.clip {
+            clip.cut(&mut mask);
+        }
+        Some(mask)
     }
 
     /// The leftmost and rightmost place that it reaches between two heights.

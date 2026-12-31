@@ -119,9 +119,9 @@ component Pane:
     );
     let plan = contract::compile(&source).unwrap();
     let plan = Plan::new(&plan);
-    let boxes = scroll_kinds(&plan);
+    let boxes = &plan.scroll_sites().automatic;
     assert!(boxes[0] * 10 < plan.nodes.len(), "{boxes:?}");
-    let selector = crate::route_scroll::scroll_selector(&plan, &boxes, false);
+    let selector = crate::route_scroll::scroll_selector(&plan, boxes, false);
     let uses = format!(r#"[data-k^="n{}:"]"#, boxes[0]);
     assert!(selector.contains(&uses), "{selector}");
 }
