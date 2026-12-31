@@ -16,7 +16,8 @@ async function publications(source, manifest, run, files = {}, engine) {
     for (const [name, text] of Object.entries(files)) writeFileSync(resolve(app, name), text);
     writeFileSync(resolve(app, 'app.json'), JSON.stringify({name:'Viewport', app:{id:'dev.exact.viewport',name:'Viewport'}, ...manifest}));
     server = Bun.serve({hostname:'127.0.0.1', port:0, fetch(request) {
-      const path = new URL(request.url).pathname;
+      let path = new URL(request.url).pathname;
+      if (path.startsWith('/item/')) path = '/routes/1.html';
       return new Response(Bun.file(resolve(site, path === '/' ? 'index.html' : path.slice(1))));
     }});
     browser = await suiteBrowser(engine);
@@ -243,6 +244,43 @@ ${box}
       else:
         text "Detail"
 `, {}, check, {}, engine);
+  }, 60000);
+
+  test(`a smooth scroll box opens in place for the address of its page in ${engine}`, async () => {
+    const smooth = low => box.replace('width=200', 'scroll-behavior="smooth" width=200')
+      .replace('scrollTop=132', `scrollTop=(${low} == "low" ? 300 : 40)`).replace(/^/gm, '  ');
+    const source = `routes nav:
+  home "/" render=build
+  item "/item/:at" render=request
+component App:
+${edit}
+  derive at = searchParam(top(nav), "at")
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=\`\${top(nav).id}\` navigate=follow:
+      button \`Edit \${count}\` press=edit
+      if top(nav).name == "home":
+${smooth('at')}
+      else:
+${smooth('top(nav).params.at')}
+`;
+    await publications(source, {}, async (page, url) => {
+      await page.addInitScript(() => {
+        globalThis.tops = [];
+        requestAnimationFrame(function read() {
+          const box = document.querySelector('#box');
+          if (box) tops.push(box.scrollTop);
+          requestAnimationFrame(read);
+        });
+      });
+      for (const [path, top] of [['item/high', 40], ['item/low', 300], ['?at=low', 300]]) {
+        await page.goto(url + path);
+        await page.waitForFunction(top => tops.at(-1) === top, top);
+        // The published page can show 40 until its script reads the address. A slide shows more.
+        expect((await page.evaluate(() => tops)).filter(at => at !== 40 && at !== top)).toEqual([]);
+      }
+    }, {}, engine);
   }, 60000);
 
   for (const snapshot of [false, true]) test(`a page of links opens at its bound position in ${engine} (snapshot=${snapshot})`, async () => {
@@ -920,7 +958,8 @@ test('an embed with a fixed scheme keeps it inside a page of the other scheme', 
     const p = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site, '--embed'], {cwd:root});
     expect(p.exitCode, p.stdout.toString()+p.stderr.toString()).toBe(0);
     server = Bun.serve({hostname:'127.0.0.1', port:0, fetch(request) {
-      const path = new URL(request.url).pathname;
+      let path = new URL(request.url).pathname;
+      if (path.startsWith('/item/')) path = '/routes/1.html';
       if (path !== '/') return new Response(Bun.file(resolve(site, path.slice(1))));
       return new Response('<!doctype html><html style="color-scheme:light"><link rel="icon" href="data:,"><div></div>', {headers:{'content-type':'text/html'}});
     }});

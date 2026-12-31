@@ -592,11 +592,11 @@ pub(crate) fn project_plan<'p>(
     // needs its position in place before the first gesture.
     page.boot.cold &= !page.bound_scroll;
     if page.bound_scroll && (!live || context.census.split_regions) {
-        // A scalar script never adopts the box. If a session takes over later,
-        // give it the original requests so it preserves any manual scrolling.
+        // A session keeps a manual scroll where it wants the same offsets. A shell
+        // opens for many addresses, so its session can want others: it jumps there.
         let remember = pick(
             live,
-            "n._offsets={scrollLeft:left&&+left,scrollTop:top&&+top};",
+            "n._opened={scrollLeft:left&&+left,scrollTop:top&&+top};",
         );
         let leave = pick(live && !page.adopts, "document.currentScript.remove();");
         page.run_fixed(&format!(
