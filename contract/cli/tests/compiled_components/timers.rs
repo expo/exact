@@ -854,7 +854,11 @@ component Child(onDone: action(), ms: number):
     view display="none"
 "#;
     let row = "for x in [\"p\", \"q\"] key=x:\n        Child(onDone=record(x), ms=100)";
+    let let_row = row
+        .replace("        Child", "        let v = `${x}!`\n        Child")
+        .replace("record(x)", "record(v)");
     let call = "Child(onDone=record(\"text\"), ms=100) key=1";
+    let let_call = format!("let v = \"let\"\n      {}", call.replace("\"text\"", "v"));
     let captured = |ty: &str, read: &str, value: &str| {
         source
             .replace("record(value: string)", &format!("record(value{ty})"))
@@ -874,6 +878,8 @@ component Child(onDone: action(), ms: number):
             "text ",
         ),
         (source.replace(call, row), "p q "),
+        (source.replace(call, &let_call), "let "),
+        (source.replace(call, &let_row), "p! q! "),
         // Two uses capture values of two types for two actions.
         (
             source.replace(

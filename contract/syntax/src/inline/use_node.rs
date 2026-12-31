@@ -1091,9 +1091,10 @@ fn prepare_use<'a>(
         let task_owner = task_owner.unwrap_or(owner);
         for t in &c.tasks {
             let mut task = t.clone();
-            if let Some(call @ Expr::Call(action, ..)) = child.map().get(&t.timer.1) {
+            if let Some(Expr::Call(action, args, span)) = child.map().get(&t.timer.1) {
                 task.timer.1.clone_from(action);
-                let call = with_lets(call.clone(), &ctx.lets);
+                let args = args.iter().map(|arg| with_lets(arg.clone(), &ctx.lets));
+                let call = Expr::Call(action.clone(), args.collect(), *span);
                 ctx.task_calls.push((task_owner, call));
             }
             (task.gate, task.key, task.timer.0) = owned::task_inputs(t, &mut child, &ctx.lets);
