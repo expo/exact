@@ -79,6 +79,20 @@ fn progress_names_each_phase_and_changes_no_other_output() {
     assert_eq!(census.stdout, plain.stdout);
     assert_eq!(others, final_census);
     assert!(records.iter().all(|r| r["provisional"] == true));
+    let first = &records[0];
+    assert_eq!(first["site_product"], 1024);
+    let calls = first["calls"].as_array().unwrap();
+    assert_eq!(calls.len(), 5);
+    for (index, call) in calls.iter().enumerate() {
+        assert_eq!(call["name"], "Wrap");
+        assert_eq!(call["line"], index + 7);
+        let sites = call["sites"].as_array().unwrap();
+        assert_eq!(sites.len(), 4);
+        for site in sites {
+            let line = site["line"].as_u64().unwrap() as usize;
+            assert_eq!(source.lines().nth(line - 1).unwrap().trim(), "children");
+        }
+    }
     let phases: Vec<&str> = records.iter().filter_map(|r| r["phase"].as_str()).collect();
     assert_eq!(phases[..2], ["check", "admit"], "{phases:?}");
     assert_eq!(phases.last(), Some(&"lower"), "{phases:?}");
@@ -101,6 +115,7 @@ fn progress_names_what_multiplies_in_a_page_that_is_refused() {
         !others.iter().any(|l| l.contains("EXACT_FRAMING_CENSUS")),
         "{others:?}"
     );
+    assert_eq!(records[0]["site_product"], 65_536);
     let sites: Vec<u64> = records
         .iter()
         .take_while(|r| r["expanded"].is_null())

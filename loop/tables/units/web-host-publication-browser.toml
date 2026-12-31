@@ -108,6 +108,7 @@ paths = [
     "web/tests/reading-text-browser.test.mjs",
     "web/tests/request-adoption",
     "web/tests/request-adoption-browser.test.mjs",
+    "web/tests/request-public",
     "web/tests/request_adoption.rs",
     "web/tests/routed-input-mutation-browser.test.mjs",
     "web/tests/routed-editor.mjs",

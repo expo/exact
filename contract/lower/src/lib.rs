@@ -1185,6 +1185,9 @@ fn lower_body<'a>(
     }
     l.lower_component_bodies()?;
     l.visit_timers(ex)?;
+    if l.language_documents()? {
+        l.locale_slot()?;
+    }
     l.bake_texts()?;
     l.finish_transform_motion();
     // A refusal said after the elements' (none yet): never a plan beside it.

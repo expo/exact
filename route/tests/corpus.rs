@@ -755,17 +755,24 @@ fn path_errors_identify_names_and_ordered_parameters_without_changing_validation
         assert_eq!(error.code, "route-unknown");
         assert_eq!(error.message, message);
     }
-    for value in ["", ".", ".."] {
+    let index = table.pattern_index(|| {});
+    let checked = CheckedTable::new(table.clone(), true).unwrap();
+    assert_eq!(checked.matches("/unknown/a%2Fb").unwrap().name, "notfound");
+    for url in ["/item/a%2Fb", "/item/a%5cb", "/item/a%00b"] {
+        assert!(table.matches(url).is_none());
+        assert!(Router::launch(&table, url).1.is_some());
+        assert!(checked.launch(url, false).1.is_some());
+        assert!(table.matches_pattern(url).is_none());
+        assert_eq!(index.lookup(url, || {}), None);
+    }
+    for value in ["", ".", "..", "a/b", "a\\b", "a\0b"] {
         let error = table.path("item", &[value]).unwrap_err();
         assert_eq!(error.code, "route-unknown");
-        assert_eq!(
-            error.message,
-            "a path parameter cannot be empty, `.` or `..`"
-        );
+        assert_eq!(error.message, PATH_PARAMETER_ERROR);
     }
     assert_eq!(
-        table.path("archive", &["2026", "é/a?b"]).unwrap(),
-        "/archive/2026/%C3%A9%2Fa%3Fb"
+        table.path("archive", &["2026", "é%2Fa?b"]).unwrap(),
+        "/archive/2026/%C3%A9%252Fa%3Fb"
     );
     for routes in [vec![], vec![fallback]] {
         let error = Table { routes }.path("missing", &[]).unwrap_err();

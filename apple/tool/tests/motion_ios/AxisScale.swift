@@ -36,34 +36,9 @@ func checkAxisScale(
     session.retireMotion(id)
     session.views.removeValue(forKey: id)?.removeFromSuperview()
   }
-  // A process without a window has presentation layers only under a renderer.
-  let target = MTLTextureDescriptor.texture2DDescriptor(
-    pixelFormat: .bgra8Unorm, width: 1, height: 1, mipmapped: false)
-  target.usage = .renderTarget
-  guard let texture = MTLCreateSystemDefaultDevice()?.makeTexture(descriptor: target) else {
-    return check(false, "no Metal device to sample animations with")
-  }
-  let renderer = CARenderer(mtlTexture: texture)
+  let sample = motionSampler()
   func presented(_ layer: CALayer, at seconds: Double = 0.1) -> CALayer {
-    let root = CALayer()
-    root.speed = 0
-    root.timeOffset = 1 + seconds
-    let sample = CALayer()
-    sample.bounds = layer.bounds
-    sample.transform = layer.transform
-    root.addSublayer(sample)
-    renderer.layer = root
-    for key in layer.animationKeys() ?? [] {
-      let track = layer.animation(forKey: key)!.copy() as! CAAnimation
-      track.beginTime = 1
-      sample.add(track, forKey: key)
-    }
-    CATransaction.flush()
-    guard let shown = sample.presentation() else {
-      check(false, "no presentation of the scaled layer")
-      return sample
-    }
-    return shown
+    sample(layer, seconds)
   }
 
   let angles: [[CGFloat]] = [
@@ -188,5 +163,45 @@ func checkAxisScale(
       same(middle, expected),
       "the exit from \(x) \(y) at \(angle) degrees shows \(middle) halfway, not \(expected)")
     unmount()
+  }
+}
+@MainActor
+func motionRenderer() -> CARenderer {
+  // A process without a window has presentation layers only under a renderer.
+  let target = MTLTextureDescriptor.texture2DDescriptor(
+    pixelFormat: .bgra8Unorm, width: 1, height: 1, mipmapped: false)
+  target.usage = .renderTarget
+  guard let texture = MTLCreateSystemDefaultDevice()?.makeTexture(descriptor: target) else {
+    fatalError("no Metal device to sample animations with")
+  }
+  return CARenderer(mtlTexture: texture)
+}
+
+@MainActor
+/// Every track starts at zero, or at its own delay.
+func motionSampler(delays: Bool = false) -> (CALayer, Double) -> CALayer {
+  let renderer = motionRenderer()
+  return { layer, seconds in
+    let root = CALayer()
+    root.speed = 0
+    root.timeOffset = 1 + seconds
+    let sample = CALayer()
+    sample.bounds = layer.bounds
+    sample.transform = layer.transform
+    sample.opacity = layer.opacity
+    root.addSublayer(sample)
+    renderer.layer = root
+    for key in layer.animationKeys() ?? [] {
+      let track = layer.animation(forKey: key)!.copy() as! CAAnimation
+      let now = layer.convertTime(CACurrentMediaTime(), from: nil)
+      track.beginTime = 1 + (delays && track.beginTime != 0 ? track.beginTime - now : 0)
+      sample.add(track, forKey: key)
+    }
+    CATransaction.flush()
+    guard let shown = sample.presentation() else {
+      check(false, "no presentation of the scaled layer")
+      return sample
+    }
+    return shown
   }
 }

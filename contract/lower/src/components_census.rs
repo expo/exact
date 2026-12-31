@@ -70,6 +70,93 @@ pub struct FramingCensus {
 }
 
 impl FramingCensus {
+    /// Show the largest product of nested slot site counts in each view before
+    /// type checking expands it. Sharing and branch pruning can reduce that product.
+    pub fn report_slot_expansion(file: &File) {
+        if !contract_syntax::progress::asked() {
+            return;
+        }
+        let mut sites = BTreeMap::<_, Vec<Span>>::new();
+        for c in &file.components {
+            for node in Node::walk(&c.view) {
+                let slot = match node {
+                    Node::Children { .. } => None,
+                    Node::Slot { name, .. } => name.as_deref(),
+                    _ => continue,
+                };
+                sites
+                    .entry((c.name.as_str(), slot))
+                    .or_default()
+                    .push(node.span());
+            }
+        }
+
+        // Siblings add work independently. Only calls enclosing the same fill
+        // multiply it, and a named section uses only its own outlets.
+        type Call<'a> = (&'a str, Span, Option<&'a str>);
+        fn visit<'a>(
+            node: &'a Node,
+            sites: &BTreeMap<(&str, Option<&str>), Vec<Span>>,
+            product: u64,
+            path: &mut Vec<Call<'a>>,
+            best: &mut (u64, Vec<Call<'a>>),
+        ) {
+            for child in node.child_lists().flatten() {
+                let mut count = product;
+                let depth = path.len();
+                if let Node::Use { name, span, .. } = node {
+                    let slot = match child {
+                        Node::Section { name, .. } => Some(name.as_str()),
+                        _ => None,
+                    };
+                    if let Some(draws) = sites.get(&(name.as_str(), slot)).filter(|s| s.len() > 1) {
+                        count = count.saturating_mul(draws.len() as u64);
+                        path.push((name, *span, slot));
+                        if path.len() >= 2 && count > best.0 {
+                            best.0 = count;
+                            best.1.clone_from(path);
+                        }
+                    }
+                }
+                visit(child, sites, count, path, best);
+                path.truncate(depth);
+            }
+        }
+        for c in &file.components {
+            let mut best = (1, Vec::new());
+            for node in &c.view {
+                visit(node, &sites, 1, &mut Vec::new(), &mut best);
+            }
+            let (product, calls) = best;
+            if calls.is_empty() {
+                continue;
+            }
+            let calls: Vec<_> = calls
+                .into_iter()
+                .map(|(name, span, slot)| {
+                    let draws: Vec<_> = sites[&(name, slot)]
+                        .iter()
+                        .map(|s| {
+                            serde_json::json!({
+                                "source_id": s.source_id, "line": s.line, "col": s.col
+                            })
+                        })
+                        .collect();
+                    serde_json::json!({
+                        "name": name, "slot": slot, "source_id": span.source_id,
+                        "line": span.line, "col": span.col, "sites": draws
+                    })
+                })
+                .collect();
+            let report = serde_json::json!({
+                "provisional": true, "component": c.name, "site_product": product, "calls": calls,
+                "hint": "Draw children once and put styling conditions on the surrounding element when branch lifetimes allow it."
+            });
+            use std::io::Write as _;
+            let _ = writeln!(std::io::stderr(), "EXACT_FRAMING_PROGRESS {report}");
+        }
+    }
+
     /// Seed a census with every non-root component declaration from `file`.
     pub(crate) fn new(file: &File) -> Self {
         let components = file

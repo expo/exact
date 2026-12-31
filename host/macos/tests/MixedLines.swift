@@ -155,6 +155,24 @@ class MacGrowingBase: NSTextView {
 }
 
 @MainActor func checkEditorLines() {
+  let field = MacGrowingArea(usingTextLayoutManager: true)
+  let prompt = NSTextField(labelWithString: "HH")
+  prompt.wantsLayer = true
+  field.addSubview(prompt)
+  field.placeholderField = prompt
+  for size: CGFloat in [16, 22] {
+    let editor = face(0, size)
+    (field.font, field.authoredStyle) = (editor, (editor, .black))
+    for hint: CGFloat in [12, 28] {
+      prompt.font = face(0, hint)
+      field.applyGrowingEditor(ExactSceneTextStyle(), grows: false, size: hint)
+      let attrs = prompt.attributedStringValue.attributes(at: 0, effectiveRange: nil)
+      let line = attrs[.paragraphStyle] as? NSParagraphStyle
+      precondition((line?.maximumLineHeight ?? 0) == 0, "editor clipped the hint")
+      precondition((line?.minimumLineHeight ?? 0) == 0, "editor lowered the hint")
+      precondition(attrs[.baselineOffset] == nil, "editor shifted the hint")
+    }
+  }
   for size: CGFloat in [28, 32, 64] {
     let font = face(8, size)
     let own = box([font])

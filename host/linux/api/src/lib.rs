@@ -44,6 +44,7 @@ pub mod script;
 #[cfg(feature = "transfers")]
 mod transfers;
 pub mod videos;
+mod vocabulary;
 pub mod workspace;
 mod world;
 pub use world::{Descriptor, World};
@@ -1084,118 +1085,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 {
                     return Ok(());
                 }
-                if !matches!(
-                    style,
-                    Width
-                        | Height
-                        | PaddingTop
-                        | PaddingLeft
-                        | PaddingInlineStart
-                        | PaddingInlineEnd
-                        | PaddingBottom
-                        | PaddingRight
-                        | FlexDirection
-                        | ZIndex
-                        | ObjectFit
-                        | GlassTint
-                        | TintColor
-                        | ColorScheme
-                        | Mode
-                        | AccentColor
-                        | CaretColor
-                        | PositionType
-                        | Top
-                        | Right
-                        | Left
-                        | InsetInlineStart
-                        | InsetInlineEnd
-                        | Bottom
-                        | RowGap
-                        | ColumnGap
-                        | GridTemplateColumns
-                        | GridTemplateRows
-                        | AspectRatio
-                        | Display
-                        | SafeArea
-                        | BoxSizing
-                        | BackgroundColor
-                        | PressBackgroundColor
-                        | PressOpacity
-                        | PressOpacityTo
-                        | PressScale
-                        | FontSize
-                        | FontFamily
-                        | FontStyle
-                        | LineHeight
-                        | LetterSpacing
-                        | LineClamp
-                        | Fit
-                        | TextOverflow
-                        | TextDecorationLine
-                        | TextDecorationColor
-                        | Direction
-                        | TextWrapStyle
-                        | PointerEvents
-                        | TouchCallout
-                        | ScrollPaddingTop
-                        | ScrollPaddingRight
-                        | ScrollPaddingBottom
-                        | ScrollPaddingLeft
-                        | ScrollMarginTop
-                        | ScrollMarginRight
-                        | ScrollMarginBottom
-                        | ScrollMarginLeft
-                        | ScrollbarWidth
-                        | BorderColorTop
-                        | BorderColorRight
-                        | BorderColorBottom
-                        | BorderColorLeft
-                        | BorderWidthTop
-                        | BorderWidthRight
-                        | BorderWidthBottom
-                        | BorderWidthLeft
-                        | ScrollSnapType
-                        | ScrollSnapAlign
-                        | ScrollSnapStop
-                        | OverscrollBehaviorY
-                        | FontWeight
-                        | TextAlign
-                        | TextColor
-                        | Appearance
-                        | ControlSize
-                        | AlignItems
-                        | AlignSelf
-                        | Order
-                        | JustifyContent
-                        | FlexGrow
-                        | FlexShrink
-                        | FlexBasis
-                        | FlexWrap
-                        | MinWidth
-                        | MinHeight
-                        | MaxWidth
-                        | MaxHeight
-                        | MarginTop
-                        | MarginBottom
-                        | MarginLeft
-                        | MarginInlineStart
-                        | MarginInlineEnd
-                        | MarginRight
-                        | BorderRadiusTopLeft
-                        | BorderRadiusTopRight
-                        | BorderRadiusBottomLeft
-                        | BorderRadiusBottomRight
-                        | FontVariantNumeric
-                        | PlaceholderColor
-                        | Opacity
-                        | WhiteSpace
-                        | OverflowX
-                        | OverflowY
-                        | Hyphens
-                        | OverflowWrap
-                        | PositionArea
-                        | ViewThatFits
-                ) {
+                if !vocabulary::style(style) {
                     let name = style.name().replace('_', "-");
                     let why = app.uniform.then(|| drawn::refusal(style, &name)).flatten();
                     return Err(why.unwrap_or_else(|| {
@@ -1271,109 +1161,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                     }
                     return Err(r#"Linux opens a link with `target="_blank"` in the person's browser. Start its `href` with https://, or remove `target` or `window`"#.into());
                 }
-                if !matches!(
-                    prop,
-                    Text | Placeholder
-                        | Checked
-                        | Min
-                        | Max
-                        | Step
-                        | Editable
-                        | AccessibilityInvalid
-                        | AccessibilityLabel
-                        | Disabled
-                        | Inert
-                        | DisabledStyled
-                        | TestId
-                        | Type
-                        | Value
-                        | AccessibilityRole
-                        | Popover
-                        | AnchorName
-                        | PositionAnchor
-                        | Popovertarget
-                        | Popovertargetaction
-                        | ContextPopover
-                        | AccessibilityHasPopup
-                        | AccessibilityDescribedBy
-                        | AccessibilityActions
-                        | AccessibilityActiveDescendant
-                        | AccessibilityDetails
-                        | Interestfor
-                        | AccessibilityHeadingLevel
-                        | SemanticTag
-                        | ViewportFit
-                        | RetainFocus
-                        | FocusGuide
-                        | NavigationScroll
-                        | NavigationSource
-                        | NavigationBar
-                        | NavigationKey
-                        | NavigationBack
-                        | FontShorthand
-                        | MenuRemove
-                        | MenuKeys
-                        | MenuPlacement
-                        | AccessibilityKeyShortcuts
-                        | Title
-                        | HeadTitle
-                        | HeadDescription
-                        | HeadStatus
-                        | Loading
-                        | Fetchpriority
-                        | Lang
-                        | Markup
-                        | AccessibilityLive
-                        | Scope
-                        | ImageSource
-                        | ImagePlaceholder
-                        | FadeDuration
-                        | Href
-                        | Id
-                        | AccessibilityExpanded
-                        | AccessibilitySelected
-                        | AccessibilityChecked
-                        | AccessibilityPressed
-                        | AccessibilityBusy
-                        | AccessibilityControls
-                        | AccessibilityElementsHidden
-                        | AccessibilityOrientation
-                        | Command
-                        | Commandfor
-                        | Closedby
-                        | AlertPart
-                        | Destructive
-                        | ButtonStyle
-                        | TextReservation
-                        | GlassGroup
-                        | Autocorrect
-                        | Autofocus
-                        | Spellcheck
-                        | Autocapitalize
-                        | Autocomplete
-                        | Maxlength
-                        | Decorations
-                        | DecorationStyles
-                        | InputMode
-                        | EnterKeyHint
-                        | HidesNavigationBar
-                        | GroupedAction
-                        | GroupedRowSeparator
-                        | ListStyle
-                        | KeyboardDismissMode
-                        | ScrollDocument
-                        | EstimatedItemHeight
-                        | EstimatedItemWidth
-                        | ScrollStart
-                        | ScrollFollowEnd
-                        | Virtualized
-                        | KeepMounted
-                        | ListRows
-                        | ListItemKey
-                        | ReachMargin
-                        | IntersectMargin
-                ) && prop.widget_aria().is_none()
-                {
+                if !vocabulary::property(prop) && prop.widget_aria().is_none() {
                     if let Some(why) = exact_core_plan::spin_value_refusal(&b, "Linux") {
                         return Err(why);
                     }
