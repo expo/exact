@@ -1393,7 +1393,7 @@ component App:
 }, 60000);
 
 import {languageFileTests} from './text-files.mjs';
-languageFileTests(build, publish, localized, texts, () => ({browser, work}));
+languageFileTests(build, publish, localized, texts, observeTable, () => ({browser, work}));
 
 import {directionTests} from './text-direction.mjs';
 directionTests(fixture, build, publish, localized, greetings, spoken, shows, picker, texts, () => ({browser, work}));
@@ -1451,8 +1451,12 @@ test('a dev translation edit keeps the counter and fetches only the shown langua
     await page.getByText(word, { exact: true }).waitFor({ timeout: 3000 });
     expect(await texts(page)).toEqual(['2 Dinge', word]);
     expect(requests).toEqual(['/exact-texts/de.json', '/exact-texts/de.json']);
+    word = 'Nochmal';
+    await page.route('**/exact-texts/de.json', route => route.abort(), { times: 1 });
+    await page.evaluate(() => dispatchEvent(new CustomEvent('exact-texts', { detail: 'de' })));
+    await page.getByText(word, { exact: true }).waitFor({ timeout: 5000 });
   } finally {
     await page.close();
     server.stop(true);
   }
-});
+}, 60000);

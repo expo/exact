@@ -431,13 +431,22 @@ pub(crate) fn runtime(plan: &Plan, census: &Census) -> Result<String, String> {
     js.push('}');
     js.push_if(plan.facts.development, "if(!globalThis.exactSessionCold){");
     if plan.facts.development && files(plan) && loads(plan) {
-        let i = slot.unwrap();
+        // A closed clock can publish the ready table before its replacement arrives.
+        let mut active = slots(plan).map(|i| format!("s{i}===l")).collect::<Vec<_>>();
+        let repaint = if clock {
+            active.push("$textsReady===l".into());
+            "platformSample(true);".to_owned()
+        } else {
+            let writes: String = slots(plan).map(|i| format!("write({i},l);")).collect();
+            format!("turn(()=>{{{writes}}});")
+        };
+        let active = active.join("||");
         js.push_str(&format!(r#"
 const refreshing=new Map();
 async function refreshTexts({{detail:l}}){{
   if(!Object.hasOwn($texts,l))return;
   refreshing.delete(l);
-  if(l!==s{i}){{
+  if(!({active})){{
     delete $texts[l];
     if(l===$wanted)await $textsSelect();
     return;
@@ -450,8 +459,17 @@ async function refreshTexts({{detail:l}}){{
     const table=await response.json();
     if(refreshing.get(l)!==request||hidden||!r.isConnected)return;
     $texts[l]=table;
-    if(s{i}===l)turn(()=>write({i},l));
-  }}catch(error){{console.error('Exact texts did not load',l,error)}}
+    if({active}){{
+      if(typeof bindingCache!=='undefined')bindingCache.clear();
+      if(typeof regionCache!=='undefined')regionCache.clear();
+      if(typeof deriveCache!=='undefined')deriveCache.clear();
+      {repaint}
+    }}
+  }}catch(error){{
+    if(refreshing.get(l)!==request||hidden||!r.isConnected)return;
+    console.error('Exact texts did not load',l,error);
+    location.reload();
+  }}
   finally{{if(refreshing.get(l)===request)refreshing.delete(l)}}
 }}
 addEventListener('exact-texts',refreshTexts);
