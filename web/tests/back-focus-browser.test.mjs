@@ -607,7 +607,7 @@ ${split ? '' : '      dialog aria-label="Notice":\n        text "Notice"\n'}\
         if e.name == "home":
           column navigationKey=\`\${e.id}\`${split === 'static' ? ' navigationSplit=280' : ''}:
             h1 "Home"
-${split ? '            dialog aria-label="Notice":\n              text "Notice"\n' : ''}\
+${split ? '            dialog aria-label="Notice":\n              text "Notice"\n            column popover="manual":\n              button "Inside" press=leave\n' : ''}\
 ${secret ? '            input type="password" autocomplete="new-password" aria-label="Secret"\n' : ''}\
             if opener != "removed":
               for name in ["Open", "Next", "Last"] key=name:
@@ -639,11 +639,11 @@ ${secret ? '            input type="password" autocomplete="new-password" aria-l
   }, 120000);
   afterAll(() => { if (dir) rmSync(dir, {recursive: true, force: true}); });
 
-  test('only a dialog outside the pages needs the focus guard', async () => {
+  test('only overlays outside the pages need the focus guard', async () => {
     for (const site of sites) {
       const html = await Bun.file(join(site.out, 'index.html')).text();
       expect(html).toContain('Notice');
-      expect(html.includes('routeDialog')).toBe(!site.split);
+      expect(html.includes('inPanel')).toBe(!site.split);
     }
   });
 
@@ -888,13 +888,14 @@ ${secret ? '            input type="password" autocomplete="new-password" aria-l
   }, 120000);
 });
 
-describe('Back returns to the page after a dialog above it took the focus', () => {
+describe('Back returns to the page after a dialog or popover took the focus', () => {
   let dir, sites;
   beforeAll(() => {
     dir = mkdtempSync(join(tmpdir(), 'exact-dialog-focus-'));
     const cli = webPublisher(process.env.EXACT_WEB_PUBLISHER);
     // A password keeps the keys of ordinary rows out of the browser's history.
-    sites = [false, true].map(secret => publishLiteral(dir, secret ? 'secret' : 'open', `routes nav:
+    const variants = [{}, {secret: true}, {popover: true}];
+    sites = variants.map(({secret, popover}, index) => ({popover, ...publishLiteral(dir, String(index), `routes nav:
   home "/":
     product "/product"
     offers "/offers"
@@ -903,17 +904,24 @@ component App:
     nav = push(nav, url)
   action leave:
     nav = back(nav)
-  action suggest:
+${popover ? `  state saved = ""
+  action save(value: string):
+    saved = value` : `  action suggest:
     showModal("suggestions")
   action done:
-    close("suggestions")
+    close("suggestions")`}
   view:
     main navigationKey=\`\${top(nav).id}\`:
-      dialog id="suggestions" aria-label="Suggestions":
+      ${popover ? 'column popover="auto"' : 'dialog'} id="suggestions" aria-label="Suggestions":
         button "Offers" press=show("/offers")
         button "Leave" press=leave
-        button "Done" press=done
-      button "Suggest" press=suggest
+${popover ? `        text "Special" role="button" press=show("/offers")
+        link "Deals" href="/offers"
+        input change=save aria-label="Draft"
+        text saved testId="saved"
+` : ''}\
+        button "Done" ${popover ? 'popovertarget="suggestions" popovertargetaction="hide"' : 'press=done'}
+      button "Suggest" ${popover ? 'popovertarget="suggestions"' : 'press=suggest'}
       for e in stack(nav) key=e.id:
         column navigationKey=\`\${e.id}\`:
           h1 \`Page \${e.name}\`
@@ -923,7 +931,7 @@ component App:
           for name in ["Product", "Another"] key=name:
             button name press=show("/product")
 ${secret ? '      scroll height=80:\n        text "More" height=160\n      input type="password" autocomplete="new-password" aria-label="Secret"' : ''}
-`, cli));
+`, cli)}));
     for (const site of sites) expect(site.ok, JSON.stringify(site.findings)).toBe(true);
   }, 120000);
   afterAll(() => { if (dir) rmSync(dir, {recursive: true, force: true}); });
@@ -940,21 +948,36 @@ ${secret ? '      scroll height=80:\n        text "More" height=160\n      input
         await at('/product');
         await page.goBack();
         await focused('Product');
-        // The dialog closes on the next page.
-        await press('Suggest');
-        await press('Offers');
-        await at('/offers');
-        await press('Done');
-        await page.goBack();
-        await at('/');
-        await focused('Product');
-        // A dialog that is still open keeps the focus.
-        await press('Suggest');
-        await press('Offers');
-        await at('/offers');
-        await page.goBack();
-        await at('/');
-        await focused('Offers');
+        if (site.popover) {
+          await press('Suggest');
+          for (const [role, name] of [['link', 'Deals'], ['button', 'Special']]) {
+            const item = page.getByRole(role, {name});
+            await item.press('Enter');
+            await at('/offers');
+            await item.evaluate(n => n.addEventListener('blur', () => n.dataset.blurred = 'yes'));
+            await page.goBack();
+            await at('/');
+            await focused(name);
+            expect(await item.getAttribute('data-blurred')).toBeNull();
+          }
+          await press('Offers');
+          await at('/offers');
+          await page.getByLabel('Draft').press('x');
+          await page.goBack();
+          await focused('Product');
+          expect(await page.getByTestId('saved').textContent()).toBe('x');
+          await page.keyboard.press('Escape');
+        }
+        for (const close of [true, false]) {
+          await press('Suggest');
+          await press('Offers');
+          await at('/offers');
+          await focused('Offers');
+          if (close) await press('Done');
+          await page.goBack();
+          await at('/');
+          await focused(close ? 'Product' : 'Offers');
+        }
         await press('Offers');
         await at('/offers');
         await press('Leave');
@@ -973,7 +996,7 @@ ${secret ? '      scroll height=80:\n        text "More" height=160\n      input
         expect(await page.evaluate(() => document.activeElement.textContent)).toBe('Another');
         await page.evaluate(() => self.arrive());
         await at('/');
-        // Opening a dialog leaves the most recent page opener in place.
+        // Opening the overlay leaves the most recent page opener in place.
         await press('Suggest');
         await press('Offers');
         await at('/offers');

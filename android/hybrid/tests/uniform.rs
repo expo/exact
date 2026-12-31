@@ -59,6 +59,22 @@ const GLASS: &str = "component App:
       box position=\"absolute\" top=220 left=20 width=160 height=80 backgroundMaterial=\"glass\" \
     -exact-glass-tint=\"#00ff0040\" border-radius=20 testId=\"glass\":
         text \"Clear\" color=\"#0000ff\"\n";
+/// A list whose rows are dragged by a purple grip. The first has a picture beside it.
+const DRAGGED: &str = "component App:
+  state rows = [\"Alpha\", \"Beta\", \"Gamma\"]
+  action move(item: string, before: string?):
+    let rest = rows.filter(k => k != item)
+    let i = match before { case some(b) => rest.indexOf(b), case none => rest.length }
+    rows = rest.slice(0, i).concat([item]).concat(rest.slice(i, rest.length))
+  view:
+    column width=\"100%\" height=\"100%\" padding-top=100 background-color=\"#ffffff\":
+      list id=\"rows\" virtualized=true reorderdrop=move width=\"100%\" height=300 estimated-item-height=60:
+        for item in rows key=item:
+          row height=60 align-items=\"center\" background-color=\"#ffcc00\":
+            box reorderFor=\"rows\" touch-action=\"none\" width=60 height=60 aria-label=`Move ${item}` background-color=\"#800080\"
+            if item == \"Alpha\":
+              image \"assets/tan.png\" width=60 height=60 alt=\"\"
+            text item\n";
 /// A list of green rows with gold fields, the text of which changes by itself, but not so often that
 /// `uiautomator` gets no answer. That waits until nothing has changed for a second.
 fn list() -> String {
@@ -502,6 +518,33 @@ fn the_drawing_is_where_the_host_says() {
     check(serial, [("Away", PURPLE)]);
     tap(serial, "swap");
     check(serial, [("Tan", TAN)]);
+    drop(opened);
+
+    // A row that a finger holds has its picture with it.
+    fs::write(app.join("app.contract"), DRAGGED).unwrap();
+    let opened = open(serial, &app);
+    check(serial, [("Alpha", GOLD), ("Gamma", GOLD)]);
+    let [[left, top, right, bottom]] = find(serial, ["\"Move Alpha\""]);
+    let ([x, y], side) = ([(left + right) / 2, (top + bottom) / 2], right - left);
+    let row_shows = |y: i32| {
+        let end = Instant::now() + Duration::from_secs(5);
+        loop {
+            let screen = Screen::take(serial);
+            let seen = [x, x + side].map(|x| screen.at(x, y));
+            if seen == [PURPLE, TAN] {
+                break;
+            }
+            assert!(Instant::now() < end, "{seen:?} in the row at {y}");
+        }
+    };
+    row_shows(y);
+    let mut hold = vec![format!("input motionevent DOWN {x} {y}")];
+    hold.extend((1..=6).map(|step| format!("input motionevent MOVE {x} {}", y + step * side / 4)));
+    assert!(adb(serial, &["shell", &hold.join(";")]).0);
+    let held = y + 6 * side / 4;
+    row_shows(held);
+    let up = format!("input motionevent UP {x} {held}");
+    assert!(adb(serial, &["shell", &up]).0);
     drop(opened);
 
     // The fields of a list are in its whole frames, and the window draws none while the list scrolls.

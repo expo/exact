@@ -340,6 +340,52 @@ An app with a [collection](../data.md) offers the setting in the same way, also 
 
 If the collection belongs to an account, the sign-in screen opens at login for a person who is signed out, unless that screen has an icon too.
 
+## Show a reminder
+
+`scheduleLocal` from `@exact/notifications` shows a notification of the desktop. Add the package and its grant to `app.json`:
+
+```json
+{
+  "app": { "id": "com.example.plants", "name": "Plants" },
+  "packages": ["@exact/notifications"],
+  "grants": ["notifications.deliver"]
+}
+```
+
+```contract
+use scheduleLocal, cancelLocal, ReminderAction, notificationclick, NotificationEvent from "@exact/notifications"
+component App:
+  resource time = exactTime()
+  state answer = "No answer yet"
+  action ask:
+    scheduleLocal(id="water", title="Water the plants", actions=[ReminderAction(action="done", title="Done", placeholder=none, textInputButtonTitle=none), ReminderAction(action="later", title="In an hour", placeholder=none, textInputButtonTitle=none)])
+  action everyMorning:
+    scheduleLocal(id="morning", title="Look at the plants", daily="08:30")
+  action stop:
+    cancelLocal(id="morning")
+  action answered(e: NotificationEvent):
+    answer = `${e.id} ${e.action}`
+    if e.action == "later":
+      scheduleLocal(id="water", title="Water the plants", at=time.epochAtZero + performanceNow() + 3600000)
+  view:
+    column gap=8 notificationclick=answered:
+      text answer
+      button "Ask now" press=ask
+      button "Every morning" press=everyMorning
+      button "Stop" press=stop
+```
+
+Press **Ask now**, then **Done** in the notification, and the window shows `water done`. A click beside the buttons leaves `e.action` empty.
+
+No Linux service keeps a schedule for an app. The app keeps its reminders with `at` or `daily` itself, in `modules/notifications/reminders.json` in its data folder:
+
+- While the app runs, also with its window hidden, each reminder shows at its time. After the computer wakes from sleep, it can take a minute.
+- A reminder that came due while the app was closed shows when the app next starts. One with `daily` shows once, however many days have passed.
+- To show reminders without the person opening the app, offer to [open it at login](#open-at-login) and [keep it in the panel](#put-an-icon-in-the-panel).
+- `daily` follows the clock of the computer through daylight saving time and a new time zone. If clocks skip the time, the reminder comes as much later as they go forward.
+
+[Local reminders](../../../@main/modules/PACKAGES.md#remind-at-a-set-time) lists the rules of every host and what a click does [after exit](../../../@main/modules/PACKAGES.md#hear-a-reminder-tap).
+
 ## Show a sidebar
 
 An app that puts [its own controls in a sidebar](../navigation.md#tabs) with `aside toolbarPlacement="sidebar"` needs presenters with the `custom-sidebar` feature. Install the core presenters again with it:

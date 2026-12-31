@@ -6341,7 +6341,7 @@ component App:
 
 ```text
 a `…` on the slot's chain in `…`: …, and the slot's fill would not show
-… and hides the slot fill. Choose a turn away from edge-on.
+… and hides the slot fill. Choose a transform that leaves the slot visible.
 ```
 
 ### `lower-anatomy-slot-placement`
@@ -8321,7 +8321,8 @@ A command with `alternate` replaces the button directly before it while Option i
 An alternate needs the same menu bar placement as the command above it, with no separator or Dock item. To list both commands, remove `alternate`
 Write `toolbarPlacement="keyboard"` and `command="capture-text-from-camera"` as literals so the compiler can pair each button with its editor.
 `-exact-menu="selection"` on a reader requires iOS or macOS. Put a button with press and aria-controls naming the preceding iframe with sandbox="" directly after it. Remove shortcuts and other placements or omit the button.
-`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `icon`, `separator` and `only`, or with `alternate` and `only`. Use `none` for no menu, `icon` (or `dock`) for the menu of the app's icon alone, `status`, `selection` or `selection only` alone, or `search`, optionally with `separator`, for the menu of the toolbar's search field. A link takes only `icon`
+`-exact-menu="shortcut only"` …
+`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `icon`, `separator` and `only`, or with `alternate` and `only`. Use `none` for no menu, `icon` (or `dock`) for the menu of the app's icon alone, `status`, `selection` or `selection only` alone, or `search`, optionally with `separator`, for the menu of the toolbar's search field. On iOS use `shortcut only` for a page shortcut. A link takes only `icon`
 `only` gives the button's place to an item in the menu bar, so name the menu as in `-exact-menu="view only"`. To show the button in the window, remove `only`
 `only` takes the button out of the window on macOS alone. Remove it here, or put the button inside `if page.platform == "macos":`, with `page` from `exactPage()`
 `status` already takes the button out of the window. Use `status` alone and remove `only`
@@ -10460,9 +10461,9 @@ On …, `…` from `@exact/notifications` runs only from Contract. Remove it fro
 Place a Viewfinder from @exact/media to call … on the active camera.
 Remove `…` from `…` on `…`. …
 Remove `…` from `…` on `…`. ……
-Remove `…` from scheduleLocal on …, or make the call under `if page.platform == "ios":`, where `page` is the resource `exactPage()`. On … a reminder shows when the call runs.
+Remove `…` from scheduleLocal on …, or make the call under `if page.platform != "web":`, where `page` is the resource `exactPage()`. On … a reminder shows when the call runs.
 Remove `…` on … or use it in a macOS entry.
-Remove actions from scheduleLocal on …. iOS, macOS and Windows support local reminder buttons.
+Remove actions from scheduleLocal on …. iOS, macOS, Linux and Windows support local reminder buttons.
 Remove alternate_icons for … or build for iOS or Android.
 Remove controls for …. Recording controls require a standalone iOS development build.
 Remove delivery.json or dataActor. Apple updates cannot change the shared sources or WebSocket transport linked into the app.
@@ -10470,6 +10471,7 @@ Remove notificationclick on …. iOS, macOS, Android, Linux, Windows and the web
 Remove tapUrl from scheduleLocal on …. Use iOS, macOS, Android, Linux, Windows or the web to open reminder paths.
 Remove … for `…` or choose a supported target. ….
 Remove … from … for `…` or choose a supported target. Contract cannot call it on ….
+Set `placeholder=none` in each ReminderAction on linux, and open a page with a text field from the button. Only iOS, macOS and Windows put a text field in a reminder.
 The web cannot load `exact:secrets`, because every script of a page can read what the page stores. Remove the import. Let your server keep the login in an HttpOnly cookie.
 Use … from … on … in a standalone app without ….
 Use … with scheduleLocal in the same app.
