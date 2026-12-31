@@ -63,20 +63,9 @@ pub fn admit_kept(host: &str, bytes: &[u8], reserved: &Reservations) -> Result<(
     exact_js_ts_build::unapplied_policy(host, kept).map_or(Ok(()), Err)
 }
 
-pub fn admit_release_sockets(bytes: &[u8]) -> Result<(), String> {
-    use exact_grants::{Grant, GrantSet};
-
+pub fn admit_release_sockets(module: &Path, bytes: &[u8]) -> Result<(), String> {
     let lines = exact_js_ibex::socket_grants(bytes).map_err(|why| format!("{why:?}"))?;
-    let grants = GrantSet::parse(&lines.join("\n"))?;
-    if grants.iter().any(|grant| match grant {
-        Grant::WebSocket(origin) | Grant::WebSocketSubdomains(origin) => origin.scheme != "wss",
-        Grant::WebSocketScheme(scheme) => scheme != "wss",
-        Grant::WebSocketLocalNetwork { .. } => true,
-        _ => false,
-    }) {
-        return Err("A release dataActor needs secure WebSockets. Replace grants that allow ws:// with `net.websocket wss://your-server` in app.ts.".into());
-    }
-    Ok(())
+    contract::Manifest::admit_release_sockets(module, lines)
 }
 
 pub fn admit_account_actor(bytes: &[u8]) -> Result<(), String> {

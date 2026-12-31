@@ -625,14 +625,14 @@ fn seeded_data_actor_product_admission() {
 
 #[test]
 fn seeded_data_actor_delivery() {
-    let root = actor_socket_app("wss");
+    let root = actor_socket_app("wss://a.example.test", true);
     fs::write(root.path().join("delivery.json"), "{}").unwrap();
     for host in ["ios", "macos"] {
         refused(root.path(), host, "delivery.json or dataActor");
     }
 }
 
-fn actor_socket_app(scheme: &str) -> TempDir {
+fn actor_socket_app(grant: &str, active: bool) -> TempDir {
     let root = TempDir::new().unwrap();
     let dir = root.path();
     fs::write(dir.join("app.contract"), APP).unwrap();
@@ -645,11 +645,17 @@ fn actor_socket_app(scheme: &str) -> TempDir {
         .to_string(),
     )
     .unwrap();
+    let value = match (active, grant) {
+        (false, _) => "1",
+        (_, "local-network") => r#"new WebSocket("ws://192.168.1.2").readyState"#,
+        (_, "wss://a.example.test") => r#"new WebSocket("wss://a.example.test").readyState"#,
+        _ => r#"new WebSocket("ws://a.example.test").readyState"#,
+    };
     fs::write(
         dir.join("app.ts"),
         format!(
-            r#"export const grants = "net.websocket {scheme}://a.example.test"
-export function count() {{ return new WebSocket("{scheme}://a.example.test").readyState }}"#
+            r#"export const grants = "net.websocket {grant}"
+export function count() {{ return {value} }}"#
         ),
     )
     .unwrap();
@@ -658,24 +664,57 @@ export function count() {{ return new WebSocket("{scheme}://a.example.test").rea
 
 #[test]
 fn seeded_data_actor_socket() {
-    for scheme in ["ws", "wss"] {
-        let root = actor_socket_app(scheme);
+    for (grant, active) in [
+        ("ws://a.example.test", true),
+        ("ws://*.example.test", true),
+        ("ws:", true),
+        ("local-network", true),
+        ("wss://a.example.test", true),
+        ("ws://a.example.test", false),
+    ] {
+        let secure = grant.starts_with("wss:");
+        let root = actor_socket_app(grant, active);
         let dir = root.path();
-        assert!(findings(dir, &["check", "macos"]).is_empty());
+        assert!(findings(dir, &["check", "macos"]).is_empty(), "{grant}");
         for args in [
             &["check", "macos", "--release"][..],
             &["build", "macos", "--release", "--plan"],
+            &[
+                "build",
+                "macos",
+                "--release",
+                "--plan",
+                "--profile",
+                "app-store",
+            ],
         ] {
-            let errors = findings(dir, args);
-            if scheme == "ws" {
+            let out = exact_cli::run(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>(), dir);
+            if !secure {
                 assert!(
-                    errors
-                        .iter()
-                        .any(|s| s.contains("net.websocket") && s.contains("wss://")),
-                    "{errors:?}"
+                    out.findings.iter().any(
+                        |d| d.message.contains("net.websocket") && d.message.contains("wss://")
+                    ),
+                    "{args:?} {grant} active={active}: {:?}",
+                    out.findings
                 );
             } else {
-                assert!(errors.is_empty(), "{errors:?}");
+                assert!(out.findings.is_empty(), "{:?}", out.findings);
+                if args.contains(&"app-store") {
+                    let plan = &out.result;
+                    assert!(
+                        plan["entitlements"]
+                            .as_str()
+                            .unwrap()
+                            .contains("com.apple.security.network.client"),
+                        "{plan}"
+                    );
+                    let blockers = plan["blockers"].to_string();
+                    assert!(
+                        blockers.contains("categories")
+                            && blockers.contains("--installer-identity"),
+                        "{blockers}"
+                    );
+                }
             }
         }
     }

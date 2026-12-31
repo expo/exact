@@ -237,6 +237,33 @@ impl Manifest {
         Ok(())
     }
 
+    /// The TypeScript driver drops socket grants when the bundle never opens a socket.
+    /// Check the declaration in that case and before a standalone Contract build.
+    #[cfg(feature = "ts-imports")]
+    pub fn admit_release_sockets(module: &Path, mut lines: Vec<String>) -> Result<(), String> {
+        use exact_grants::{Grant, GrantSet};
+
+        if lines.is_empty() {
+            let source = std::fs::read_to_string(module)
+                .map_err(|e| format!("{}: {e}", module.display()))?;
+            let Some(export) = exact_js_admit::check_app_grants(&source).map_err(|e| e.message)?
+            else {
+                return Ok(());
+            };
+            lines = export.sockets;
+        }
+        let grants = GrantSet::parse(&lines.join("\n"))?;
+        if grants.iter().any(|grant| match grant {
+            Grant::WebSocket(origin) | Grant::WebSocketSubdomains(origin) => origin.scheme != "wss",
+            Grant::WebSocketScheme(scheme) => scheme != "wss",
+            Grant::WebSocketLocalNetwork { .. } => true,
+            _ => false,
+        }) {
+            return Err("A release dataActor needs secure WebSockets. Replace grants that allow ws:// with `net.websocket wss://your-server` in app.ts.".into());
+        }
+        Ok(())
+    }
+
     /// App-owned packages linked ahead of use in the primary executable.
     pub fn linked_locals(&self) -> impl Iterator<Item = &str> {
         self.json["link"]
