@@ -11312,9 +11312,12 @@ Write a nonempty usage description for `…`.
 
 ```text
 Add the required array entries.
+Add … to `env` of the app, or remove it here.
+Choose a different name. Two builds produce the same .app or .exe filename.
 Choose one of … instead of …. …
 Declare `…` in `worlds` or remove it from `multiTouchWorlds`.
 Declare the embedded game in worlds.world or remove host.android.glesFallback.
+Give each variant an idSuffix of its own. Two apps with one id replace each other.
 Remove U+FEFF. This byte order mark is invisible, and iOS refuses the signature of an app whose name starts with it.
 Remove U+…. An associated domain cannot contain this character.
 Remove U+…. The property list of an iOS or macOS app cannot contain this character.

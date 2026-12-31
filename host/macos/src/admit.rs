@@ -126,7 +126,7 @@ pub(crate) fn collection_product(
         "An account dataActor requires a single window. Remove dataActor or the links and actions that open other windows.");
     reject_if!(!actor && (dir.join("app.ts").exists() || selected.archive_plan.ibex_carrier) =>
         "Declare dataActor in app.json for a single-window macOS account development build or remove app.ts and its calls.");
-    reject_if!(dir.join("delivery.json").exists()
+    reject_if!(contract::delivery_file(dir).exists()
         || config.store
         || draws_with_gpu(&manifest, plan) =>
         "Remove delivery.json, worlds, surfaces, shader canvases and host.macos.store from the macOS account collection `{name}`.");

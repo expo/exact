@@ -166,7 +166,10 @@ pub fn parse_app_worlds(app_dir: &Path) -> Result<Option<WorldSpec>> {
 
 pub(crate) fn read_app_json(path: &Path) -> Result<serde_json::Value> {
     let text = fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
-    serde_json::from_str(&text).map_err(|e| format!("parse {}: {e}", path.display()))
+    let mut json =
+        serde_json::from_str(&text).map_err(|e| format!("parse {}: {e}", path.display()))?;
+    contract::apply_variant(&mut json)?;
+    Ok(json)
 }
 
 fn read_toml(path: &Path) -> Result<toml::Value> {

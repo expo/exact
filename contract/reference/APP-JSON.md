@@ -107,6 +107,60 @@ Use the optional `host.web.head` array for extra tags. Omitting it has the same 
 | `renderer` | `platform` or `uniform` | Who draws the app: `platform` (default) is each platform's own drawing, and `uniform` is [Exact's own drawing](#draw-the-app-with-exacts-renderer) on iOS, macOS, Android, Linux and Windows. The web refuses it in every app. |
 | `categories` | list of categories, such as `productivity` or `puzzle-games` | What the app is, for a store or catalog. The first one Apple has sets the Apple bundle's category, and a game category turns Game Mode on. |
 | `privacy_policy` | https URL | The URL of the privacy policy for the app's store listings. |
+| `variants` | object of `{ idSuffix, name, icons, host, env }` by name | Builds of the app under another identity, such as [a development build beside the released app](#install-a-development-build-beside-the-app). |
+
+### Install a development build beside the app
+
+Two builds with one `app.id` replace each other on a device and share their data. Declare a variant to give a build an identity of its own:
+
+```json
+{
+  "app": { "id": "org.example.notes", "name": "Notes" },
+  "env": ["API_URL"],
+  "variants": {
+    "dev": {
+      "idSuffix": ".dev",
+      "name": "Notes Dev",
+      "env": { "API_URL": "https://staging.example/v1" }
+    }
+  }
+}
+```
+
+Choose it with `--variant` on `exact check`, `exact dev` and `exact build`:
+
+```sh
+exact build macos
+exact build macos --variant dev
+```
+
+The first command builds Notes, `org.example.notes`, in `.exact/build/macos`. The second builds Notes Dev, `org.example.notes.dev`, in `.exact/build/macos-dev`. Every host builds a variant in the same way, and its default output folder also ends in `-dev`. For the other commands, such as `exact push`, set `EXACT_VARIANT=dev`. A build without a variant is the same as if the key were absent.
+
+The command refuses an undeclared variant. If you remove the selected variant while `exact dev` is running, it names the missing variant and keeps the last good build until you restore the declaration. To change the bundle id, edit the variant’s `idSuffix`. The command refuses `--bundle-id` with a variant.
+
+A variant can set these members and no others:
+
+- `idSuffix`, required, follows `app.id`, `host.ios.bundleId` and `host.android.applicationId`, where a hyphen becomes an underscore. Start it with a dot and a letter. The web manifest’s `id` gets a query instead. `/notes` becomes `/notes?variant=dev`. Without an `id`, the path of `start_url` is used.
+- `name`, required, replaces `app.name`, `name` and `short_name`. Choose names that produce distinct filenames. For example, `NotesDev` and `Notes Dev` both produce `NotesDev.app` on macOS.
+- `icons` replaces `icons`, `color_scheme_dark.icons` and `host.ios.icon`.
+- `host.ios.icon` is the variant's own Icon Composer project. As in the app itself, it makes `exact check` without a host include iOS.
+- `env` gives values to settings that the app lists in [`env`](#data-build-and-run). They come before `.env.local` and `.env`, and after the process environment.
+
+These follow the id, so the builds do not share them:
+
+- The data folder, the preferences, and the Keychain service of `@exact/secrets`.
+- Each custom scheme in `protocol_handlers` gets the suffix once. For example, `notes` becomes `notes.dev` and an original `notes.dev` becomes `notes.dev.dev`. The build refuses a scheme that would collide with a declared one. A scheme that many apps serve, such as `mailto`, and one that starts with `web+` stay as they are.
+- The App Groups, Keychain groups, `urlSchemes` and `auth.callback` that contain the app's id: `group.org.example.notes` becomes `group.org.example.notes.dev`. The builds share a group or scheme that does not contain it.
+- The ids of the app's extensions and its watch app.
+- The topic of a push on Apple platforms, which is the bundle id.
+
+Register what a service knows by id again for the variant: its App ID, App Groups and provisioning profile with Apple, its package with Firebase, and its callback URL with a login server.
+
+A Rust data source gets the id of the build. If yours returns an id of its own from `app_id`, remove that function. Otherwise a variant is refused, because the two ids differ.
+
+Signed updates also belong to one identity. The app reads `delivery.json`, and the variant `dev` reads `delivery.dev.json`, whose `domain` must be `org.example.notes.dev`, the variant's `app.id`, even if a store id differs from it. Give every build its own signing keys and domain. The released app refuses any domain reserved for a variant, and each build checks its keys against the other declared builds’ files. A variant without its own file takes no signed updates. `exact push macos --against` refuses a release of another build.
+
+`--store-input` and `--from-export` refuse a variant, because the approved input fixes the identity.
 
 ### Draw the app with Exact's renderer
 
@@ -1246,7 +1300,7 @@ How the app's TypeScript and Rust run, what the build reads and which commands t
 
 | Key | Value | What it does |
 |---|---|---|
-| `env` | list of names or `{ name, launch }` entries | Public settings read as `import.meta.env.NAME` or as the whole base of a Contract `api` group with `url "{env:NAME}"`. The process environment takes precedence over `.env.local`, then `.env` beside `app.json`. API bases require a build value and cannot use `launch: true`. Native TypeScript builds and the trusted web source build check undeclared and unused names across both kinds of reads. Values ship with the app. Keep secrets out of them. |
+| `env` | list of names or `{ name, launch }` entries | Public settings read as `import.meta.env.NAME` or as the whole base of a Contract `api` group with `url "{env:NAME}"`. A value comes from the process environment, then from the [variant](#install-a-development-build-beside-the-app) being built, then from `.env.local` and `.env` beside `app.json`. API bases require a build value and cannot use `launch: true`. Native TypeScript builds and the trusted web source build check undeclared and unused names across both kinds of reads. Values ship with the app. Keep secrets out of them. |
 | `strings` | `{ base }` | The string tables in `strings/<locale>.json` beside `app.contract`, read by `t("key")`. `base` (default `en`) is the locale every `t` is checked against and the others fall back to. |
 | `dataActor` | `{ "scope": "session-reset", "sources": ["addNote", "notes"] }` | The web, and standalone iOS and macOS development builds. Name 1 to 32 distinct `app.ts` sources. They share one set of module state per window, or per page on the web, until a navigation reset, session close or code replacement. Reset on every account change, except in an [iOS or macOS account app](../../docs/site/pages/sign-in.md#keep-records-per-account), which clears the state itself when the login changes. Changing app state alone keeps the client. Unguarded resets are local to the window. Guarded sign-out resets reach sibling windows. Use a separate background handler. |
 | `typescript` | `{ placement, sources, platforms }` | Where `app.ts` runs: `placement` is `main` (default) or `worker`, globally or per platform. `sources` names directories outside the app that its TypeScript imports, as `{ "core": "../../src/core" }`. |

@@ -226,17 +226,6 @@ fn enabled() -> bool {
     true
 }
 
-fn sanitized_name(raw: &str, extra: char, fallback: &str) -> String {
-    let mut name: String = raw
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == extra)
-        .collect();
-    if name.is_empty() {
-        name.push_str(fallback);
-    }
-    name
-}
-
 impl MacosAppConfig {
     fn uses_uniform(value: &serde_json::Value) -> bool {
         value["renderer"] == "uniform"
@@ -271,7 +260,7 @@ impl MacosAppConfig {
         }
         let manifest_path = app_dir.join("app.json");
         if !manifest_path.is_file() {
-            return Ok(Self::defaults_for(fallback_slug));
+            return Self::parse_manifest("{}", fallback_slug);
         }
         let text = std::fs::read_to_string(&manifest_path).map_err(|e| {
             admit::keyed(
@@ -288,8 +277,9 @@ impl MacosAppConfig {
     }
 
     fn parse_manifest(text: &str, fallback_slug: &str) -> Result<Self, MacosAdmissionRefusal> {
-        let value = serde_json::from_str(text)
+        let mut value = serde_json::from_str(text)
             .map_err(|e| admit::keyed("host.macos.manifest", format!("parse app.json: {e}")))?;
+        contract::apply_variant(&mut value).map_err(|e| admit::keyed("host.macos.manifest", e))?;
         Self::from_value(&value, fallback_slug)
     }
 
@@ -469,7 +459,7 @@ impl MacosAppConfig {
     }
 
     pub fn defaults_for(slug: &str) -> Self {
-        let clean = sanitized_name(slug, '.', "app");
+        let clean = contract::macos_name(slug, '.', "app");
         Self {
             name: slug.to_owned(),
             bundle_id: format!("com.exact.{clean}"),
@@ -508,7 +498,7 @@ impl MacosAppConfig {
 
     /// Executable filename inside `Contents/MacOS/` (ASCII alphanumeric/dash/underscore only).
     pub fn executable_name(&self) -> String {
-        sanitized_name(&self.name, '_', "ExactApp")
+        contract::macos_name(&self.name, '_', "ExactApp")
     }
 
     /// Refuse an iCloud container in `infoPlist` that the signed app would not have.

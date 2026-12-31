@@ -290,7 +290,7 @@ fn specialize_app_code(
         .into_iter()
         .map(|(lang, bytes)| (lang.file_name(), bytes))
         .collect();
-    if app.join("delivery.json").exists() {
+    if contract::delivery_file(app).exists() {
         return Err(refuse(
             diagnostic::STATIC,
             format!("An app with {file} takes no signed updates yet; remove delivery.json."),
