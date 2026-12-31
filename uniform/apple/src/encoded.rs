@@ -1,4 +1,6 @@
 //! Pictures as the host has them.
+use crate::display::srgb;
+use exact_gpu_device::Size;
 use exact_gpu_metal::LayerMemory;
 use exact_uniform::{Bytes, Encoded as _, Picture, RasterKey, Source};
 use objc2::rc::autoreleasepool;
@@ -20,6 +22,26 @@ pub struct Encoded {
     size: [u32; 2],
     /// What boxes showed of it, the last one last, in memory that the system takes when it is short.
     rasters: Mutex<Vec<(RasterKey, Arc<Kept>)>>,
+}
+
+/// What the GPU has drawn into memory, as a picture in sRGB.
+pub fn image(memory: &LayerMemory, size: Size) -> Option<CFRetained<CGImage>> {
+    let (width, height) = (size.width as usize, size.height as usize);
+    let order = CGImageByteOrderInfo::Order32Little.0 | CGImageAlphaInfo::PremultipliedFirst.0;
+    let mut pixels = memory.pixels();
+    // SAFETY: the context has rows of this length in `pixels`, which outlive it. The image has a copy.
+    unsafe {
+        let context = CGBitmapContextCreate(
+            pixels.as_mut_ptr().cast(),
+            width,
+            height,
+            8,
+            width * 4,
+            Some(&srgb()),
+            order,
+        );
+        CGBitmapContextCreateImage(context.as_deref())
+    }
 }
 
 /// What a box shows of a picture, in memory that the GPU reads and that the system may take while

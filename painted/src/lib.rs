@@ -488,7 +488,7 @@ impl Accum<'_> {
         }
         let list = if layer(s, node) && self.part.top != Some(node) {
             &mut self.layers
-        } else if hidden(s, node) {
+        } else if hidden(s, node) || template(s, node) && self.part.top != Some(node) {
             &mut self.hidden
         } else {
             return false;
@@ -750,6 +750,8 @@ pub const POSED: &str = "a box that a transform moves";
 pub const RUN: &str = "the background or border of a run of text";
 /// [`Drawing::unread`] of what a view of its own shows.
 pub const VIEWS: [&str; 4] = ["a canvas", "a native view", "a web view", "a video"];
+/// [`Drawing::unread`] of such a view when the page draws its box, and the host what is in the box.
+pub const FRAMED: &str = "what a view shows in its box";
 
 fn unread(s: &Snapshot, part: Part, node: u32, kind: Kind, held: bool) -> Option<&'static str> {
     match kind {
@@ -773,6 +775,17 @@ fn layer(s: &Snapshot, node: u32) -> bool {
 fn layer(_: &Snapshot, _: u32) -> bool {
     false
 }
+
+/// Whether the node is a share's `template`, which is on no page. `share` asks for it as a part.
+#[cfg(exact_native)]
+fn template(s: &Snapshot, node: u32) -> bool {
+    let row = s.row::<exact_scene::Site>(node);
+    let edges = row.map_or(256, |(site, _)| site.grouped_edges);
+    edges & 256 == 0 && edges >> 14 & 3 != 0
+}
+
+#[cfg(not(exact_native))]
+use layer as template;
 
 /// Whether the node and what is in it have no boxes. The layout gives none to the shapes of an
 /// `svg` either, and those are drawn.

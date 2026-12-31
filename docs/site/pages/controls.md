@@ -249,7 +249,7 @@ A native button without a width is as wide as its title. In a narrower one, the 
 | macOS | It keeps one line, as an [AppKit push button](https://developer.apple.com/documentation/appkit/nsbutton/bezelstyle-swift.enum/push) does, and ends with an ellipsis. With `white-space="normal"` on the button, it wraps and the button grows. |
 | Android, Linux | It keeps one line and ends with an ellipsis. |
 
-A translation or a larger text size can make a title wider, so give a button a `width` only where a second line has room, and none on macOS, Android and Linux. For one line on iOS and Windows too, write `white-space="nowrap"` on the button. Windows refuses `line-clamp` there and takes it on a `text` inside the button. A `height` of your own stays as it is and can cut the title off. For a title that wraps on every host, use `appearance="none"`.
+A translation or a larger text size can make a title wider, so give a button a `width` only where a second line has room, and none on macOS, Android and Linux. For one line on iOS and Windows too, write `white-space="nowrap"` on the button. Windows refuses `line-clamp` there and takes it on a `text` inside the button. A `height` of your own stays as it is and can cut the title off, so write `min-height` instead. For a title that wraps on every host, use `appearance="none"`.
 
 On iOS and macOS, `text-fit` lets a title of one line shrink before it ends with an ellipsis. The button needs a `buttonStyle` or `appearance="auto"`, and a literal `white-space="nowrap"`:
 
@@ -501,7 +501,16 @@ Tap Find or focus the note and press ⌘F. Type `match`. With several editors on
 
 `-exact-find` takes a literal `true` or `false` and defaults to `false`. Omit it on the web, Android, Linux and Windows.
 
-With `field-sizing="content"`, an emoji can make a line taller if the font that draws it needs more room. A letter of a taller script does the same. On iOS and macOS this applies to a plain text area in a custom font with a line gap, and only the line that holds the taller letter grows. Set `line-height` to reserve the same height for every line.
+With `field-sizing="content"`, an emoji can make a line taller if the font that draws it needs more room. A letter of a taller script does the same. Set `line-height` to reserve the same height for every line.
+
+On iOS and macOS, leave out `line-height` to give taller glyphs room in a plain text area with a fixed height. This works with a custom font that has a line gap. Leave enough height after padding for one full line of the taller font. If it won’t fit, the editor keeps the original line height and marks can clip. With Poppins loaded, only the middle line can grow here. The editor scrolls inside its 72 px box, so typing leaves the rest of the page in place.
+
+```contract
+component App:
+  state note = "One\n🧩\nthree"
+  view:
+    textarea bind=note aria-label="Note" font-family="Poppins" font-size=16 height=72
+```
 
 On Android, iOS and macOS, `textarea markup="markdown" bind=body` keeps the Markdown source in `body`. The editor shows syntax in a secondary color in the caret’s paragraph. For a selection, it shows syntax from the first selected paragraph through the last. With separate selection ranges, iOS also reveals the paragraphs between them, while macOS reveals only the first range. When the editor loses focus, it hides the marks throughout the draft. Some stay visible, such as the numbers of a numbered list and the `|` of a table.
 

@@ -342,6 +342,7 @@ test('italic ranges edit as the plain field does',()=>open(code(SOURCE,{field:'f
   await both(end+2,[undo,redo,undo]);
   expect(await slanted(field)).toEqual(['// note']);
   await both(slash+2,['Enter',undo,'+x',undo]);
+  await both(slash+4,['Backspace',undo,'Delete',undo]);
   await both(slash,['Backspace',undo,'Delete',undo]);
   await both(end,['Delete',undo]);
   await both(end+1,['ArrowUp','Home','ArrowLeft','Shift+ArrowRight','Shift+ArrowRight','ArrowDown','End','ArrowRight','ArrowRight']);

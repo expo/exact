@@ -10,18 +10,22 @@ use std::fs;
 /// UIKit's views say where a label is, and the screen what the renderer drew beside it: in a list
 /// and over it, on a page that a push brings in and that could scroll, in a part of it that is always
 /// dark, on a page with a navigation bar, in a list of many groups, in a dialog, while a button is
-/// held, and after a press on the page. A link in a text is one to UIKit too.
+/// held, and after a press on the page. UIKit selects in a text that a person may select, and follows
+/// its links, and a copied picture of an element has what it shows.
 #[test]
 #[ignore = "builds a UIKit product and drives it on a fresh simulator"]
 fn the_drawing_is_where_the_views_are() -> Result<()> {
     let fixture = tempfile::tempdir().map_err(|e| e.to_string())?;
     let entry = fixture.path().join("app.contract");
+    let scoped = |text: &str| text.replace("{scope}", "@exact");
     fs::write(
         fixture.path().join("app.json"),
-        r#"{"app":{"id":"org.example.uniform","name":"Uniform"},"data":["markdown-links"],"renderer":"uniform"}"#,
+        scoped(
+            r#"{"app":{"id":"org.example.uniform","name":"Uniform"},"data":["markdown-links"],"packages":["{scope}/clipboard"],"grants":["clipboard.read","clipboard.write"],"renderer":"uniform"}"#,
+        ),
     )
     .map_err(|e| e.to_string())?;
-    fs::write(&entry, include_str!("uniform/app.contract")).map_err(|e| e.to_string())?;
+    fs::write(&entry, scoped(include_str!("uniform/app.contract"))).map_err(|e| e.to_string())?;
     let options = build::Options {
         simulator: true,
         development: false,

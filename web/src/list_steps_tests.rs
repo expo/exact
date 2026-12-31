@@ -376,3 +376,38 @@ if(held.some(m=>m.size))throw Error('retired key still retained');
     ));
     assert_eq!(output, b"3\n");
 }
+
+#[test]
+fn a_cached_reader_charges_the_list_steps_of_its_input() {
+    // The view meets both size thresholds even though each arm is too small to split.
+    let labels = "      text q\n".repeat(200);
+    let conditions = "      if q == \"\":\n        text q\n".repeat(8);
+    let source = format!(
+        r#"component App:
+  state q = ""
+  view:
+    column:
+      if q != "":
+        let pieces = q.split("-")
+        let title = pieces.length.toString()
+        text title
+{labels}{conditions}"#
+    );
+    let compiled = contract::compile(&source).unwrap();
+    let mut plan = Plan::new(&compiled);
+    plan.facts.development = true;
+    plan.facts.derive_cache.set(true);
+    let scope = Scope::at_arm(&plan, plan.derives[1].owner);
+    let read = call(&plan, 1, &scope).unwrap();
+    let output = crate::tests::run_js(&format!(
+        r#"{}{}
+        const k='row', s0='x-y-z', $work={{derives:{{}}}};
+        for (let i=0;i<2;i++) $derive(false,run=>{{
+            const title=run(()=>{read});
+            console.log(title,run.steps,$work.derives[1]);
+        }});"#,
+        super::prelude(&plan),
+        for_page(&plan, false, false, false),
+    ));
+    assert_eq!(String::from_utf8(output).unwrap(), "3 3 1\n3 3 1\n");
+}

@@ -31,12 +31,80 @@ pub(crate) struct Shapes {
 /// the values they had when the view prepared the record.
 #[derive(Default)]
 pub(crate) struct ViewFunctions {
-    prefix: String,
+    pending: Option<Vec<Declaration>>,
     bodies: Vec<String>,
     interned: HashMap<(String, String), String>,
     action_uses: Option<HashMap<exact_plan::Code, usize>>,
     retained: bool,
     literals: bool,
+}
+
+// Workers leave references to earlier declarations in their part. A quoted
+// string escapes this control character, so it cannot supply a reference.
+const REFERENCE: char = '\u{1e}';
+
+enum Declaration {
+    Function(String, String),
+    Named(String),
+    Constant(String),
+    Retained,
+    Component(u32, ArmsId),
+}
+
+pub(crate) struct ViewPart {
+    declarations: Vec<Declaration>,
+    body: String,
+}
+
+fn view_function(name: &str, params: &str, body: &str) -> String {
+    format!("function {name}({params}){{{body}}}")
+}
+
+fn resolve(source: String, names: &[String]) -> String {
+    if !source.contains(REFERENCE) {
+        return source;
+    }
+    let mut out = String::with_capacity(source.len());
+    for (i, part) in source.split(REFERENCE).enumerate() {
+        if i % 2 == 0 {
+            out.push_str(part);
+        } else {
+            out.push_str(&names[part.parse::<usize>().unwrap()]);
+        }
+    }
+    out
+}
+
+impl Census {
+    // Intern helpers when the walk reaches their first use, including uses
+    // inside a component that a different worker prepared.
+    pub(crate) fn take_view_part(&mut self, arm: ArmsId) -> Option<String> {
+        let part = self.preemitted_arms.remove(&arm)?;
+        let mut names = Vec::with_capacity(part.declarations.len());
+        for declaration in part.declarations {
+            let name = match declaration {
+                Declaration::Function(params, body) => {
+                    self.view_functions.intern(params, resolve(body, &names))
+                }
+                Declaration::Named(source) => {
+                    self.view_functions.bodies.push(resolve(source, &names));
+                    String::new()
+                }
+                Declaration::Constant(value) => {
+                    self.view_functions.constant(&resolve(value, &names), None)
+                }
+                Declaration::Retained => self.view_functions.retained().into(),
+                Declaration::Component(id, arm) => {
+                    if self.emitted_component_defs.insert(id) {
+                        self.take_view_part(arm).expect("missing component body");
+                    }
+                    String::new()
+                }
+            };
+            names.push(name);
+        }
+        Some(resolve(part.body, &names))
+    }
 }
 
 /// Share a literal or callback only when its uses pay for the declaration.
@@ -135,33 +203,33 @@ impl ViewFunctions {
         self.bodies.extend(declarations);
     }
 
-    pub fn with_prefix(prefix: String) -> Self {
-        Self {
-            prefix,
-            ..Self::default()
+    pub fn begin_part(&mut self) {
+        self.pending = Some(Vec::new());
+    }
+
+    pub fn finish_part(&mut self, body: String) -> ViewPart {
+        ViewPart {
+            declarations: self.pending.take().unwrap(),
+            body,
         }
     }
 
-    pub fn merge_from(&mut self, other: Self) {
-        if other.retained && !self.retained {
-            self.retained = true;
-            self.bodies.extend(other.bodies);
-        } else if other.retained && self.retained {
-            let retained_decl = crate::tokens::retained(true);
-            for b in other.bodies {
-                if b != retained_decl {
-                    self.bodies.push(b);
-                }
-            }
-        } else {
-            self.bodies.extend(other.bodies);
+    pub fn defer_component(&mut self, id: u32, arm: ArmsId) -> bool {
+        if let Some(pending) = &mut self.pending {
+            pending.push(Declaration::Component(id, arm));
+            return true;
         }
-        self.literals |= other.literals;
+        false
     }
 
     pub fn constant(&mut self, value: &str, template: Option<&mut String>) -> String {
+        if let Some(pending) = &mut self.pending {
+            debug_assert!(template.is_none());
+            pending.push(Declaration::Constant(value.to_owned()));
+            return format!("{REFERENCE}{}{REFERENCE}", pending.len() - 1);
+        }
         let prefix = template.as_ref().map_or("j", |_| "routeMemberTable");
-        let name = format!("{prefix}{}{}", self.prefix, self.bodies.len());
+        let name = format!("{prefix}{}", self.bodies.len());
         let declaration = format!("const {name}={value};");
         if let Some(template) = template {
             template.push_str(&declaration);
@@ -171,20 +239,33 @@ impl ViewFunctions {
     }
 
     pub fn declare(&mut self, params: &str, body: &str) -> String {
-        let key = (params.to_owned(), body.to_owned());
-        let name = match self.interned.entry(key) {
-            Entry::Occupied(entry) => return entry.get().clone(),
-            Entry::Vacant(entry) => entry
-                .insert(format!("j{}{}", self.prefix, self.bodies.len()))
-                .clone(),
-        };
-        self.declare_named(&name, params, body);
-        name
+        if let Some(pending) = &mut self.pending {
+            pending.push(Declaration::Function(params.to_owned(), body.to_owned()));
+            return format!("{REFERENCE}{}{REFERENCE}", pending.len() - 1);
+        }
+        self.intern(params.to_owned(), body.to_owned())
+    }
+
+    fn intern(&mut self, params: String, body: String) -> String {
+        match self.interned.entry((params, body)) {
+            Entry::Occupied(entry) => entry.get().clone(),
+            Entry::Vacant(entry) => {
+                let name = format!("j{}", self.bodies.len());
+                let (params, body) = entry.key();
+                self.bodies.push(view_function(&name, params, body));
+                entry.insert(name.clone());
+                name
+            }
+        }
     }
 
     pub fn declare_named(&mut self, name: &str, params: &str, body: &str) {
-        self.bodies
-            .push(format!("function {name}({params}){{{body}}}"));
+        let source = view_function(name, params, body);
+        if let Some(pending) = &mut self.pending {
+            pending.push(Declaration::Named(source));
+        } else {
+            self.bodies.push(source);
+        }
     }
 
     /// Keep site arguments in the event handler or component callback. Only the
@@ -278,7 +359,9 @@ impl ViewFunctions {
     }
 
     pub fn retained(&mut self) -> &'static str {
-        if !self.retained {
+        if let Some(pending) = &mut self.pending {
+            pending.push(Declaration::Retained);
+        } else if !self.retained {
             self.bodies.push(crate::tokens::retained(true));
             self.retained = true;
         }

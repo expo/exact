@@ -94,6 +94,13 @@ void exact_uniform_carry(void *view, uint32_t node, void *layer, void *whole, fl
 uint32_t exact_uniform_refresh(void *view, uint32_t part, uint32_t width, uint32_t height, float scale,
                              bool dark, uint32_t ground, const void *display);
 
+// Draws a node and what is in it by themselves, over nothing, for a picture of them of this many pixels,
+// `scale` of them to a point: a CGImage in sRGB that the caller releases. Unless `whole`, it is without
+// the parts in the node that have a layer of their own. Null when the scene has no such node, or when
+// the GPU cannot draw, as in the background.
+const void *exact_uniform_still(void *view, uint32_t node, uint32_t width, uint32_t height, float scale,
+                              bool dark, bool whole);
+
 // Draws what the refreshes since the last call asked for. To be called once after those of all parts,
 // as each call takes memory of the GPU's driver for a moment.
 void exact_uniform_draw(void *view);
