@@ -80,6 +80,42 @@ pub(crate) fn presented(plan: &Plan) -> bool {
         && (toolbar || bars(plan, &mounts).into_iter().any(header))
 }
 
+/// The image and the text must belong to the same direct child of a bottom toolbar.
+pub(crate) fn bottom_action_title(plan: &Plan) -> bool {
+    if !plan.nodes.iter().any(|node| bottom_toolbar(plan, &node)) {
+        return false;
+    }
+    let mut cache = ComponentCache::default();
+    let mounts = Mounts::new(plan, &mut cache);
+    let mut actions = BTreeSet::new();
+    mounts.visit_child_sites(|id, parent, _| {
+        if bottom_toolbar(plan, &plan.node(parent)) {
+            actions.insert(id);
+        }
+    });
+    let owners = |node: NodesRow| {
+        mounts
+            .ancestors_until(node.parent, node.arm, None, |id, _, _| {
+                actions.contains(&id)
+            })
+            .into_iter()
+            .filter(|id| actions.contains(id))
+    };
+    let images: BTreeSet<_> = plan
+        .nodes
+        .iter()
+        .filter(|n| n.node_type == NodeType::Image as u8)
+        .flat_map(owners)
+        .collect();
+    !images.is_empty()
+        && plan
+            .nodes
+            .iter()
+            .filter(|n| n.node_type == NodeType::Text as u8)
+            .flat_map(owners)
+            .any(|id| images.contains(&id))
+}
+
 /// What the bar of a page can hold besides text.
 #[derive(Default)]
 pub struct Controls {

@@ -1382,3 +1382,64 @@ extension ChromeBarItemsMain {
     session.applyNavigationChrome(changed: true, coverage: [])
   }
 }
+
+extension ChromeBarItemsMain {
+  static func checkBottomTitle(_ session: SessionView, _ snap: Snapshot, _ page: UIViewController) {
+    let table = UInt64(SceneTable.chromeitem.rawValue) << 32
+    snap.kids[40] = [42, 41]
+    snap.chromeItems[41] = ExactSceneChromeItem(
+      node: 41, route: 20, header: 40, ordinal: 1, flags: 1 << 6)
+    snap.store.texts[table | 41] = "0:5:trash6:Delete"
+    let count = session.pressed.count
+    var saved: UIButton?
+    for (verb, enabled) in [("Archive", true), ("Unarchive", false)] {
+      snap.chromeItems[42] = ExactSceneChromeItem(
+        node: 42, route: 20, header: 40, ordinal: 0, flags: (1 << 6) | (enabled ? 0 : 2))
+      let name = verb + " card"
+      snap.store.texts[table | 42] =
+        "\(verb.utf8.count):\(verb)10:archivebox\(name.utf8.count):\(name)"
+      session.applyNavigationChrome(changed: true, coverage: [40])
+      guard let item = page.toolbarItems?.first, let button = item.customView as? UIButton else {
+        check(false, "missing bottom action with a visible verb")
+        return
+      }
+      guard let entry = item.menuRepresentation as? UIAction else {
+        check(false, "the bottom action lost its overflow entry")
+        return
+      }
+      check(
+        entry.title == name && entry.image != nil
+          && entry.attributes.contains(.disabled) != enabled,
+        "stale bottom action in overflow")
+      button.sizeToFit()
+      button.layoutIfNeeded()
+      check(
+        button.titleLabel?.text == verb && button.imageView?.image != nil
+          && button.titleLabel?.bounds.width ?? 0 > 0 && button.imageView?.bounds.width ?? 0 > 0,
+        "bottom action lost its verb or symbol")
+      check(
+        button.isAccessibilityElement && button.accessibilityLabel == name
+          && item.title == name && item.image != nil && item.isEnabled == enabled
+          && button.isEnabled == enabled, "bottom action disagrees with overflow")
+      check(
+        page.toolbarItems?.last?.customView == nil && page.toolbarItems?.last?.title == "Delete",
+        "an accessible name became a visible verb")
+      session.updateChromeBarItemTestIdentifier(42, "archive")
+      check(button.accessibilityIdentifier == "archive", "bottom action lost its identifier")
+      button.bounds.size.width = 52
+      button.layoutIfNeeded()
+      check(
+        button.imageView?.bounds.width ?? 0 > 0 && button.accessibilityLabel == name,
+        "a compact action lost its symbol or name")
+      session.applyNavigationChrome(changed: true, coverage: [40])
+      check(page.toolbarItems?.first === item, "an unchanged bottom action was replaced")
+      saved?.sendActions(for: .primaryActionTriggered)
+      button.sendActions(for: .primaryActionTriggered)
+      entry.performWithSender(nil, target: nil)
+      saved = button
+    }
+    check(
+      session.pressed.count == count + 2 && session.pressed.last?.0 == 42,
+      "disabled or retired action fired, or the enabled press was lost")
+  }
+}

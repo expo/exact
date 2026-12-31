@@ -1452,3 +1452,34 @@ fn embedded_route_motion_names_both_blocks_and_the_standalone_host() {
 
 #[path = "window_record_tests.rs"]
 mod records;
+
+#[test]
+fn bottom_action_links_a_visible_title_only_with_an_image_and_text() {
+    use super::super::SwiftHooks;
+
+    for (text, reloadable, expected) in [
+        ("", false, false),
+        ("", true, true),
+        ("\n          text \"Archive\"", false, true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"routes nav:
+  home "/"
+component App:
+  view:
+    main navigationBack="back":
+      row role="toolbar" toolbarPlacement="bottom":
+        button aria-label="Archive":
+          image "symbol:sf/archivebox" aria-hidden=true{text}
+        button "Done"
+"#
+        ))
+        .unwrap();
+        let mut sources = Vec::new();
+        SwiftHooks::default().select_chrome_extras(true, &plan, reloadable, &mut sources);
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("BottomAction.swift")),
+            expected
+        );
+    }
+}

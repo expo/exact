@@ -168,7 +168,7 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
         (
             "$0.search ? searchToolbarItem(bar) != nil :",
             "!$0.search &&",
-            "a toolbar that draws only search must show",
+            "a toolbar with only search must follow the field’s placement",
         ),
         (
             "$0.search ? searchToolbarItem(bar) != nil :",
@@ -199,6 +199,16 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "if !applyBarConfirmation(self, scene, id)",
             "if applyBarConfirmation(self, scene, id) { style = .plain } else",
             "missing confirmation prominence",
+        ),
+        (
+            "showBottomAction(barButton, title: title)",
+            "",
+            "missing bottom action with a visible verb",
+        ),
+        (
+            "barButton.isEnabled, projectedBarItems[id]",
+            "projectedBarItems[id]",
+            "disabled or retired action fired",
         ),
         (
             "applyBarPriority(barButton, item.flags)",
@@ -331,7 +341,7 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "swapping routes evicted a live action",
         ),
         (
-            "let barButton, projectedBarItems[id] === barButton,",
+            "let barButton, barButton.isEnabled, projectedBarItems[id] === barButton,",
             "",
             "returning to a route revived a stale action",
         ),

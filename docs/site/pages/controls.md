@@ -214,7 +214,7 @@ component App:
 - iOS shows [UIKit's own spinner](https://developer.apple.com/documentation/uikit/uibutton/configuration-swift.struct/showsactivityindicator) in the place of the symbol, and macOS a small `NSProgressIndicator`. The title stays, and the button is still one element with the system's disabled look.
 - VoiceOver reads the title and then the `aria-label`. Without an `aria-label`, the system says that the button is in progress. In a browser, the words become part of the button's name.
 - A native button holds one `progress` or one `image`. The `progress` takes only an `aria-label` and a `testId`, and a button without a title needs an `aria-label` of its own.
-- In a navigation bar or a toolbar, the spinner stands alone, as a symbol does there, and the title names the button.
+- In a navigation bar or a toolbar, the spinner stands alone and the title names the button.
 - Android, Linux and Windows refuse it. Put the `progress` beside the button there.
 
 A native button without a width is as wide as its title. In a narrower one, the title takes more lines or ends with an ellipsis:
