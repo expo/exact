@@ -452,7 +452,7 @@ component App:
   view:
     column(gap=8):
       text line
-      input value=code aria-label="Code" type="password"
+      input bind=code aria-label="Code" type="password"
       button "Sign in" press=enter
       button "Sign out" press=leave
 ```
