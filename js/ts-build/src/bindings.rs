@@ -38,10 +38,26 @@ impl Bindings {
 
     /// Writes the imports into the modules in `stage`. The caller puts the modules back with
     /// [`Linked::restore`], because a later pass checks and bundles them again.
-    pub fn link(&self, stage: &Path) -> Result<Linked, BuildError> {
+    pub fn link(&self, stage: &Path, hide_browser: bool) -> Result<Linked, BuildError> {
         let mut linked = Linked::default();
+        if let Err(error) = self.write(stage, hide_browser, &mut linked) {
+            linked.restore()?;
+            return Err(error);
+        }
+        Ok(linked)
+    }
+
+    fn write(
+        &self,
+        stage: &Path,
+        hide_browser: bool,
+        linked: &mut Linked,
+    ) -> Result<(), BuildError> {
+        if hide_browser {
+            linked.hide_browser_entries(stage)?;
+        }
         if self.inject.is_empty() && self.alias.is_empty() {
-            return Ok(linked);
+            return Ok(());
         }
         let mut names = BTreeMap::new();
         for &file in &self.inject {
@@ -72,12 +88,11 @@ impl Bindings {
                 continue;
             }
             if let Some((source, map)) = self.rewrite(&path, &rel, &text, &names)? {
-                fs::write(&path, source)?;
-                linked.originals.push((path, text));
+                linked.replace(path, text, source)?;
                 linked.maps.extend(map.map(|map| (rel, map)));
             }
         }
-        Ok(linked)
+        Ok(())
     }
 
     fn rewrite(
@@ -181,9 +196,19 @@ pub(crate) struct Linked {
 }
 
 impl Linked {
+    fn replace(
+        &mut self,
+        path: PathBuf,
+        original: String,
+        source: String,
+    ) -> Result<(), BuildError> {
+        self.originals.push((path.clone(), original));
+        Ok(fs::write(path, source)?)
+    }
+
     /// Makes Bun choose the entry of a package that esbuild chooses for a native bundle. Bun
     /// bundles only for a browser, for Node or for itself.
-    pub fn hide_browser_entries(&mut self, stage: &Path) -> Result<(), BuildError> {
+    fn hide_browser_entries(&mut self, stage: &Path) -> Result<(), BuildError> {
         let mut files = Vec::new();
         staged(stage, &mut files, &|path| path.ends_with("package.json"))?;
         for path in files {
@@ -198,13 +223,13 @@ impl Linked {
             if keys.is_empty() {
                 continue;
             }
-            // A key that nothing asks for keeps the order of the others.
+            // Replace keys in place to keep the order of the other conditions. Work
+            // backwards because an escaped key can be longer than its replacement.
             let mut hidden = text.clone();
-            for key in keys {
+            for key in keys.into_iter().rev() {
                 hidden.replace_range(key.start as usize..key.end as usize, "\"-rowser\"");
             }
-            fs::write(&path, hidden)?;
-            self.originals.push((path, text));
+            self.replace(path, text, hidden)?;
         }
         Ok(())
     }
@@ -364,5 +389,61 @@ impl<'a> Visit<'a> for Uses<'_> {
             return;
         }
         walk::walk_static_member_expression(self, it);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_link_leaves_the_originals_for_the_next_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let stage = dir.path();
+        let bindings = Bindings {
+            alias: vec![("exact:fetch", "reader.mjs")],
+            ..Default::default()
+        };
+        let package = r#"{"browser":"./browser.js"}"#;
+        fs::write(stage.join("package.json"), package).unwrap();
+        let good = "import { fetch } from 'exact:fetch';";
+        let bad = "import { fetch } from 'exact:fetch'; const x = ;";
+        // Either file can come first in a directory listing.
+        for (a, b) in [(good, bad), (bad, good)] {
+            fs::write(stage.join("a.ts"), a).unwrap();
+            fs::write(stage.join("b.ts"), b).unwrap();
+            assert!(bindings.link(stage, true).is_err());
+            assert_eq!(
+                fs::read_to_string(stage.join("package.json")).unwrap(),
+                package
+            );
+            assert_eq!(fs::read_to_string(stage.join("a.ts")).unwrap(), a);
+            assert_eq!(fs::read_to_string(stage.join("b.ts")).unwrap(), b);
+        }
+    }
+
+    #[test]
+    fn a_native_package_hides_browser_conditions_but_keeps_subpaths() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("package.json");
+        let package = r##"{
+          "\u0062rowser": {"./browser": "./shim.js"},
+          "exports": {"./browser": [{"browser": "./b.js", "default": "./d.js"}]},
+          "imports": {"#browser": {"browser": "./b.js", "default": "./d.js"}}
+        }"##;
+        fs::write(&path, package).unwrap();
+        let linked = Bindings::default().link(dir.path(), true).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        let changed: serde_json::Value = serde_json::from_str(&text).expect(&text);
+        assert!(changed.get("browser").is_none());
+        for condition in [
+            &changed["exports"]["./browser"][0],
+            &changed["imports"]["#browser"],
+        ] {
+            assert!(condition.get("browser").is_none());
+            assert_eq!(condition["default"], "./d.js");
+        }
+        linked.restore().unwrap();
+        assert_eq!(fs::read_to_string(path).unwrap(), package);
     }
 }

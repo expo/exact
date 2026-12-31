@@ -147,6 +147,34 @@ fn the_guides_shapes_are_the_ones_that_exact_writes() {
 }
 
 #[test]
+fn bun_infers_the_guides_shapes_without_tsc() {
+    use std::process::Command;
+
+    if Command::new("bun").arg("--version").output().is_err() {
+        eprintln!("SKIP Convex with Bun: no Bun on PATH");
+        return;
+    }
+    let guide = guide("Let Exact write the shapes", "app.contract");
+    let app = tasks(&component(guide));
+    let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .args(["check", "web", "--json"])
+        .env("EXACT_TS_CHECKER", "bun")
+        .env("EXACT_TS_BUNDLER", "bun")
+        .env("EXACT_TS_TOOLS_DIR", app.path().join("empty"))
+        .current_dir(app.path())
+        .output()
+        .unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let findings = report["findings"].to_string();
+    for shape in ["Task", "NewTask"] {
+        assert!(
+            findings.contains(&format!("Declare `{shape}`")),
+            "{findings}"
+        );
+    }
+}
+
+#[test]
 fn a_backend_change_names_the_field_and_the_fix_follows_it() {
     if exact_js_ts_build::Tools::resolve().is_err() {
         return;

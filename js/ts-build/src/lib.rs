@@ -1048,13 +1048,11 @@ fn run_bundler(
             .arg(format!("--target={TARGET_ECMASCRIPT_EDITION}"))
             .arg(format!("--outfile={BUNDLE_FILENAME}"));
     }
-    let mut linked = bindings::Linked::default();
-    if bun {
-        linked = bindings.link(stage)?;
-        if snapshot.work.package_condition.get().is_none() {
-            linked.hide_browser_entries(stage)?;
-        }
-    }
+    let linked = if bun {
+        bindings.link(stage, snapshot.work.package_condition.get().is_none())?
+    } else {
+        Default::default()
+    };
     let out = output(
         command
             .arg(format!("./{entry}"))

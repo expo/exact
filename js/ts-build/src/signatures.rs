@@ -84,6 +84,9 @@ pub fn convex_signatures(
         .iter()
         .filter(|name| check::export_offset(&source, name).is_some())
         .collect();
+    if names.is_empty() {
+        return Ok(Some(BTreeMap::new()));
+    }
     let mut types = String::from("export {};\n");
     for (name, declarations) in [
         ("exact-http.d.ts", crate::ACTOR_HTTP_TYPES),
@@ -100,8 +103,9 @@ pub fn convex_signatures(
         let key = serde_json::json!(name);
         harness.push_str(&format!("export const s{i} = signature(app[{key}]);\n"));
         if bun {
-            // `bun check` writes no declarations, but an error spells the type out.
-            harness.push_str(&format!("const s{i}_: never = s{i};\n"));
+            // Bun writes no declarations. A tuple makes it print the index and type in
+            // one diagnostic, even when a non-function export has signature `never`.
+            harness.push_str(&format!("const s{i}_: never = [{i}, s{i}] as const;\n"));
         }
     }
     fs::write(stage.join(ENTRY), harness)?;
@@ -129,7 +133,14 @@ pub fn convex_signatures(
     let ran = command.current_dir(&stage).output();
     let ran = ran.map_err(|error| crate::cannot_start(&checker, error))?;
     let text = if bun {
-        printed(&String::from_utf8_lossy(&ran.stdout))
+        printed(&String::from_utf8_lossy(&ran.stdout), names.len()).ok_or_else(|| {
+            let why = String::from_utf8_lossy(&ran.stderr);
+            let reason = format!(
+                "Could not read Convex signatures from `bun check` (requires Bun 1.4.5 or later). {}",
+                why.trim()
+            );
+            check::checker_refusal("toolchain.execute", reason.trim_end())
+        })?
     } else {
         let out = stage.join(OUT).join(ENTRY).with_extension("d.ts");
         fs::read_to_string(out)?
@@ -149,18 +160,26 @@ pub fn convex_signatures(
     ))
 }
 
-/// The declaration of each result that `bun check` reports in `errors` as no `never`.
-fn printed(errors: &str) -> String {
-    let ty = |line: &str| {
-        let (place, ty) = line.split_once(": error TS2322: Type '")?;
-        let ty = ty.strip_suffix("' is not assignable to type 'never'.")?;
-        let place = place.strip_prefix(ENTRY)?.strip_prefix('(')?;
-        let line: usize = place.split_once(',')?.0.parse().ok()?;
-        // Each result has two lines after the ones of the harness.
-        let i = line.checked_sub(HARNESS.lines().count() + 2)? / 2;
-        Some(format!("export declare const s{i}: {ty};\n"))
-    };
-    errors.lines().filter_map(ty).collect()
+/// Require one result for every export. A missing or changed diagnostic cannot silently
+/// leave a shape unchecked.
+fn printed(errors: &str, count: usize) -> Option<String> {
+    let mut types = vec![None; count];
+    for line in errors.lines() {
+        let Some((place, text)) = line.split_once(": error TS2322: Type '[") else {
+            continue;
+        };
+        if place.split_once('(').map(|(file, _)| file) != Some(ENTRY) {
+            continue;
+        }
+        let text = text.strip_suffix("]' is not assignable to type 'never'.")?;
+        let (index, ty) = text.split_once(", ")?;
+        *types.get_mut(index.parse::<usize>().ok()?)? = Some(ty);
+    }
+    let mut declarations = String::new();
+    for (i, ty) in types.into_iter().enumerate() {
+        declarations.push_str(&format!("export declare const s{i}: {};\n", ty?));
+    }
+    Some(declarations)
 }
 
 /// The parameters and the answer of each `declare const` in `text`.
@@ -296,6 +315,18 @@ fn defined(ty: &TSType<'_>, text: &str) -> (Type, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bun_must_report_every_signature() {
+        let one = "__exact_signatures.ts(1,7): error TS2322: Type '[0, never]' is not assignable to type 'never'.";
+        assert_eq!(
+            printed(one, 1).unwrap(),
+            "export declare const s0: never;\n"
+        );
+        for output in ["", "check failed", one] {
+            assert!(printed(output, 2).is_none());
+        }
+    }
 
     #[test]
     fn a_declaration_reads_as_contract_types() {

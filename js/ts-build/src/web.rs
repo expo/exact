@@ -460,7 +460,7 @@ fn emit(
         bundler.arg("--sourcemap=external");
     }
     let linked = match bun {
-        true => bindings.link(stage)?,
+        true => bindings.link(stage, false)?,
         false => Default::default(),
     };
     let out = bundler

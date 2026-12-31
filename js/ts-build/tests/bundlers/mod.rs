@@ -203,30 +203,115 @@ fn a_commonjs_package_of_a_page_gets_the_timers_of_its_actor() {
         ),
         (
             "later.cjs",
-            b"'use strict'\nexports.later = () => { setTimeout(() => {}, 7); };\n",
+            b"'use strict'\nexports.later = () => { setTimeout(() => {}, 7); require('timer')(); };\n",
+        ),
+        (
+            "node_modules/timer/index.js",
+            b"'use strict'; // import in a comment\nmodule.exports = () => setTimeout(() => {}, 9);\n",
         ),
     ];
     let bun = tools.clone().with_bundler(Path::new("bun")).unwrap();
     for tools in [&tools, &bun] {
         let js = factory_esm(tools, Factory::Client, "m0.mjs", files, None).unwrap();
-        let page = tempfile::tempdir().unwrap();
-        fs::write(page.path().join("page.mjs"), js).unwrap();
         let script = r#"
 const { create } = await import("./page.mjs");
 const calls = [];
 const app = await create({ host: (...call) => calls.push(call.slice(0, 2).join(" ")) });
 app.start();
 process.stdout.write(calls.join());"#;
-        let run = Command::new("bun")
-            .args(["-e", script])
-            .current_dir(page.path())
-            .output()
-            .unwrap();
-        let said = String::from_utf8_lossy(&run.stdout);
-        let why = String::from_utf8_lossy(&run.stderr);
-        assert!(
-            said.contains("@actor.") && said.contains(" 7"),
-            "{said}{why}"
-        );
+        assert_eq!(run_page(&js, script), "@actor.set 7,@actor.set 9");
     }
+}
+
+fn run_page(js: &[u8], script: &str) -> String {
+    let page = tempfile::tempdir().unwrap();
+    fs::write(page.path().join("page.mjs"), js).unwrap();
+    let run = Command::new("bun")
+        .args(["-e", script])
+        .current_dir(page.path())
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    String::from_utf8(run.stdout).unwrap()
+}
+
+#[test]
+fn a_local_module_maps_back_through_the_factory_and_the_linked_source() {
+    let Some(tools) = tools_or_skip() else {
+        return;
+    };
+    let app = tempfile::tempdir().unwrap();
+    let start = r#"import { getInfo } from "@exact/device";
+export async function countLetters(text"#;
+    let annotation = ":\n  string";
+    let end = r#") {
+  if (!text) throw new Error("local failure");
+  await getInfo();
+  return text.length;
+}
+"#;
+    let original = format!("{start}{annotation}{end}");
+    let js = format!("{start}{end}");
+    super::with_source(app.path(), &original, |req| {
+        let mut map = MapWriter::default();
+        map.copy(start);
+        map.remove(annotation);
+        map.copy(end);
+        let input = map.finish("app.ts");
+        let bun = tools.clone().with_bundler(Path::new("bun")).unwrap();
+        for tools in [&tools, &bun] {
+            let mut maps = vec![input.clone()];
+            let bundle =
+                exact_js_ts_build::bundle_local_esm(tools, &req, &[&js], Some(&mut maps), None)
+                    .unwrap();
+            let map = serde_json::json!(maps[0]).to_string();
+            find(&bundle, &map, &[("local failure", "app.ts", &original)]);
+        }
+    });
+}
+
+#[test]
+fn a_page_reads_storage_and_upload_progress() {
+    let Some(tools) = tools_or_skip() else {
+        return;
+    };
+    let app = tempfile::tempdir().unwrap();
+    let source = r#"import { uploadProgress } from 'exact:http';
+export function countLetters(text: string) {
+    return import.meta.storage.fs.directories.data.length + (uploadProgress()?.loaded ?? 0);
+}"#;
+    super::with_source(app.path(), source, |req| {
+        let bun = tools.clone().with_bundler(Path::new("bun")).unwrap();
+        for tools in [&tools, &bun] {
+            let files = exact_js_ts_build::bundle_app_sources(
+                tools,
+                app.path(),
+                "org.exact.storage",
+                &Default::default(),
+                &Default::default(),
+                req.contract_dts,
+                req.expected_sources,
+                &[],
+                false,
+                Some(Factory::Client),
+                None,
+                None,
+                |_| {},
+            )
+            .unwrap();
+            let script = r#"
+const { create } = await import("./page.mjs");
+const app = await create({});
+process.stdout.write(String(app.countLetters("")));
+"#;
+            assert_eq!(
+                run_page(&files["index.mjs"], script),
+                "app:/data".len().to_string()
+            );
+        }
+    });
 }

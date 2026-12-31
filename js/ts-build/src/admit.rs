@@ -177,7 +177,11 @@ fn decode_line_origins_compact<'a>(
         let hint = hints.get_mut(line).ok_or_else(malformed_map)?;
         offsets[0] = 0;
         // Bun starts a line with the place where the line before it ended.
-        let indent = lines[line].len() - lines[line].trim_start().len();
+        let indent: usize = lines[line]
+            .chars()
+            .take_while(|c| c.is_whitespace())
+            .map(char::len_utf16)
+            .sum();
         for segment in segments.split(',') {
             let fields = decode_segment(segment, &mut offsets).ok_or_else(malformed_map)?;
             let origin = if fields == 1 {
