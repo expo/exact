@@ -223,11 +223,17 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
                 .iter()
                 .any(|arg| arg.contains("exact_no_route_results")));
             assert!(args.iter().any(|arg| arg.contains("exact_no_send_keys")));
+            assert!(args
+                .iter()
+                .any(|arg| arg.contains("exact_no_skipped_lists")));
         }
     }
     let mut directories = std::collections::BTreeSet::new();
-    // Pair each of the last two bits with the first 12 to bound the loop.
-    for mask in (1..528384).chain(1_048_576..1_052_672) {
+    // Pair each of the last three bits with the first 12 to bound the loop.
+    for mask in (1..528384)
+        .chain(1_048_576..1_052_672)
+        .chain(2_097_152..2_101_248)
+    {
         let selected = SessionArchive {
             functions: mask & 4096 != 0,
             scalars: mask & 65536 != 0,
@@ -240,7 +246,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             route_results: mask & 65536 != 0,
             shared_answers: mask & 1024 != 0,
             send_keys: mask & 262144 != 0,
-            skipped_lists: mask & 16384 != 0,
+            skipped_lists: mask & 2_097_152 != 0,
             update_script: mask & 6 == 6,
             app_code: false,
             app_services: Default::default(),

@@ -389,6 +389,70 @@
    ]
   },
   {
+   "name": "a marked list after the bad field is not read",
+   "source": "page",
+   "answer": "{\"cursor\":\"n\",\"feed\":[{\"tags\":[1],\"id\":\"x\",\"kind\":\"video\",\"score\":1,\"embed\":null,\"labels\":[]},{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "kept": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "warnings": [
+    {
+     "list": "Page.feed",
+     "left_out": 1,
+     "of": 2,
+     "first": 0,
+     "path": [
+      "kind"
+     ],
+     "why": null,
+     "every": false
+    }
+   ]
+  },
+  {
+   "name": "a marked list before the bad field counts",
+   "source": "page",
+   "answer": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[\"t\",1],\"labels\":[1]},{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "kept": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "warnings": [
+    {
+     "list": "Page.feed",
+     "left_out": 1,
+     "of": 2,
+     "first": 0,
+     "path": [
+      "labels"
+     ],
+     "why": null,
+     "every": false
+    },
+    {
+     "list": "Post.tags",
+     "left_out": 1,
+     "of": 2,
+     "first": 1,
+     "path": [],
+     "why": "expected a string, got a number",
+     "every": false
+    }
+   ]
+  },
+  {
+   "name": "a repeated name keeps its last value",
+   "source": "page",
+   "answer": "{\"cursor\":\"n\",\"feed\":[null,1,2],\"feed\":[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]},null]}",
+   "kept": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "warnings": [
+    {
+     "list": "Page.feed",
+     "left_out": 1,
+     "of": 2,
+     "first": 1,
+     "path": [],
+     "why": "expected an object, got null",
+     "every": false
+    }
+   ]
+  },
+  {
    "name": "a malformed body after a bad item",
    "source": "page",
    "answer": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"x\",\"kind\":\"text\",\"score\":1,\"embed\":{\"uri\":null},\"tags\":[],\"labels\":[]},{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]",

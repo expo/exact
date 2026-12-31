@@ -5,6 +5,7 @@
 //! takes the warnings after each answer.
 use super::Shape;
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 /// One marked list of an app, and what the answer being read left out of it.
@@ -163,124 +164,165 @@ fn is_limit(why: &str) -> bool {
 
 /// `answer`, a JSON text, without what the marked lists of `shape` leave out, for a reader
 /// that does not know them. `pointer` leads to the value of that shape. The rest keeps its
-/// spelling, so each number is read as before. None when the text is not JSON or an item of a
-/// marked list passes a limit.
+/// spelling, so each number is read as before. None when the answer fails all the same.
 pub fn mend(answer: &str, pointer: &[Cow<'_, str>], shape: &Shape) -> Option<String> {
     serde_json::from_str::<serde_json::Value>(answer).ok()?;
     let mut out = String::with_capacity(answer.len());
-    mend_at(answer.trim(), pointer, shape, &mut out)?;
-    Some(out)
+    mend_at(answer.trim(), pointer, shape, &mut out)?.then_some(out)
 }
 
-fn mend_at(text: &str, pointer: &[Cow<'_, str>], shape: &Shape, out: &mut String) -> Option<()> {
+/// Write the value at `pointer` in `text` as [`mend_value`] does, and the rest as it is.
+fn mend_at(text: &str, pointer: &[Cow<'_, str>], shape: &Shape, out: &mut String) -> Option<bool> {
     let Some((token, rest)) = pointer.split_first() else {
         return mend_value(text, shape, out);
     };
+    let mut fits = true;
     if text.starts_with('{') {
-        members(text, out, |name, value, out| match name == *token {
-            true => mend_at(value, rest, shape, out),
-            false => copy(value, out),
-        })
+        let mut members = members(text)?;
+        if let Some(member) = members.iter_mut().find(|member| member.name == *token) {
+            fits = member.mend(|value, out| mend_at(value, rest, shape, out))?;
+        }
+        write_members(&members, out);
     } else if text.starts_with('[') {
-        let place = token.parse().ok();
-        items(text, out, |at, item, out| match Some(at) == place {
-            true => mend_at(item, rest, shape, out),
-            false => copy(item, out),
-        })
+        let place = crate::declared::array_index(token);
+        out.push('[');
+        for (at, item) in parts(text)?.into_iter().enumerate() {
+            if at > 0 {
+                out.push(',');
+            }
+            if Some(at) == place {
+                fits = mend_at(item, rest, shape, out)?;
+            } else {
+                out.push_str(item);
+            }
+        }
+        out.push(']');
     } else {
-        copy(text, out)
+        out.push_str(text);
     }
+    Some(fits)
 }
 
-fn mend_value(text: &str, shape: &Shape, out: &mut String) -> Option<()> {
-    // A list over its maximum stays whole, so the reader sees its length.
-    if let (Some(maximum), true) = (shape.maximum(), text.starts_with('[')) {
-        if parts(text)?.len() > maximum {
-            return copy(text, out);
-        }
-    }
+/// Write `text` without what the marked lists in it leave out, and say whether it then has this
+/// shape. It is read in the declared order up to the first value that does not match, as every
+/// other reader does, so a marked list after that value reports nothing. None for an item that
+/// passes a limit.
+fn mend_value(text: &str, shape: &Shape, out: &mut String) -> Option<bool> {
     match shape.without_default() {
-        Shape::Option(inner) => mend_value(text, inner, out),
-        Shape::Record(fields) if text.starts_with('{') => members(text, out, |name, value, out| {
-            match fields.iter().find(|(field, _)| *field == name) {
-                Some((_, field)) => mend_value(value, field, out),
-                None => copy(value, out),
-            }
-        }),
-        Shape::List(item) if text.starts_with('[') => {
-            let mut received = 0;
-            items(text, out, |at, value, out| {
-                received += 1;
-                let start = out.len();
-                mend_value(value, item, out)?;
-                if let Some(list) = item.skipped() {
-                    let json: serde_json::Value = serde_json::from_str(&out[start..]).ok()?;
-                    if let Err(why) = super::decode_tree(&json, item, true) {
-                        if is_limit(&why) {
-                            return None;
-                        }
-                        list.leave_out(at, || why);
-                        out.truncate(start);
-                    }
+        Shape::Option(inner) if text != "null" => mend_value(text, inner, out),
+        Shape::Record(fields) if text.starts_with('{') => {
+            let mut members = members(text)?;
+            let mut fits = true;
+            for (name, field) in fields {
+                fits = match members.iter_mut().find(|member| member.name == *name) {
+                    Some(member) => member.mend(|value, out| mend_value(value, field, out))?,
+                    None => field.has_default() || matches!(field, Shape::Option(_)),
+                };
+                if !fits {
+                    break;
                 }
-                Some(())
-            })?;
-            if let Some(list) = item.skipped() {
-                list.received(received);
             }
-            Some(())
+            write_members(&members, out);
+            Some(fits)
         }
-        _ => copy(text, out),
+        Shape::List(item) if text.starts_with('[') => {
+            let values = parts(text)?;
+            // A list over its maximum stays whole, so the reader sees its length.
+            if shape.admits_items(values.len()).is_err() {
+                out.push_str(text);
+                return Some(false);
+            }
+            mend_items(&values, item, out)
+        }
+        _ => {
+            out.push_str(text);
+            Some(mismatch(text, shape)?.is_none())
+        }
     }
 }
 
-fn copy(text: &str, out: &mut String) -> Option<()> {
-    out.push_str(text);
-    Some(())
-}
-
-/// Write an array again, with what `each` writes for each item. An item for which it writes
-/// nothing is left out.
-fn items(
-    text: &str,
-    out: &mut String,
-    mut each: impl FnMut(usize, &str, &mut String) -> Option<()>,
-) -> Option<()> {
+fn mend_items(values: &[&str], item: &Shape, out: &mut String) -> Option<bool> {
+    if let Some(list) = item.skipped() {
+        list.received(values.len());
+    }
+    let mut fits = true;
     out.push('[');
-    let mut first = true;
-    for (at, item) in parts(text)?.into_iter().enumerate() {
+    let first = out.len();
+    for (at, value) in values.iter().enumerate() {
         let start = out.len();
-        if !first {
+        if start > first {
             out.push(',');
         }
         let written = out.len();
-        each(at, item, out)?;
-        if out.len() == written {
+        if !fits {
+            out.push_str(value);
+        } else if !mend_value(value, item, out)? {
+            let Some(list) = item.skipped() else {
+                fits = false;
+                continue;
+            };
+            let why = mismatch(&out[written..], item)??;
+            if is_limit(&why) {
+                return None;
+            }
+            list.leave_out(at, || why);
             out.truncate(start);
-        } else {
-            first = false;
         }
     }
     out.push(']');
-    Some(())
+    Some(fits)
 }
 
-fn members(
-    text: &str,
-    out: &mut String,
-    mut each: impl FnMut(&str, &str, &mut String) -> Option<()>,
-) -> Option<()> {
+/// Why the JSON `text` does not have this shape.
+fn mismatch(text: &str, shape: &Shape) -> Option<Option<String>> {
+    let json: serde_json::Value = serde_json::from_str(text).ok()?;
+    Some(super::decode_tree(&json, shape, true).err())
+}
+
+struct Member<'a> {
+    name: String,
+    spelled: &'a str,
+    value: Cow<'a, str>,
+}
+
+impl Member<'_> {
+    fn mend(&mut self, mend: impl FnOnce(&str, &mut String) -> Option<bool>) -> Option<bool> {
+        let mut out = String::with_capacity(self.value.len());
+        let fits = mend(&self.value, &mut out)?;
+        self.value = out.into();
+        Some(fits)
+    }
+}
+
+/// The members of a valid JSON object. Of a repeated name, the last one holds.
+fn members(text: &str) -> Option<Vec<Member<'_>>> {
+    let mut members = Vec::new();
+    let mut later = HashSet::new();
+    for pair in parts(text)?.chunks_exact(2).rev() {
+        let name: String = serde_json::from_str(pair[0]).ok()?;
+        if later.insert(name.clone()) {
+            members.push(Member {
+                name,
+                spelled: pair[0],
+                value: pair[1].into(),
+            });
+        }
+    }
+    members.reverse();
+    Some(members)
+}
+
+fn write_members(members: &[Member<'_>], out: &mut String) {
     out.push('{');
-    for (i, pair) in parts(text)?.chunks_exact(2).enumerate() {
+    for (i, member) in members.iter().enumerate() {
         if i > 0 {
             out.push(',');
         }
-        out.push_str(pair[0]);
+        out.push_str(member.spelled);
         out.push(':');
-        each(&serde_json::from_str::<String>(pair[0]).ok()?, pair[1], out)?;
+        out.push_str(&member.value);
     }
     out.push('}');
-    Some(())
 }
 
 /// The items of a valid JSON array, or the names and values of an object in turn.
@@ -384,6 +426,11 @@ mod tests {
             lines,
             ["Page.feed left out 1 of 1 items. The first was item 0: expected a string, got a number. The declared type is probably wrong."]
         );
+        // `0` is an index and `00` is not, as for the reader of the mended text.
+        let zeros = ["a".into(), "00".into()];
+        let answer = r#"{"a":[{"feed":[1]}]}"#;
+        mend(answer, &zeros, &shape);
+        assert_eq!(shape.take_skipped(), [""; 0]);
         for malformed in [r#"{"a":[{"feed":[1 2]}]}"#, r#"{"a":[{"feed":[1]}]"#, ""] {
             assert_eq!(mended(malformed), (None, vec![]), "{malformed}");
         }

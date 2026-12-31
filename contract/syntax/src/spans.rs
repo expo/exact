@@ -131,6 +131,9 @@ impl VisitSpans for VNextSyntax {
         for value in self.field_defaults.values_mut() {
             visit(&mut value.span);
         }
+        for span in self.skipped_fields.values_mut() {
+            visit(span);
+        }
         for v in self.enum_vocabs.values_mut() {
             v.span.visit_spans(visit);
         }

@@ -90,6 +90,25 @@ fn a_marked_list_leaves_out_the_items_that_do_not_match() {
         let answer = case["answer"].as_str().unwrap();
         let kept = case["kept"].as_str().map(|kept| read(kept).unwrap());
         assert_eq!(read(answer), kept, "{}", case["name"]);
+        // The warnings of the second pass. An answer that fails has none.
+        let shape = Shape::answer(&plan, plan.source(row.source)).unwrap();
+        let mended = exact_js_value::skipped::mend(answer, &[], &shape);
+        assert_eq!(mended.is_some(), kept.is_some(), "{}", case["name"]);
+        let said = shape.take_skipped();
+        let warnings = case["warnings"].as_array().unwrap();
+        if kept.is_some() {
+            assert_eq!(said.len(), warnings.len(), "{}: {said:?}", case["name"]);
+        }
+        for (line, warning) in said.iter().zip(warnings) {
+            let start = format!(
+                "{} left out {} of {} items. The first was item {}: ",
+                warning["list"].as_str().unwrap(),
+                warning["left_out"],
+                warning["of"],
+                warning["first"]
+            );
+            assert!(line.starts_with(&start), "{}: {line}", case["name"]);
+        }
         let page = page::<true>(&plan, row, ty, answer.as_bytes(), budget);
         assert_eq!(page.ok(), kept, "a page: {}", case["name"]);
         let project = exact_js_value::declared::project(&plan, row, ty, answer.as_bytes());

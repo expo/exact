@@ -174,7 +174,8 @@ fn readers(plan: &str) -> Selection {
         let route_results =
             general && std::env::var_os("CARGO_CFG_EXACT_NO_ROUTE_RESULTS").is_none();
         let send_keys = general && std::env::var_os("CARGO_CFG_EXACT_NO_SEND_KEYS").is_none();
-        let skipped_lists = std::env::var_os("CARGO_CFG_EXACT_NO_SKIPPED_LISTS").is_none();
+        let skipped_lists =
+            general && std::env::var_os("CARGO_CFG_EXACT_NO_SKIPPED_LISTS").is_none();
         let code = Archive {
             paged: true,
             defaults,
