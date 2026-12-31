@@ -126,7 +126,9 @@ impl Sources {
                 let rich = (self.rich && file == READER).then_some(RICH);
                 let image = (self.image && file == READER).then_some(IMAGE);
                 let paste = (self.paste && file == READER).then_some(PASTE);
-                let sources = [Some(source), rich, image, paste].into_iter().flatten();
+                let portal = (file == LOGIN).then_some(PORTAL);
+                let sources = [Some(source), rich, image, paste, portal];
+                let sources = sources.into_iter().flatten();
                 self.bind(id, sources.map(|source| host.join(source)))?;
             }
         }
@@ -221,6 +223,7 @@ const REMINDERS: &str = "src/reminders.json";
 const READER: &str = "src/clipboard.json";
 const NEARBY: &str = "src/nearby.json";
 const LOGIN: &str = "src/login.json";
+const PORTAL: &str = "src/portal.rs";
 const RICH: &str = "src/desktop/clipboard_read/rich.rs";
 const IMAGE: &str = "src/desktop/clipboard_read/image.rs";
 const PASTE: &str = "src/desktop/clipboard_read/paste.rs";

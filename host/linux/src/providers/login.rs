@@ -3,22 +3,25 @@
 use super::*;
 use crate::portal::{Options, Portal};
 use futures_channel::mpsc::{unbounded, UnboundedSender};
-use futures_util::StreamExt;
+use futures_util::{
+    future::{select, Either},
+    StreamExt,
+};
 use gtk4::{
     gio::{self, prelude::*, FileMonitorEvent},
     glib::{self, variant::ToVariant, KeyFile, KeyFileFlags},
 };
 use serde_json::json;
-use std::{ffi::OsString, fs, io::ErrorKind, process::Command};
+use std::{ffi::OsString, fs, io::ErrorKind, pin::pin, process::Command, time::Duration};
 
-/// The first argument of a program that the entry started.
+/// The only argument of a program that the entry started.
 const ARGUMENT: &str = "--exact-login";
 const GROUP: &str = "Desktop Entry";
 const BACKGROUND: &str = "org.freedesktop.portal.Background";
 
 /// Whether a program with these arguments was started by the login.
 pub(crate) fn starts(args: &[OsString]) -> bool {
-    args.first().is_some_and(|arg| arg == ARGUMENT)
+    matches!(args, [arg] if arg == ARGUMENT)
 }
 
 impl Package {
@@ -117,11 +120,24 @@ impl Entry {
         keys.save_to_file(&self.file).map_err(|e| self.error(e))
     }
 
-    fn set(&self, enable: bool) -> Result<(), String> {
+    fn set(&self, enable: bool, cancelled: impl Fn() -> bool) -> Result<(), String> {
         self.enabled()?;
         if self.sandboxed {
             let main = glib::MainContext::new();
-            let asked = main.with_thread_default(|| main.block_on(self.ask(enable)));
+            let asked = main.with_thread_default(|| {
+                main.block_on(async {
+                    let ended = async {
+                        while !cancelled() {
+                            glib::timeout_future(Duration::from_millis(100)).await;
+                        }
+                    };
+                    // Dropping the question closes it for the person.
+                    match select(pin!(self.ask(enable)), pin!(ended)).await {
+                        Either::Left((asked, _)) => asked,
+                        Either::Right(_) => None,
+                    }
+                })
+            });
             if asked.ok().flatten() != Some(enable) {
                 return Err("PermissionDenied: Allow this app to run in the background in the desktop's settings.".into());
             }
@@ -210,7 +226,8 @@ impl Service for Login {
             }
             "setLoginItem" => {
                 let enable = args.get("enabled").and_then(Json::as_bool);
-                self.entry.set(enable.ok_or("Missing enabled")?)?;
+                let enable = enable.ok_or("Missing enabled")?;
+                self.entry.set(enable, || context.cancelled())?;
                 self.readers
                     .retain(|reader| reader.unbounded_send(Heard::Changed).is_ok());
                 self.entry.answer()

@@ -61,7 +61,84 @@ fn an_app_links_the_login_item() {
         assert!(main.contains(package), "{main}");
         if packages.is_empty() {
             let id = local::login_item::PACKAGE_ID;
+            let host = root.join("linux-sdk/host/linux");
+            let portal = host.join("src/portal.rs");
+            fs::create_dir_all(host.join("src")).unwrap();
+            fs::write(&portal, "").unwrap();
             binds_installed_source(&mut sources, root, id, "src/providers/login.rs");
+            fs::write(&portal, "+portal").unwrap();
+            sources.bind_standard(&host).unwrap();
+            let release: local::Release =
+                serde_json::from_slice(&sources.stage.files["src/release.json"]).unwrap();
+            let digest = exact_module_schema::digest::sha256_hex(b"replacement+portal");
+            assert_eq!(release.implementations[id], digest);
         }
+    }
+}
+
+#[test]
+fn a_collection_refuses_the_login_item_by_name() {
+    let source = r#"use setLoginItem, LoginItem from "@exact/login-item"
+type Note = { id: string, title: string }
+collection notes: Note key id origin:
+  order (id)
+component App:
+  mutation saved as shape LoginItem
+  action enable:
+    send saved = setLoginItem(enabled=true)
+  view:
+    column:
+      button "Open at login" press=enable
+      list virtualized=true height=200 estimated-item-height=48:
+        for n in notes:
+          row height=48:
+            text n.title
+"#;
+    let reminders = source
+        .replace(
+            "component App:",
+            "use cancelLocal from \"@exact/notifications\"\ncomponent App:",
+        )
+        .replace(
+            "    send saved",
+            "    cancelLocal(id=\"one\")\n    send saved",
+        );
+    let notes = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/notes/release");
+    let read = |file| fs::read_to_string(notes.join(file)).unwrap();
+    let account = read("app.contract")
+        .replacen(
+            "component ",
+            "use loginItem, LoginItem from \"@exact/login-item\"\ncomponent ",
+            1,
+        )
+        .replacen(
+            "  action add:",
+            "  resource login = loginItem() as shape LoginItem\n  action add:",
+            1,
+        );
+    let device = r#"{"app":{"id":"org.example.notes","name":"Notes"}}"#;
+    let login = "@exact/login-item";
+    for (source, manifest, packages, grants) in [
+        (source, device, vec![login], vec![]),
+        (
+            &*reminders,
+            device,
+            vec![login, local::NOTIFICATIONS],
+            vec!["notifications.deliver"],
+        ),
+        (&*account, &*read("app.json"), vec![login], vec![]),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut manifest: serde_json::Value = serde_json::from_str(manifest).unwrap();
+        manifest["packages"] = packages.into();
+        manifest["grants"] = grants.into();
+        fs::write(root.join("app.json"), manifest.to_string()).unwrap();
+        fs::write(root.join("app.contract"), source).unwrap();
+        let reason = linux::compile(root, false, None).err().unwrap();
+        assert_eq!(
+            reason,
+            "An app with the collection `notes` cannot use @exact/login-item on Linux. Remove its calls from the Linux entry."
+        );
     }
 }

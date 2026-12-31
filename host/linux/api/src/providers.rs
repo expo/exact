@@ -11,6 +11,11 @@ pub fn reminders(plan: &Plan) -> bool {
         .any(|m| provider_interface(plan.str(m.package)) == NOTIFICATIONS)
 }
 
+pub fn login_item(plan: &Plan) -> bool {
+    let mut modules = plan.modules.iter();
+    modules.any(|m| provider_interface(plan.str(m.package)) == login_item::PACKAGE_ID)
+}
+
 /// Whether the app calls the clipboard package or `copyText`.
 pub fn clipboard(plan: &Plan) -> bool {
     let mut modules = plan.modules.iter();

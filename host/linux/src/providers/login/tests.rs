@@ -154,7 +154,7 @@ fn the_setting_writes_an_entry_and_follows_the_desktops_settings() {
 fn the_entry_starts_the_app_with_its_flag_until_the_app_is_removed() {
     let home = Home::new();
     let entry = home.entry(home.program());
-    entry.set(true).unwrap();
+    entry.set(true, || false).unwrap();
     let read = || gio::DesktopAppInfo::from_filename(home.file());
     let launch = read().unwrap();
     assert_eq!(launch.name(), "Login");
@@ -172,6 +172,8 @@ fn the_entry_starts_the_app_with_its_flag_until_the_app_is_removed() {
     let args = args.lines().map(Into::into).collect::<Vec<_>>();
     assert!(starts(&args));
     assert!(!starts(&[]) && !starts(&["--url".into(), ARGUMENT.into()]));
+    // A login passes nothing else, and `--verify` keeps its meaning.
+    assert!(!starts(&[ARGUMENT.into(), "--verify".into()]));
     let answer = Entry {
         at_login: starts(&args),
         ..entry
@@ -186,11 +188,15 @@ fn the_entry_starts_the_app_with_its_flag_until_the_app_is_removed() {
 #[test]
 fn an_entry_of_another_copy_stays_until_that_copy_is_gone() {
     let home = Home::new();
-    home.entry(home.program()).set(true).unwrap();
+    home.entry(home.program()).set(true, || false).unwrap();
     let moved = home.path("moved 100%");
     home.install(&moved);
     let copy = home.entry(moved.clone());
-    for refused in [copy.answer().map(drop), copy.set(false), copy.set(true)] {
+    for refused in [
+        copy.answer().map(drop),
+        copy.set(false, || false),
+        copy.set(true, || false),
+    ] {
         assert!(refused.unwrap_err().contains("Another copy"));
     }
     // A name without a folder is a program on the path.
@@ -200,7 +206,7 @@ fn an_entry_of_another_copy_stays_until_that_copy_is_gone() {
     home.entry(home.program()).write(true).unwrap();
     fs::remove_file(home.program()).unwrap();
     assert_eq!(copy.enabled(), Ok(false));
-    copy.set(true).unwrap();
+    copy.set(true, || false).unwrap();
     assert_eq!(copy.enabled(), Ok(true));
     // A person can also add the app in the desktop's settings, without the flag.
     let own = format!(
@@ -221,12 +227,20 @@ fn each_desktop_has_its_list_of_startup_apps() {
     assert_eq!(first("sway"), None);
 }
 
+const REQUEST: &str = "org.freedesktop.portal.Request";
 const PORTAL: &str = r#"<node><interface name="org.freedesktop.portal.Background">
 <method name="RequestBackground"><arg type="s"/><arg type="a{sv}"/><arg type="o" direction="out"/></method>
-</interface></node>"#;
+</interface><interface name="org.freedesktop.portal.Request"><method name="Close"/></interface></node>"#;
 
-/// A portal that sets what it is asked for until it is told to refuse.
-fn portal(refuse: Arc<AtomicBool>) -> Receiver<(bool, Vec<String>)> {
+enum Person {
+    Allows,
+    Refuses,
+    /// Has not answered. The sender hears that the app took its request back.
+    Waits(mpsc::Sender<()>),
+}
+
+/// A portal that answers as `person` does.
+fn portal(person: Arc<Mutex<Person>>) -> Receiver<(bool, Vec<String>)> {
     let (tell, asked) = mpsc::channel();
     let (ready, started) = mpsc::channel();
     thread::spawn(move || {
@@ -235,6 +249,7 @@ fn portal(refuse: Arc<AtomicBool>) -> Receiver<(bool, Vec<String>)> {
             let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).unwrap();
             let node = gio::DBusNodeInfo::for_xml(PORTAL).unwrap();
             let info = node.lookup_interface(super::BACKGROUND).unwrap();
+            let request = node.lookup_interface(REQUEST).unwrap();
             let answer = move |bus: DBusConnection,
                                sender: Option<&str>,
                                _: &str,
@@ -254,17 +269,29 @@ fn portal(refuse: Arc<AtomicBool>) -> Receiver<(bool, Vec<String>)> {
                     crate::portal::PATH,
                     token.str().unwrap()
                 );
-                let set = enable && !refuse.load(Ordering::Acquire);
-                let results = Options::from([("autostart".into(), set.to_variant())]);
-                // The answer can come before the handle.
-                bus.emit_signal(
-                    None,
-                    &path,
-                    "org.freedesktop.portal.Request",
-                    "Response",
-                    Some(&(0u32, results).to_variant()),
-                )
-                .unwrap();
+                let set = match &*person.lock().unwrap() {
+                    Person::Allows => Some(enable),
+                    Person::Refuses => Some(false),
+                    Person::Waits(closed) => {
+                        let closed = closed.clone();
+                        let _object = bus
+                            .register_object(&path, &request)
+                            .method_call(move |_, _, _, _, _, _, reply| {
+                                closed.send(()).unwrap();
+                                reply.return_value(None);
+                            })
+                            .build()
+                            .unwrap();
+                        None
+                    }
+                };
+                if let Some(set) = set {
+                    let results = Options::from([("autostart".into(), set.to_variant())]);
+                    let results = (0u32, results).to_variant();
+                    // The answer can come before the handle.
+                    bus.emit_signal(None, &path, REQUEST, "Response", Some(&results))
+                        .unwrap();
+                }
                 let path = ObjectPath::try_from(path).unwrap();
                 reply.return_value(Some(&(path,).to_variant()));
             };
@@ -299,20 +326,46 @@ fn a_sandboxed_app_asks_the_portal() {
         sandboxed: true,
         ..home.entry(home.program())
     };
-    assert!(entry.set(true).unwrap_err().contains("PermissionDenied"));
+    assert!(entry
+        .set(true, || false)
+        .unwrap_err()
+        .contains("PermissionDenied"));
     assert!(!home.file().exists());
 
-    let refuse = Arc::<AtomicBool>::default();
-    let asked = portal(refuse.clone());
+    let person = Arc::new(Mutex::new(Person::Allows));
+    let asked = portal(person.clone());
     let command = vec![home.program().to_str().unwrap().to_owned(), ARGUMENT.into()];
-    entry.set(true).unwrap();
+    entry.set(true, || false).unwrap();
     assert_eq!(asked.recv_timeout(LIMIT).unwrap(), (true, command.clone()));
     assert_eq!(entry.enabled(), Ok(true));
-    entry.set(false).unwrap();
+    entry.set(false, || false).unwrap();
     assert_eq!(asked.recv_timeout(LIMIT).unwrap(), (false, command));
     assert_eq!(entry.enabled(), Ok(false));
 
-    refuse.store(true, Ordering::Release);
-    assert!(entry.set(true).unwrap_err().contains("PermissionDenied"));
+    *person.lock().unwrap() = Person::Refuses;
+    assert!(entry
+        .set(true, || false)
+        .unwrap_err()
+        .contains("PermissionDenied"));
     assert_eq!(entry.enabled(), Ok(false));
+}
+
+#[test]
+fn a_closed_window_takes_its_request_to_the_portal_back() {
+    if !private_session() {
+        return;
+    }
+    let home = Home::new();
+    let (closed, heard) = mpsc::channel();
+    let asked = portal(Arc::new(Mutex::new(Person::Waits(closed))));
+    let mut window = Window::open(Entry {
+        sandboxed: true,
+        ..home.entry(home.program())
+    });
+    window.shows("notRegistered");
+    window.toggle();
+    assert!(asked.recv_timeout(LIMIT).unwrap().0);
+    drop(window);
+    heard.recv_timeout(LIMIT).unwrap();
+    assert!(!home.file().exists());
 }
