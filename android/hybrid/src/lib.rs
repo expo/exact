@@ -1298,13 +1298,7 @@ mod dynamic_colours_tests;
 #[cfg(test)]
 mod tests;
 
-#[cfg(any(
-    test,
-    exact_android_diagnostics,
-    exact_root_settings,
-    exact_sounds,
-    feature = "data-actor"
-))]
+#[cfg(any(test, exact_android_diagnostics, exact_root_settings, exact_sounds))]
 fn log_warning(warning: Option<String>) {
     let Some(line) = warning else { return };
     #[cfg(target_os = "android")]

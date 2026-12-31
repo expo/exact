@@ -107,23 +107,6 @@ pub(crate) struct Sender<T: Send + Sync + 'static> {
     next: Arc<AtomicU64>,
 }
 
-#[cfg(feature = "data-actor")]
-impl<T: Send + Sync + 'static> Sender<T> {
-    /// `next` numbers the requests of the client.
-    pub(crate) fn new(
-        calls: Weak<HttpCalls<T>>,
-        client: &HttpClient,
-        next: &Arc<AtomicU64>,
-    ) -> Self {
-        let (client, next) = (client.clone(), next.clone());
-        Self {
-            calls,
-            client,
-            next,
-        }
-    }
-}
-
 /// Dropping it closes the request, also while the worker waits for the server.
 struct Hop(HttpClient, u64);
 
@@ -530,5 +513,22 @@ impl Session {
         };
         let _ = (self.app_http.jobs).send(Job::Complete(ticket, request, result.clone()));
         true
+    }
+}
+
+#[cfg(feature = "data-actor")]
+impl<T: Send + Sync + 'static> Sender<T> {
+    /// `next` numbers the requests of the client.
+    pub(crate) fn new(
+        calls: Weak<HttpCalls<T>>,
+        client: &HttpClient,
+        next: &Arc<AtomicU64>,
+    ) -> Self {
+        let (client, next) = (client.clone(), next.clone());
+        Self {
+            calls,
+            client,
+            next,
+        }
     }
 }

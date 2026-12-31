@@ -125,8 +125,12 @@ pub(super) fn spawn(
 }
 
 fn log(what: impl std::fmt::Display) {
-    let line = format!("dataActor: {what}");
-    crate::log_warning(Some(line.replace('\0', "")));
+    let line = format!("dataActor: {what}").replace('\0', "");
+    // Every development APK has the diagnostics.
+    #[cfg(any(test, exact_android_diagnostics))]
+    crate::log_warning(Some(line));
+    #[cfg(not(any(test, exact_android_diagnostics)))]
+    eprintln!("{line}");
 }
 
 impl Work {
