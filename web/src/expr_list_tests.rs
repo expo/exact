@@ -130,17 +130,19 @@ if ($range(3, (v, i) => v + i).join() !== '0,2,4') throw Error('lost map');
     assert!(filtered.contains(").map("));
 }
 
+fn lower_lookup(expr: &str, label: &str, development: bool) -> String {
+    let source = format!(
+        "component Lookup:\n  state rows = [4, 2, 2]\n  derive hit = {expr}\n  view:\n    text {label}.toString()\n"
+    );
+    let raw = contract::compile(&source).unwrap();
+    let mut plan = crate::plan::Plan::new(&raw);
+    plan.facts.development = development;
+    crate::expr::expr(&plan, plan.derives[0].body).unwrap()
+}
+
 #[test]
 fn find_stops_at_the_first_match_only_for_an_unmetered_comparison() {
-    let lower = |expr: &str, development| {
-        let source = format!(
-            "component Lookup:\n  state rows = [4, 2, 2]\n  derive hit = {expr}\n  view:\n    text (hit ?? -1).toString()\n"
-        );
-        let raw = contract::compile(&source).unwrap();
-        let mut plan = crate::plan::Plan::new(&raw);
-        plan.facts.development = development;
-        crate::expr::expr(&plan, plan.derives[0].body).unwrap()
-    };
+    let lower = |expr: &str, development| lower_lookup(expr, "(hit ?? -1)", development);
     assert!(lower("rows.find(x => x == 2)", false).contains(".find("));
     let find = "rows.find(x => x > 1 && (x == 2 || x == 3))";
     let js = lower(find, false);
@@ -289,5 +291,39 @@ component App:
         "rows.map(row => selected.key)",
     ] {
         assert!(lower(list, false, false).contains(".map("));
+    }
+}
+
+#[test]
+fn filter_presence_skips_only_unobservable_tail_rows() {
+    let lower = |expr: &str, development| lower_lookup(expr, "hit", development);
+    let mut probe = String::new();
+    for (test, hit) in [
+        ("isEmpty()", false),
+        ("length == 0", false),
+        ("length != 0", true),
+        ("length > 0", true),
+    ] {
+        let expr = format!("rows.filter(x => x == 2).{test}");
+        let js = lower(&expr, false);
+        probe.push_str(&format!("check(s0 => {js}, {hit});\n"));
+    }
+    crate::tests::run_js(&format!(
+        r#"function check(query, hit) {{
+            const rows = [1, 2, 2];
+            Object.defineProperty(rows, 2, {{get() {{ throw Error("scanned past match") }} }});
+            if (query(rows) !== hit || query([1]) !== !hit || query([]) !== !hit)
+                throw Error("presence");
+        }}
+        {probe}"#
+    ));
+    assert!(lower("rows.filter(x => x == 2).length > 0", true).contains("$each("));
+    for expr in [
+        "rows.filter(x => 10 / x > 1).isEmpty()",
+        "rows.filter(x => x == 2).length > 1",
+        "(rows.length == 2 ? rows : rows.filter(x => x == 2)).length > 0",
+        "(rows.length == 2 ? 3 : rows.filter(x => x == 2).length) > 0",
+    ] {
+        assert!(lower(expr, false).contains(".filter("), "{expr}");
     }
 }

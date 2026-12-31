@@ -434,17 +434,102 @@ pub(super) fn search_field(rows: &str, field: u64, key: &str) -> Entry {
     }
 }
 
-// Only skip later rows for comparisons that cannot refuse or run another callback.
-pub(super) fn find_first(plan: &Plan, ops: &[Instruction], end: usize) -> Option<usize> {
-    let mut ops = ops.iter();
+#[derive(Clone, Copy)]
+pub(super) enum FilterQuery {
+    First,
+    Empty,
+    Present,
+}
+
+impl FilterQuery {
+    pub(super) fn result(self, value: Entry) -> Entry {
+        match self {
+            Self::First => Entry {
+                option: true,
+                style_type: value.selected_type(),
+                ..entry(format!("({}??null)", value.js), false)
+            },
+            Self::Empty => entry(format!("(!{})", value.js), true),
+            Self::Present => entry(value.js, true),
+        }
+    }
+}
+
+pub(super) fn list_callback(
+    plan: &Plan,
+    prior: &[Instruction],
+    list: &str,
+    filter: bool,
+    page: bool,
+    counted: bool,
+    query: Option<FilterQuery>,
+) -> String {
+    // A materialized range must keep its original evaluation point.
+    if page {
+        format!("$each({list},{filter},")
+    } else if counted {
+        Helper::ListMap.require(plan);
+        let filter = u8::from(filter);
+        format!("$map($step,{list},{filter},")
+    } else if plan.facts.development {
+        Helper::ListSteps.require(plan);
+        format!("$each({list},{filter},")
+    } else if filter {
+        match query {
+            Some(FilterQuery::First) => format!("{list}.find("),
+            Some(_) => format!("{list}.some("),
+            None => format!("{list}.filter("),
+        }
+    } else if let Some(count) = prior
+        .last()
+        .filter(|op| op.op == Opcode::Call && op.args[0] == Stdlib::Range as u64)
+        .and_then(|_| list.strip_prefix("$range(")?.strip_suffix(')'))
+    {
+        let helpers = &plan.facts.expr_helpers;
+        helpers.set(helpers.get().with_mapped_range());
+        format!("$range({count},")
+    } else {
+        format!("{list}.map(")
+    }
+}
+
+// Only skip rows when the predicate cannot refuse or run another callback.
+// Another arm can supply a different list or length at the next join.
+pub(super) fn filter_query(
+    plan: &Plan,
+    ops: &[Instruction],
+    end: usize,
+    boundary: usize,
+) -> Option<(usize, FilterQuery)> {
+    let mut ops = ops.iter().take_while(|op| op.pc < boundary);
     while let Some(op) = ops.next() {
         if op.pc == end {
-            let (call, lookup) = if op.op == Opcode::Number && op.number == 0.0 {
-                (ops.next()?, Stdlib::At)
-            } else {
-                (op, Stdlib::First)
+            let at_zero = op.op == Opcode::Number && op.number == 0.0;
+            let call = if at_zero { ops.next()? } else { op };
+            if call.op != Opcode::Call {
+                return Option::None;
+            }
+            let query = match Stdlib::from_wire(call.args[0] as u8)? {
+                Stdlib::At if at_zero => FilterQuery::First,
+                _ if at_zero => return Option::None,
+                Stdlib::First => FilterQuery::First,
+                Stdlib::IsEmpty => FilterQuery::Empty,
+                Stdlib::Length => {
+                    let zero = ops.next()?;
+                    if zero.op != Opcode::Number || zero.number != 0.0 {
+                        return Option::None;
+                    }
+                    let test = ops.next()?;
+                    let answer = match test.op {
+                        Opcode::Eq => FilterQuery::Empty,
+                        Opcode::Ne | Opcode::Gt => FilterQuery::Present,
+                        _ => return Option::None,
+                    };
+                    return Option::Some((test.pc, answer));
+                }
+                _ => return Option::None,
             };
-            return (call.op == Opcode::Call && call.args[0] == lookup as u64).then_some(call.pc);
+            return Option::Some((call.pc, query));
         }
         use Opcode::*;
         match op.op {
