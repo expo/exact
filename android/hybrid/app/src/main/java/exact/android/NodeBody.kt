@@ -137,19 +137,26 @@ internal fun ExactCanvasView.drawNodeBody(
                 if (scrollX == 0f) motion.x = 0.0
                 if (scrollY == 0f) motion.y = 0.0
             }
-            val movedX = motion?.x ?: 0.0
-            val movedY = motion?.y ?: 0.0
-            val x = (scrollX - movedX) * density
-            val y = (scrollY - movedY) * density
-            val wholeX = x.roundToInt()
-            val wholeY = y.roundToInt()
-            val restX = (wholeX - x).toFloat()
-            val restY = (wholeY - y).toFloat()
             val grid = primitives.grid
-            target.translate(
-                -wholeX - (movedX * density).roundToInt() + if (grid.whole) 0f else restX,
-                -wholeY - (movedY * density).roundToInt() + if (grid.whole) 0f else restY,
-            )
+            var restX = 0f
+            var restY = 0f
+            if (grid.whole) {
+                val movedX = motion?.x ?: 0.0
+                val movedY = motion?.y ?: 0.0
+                val x = (scrollX - movedX) * density
+                val y = (scrollY - movedY) * density
+                val wholeX = x.roundToInt()
+                val wholeY = y.roundToInt()
+                restX = (wholeX - x).toFloat()
+                restY = (wholeY - y).toFloat()
+                target.translate(
+                    -wholeX.toFloat() - (movedX * density).roundToInt(),
+                    -wholeY.toFloat() - (movedY * density).roundToInt(),
+                )
+            } else {
+                // A native view and its hole share the same whole-pixel scroll.
+                target.translate(-(scrollX * density).roundToInt().toFloat(), -(scrollY * density).roundToInt().toFloat())
+            }
             val margin = if (BOX_SHADOWS) maxOf(64f, scene.shadowOutset) else 64f
             val visLeft = scrollX - margin
             val visRight = scrollX + node.shownWidth + margin
