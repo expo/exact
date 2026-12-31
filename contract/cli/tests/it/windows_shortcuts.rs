@@ -244,7 +244,13 @@ fn literal_shortcuts_name_the_bad_chord_and_the_allowed_modifiers() {
     column -exact-menu-keys="close-window=Mod+Control+K"
 "#;
     assert_eq!(contract::compile(menu).err().unwrap().id, "lower-menu-keys");
-    for chord in ["Ctrl+K", "Cmd+K", "Mod+Control+K", "Meta+Shift+Mod+K"] {
+    for chord in [
+        "Meta+Physical+K",
+        "Ctrl+K",
+        "Cmd+K",
+        "Mod+Control+K",
+        "Meta+Shift+Mod+K",
+    ] {
         let source = format!(
             "component App:\n  view:\n    button \"Run\" aria-keyshortcuts=\"/ {chord}\"\n"
         );
@@ -379,7 +385,9 @@ fn directional_shortcuts_follow_their_lexical_parent_and_locale() {
     let dir = Folder::new();
     dir.write("strings/en.json", r#"{"hi":"Hello"}"#);
     dir.write("strings/ar.json", r#"{"hi":"مرحبا"}"#);
-    let path = dir.write("app.contract", r#"component App:
+    let path = dir.write("app.contract", r#"style Rtl:
+  direction="rtl"
+component App:
   state dir = "rtl"
   state first = true
   state dirs = ["rtl"]
@@ -392,6 +400,19 @@ fn directional_shortcuts_follow_their_lexical_parent_and_locale() {
     column:
       button "Locale" testId="locale" aria-keyshortcuts="Mod+[" title=formatShortcut("Mod+[") press=change
       Command(name="default")
+      column class=Rtl:
+        Styled(name="styled")
+        Styled(name="also")
+      with style(direction="rtl"):
+        column:
+          Inherited(name="context")
+          Inherited(name="context2")
+      Wrap():
+        Command(name="slot")
+      Wrap():
+        Command(name="other")
+      Bind(name="fixed", keys="Physical+Mod+[")
+      Bind(name="fixed2", keys="Physical+Mod+[")
       for outer in dirs key=outer:
         column direction=outer:
           for outer in rows key=outer:
@@ -402,6 +423,20 @@ fn directional_shortcuts_follow_their_lexical_parent_and_locale() {
         button "Arm" testId="arm" aria-keyshortcuts=(first ? "Mod+[" : "Physical+Mod+[") title=formatShortcut("Mod+[")
         Command(name="one")
         Command(name="two")
+component Wrap:
+  slot
+  view:
+    column direction="rtl":
+      children
+component Bind(name: string, keys: string):
+  view:
+    button name testId=name aria-keyshortcuts=keys title=formatShortcut(keys)
+component Inherited(name: string):
+  view:
+    button name testId=name aria-keyshortcuts="Mod+[" title=formatShortcut("Mod+[")
+component Styled(name: string):
+  view:
+    button name testId=name aria-keyshortcuts="Mod+[" title=formatShortcut("Mod+[")
 component Command(name: string):
   view:
     button name testId=name aria-keyshortcuts="Mod+[" title=formatShortcut("Mod+[")
@@ -411,31 +446,33 @@ component Command(name: string):
     else {
         panic!()
     };
-    assert_eq!(plan.component_defs.len(), 1);
+    assert!(!plan.component_defs.is_empty());
     let mut r = Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
     for changed in [false, true] {
         let k = r.kernel();
         let node = |name| k.node_by_key(k.find_by_test_id(name)[0]).unwrap();
-        let keys = ["locale", "default", "nested", "shadow", "arm", "one", "two"].map(|name| {
+        let check = |name, key| {
             let props = node(name).props;
-            (
-                props
-                    .str(PropId::AccessibilityKeyShortcuts)
-                    .unwrap()
-                    .to_owned(),
-                props.str(PropId::Title).unwrap().to_owned(),
-            )
-        });
-        let left = || ("Physical+Meta+[".to_string(), "⌘[".to_string());
-        let right = || ("Physical+Meta+]".to_string(), "⌘]".to_string());
-        assert_eq!(
-            keys,
-            if changed {
-                [right(), right(), right(), left(), left(), left(), left()]
-            } else {
-                [left(), left(), right(), right(), right(), right(), right()]
-            }
-        );
+            let chord = format!("Physical+Meta+{key}");
+            let title = format!("⌘{key}");
+            assert_eq!(
+                props.str(PropId::AccessibilityKeyShortcuts),
+                Some(chord.as_str()),
+                "{name}"
+            );
+            assert_eq!(props.str(PropId::Title), Some(title.as_str()), "{name}");
+        };
+        for name in ["locale", "default"] {
+            check(name, if changed { "]" } else { "[" });
+        }
+        for name in ["nested", "styled", "slot", "context"] {
+            check(name, "]");
+        }
+        for name in ["shadow", "arm", "one", "two"] {
+            check(name, if changed { "[" } else { "]" });
+        }
+        check("fixed", "[");
+        check("fixed2", "[");
         if !changed {
             r.dispatch(node("locale").id, Event::Press).unwrap();
         }

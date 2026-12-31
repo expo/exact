@@ -21,9 +21,37 @@ pub(crate) use crate::components_admit::{prepare_with_expanded_tier, Prepared};
 
 pub(super) const DIRECTION: &str = "$shortcutDirection";
 
+pub(super) fn directed_children<'a, 's>(
+    node: &'a Node,
+    style: &dyn Fn(&str) -> Option<&'s [Attr]>,
+) -> Option<&'a [Node]> {
+    let (Node::Element {
+        attrs, children, ..
+    }
+    | Node::WithStyle {
+        attrs,
+        body: children,
+        ..
+    }) = node
+    else {
+        return None;
+    };
+    let direction = |a: &Attr| a.name == "direction";
+    (attrs.iter().any(direction)
+        || attrs.iter().any(|a| a.name == "class")
+            && crate::class::rows(attrs, style, &[])
+                .ok()
+                .flatten()
+                .is_some_and(|(_, rows)| rows.iter().any(direction)))
+    .then_some(children)
+}
+
 /// A shared body needs the caller's direction only on paths from a
 /// direction declaration to a directional shortcut or its label.
-fn directional_calls<'a>(components: &'a [Component]) -> BTreeSet<&'a str> {
+fn directional_calls<'a, 's>(
+    components: &'a [Component],
+    style: &dyn Fn(&str) -> Option<&'s [Attr]>,
+) -> BTreeSet<&'a str> {
     let mut under = BTreeSet::new();
     let mut readers = BTreeSet::new();
     let mut edges = Vec::new();
@@ -33,16 +61,13 @@ fn directional_calls<'a>(components: &'a [Component]) -> BTreeSet<&'a str> {
             if let Node::Use { name: child, .. } = node {
                 edges.push((name, child.as_str()));
             }
-            if let Node::Element {
-                attrs, children, ..
-            } = node
-            {
-                if attrs.iter().any(|a| a.name == "direction") {
-                    under.extend(Node::walk(children).filter_map(|n| match n {
-                        Node::Use { name, .. } => Some(name.as_str()),
-                        _ => None,
-                    }));
-                }
+            if let Some(children) = directed_children(node, style) {
+                under.extend(Node::walk(children).filter_map(|n| match n {
+                    Node::Use { name, .. } => Some(name.as_str()),
+                    _ => None,
+                }));
+            }
+            if let Node::Element { attrs, .. } = node {
                 if attrs.iter().any(|a| {
                     a.name == "aria-keyshortcuts" && a.value.walk().any(directional_literal)
                 }) {
@@ -368,7 +393,9 @@ impl<'a> Lowerer<'a> {
             .map(|(ci, c)| (c.name.as_str(), (ci, c)))
             .collect();
         let directional = if matches!(self.cx.shortcut_platform, Some("ios" | "macos")) {
-            directional_calls(called_comps)
+            directional_calls(called_comps, &|name| {
+                self.styles.get(name).map(Vec::as_slice)
+            })
         } else {
             BTreeSet::new()
         };

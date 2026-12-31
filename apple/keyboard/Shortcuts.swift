@@ -55,6 +55,33 @@ struct Shortcut {
   return false
 }
 
+// UIKit indexes mirroring before validation. Keep the owners of mixed-policy
+// chords until the next build so a visibility change can invalidate that index.
+@MainActor private final class ShortcutOwners {
+  static let key = unsafeBitCast(ShortcutOwners.self, to: UnsafeRawPointer.self)
+  weak var screen: ScreenController?
+  var indexed = [(UIKeyCommand, UInt32?)]()
+
+  @available(iOS 26, *)
+  static func observe(_ host: SessionView, _ screen: ScreenController) -> ShortcutOwners {
+    if let current = objc_getAssociatedObject(host, key) as? ShortcutOwners { return current }
+    let owners = ShortcutOwners()
+    owners.screen = screen
+    objc_setAssociatedObject(host, key, owners, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    screen.watchShortcutWindow(owners, action: #selector(activated))
+    return owners
+  }
+
+  @objc private func activated() { UIMenuSystem.main.setNeedsRebuild() }
+
+  static func changed(_ host: SessionView) -> Bool {
+    guard let owners = objc_getAssociatedObject(host, key) as? ShortcutOwners,
+      let screen = owners.screen
+    else { return false }
+    return owners.indexed.contains { screen.resolve($0.0)?.first != $0.1 }
+  }
+}
+
 extension AppDelegate {
   override func buildMenu(with builder: UIMenuBuilder) {
     super.buildMenu(with: builder)
@@ -120,14 +147,21 @@ extension ScreenController {
   // The menu belongs to the app. Each window validates its own candidates when it opens.
   fileprivate static func shortcuts(_ screens: [ScreenController]) -> [UIKeyCommand] {
     var keys = [Shortcut]()
-    var buttons = [String: WindowButtons]()
+    var mixed = Set<String>()
+    var buttons = [String: (physical: Bool, owners: WindowButtons)]()
     for screen in screens {
       guard let scene = screen.soleSession?.snapshot else { continue }
       for id in scene.all {
         for key in Shortcut.read(scene, id) {
           guard let node = scene.node(id) else { continue }
-          if buttons[key.id] == nil { keys.append(key) }
-          buttons[key.id, default: [:]][screen.windowID, default: []].append([id, node.generation])
+          let chord = key.id
+          if let entry = buttons[chord] {
+            if entry.physical != key.physical { mixed.insert(chord) }
+          } else {
+            keys.append(key)
+            buttons[chord] = (key.physical, [:])
+          }
+          buttons[chord]!.owners[screen.windowID, default: []].append([id, node.generation])
         }
       }
     }
@@ -139,16 +173,28 @@ extension ScreenController {
     } else {
       active = nil
     }
+    var tracked: ShortcutOwners?
+    if #available(iOS 26, *) {
+      for screen in screens {
+        guard let host = screen.soleSession else { continue }
+        if !mixed.isEmpty {
+          let owners = ShortcutOwners.observe(host, screen)
+          if screen === active { tracked = owners }
+        }
+        (objc_getAssociatedObject(host, ShortcutOwners.key) as? ShortcutOwners)?.indexed.removeAll()
+      }
+    }
     return keys.map { key in
       let command = UIKeyCommand(
         title: "", action: #selector(ScreenController.activateShortcut), input: key.input,
-        modifierFlags: key.flags, propertyList: [key.id, buttons[key.id]!] as [Any])
+        modifierFlags: key.flags, propertyList: [key.id, buttons[key.id]!.owners] as [Any])
       if key.physical { command.allowsAutomaticMirroring = false }
       // UIKit indexes a menu key before asking the responder to validate it.
-      if let active, let owners = buttons[key.id],
+      if let active, let owners = buttons[key.id]?.owners,
         owners.count > 1 || (owners[active.windowID]?.count ?? 0) > 1
       {
-        _ = active.resolve(command, name: true)
+        let owner = active.resolve(command, name: true)?.first
+        if mixed.contains(key.id) { tracked?.indexed.append((command, owner)) }
       }
       return command
     }

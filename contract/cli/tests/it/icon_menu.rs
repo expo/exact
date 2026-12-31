@@ -145,6 +145,12 @@ button "Copy Clean Link" -exact-menu="{menu}" aria-keyshortcuts="{held}" press=g
         "Physical+Mod+Alt+[",
     );
     assert_eq!(placed(&fixed, "macos").unwrap(), ["edit", "edit alternate"]);
+    let conflict = pair("edit", "Mod+[", "edit alternate", "Physical+Mod+Alt+[");
+    assert!(placed(&conflict, "macos")
+        .unwrap_err()
+        .contains("Physical+"));
+    let mixed = pair("edit", "Mod+C", "edit alternate", "Physical+Mod+Alt+C");
+    assert_eq!(placed(&mixed, "macos").unwrap(), ["edit", "edit alternate"]);
     let plus = pair("view", "Meta++", "view alternate", "Meta+Alt+Plus");
     assert_eq!(placed(&plus, "macos").unwrap(), ["view", "view alternate"]);
     let titled = pair(
