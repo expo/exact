@@ -880,6 +880,10 @@ component App:
         let order = first ? "First" : "Last"
         let check = `${p.label}${p.code}` == "AppleP"
         let checked = check ? "Yes" : "No"
+        let caption = p.code != "" ? p.code : p.label
+        let matchCode = p.code == (p.hidden ? p.label : "") ? "yes" : "no"
+        text caption
+        text matchCode
         text order
         text checked
         text title
@@ -894,14 +898,14 @@ component App:
         plan.facts.development = development;
         plan.facts.joined.set(true).unwrap();
         plan.facts.derive_cache.set(true);
-        for i in 0..13 {
+        for i in 0..15 {
             define(&plan, i).unwrap();
         }
         let script = format!(
             r#"{}{}
 const $work={{derives:{{}}}};
 let s0=[true,"Offline"];
-const item=(count,hidden)=>[[1,count,hidden,"Apple","P"]];
+const item=(count,hidden,code="P")=>[[1,count,hidden,"Apple",code]];
 const read=(count,hidden)=>d2('p',item(count,hidden));
 if(read(1,false)!=='Available'||read(0,false)!=='Sold out'||read(1,true)!=='Sold out') process.exit(1);
 if(deriveCache.size!=={expected}) process.exit(2);
@@ -916,6 +920,11 @@ if(deriveCache.size!=={extra}*7+3) process.exit(9);
 const before=deriveCache.size;
 if(d10('p',item(1,false))!=="First"||deriveCache.size!==before+{extra}) process.exit(10);
 if(d12('p',item(1,false))!=="Yes"||deriveCache.size!==before+{extra}+2) process.exit(11);
+const earlier=deriveCache.size;
+if(d13('p',item(2,false))!=="P"||d13('p',item(2,false,""))!=="Apple") throw Error("wrong fallback");
+if(deriveCache.size!==earlier+{extra}) throw Error("cached fallback");
+if(d14('p',item(2,false,""))!=="yes"||d14('p',item(2,true,""))!=="no") process.exit(12);
+if(deriveCache.size!==earlier+{extra}+1) process.exit(13);
 "#,
             prelude(&plan),
             runtime(false, false, false),
