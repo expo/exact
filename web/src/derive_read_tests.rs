@@ -1166,3 +1166,44 @@ assert.deepEqual(read('a', 1), ["Two", "Two", 1]);
         ));
     }
 }
+
+#[test]
+fn rows_compare_a_one_field_record_without_a_cache_entry() {
+    let long = "x".repeat(33);
+    let compiled = contract::compile(&format!(
+        r#"type Tag = {{ name: string }}
+type Product = {{ hidden: bool, label: string, tag: Tag }}
+component App:
+  state products = [Product(hidden=false, label="Apple", tag=Tag(name="Sale"))]
+  view:
+    column:
+      for p in products key=p.label:
+        let badge = !p.hidden && p.tag == Tag(name="Sale") ? p.label : ""
+        let long = p.tag == Tag(name="{long}")
+        let other = p.tag != (p.hidden ? p.tag : Tag(name="Sale"))
+        text `${{badge}} ${{long}} ${{other}}`
+"#
+    ))
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.derive_cache.set(true);
+    for id in 0..3 {
+        define(&plan, id).unwrap();
+    }
+    assert!(emit_definitions(&plan).contains("derived('d|1|"));
+    crate::tests::run_js(&format!(
+        r#"import assert from 'node:assert/strict';
+{}{}
+const item = (hidden, name) => [[hidden, "Apple", [name]]];
+const badge = (...p) => d0('p', item(...p));
+assert.deepEqual([badge(false, "Sale"), badge(false, "New"), badge(true, "Sale")], ["Apple", "", ""]);
+assert.equal(deriveCache.size, 0);
+// An operand that a branch supplies keeps its entry.
+assert.deepEqual([d2('p', item(true, "New")), d2('p', item(false, "New"))], [false, true]);
+assert.equal(deriveCache.size, 1);
+"#,
+        prelude(&plan),
+        runtime(false, false, false)
+    ));
+}

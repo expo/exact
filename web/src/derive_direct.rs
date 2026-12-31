@@ -114,6 +114,10 @@ pub(super) fn row_scalar(plan: &Plan, body: Code, remaining: &mut usize) -> bool
                     && !effects(plan, body).instance
             }
             Neg | Add | Sub | Mul => !effects(plan, body).instance,
+            // A record that holds only the literal compares like the literal.
+            Record => {
+                short_text && plan.type_(exact_plan::TypesId(i.args[0] as u32)).fields.len == 1
+            }
             Eq | Ne => numeric || short_text,
             Lt | Gt | Le | Ge => numeric,
             Call => {
@@ -146,7 +150,8 @@ pub(super) fn row_scalar(plan: &Plan, body: Code, remaining: &mut usize) -> bool
             joins.push(i.args[0]);
         }
         numeric = matches!(i.op, Number | LoadIndex);
-        short_text = i.op == Str && plan.str(exact_plan::StrId(i.args[0] as u32)).len() <= 32;
+        short_text = i.op == Record && cheap
+            || i.op == Str && plan.str(exact_plan::StrId(i.args[0] as u32)).len() <= 32;
         cheap
     })
 }
