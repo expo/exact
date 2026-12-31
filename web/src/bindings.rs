@@ -751,9 +751,15 @@ fn version_inputs(
                                 }
                             }
                         }
-                        let entry = slots.entry(index).or_insert_with(|| Some(BTreeSet::new()));
+                        let entry = slots.entry(index).or_insert_with(|| Some(BTreeMap::new()));
                         if let (Some(fields), Some(read)) = (&mut *entry, field) {
-                            fields.insert(read.args[0]);
+                            // Readers that agree on one nested field do not need its siblings.
+                            let child = ops.peek().filter(|i| i.op == Opcode::Field);
+                            let child = child.map(|i| i.args[0]);
+                            let shared = fields.entry(read.args[0]).or_insert(child);
+                            if *shared != child {
+                                *shared = None;
+                            }
                             if fields.len() == 1
                                 || fields.len() <= 3
                                     && fields.len() < plan.type_(slot.ty).fields.len as usize
@@ -818,12 +824,20 @@ fn version_inputs(
         .chain(derives.into_values().filter_map(|(input, field)| {
             let input = input?;
             // A visit can read another field of the same derived record.
-            let fields = field.map(|key| BTreeSet::from([key]));
+            let fields = field.map(|key| BTreeMap::from([(key, None)]));
             Some((input, fields))
         }));
     for (slot, fields) in records {
         if let Some(fields) = fields {
-            let narrow = fields.iter().map(|key| format!("{slot}?.[{key}]"));
+            let narrow = fields.iter().map(|(key, child)| {
+                let field = format!("{slot}?.[{key}]");
+                match child {
+                    Some(child) if !matches!(kind, Version::Membership(view) if view.contains(&field)) => {
+                        format!("{field}?.[{child}]")
+                    }
+                    _ => field,
+                }
+            });
             // Keep the covered inputs a suffix of the visible ones. A text
             // leaf can share its parent's cache if the projections match.
             let project = match kind {

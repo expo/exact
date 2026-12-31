@@ -4,10 +4,12 @@ use super::*;
 fn a_list_tracks_the_result_of_a_mode_test() {
     let raw = contract::compile(
         r#"type Settings = { mode: string, stamp: number, note: string? }
+type Panel = { settings: Settings, caption: string }
 component App:
   state mode = "small"
   state settings = Settings(mode="small", stamp=0, note=none)
   state tag: string? = none
+  state panel = Panel(settings=settings, caption="Home")
   derive detail = mode == "detail"
   derive plain = mode != "detail"
   derive large = mode == "large"
@@ -28,7 +30,11 @@ component App:
   derive name = tag ?? ""
   derive noted = settings.note != none
   derive message = settings.note ?? ""
+  derive title = panel.settings.mode
+  derive stamp = panel.settings.stamp
+  derive both = panel.settings
   action show:
+    panel = panel with { settings: settings }
     mode = "detail"
     settings = Settings(mode="detail", stamp=1, note=some("Note"))
     tag = some("Tag")
@@ -70,6 +76,11 @@ component App:
     assert_eq!(read(&[18]), ["s1?.[2]===null"]);
     assert_eq!(read(&[18, 19]), ["s1?.[2]"]);
     assert_eq!(read(&[18, 6]), ["s1"]);
+    assert_eq!(read(&[20]), ["s3?.[0]?.[0]"]);
+    assert_eq!(read(&[21]), ["s3?.[0]?.[1]"]);
+    for shared in [[20, 21], [22, 20], [20, 22]] {
+        assert_eq!(read(&shared), ["s3?.[0]"]);
+    }
     for direct in [12, 13, 14] {
         assert_eq!(read(&[direct]), ["s0"]);
     }
