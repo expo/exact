@@ -17,6 +17,14 @@ fn still_camera_permission() -> Result<()> {
 fn still_camera_frames() -> Result<()> {
     let media = repo_root().join("modules/packages/media");
     let app = media.with_file_name("vision").join("tests/camera");
+    let fixture = tempfile::tempdir()?;
+    let source = fs::read_to_string(app.join("app.contract"))?
+        .replace("takePhoto from", "CameraReport, takePhoto from")
+        .replace("  view:", "  state fps = 60\n  action report(info: CameraReport):\n    fps = info.settings.frameRate ?? 30\n  view:")
+        .replace("camera-preview(src=", "camera-preview(frameRate=fps, settingschange=report, src=");
+    fs::copy(app.join("app.json"), fixture.path().join("app.json"))?;
+    let app = fixture.path();
+    fs::write(app.join("app.contract"), source)?;
     let built = contract::compile_path_for_build(
         &app.join("app.contract"),
         Default::default(),
@@ -31,7 +39,7 @@ fn still_camera_frames() -> Result<()> {
         &strings(&["--sdk", "iphonesimulator", "--show-sdk-path"]),
     )?;
     let triple = "arm64-apple-ios16.0-simulator";
-    local::ios(&plan, &app)?.attach(
+    local::ios(&plan, app)?.attach(
         &local::Build {
             out,
             cache: out,
@@ -65,6 +73,10 @@ fn still_camera_frames() -> Result<()> {
         out.to_str().unwrap(),
         "-D",
         "EXACT_CAMERA_SHOTS",
+        "-D",
+        "EXACT_PREVIEW_RATE",
+        "-D",
+        "EXACT_PREVIEW_REPORT",
         "-lExactVision",
         "-lExactAppModules",
         "-lExactModules",
@@ -75,7 +87,7 @@ fn still_camera_frames() -> Result<()> {
         binary.to_str().unwrap(),
     ]);
     run_swift(&args, out)?;
-    let mut device = Simulator::named("still-frames")?;
+    let mut device = Simulator::named("f3-ios-viewfinder-settings")?;
     let output = device.run_probe(&binary);
     device.delete()?;
     let output = output?;

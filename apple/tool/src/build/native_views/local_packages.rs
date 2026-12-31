@@ -61,7 +61,22 @@ pub(super) fn resolve_packages(
         let provider = local::apple_provider(app, target, plan, id, &root(), schemas)?;
         #[cfg(test)]
         let mut provider = provider;
-        let schema = provider.schema;
+        let mut schema = provider.schema;
+        if schema.package_id == local::media::PACKAGE_ID {
+            for view in &mut schema.views {
+                let tag = local::view_tag(id, &view.name);
+                result.preview_report = exact_core_plan::native_tables::handles_view_event(
+                    plan,
+                    &tag,
+                    "settingschange",
+                );
+                result.preview_rate = contract::uses_view_prop(plan, &tag, "frameRate");
+                view.events
+                    .retain(|event| result.preview_report || event.name != "settingschange");
+                view.props
+                    .retain(|prop| result.preview_rate || prop.name != "frameRate");
+            }
+        }
         // A standard schema was checked as it was linked.
         if local::app_owned(id) {
             local::check_operation_modes(plan, &schema)?;

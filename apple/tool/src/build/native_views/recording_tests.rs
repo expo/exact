@@ -110,7 +110,7 @@ fn recording_providers(check: impl Fn(&Packages)) {
         }
         source.push_str("  view:\n    column:\n");
         if photos {
-            source.push_str("      camera-preview(width=200, height=200)\n      button \"Shutter\" press=shutter\n");
+            source.push_str("      camera-preview(frameRate=60, width=200, height=200)\n      button \"Shutter\" press=shutter\n");
         }
         if level {
             source.push_str("      text `${level}`\n");
@@ -151,6 +151,7 @@ fn recording_providers(check: impl Fn(&Packages)) {
         );
         assert_eq!(links("PlaybackProvider.swift"), !records);
         assert_eq!(links("Viewfinder.swift"), photos);
+        assert!(!provider.bindings.contains("CameraReport"));
         assert_eq!(
             [links("ExactMedia.swift"), pkg.temporary_files],
             [records; 2]
