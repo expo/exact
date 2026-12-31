@@ -7,6 +7,7 @@ mod bun;
 pub mod calls;
 pub mod check;
 mod collected;
+mod common;
 mod define;
 pub mod direct;
 mod local;
@@ -21,6 +22,7 @@ mod snapshot;
 mod web;
 pub use admit::{admit_bundle_with_origins, BundleSource, ExportClause};
 pub use collected::check_collected_with_direct;
+pub use common::refuse_mixed;
 pub use define::{define_args, PublicEnv};
 use exact_js_admit::secrets;
 /// The names the account door keeps, which `exact:secrets` cannot take, and the refusal of a
@@ -987,7 +989,10 @@ fn checked_metafile(stage: &Path, bun: bool) -> Result<Metafile, BuildError> {
                 import.original.as_ref().unwrap_or(&import.path)
             )));
         }
-        snapshot::input(stage, path)?;
+        // esbuild lists a file that the `browser` field of a package turns off.
+        if !path.starts_with("(disabled):") {
+            common::refuse_mixed(path, &snapshot::input(stage, path)?)?;
+        }
     }
     Ok(meta)
 }

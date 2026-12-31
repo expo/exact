@@ -119,6 +119,12 @@ export const frameMipCommands = names => names.some(name => /(?:Registrar>?::mip
 export const frameComputeCommands = names => names.some(name => /(?:Registrar>?::(?:compute_pipeline|storage_texture|mip_view)|Renderer>?::(?:compute_pass|read_buffer)|::compute_histogram_pass\b)/.test(name));
 export const wireMode = (source, reading) => source.replace(/const strict = .+; let offset = 0;/, `const strict = ${reading}, sizing = false, reading = ${reading}, byteRuns = true; let offset = 0;`).replace('function encode(value, shape, bytes)', reading ? 'function encode(value, shape, bytes)' : 'function encode(value, shape)');
 export const soundGate = (source, sounds, assets = false, embed = false, bridge = false, gamepad = false, osText = false) => `const SOUND = ${sounds}, ASSETS = ${assets}, EMBED = ${embed}, BRIDGE = ${bridge}, GAMEPAD = ${gamepad}, OS_TEXT = ${osText};\n${source}`;
+export function entryHtml(html, entry, { checkModule, names, development }) {
+  if (development || !checkModule) return html;
+  const imports = ['\n', '\r\n'].map(eol => `import { open } from './host.mjs';${eol}import { ${names} } from '${checkModule}';`).find(pair => html.includes(pair));
+  assert(imports, `${entry} does not import { ${names} } from '${checkModule}' on the line after open's; fix: import them so, and the delivery imports both from its host`);
+  return html.replace(imports, () => `import { open, ${names} } from './host.mjs';`);
+}
 export function startEarly(html, say = reason => console.error(`the page's head is not read with confidence (${reason}), so its worker starts at open; fix: end what the head leaves open`), place = placeStart) {
   const { at, unsure, missingCharset } = place(html);
   assert(!missingCharset, 'the page head has no <meta charset="utf-8"> as its first encoding declaration. Start the head with one UTF-8 declaration and remove duplicates.');
@@ -755,28 +761,22 @@ async function buildPage(argv, game, place) {
     await copyFile(pagePath(game.dir, name, 'files'), join(dist, name)); files.push(name);
   }
   if (game.embed) { await writeFile(`${dist}/embed.html`, await readFile(join(game.dir, game.embed.html), 'utf8')); files.push('embed.html'); }
-  let prodSources = baseSources, prodHtml = html, sourceModules;
+  const checkNames = !development && checkModule && game.check.exports.join(', ');
+  const prodHtml = entryHtml(html, entry, { checkModule, names: checkNames, development });
+  await writeFile(`${dist}/index.html`, prodHtml);
+  let prodSources = development ? baseSources : { ...baseSources }, sourceModules;
   if (development) {
     if (seed.startsWith('publish-') || seed.startsWith('embed-') || seed.startsWith('away-') || seed.startsWith('page-')) (await import('./tests/inject.mjs')).deliverySeed(baseSources, seed);
     await mkdir(`${dist}/ring/shared`, { recursive: true });
-    await writeFile(`${dist}/index.html`, html);
     for (const [id, code] of Object.entries(baseSources)) { const rel = id.slice(2); await writeFile(`${dist}/${rel}`, marked(code)); files.push(rel); }
     assertUnbundledDev(files, ['schema.mjs', 'frames.mjs', 'protocol.mjs', 'host.mjs', 'worker.mjs', 'refusal.mjs', 'wire.mjs', 'record.mjs', 'ring/ring.mjs', 'ring/command-reader.mjs', 'ring/reply-schema.mjs', 'ring/shared/replies.mjs', ...(bridge ? ['worker-wire.mjs', 'bridge-read.mjs'] : []), ...(game.embed ? ['embed.mjs', 'plain.mjs'] : []), ...(game.store ? ['store.mjs'] : []), ...(heard ? soundFiles : []), ...(game.assets ? ['assets.mjs'] : []), ...(game.osText ? ['os-text.mjs'] : []), ...(game.glb ? ['convert.mjs', 'convert-worker.mjs'] : [])], game);
   } else {
-    const hostExports = ['open'];
-    prodSources = { ...baseSources };
+    const hostExports = checkModule ? ['open', ...game.check.exports] : ['open'];
     const unpreserved = seed && (await import('./tests/inject.mjs')).deliverySeed(prodSources, seed);
-    if (checkModule) {
-      const names = game.check.exports.join(', ');
-      prodSources['./host.mjs'] = `${baseSources['./host.mjs']}\nexport { ${names} } from '${checkModule}';\n`;
-      prodHtml = html.replace(`import { open } from './host.mjs';\nimport { ${names} } from '${checkModule}';`, `import { open, ${names} } from './host.mjs';`);
-      assert(prodHtml !== html, `${entry} does not import { ${names} } from '${checkModule}' on the line after open's; fix: import them so, and the delivery imports both from its host`);
-      hostExports.push(...game.check.exports);
-    }
+    if (checkModule) prodSources['./host.mjs'] = `${baseSources['./host.mjs']}\nexport { ${checkNames} } from '${checkModule}';\n`;
     const minify = !argv.includes('--seed-unminified');
     const scripts = await bundleScripts(prodSources, { embed: game.embed, heard, glb: game.glb, minify });
     const [hostB, workerB] = scripts;
-    await writeFile(`${dist}/index.html`, prodHtml);
     for (const bundle of scripts) { const emitted = bundle.chunks.map(c => c.file); for (const c of bundle.chunks) { assertMinifiedJs(c.file, c.code, emitted); if (files.includes(c.file)) assert.equal(await readFile(`${dist}/${c.file}`, 'utf8'), c.code, `${c.file} differs between entry bundles`); else { await writeFile(`${dist}/${c.file}`, c.code); files.push(c.file); } } }
     assertWorkerWasmUrl(workerB.main.code, false);
     if (!unpreserved) assertDeliveryPreserved(hostB.chunks.map(c => c.code).join('\n'), workerB.chunks.map(c => c.code).join('\n'), messages, hostExports, ['bindEncoder', 'encodeWire', 'decodeReplies', 'decodeReport', 'encode', 'input', 'argumentsShape', 'seed'], { devices: game.devices, bridge });

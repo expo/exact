@@ -9,7 +9,7 @@ use std::{cell::RefCell, panic, path::Path, sync::atomic::AtomicBool};
 
 thread_local! {
     /// The answer of the last call or its error, or the panic that ended the module.
-    static OUTPUT: RefCell<String> = const { RefCell::new(String::new()) };
+    pub(super) static OUTPUT: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
 pub struct Session<P> {
@@ -36,6 +36,15 @@ impl<P: Service + Default> Session<P> {
 
     /// Whether the call has an answer. A panic traps here, and its text is then the output.
     pub fn call(&mut self, name: usize) -> bool {
+        self.call_with(name, |context| context)
+    }
+
+    /// Make a call whose context `lend` completes.
+    pub(super) fn call_with(
+        &mut self,
+        name: usize,
+        lend: impl FnOnce(Context<'_>) -> Context<'_>,
+    ) -> bool {
         let module = self.module.get_or_insert_with(|| {
             panic::set_hook(Box::new(|panic| {
                 OUTPUT.set(panic.to_string());
@@ -45,7 +54,7 @@ impl<P: Service + Default> Session<P> {
         let (name, fields) = self.input.split_at(name);
         let fields = std::str::from_utf8(fields).ok().and_then(json::read);
         let cancelled = AtomicBool::new(false);
-        let context = Context::new(Path::new(""), &cancelled);
+        let context = lend(Context::new(Path::new(""), &cancelled));
         let answer = module
             .call(&context, &String::from_utf8_lossy(name), fields)
             .and_then(|value| json::write(&value));

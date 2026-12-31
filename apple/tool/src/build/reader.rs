@@ -1,4 +1,4 @@
-//! An `iframe` with a document of the app, for both Apple hosts (LLP 1253.002). A document has the
+//! An `iframe` with an app document or web page on either Apple host (LLP 1253.002). A document has the
 //! one-based number of its declaration, which Core returns for a live frame.
 use super::{swift_hooks::SwiftHooks, CapturedInputs, SwiftFiles};
 use crate::swift_sources;
@@ -25,10 +25,29 @@ pub fn listeners(plan: &Plan, event: EventKind) -> Vec<usize> {
         .collect()
 }
 
+/// Only declarations with a closed set of HTTPS sources may reach the network.
+pub fn pages(plan: &Plan) -> Vec<(usize, bool)> {
+    exact_core_plan::native_tables::listeners(plan, EventKind::Navigate)
+        .filter(|(_, node)| {
+            node.node_type == NodeType::WebView as u8
+                && exact_core_link::reader::web_page(plan, node)
+        })
+        .map(|(id, node)| (id.0 as usize + 1, scripted(plan, &node)))
+        .collect()
+}
+
+fn scripted(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    exact_core_plan::node_bindings(plan, node)
+        .any(|b| b.is_prop(PropId::Sandbox) && b.direct_text(plan) == Some("allow-scripts"))
+}
+
 /// Readers that also report steps the document starts by itself.
 pub fn automatic_links(plan: &Plan) -> Vec<usize> {
     exact_core_plan::native_tables::listeners(plan, EventKind::Navigate)
-        .filter(|(_, node)| exact_core_link::reader::reports_all(plan, node))
+        .filter(|(_, node)| {
+            exact_core_link::reader::reports_all(plan, node)
+                && !exact_core_link::reader::web_page(plan, node)
+        })
         .map(|(id, _)| id.0 as usize + 1)
         .collect()
 }
@@ -38,9 +57,8 @@ pub fn tapped_links(plan: &Plan) -> Vec<usize> {
     exact_core_plan::native_tables::listeners(plan, EventKind::Navigate)
         .filter(|(_, node)| {
             node.node_type == NodeType::WebView as u8
-                && exact_core_plan::node_bindings(plan, node).any(|b| {
-                    b.is_prop(PropId::Sandbox) && b.direct_text(plan) == Some("allow-scripts")
-                })
+                && scripted(plan, node)
+                && !exact_core_link::reader::web_page(plan, node)
         })
         .map(|(id, _)| id.0 as usize + 1)
         .collect()
@@ -82,6 +100,7 @@ pub struct Reader {
     pub illustrations: Vec<(usize, String, String)>,
     pub loads: Vec<usize>,
     pub navigations: Vec<usize>,
+    pub pages: Vec<(usize, bool)>,
     pub taps: Vec<usize>,
     pub automatic: Vec<usize>,
     pub losses: Vec<usize>,
@@ -96,6 +115,8 @@ pub struct Reader {
 pub struct Answers<'a> {
     /// A condition of a live host, with its comma.
     pub live: &'a str,
+    /// Return the decision to the gate that held the request.
+    pub decide: &'a str,
     /// Send `kind` of the `shown` scene to the `current` session. False asks for another try.
     pub post: &'a str,
     /// Give `current` the `width` and `height` of `doc` in `target`. False asks for another try.
@@ -109,6 +130,7 @@ impl Reader {
             illustrations: illustrations(plan),
             loads: on(EventKind::Load),
             navigations: on(EventKind::Navigate),
+            pages: pages(plan),
             taps: tapped_links(plan),
             automatic: automatic_links(plan),
             losses: on(EventKind::Navigateerror),
@@ -127,6 +149,7 @@ impl Reader {
             illustrations,
             loads,
             navigations,
+            pages,
             taps,
             automatic,
             losses,
@@ -136,7 +159,12 @@ impl Reader {
             place,
             prepared,
         } = self;
-        let Answers { live, post, resize } = answers;
+        let Answers {
+            live,
+            post,
+            resize,
+            decide,
+        } = answers;
         if !illustrations.is_empty() {
             use exact_pkg_webview::artifact_jail::{READER_IMAGE_POLICY, READER_IMAGE_RULES};
             swift.push_str("  reader.illustrations = nil\n  switch doc {\n");
@@ -157,6 +185,12 @@ impl Reader {
             !losses.is_empty(),
             !messages.is_empty(),
         );
+        let local_links = navigations.len() > pages.len();
+        let ids: Vec<_> = pages.iter().map(|&(id, _)| id).collect();
+        let scripts: Vec<_> = pages
+            .iter()
+            .filter_map(|&(id, run)| run.then_some(id))
+            .collect();
         swift_sources!(swift; loaded || messaging || linked || lost || *place => [&format!(r#"  let send: @MainActor (SceneNativeEvent, [UInt32]?, String, UInt64) -> Bool = {{ [weak host, weak reader] kind, listeners, value, request in
     guard let host, let reader, listeners?.contains(doc) != false,
       let current = host.session, {live}host.views[id] === reader,
@@ -202,7 +236,8 @@ impl Reader {
             loaded => [&format!("    loaded: {{ send(SceneNativeEvent.load, {loads:?}, \"\", 0) }},\n")];
             lost => ["    lost: lost,\n"];
             messaging => ["    receive: receive,\n"];
-            linked && !place => ["    makeGate: { policy, height in\n"];
+            linked && !place && pages.is_empty() => ["    makeGate: { policy, height in\n"];
+            linked && !place && !pages.is_empty() => ["    makeGate: { [weak host, weak reader] policy, height in\n"];
             *place => [&format!(r#"    makeGate: {{ [weak host, weak reader] policy, measured in
       let place = ReaderPlace(
         reader,
@@ -217,20 +252,32 @@ impl Reader {
         place.begin()
       }}
 "#)];
-            linked => [&format!(r#"      guard [UInt32]({navigations:?}).contains(doc) else {{
+            !pages.is_empty() => [&format!(r#"      if [UInt32]({ids:?}).contains(doc) {{
+        let gate = ReaderPageGate(scripts: [UInt32]({scripts:?}).contains(doc), live: policy,
+          loaded: {{ send(SceneNativeEvent.load, {loads:?}, "", 0) }})
+        gate.ask = {{ [weak host, weak reader, weak gate] request, value in
+          guard let host, let reader, let gate, {live}host.views[id] === reader,
+            reader.content?.navigationDelegate === gate,
+            let current = host.session, let shown = host.snapshot, shown.header.session == sessionID,
+            shown.node(id)?.generation == target.generation, policy() else {{ return .cancel }}
+{decide}        }}
+        return gate
+      }}
+"#)];
+            local_links => [&format!(r#"      guard [UInt32]({navigations:?}).contains(doc) else {{
         return ExactWebViewNavigationGate(localPolicy: policy, height: height)
       }}
 "#)];
-            linked && taps.is_empty() => ["      let gate = ReaderLinkGate(localPolicy: policy, height: height)\n"];
+            local_links && taps.is_empty() => ["      let gate = ReaderLinkGate(localPolicy: policy, height: height)\n"];
             !taps.is_empty() => [r#"      let gate = tapped
         ? ReaderTapGate(localPolicy: policy, height: height)
         : ReaderLinkGate(localPolicy: policy, height: height)
 "#];
             !automatic.is_empty() => [&format!("      gate.reportsAll = [UInt32]({automatic:?}).contains(doc)\n")];
-            linked => [r#"      gate.report = { send(SceneNativeEvent.navigate, nil, $1, $0) }
+            local_links => [r#"      gate.report = { send(SceneNativeEvent.navigate, nil, $1, $0) }
       return gate
 "#];
-            *place && !linked => ["      return ExactWebViewNavigationGate(localPolicy: policy, height: height)\n"];
+            (*place || linked) && !local_links => ["      return ExactWebViewNavigationGate(localPolicy: policy, height: height)\n"];
             linked || *place => ["    },\n"];
             *prepared => ["    prepared: host.readerPreparation.next.take,\n"];
         }
@@ -298,7 +345,11 @@ impl Reader {
                 crate::root().join("modules/packages/webview/swift/reader/ReaderImages.swift"),
             );
         }
-        sources.swift(!self.navigations.is_empty(), "reader/ReaderLinkGate");
+        sources.swift(!self.pages.is_empty(), "reader/ReaderPageGate");
+        sources.swift(
+            self.navigations.len() > self.pages.len(),
+            "reader/ReaderLinkGate",
+        );
         sources.swift(!self.taps.is_empty(), "reader/ReaderTapGate");
         sources.swift(self.place, "reader/ReaderPlace");
         sources.swift(commands, "reader/DocumentCommands");
@@ -344,6 +395,18 @@ impl Reader {
         self.present(
             &Answers {
                 live: "",
+                decide: r#"          guard let input = shown.nativeTarget(id),
+            host.postNativeInput(input, .navigate, request: request, value: value, reportError: false)
+          else { return .cancel }
+          host.runPosted(shown: true) { [weak host, weak gate] _ in
+            var decision = ExactSceneNativeDecision()
+            let allow = host?.session == current && exact_session_native_decision(current, &decision)
+              && decision.request == request && decision.node == id
+              && decision.generation == target.generation && decision.allowed != 0
+            gate?.answer(request, allow)
+          }
+          return .sent
+"#,
                 post: r"    guard let input = shown.nativeTarget(id) else { return true }
     host.nativeInput(input, kind, request: request, value: value, reportError: false)
     return true

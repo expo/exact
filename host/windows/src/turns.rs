@@ -181,16 +181,51 @@ fn pointer_positions<C: Sources>(
 /// Where the primary button went down, and whether the pointer has dragged since. The window
 /// keeps this, because the engine reads only the newest of several moves.
 #[cfg(all(feature = "pointers", any(windows, test)))]
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 pub(crate) struct Press {
-    pub(crate) at: (i32, i32),
+    at: (i32, i32),
     pub(crate) dragged: bool,
+    pace: display::host::Pace,
+    /// The time of the press. Windows counts milliseconds and starts again after 49 days.
+    since: u32,
 }
 
 #[cfg(all(feature = "pointers", any(windows, test)))]
 impl Press {
+    pub(crate) fn new(at: (i32, i32), time: u32) -> Self {
+        let mut press = Self {
+            at,
+            since: time,
+            ..Self::default()
+        };
+        press.sample(at, time);
+        press
+    }
+
+    fn sample(&mut self, (x, y): (i32, i32), time: u32) -> f64 {
+        let seconds = f64::from(time.wrapping_sub(self.since)) / 1000.;
+        let place = display::host::Place::new(x.into(), y.into());
+        self.pace.push(seconds, place);
+        seconds
+    }
+
+    /// The speed of a release in layout pixels a second, from every move that the window saw. A
+    /// pointer that rested for a tenth of a second has none.
+    pub(crate) fn speed(&mut self, at: (i32, i32), dpi: u32, time: u32) -> [f32; 2] {
+        let now = self.sample(at, time);
+        let speed = self.pace.estimate(now);
+        [speed.x, speed.y].map(|v| (v * 96. / f64::from(dpi)) as f32)
+    }
+
     /// Follow the pointer in a page of this DPI while the button is down.
-    pub(crate) fn travel(&mut self, (x, y): (i32, i32), dpi: u32, flags: usize) -> crate::Button {
+    pub(crate) fn travel(
+        &mut self,
+        (x, y): (i32, i32),
+        dpi: u32,
+        flags: usize,
+        time: u32,
+    ) -> crate::Button {
+        self.sample((x, y), time);
         let (across, down) = ((x - self.at.0) as f32, (y - self.at.1) as f32);
         self.dragged |= across.hypot(down) * 96. > display::host::DRAG * dpi as f32;
         match self.dragged {
@@ -219,12 +254,38 @@ fn hover_buttons_exclude_modifiers() {
 fn hover_drag_first_seen_on_release_keeps_other_buttons() {
     let mut press = Press::default();
     assert_eq!(
-        press.travel((10, 0), 96, 0x12),
+        press.travel((10, 0), 96, 0x12, 0),
         crate::Button::Chord {
             buttons: 7,
             dragged: true
         }
     );
+}
+
+#[cfg(feature = "pointers")]
+#[test]
+fn the_speed_of_a_release_is_that_of_a_browser() {
+    // A steady 5 pixels each 8 ms, and the numbers of `dragVelocity` for a pointer that slows.
+    let steady: Vec<_> = (0..=20).map(|n| (n * 8, 5 * n as i32)).collect();
+    let slows = vec![(0, 0), (10, 30), (20, 50), (30, 60), (40, 64)];
+    let rests = vec![(0, 0), (16, 40), (120, 40)];
+    let at_once = vec![(0, 0), (0, 40)];
+    for (moves, expected) in [(steady, 625.), (slows, 1500.), (rests, 0.), (at_once, 0.)] {
+        for (dpi, scale) in [(96, 1), (192, 2)] {
+            // The count of milliseconds can pass its end during a press.
+            let start = u32::MAX - 20;
+            let mut press = Press::new((7, 9), start);
+            let at = |x: i32| (7 + x * scale, 9 - x * scale);
+            let (&(end, last), moves) = moves.split_last().unwrap();
+            for &(time, x) in moves {
+                press.travel(at(x), dpi, 0, start.wrapping_add(time));
+            }
+            // The window follows a release as a move, and then asks for its speed.
+            press.travel(at(last), dpi, 0, start.wrapping_add(end));
+            let [x, y] = press.speed(at(last), dpi, start.wrapping_add(end));
+            assert!((x - expected).abs() < 0.1 && x == -y, "{x} {y} {expected}");
+        }
+    }
 }
 
 pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sources>(

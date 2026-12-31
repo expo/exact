@@ -485,7 +485,7 @@ fn a_redirect_follows_the_target_row_even_for_a_closed_pattern() {
     let article = exact_plan::RoutesId(routes.table.index_named("article").unwrap() as u32);
     raw.route_guards[0].redirect_to = article;
     raw.route_guards[1].route = article;
-    let Policy::Render(inputs) = policy(&Plan::new(&raw), routes.tables(), DETAIL, false) else {
+    let Policy::Render(inputs, _) = policy(&Plan::new(&raw), routes.tables(), DETAIL, false) else {
         panic!("walk the guard on the destination row");
     };
     assert_eq!(inputs, BTreeSet::from(["session".to_owned()]));
@@ -593,7 +593,7 @@ fn guard_inputs_include_prerequisites_in_the_plan() {
         raw.resources[session].gate = raw.resources[excluded].gate;
         let routes = Routes::new(&raw).unwrap();
         match policy(&Plan::new(&raw), routes.tables(), DETAIL, false) {
-            Policy::Render(inputs) => {
+            Policy::Render(inputs, _) => {
                 assert_eq!(source, http);
                 assert_eq!(
                     inputs,
@@ -1433,4 +1433,23 @@ component App:
             Value::str(""),
         ])))
     );
+}
+
+#[test]
+fn request_document_styles_the_atom_icon() {
+    let source = edit(
+        r#"text id testId="detail""#,
+        r#"text "Hi @ada there" markup="markdown" atoms="mention" atomFaces=[AtomFace(source="@ada", label="Ada", icon="symbol:person", title="", color="", backgroundColor="", direction="", ariaLabel="")]"#,
+    );
+    let server = server(&format!("atom mention prefix=\"@\"\n{source}"));
+    let (answer, _) = serve(&server, DETAIL, LIMITS, answers);
+    assert!(
+        answer.html.contains(r#"data-exact-icon="symbol:person""#),
+        "{}",
+        answer.html
+    );
+    assert!(answer
+        .html
+        .contains(r#"[data-exact-icon="symbol:person"]::before"#));
+    assert!(answer.html.contains("[data-exact-atom]{border-radius"));
 }

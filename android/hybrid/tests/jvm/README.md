@@ -1,4 +1,19 @@
-# Android socket tests
+# Android JVM tests
+
+## App class loader and layout pans
+
+Run these commands from the repository root on macOS with a JDK 17 or newer, Kotlin and Android SDK platform 36. Set `JAVA_HOME` and `ANDROID_HOME` to the JDK and SDK directories.
+
+```sh
+RUSTFLAGS='--cfg exact_app_library --cfg exact_app_http --cfg exact_android_open_url --cfg exact_app_code_dev' cargo build -p exact-android --lib --target-dir target
+EXACT_ANDROID_JNI="$PWD/target/debug/libexact_android.dylib" cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact app_library::exact_platform_finds_app_class_from_library_native_thread
+cargo test -p exact-android --test jvm_regressions pan::
+cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions
+```
+
+The native thread must find `AppOnlySecret` through the app class loader. Keep its classes off the system class path. The Rust pan tests check which code the build selects and which event numbers it sends. The full Kotlin test checks which node receives each movement, release and cancellation.
+
+## Socket tests
 
 Run the compiled app code and declared stream tests from the repository root with JDK 17 or newer, Kotlin and the Android SDK installed.
 

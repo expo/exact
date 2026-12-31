@@ -405,6 +405,7 @@ impl CoreLayoutDriver {
             DriverUndo::InlineLines(slot, old) => {
                 restore(&mut self.inline.as_mut().unwrap().lines, slot, old);
             }
+            DriverUndo::Letters(old) => self.inline.as_mut().unwrap().letters = old,
             DriverUndo::RunChildren(slot, old) => {
                 restore(&mut self.inline.as_mut().unwrap().run_children, slot, old);
             }
