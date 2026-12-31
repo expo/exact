@@ -1198,47 +1198,6 @@ impl<
         Ok(self.after())
     }
 
-    /// A shortcut takes priority over keydown unless the focused field is typing.
-    fn heard(
-        &mut self,
-        name: &str,
-        held: Held,
-        repeat: bool,
-        typed: bool,
-        locks: u8,
-    ) -> Result<bool, String> {
-        if let Some(button) = self.answers(name, held, typed) {
-            if !repeat && self.enabled(button) {
-                self.press(button)?;
-            }
-            return Ok(true);
-        }
-        self.dispatch_key(self.live_focus(), name, held, repeat, locks)
-    }
-
-    /// GTK supplies its own focus and runs the default only if the action allows it.
-    pub(crate) fn dispatch_key(
-        &mut self,
-        focus: Option<u32>,
-        name: &str,
-        held: Held,
-        repeat: bool,
-        locks: u8,
-    ) -> Result<bool, String> {
-        self.prevented = false;
-        let top = self.companion.open_modals.last();
-        let dialog = top.and_then(|id| self.companion.dialog(id));
-        self.engine.dispatch_display_key(
-            focus,
-            dialog,
-            name,
-            Some((held.modifiers(), repeat)),
-            locks,
-        )?;
-        self.settle()?;
-        Ok(self.prevented || self.closed)
-    }
-
     fn after(&self) -> After {
         match self.closed {
             true => After::Close,
