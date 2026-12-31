@@ -17,9 +17,12 @@ const GOLD: [u8; 3] = [255, 204, 0];
 const FIELD: &str = "        row height=40 flex-shrink=0 background-color=\"#ffcc00\":
           input value=\"Ada\" readonly=true width=120 aria-label=\"Name\" color=\"#000000\" \
     background-color=\"#ffcc00\"\n";
-/// What the host shows with views beneath the canvas.
-const BENEATH: &str =
-    "      iframe src=\"data:text/html,<body bgcolor=orange><span>Orange</span>\" \
+/// What the host shows with views beneath the canvas, and more boxes that have a surface of their own
+/// than the renderer keeps once they are gone.
+const BENEATH: &str = "      row height=1:
+        for at in range(6) key=at:
+          row width=1 height=1 background-color=\"#808080\" transform=\"rotate(8deg)\"
+      iframe src=\"data:text/html,<body bgcolor=orange><span>Orange</span>\" \
     title=\"Web\" sandbox=\"\" width=\"100%\" height=100
       tone-box words=\"Teal\" width=\"100%\" height=60\n";
 const TAN: [u8; 3] = [180, 140, 100];
@@ -400,6 +403,9 @@ fn the_drawing_is_where_the_host_says() {
         tap(serial, "back");
         check(serial, [yellow, ("Purple", PURPLE)]);
     }
+    // The dialog takes the surface of a box of that page.
+    tap(serial, "ask-button");
+    check(serial, [("Cyan", [0, 255, 255])]);
     drop(opened);
 
     // Such a page is in whole frames, also when the device is turned and turned back. They show through the field.
