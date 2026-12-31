@@ -6,6 +6,8 @@ import QuartzCore
 
 typealias PlatformView = NSView
 typealias PlatformColour = NSColor
+@available(macOS 26, *)
+typealias PlatformContinuation = NSBackgroundExtensionView
 /// Below every layer that has a `z-index`.
 let uniformDepth = -CGFloat(1 << 34)
 /// Whether a link that is not paused always fires. That of a covered window does not.

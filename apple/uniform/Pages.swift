@@ -15,12 +15,16 @@ typealias UniformFont =
     /// The view that the drawing is in, over that view's own colour.
     weak var home: PlatformView?
     let root = CALayer()
+    /// Whether it is in a page, because the platform moves its view, continues it into the safe area or
+    /// gives it a material.
+    let isInner: Bool
     /// How much farther than the view the drawing goes to each side, for what overflows its box.
     let beyond: CGFloat
     /// How its home last showed it.
     var look: UniformLook?
-    init(_ view: PlatformView, beyond: CGFloat = 0) {
+    init(_ view: PlatformView, isInner: Bool = false, beyond: CGFloat = 0) {
       self.view = view
+      self.isInner = isInner
       self.beyond = beyond
       root.anchorPoint = .zero
       root.zPosition = uniformDepth
@@ -208,8 +212,14 @@ typealias UniformFont =
       shown[node] = view
       inner.insert(node)
     }
+    // The system would continue what is around a box too.
+    let beyond = { (top: UInt32, view: PlatformView) -> CGFloat in
+      inner.contains(top) && uniformFace(view) == nil ? Self.overflow : 0
+    }
     for (top, part) in parts
-    where shown[top] !== part.view || inner.contains(top) != (part.beyond > 0) {
+    where shown[top] !== part.view || inner.contains(top) != part.isInner
+      || part.view.map({ beyond(top, $0) }) != part.beyond
+    {
       part.root.removeFromSuperlayer()
       exact_uniform_part(view, top, nil, nil, false)
       parts[top] = nil
@@ -217,7 +227,7 @@ typealias UniformFont =
     for (top, view) in shown {
       if parts[top] == nil {
         let isInner = inner.contains(top)
-        let part = Part(view, beyond: isInner ? Self.overflow : 0)
+        let part = Part(view, isInner: isInner, beyond: beyond(top, view))
         parts[top] = part
         exact_uniform_part(
           self.view, top, Unmanaged.passUnretained(part.root).toOpaque(),
@@ -225,8 +235,9 @@ typealias UniformFont =
       }
       guard let part = parts[top] else { continue }
       let (home, corner) =
-        part.beyond > 0
-        ? (view, CGPoint(x: part.beyond, y: part.beyond)) : uniformHome(host, top, view)
+        part.isInner
+        ? (uniformFace(view) ?? view, CGPoint(x: part.beyond, y: part.beyond))
+        : uniformHome(host, top, view)
       if part.home !== home { part.look = nil }
       part.home = home
       // A material would hide what is under it.
@@ -316,7 +327,7 @@ typealias UniformFont =
       let look = uniformLook(host, part.home ?? view, part.look)
       part.look = look
       // What moves or has a material has no one colour behind it.
-      let ground = part.beyond > 0 ? 0 : look.ground
+      let ground = part.isInner ? 0 : look.ground
       let again = exact_uniform_refresh(
         self.view, top, UInt32((size.width * look.scale).rounded()),
         UInt32((size.height * look.scale).rounded()), Float(look.scale), look.dark, ground,
@@ -340,6 +351,13 @@ typealias UniformFont =
       if exact_uniform_tidy(view) { tidy() }
     }
   }
+}
+
+/// The view in this one that the system continues into the safe area with a reflection of it.
+@MainActor private func uniformFace(_ view: PlatformView) -> PlatformView? {
+  guard #available(iOS 26, tvOS 26, visionOS 26, macOS 26, *) else { return nil }
+  let continued = view.subviews.lazy.compactMap { $0 as? PlatformContinuation }.first
+  return continued?.contentView
 }
 
 /// A state of an element, as `exact_uniform_state` numbers it.

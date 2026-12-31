@@ -175,7 +175,6 @@ In an app with this setting, `exact check ios` and `exact check macos` refuse an
 Leave the key out, or write `"platform"`, for an app that is refused because of this setting. Do the same for an app that needs something that the renderer leaves out:
 
 - **On every platform:** the background, border and corners of a `text` inside another `text`. Its words are drawn.
-- **On iOS, macOS and Android:** an `image` with `-exact-safe-area-extend`.
 
 The app's log names each of these after `The uniform renderer leaves this out:`. The log does not name these, which are missing too:
 

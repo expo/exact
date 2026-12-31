@@ -355,7 +355,6 @@ fn seeded_undrawn_parts_are_refused_by_name() {
             d.figure = Some(Box::new(Figure::Picture(picture)));
         }
     };
-    refused(&shows(|p| p.extend = 1), "beyond its box");
     refused(&shows(|p| p.fit = 6), "unknown way");
 }
 

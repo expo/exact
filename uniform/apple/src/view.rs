@@ -334,13 +334,24 @@ impl View {
         }
     }
 
-    /// The nodes to be drawn in their own views: those that the platform moves or animates, up to
-    /// [`MOVING`], and those with a `backgroundMaterial`, which their view has.
+    /// The nodes to be drawn in their own views: those that the platform moves, animates or continues into
+    /// the safe area, up to [`MOVING`], and those with a `backgroundMaterial`, which their view has.
     pub fn apart(&self) -> Vec<u32> {
         let moved = self.scene.rows::<Transform>().values();
         let animated = self.scene.rows::<KeyframeAnim>().values();
         let animated = animated.map(|(row, _)| row.node);
         let mut nodes: Vec<u32> = moved.map(|(row, _)| row.node).chain(animated).collect();
+        #[cfg(exact_canvas_images)]
+        {
+            let styles = self.scene.rows::<exact_scene::ImageStyle>().values();
+            let continued = styles.filter(|(row, _)| row.extend != 0);
+            nodes.extend(continued.map(|(row, _)| row.node));
+        }
+        #[cfg(exact_box_edges)]
+        {
+            let continued = self.scene.rows::<exact_scene::BoxEdges>().values();
+            nodes.extend(continued.map(|(row, _)| row.node));
+        }
         nodes.sort_unstable();
         nodes.dedup();
         nodes.truncate(MOVING);

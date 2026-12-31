@@ -18,8 +18,9 @@ component App:
     column width="100%" height="100%" background-color="#ffffff":
       main navigationBack="back" flex=1 min-height=0 width="100%":
         outlet
-      row position="absolute" left=0 right=0 bottom=0 height=60 background-color="#800080" testId="bar":
+      row position="absolute" left=0 right=0 bottom=0 height=60 background-color="#800080" -exact-safe-area-extend="bottom" testId="bar":
         text "Purple"
+      image "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR42mP4z/AfiBggFAA31gf5htMR8gAAAABJRU5ErkJggg==" alt="Sea" position="absolute" right=0 bottom=0 width=60 height=60 -exact-tint-color="#0000ff" -exact-safe-area-extend="bottom"
 
 component Home(visitId: string):
   inject:

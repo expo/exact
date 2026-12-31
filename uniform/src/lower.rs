@@ -1128,9 +1128,6 @@ fn images(
     scheme: Scheme,
     scale: f32,
 ) -> Result<Vec<Image>, &'static str> {
-    if picture.extend != 0 {
-        return Err("a picture that extends beyond its box");
-    }
     let fit = match picture.fit {
         0 | 1 => Fit::Fill,
         2 => Fit::Contain,
