@@ -238,6 +238,10 @@ const FIELDS: &[&str] = &[
 
 #[cfg(feature = "video")]
 const MEDIA_EVENTS: &[EventKind] = &[
+    EventKind::Play,
+    EventKind::Playing,
+    EventKind::Pause,
+    EventKind::Seeked,
     EventKind::Ratechange,
     EventKind::Timeupdate,
     EventKind::Durationchange,
@@ -913,8 +917,7 @@ pub fn scrolling(plan: &Plan, app: &App) -> Vec<String> {
 }
 
 #[cfg(feature = "video")]
-/// The player owns the window's picture provider. A repeated declaration
-/// could mount several decoders, even though it names just one source.
+/// A repeated declaration can mount several decoders for one source.
 pub fn video_source(plan: &Plan) -> Result<Option<&str>, Refusal> {
     use exact_core_plan::clipboard_identity::{READ_IMAGE, WRITE_IMAGE};
     let videos = || {
@@ -951,16 +954,6 @@ pub fn video_source(plan: &Plan) -> Result<Option<&str>, Refusal> {
     {
         return Err(refusal(
             "Use a video without `readImage` or `writeImage` in the same Windows app.",
-        ));
-    }
-    if plan.nodes.iter().any(|n| {
-        matches!(
-            NodeType::from_wire(n.node_type),
-            Some(NodeType::Image | NodeType::Svg)
-        )
-    }) {
-        return Err(refusal(
-            "Use a video without images or drawings in the same Windows app.",
         ));
     }
     if node.bindings.iter().any(|id| {

@@ -448,7 +448,7 @@ fn emit(spec: &CodecSpec, opening: bool) -> String {
         .collect();
     let mut data = json!({"routeRows": rows});
     let mut keys = vec!["routeRows"];
-    if !opening || has_path_params {
+    if !opening {
         keys.push("paramNames");
         data["paramNames"] = json!(param_names);
     }
