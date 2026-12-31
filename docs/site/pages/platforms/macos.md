@@ -1448,7 +1448,7 @@ Cancelling leaves the folder unchanged. A failed write shows an alert. The actio
 
 ## Export a prepared file
 
-`exact check macos` refuses the path form of `saveFile` (copy an existing file) and `showSaveFilePicker` (choose a destination). For **Save As**, use the [deck module and Contract button](ios.md#export-a-prepared-file) and implement `exportDeck` in `modules/deck/macos/Deck.swift`.
+`exact check macos` refuses the path form of `saveFile` (copy an existing file) and `showSaveFilePicker` (choose a destination). For **Save As**, use an app-owned export module. The [iOS example](ios.md#export-a-prepared-file) creates a module named `deck` and calls `exportDeck` from a Contract button. To use the same button on Mac, implement `exportDeck` in `modules/deck/macos/Deck.swift`.
 
 Use `self.context.present` to [show an `NSSavePanel` as a sheet](https://developer.apple.com/documentation/appkit/nssavepanel/beginsheetmodal%28for%3Acompletionhandler%3A%29) on the active window. Set `nameFieldStringValue` to `args.suggestedName` before presenting the sheet.
 

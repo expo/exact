@@ -78,6 +78,24 @@ pub extern "C" fn exact_uniform_font(file: usize) -> exact_uniform_text::FontByt
     exact_uniform_text::bundled_bytes(file).into()
 }
 
+/// Gives `out` the text that the host draws a symbol from, if there is a symbol of that name.
+///
+/// # Safety
+/// `name` has `length` bytes, and `give` takes `out`.
+#[cfg(exact_canvas_images)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_uniform_symbol(
+    name: *const u8,
+    length: usize,
+    out: *mut c_void,
+    give: unsafe extern "C" fn(*mut c_void, *const u8, usize),
+) {
+    let name = std::str::from_utf8(std::slice::from_raw_parts(name, length));
+    if let Some(text) = name.ok().and_then(crate::symbols::encode_symbol) {
+        give(out, text.as_ptr(), text.len());
+    }
+}
+
 /// The colour of a role in the host's drawing, as 0xRRGGBBAA, or 0 where it has none. `accent` is the
 /// nearest `accent-color` around what has the role, or null.
 ///
