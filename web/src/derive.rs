@@ -29,8 +29,7 @@ pub(crate) fn equality() -> &'static str {
 fn mapped_groups(plan: &Plan, d: &exact_plan::DerivesRow) -> bool {
     use exact_plan::TypeKind::{List, Record};
     let ty = plan.type_(d.ty);
-    d.owner.is_none()
-        && ty.kind == List
+    ty.kind == List
         && ty.elem.is_some_and(|id| {
             let record = plan.type_(id);
             record.kind == Record
