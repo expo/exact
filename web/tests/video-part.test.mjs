@@ -29,13 +29,23 @@ beforeAll(() => {
     video "assets/numbers.mp4" muted=true autoplay=true startTime=(47 / 30) endTime=4 width=128 height=32
 `);
   publish(second, join(work, 'starts'));
+  writeFileSync(join(second, 'app.contract'), `component App:
+  state start = 47 / 30
+  action replay:
+    start = 0
+  view:
+    column:
+      video "assets/numbers.mp4" muted=true autoplay=true startTime=start endTime=4 width=128 height=32
+      button "Replay" press=replay
+`);
+  publish(second, join(work, 'moving'));
   const options = {
     hostname: '127.0.0.1', port: 0,
     async fetch(request) {
       const {pathname} = new URL(request.url);
       if (pathname === '/remote') return new Response(Bun.file(join(work, 'remote/index.html')));
-      if (pathname === '/held' || pathname === '/starts') {
-        const html = await Bun.file(join(work, pathname === '/held' ? 'site' : 'starts', 'index.html')).text();
+      if (['/held', '/starts', '/moving'].includes(pathname)) {
+        const html = await Bun.file(join(work, pathname === '/held' ? 'site' : pathname.slice(1), 'index.html')).text();
         return new Response(html.replaceAll('<script>', '<script type="held">'), {headers: {'content-type': 'text/html'}});
       }
       const file = pathname === '/numbers.mp4' ? Bun.file(join(app, 'assets/numbers.mp4'))
@@ -419,18 +429,124 @@ for (const engine of engines) {
     await page.close();
   }, 60000);
 
-  test(`${engine}: autoplay waits for the page's script and starts with the part`, async () => {
-    const {page, past, runs} = await open(engine, 'starts');
-    await page.waitForFunction(() => player().readyState > 0);
-    await page.waitForTimeout(500);
-    expect(await page.evaluate(() => player().currentTime)).toBe(0);
+  for (const path of ['starts', 'moving']) test(`${engine}: autoplay waits for the page's script with ${path === 'moving' ? 'dynamic' : 'fixed'} bounds`, async () => {
+    const {page, past, runs} = await open(engine, path);
+    expect(await page.evaluate(() => [front().paused, front().autoplay, front().currentTime])).toEqual([true, false, 0]);
     await page.evaluate(() => runHeld());
+    expect(await page.evaluate(() => !!player().shadowRoot)).toBe(path === 'moving');
     await past(80);
     const seen = (await runs()).filter(([first]) => first > 0);
     expect(seen.length === 1 && seen[0][0] >= 47, JSON.stringify(seen)).toBe(true);
     await page.close();
   }, 60000);
 }
+
+async function queuedWave() {
+  const run = await open('chromium');
+  await run.press('Play');
+  await run.pressAt(3, 'Wave');
+  await run.page.evaluate(() => {
+    globalThis.first = front();
+    globalThis.second = [...player().shadowRoot.querySelectorAll('video')].find(v => v !== first);
+  });
+  return run;
+}
+
+test('chromium: a frame ahead of the clock cannot end the part early or reveal a stale picture', async () => {
+  const {page, press, pressAt, past} = await open('chromium', 'held');
+  await page.evaluate(() => {
+    // Supply the two frame reports independently of the elements' clocks.
+    HTMLVideoElement.prototype.requestVideoFrameCallback = function (callback) {
+      this.report = mediaTime => callback(performance.now(), {mediaTime, expectedDisplayTime: performance.now()});
+    };
+    runHeld();
+  });
+  await press('Play');
+  await pressAt(3, 'Wave');
+  await page.waitForFunction(() => [...player().shadowRoot.querySelectorAll('video')].some(v =>
+    v !== front() && v.currentTime >= 3 && v.readyState > 2 && !v.seeking));
+  const early = await page.evaluate(() => {
+    const first = front(), second = [...player().shadowRoot.querySelectorAll('video')].find(v => v !== first);
+    first.report(1.1);
+    second.report(0);
+    return first !== front();
+  });
+  expect(early).toBe(false);
+  await past(93);
+  expect(await page.evaluate(() => seeks)).toBe(1);
+  await page.close();
+}, 10000);
+
+test('chromium: a late refusal of sound preserves a seek on the original player', async () => {
+  const {page, past, log} = await queuedWave();
+  await page.evaluate(() => {
+    player().muted = false;
+    // Playback looks possible until the browser finishes checking permission.
+    second.play = async () => {
+      Object.defineProperty(second, 'paused', {value: false, configurable: true});
+      await Promise.resolve();
+      player().currentTime = 3.5;
+      delete second.paused;
+      throw new DOMException('Press required', 'NotAllowedError');
+    };
+  });
+  await past(93);
+  expect(await page.evaluate(() => [first === front(), first.paused, second.paused, first.currentTime >= 3.5]))
+    .toEqual([true, false, true, true]);
+  await log('ended pause ended');
+  await page.close();
+}, 10000);
+
+test('chromium: the next playing event after a join still reaches the page', async () => {
+  const {page, past} = await queuedWave();
+  await page.evaluate(() => {
+    player().muted = false;
+    globalThis.events = [];
+    for (const type of ['play', 'playing']) player().addEventListener(type, () => events.push(type));
+    // The prepared element can start without the box hearing its first playing.
+    second.addEventListener('playing', e => e.stopImmediatePropagation(), {capture: true, once: true});
+  });
+  await past(93);
+  const resumed = await page.evaluate(async () => {
+    const ready = new Promise(done => second.addEventListener('playing', done, {once: true}));
+    player().currentTime = 3.5;
+    await ready;
+    return events;
+  });
+  expect(resumed).toEqual(['playing']);
+  await page.close();
+}, 10000);
+
+test('chromium: a Play at the join starts the prepared element only once', async () => {
+  const {page, log} = await queuedWave();
+  await page.evaluate(() => {
+    globalThis.starts = 0;
+    second.play = () => {
+      starts++;
+      return HTMLMediaElement.prototype.play.call(second);
+    };
+    player().addEventListener('ended', () => player().play(), {once: true});
+  });
+  await log('ended pause ended');
+  expect(await page.evaluate(() => starts)).toBe(1);
+  await page.close();
+}, 10000);
+
+test('chromium: a prepared frame lost before a delayed join causes an immediate seek', async () => {
+  const {page, past, log} = await queuedWave();
+  await page.evaluate(() => {
+    player().playbackRate = 0.5;
+    first.requestVideoFrameCallback(function lose(now, {mediaTime}) {
+      if (mediaTime < 0.96) return first.requestVideoFrameCallback(lose);
+      second.removeAttribute('src');
+      second.load();
+    });
+  });
+  await log('ended');
+  await past(93);
+  expect(await page.evaluate(() => [front() === first, seeks, frames.filter(n => n >= 30 && n < 90)])).toEqual([true, 1, []]);
+  await page.close();
+}, 10000);
 
 test('chromium: another file forgets how long a frame is', async () => {
   const {page, press, shown, log} = await open('chromium');

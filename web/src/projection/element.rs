@@ -715,19 +715,6 @@ pub(super) fn open(
                         attrs.push_str(&attribute()?);
                     }
                 }
-                PropId::Src
-                | PropId::Poster
-                | PropId::Muted
-                | PropId::Preload
-                | PropId::Crossorigin
-                | PropId::Disableremoteplayback
-                | PropId::Playsinline
-                    if jumps =>
-                {
-                    let attr = attribute()?;
-                    video_attrs.push_str(&attr);
-                    attrs.push_str(&attr);
-                }
                 // The page's script starts a video that plays one part of its file, since the
                 // browser would start it at the beginning of the file.
                 PropId::Autoplay
@@ -747,6 +734,20 @@ pub(super) fn open(
                 PropId::FontShorthand if heading.is_some() => {}
                 _ => {
                     let attr = attribute()?;
+                    if jumps
+                        && matches!(
+                            id,
+                            PropId::Src
+                                | PropId::Poster
+                                | PropId::Muted
+                                | PropId::Preload
+                                | PropId::Crossorigin
+                                | PropId::Disableremoteplayback
+                                | PropId::Playsinline
+                        )
+                    {
+                        video_attrs.push_str(&attr);
+                    }
                     if id == PropId::Inert && !attr.is_empty() {
                         collect_links = false;
                     }
@@ -898,7 +899,7 @@ pub(super) fn open(
     let attributes_end = page.html.len();
     page.html.push('>');
     if jumps {
-        // The browser can load or play the first element before the page takes over.
+        // The browser can load the first element while the script waits to start the part.
         page.html.push_str(&format!(r#"<template shadowrootmode="open"><div><video{video_attrs} style="width:100%;height:100%;object-fit:inherit;object-position:inherit"></video></div></template>"#));
     }
     if let Some(href) = region_link.filter(|_| collect_links) {

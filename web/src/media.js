@@ -259,7 +259,6 @@ function mediaWithin(el, st, time) {
 }
 
 function mediaEnd(el, st, time) {
-  /*media.turns{*/if (st.turn?.(time)) return;/*}else{*//*}media.turns*/
   const ended = () => el.dispatchEvent(new Event('ended'));
   if (st.next) {
     mediaNext(el, st);
@@ -285,7 +284,10 @@ function mediaWatch(el, st) {
     const [start, end] = st.part, { duration } = el;
     // This frame is the last one if the next has no place in the part. The browser itself ends or
     // repeats a part that ends with the file.
-    if (time + ahead >= Math.min(end, duration) - 0.001 && (end < duration || st.next || el.loop && start)) mediaEnd(el, st, time);
+    if (time + ahead >= Math.min(end, duration) - 0.001 && (end < duration || st.next || el.loop && start)) {
+      /*media.turns{*/if (st.turn?.(time)) return;/*}else{*//*}media.turns*/
+      mediaEnd(el, st, time);
+    }
   };
   // A browser that rounds its times can report the start of the part up to 0.1 s early.
   const outside = time => time < st.part[0] - 0.2 || time >= st.part[1];
@@ -383,12 +385,12 @@ function mediaStage(el, st, report, picture) {
 // the first frame of the file, with no lead-in for another clock.
 function mediaJumps(el, st) {
   const settings = ['volume', 'muted', 'defaultPlaybackRate', 'playbackRate', 'preservesPitch'];
-  let front, back, target, look, joining, pausing, start, change;
+  let front, back, target, stale, look, joining, pausing, start, change;
   const cancel = () => {
     clearTimeout(change);
     clearTimeout(start);
     start = 0;
-    joining = false;
+    joining = undefined;
   };
   const show = (video, on) => {
     video.style.zIndex = on ? 1 : 0;
@@ -396,18 +398,14 @@ function mediaJumps(el, st) {
     video.ariaHidden = on ? null : 'true';
   };
   const { layer, dress, make } = mediaStage(el, st, (video, type) => {
-    if (video !== front) {
-      if (type === 'pause') {
-        pausing = false;
-        prepare();
-      }
+    if (type === 'pause' && video === pausing) {
+      pausing = undefined;
+      prepare();
       return;
     }
+    if (video !== front) return;
     if ((type === 'pause' || type === 'ended') && video.ended && st.turn(video.duration)) return;
-    if (joining && (type === 'play' || type === 'playing')) {
-      if (type === 'playing') joining = false;
-      return;
-    }
+    if (joining && (type === 'play' || type === 'playing' || type === 'pause')) return;
     if (type === 'pause' || type === 'emptied') cancel();
     if (type === 'seeking' || type === 'ratechange') clearTimeout(change);
     el.dispatchEvent(new Event(type));
@@ -416,6 +414,9 @@ function mediaJumps(el, st) {
     if (video === front) {
       video.display = Math.max(time, data.expectedDisplayTime);
       look(time, data);
+    } else if (target && !video.seeking) {
+      // WebKit can finish a seek but still present the previous picture.
+      stale = Math.abs(data.mediaTime - target[0]) > 0.2;
     }
   });
   front = make(layer.firstElementChild ?? undefined);
@@ -425,13 +426,14 @@ function mediaJumps(el, st) {
   const next = () => st.next ?? (el.loop && st.part);
   const prepare = () => {
     const part = next();
-    if (st.retired || pausing || el.paused || !part || !front.readyState || part[0] >= front.duration ||
+    if (st.retired || pausing || start || joining || el.paused || !part || !front.readyState || part[0] >= front.duration ||
         Math.abs(st.part[1] - part[0]) <= 0.001 || target === part) return;
     if (!back) {
       back = make();
       show(back, false);
     }
     target = part;
+    stale = false;
     back.preload = 'auto';
     dress(back);
     for (const key of settings) if (back[key] !== front[key]) back[key] = front[key];
@@ -442,7 +444,7 @@ function mediaJumps(el, st) {
   st.dress = changed => {
     if (changed) {
       cancel();
-      pausing = false;
+      pausing = undefined;
       back?.removeAttribute('src');
       back?.load();
       target = undefined;
@@ -450,48 +452,67 @@ function mediaJumps(el, st) {
     dress(front);
   };
   st.prepare = prepare;
-  st.turn = (time, due = performance.now()) => {
-    if (!target || target !== next() || back.seeking || back.readyState < 3 || back.error ||
+  const swap = () => {
+    [front, back] = [back, front];
+    target = undefined;
+    show(front, true);
+    show(back, false);
+  };
+  const begin = async () => {
+    const play = joining = front.play();
+    try {
+      await play;
+    } catch {
+      if (joining !== play || st.retired) return;
+      // Permission for sound can be refused after play returns. Keep any
+      // seek made in the meantime when resuming on the original element.
+      const position = front.currentTime;
+      front.pause();
+      swap();
+      front.currentTime = position;
+      await front.play();
+    } finally {
+      // A pause or another start can supersede this one before playing fires.
+      if (joining === play) {
+        joining = undefined;
+        prepare();
+      }
+    }
+  };
+  st.turn = (time, due) => {
+    if (!target || target !== next() || stale || back.seeking || back.readyState < 3 || back.error ||
         Math.abs(back.currentTime - target[0]) > 0.01) return false;
     // A layer change reaches the screen a paint or two later. Allow two
     // 60 Hz paints for the decoded picture and start its clock at the join.
     const old = front, end = Math.min(st.part[1], old.duration);
     clearTimeout(change);
-    if (time < end - 0.001) {
-      due = old.display + 1000 * (end - time) / old.playbackRate;
-      const wait = due - performance.now() - 2 * 1000 / 60;
+    if (due === undefined) {
+      // Firefox can report a frame well ahead of the playback clock.
+      const now = performance.now(), ms = 1000 / old.playbackRate;
+      due = now + (end - old.currentTime) * ms;
+      if (time < end - 0.001) due = Math.max(due, old.display + (end - time) * ms);
+      const wait = due - now - 2 * 1000 / 60;
       if (wait > 1) {
         const part = st.part;
         change = setTimeout(() => {
-          if (!st.retired && front === old && !old.paused && !old.seeking && st.part === part) st.turn(end, due);
+          if (!st.retired && front === old && !old.paused && !old.seeking && st.part === part &&
+              !st.turn(end, due)) mediaEnd(el, st, end);
         }, wait);
         return true;
       }
     }
-    // A browser can require a press on each audible element. If it refuses
-    // the second, let the first seek as it does when the next part is late.
-    if (!old.muted) {
-      back.play().catch(() => {});
-      if (back.paused) return false;
-    }
-    [front, back] = [back, front];
-    joining = true;
-    target = undefined;
-    show(front, true);
-    show(back, false);
+    swap();
     // In WebKit a move in the same turn as the pause can leave the old
     // picture on screen even after seeked. Wait for pause before reuse.
-    pausing = !back.paused;
+    if (!back.paused) pausing = back;
     back.pause();
-    if (front.paused) start = setTimeout(() => {
-      start = 0;
+    start = setTimeout(() => {
       if (!st.retired) mediaPlay(el, st);
-    }, due - performance.now());
+    }, old.muted ? due - performance.now() : 0);
     if (st.next) {
       [st.part, st.next] = [st.next];
       el.dispatchEvent(new Event('ended'));
     }
-    prepare();
     return true;
   };
   Object.defineProperty(el, 'paused', { get: () => !start && front.paused });
@@ -515,8 +536,14 @@ function mediaJumps(el, st) {
     },
   });
   for (const key of ['autoplay', 'loop']) Object.defineProperty(el, key, { get: () => el.hasAttribute(key) });
-  el.play = () => front.play();
+  el.play = () => {
+    if (!start) return front.play();
+    clearTimeout(start);
+    start = 0;
+    return begin();
+  };
   el.pause = () => {
+    joining = undefined;
     if (!start) return front.pause();
     cancel();
     el.dispatchEvent(new Event('pause'));
