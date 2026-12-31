@@ -141,8 +141,10 @@ typedef struct exact_wasm_block_ {
     uint32_t pad;
 } exact_wasm_block_t_;
 
-EXACT_EXTERN_C_ __attribute__((weak)) uintptr_t exact_wasm_brk_;
-EXACT_EXTERN_C_ __attribute__((weak)) exact_wasm_block_t_ *exact_wasm_free_;
+/* One heap for every file of the app. Without the initial values, C++ reads `extern "C"` as a
+   declaration, and the linker puts both weak names at address 0. */
+EXACT_EXTERN_C_ __attribute__((weak)) uintptr_t exact_wasm_brk_ = 0;
+EXACT_EXTERN_C_ __attribute__((weak)) exact_wasm_block_t_ *exact_wasm_free_ = NULL;
 
 static inline void *malloc(size_t n) {
     if (n > (1u << 30)) return NULL;

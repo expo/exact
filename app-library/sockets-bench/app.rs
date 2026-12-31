@@ -54,7 +54,12 @@ impl PhoneCheckApp {
         emit_line(&l6);
         lines.push(l6);
 
-        let l7 = run_check("tcp_udp", check_tcp_udp(&base).await);
+        // An HTTPS address is a proxy in front of the server, and has no raw ports.
+        let l7 = if base.starts_with("https://") {
+            "PHONE tcp_udp SKIPPED: the server is behind HTTPS".to_owned()
+        } else {
+            run_check("tcp_udp", check_tcp_udp(&base).await)
+        };
         emit_line(&l7);
         lines.push(l7);
 
