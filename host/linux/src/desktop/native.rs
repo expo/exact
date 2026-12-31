@@ -1033,7 +1033,8 @@ impl Native {
     pub fn apply(&mut self, c: &Control, ack: u64, sources: &mut raster::Sources) {
         let w = &self.widget;
         if let Some(row) = c.row {
-            lined::set(w, row.line);
+            // The uniform renderer draws the lines of the rows.
+            lined::set(w, row.line.filter(|_| !cfg!(feature = "uniform")));
         }
         if let (Some(mount), Some(handle)) = (&self.handle, &c.handle) {
             mount.displayed.set((handle.height, handle.deliveries));

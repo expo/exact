@@ -237,6 +237,39 @@ fn a_page_opens_with_what_a_row_and_a_run_hold() {
     });
 }
 
+#[test]
+#[ignore = "requires a Wayland display and a GPU with Vulkan"]
+fn a_grouped_list_has_one_line_between_two_rows() {
+    let page = r##"component App:
+  view:
+    column:
+      list listStyle="inset-grouped" width=300 height=300:
+        section:
+          row width=102 height=60:
+            text "One"
+          row width=103 height=60:
+            text "Two"
+      button aria-label="First" appearance="none" width=101 height=51 background-color="#0a62d6"
+"##;
+    let name = "uniform::tests::a_grouped_list_has_one_line_between_two_rows";
+    in_window(name, contract::compile(page).unwrap(), async {
+        let window = window().await;
+        shows(&window, FIRST, ROW).await;
+        let row = find(window.upcast_ref(), &|w| w.width() == 102).unwrap();
+        let row = row.compute_bounds(&window).unwrap();
+        let (all, across) = pixels(&window).unwrap();
+        let (x, foot) = (
+            (row.x() + row.width() / 2.) as usize,
+            (row.y() + row.height()) as usize,
+        );
+        let greys = (foot - 3..foot + 3).map(|y| all[(y * across + x) * 4]);
+        let lines: Vec<u8> = greys.filter(|grey| *grey != 255).collect();
+        // The separator is a tenth of black, and two over each other are darker.
+        assert!(matches!(lines[..], [220..=240]), "{lines:?}");
+        std::process::exit(0);
+    });
+}
+
 /// A screen whose heading has this `navigationBar`, over a list whose first row is the first box.
 fn headed(name: &str, bar: &str) {
     let source = format!(
