@@ -95,9 +95,7 @@ impl<
         self.show_dialogs();
         let open = &self.companion.open_modals;
         let closed = std::iter::successors(Some(node), |&id| self.snapshot.parent(id))
-            .filter_map(|id| self.companion.node(id))
-            .filter(|meta| meta.semantic_tag.as_deref() == Some("dialog"))
-            .any(|meta| meta.id.as_ref().is_none_or(|id| !open.contains(id)));
+            .any(|id| self.companion.closed_dialog(id));
         if closed {
             return false;
         }

@@ -52,6 +52,7 @@ paths = [
     "web/tests/back-focus-browser.test.mjs",
     "web/tests/character-range-browser.test.mjs",
     "web/tests/chosen-sound-browser.test.mjs",
+    "web/tests/commit-windows/leaving-viewport",
     "web/tests/current-browser.test.mjs",
     "web/tests/decorations-browser.test.mjs",
     "web/tests/dialog-exit-browser.test.mjs",
