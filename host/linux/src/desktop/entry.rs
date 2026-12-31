@@ -220,6 +220,7 @@ pub(super) fn linked(protocol: String, provider: Option<api::Provider>) -> Strin
     let sockets = cfg!(feature = "socket-streams").then_some(api::SOCKETS);
     let clock = cfg!(feature = "wall-clock").then_some(api::CLOCK);
     let context = cfg!(feature = "context-menus").then_some(api::CONTEXT);
+    let popovers = cfg!(feature = "popover-commands").then_some(api::POPOVERS);
     let refuses = matches!(
         provider,
         Some(api::Provider::Regions | api::Provider::World(_))
@@ -237,6 +238,7 @@ pub(super) fn linked(protocol: String, provider: Option<api::Provider>) -> Strin
     let sidebar = cfg!(feature = "custom-sidebar").then_some(api::SIDEBAR);
     let parts = tray.into_iter().chain(reader).chain(surface).chain(context);
     let linked: String = parts
+        .chain(popovers)
         .chain(sidebar)
         .chain(links)
         .chain(turns)

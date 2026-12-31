@@ -21,6 +21,8 @@ mod panels;
 pub use panels::panels;
 mod metadata;
 mod motion;
+#[cfg(feature = "popover-commands")]
+mod popovers;
 pub use motion::unplayed;
 #[cfg(feature = "bundled-page")]
 pub mod page;
@@ -244,10 +246,10 @@ use window::{command_control, interactions, key_routes, Interactions};
 
 pub use presenter::{
     clock, context_menus, context_part, context_presenter, field_groups, menus, module_commands,
-    reads_formats, sidebar, unsupported, DataWindow, MotionWindow, CLOCK, CLOCK_REPAIR, CONTEXT,
-    CONTEXT_REPAIR, DECORATIONS, DECORATIONS_REPAIR, DROP_REPAIR, HIDE_REPAIR, LINKS, LINKS_REPAIR,
-    OPEN_REPAIR, ORIENTATION, ORIENTATION_REPAIR, READER, READER_REPAIR, SIDEBAR, SIDEBAR_REPAIR,
-    TRAY, TRAY_REPAIR,
+    popover_actions, reads_formats, sidebar, unsupported, DataWindow, MotionWindow, CLOCK,
+    CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR, DECORATIONS, DECORATIONS_REPAIR, DROP_REPAIR,
+    HIDE_REPAIR, LINKS, LINKS_REPAIR, OPEN_REPAIR, ORIENTATION, ORIENTATION_REPAIR, POPOVERS,
+    POPOVERS_REPAIR, READER, READER_REPAIR, SIDEBAR, SIDEBAR_REPAIR, TRAY, TRAY_REPAIR,
 };
 use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;
@@ -566,6 +568,13 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     if panels(p) && (collection && !COLLECTION_MENUS || !presenter.context_menus()) {
         return Err(panels::REFUSAL.into());
     }
+    #[cfg(feature = "popover-commands")]
+    if popovers::used(p) {
+        if collection || !presenter.context_menus() {
+            return Err(popovers::REFUSAL.into());
+        }
+        popovers::check(p, &hints::named(p))?;
+    }
     if cfg!(not(feature = "context-menus")) && context_presenter(p) && presenter.queries() {
         return Err(CONTEXT_REPAIR.into());
     }
@@ -819,7 +828,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                     && (!button
                         || prop_value(PropId::Href).is_some()
                         || prop_value(PropId::Command).is_some()))
-                || (action && (!target || !literal(PropId::Popovertargetaction, "hide")))
+                || (action && (!target || !panels::action(text(PropId::Popovertargetaction))))
                 || (popup && (!target || !literal(PropId::AccessibilityHasPopup, "menu")))
             {
                 return Err(panels::REPAIR.into());

@@ -787,9 +787,17 @@ pub(super) fn popover(
         site,
         target,
         hide,
+        #[cfg(feature = "popover-show")]
+        show: shows(columns),
         anchor: None,
         area: area.unwrap_or_default(),
     }))
+}
+
+/// Whether the button's `popovertargetaction` is `show`.
+#[cfg(feature = "popover-show")]
+pub(super) fn shows(columns: Columns<'_>) -> bool {
+    text(columns, PropId::Popovertargetaction).as_deref() == Some("show")
 }
 
 pub(super) fn menu_action(columns: Columns<'_>) -> Option<(Option<String>, bool)> {

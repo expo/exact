@@ -46,6 +46,15 @@ pub fn panels(plan: &Plan) -> bool {
     nodes.any(|n| matches!(kind(plan, &n), Some(Kind::Panel { .. })))
 }
 
+/// Whether a button can have this `popovertargetaction`.
+pub(super) fn action(word: Option<&str>) -> bool {
+    match word {
+        Some("hide") => true,
+        Some("show" | "toggle") => cfg!(feature = "popover-commands"),
+        _ => false,
+    }
+}
+
 /// Whether a button can open this popover, which no `interestfor` names.
 pub(super) fn opens(plan: &Plan, node: &NodesRow, ty: NodeType) -> bool {
     let bound = |prop| node_bindings(plan, node).find(|b| b.is_prop(prop));

@@ -834,6 +834,10 @@ fn with(source: &str, extra: &str) -> String {
             "",
             "button \"More\" popovertarget=\"probe\"\n@column id=\"probe\" popover=\"auto\":\n@  text \"Panel\"\n",
         ),
+        "popover action" => (
+            "  action probe:\n    showPopover(\"probe\", source=\"more\")\n",
+            "button \"More\" id=\"more\" press=probe\n@column id=\"probe\" popover=\"auto\":\n@  text \"Panel\"\n",
+        ),
         "field action" => (count, "input aria-label=\"Probe\" value=\"a\" focus=probe\n"),
         "drag" => (
             "",
@@ -1150,6 +1154,7 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
             "text command",
             "context menu",
             "panel",
+            "popover action",
             "field action",
             "drag",
             "swipe",
@@ -1247,6 +1252,18 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
                         };
                         assert!(reason.contains(cause), "{runner}: {reason}");
                     }
+                    if extra == "popover action" {
+                        // These windows refuse every command but a few.
+                        let cause = match runner {
+                            "exact-linux-picture-cache" => "host.linux.pictureCache",
+                            "exact-linux-activities" | "exact-linux-activity-queries" => {
+                                "A Linux app with live activities has no"
+                            }
+                            "exact-linux-drawing-activities" => "In a Linux app with a drawing",
+                            _ => "popover",
+                        };
+                        assert!(reason.contains(cause), "{runner}: {reason}");
+                    }
                     if extra == "fade" {
                         let cause = if runner == "exact-linux-picture-cache" {
                             "host.linux.pictureCache"
@@ -1274,9 +1291,11 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
             );
             assert_eq!(
                 named,
-                optional && matches!(extra, "context menu" | "panel"),
+                optional && matches!(extra, "context menu" | "panel" | "popover action"),
                 "{runner}, {extra}"
             );
+            let named = parts.contains(&(api::POPOVERS, api::POPOVERS_REPAIR));
+            assert_eq!(named, extra == "popover action", "{runner}, {extra}");
             let named = parts.contains(&(api::SIDEBAR, api::SIDEBAR_REPAIR));
             assert_eq!(
                 named,
@@ -1319,6 +1338,9 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
         ("exact-linux-commands", "ranges"),
         ("exact-linux-commands", "context menu"),
         ("exact-linux-commands", "panel"),
+        ("exact-linux-commands", "popover action"),
+        ("exact-linux-query-commands", "popover action"),
+        ("exact-linux-script", "popover action"),
         ("exact-linux-origin-commands", "panel"),
         ("exact-linux-queries", "panel"),
         ("exact-linux-query-commands", "panel"),

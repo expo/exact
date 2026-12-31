@@ -536,6 +536,8 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             Action::Back(_) => self.key(Key::Back).map(|_| ()),
             Action::Dismiss(_, _, depth) => {
                 self.dismiss_menu(depth);
+                #[cfg(feature = "popover-commands")]
+                self.settle_popovers()?;
                 Ok(())
             }
             #[cfg(feature = "context-menus")]

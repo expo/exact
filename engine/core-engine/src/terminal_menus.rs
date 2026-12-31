@@ -19,6 +19,9 @@ pub struct Popover {
     pub site: u32,
     pub target: Option<String>,
     pub hide: bool,
+    /// The button leaves its popover open.
+    #[cfg(feature = "popover-show")]
+    pub show: bool,
     pub area: exact_schema::PositionArea,
     /// The box that `position-anchor` names.
     pub anchor: Option<u32>,
@@ -132,6 +135,13 @@ impl TerminalCompanion {
     /// The box that the `position-anchor` of this menu names.
     pub fn anchor(&self, menu: u32) -> Option<u32> {
         self.nodes.get(&menu)?.popover.as_ref()?.anchor
+    }
+
+    /// Whether this button only opens its popover.
+    #[cfg(feature = "popover-show")]
+    pub fn only_shows(&self, button: u32) -> bool {
+        let popover = self.node(button).and_then(|m| m.popover.as_ref());
+        popover.is_some_and(|p| p.show)
     }
 
     /// Whether this popover has a `position-anchor`.
