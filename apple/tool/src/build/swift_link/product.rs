@@ -158,11 +158,15 @@ pub(super) fn link_and_finalize(
         let frameworks = ["Metal", "MetalPerformanceShaders", "Accelerate"];
         args.extend(swift_args("-framework", frameworks));
     }
+    let symbols_out = device_symbols(&mut args, ctx.options, action.dsym());
     let linked_app_code = app_code_build(ctx);
     if !ctx.hooks.app_code_loaded {
         if let Some(code) = &linked_app_code {
-            let objects = code.objects(!development).map_err(Failure::check)?;
+            let (objects, flags) = code
+                .objects_with_debug(!development, symbols_out.is_some())
+                .map_err(Failure::check)?;
             args.extend(objects.iter().map(|path| path.display().to_string()));
+            args.extend(flags);
         }
     }
     sdui::link_if_selected(&root(), ctx.hooks.sdui, simulator, ctx.out, &mut args)?;
@@ -183,7 +187,6 @@ pub(super) fn link_and_finalize(
         // Small selector stubs share that stub's binding.
         args.extend(strings(&["-Xlinker", "-objc_stubs_small"]));
     }
-    let symbols_out = device_symbols(&mut args, ctx.options);
     // The linker's default UUID hashes the output, so it keeps the bytes reproducible;
     // dyld refuses to launch an executable without LC_UUID, on a phone and in the simulator.
     let staged_order_file =
@@ -281,7 +284,7 @@ pub(super) fn link_and_finalize(
         hooks.canvas_capture || hooks.images || hooks.video || ctx.own.config.playback.audio || ctx.own.config.uikit.show_file || ctx.own.config.share_files || ctx.own.packages.picked_files || ctx.own.packages.writes_clipboard_image() || hooks.app_upload || hooks.app_download || hooks.drag_files, "images, video, audio, clipboard pictures, app files in requests or temporary file grants", "ExactAppFiles.swift" => ["ExactAppFiles"];
         hooks.ibex_carrier, "app.ts", "IbexCarrier.swift" => ["exact_ibex_carrier_create", "IbexCarrierHost"];
         hooks.resident, "the development host", "LiveReload.swift" => ["LiveDevReloader"];
-        hooks.app_http && !hooks.background_tasks.is_empty(), "background_tasks and `exact:http`", "WakeHTTP.swift" => ["WakeHTTP", "exact_wake_http_install", "exact_wake_http_cancel", "exact_wake_http_free"];
+        hooks.app_http && (hooks.ibex_carrier || !hooks.app_code) && hooks.has_script_background_tasks(), "background_tasks and `exact:http`", "WakeHTTP.swift" => ["WakeHTTP", "exact_wake_http_install", "exact_wake_http_cancel", "exact_wake_http_free"];
         hooks.app_upload, "an uploaded app file", "HttpUpload.swift" => ["HttpUpload"];
         hooks.app_download, "a reply saved to an app file", "HttpDownload.swift" => ["exact_http_download_install"];
         hooks.app_socket, "a WebSocket in `dataActor`", "ActorSocket.swift" => ["ActorSocket", "exact_actor_socket_install"];

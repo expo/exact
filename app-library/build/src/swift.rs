@@ -23,8 +23,8 @@ private enum ExactAppEntry {
   )
 }
 
-@_cdecl(\"exact_library_app\")
-public func exactLibraryApp(
+@_cdecl(\"exact_library_swift\")
+public func exactLibrarySwift(
   _: UnsafePointer<exact_platform>?
 ) -> UnsafePointer<exact_library> {
   ExactAppEntry.table.pointer
@@ -46,7 +46,7 @@ fn swiftc_base(
         .args(["-parse-as-library", "-I"])
         .arg(c_include)
         .args(if release {
-            &["-O", "-whole-module-optimization"][..]
+            &["-O", "-whole-module-optimization", "-gline-tables-only"][..]
         } else {
             &["-Onone", "-gline-tables-only"][..]
         });
@@ -129,7 +129,7 @@ impl Package<'_> {
             link.args([
                 "-Wl,-adhoc_codesign",
                 "-Wl,-dead_strip",
-                "-Wl,-exported_symbol,_exact_library_app",
+                "-Wl,-exported_symbol,_exact_library_swift",
                 "-o",
             ])
             .arg(&library);
@@ -163,7 +163,11 @@ impl Package<'_> {
         }
         let files: Vec<_> = watched.into_iter().collect();
         write_depfile(&library, files.iter().map(PathBuf::as_path))?;
-        Ok(Built { library, files })
+        Ok(Built {
+            library,
+            files,
+            link_flags: Vec::new(),
+        })
     }
 }
 

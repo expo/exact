@@ -60,10 +60,47 @@ pub fn standalone_sdk(sdk: Option<&str>, device_build: bool) -> Result<SdkTarget
 pub fn standalone_plan(
     request: &exact_op::Request,
 ) -> Result<(SdkTarget, exact_op::Outcome), String> {
-    let sdk = standalone_sdk(
-        request.string("sdk"),
-        request.flag("unsigned") || request.string("sign-identity").is_some(),
-    )?;
+    let profile = request.string("profile").unwrap_or("direct");
+    let release = request.flag("release");
+    let planning = request.flag("plan");
+    let device_build = request.flag("unsigned") || request.string("sign-identity").is_some();
+    let sdk = match profile {
+        "direct" => standalone_sdk(request.string("sdk"), device_build)?,
+        "app-drop" => {
+            let sdk = SdkTarget::parse(request.string("sdk").unwrap_or("device"))
+                .map_err(|e| e.message)?;
+            if sdk != SdkTarget::Device {
+                return Err("An iOS app-drop build requires `--sdk device`.".into());
+            }
+            if !planning && !device_build {
+                return Err(format!(
+                    "Use `--unsigned` or `--sign-identity` with `--provisioning-profile` for `--profile app-drop`. {STANDALONE_BUILD}"
+                ));
+            }
+            sdk
+        }
+        "app-store" => {
+            if !release {
+                return Err("Use `--release` with `--profile app-store`.".into());
+            }
+            let sdk = SdkTarget::parse(request.string("sdk").unwrap_or("device"))
+                .map_err(|e| e.message)?;
+            if sdk != SdkTarget::Device {
+                return Err("An iOS App Store release requires `--sdk device`.".into());
+            }
+            if !planning && !device_build {
+                return Err(format!(
+                    "Use `--unsigned` or `--sign-identity` with `--provisioning-profile` for a source `--profile app-store` archive, or pass `--store-input` and `--expect`."
+                ));
+            }
+            sdk
+        }
+        other => {
+            return Err(format!(
+                "Unsupported iOS standalone profile `{other}`. Use `direct`, `app-drop`, or `app-store`."
+            ));
+        }
+    };
     if [
         "bundle-id",
         "version",
@@ -80,20 +117,31 @@ pub fn standalone_plan(
             "Standalone builds use the app.json identity. {STANDALONE_BUILD}"
         ));
     }
-    let release = request.flag("release");
     let flavor = if release { "release" } else { "development" };
     let mut result = serde_json::json!({
-        "target":"ios","release":release,"profile":"direct","flavor":flavor,"sdk":sdk.as_str(),
+        "target":"ios","release":release,"profile":profile,"flavor":flavor,"sdk":sdk.as_str(),
         "build_mode":"local-xcode","stampable":false,"distributable":false,
         "permits_native_code_ota":false,"privacy_manifest":null,"symbol_archive":null
     });
-    if request.flag("plan") {
+    if profile != "direct" {
+        result["format"] = serde_json::json!("ipa");
+    }
+    if planning {
         result["state"] = serde_json::json!("prepared");
     }
-    let text = format!(
-        "Link a standalone {} {flavor} bundle locally with Xcode.",
-        sdk.as_str()
-    );
+    let text = match profile {
+        "app-store" => {
+            "Link a standalone device release archive (.xcarchive) with symbols locally with Xcode."
+                .into()
+        }
+        "app-drop" => format!(
+            "Link a standalone device {flavor} IPA with symbols locally with Xcode."
+        ),
+        _ => format!(
+            "Link a standalone {} {flavor} bundle locally with Xcode.",
+            sdk.as_str()
+        ),
+    };
     Ok((sdk, exact_op::Outcome::new(result, text)))
 }
 
@@ -960,10 +1008,13 @@ fn scan_dir(
                 refuse("kotlin_app_code_unsupported", refusal);
                 continue;
             }
-            if matches!(s, "app.rs" | "app.c" | "app.swift") {
+            if matches!(
+                s,
+                "app.rs" | "app.c" | "app.cpp" | "app.zig" | "app.lsr" | "app.blood" | "app.swift"
+            ) {
                 refuse(
                     "rust_app_code_unsupported",
-                    format!("An app with {s} needs a standalone iOS build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source without a host pack, and add `--release` for a release."),
+                    format!("An app with {s} needs a standalone iOS build. Run `exact build ios --sdk simulator`, `exact build ios --sdk device --unsigned`, `--profile app-drop`, or `--profile app-store --release` from source without a host pack."),
                 );
                 continue;
             }
@@ -1346,6 +1397,7 @@ fn classify_plan(
     let column = template.parse_style_column()?;
     let mut links = exact_core_link::dynamic_window(column, template.has_image_reader())
         .with_clipboard_writer(template.clipboard_writer);
+    links.columns = Some(exact_core_link::apple_columns(false));
     links.native = Some(&const { NativeTables::DYNAMIC.with_vertical_text() });
     // Both templates use the UIKit player and the same style values.
     let relevant = |key: &str| core || key.starts_with("value.style.");

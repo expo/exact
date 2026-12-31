@@ -733,12 +733,27 @@ fn ios_app_code_check_and_build_plans_admit_valid_apps_and_refuse_unsupported_on
             "--release",
             "--plan",
         ][..],
+        &[
+            "build",
+            "ios",
+            "--profile",
+            "app-store",
+            "--release",
+            "--plan",
+        ][..],
+        &[
+            "build",
+            "ios",
+            "--profile",
+            "app-drop",
+            "--plan",
+        ][..],
     ] {
         let env = run(args);
         assert_eq!(env.verdict, Verdict::Pass, "{args:?}: {}", messages(&env));
     }
 
-    // A device build needs a signing choice.
+    // A prebuilt host pack is refused, and a device build without --unsigned / signing is refused.
     let ios_standalone = exact_apple_tool::build::app_code::ios_standalone("app.rs");
     for (args, expected) in [
         (
@@ -747,17 +762,6 @@ fn ios_app_code_check_and_build_plans_admit_valid_apps_and_refuse_unsupported_on
         ),
         (
             &["build", "ios", "--host-pack", "pack", "--plan"][..],
-            ios_standalone.as_str(),
-        ),
-        (
-            &[
-                "build",
-                "ios",
-                "--profile",
-                "app-store",
-                "--release",
-                "--plan",
-            ][..],
             ios_standalone.as_str(),
         ),
         (

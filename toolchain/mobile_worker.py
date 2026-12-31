@@ -83,14 +83,17 @@ def write_module(raw, proto, dest, meta):
             add_bytes(base, lib, (raw / lib).read_bytes())
             symbol = dest / release.symbol_path(lib)
             symbol.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(raw / "unstripped" / symbol.name, symbol)
+            rel_unstripped = raw / "unstripped" / lib.removeprefix("lib/")
+            unstripped_src = rel_unstripped if rel_unstripped.is_file() else raw / "unstripped" / symbol.name
+            shutil.copyfile(unstripped_src, symbol)
             debug = dest / release.debug_path(lib)
             debug.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(raw / release.debug_path(lib), debug)
             release.check_debug_metadata(symbol.read_bytes(), debug.read_bytes())
-        for path in sorted((raw / release.LIB).parent.glob("*.so")):
-            if path.relative_to(raw).as_posix() not in base.namelist():
-                add_bytes(base, path.relative_to(raw).as_posix(), path.read_bytes())
+        for path in sorted((raw / "lib").rglob("*.so")):
+            rel = path.relative_to(raw).as_posix()
+            if rel not in base.namelist():
+                add_bytes(base, rel, path.read_bytes())
     mapping = raw / "unstripped/mapping.txt"
     if mapping.exists():
         shutil.copyfile(mapping, dest / "symbols/mapping.txt")

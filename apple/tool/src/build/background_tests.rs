@@ -181,6 +181,7 @@ fn a_task_of_kind_module_reaches_its_handler_without_a_slot() {
         false,
         false,
         true,
+        false,
     );
     assert!(out.contains(serves), "{out}");
     assert!(!out.contains("(id: \"nights\""), "{out}");
@@ -195,6 +196,7 @@ fn a_task_of_kind_module_reaches_its_handler_without_a_slot() {
         false,
         false,
         true,
+        false,
     );
     assert!(!plain.contains("exactServeModuleTasks"), "{plain}");
     // Without a scheduled task the app starts no scheduler.
@@ -209,6 +211,7 @@ fn a_task_of_kind_module_reaches_its_handler_without_a_slot() {
         false,
         false,
         true,
+        false,
     );
     assert!(
         own.contains(serves) && !own.contains("exactStartBackgroundHost"),
@@ -299,6 +302,7 @@ fn a_press_of_an_activity_reaches_its_app_source_without_a_task() {
             false,
             false,
             true,
+            false,
         );
         assert!(out.contains("[\"fast\": \"answer\", ]"), "{out}");
         assert!(
@@ -406,6 +410,7 @@ fn emitted_background_hook_typechecks_against_ios_simulator_sdk_embedded_and_sep
                             false,
                             false,
                             true,
+                            false,
                         );
                         swift.push_str(crate::build::APP_UPLOAD_STUB);
                         swift.push_str(crate::build::APP_DOWNLOAD_STUB);

@@ -1,34 +1,42 @@
 //! Canonical digest pinning compiled app code across signed OTA updates (LLP 1172.014 E7).
 //!
 //! Editing `app.contract` UI/screens or `app.ts` leaves the digest unchanged so OTA updates apply
-//! while the compiled library in the binary stays intact. Editing the compiled source, its Cargo
-//! dependencies or local modules/headers, its grants, any Contract source signature/type it
-//! exports, or any `exact:app`/`exact:table` direct function changes the digest and refuses the
-//! update until a new binary ships.
+//! while the compiled library in the binary stays intact. Editing any compiled source file, its
+//! dependencies, local modules, headers, or `code.<lang>` configuration, its grants, any Contract
+//! source signature/type it exports, or any `exact:app`/`exact:table` direct function changes the
+//! digest and refuses the update until a new binary ships.
 
-use crate::{capabilities, cargo_toml, detect, direct, grants, Language};
+use crate::{capabilities, cargo_toml, code_config, detect_all, direct, grants, Language};
 use exact_plan::{Plan, TypeKind, TypesId, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const DOMAIN: &[u8] = b"exact.app-code.v1\0";
+const DOMAIN: &[u8] = b"exact.app-code.v2\0";
 
-/// Returns a 64-hex SHA-256 digest pinning the compiled app code and its ABI boundary with `plan`,
-/// or `Ok(None)` if `app` has no compiled app code file.
+const CONFIG_TARGETS: [&str; 8] = [
+    "",
+    "aarch64-apple-darwin",
+    "aarch64-apple-ios",
+    "aarch64-apple-watchos",
+    "aarch64-linux-android",
+    "x86_64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+    "wasm32-unknown-unknown",
+];
+
+/// Returns a 64-hex SHA-256 digest pinning every compiled app code file in `app` and its ABI
+/// boundary with `plan`, or `Ok(None)` if `app` has no compiled app code file.
 pub fn delivery_digest(
     app: &Path,
     plan: &Plan,
     manifest: &serde_json::Value,
 ) -> Result<Option<String>, String> {
-    let Some((lang, main_file)) = detect(app)? else {
+    let found = detect_all(app)?;
+    if found.is_empty() {
         return Ok(None);
-    };
-    let text =
-        fs::read_to_string(&main_file).map_err(|e| format!("{}: {e}", main_file.display()))?;
-    let mut exported = lang.sources_in(&text)?;
-    exported.sort();
+    }
 
     let mut hash = Sha256::new();
     let mut feed = |bytes: &[u8]| {
@@ -37,80 +45,123 @@ pub fn delivery_digest(
     };
 
     feed(DOMAIN);
-    feed(lang.id().as_bytes());
     feed(&capabilities::ABI_VERSION.to_le_bytes());
     feed(&Value::ENCODING_VERSION.to_le_bytes());
     feed(grants(manifest)?.as_bytes());
+    feed(&(found.len() as u64).to_le_bytes());
 
     let app_canon = app.canonicalize().unwrap_or_else(|_| app.to_path_buf());
-    match lang {
-        Language::Rust => {
-            let mut rust_files = BTreeMap::new();
-            collect_rust_modules(&app_canon, &main_file, &mut rust_files)?;
-            feed(&(rust_files.len() as u64).to_le_bytes());
-            for (rel, bytes) in &rust_files {
-                feed(rel.as_bytes());
-                feed(bytes);
-            }
-            let author = cargo_toml::load(app)?;
-            feed(&[u8::from(author.present)]);
-            if author.present {
-                let mut cargo_files = BTreeMap::new();
-                for path in &author.files {
-                    if path.is_file() {
-                        let key = display_rel(&app_canon, path);
-                        let bytes =
-                            fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-                        cargo_files.insert(key, bytes);
-                    }
-                    // For path dependencies (`<dep>/Cargo.toml`), include all `.rs` files in `<dep>`.
-                    if path.file_name().and_then(|n| n.to_str()) == Some("Cargo.toml")
-                        && path.parent().is_some_and(|p| p != app && p != app_canon)
-                    {
-                        if let Some(dep_root) = path.parent() {
-                            let prefix = display_rel(&app_canon, dep_root);
-                            collect_dir_ext(&prefix, dep_root, dep_root, "rs", &mut cargo_files)?;
+    let mut all_exported = BTreeSet::new();
+    let mut any_direct = false;
+
+    for (lang, main_file) in &found {
+        let text =
+            fs::read_to_string(main_file).map_err(|e| format!("{}: {e}", main_file.display()))?;
+        let mut exported = lang.sources_in(&text)?;
+        exported.sort();
+        for name in &exported {
+            all_exported.insert(name.clone());
+        }
+        any_direct |= lang.supports_direct();
+
+        feed(lang.id().as_bytes());
+        feed(&(exported.len() as u64).to_le_bytes());
+        for name in &exported {
+            feed(name.as_bytes());
+        }
+
+        match lang {
+            Language::Rust => {
+                let mut rust_files = BTreeMap::new();
+                collect_rust_modules(&app_canon, main_file, &mut rust_files)?;
+                feed(&(rust_files.len() as u64).to_le_bytes());
+                for (rel, bytes) in &rust_files {
+                    feed(rel.as_bytes());
+                    feed(bytes);
+                }
+                let author = cargo_toml::load(app)?;
+                feed(&[u8::from(author.present)]);
+                if author.present {
+                    let mut cargo_files = BTreeMap::new();
+                    for path in &author.files {
+                        if path.is_file() {
+                            let key = display_rel(&app_canon, path);
+                            let bytes =
+                                fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+                            cargo_files.insert(key, bytes);
+                        }
+                        if path.file_name().and_then(|n| n.to_str()) == Some("Cargo.toml")
+                            && path.parent().is_some_and(|p| p != app && p != app_canon)
+                        {
+                            if let Some(dep_root) = path.parent() {
+                                let prefix = display_rel(&app_canon, dep_root);
+                                collect_dir_ext(&prefix, dep_root, dep_root, "rs", &mut cargo_files)?;
+                            }
                         }
                     }
+                    feed(&(cargo_files.len() as u64).to_le_bytes());
+                    for (key, bytes) in &cargo_files {
+                        feed(key.as_bytes());
+                        feed(bytes);
+                    }
                 }
-                feed(&(cargo_files.len() as u64).to_le_bytes());
-                for (key, bytes) in &cargo_files {
-                    feed(key.as_bytes());
+            }
+            Language::C | Language::Cpp => {
+                let mut files = BTreeMap::new();
+                collect_c_includes(&app_canon, main_file, &mut files)?;
+                let cfg_json =
+                    collect_code_config(app, &app_canon, manifest, lang.id(), true, &mut files)?;
+                feed(cfg_json.as_bytes());
+                feed(&(files.len() as u64).to_le_bytes());
+                for (rel, bytes) in &files {
+                    feed(rel.as_bytes());
                     feed(bytes);
                 }
             }
-            let surface = direct::inspect(app)?;
-            feed(format!("{surface:?}").as_bytes());
-        }
-        Language::C => {
-            let mut c_files = BTreeMap::new();
-            collect_c_includes(&app_canon, &main_file, &mut c_files)?;
-            feed(&(c_files.len() as u64).to_le_bytes());
-            for (rel, bytes) in &c_files {
-                feed(rel.as_bytes());
-                feed(bytes);
+            Language::Zig => {
+                let mut files = BTreeMap::new();
+                collect_zig_imports(&app_canon, main_file, &mut files)?;
+                let cfg_json =
+                    collect_code_config(app, &app_canon, manifest, lang.id(), false, &mut files)?;
+                feed(cfg_json.as_bytes());
+                feed(&(files.len() as u64).to_le_bytes());
+                for (rel, bytes) in &files {
+                    feed(rel.as_bytes());
+                    feed(bytes);
+                }
+            }
+            Language::Laser | Language::Blood => {
+                let mut files = BTreeMap::new();
+                files.insert(display_rel(&app_canon, main_file), text.into_bytes());
+                let cfg_json =
+                    collect_code_config(app, &app_canon, manifest, lang.id(), false, &mut files)?;
+                feed(cfg_json.as_bytes());
+                feed(&(files.len() as u64).to_le_bytes());
+                for (rel, bytes) in &files {
+                    feed(rel.as_bytes());
+                    feed(bytes);
+                }
+            }
+            Language::Swift | Language::Kotlin => {
+                feed(lang.file_name().as_bytes());
+                feed(text.as_bytes());
             }
         }
-        Language::Swift | Language::Kotlin => {
-            feed(lang.file_name().as_bytes());
-            feed(text.as_bytes());
-        }
     }
 
-    // Exported names declared by the compiled file itself.
-    feed(&(exported.len() as u64).to_le_bytes());
-    for name in &exported {
-        feed(name.as_bytes());
+    feed(&[u8::from(any_direct)]);
+    if any_direct {
+        let surface = direct::inspect(app)?;
+        feed(format!("{surface:?}").as_bytes());
     }
 
-    // Active Contract source signatures answered by the compiled file.
-    let exported_set: BTreeSet<&str> = exported.iter().map(String::as_str).collect();
+    // Active Contract source signatures answered by any compiled file.
     let mut active: Vec<_> = plan
         .sources
         .iter()
         .filter(|row| {
             let name = plan.str(row.name);
-            exported_set.contains(name)
+            all_exported.contains(name)
                 && !exact_plan::runner_owned_source(name)
                 && plan.module_named(name).is_none()
                 && plan.fetch_named(name).is_none()
@@ -135,6 +186,66 @@ pub fn delivery_digest(
     Ok(Some(format!("{:x}", hash.finalize())))
 }
 
+fn collect_code_config(
+    app: &Path,
+    app_canon: &Path,
+    manifest: &serde_json::Value,
+    lang_id: &str,
+    scan_c_includes: bool,
+    files: &mut BTreeMap<String, Vec<u8>>,
+) -> Result<String, String> {
+    let section = manifest
+        .pointer(&format!("/code/{lang_id}"))
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
+    let canonical = serde_json::to_string(&section).unwrap_or_default();
+    if section.is_null() {
+        return Ok(canonical);
+    }
+    for target in CONFIG_TARGETS {
+        let cfg = code_config::load(app, lang_id, target)?;
+        for src in &cfg.sources {
+            if scan_c_includes {
+                collect_c_includes(app_canon, src, files)?;
+            } else {
+                insert_file(app_canon, src, files)?;
+            }
+        }
+        for inc_dir in &cfg.includes {
+            let prefix = display_rel(app_canon, inc_dir);
+            collect_dir_all(&prefix, inc_dir, inc_dir, files)?;
+        }
+        for dep in &cfg.libraries {
+            match dep {
+                code_config::LibraryDep::Archive(path) => insert_file(app_canon, path, files)?,
+                code_config::LibraryDep::Named { path, .. } => {
+                    if path.is_dir() {
+                        let prefix = display_rel(app_canon, path);
+                        collect_dir_all(&prefix, path, path, files)?;
+                    } else {
+                        insert_file(app_canon, path, files)?;
+                    }
+                }
+                code_config::LibraryDep::Framework(_) | code_config::LibraryDep::System(_) => {}
+            }
+        }
+    }
+    Ok(canonical)
+}
+
+fn insert_file(
+    app_canon: &Path,
+    path: &Path,
+    out: &mut BTreeMap<String, Vec<u8>>,
+) -> Result<(), String> {
+    let key = display_rel(app_canon, path);
+    if !out.contains_key(&key) {
+        let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        out.insert(key, bytes);
+    }
+    Ok(())
+}
+
 fn display_rel(root: &Path, path: &Path) -> String {
     let canon = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     canon
@@ -142,6 +253,42 @@ fn display_rel(root: &Path, path: &Path) -> String {
         .unwrap_or(&canon)
         .to_string_lossy()
         .replace('\\', "/")
+}
+
+fn collect_dir_all(
+    prefix: &str,
+    base: &Path,
+    dir: &Path,
+    out: &mut BTreeMap<String, Vec<u8>>,
+) -> Result<(), String> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Ok(());
+    };
+    let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
+    paths.sort();
+    for path in paths {
+        if path.is_dir() {
+            if matches!(
+                path.file_name().and_then(|n| n.to_str()),
+                Some("target" | ".git" | ".exact")
+            ) {
+                continue;
+            }
+            collect_dir_all(prefix, base, &path, out)?;
+        } else if path.is_file() {
+            let rel = path
+                .strip_prefix(base)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            let key = format!("{prefix}/{rel}");
+            if !out.contains_key(&key) {
+                let bytes = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+                out.insert(key, bytes);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn collect_dir_ext(
@@ -287,6 +434,41 @@ fn collect_c_includes(
     Ok(())
 }
 
+fn collect_zig_imports(
+    app_root: &Path,
+    file: &Path,
+    out: &mut BTreeMap<String, Vec<u8>>,
+) -> Result<(), String> {
+    let key = display_rel(app_root, file);
+    if out.contains_key(&key) {
+        return Ok(());
+    }
+    let bytes = fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    out.insert(key, bytes);
+    let Some(dir) = file.parent() else {
+        return Ok(());
+    };
+    let mut rest = text.as_str();
+    while let Some(idx) = rest.find("@import(\"") {
+        rest = &rest[idx + 9..];
+        let Some((spec, after)) = rest.split_once('"') else {
+            break;
+        };
+        rest = after;
+        if spec.ends_with(".zig") {
+            let candidate = dir.join(spec);
+            if candidate.is_file() {
+                let canon = candidate.canonicalize().unwrap_or(candidate);
+                if canon.starts_with(app_root) {
+                    collect_zig_imports(app_root, &canon, out)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn encode_type(plan: &Plan, ty: TypesId, depth: usize, out: &mut Vec<u8>) -> Result<(), String> {
     if depth > 64 {
         return Err("Compiled app code source type nests deeper than 64.".into());
@@ -402,5 +584,43 @@ mod tests {
         });
         let d_grant = delivery_digest(app, &p1, &manifest_grant).unwrap().unwrap();
         assert_ne!(d1, d_grant, "grant change must change digest");
+    }
+
+    #[test]
+    fn digest_covers_every_compiled_language_in_a_mixed_app() {
+        let temp = tempfile::tempdir().unwrap();
+        let app = temp.path();
+        let manifest = json!({ "app": { "id": "dev.exact.mix", "name": "Mix" } });
+        fs::write(
+            app.join("app.contract"),
+            "component App:\n  resource a = fromRs() as shape string\n  resource b = fromCpp() as shape string\n  resource c = fromZig() as shape string\n  view:\n    text a\n",
+        )
+        .unwrap();
+        fs::write(
+            app.join("app.rs"),
+            "use exact_app::Error;\n#[derive(Default)]\nstruct R;\nexact_app::export!(R: fromRs);\nimpl R { async fn from_rs(&self) -> Result<String, Error> { Ok(\"r1\".into()) } }\n",
+        )
+        .unwrap();
+        let cpp = "#include \"exact_types.hpp\"\nstruct C { exact::Task<std::string> fromCpp() { co_return \"c1\"; } };\nEXACT_EXPORT(C, fromCpp);\n";
+        fs::write(app.join("app.cpp"), cpp).unwrap();
+        let zig = "const exact = @import(\"exact_app\");\npub const exact_sources = .{\"fromZig\"};\npub const App = struct { pub fn fromZig(_: *App, call: *exact.Call) void { call.answer(\"z1\"); } };\n";
+        fs::write(app.join("app.zig"), zig).unwrap();
+
+        let mut b = PlanBuilder::new(0, 0);
+        let s = b.primitive(exact_plan::TypeKind::String);
+        b.source("fromRs", &[], s);
+        b.source("fromCpp", &[], s);
+        b.source("fromZig", &[], s);
+        let plan = b.finish().unwrap();
+
+        let d0 = delivery_digest(app, &plan, &manifest).unwrap().unwrap();
+        fs::write(app.join("app.cpp"), cpp.replace("c1", "c2")).unwrap();
+        let d_cpp = delivery_digest(app, &plan, &manifest).unwrap().unwrap();
+        assert_ne!(d0, d_cpp, "editing app.cpp in mixed app must change digest");
+        fs::write(app.join("app.cpp"), cpp).unwrap();
+
+        fs::write(app.join("app.zig"), zig.replace("z1", "z2")).unwrap();
+        let d_zig = delivery_digest(app, &plan, &manifest).unwrap().unwrap();
+        assert_ne!(d0, d_zig, "editing app.zig in mixed app must change digest");
     }
 }

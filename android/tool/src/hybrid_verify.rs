@@ -246,12 +246,12 @@ pub fn check_play_input(stage: &Path) -> Result<()> {
     native::check_stage(stage, receipt.as_deref(), |name, _| {
         sdk.dynamic_section(&stage.join(name), &format!("read {name} dynamic section"))
     })?;
-    jni::product(
-        &plan,
-        false,
-        &dex,
-        &dynamic_symbols(&sdk, &stage.join(HYBRID_LIB))?,
-    )
+    let hybrid_lib = if stage.join(HYBRID_LIB).is_file() {
+        stage.join(HYBRID_LIB)
+    } else {
+        stage.join("lib/armeabi-v7a/libexact_android.so")
+    };
+    jni::product(&plan, false, &dex, &dynamic_symbols(&sdk, &hybrid_lib)?)
 }
 
 fn descriptor_entry(

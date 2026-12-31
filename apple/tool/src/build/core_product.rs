@@ -203,6 +203,7 @@ impl Selected {
             }
             BuildAction::ModuleHost(..) | BuildAction::PhoneHost => (Some(Own::DynamicCore), false),
             BuildAction::LinkPath { core: true, .. }
+            | BuildAction::LinkPathWithDsym { .. }
             | BuildAction::SignPath { .. }
             | BuildAction::LinkSimulatorApp => (Some(Own::Core), false),
             BuildAction::LinkOwn(own) => (Some(*own), false),
@@ -456,7 +457,7 @@ impl Selected {
             resident || self.is_dynamic_core() || exact_core_plan::image_fade(plan);
         self.config.background_layers =
             resident || self.is_dynamic_core() || selection::background_layers(plan);
-        let uikit = !has_canvas && !origin && standalone_drawing(manifest, self.config.worlds);
+        let uikit = !has_canvas && !origin && standalone_drawing(manifest);
         let confirms_leave = exact_core_plan::confirms_leave(plan);
         if !uikit && confirms_leave {
             let (reason, remedy) = crate::admit::CONFIRM_LEAVE_REFUSAL;

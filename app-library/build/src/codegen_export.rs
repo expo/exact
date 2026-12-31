@@ -1,59 +1,30 @@
-//! Dispatch and export macro emission for `exact_types` (`__exact_try_source!`,
-//! `__exact_direct_fns!`, and `__exact_export!`).
+//! Rust dispatch and export macro template (`__exact_try_source!`, `__exact_direct_fns!`,
+//! and `__exact_export!`) over [`crate::ir::AppIr`].
 
-use super::{inline_enum_values, is_app_source, rust_type_expr, EnumIndex};
-use crate::direct::{AppDirectSurface, ExportDecl};
+use super::{inline_enum_values, rust_type_expr};
+use crate::ir::{AppIr, DirectParamIr, DirectReturnIr, SourceIr, SourceParamKind};
 use crate::rust_naming::{field_name, type_name};
-use exact_js_api::direct::{DirectParam, DirectReturn};
-use exact_plan::{Plan, SourcesRow};
-use exact_slab::flat_list_layout;
-use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-pub(super) fn emit_export_macros(
-    out: &mut String,
-    whole: &Plan,
-    dispatch: &Plan,
-    enums: &EnumIndex<'_>,
-    decl: &ExportDecl,
-    direct: &AppDirectSurface,
-) -> Result<(), String> {
-    let active: BTreeMap<&str, &SourcesRow> = dispatch
-        .sources
-        .iter()
-        .filter(|row| is_app_source(dispatch, dispatch.str(row.name)))
-        .map(|row| (dispatch.str(row.name), row))
-        .collect();
-
-    let mut inactive: BTreeSet<String> = BTreeSet::new();
-    for row in &whole.sources {
-        let name = whole.str(row.name);
-        if is_app_source(whole, name) && !active.contains_key(name) {
-            inactive.insert(name.to_owned());
-        }
-    }
-    for name in &decl.sources {
-        if !active.contains_key(name.as_str()) {
-            inactive.insert(name.clone());
-        }
-    }
-
+pub(super) fn emit_export_macros(out: &mut String, ir: &AppIr) -> Result<(), String> {
     out.push_str("#[doc(hidden)]\n#[macro_export]\nmacro_rules! __exact_try_source {\n");
-    for (&source_name, &row) in &active {
-        emit_active_source_arm(out, dispatch, enums, source_name, row)?;
-    }
-    for source_name in &inactive {
-        let method = field_name(source_name);
-        writeln!(
-            out,
-            "    ({source_name} => $app:ty, $tok:ident, $_source:expr, $_this:expr, $_args:expr, $_tables:expr) => {{{{\n        \
-                 #[allow(non_snake_case)]\n        \
-                 let $tok = <$app>::{method};\n        \
-                 let _ = $tok;\n        \
-                 ::core::option::Option::None::<::exact_app::__private::Answering>\n    \
-             }}}};"
-        )
-        .unwrap();
+    for src in &ir.sources {
+        if src.active {
+            emit_active_source_arm(out, src);
+        } else {
+            let method = field_name(&src.name);
+            writeln!(
+                out,
+                "    ({} => $app:ty, $tok:ident, $_source:expr, $_this:expr, $_args:expr, $_tables:expr) => {{{{\n        \
+                     #[allow(non_snake_case)]\n        \
+                     let $tok = <$app>::{method};\n        \
+                     let _ = $tok;\n        \
+                     ::core::option::Option::None::<::exact_app::__private::Answering>\n    \
+                 }}}};",
+                src.name
+            )
+            .unwrap();
+        }
     }
     out.push_str(
         "    ($other:ident => $app:ty, $tok:ident, $_source:expr, $_this:expr, $_args:expr, $_tables:expr) => {{\n        \
@@ -64,7 +35,7 @@ pub(super) fn emit_export_macros(
          }};\n}\n\n",
     );
 
-    emit_direct_macro(out, direct)?;
+    emit_direct_macro(out, ir);
 
     out.push_str(
         "#[doc(hidden)]\n#[macro_export]\nmacro_rules! __exact_export {\n    \
@@ -80,7 +51,7 @@ pub(super) fn emit_export_macros(
                      }\n            \
                      #[cfg(not(target_arch = \"wasm32\"))]\n            \
                      #[no_mangle]\n            \
-                     pub extern \"C\" fn exact_library_app(_: *const ::exact_app::abi::Platform) -> *const ::exact_app::abi::Library {\n                \
+                     pub extern \"C\" fn exact_library_rust(_: *const ::exact_app::abi::Platform) -> *const ::exact_app::abi::Library {\n                \
                          exact_app_library()\n            \
                      }\n            \
                      #[cfg(target_arch = \"wasm32\")]\n            \
@@ -122,7 +93,7 @@ pub(super) fn emit_export_macros(
                      }\n            \
                      #[cfg(not(target_arch = \"wasm32\"))]\n            \
                      #[no_mangle]\n            \
-                     pub extern \"C\" fn exact_library_app(_: *const ::exact_app::abi::Platform) -> *const ::exact_app::abi::Library {\n                \
+                     pub extern \"C\" fn exact_library_rust(_: *const ::exact_app::abi::Platform) -> *const ::exact_app::abi::Library {\n                \
                          exact_app_library()\n            \
                      }\n            \
                      #[cfg(target_arch = \"wasm32\")]\n            \
@@ -163,7 +134,7 @@ pub(super) fn emit_export_macros(
                      }\n            \
                      #[cfg(not(target_arch = \"wasm32\"))]\n            \
                      #[no_mangle]\n            \
-                     pub extern \"C\" fn exact_library_app(_: *const ::exact_app::abi::Platform) -> *const ::exact_app::abi::Library {\n                \
+                     pub extern \"C\" fn exact_library_rust(_: *const ::exact_app::abi::Platform) -> *const ::exact_app::abi::Library {\n                \
                          exact_app_library()\n            \
                      }\n            \
                      #[cfg(target_arch = \"wasm32\")]\n            \
@@ -175,38 +146,14 @@ pub(super) fn emit_export_macros(
     Ok(())
 }
 
-fn emit_active_source_arm(
-    out: &mut String,
-    plan: &Plan,
-    enums: &EnumIndex<'_>,
-    source_name: &str,
-    row: &SourcesRow,
-) -> Result<(), String> {
+fn emit_active_source_arm(out: &mut String, src: &SourceIr) {
+    let source_name = src.name.as_str();
     let method = field_name(source_name);
-    let returns_table = flat_list_layout(plan, row.ty).is_some();
-    let ret_ty = if returns_table {
-        let elem = plan.type_(row.ty).elem.ok_or("flat list missing elem")?;
-        let rec_ty = rust_type_expr(plan, enums, elem, "$crate::")?;
-        format!("::exact_app::Table<{rec_ty}>")
-    } else {
-        rust_type_expr(plan, enums, row.ty, "$crate::")?
+    let returns_table = src.ret_table.is_some();
+    let ret_ty = match &src.ret_table {
+        Some(table) => format!("::exact_app::Table<$crate::{}>", type_name(&table.name)),
+        None => rust_type_expr(src.ret.as_ref().expect("active source ret"), "$crate::"),
     };
-    let mut scalar_count = 0usize;
-    let mut table_count = 0usize;
-    let mut params = Vec::new();
-    for (idx, pid) in row.params.iter().enumerate() {
-        let pty = plan.source_params[pid.0 as usize].ty;
-        if flat_list_layout(plan, pty).is_some() {
-            let elem = plan.type_(pty).elem.ok_or("flat list missing elem")?;
-            let rec_ty = rust_type_expr(plan, enums, elem, "$crate::")?;
-            params.push((idx, format!("::exact_app::Table<{rec_ty}>"), true, pty));
-            table_count += 1;
-        } else {
-            let rty = rust_type_expr(plan, enums, pty, "$crate::")?;
-            params.push((idx, rty, false, pty));
-            scalar_count += 1;
-        }
-    }
 
     writeln!(
         out,
@@ -214,81 +161,86 @@ fn emit_active_source_arm(
              if $source == {source_name:?} {{\n            \
                  let __args = ::core::mem::take($args);\n            \
                  let __tables = ::core::mem::take($tables);\n            \
-                 if __args.len() != {scalar_count}usize || __tables.len() != {table_count}usize {{\n                \
+                 if __args.len() != {}usize || __tables.len() != {}usize {{\n                \
                      ::core::option::Option::Some(::std::boxed::Box::pin(async {{\n                    \
                          ::core::result::Result::Err(::exact_app::Error::code(\"E_ARGS\", \"wrong argument count for `{source_name}`\"))\n                \
                      }}) as ::exact_app::__private::Answering)\n            \
-                 }} else {{"
+                 }} else {{",
+        src.scalar_count, src.table_count
     )
     .unwrap();
 
-    if scalar_count > 0 {
+    if src.scalar_count > 0 {
         writeln!(out, "                let mut __args = __args.into_iter();").unwrap();
     }
-    if table_count > 0 {
+    if src.table_count > 0 {
         writeln!(
             out,
             "                let mut __tables = __tables.into_iter();"
         )
         .unwrap();
     }
-    let mut decode_ok = String::new();
-    for (idx, rty, is_table, pty) in &params {
-        if *is_table {
-            writeln!(
-                decode_ok,
-                "                let __a{idx}: {rty} = match ::exact_app::Table::from_raw(__tables.next().unwrap()) {{\n                    \
-                     ::core::result::Result::Ok(v) => v,\n                    \
-                     ::core::result::Result::Err(err) => return ::std::boxed::Box::pin(async move {{ ::core::result::Result::Err(err) }}) as ::exact_app::__private::Answering,\n                \
-                 }};"
-            )
-            .unwrap();
-        } else if let Some((allowed, optional)) = inline_enum_values(plan, enums, *pty) {
-            let check = if optional {
-                format!(
-                    "if let ::core::option::Option::Some(ref s) = v {{ if !{allowed:?}.contains(&s.as_str()) {{ return ::std::boxed::Box::pin(async {{ ::core::result::Result::Err(::exact_app::Error::code(\"E_ARGS\", \"bad enum argument for `{source_name}`\")) }}); }} }}"
-                )
-            } else {
-                format!(
-                    "if !{allowed:?}.contains(&v.as_str()) {{ return ::std::boxed::Box::pin(async {{ ::core::result::Result::Err(::exact_app::Error::code(\"E_ARGS\", \"bad enum argument for `{source_name}`\")) }}); }}"
-                )
-            };
-            writeln!(
-                decode_ok,
-                "                let __a{idx}: {rty} = match <{rty} as ::exact_app::__private::ContractValue>::from_value(&__args.next().unwrap()) {{\n                    \
-                     ::core::option::Option::Some(v) => {{ {check} v }}\n                    \
-                     ::core::option::Option::None => return ::std::boxed::Box::pin(async {{\n                        \
-                         ::core::result::Result::Err(::exact_app::Error::code(\"E_ARGS\", \"wrong argument type for `{source_name}`\"))\n                    \
-                     }}) as ::exact_app::__private::Answering,\n                \
-                 }};"
-            )
-            .unwrap();
-        } else {
-            writeln!(
-                decode_ok,
-                "                let __a{idx}: {rty} = match <{rty} as ::exact_app::__private::ContractValue>::from_value(&__args.next().unwrap()) {{\n                    \
-                     ::core::option::Option::Some(v) => v,\n                    \
-                     ::core::option::Option::None => return ::std::boxed::Box::pin(async {{\n                        \
-                         ::core::result::Result::Err(::exact_app::Error::code(\"E_ARGS\", \"wrong argument type for `{source_name}`\"))\n                    \
-                     }}) as ::exact_app::__private::Answering,\n                \
-                 }};"
-            )
-            .unwrap();
-        }
-    }
-    out.push_str(&decode_ok);
 
-    let sig_params: String = params
-        .iter()
-        .map(|(idx, rty, _, _)| format!(", __a{idx}: {rty}"))
-        .collect();
-    let call_args: String = params
-        .iter()
-        .map(|(idx, _, _, _)| format!(", __a{idx}"))
-        .collect();
-    // Binding `$tok` keeps rustc's error span on the source name in `exact_app::export!` in `app.rs`.
+    let mut sig_params = String::new();
+    let mut call_args = String::new();
+    for p in &src.params {
+        let idx = p.index;
+        let rty = match &p.kind {
+            SourceParamKind::Table { record, .. } => {
+                let rty = format!("::exact_app::Table<$crate::{}>", type_name(record));
+                writeln!(
+                    out,
+                    "                let __a{idx}: {rty} = match ::exact_app::Table::from_raw(__tables.next().unwrap()) {{\n                    \
+                         ::core::result::Result::Ok(v) => v,\n                    \
+                         ::core::result::Result::Err(err) => return ::std::boxed::Box::pin(async move {{ ::core::result::Result::Err(err) }}) as ::exact_app::__private::Answering,\n                \
+                     }};"
+                )
+                .unwrap();
+                rty
+            }
+            SourceParamKind::Value(ty) => {
+                let rty = rust_type_expr(ty, "$crate::");
+                if let Some((allowed, optional)) = inline_enum_values(ty) {
+                    let check = if optional {
+                        format!(
+                            "if let ::core::option::Option::Some(ref s) = v {{ if !{allowed:?}.contains(&s.as_str()) {{ return ::std::boxed::Box::pin(async {{ ::core::result::Result::Err(::exact_app::Error::code(\"E_ARGS\", \"bad enum argument for `{source_name}`\")) }}); }} }}"
+                        )
+                    } else {
+                        format!(
+                            "if !{allowed:?}.contains(&v.as_str()) {{ return ::std::boxed::Box::pin(async {{ ::core::result::Result::Err(::exact_app::Error::code(\"E_ARGS\", \"bad enum argument for `{source_name}`\")) }}); }}"
+                        )
+                    };
+                    writeln!(
+                        out,
+                        "                let __a{idx}: {rty} = match <{rty} as ::exact_app::__private::ContractValue>::from_value(&__args.next().unwrap()) {{\n                    \
+                             ::core::option::Option::Some(v) => {{ {check} v }}\n                    \
+                             ::core::option::Option::None => return ::std::boxed::Box::pin(async {{\n                        \
+                                 ::core::result::Result::Err(::exact_app::Error::code(\"E_ARGS\", \"wrong argument type for `{source_name}`\"))\n                    \
+                             }}) as ::exact_app::__private::Answering,\n                \
+                         }};"
+                    )
+                    .unwrap();
+                } else {
+                    writeln!(
+                        out,
+                        "                let __a{idx}: {rty} = match <{rty} as ::exact_app::__private::ContractValue>::from_value(&__args.next().unwrap()) {{\n                    \
+                             ::core::option::Option::Some(v) => v,\n                    \
+                             ::core::option::Option::None => return ::std::boxed::Box::pin(async {{\n                        \
+                                 ::core::result::Result::Err(::exact_app::Error::code(\"E_ARGS\", \"wrong argument type for `{source_name}`\"))\n                    \
+                             }}) as ::exact_app::__private::Answering,\n                \
+                         }};"
+                    )
+                    .unwrap();
+                }
+                rty
+            }
+        };
+        write!(sig_params, ", __a{idx}: {rty}").unwrap();
+        write!(call_args, ", __a{idx}").unwrap();
+    }
+
     let method_call = if method == source_name {
-        match params.len() {
+        match src.params.len() {
             0 => "let $tok = __app; let $tok = $tok.$tok(); $tok".to_owned(),
             1 => "let $tok = __a0; let $tok = __app.$tok($tok); $tok".to_owned(),
             n => {
@@ -304,7 +256,7 @@ fn emit_active_source_arm(
             }
         }
     } else {
-        match params.len() {
+        match src.params.len() {
             0 => format!("let $tok = __app; let $tok = $tok.{method}(); $tok"),
             1 => format!("let $tok = __a0; let $tok = __app.{method}($tok); $tok"),
             n => {
@@ -344,49 +296,43 @@ fn emit_active_source_arm(
      }}\n    }}}};"
     )
     .unwrap();
-    Ok(())
 }
 
-fn emit_direct_macro(out: &mut String, surface: &AppDirectSurface) -> Result<(), String> {
+fn emit_direct_macro(out: &mut String, ir: &AppIr) {
     out.push_str("#[doc(hidden)]\n#[macro_export]\nmacro_rules! __exact_direct_fns {\n");
-    if surface.functions.is_empty() {
+    if ir.direct_functions.is_empty() {
         out.push_str(
             "    ($($direct:ident),*) => {\n        \
                  const __EXACT_DIRECT_DIGESTS: &[(&::core::primitive::str, &::core::primitive::str)] = &[];\n        \
                  const __EXACT_DIRECT_FUNCTIONS: &[::exact_app::__private::Function] = &[];\n    \
              };\n}\n\n",
         );
-        return Ok(());
+        return;
     }
 
     let mut wrappers = String::new();
     let mut fn_ptrs = String::new();
     let mut digests = String::new();
-    for ((func, &is_fallible), owned_params) in surface
-        .functions
-        .iter()
-        .zip(&surface.fallible)
-        .zip(&surface.owned_table_params)
-    {
+    for func in &ir.direct_functions {
         let name = &func.name;
         let (ret_ty, write_out) = match &func.ret {
-            DirectReturn::Number => (
+            DirectReturnIr::Number => (
                 "::core::primitive::f64".to_owned(),
                 "unsafe { out.cast::<::core::primitive::f64>().write(v) }".to_owned(),
             ),
-            DirectReturn::Bool => (
+            DirectReturnIr::Bool => (
                 "::core::primitive::bool".to_owned(),
                 "unsafe { out.cast::<::core::primitive::bool>().write(v) }".to_owned(),
             ),
-            DirectReturn::Record { name, .. } => {
+            DirectReturnIr::Record { name, .. } => {
                 let ty = format!("$crate::{}", type_name(name));
                 (
                     ty.clone(),
                     format!("unsafe {{ out.cast::<{ty}>().write(v) }}"),
                 )
             }
-            DirectReturn::Table(s) => {
-                let ty = format!("::exact_app::Table<$crate::{}>", type_name(&s.name));
+            DirectReturnIr::Table { record, .. } => {
+                let ty = format!("::exact_app::Table<$crate::{}>", type_name(record));
                 (
                     ty,
                     "unsafe { out.cast::<::exact_app::abi::View>().write(v.into_direct_view()) }"
@@ -394,7 +340,7 @@ fn emit_direct_macro(out: &mut String, surface: &AppDirectSurface) -> Result<(),
                 )
             }
         };
-        let fn_ret = if is_fallible {
+        let fn_ret = if func.fallible {
             format!("::core::result::Result<{ret_ty}, ::core::primitive::i32>")
         } else {
             ret_ty.clone()
@@ -402,9 +348,9 @@ fn emit_direct_macro(out: &mut String, surface: &AppDirectSurface) -> Result<(),
         let (mut lts, mut param_tys, mut reads) = (Vec::new(), Vec::new(), String::new());
         for (i, p) in func.params.iter().enumerate() {
             match p {
-                DirectParam::Table(s) => {
-                    let rname = type_name(&s.name);
-                    if owned_params.get(i).copied().unwrap_or(false) {
+                DirectParamIr::Table { record, owned, .. } => {
+                    let rname = type_name(record);
+                    if *owned {
                         param_tys.push(format!("::exact_app::Table<$crate::{rname}>"));
                         writeln!(
                             reads,
@@ -422,7 +368,7 @@ fn emit_direct_macro(out: &mut String, surface: &AppDirectSurface) -> Result<(),
                         .unwrap();
                     }
                 }
-                DirectParam::Number => {
+                DirectParamIr::Number => {
                     param_tys.push("::core::primitive::f64".into());
                     writeln!(
                         reads,
@@ -430,7 +376,7 @@ fn emit_direct_macro(out: &mut String, surface: &AppDirectSurface) -> Result<(),
                     )
                     .unwrap();
                 }
-                DirectParam::Bool => {
+                DirectParamIr::Bool => {
                     param_tys.push("::core::primitive::bool".into());
                     writeln!(
                         reads,
@@ -438,7 +384,7 @@ fn emit_direct_macro(out: &mut String, surface: &AppDirectSurface) -> Result<(),
                     )
                     .unwrap();
                 }
-                DirectParam::String => {
+                DirectParamIr::String => {
                     let lt = format!("'a{}", lts.len());
                     param_tys.push(format!("&{lt} ::core::primitive::str"));
                     lts.push(lt);
@@ -464,7 +410,7 @@ fn emit_direct_macro(out: &mut String, surface: &AppDirectSurface) -> Result<(),
             .map(|i| format!("a{i}"))
             .collect::<Vec<_>>()
             .join(", ");
-        let call = if is_fallible {
+        let call = if func.fallible {
             format!("{name}({call_args})")
         } else {
             format!("::core::result::Result::Ok({name}({call_args}))")
@@ -493,7 +439,7 @@ fn emit_direct_macro(out: &mut String, surface: &AppDirectSurface) -> Result<(),
             "            ::exact_app::__private::Function(__exact_direct_{name} as ::exact_app::abi::DirectFn as *const ::core::ffi::c_void),"
         )
         .unwrap();
-        write!(digests, "({:?}, {:?}), ", name, func.digest()).unwrap();
+        write!(digests, "({:?}, {:?}), ", name, func.digest).unwrap();
     }
 
     writeln!(
@@ -503,8 +449,7 @@ fn emit_direct_macro(out: &mut String, surface: &AppDirectSurface) -> Result<(),
              static __EXACT_DIRECT_FUNCTIONS_DATA: [::exact_app::__private::Function; {}] = [\n{fn_ptrs}        ];\n        \
              const __EXACT_DIRECT_FUNCTIONS: &[::exact_app::__private::Function] = &__EXACT_DIRECT_FUNCTIONS_DATA;\n    \
          }};\n}}\n",
-        surface.functions.len()
+        ir.direct_functions.len()
     )
     .unwrap();
-    Ok(())
 }

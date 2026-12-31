@@ -110,9 +110,9 @@ pub(super) fn compile_for_build(
     }
     contract::check_plan_target(plan, "ios", Some(map), source).map_err(compiler_error)?;
     match compiled {
-        PortCompiled::Ordinary(plan, map) => {
+        PortCompiled::Ordinary(mut plan, map) => {
             reject_if!(qualify => "origin qualification requires a collection envelope".into());
-            let mut plan = fixed_answers(map.compiled_app_root(), plan)
+            admit_ordinary(&plan)
                 .map_err(|why| Failure::finding(why, &["exact", "check", "ios"]))?;
             crate::admit::select_scroll_views(&mut plan, &map);
             Ok(((plan, map), None))
@@ -122,19 +122,14 @@ pub(super) fn compile_for_build(
     }
 }
 
-/// Resolve the sources an ordinary iOS product can answer before checking or building it.
-pub fn fixed_answers(app: &Path, plan: Plan) -> std::result::Result<Plan, String> {
-    use exact_static_web::rust_snapshot;
-
-    if let Some(source) = plan.account_call() {
-        return Err(format!(
+/// Refuse account calls, which only a collection's origin can answer.
+pub fn admit_ordinary(plan: &Plan) -> std::result::Result<(), String> {
+    match plan.account_call() {
+        Some(source) => Err(format!(
             "On iOS, `{source}()` requires an origin collection with `partition account keep-sealed`. Display its rows in a virtualized list and build the standalone app, or remove the account calls."
-        ));
+        )),
+        None => Ok(()),
     }
-    if let Some(folded) = rust_snapshot::fold_app_code(app, &plan)? {
-        return Ok(folded);
-    }
-    Ok(plan)
 }
 
 pub(super) fn admit_mapped(
@@ -181,7 +176,7 @@ pub(super) fn select_collection(
     reject_if!(compiled.map.admitted_manifest().is_some_and(|(m, _)| m.frame_health_core()) =>
         at_collection("The iOS collection host cannot collect frame_health. \
             Set frame_health.mode to \"off\" in app.json.".into()));
-    super::app_code::detect_for(&compiled.directory, super::app_code::Host::Ios)
+    super::app_code::detect_all_for(&compiled.directory, super::app_code::Host::Ios)
         .map_err(at_collection)?;
     let account = super::account_origin::select_for(&compiled.directory, &compiled.plan, true)
         .map_err(at_collection)?;

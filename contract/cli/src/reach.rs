@@ -80,12 +80,18 @@ pub(crate) fn from_manifest(
                 if exact_library_build::file(app_root).is_some()
                     && !app_root.join("app.ts").is_file()
                 {
-                    let file = exact_library_build::detect(app_root)
+                    let files = exact_library_build::detect_all(app_root)
                         .ok()
-                        .flatten()
-                        .map_or(exact_library_build::FILE, |(lang, _)| lang.file_name());
+                        .filter(|v| !v.is_empty())
+                        .map(|v| {
+                            v.into_iter()
+                                .map(|(lang, _)| lang.file_name())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        })
+                        .unwrap_or_else(|| exact_library_build::FILE.to_owned());
                     return Err(error(format!(
-                        "Remove dataActor from app.json, or move its sources to app.ts; a data actor is for app.ts ({file} keeps its own state)."
+                        "Remove dataActor from app.json, or move its sources to app.ts; a data actor is for app.ts ({files} keeps its own state)."
                     )));
                 }
                 return Err(error(format!(

@@ -433,4 +433,127 @@ component App:
             assert!(extras.surfaces.is_some());
         }
     }
+
+    #[test]
+    fn multi_language_compiled_apps_combine_on_linux() {
+        for (file, code) in [
+            ("app.cpp", "EXACT_EXPORT(App, fromLang);\n"),
+            ("app.zig", "pub const exact_sources = .{\"fromLang\"};\n"),
+            ("app.lsr", "const EXACT_SOURCES = \"fromLang\"\n"),
+            ("app.blood", "pub const EXACT_SOURCES: str = \"fromLang\"\n"),
+        ] {
+            // 1. Collection + compiled file.
+            {
+                let dir = tempfile::tempdir().unwrap();
+                let root = dir.path();
+                std::fs::write(
+                    root.join("app.json"),
+                    r#"{"app":{"id":"org.example.lincol","name":"LinCol"}}"#,
+                )
+                .unwrap();
+                std::fs::write(
+                    root.join("app.contract"),
+                    r#"type Note = { id: string, title: string }
+collection notes: Note key id origin:
+  order (id)
+component App:
+  resource g = fromLang() as shape string
+  view:
+    column:
+      text g
+      list virtualized=true height=200 estimated-item-height=40:
+        for n in notes:
+          row height=40:
+            text n.title
+"#,
+                )
+                .unwrap();
+                std::fs::write(root.join(file), code).unwrap();
+                let (app, _plan, _extras) = super::super::compile(root, false, None)
+                    .unwrap_or_else(|e| panic!("{file} collection: {e}"));
+                assert!(app.app_code.is_some(), "{file}");
+            }
+
+            // 2. Signed updates (`delivery.json`) + compiled file.
+            {
+                let dir = tempfile::tempdir().unwrap();
+                let root = dir.path();
+                let root_text = signed_root("org.example.linupd", "stable");
+                std::fs::write(
+                    root.join("app.json"),
+                    r#"{"app":{"id":"org.example.linupd","name":"LinUpd"},"host":{"linux":{"updates":{"mode":"nextLaunch"}}}}"#,
+                )
+                .unwrap();
+                std::fs::write(
+                    root.join("delivery.json"),
+                    serde_json::json!({
+                        "domain": "org.example.linupd",
+                        "channel": "stable",
+                        "origin": "https://updates.example.com",
+                        "root_version": 1,
+                        "root_text": root_text,
+                        "target": "linux",
+                        "runtime_abi": 1,
+                        "plan_format": exact_plan::FORMAT_VERSION,
+                        "schema_version": 1
+                    })
+                    .to_string(),
+                )
+                .unwrap();
+                std::fs::write(
+                    root.join("app.contract"),
+                    "component App:\n  resource g = fromLang() as shape string\n  view:\n    text g\n",
+                )
+                .unwrap();
+                std::fs::write(root.join(file), code).unwrap();
+                let release = exact_linux_api::delivery::Release {
+                    version: "1.0.0",
+                    build_number: None,
+                };
+                let (app, _plan, extras) = super::super::compile(root, false, Some(release))
+                    .unwrap_or_else(|e| panic!("{file} updates: {e}"));
+                assert!(app.app_code.is_some(), "{file}");
+                assert!(extras.updates.is_some(), "{file}");
+            }
+
+            // 3. Surfaces + native module + compiled file.
+            {
+                let dir = tempfile::tempdir().unwrap();
+                let root = dir.path();
+                std::fs::create_dir_all(root.join("modules/meter/linux")).unwrap();
+                std::fs::write(
+                    root.join("modules/meter/module.contract"),
+                    "module:\n  async read(name: string) -> string\n",
+                )
+                .unwrap();
+                std::fs::write(root.join("modules/meter/linux/lib.rs"), "// double").unwrap();
+                std::fs::write(
+                    root.join("app.json"),
+                    r#"{"app":{"id":"org.example.linmod","name":"LinMod"},"packages":["local/meter"],"surfaces":{"meter":"meter::Meter"}}"#,
+                )
+                .unwrap();
+                std::fs::write(
+                    root.join("app.contract"),
+                    r#"use read from "local/meter"
+component App:
+  resource g = fromLang() as shape string
+  mutation m as shape string
+  action go:
+    send m = read(name="a")
+  view:
+    column:
+      text g
+      canvas surface=meter width=100 height=40
+      button "Go" press=go
+"#,
+                )
+                .unwrap();
+                std::fs::write(root.join(file), code).unwrap();
+                let (app, _plan, extras) = super::super::compile(root, false, None)
+                    .unwrap_or_else(|e| panic!("{file} modules: {e}"));
+                assert!(app.app_code.is_some(), "{file}");
+                assert!(extras.surfaces.is_some(), "{file}");
+            }
+        }
+    }
 }

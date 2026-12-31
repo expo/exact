@@ -2,7 +2,7 @@
 
 An app's `app.rs` holds Rust functions that Contract calls by name, as it calls the functions of [`app.ts`](typescript.md). Exact compiles the file to machine code for a Mac, an iPhone, an Apple Watch, widgets, Android, Linux and Windows, and to WebAssembly on the web. An app with `app.rs` and no `app.ts` contains no JavaScript engine.
 
-Use it when you want Rust's speed, its types or its crates, or when Rust is the language you prefer. An app can have both files, and each function lives in one of them.
+Use it when you want Rust's speed, its types or its crates, or when Rust is the language you prefer. An app can combine `app.rs` with `app.ts` and other compiled languages such as [`app.c`](c.md), [`app.cpp`](cpp.md), [`app.zig`](zig.md), [`app.lsr`](laser-s.md), and [`app.blood`](blood.md); each source or direct function lives in one file.
 
 `app.rs` changes only with a new release of the app. If a function has to change in an [update over the air](../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates), write that function in `app.ts`.
 
@@ -402,7 +402,9 @@ WidgetKit enforces its own operating-system limits on every widget extension:
 
 ### Answers fixed at build time
 
-For web pages rendered at build time (`render=build` or `web.url_states`) and for first-frame baking, Exact compiles `app.rs` for the build machine and calls its pure sources natively during the build. A source that sends an HTTP request, reads the system clock, or keeps state between calls is never fixed silently: build-time web rendering refuses it with the reason, and native hosts leave it live at runtime.
+For web pages rendered at build time (`render=build` or `web.url_states`), Exact compiles `app.rs` for the build machine and calls its sources during the build. It refuses a source that sends an HTTP request, keeps state between calls, or names a clock such as `SystemTime::now()`. It cannot notice code that asks the system in another way, for example through a crate that reads a file or the time: the page would keep the build machine's answer. Render such a page on the client.
+
+Everywhere else, `app.rs` runs on the person's own device, also when its answers never change.
 
 ### Combining `app.rs` with other Exact features
 
@@ -411,10 +413,16 @@ For web pages rendered at build time (`render=build` or `web.url_states`) and fo
 - **Collections:** Declare `collection` beside `app.rs` on macOS, iOS, Android, Linux, and `exact test`. Rust sources read collection rows and answer mutations that Contract writes back through the engine, without requiring `app.ts`.
 - **Canvases and drawings:** Combine `app.rs` with 2D `export_draw!` crates, Rust 3D `worlds`, `surfaces`, `@exact/shader` on the web, and `host.linux.drawing` on Linux.
 - **Signed updates:** Use `delivery.json` (and `host.linux.updates` on Linux) beside `app.rs`. Updates replace Contract screens and `app.ts` over the air while keeping the installed compiled library; Exact pins the compiled library's source, exported types, grants, and dependencies by digest (LLP 1172.014 E7) and refuses any update that requires a different compiled library.
-- **Background tasks and live activities:** Declare `background_tasks` and live activity `press` handlers answered directly by `app.rs` on iOS without linking a JavaScript engine.
+- **Background tasks and live activities:** Declare `background_tasks` and live activity `press` handlers answered directly by `app.rs` on iOS without linking a JavaScript engine. Compiled handlers get the app's `net.fetch` grants in both background tasks and live activity presses, and combine with `delivery.json` signed updates (receiving the active delivered plan).
 - **Modules:** Combine `app.rs` with native `modules/`, `rust.module.package` query crates, web `modules: ["app-sources"]`, and `host.macos.store` (`store.rs`). Each source belongs to one owner.
 - **Data actors:** Use `dataActor` in `app.ts` beside `app.rs` (including direct `exact:app` and `exact:table` calls) on macOS, iOS, the web, and `exact test`.
 - **Build-time web pages:** Mix `render=build` routes backed by pure `app.rs` sources with `render=client` routes backed by impure `app.rs` sources in the same web app.
+
+### Publishing to app stores
+
+- **iOS App Store and App Drop:** `exact build ios --release --profile app-store` (from source or via `toolchain/mobile_worker.py ios` and `--store-input`) and `exact build ios --profile app-drop` link compiled app code into an `.xcarchive` or `.ipa` and preserve its DWARF line-table symbols in `.app.dSYM` and `symbols.zip`.
+- **Google Play:** `toolchain/mobile_worker.py android` and `exact build android --release --profile play --store-input ...` package a 16 KiB-aligned `libexact_app_code.so` and unstripped `.dbg` symbol metadata in the `.aab` and `symbols.zip` for every ABI declared in `host.android.abis` (`arm64-v8a`, `armeabi-v7a`).
+- **Mac App Store:** `exact build macos --release --profile app-store` statically links compiled app code (no nested `AppCode.dylib`), extracts compiled library DWARF into `.dSYM.zip`, and applies the App Sandbox with `com.apple.security.network.client` only when `net.fetch` is granted (without `network.server`).
 
 ### Platform and packaging limits
 

@@ -41,7 +41,9 @@ use layout::driver;
 pub use layout::layout_link;
 mod lengths;
 mod links;
-pub use links::{android_accounts, dynamic, dynamic_images, ios_target, DYNAMIC, STATUS_COLUMNS};
+pub use links::{
+    android_accounts, apple_columns, dynamic, dynamic_images, ios_target, DYNAMIC, STATUS_COLUMNS,
+};
 #[cfg(not(exact_core_product))]
 pub use links::{authored, lenient, VISIBILITY_COLUMNS};
 use links::{
@@ -83,7 +85,7 @@ mod terminal;
 pub mod tier2;
 
 pub use development::{
-    apple_development, apple_window, development, dynamic_window, split_readers,
+    apple_development, apple_window, development, drawing_window, dynamic_window, split_readers,
     DATA as DEVELOPMENT_SOURCES,
 };
 pub use fonts::*;
@@ -166,6 +168,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         swipe_groups: authored_swipes(plan),
         dials: plan.has_dials(),
         action_calls: calls_actions(plan),
+        bottom_bar: exact_core_plan::has_bottom_bar(plan),
     }
 }
 
@@ -362,7 +365,11 @@ fn link_product<const EMIT: bool>(
     }
     native::require_presenters(p, native_target)?;
     let any = matches!(reach, Reach::Expressions | Reach::Development);
-    let visible = android && exact_core_plan::visibility::selected(used) && canvas_visibility(p);
+    let visible = matches!(
+        host,
+        AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::AndroidCanvas
+    ) && exact_core_plan::visibility::selected(used)
+        && canvas_visibility(p);
     let session = visible
         || reach == Reach::Expressions
         || exact_core_plan::needs_session(p, used, base_links.opcodes);
@@ -518,6 +525,9 @@ fn link_product<const EMIT: bool>(
     }
     if any || p.chooses_locale() {
         out.push_str(exact_plan::code_links::LOCALE_CHOICE);
+    }
+    if any || exact_core_plan::has_bottom_bar(p) {
+        out.push_str(exact_plan::code_links::BOTTOM_BAR);
     }
     if any || authored_swipes(p) {
         out.push_str(exact_plan::code_links::SWIPE_GROUPS);
@@ -820,7 +830,11 @@ fn link_product<const EMIT: bool>(
         let base = if panels { "TAB_COLUMNS" } else { "COLUMNS" };
         own = format!("exact_core_plan::ColumnLink {{ {own}..exact_core_plan::{base} }}");
         if visible {
-            own.push_str(".with_canvas_visibility()");
+            own.push_str(if android {
+                ".with_canvas_visibility()"
+            } else {
+                ".with_apple_visibility()"
+            });
         }
         own = match placed {
             true => format!("Some(&const {{ {own}.with_status_items() }})"),

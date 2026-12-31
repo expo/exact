@@ -11,14 +11,12 @@ use std::{
 };
 use swift_hooks::swift;
 
-/// App surfaces share the GPU archive with games but keep the app's UIKit session.
-pub(crate) fn standalone_drawing(manifest: &serde_json::Value, gpu: bool) -> bool {
-    let declared = |key: &str| {
-        manifest[key]
-            .as_object()
-            .is_some_and(|rows| !rows.is_empty())
-    };
-    !gpu || (declared("surfaces") && !declared("worlds"))
+/// App surfaces and shader canvases share the GPU archive with games but keep the app's UIKit
+/// session.
+pub(crate) fn standalone_drawing(manifest: &serde_json::Value) -> bool {
+    manifest["worlds"]
+        .as_object()
+        .is_none_or(|rows| rows.is_empty())
 }
 
 pub fn prebuild(simulator: bool) -> Result<()> {
@@ -209,8 +207,8 @@ fn build_at(
         session_archive,
     };
     match action {
-        BuildAction::SignPath { out, prepare } => {
-            actor::signed_product(inputs, out, prepare, products).map(Some)
+        BuildAction::SignPath { out, dsym, prepare } => {
+            actor::signed_product(inputs, out, dsym, prepare, products).map(Some)
         }
         _ => product_build::link(inputs, action),
     }

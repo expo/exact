@@ -1,6 +1,6 @@
 //! Native libraries of Android archives in a package. The receipt names each one and its content.
 
-use super::{delivery, elf, game, native_views, sounds, uniform, widgets, HYBRID_LIB, SURFACE_LIB};
+use super::{elf, game, native_views};
 use crate::{native_views::library, Result};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -67,24 +67,36 @@ pub(super) fn check_stage(
     receipt: Option<&[u8]>,
     needed: impl Fn(&str, &[u8]) -> Result<String>,
 ) -> Result<()> {
-    let error = |e: std::io::Error| format!("Cannot read {DIR}: {e}");
+    let lib_root = stage.join("lib");
+    let error = |e: std::io::Error| format!("Cannot read lib/: {e}");
+    let own_names = [
+        "libexact_android.so",
+        "libexact_surface.so",
+        "libexact_delivery.so",
+        "libexact_uniform.so",
+        "libexact_sounds.so",
+        "libexact_widget.so",
+        "libexact_app_code.so",
+    ];
     let mut files = BTreeMap::new();
-    for entry in std::fs::read_dir(stage.join(DIR)).map_err(error)? {
-        let entry = entry.map_err(error)?;
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let path = format!("{DIR}{name}");
-        let own = [
-            HYBRID_LIB,
-            SURFACE_LIB,
-            delivery::LIB,
-            uniform::LIB,
-            sounds::LIB,
-            widgets::LIB,
-            crate::app_code::LIB,
-        ]
-        .contains(&path.as_str());
-        if !own && !library::is_library(&path) {
-            files.insert(name, std::fs::read(entry.path()).map_err(error)?);
+    for abi_entry in std::fs::read_dir(&lib_root).map_err(error)? {
+        let abi_entry = abi_entry.map_err(error)?;
+        if !abi_entry.file_type().map_err(error)?.is_dir() {
+            continue;
+        }
+        let abi = abi_entry.file_name().to_string_lossy().into_owned();
+        for entry in std::fs::read_dir(abi_entry.path()).map_err(error)? {
+            let entry = entry.map_err(error)?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let path = format!("lib/{abi}/{name}");
+            let own = own_names.contains(&name.as_str());
+            if !own && !library::is_library(&path) && !name.starts_with("libexact_module_") {
+                if abi == "arm64-v8a" {
+                    files.insert(name, std::fs::read(entry.path()).map_err(error)?);
+                } else {
+                    bail!("{path} is not a native library that Play multi-ABI builds approve.");
+                }
+            }
         }
     }
     let found = files

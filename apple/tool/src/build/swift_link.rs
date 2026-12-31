@@ -972,14 +972,22 @@ pub(super) fn optimized_module(name: &str, version: &str, sdk: &str, triple: &st
     module_command(name, version, sdk, triple, [SWIFT_OPTIMIZATION.into()])
 }
 
-/// The archive worker needs the line tables before either image is stripped.
-pub(super) fn device_symbols(args: &mut Vec<String>, options: Options) -> Option<PathBuf> {
-    if options.simulator || options.development {
+/// The archive worker and release packaging need line tables before the executable is stripped.
+pub(super) fn device_symbols(
+    args: &mut Vec<String>,
+    options: Options,
+    explicit: Option<&Path>,
+) -> Option<PathBuf> {
+    if options.simulator {
         return None;
     }
-    let path = std::env::var_os("EXACT_DEVICE_DSYM")?;
+    let path = explicit.map(Path::to_path_buf).or_else(|| {
+        (!options.development)
+            .then(|| std::env::var_os("EXACT_DEVICE_DSYM").map(PathBuf::from))
+            .flatten()
+    })?;
     args.push("-gline-tables-only".into());
-    Some(path.into())
+    Some(path)
 }
 
 pub(super) fn save_dsym(executable: &Path, destination: &Path) -> Result<()> {

@@ -132,3 +132,151 @@ fn compiled_library_answers_background_task_and_live_activity_press_without_ibex
     assert!(!ok, "non-compiled handler must return false for fallback");
     assert!(reply.is_empty());
 }
+
+#[cfg(exact_app_http)]
+#[test]
+fn compiled_live_activity_press_sends_granted_http_and_refuses_ungranted() {
+    use exact_apple_session::library_background::exact_library_background_call_http;
+    use exact_apple_session::library_http::{Complete, Release};
+
+    #[derive(Default)]
+    struct HttpPressApp;
+
+    impl App for HttpPressApp {
+        fn call(self: Rc<Self>, source: &str, args: Vec<Value>, _: Vec<Table>) -> Answering {
+            let source = source.to_owned();
+            Box::pin(async move {
+                match (source.as_str(), &args[..]) {
+                    ("pressAct", [Value::Text(id), Value::Text(name), Value::Text(url)]) => {
+                        let reply = exact_app::http::get(url).send().await?;
+                        let body = String::from_utf8_lossy(&reply.body);
+                        Ok(Answer::Value(Value::Text(format!("{id}:{name}:{body}"))))
+                    }
+                    _ => Err(Error::code("E_UNKNOWN", source)),
+                }
+            })
+        }
+    }
+
+    unsafe extern "C" fn http_press_entry(_: *const abi::Platform) -> *const abi::Library {
+        static LIB: OnceLock<abi::Library> = OnceLock::new();
+        LIB.get_or_init(|| {
+            exact_app::__private::library::<HttpPressApp>(
+                exact_app::__private::exports(&["pressAct"]),
+                &[],
+            )
+        })
+    }
+
+    struct StubPool {
+        ctx: *mut c_void,
+        deliver: Complete,
+        done: Release,
+    }
+    unsafe extern "C" fn open_pool(
+        ctx: *mut c_void,
+        deliver: Complete,
+        done: Release,
+    ) -> *mut c_void {
+        Box::into_raw(Box::new(StubPool { ctx, deliver, done })).cast()
+    }
+    unsafe extern "C" fn start_hop(
+        pool: *mut c_void,
+        id: u64,
+        _url: *const u8,
+        _url_len: usize,
+        _req: *const u8,
+        _req_len: usize,
+        _flags: u8,
+        _timeout_ms: u64,
+    ) {
+        let p = &*(pool as *const StubPool);
+        let body = b"ok-from-press";
+        let headers: &[u8] = &[];
+        (p.deliver)(
+            p.ctx,
+            id,
+            true,
+            200,
+            headers.as_ptr(),
+            headers.len(),
+            body.as_ptr(),
+            body.len(),
+        );
+    }
+    unsafe extern "C" fn cancel_hop(_pool: *mut c_void, _id: u64) {}
+    unsafe extern "C" fn close_pool(pool: *mut c_void) {
+        let p = Box::from_raw(pool as *mut StubPool);
+        (p.done)(p.ctx);
+    }
+
+    let plan = contract::compile(
+        r#"component App:
+  resource r = pressAct("act-1", "done", "https://api.example.test/ping") as shape string else empty()
+  view:
+    text r
+"#,
+    )
+    .unwrap()
+    .encode();
+    let entries: &'static [abi::Entry] = &[http_press_entry as abi::Entry];
+    let libraries = AppLibraries::linked(entries, "net.fetch https://api.example.test");
+
+    // 1. Granted origin succeeds in a Live Activity press handler.
+    let allowed_args = exact_plan::Value::list(vec![
+        exact_plan::Value::from("act-1"),
+        exact_plan::Value::from("done"),
+        exact_plan::Value::from("https://api.example.test/ping"),
+    ])
+    .to_bytes();
+    let mut reply = Vec::new();
+    let ok = unsafe {
+        exact_library_background_call_http(
+            plan.as_ptr(),
+            plan.len(),
+            &libraries,
+            b"pressAct".as_ptr(),
+            b"pressAct".len(),
+            allowed_args.as_ptr(),
+            allowed_args.len(),
+            open_pool,
+            start_hop,
+            cancel_hop,
+            close_pool,
+            (&mut reply as *mut Vec<u8>).cast(),
+            Some(capture_reply),
+        )
+    };
+    assert!(ok, "granted HTTP request in compiled Live Activity press must succeed");
+    assert_eq!(
+        exact_plan::Value::from_bytes(&reply).unwrap(),
+        exact_plan::Value::from("act-1:done:ok-from-press")
+    );
+
+    // 2. Ungranted origin is refused by net.fetch grants.
+    let denied_args = exact_plan::Value::list(vec![
+        exact_plan::Value::from("act-1"),
+        exact_plan::Value::from("done"),
+        exact_plan::Value::from("https://denied.example.test/ping"),
+    ])
+    .to_bytes();
+    reply.clear();
+    let ok = unsafe {
+        exact_library_background_call_http(
+            plan.as_ptr(),
+            plan.len(),
+            &libraries,
+            b"pressAct".as_ptr(),
+            b"pressAct".len(),
+            denied_args.as_ptr(),
+            denied_args.len(),
+            open_pool,
+            start_hop,
+            cancel_hop,
+            close_pool,
+            (&mut reply as *mut Vec<u8>).cast(),
+            Some(capture_reply),
+        )
+    };
+    assert!(!ok, "ungranted HTTP origin in compiled Live Activity press must be refused");
+}

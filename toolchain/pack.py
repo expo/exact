@@ -548,7 +548,7 @@ def stage_android(core, directory, commit):
 
 
 def stage_app_library(root):
-    """Stage the standalone compiled app-code SDK (Rust, C, Kotlin) without workspace deps."""
+    """Stage the standalone compiled app-code SDK without workspace deps."""
     replacements = {
         "version.workspace = true": 'version = "0.1.0"',
         "edition.workspace = true": 'edition = "2021"',
@@ -557,6 +557,10 @@ def stage_app_library(root):
     for rel in (
         "app-library/abi",
         "app-library/c",
+        "app-library/cpp",
+        "app-library/zig",
+        "app-library/laser",
+        "app-library/blood",
         "app-library/sdk",
         "app-library/slab",
         "app-library/kotlin/src",
@@ -564,7 +568,7 @@ def stage_app_library(root):
         for source in sorted((ROOT / rel).rglob("*")):
             if not source.is_file():
                 continue
-            if source.suffix not in (".rs", ".h", ".kt", ".toml"):
+            if source.suffix not in (".rs", ".h", ".hpp", ".zig", ".lsr", ".blood", ".kt", ".toml") and source.parent.name != "wasm_inc":
                 continue
             if source.name == "Cargo.toml":
                 lines = []

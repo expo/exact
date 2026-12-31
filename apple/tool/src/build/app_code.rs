@@ -7,8 +7,8 @@ use exact_library_build::{
     CrateType, Package, WorkLock,
 };
 pub use exact_library_build::{
-    capabilities, check_sources, delivery_digest, detect, detect_for, direct, drawing_only_module,
-    file, sends, sources, Host, Language,
+    capabilities, check_all_sources, delivery_digest, detect_all, detect_all_for, direct,
+    drawing_only_module, file, sends, sources, Host, Language,
 };
 use std::{process::Command, result::Result};
 
@@ -25,7 +25,8 @@ pub fn standalone(file: &str) -> String {
 
 pub fn ios_standalone(file: &str) -> String {
     format!(
-        "An app with {file} needs a standalone iOS build with the direct profile. Build from source without a host pack. {} Add `--release` for an unsigned release.", exact_apple_stamp::classify::STANDALONE_BUILD
+        "An app with {file} needs a standalone iOS build. Build from source without a host pack (or supply `--store-input` for `--profile app-store`). {} Add `--release` for a release.",
+        exact_apple_stamp::classify::STANDALONE_BUILD
     )
 }
 
@@ -43,7 +44,11 @@ pub fn c_headers(app: &Path, target: &str, minimum: &str) -> Vec<PathBuf> {
     let Ok(apple) = apple_target(target) else {
         return Vec::new();
     };
-    exact_library_build::c_headers(app, &root(), target, &[(apple.min_env, minimum)])
+    let root = root();
+    let env = [(apple.min_env, minimum)];
+    let mut out = exact_library_build::c_headers(app, &root, target, &env);
+    out.extend(exact_library_build::cpp_headers(app, &root, target, &env));
+    out
 }
 
 pub fn c_headers_ios(app: &Path) -> Vec<PathBuf> {
@@ -60,9 +65,9 @@ pub fn c_headers_ios(app: &Path) -> Vec<PathBuf> {
 }
 
 pub fn file_name_in(app: &Path) -> &'static str {
-    detect(app)
+    detect_all(app)
         .ok()
-        .flatten()
+        .and_then(|v| v.into_iter().next())
         .map_or("app.rs", |(lang, _)| lang.file_name())
 }
 
@@ -174,27 +179,31 @@ pub fn check_ios(
     _origin: bool,
     _canvas: bool,
 ) -> Result<Vec<String>, String> {
-    let Some((lang, _)) = detect_for(app, Host::Ios)? else {
+    let langs = detect_all_for(app, Host::Ios)?;
+    if langs.is_empty() {
         return Ok(Vec::new());
-    };
-    let file = lang.file_name();
-    if let Some(req) = capabilities::minimum_os(lang.id(), Host::Ios) {
-        let below = manifest.json.pointer("/host/ios/minimumOS").is_none()
-            || exact_apple_stamp::plist::minimum_os(manifest, Some(req.version)).is_err();
-        reject_if!(below => req.refusal.into());
+    }
+    for (lang, _) in &langs {
+        if let Some(req) = capabilities::minimum_os(lang.id(), Host::Ios) {
+            let below = manifest.json.pointer("/host/ios/minimumOS").is_none()
+                || exact_apple_stamp::plist::minimum_os(manifest, Some(req.version)).is_err();
+            reject_if!(below => req.refusal.into());
+        }
     }
     grants(&manifest.json)?;
-    let exported = check_sources(app, lang, &exact_core_plan::app_sources(plan))?;
-    if let Some(overlap) = manifest
-        .data_actor()
-        .iter()
-        .find(|name| exported.iter().any(|s| s == *name))
-    {
-        return Err(format!(
-            "dataActor names `{overlap}`, which is exported by {file}; remove `{overlap}` from dataActor.sources ({file} keeps its own state) or export `{overlap}` from app.ts."
-        ));
+    let by_lang = check_all_sources(app, &exact_core_plan::app_sources(plan))?;
+    for name in manifest.data_actor() {
+        if let Some((lang, _)) = by_lang
+            .iter()
+            .find(|(_, srcs)| srcs.iter().any(|s| s == &name))
+        {
+            let owner = lang.file_name();
+            return Err(format!(
+                "dataActor names `{name}`, which is exported by {owner}; remove `{name}` from dataActor.sources ({owner} keeps its own state) or export `{name}` from app.ts."
+            ));
+        }
     }
-    Ok(exported)
+    Ok(by_lang.into_iter().flat_map(|(_, srcs)| srcs).collect())
 }
 
 pub struct Build<'a> {
@@ -236,30 +245,59 @@ impl<'a> Build<'a> {
     /// The library of a development app. The linker signs it.
     pub fn compile_bundle(&self) -> Result<Built, String> {
         let lock = lock_work(&self.work)?;
-        let lang = self.language()?;
+        let langs = self.languages()?;
         let expected = sources(self.app)?;
-        let built = self.compile(false, &lock)?;
+        let built_all = self.compile_all(&langs, false, &lock)?;
+        let symbols: Vec<&str> = langs.iter().map(|l| l.entry_symbol()).collect();
+        let entry = write_entry(&self.work, self.manifest, &symbols, &expected)?;
         let library = self.work.join("AppCode.dylib");
         let mut link = self.clang()?;
-        link.args(["-dynamiclib", "-O1"])
-            .arg(write_entry(&self.work, self.manifest, &expected)?)
-            .arg(&built.library);
-        if lang == Language::Swift {
+        link.args(["-dynamiclib", "-O1"]).arg(&entry);
+        let mut files = Vec::new();
+        let mut link_flags = Vec::new();
+        let multi = built_all.len() > 1;
+        for (lang, built) in built_all {
+            files.extend(built.files);
+            link_flags.extend(built.link_flags);
+            if multi {
+                let obj = self.work.join(format!("AppCode_{}.o", lang.id()));
+                let keep = [format!("_{}", lang.entry_symbol())];
+                native_views::library::isolate(
+                    &built.library,
+                    self.target,
+                    self.minimum,
+                    &keep,
+                    lang == Language::Rust,
+                    false,
+                    &obj,
+                )?;
+                link.arg(&obj);
+            } else {
+                link.arg(&built.library);
+            }
+        }
+        if langs.contains(&Language::Swift) {
             let sdk = xcrun_sdk_path(apple_target(self.target)?.sdk)?;
             link.arg("-L").arg(sdk.join("usr/lib/swift"));
             if self.target.ends_with("-darwin") {
                 link.args(["-L", "/usr/lib/swift", "-Wl,-rpath,/usr/lib/swift"]);
             }
         }
-        link.args([
-            "-Wl,-adhoc_codesign",
-            "-Wl,-dead_strip",
-            "-Wl,-exported_symbol,_exact_app_libraries",
-        ])
-        .args(["-install_name", "@rpath/AppCode.dylib", "-o"])
-        .arg(&library);
-        run(link, &format!("link {}", lang.file_name()))?;
-        Ok(Built { library, ..built })
+        link.args(&link_flags)
+            .args([
+                "-Wl,-adhoc_codesign",
+                "-Wl,-dead_strip",
+                "-Wl,-exported_symbol,_exact_app_libraries",
+            ])
+            .args(["-install_name", "@rpath/AppCode.dylib", "-o"])
+            .arg(&library);
+        let label: Vec<_> = langs.iter().map(|l| l.file_name()).collect();
+        run(link, &format!("link {}", label.join(", ")))?;
+        Ok(Built {
+            library,
+            files,
+            link_flags,
+        })
     }
 
     pub fn copy_bundle(&self, library: &Path, bundle: &Path) -> Result<(), String> {
@@ -275,36 +313,70 @@ impl<'a> Build<'a> {
         Ok(())
     }
 
-    /// The objects for a link into the app. The compiled library hides every name except its entry.
-    pub fn objects(&self, release: bool) -> Result<[PathBuf; 2], String> {
-        let lock = lock_work(&self.work)?;
-        let lang = self.language()?;
-        let expected = sources(self.app)?;
-        let archive = self.compile(release, &lock)?.library;
-        let entry = self.work.join("entry.o");
-        let mut compile = self.clang()?;
-        compile
-            .args(["-c", if release { "-Os" } else { "-O1" }])
-            .arg(write_entry(&self.work, self.manifest, &expected)?);
-        compile.arg("-o").arg(&entry);
-        run(
-            compile,
-            &format!("compile the entry of {}", lang.file_name()),
-        )?;
-        let object = self.work.join("AppCode.o");
-        let calls = ["_exact_library_app".to_owned()];
-        native_views::library::isolate(
-            &archive,
-            self.target,
-            self.minimum,
-            &calls,
-            lang == Language::Rust,
-            &object,
-        )?;
-        Ok([entry, object])
+    /// The objects and extra link flags for a link into the app. Each compiled library hides every
+    /// name except its per-language entry symbol. Keeps DWARF line tables on macOS release links
+    /// and on iOS release links when `EXACT_DEVICE_DSYM` is set so `dsymutil` captures compiled
+    /// library symbols before the shipped executable is stripped.
+    pub fn objects_with_flags(&self, release: bool) -> Result<(Vec<PathBuf>, Vec<String>), String> {
+        let keep_debug = release
+            && (self.target.ends_with("-darwin")
+                || std::env::var_os("EXACT_DEVICE_DSYM").is_some());
+        self.objects_with_debug(release, keep_debug)
     }
 
-    fn language(&self) -> Result<Language, String> {
+    pub fn objects_with_debug(
+        &self,
+        release: bool,
+        keep_debug: bool,
+    ) -> Result<(Vec<PathBuf>, Vec<String>), String> {
+        let lock = lock_work(&self.work)?;
+        let langs = self.languages()?;
+        let expected = sources(self.app)?;
+        let built_all = self.compile_all(&langs, release, &lock)?;
+        let symbols: Vec<&str> = langs.iter().map(|l| l.entry_symbol()).collect();
+        let entry = self.work.join("entry.o");
+        let mut compile = self.clang()?;
+        compile.args(["-c", if release { "-Os" } else { "-O1" }]);
+        if keep_debug {
+            compile.arg("-gline-tables-only");
+        }
+        compile.arg(write_entry(&self.work, self.manifest, &symbols, &expected)?);
+        compile.arg("-o").arg(&entry);
+        let label: Vec<_> = langs.iter().map(|l| l.file_name()).collect();
+        run(
+            compile,
+            &format!("compile the entry of {}", label.join(", ")),
+        )?;
+        let mut out_objs = Vec::with_capacity(built_all.len() + 1);
+        out_objs.push(entry);
+        let mut link_flags = Vec::new();
+        for (lang, built) in built_all {
+            let object = if langs.len() == 1 {
+                self.work.join("AppCode.o")
+            } else {
+                self.work.join(format!("AppCode_{}.o", lang.id()))
+            };
+            let calls = [format!("_{}", lang.entry_symbol())];
+            native_views::library::isolate(
+                &built.library,
+                self.target,
+                self.minimum,
+                &calls,
+                lang == Language::Rust,
+                keep_debug,
+                &object,
+            )?;
+            out_objs.push(object);
+            link_flags.extend(built.link_flags);
+        }
+        Ok((out_objs, link_flags))
+    }
+
+    pub fn objects(&self, release: bool) -> Result<Vec<PathBuf>, String> {
+        Ok(self.objects_with_flags(release)?.0)
+    }
+
+    fn languages(&self) -> Result<Vec<Language>, String> {
         let host = if self.target.ends_with("-darwin") {
             Host::Macos
         } else if self.target.ends_with("-watchos") || self.target.ends_with("-watchos-sim") {
@@ -312,9 +384,14 @@ impl<'a> Build<'a> {
         } else {
             Host::Ios
         };
-        detect_for(self.app, host)?
-            .map(|(lang, _)| lang)
-            .ok_or_else(|| format!("no compiled app code file in {}", self.app.display()))
+        let found = detect_all_for(self.app, host)?;
+        if found.is_empty() {
+            return Err(format!(
+                "no compiled app code file in {}",
+                self.app.display()
+            ));
+        }
+        Ok(found.into_iter().map(|(lang, _)| lang).collect())
     }
 
     fn clang(&self) -> Result<Command, String> {
@@ -330,8 +407,13 @@ impl<'a> Build<'a> {
         Ok(clang)
     }
 
-    fn compile(&self, release: bool, lock: &WorkLock) -> Result<Built, String> {
-        let plans = if self.app.join("app.rs").is_file() {
+    fn compile_all(
+        &self,
+        langs: &[Language],
+        release: bool,
+        lock: &WorkLock,
+    ) -> Result<Vec<(Language, Built)>, String> {
+        let plans = if langs.iter().any(|l| l.needs_plans()) {
             let host = if self.target.ends_with("-darwin") {
                 "macos"
             } else if self.target.ends_with("-watchos") || self.target.ends_with("-watchos-sim") {
@@ -344,14 +426,18 @@ impl<'a> Build<'a> {
             None
         };
         self.package(plans.as_ref(), |package| {
-            package.build_with_lock(release, lock)
+            let mut out = Vec::with_capacity(langs.len());
+            for &lang in langs {
+                out.push((lang, package.build_lang_with_lock(lang, release, lock)?));
+            }
+            Ok(out)
         })
     }
 
-    /// The files that the last development library was compiled from.
+    /// The files that the last development libraries were compiled from.
     pub fn files(&self) -> Vec<PathBuf> {
-        let built = self.package(None, |package| package.built(false));
-        built.map_or_else(|_| Vec::new(), |built| built.files)
+        self.package(None, |package| Ok(package.built_files(false)))
+            .unwrap_or_default()
     }
 
     fn package<T>(

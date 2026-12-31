@@ -49,12 +49,6 @@ impl SwiftHooks {
             .iter()
             .any(|t| !self.compiled_background_handlers.contains(&t.handler))
     }
-
-    pub(in crate::build) fn has_compiled_background_tasks(&self) -> bool {
-        self.background_tasks
-            .iter()
-            .any(|t| self.compiled_background_handlers.contains(&t.handler))
-    }
 }
 
 /// Validate `background_tasks` in `manifest` against `plan`, bundled bytecode (`ibex_bytes`),
@@ -94,8 +88,6 @@ pub(in crate::build) fn prepare_for_app(
     } else {
         "background_tasks"
     };
-    reject_if!(has_delivery =>
-        "{what} cannot be combined with over-the-air delivery; background handlers execute bundled code only");
     let app_sources: BTreeSet<&str> = exact_core_plan::app_source_names(plan).collect();
     for task in &tasks {
         reject_if!(!app_sources.contains(task.handler.as_str()) =>
@@ -153,6 +145,10 @@ pub(in crate::build) fn prepare_for_app(
         .copied()
         .filter(|name| !compiled_handlers.contains(*name))
         .collect();
+    // Over-the-air delivery cannot update bundled app.ibc bytecode for script handlers, whereas
+    // compiled handlers are fixed in the binary with signatures pinned by the delivery digest.
+    reject_if!(has_delivery && !script_handlers.is_empty() =>
+        "{what} in app.ts cannot be combined with over-the-air delivery; script background handlers execute bundled bytecode only");
     if !script_handlers.is_empty() {
         let bytes = ibex_bytes.ok_or_else(|| {
             format!("{what} needs bundled app bytecode: export each named app source from `app.ts` or compiled app code")
@@ -220,6 +216,7 @@ pub(super) fn emit_hooks(
     library_http: bool,
     app_code_loaded: bool,
     has_ibex_carrier: bool,
+    has_delivery: bool,
 ) {
     return_if!(tasks.is_empty() && presses.is_empty());
     let has_compiled = !compiled_handlers.is_empty();
@@ -228,20 +225,14 @@ pub(super) fn emit_hooks(
         .any(|t| !compiled_handlers.contains(&t.handler))
         || presses.iter().any(|(_, p)| !compiled_handlers.contains(p));
     let task_entries = format_task_entries(tasks);
-    let allow_http_param = if has_compiled {
-        "  allowHTTP: Bool = false,\n"
+    let params =
+        "  _ handlerName: String,\n  _ context: ExactBackgroundWakeContext,\n  _ args: Data = Data([6, 0, 0, 0, 0]),\n  prepareHTTP: ((UnsafeMutableRawPointer) -> AnyObject?)? = nil\n";
+    // For app.ts, only a task sends HTTP; a Live Activity press passes no script transport.
+    // Compiled handlers receive the app's `net.fetch` grants in both tasks and Live Activity presses (LLP 1126.001 WP13).
+    let transport = if ibex_http {
+        ", prepareHTTP: { WakeHTTP($0, context, name) }"
     } else {
         ""
-    };
-    let params = format!(
-        "  _ handlerName: String,\n  _ context: ExactBackgroundWakeContext,\n  _ args: Data = Data([6, 0, 0, 0, 0]),\n{allow_http_param}  prepareHTTP: ((UnsafeMutableRawPointer) -> AnyObject?)? = nil\n"
-    );
-    // Only a task sends. A press of a Live Activity passes no transport (LLP 1126.001).
-    let transport = match (has_compiled && library_http, ibex_http) {
-        (true, true) => ", allowHTTP: true, prepareHTTP: { WakeHTTP($0, context, name) }",
-        (true, false) => ", allowHTTP: true",
-        (false, true) => ", prepareHTTP: { WakeHTTP($0, context, name) }",
-        (false, false) => "",
     };
     let invoke_args =
         format!("name, context in exactInvokeBundledBackgroundHandler(name, context{transport})");
@@ -295,12 +286,9 @@ pub(super) fn emit_hooks(
             "    let libs = exact_app_libraries()"
         };
         let call_expr = if library_http {
-            r#"      if allowHTTP {
-        return exact_library_background_call_http(
-          p, pLen, libs, n, nLen, a, aLen,
-          openLibraryHTTP, startLibraryHTTP, cancelLibraryHTTP, closeLibraryHTTP, ctx, write)
-      }
-      return exact_library_background_call(p, pLen, libs, n, nLen, a, aLen, ctx, write)"#
+            "      return exact_library_background_call_http(\n\
+             \x20       p, pLen, libs, n, nLen, a, aLen,\n\
+             \x20       openLibraryHTTP, startLibraryHTTP, cancelLibraryHTTP, closeLibraryHTTP, ctx, write)"
         } else {
             "      return exact_library_background_call(p, pLen, libs, n, nLen, a, aLen, ctx, write)"
         };
@@ -326,6 +314,11 @@ pub(super) fn emit_hooks(
     } else {
         "  return .retry\n".to_owned()
     };
+    let load_plan = if has_delivery {
+        "  guard let plan = DeliveryHost.activePlan() ?? (try? loadBundledPlan()) else { return .retry }\n"
+    } else {
+        "  guard let plan = try? loadBundledPlan() else { return .retry }\n"
+    };
     let _ = write!(
         out,
         "import BackgroundTasks\n\
@@ -334,7 +327,7 @@ pub(super) fn emit_hooks(
          private func exactInvokeBundledBackgroundHandler(\n\
          {params}\
          ) -> ExactBackgroundHandlerOutcome {{\n\
-         \x20 guard let plan = try? loadBundledPlan() else {{ return .retry }}\n\
+         {load_plan}\
          {compiled_dispatch}\
          {script_tail}\
          }}\n"

@@ -72,15 +72,23 @@ pub fn check_inputs(request: &Request) -> Result<(), &'static str> {
     }
     let ios_only = !profiles.is_empty() || arg("device").is_some();
     return_if!(!ios_only && (identity.is_none() || request.host == Some("macos")) => Ok(()));
-    let incompatible = ["release", "plan", "unsigned", "allow-unpinned-host-pack"];
+    let profile = arg("profile").unwrap_or("direct");
+    let release = request.flag("release");
+    let valid_profile = match profile {
+        "direct" => !release,
+        "app-drop" => true,
+        "app-store" => release && arg("device").is_none(),
+        _ => false,
+    };
+    let incompatible = ["plan", "unsigned", "allow-unpinned-host-pack"];
     if request.host != Some("ios")
         || SdkTarget::parse(arg("sdk").unwrap_or("device")) != Ok(SdkTarget::Device)
-        || arg("profile").unwrap_or("direct") != "direct"
+        || !valid_profile
         || incompatible.iter().any(|key| request.flag(key))
         || arg("store-input").is_some()
         || arg("expect").is_some()
     {
-        return Err("Use development signing only with exact build ios --sdk device --profile direct. Omit --unsigned, --release, --plan, unpinned hosts and store inputs.");
+        return Err("Use local iOS signing only with exact build ios --sdk device (with --profile direct, --profile app-drop, or --release --profile app-store). Omit --unsigned, --plan, unpinned hosts and store inputs.");
     }
     check_development(request)
 }

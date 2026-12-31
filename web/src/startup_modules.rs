@@ -50,8 +50,11 @@ fn app_module(plan: &Plan, files: &Files) -> Option<Module> {
             entry.addresses.push(address);
         }
     }
-    if let Some(wasm) = &module.wasm_path {
-        entry.fetches.push(format!("/{wasm}"));
+    for wasm in &module.wasm_paths {
+        let fetch = format!("/{wasm}");
+        if !entry.fetches.contains(&fetch) {
+            entry.fetches.push(fetch);
+        }
     }
     Some(entry)
 }

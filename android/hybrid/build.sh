@@ -325,7 +325,7 @@ app_code_ts=0
 app_code_http=0
 app_code_dev=0
 app_code_kotlin=0
-if [ -f "$app_dir/app.rs" ] || [ -f "$app_dir/app.c" ] || [ -f "$app_dir/app.swift" ] || [ -f "$app_dir/app.kt" ]; then
+if [ -f "$app_dir/app.rs" ] || [ -f "$app_dir/app.c" ] || [ -f "$app_dir/app.cpp" ] || [ -f "$app_dir/app.zig" ] || [ -f "$app_dir/app.lsr" ] || [ -f "$app_dir/app.blood" ] || [ -f "$app_dir/app.swift" ] || [ -f "$app_dir/app.kt" ]; then
     app_code_pack=0
     if [ -n "$export_kit" ] && [ "$profile" != host-dev ]; then
         app_code_pack=1
@@ -392,7 +392,7 @@ dev_host=0
 # (LLP 1172.008.002 D1). The engine that shapes all text cannot draw pills, so its apps keep a
 # host of their own.
 if [ "$all_features$profile$has_tier2$drawn" = 1host-dev0 ]; then
-    dev_host=1 child_order=1 gestures=1 viewport_scheme=1 has_inputs=1 has_keyboard=1
+    dev_host=1 child_order=1 gestures=1 viewport_scheme=1 has_inputs=1 has_keyboard=1 has_field_toolbar=1
     has_collection=1
     [ "$sound_session" != 0 ] || sound_session=ambient
     for feature in $plan_variables; do
@@ -1096,7 +1096,8 @@ for abi in $(printf '%s' "$abis" | tr ',' ' '); do
         app_code_work="${EXACT_APP_CODE_WORK:-$storage/app-code-$pkg}"
         host_tool exact-android-tool build-app-code \
             "$app_dir" "$app_code_work" "$rust_target" "$api_level" "$app_code_mode" \
-            "$stage/lib/$abi/libexact_app_code.so"
+            "$stage/lib/$abi/libexact_app_code.so" \
+            --unstripped "$stage/unstripped/libexact_app_code.so"
     fi
     if [ -f "$nv_stage/src/RustModule.kt" ]; then
         . "$root/android/hybrid/rust-modules.sh"

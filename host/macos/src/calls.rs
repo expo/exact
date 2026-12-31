@@ -115,26 +115,31 @@ pub(crate) fn compile_mapped(
     let mut elsewhere = config.store_sources.clone();
     let mut uses_app_code = false;
     if config.app_code {
-        let (lang, _) = app_code::detect_for(dir, app_code::Host::Macos)?
-            .ok_or_else(|| "missing compiled app code file".to_owned())?;
-        let file = lang.file_name();
-        if let Some(req) = app_code::capabilities::minimum_os(lang.id(), app_code::Host::Macos) {
-            if config
-                .deployment_target()
-                .is_ok_and(|ver| ver[0] < req.major)
+        let langs = app_code::detect_all_for(dir, app_code::Host::Macos)?;
+        if langs.is_empty() {
+            return Err("missing compiled app code file".to_owned().into());
+        }
+        for (lang, _) in &langs {
+            if let Some(req) = app_code::capabilities::minimum_os(lang.id(), app_code::Host::Macos)
             {
-                return Err(req.refusal.to_owned().into());
+                if config
+                    .deployment_target()
+                    .is_ok_and(|ver| ver[0] < req.major)
+                {
+                    return Err(req.refusal.to_owned().into());
+                }
             }
         }
-        let own = app_code::check_sources(dir, lang, &all_sources)?;
+        let by_lang = app_code::check_all_sources(dir, &all_sources)?;
         if config.store {
-            if let Some(overlap) = config
-                .store_sources
-                .iter()
-                .find(|name| own.iter().any(|s| s == *name))
-            {
+            if let Some((owner, overlap)) = config.store_sources.iter().find_map(|name| {
+                by_lang
+                    .iter()
+                    .find(|(_, srcs)| srcs.iter().any(|s| s == name))
+                    .map(|(lang, _)| (lang.file_name(), name))
+            }) {
                 return Err(format!(
-                    "{file} and store.rs both answer `{overlap}`. Remove it from one of them."
+                    "{owner} and store.rs both answer `{overlap}`. Remove it from one of them."
                 )
                 .into());
             }
@@ -143,12 +148,18 @@ pub(crate) fn compile_mapped(
             Some((manifest, _)) => manifest.data_actor(),
             None => contract::Manifest::read(dir)?.data_actor(),
         };
-        if let Some(overlap) = actor.iter().find(|name| own.iter().any(|s| s == *name)) {
+        if let Some((owner, overlap)) = actor.iter().find_map(|name| {
+            by_lang
+                .iter()
+                .find(|(_, srcs)| srcs.iter().any(|s| s == name))
+                .map(|(lang, _)| (lang.file_name(), name))
+        }) {
             return Err(format!(
-                "dataActor names `{overlap}`, which is exported by {file}; remove `{overlap}` from dataActor.sources ({file} keeps its own state) or export `{overlap}` from app.ts."
+                "dataActor names `{overlap}`, which is exported by {owner}; remove `{overlap}` from dataActor.sources ({owner} keeps its own state) or export `{overlap}` from app.ts."
             )
             .into());
         }
+        let own: Vec<String> = by_lang.into_iter().flat_map(|(_, srcs)| srcs).collect();
         uses_app_code = sources.iter().any(|source| own.contains(source));
         sources.retain(|source| !own.contains(source));
         elsewhere.extend(own);

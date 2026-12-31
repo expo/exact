@@ -10,6 +10,7 @@
 void *exact_delivery_open(const uint8_t *, size_t);
 void *exact_delivery_open_with_prior(const uint8_t *, size_t, uint64_t);
 void *exact_delivery_open_bootstrap(const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t, uint64_t);
+bool exact_delivery_read_active_asset(const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t, void *, void (*)(void *, const uint8_t *, size_t));
 bool exact_delivery_status(void *, const uint8_t **, size_t *);
 bool exact_delivery_open_asset(void *, const uint8_t *, size_t, const uint8_t **, size_t *);
 // On macOS this ends the borrow of the last launch reply.

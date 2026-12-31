@@ -114,6 +114,7 @@ pub(super) fn output_directory(
             _,
             _,
             BuildAction::LinkPath { out: Some(out), .. }
+            | BuildAction::LinkPathWithDsym { out, .. }
             | BuildAction::LinkSigned { out, .. }
             | BuildAction::Embed { out, .. },
         ) => out.to_path_buf(),

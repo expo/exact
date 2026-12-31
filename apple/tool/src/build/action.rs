@@ -17,12 +17,18 @@ pub(super) enum BuildAction<'a> {
         core: bool,
         out: Option<&'a Path>,
     },
+    LinkPathWithDsym {
+        out: &'a Path,
+        dsym: &'a Path,
+    },
     SignPath {
         out: &'a Path,
+        dsym: bool,
         prepare: &'a actor::Prepare<'a>,
     },
     LinkSigned {
         out: &'a Path,
+        dsym: Option<&'a Path>,
         signer: Box<exact_apple_stamp::stamp::SignBundle>,
     },
     LinkSimulatorApp,
@@ -57,8 +63,19 @@ impl BuildAction<'_> {
     pub(super) fn uses_app_id(&self) -> bool {
         matches!(
             self,
-            Self::LinkPath { .. } | Self::SignPath { .. } | Self::LinkSimulatorApp
+            Self::LinkPath { .. }
+                | Self::LinkPathWithDsym { .. }
+                | Self::SignPath { .. }
+                | Self::LinkSimulatorApp
         )
+    }
+
+    pub(super) fn dsym(&self) -> Option<&Path> {
+        match self {
+            Self::LinkPathWithDsym { dsym, .. } => Some(dsym),
+            Self::LinkSigned { dsym, .. } => *dsym,
+            _ => None,
+        }
     }
 }
 

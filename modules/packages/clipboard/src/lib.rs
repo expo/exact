@@ -68,7 +68,16 @@ pub fn android_sources(linked: &ModuleSchema) -> Vec<(&'static str, &'static str
         sources.push(("ReadImage.kt", include_str!("../android/ReadImage.kt")));
     }
     let pictures = calls(WRITE_PNG) || calls(WRITE_IMAGE);
-    if calls(WRITE_TEXT) || calls(WRITE_HTML) || pictures {
+    if linked.streams.iter().any(|s| s.name == CHANGES) {
+        sources.push((
+            "ClipboardKinds.kt",
+            include_str!("../android/ClipboardKinds.kt"),
+        ));
+    }
+    if calls(WRITE_URL) {
+        sources.push(("WriteUrl.kt", include_str!("../android/WriteUrl.kt")));
+    }
+    if calls(WRITE_TEXT) || calls(WRITE_HTML) || calls(WRITE_URL) || pictures {
         sources.push(("Write.kt", include_str!("../android/Write.kt")));
         sources.push((
             "WriteOptions.kt",
@@ -296,18 +305,18 @@ pub fn schema() -> ModuleSchema {
                     let supported = t != Target::Tvos;
                     let (served, refusal) = match t {
                         Target::Tvos => (None, Some("tvOS has no system pasteboard")),
-                        Target::Linux => (
+                        Target::Android | Target::Linux => (
                             Some(vec![CORE, LINK, KINDS, IMAGE, PASTE]),
-                            Some("hasProbableWebURL works on iOS and macOS. On Linux, clipboardKinds tells what the clipboard holds."),
+                            Some("hasProbableWebURL works on iOS and macOS. On Android and Linux, clipboardKinds tells what the clipboard holds."),
                         ),
                         Target::Web => (
                             Some(vec![CORE, LINK, IMAGE, PASTE]),
                             Some("A page cannot see what the clipboard holds without asking to read it."),
                         ),
                         Target::Ios | Target::Macos => (None, None),
-                        Target::Android | Target::Windows => (
+                        Target::Windows => (
                             Some(vec![CORE, IMAGE, PASTE]),
-                            Some("writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS."),
+                            Some("Use copyText for an address on Windows and let a person paste into a text field."),
                         ),
                     };
                     TargetSupport {
@@ -470,7 +479,7 @@ pub fn schema() -> ModuleSchema {
                     },
                 ],
                 result: TypeRef::Unit,
-                errors: vec!["INVALID_URL".into(), "PAYLOAD_TOO_LARGE".into()],
+                errors: vec!["INVALID_URL".into(), "PAYLOAD_TOO_LARGE".into(), TOO_LARGE.into()],
                 resources: vec![ResourceKey::new(PACKAGE_ID, "pasteboard")],
                 coordinators: vec![],
                 contention: ContentionPolicy::Queue,

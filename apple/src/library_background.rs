@@ -109,8 +109,9 @@ pub unsafe extern "C" fn exact_library_background_call(
     true
 }
 
-/// Run a `background_tasks` handler through the app's compiled library with pooled `URLSession`
-/// HTTP requests, writing canonical `exact_plan::Value` bytes to `write`.
+/// Run a `background_tasks` or `live_activities` `press` handler through the app's compiled
+/// library with pooled `URLSession` HTTP requests, writing canonical `exact_plan::Value` bytes
+/// to `write`.
 ///
 /// # Safety
 /// As for [`exact_library_background_call`], and the HTTP callbacks follow `LibraryHttpPool`.

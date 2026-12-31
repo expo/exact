@@ -7,7 +7,7 @@ pub use live::Selection;
 
 pub const MAC_STANDALONE: &str = "Live queries from rust.module.package need a standalone macOS build. Run `exact build macos` from source without a host pack.";
 
-pub const IOS_STANDALONE: &str = "Live queries from rust.module.package need a standalone iOS build with the direct profile. Build from source without a host pack. Add `--release` for an unsigned release.";
+pub const IOS_STANDALONE: &str = "Live queries from rust.module.package need a standalone iOS build. Build from source without a host pack (or supply `--store-input` for `--profile app-store`).";
 
 /// The crate that answers live queries. One in `rust/` has fixed answers instead.
 /// A drawing-only crate (`export_draw!` without `export!`) beside compiled app code draws its

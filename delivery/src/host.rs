@@ -255,17 +255,12 @@ impl HostSession {
         Self::launch(config, prior)
     }
 
-    /// Expands the unified author-facing [`DeliveryBootstrap`] (`delivery.json`) with
-    /// JSON-serialized `embedded_assets` map (`{ "<name>": { "sha256": [...], "bytes": N } }`)
-    /// and host-specific container paths. The bootstrap is checked without the device clock
-    /// ([`DeliveryBootstrap::parse_for_launch`]), so an expired embedded root still launches.
-    pub fn launch_bootstrap_assets_json(
+    fn bootstrap_config(
         bootstrap_json: &[u8],
         store_root: PathBuf,
         embedded_dir: PathBuf,
         embedded_assets_json: &[u8],
-        prior: PriorTermination,
-    ) -> Result<Self> {
+    ) -> Result<HostConfig> {
         let assets: BTreeMap<String, Blob> =
             serde_json::from_slice(if embedded_assets_json.is_empty() {
                 b"{}"
@@ -279,8 +274,61 @@ impl HostSession {
             max_read: sv,
             writes: sv,
         };
-        let config = bootstrap.into_host_config(store_root, embedded_dir, schema, assets);
+        Ok(bootstrap.into_host_config(store_root, embedded_dir, schema, assets))
+    }
+
+    /// Expands the unified author-facing [`DeliveryBootstrap`] (`delivery.json`) with
+    /// JSON-serialized `embedded_assets` map (`{ "<name>": { "sha256": [...], "bytes": N } }`)
+    /// and host-specific container paths. The bootstrap is checked without the device clock
+    /// ([`DeliveryBootstrap::parse_for_launch`]), so an expired embedded root still launches.
+    pub fn launch_bootstrap_assets_json(
+        bootstrap_json: &[u8],
+        store_root: PathBuf,
+        embedded_dir: PathBuf,
+        embedded_assets_json: &[u8],
+        prior: PriorTermination,
+    ) -> Result<Self> {
+        let config = Self::bootstrap_config(
+            bootstrap_json,
+            store_root,
+            embedded_dir,
+            embedded_assets_json,
+        )?;
         Self::launch(config, prior)
+    }
+
+    /// Reads and verifies `name` from the store's selected active release (an installed staged
+    /// update when active and compatible with this binary, otherwise the embedded bundle) without
+    /// recording a UI boot attempt or arming a crash marker (`LLP 1266.003` D2).
+    pub fn read_active_bootstrap_asset_json(
+        bootstrap_json: &[u8],
+        store_root: PathBuf,
+        embedded_dir: PathBuf,
+        embedded_assets_json: &[u8],
+        name: &str,
+    ) -> Result<Vec<u8>> {
+        let config = Self::bootstrap_config(
+            bootstrap_json,
+            store_root,
+            embedded_dir,
+            embedded_assets_json,
+        )?;
+        let embedded = EmbeddedBundle {
+            directory: config.embedded_dir,
+            schema: config.embedded_schema,
+            assets: Arc::new(config.embedded_assets),
+        };
+        let (mut store, lock, before) = Delivery::open_locked(
+            &config.store_root,
+            config.envelope,
+            embedded,
+            config.bootstrap.into_trust_state(),
+        )?;
+        let (lock, boot, binary) =
+            store.check_binary(lock, before, Some(config.schema_version))?;
+        let active = store.launch_selection(&boot, &binary);
+        drop(lock);
+        store.open_generation(active)?.asset_bytes(name)
     }
 
     /// Formats `stage_metadata_json` output as compact JSON for platform bridges.
