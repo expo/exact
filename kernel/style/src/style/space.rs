@@ -346,7 +346,7 @@ impl Transform {
         {
             return None;
         }
-        let (_, degrees) = rotate(angle)?;
+        let degrees = exact_schema::rotation::angle(angle)?;
         Some(Self::Tilt {
             perspective,
             degrees,
@@ -392,7 +392,6 @@ mod tests {
 
     #[test]
     fn box_turns_round_trip_and_keep_zero_distinct_from_none() {
-        link();
         for (input, css) in [
             ("perspective(0)rotateY(0)", "perspective(0px) rotateY(0deg)"),
             (

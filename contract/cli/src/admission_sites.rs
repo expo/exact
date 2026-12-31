@@ -148,11 +148,6 @@ fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Com
     };
     let refusal = |(index, node)| {
         let (value, message) = node_bindings(plan, &node).find_map(|b| {
-            if target != "web" && b.is_style(StyleId::Transform)
-                && has_tilt(plan, &b)
-            {
-                return Some((b, format!("Only the web draws `rotateY()` with or without `perspective()` in `transform`. For `{target}`, omit the tilt and keep `translate` and `rotate`.")));
-            }
             if target == "macos" && b.is_prop(PropId::ContextPopover) && compact(node.parent) {
                 return Some((b, r#"A compact menu on macOS cannot open a button’s context menu. Remove `toolbarPlacement="menu"` to keep the button or move `contextPopover` to a separate button."#.into()));
             }
@@ -733,6 +728,7 @@ pub(crate) fn check_saved_host_support(
     errors.extend(route_result_refusal(plan, target, None));
     check_window_placement(plan, target, None, &mut errors);
     check_sidebar(plan, target, None, &mut errors);
+    check_tilts(plan, target, None, &mut errors);
     check_templates(plan, target, None, &mut errors);
     check_node_features(plan, target, None, &mut errors);
     if exact_core_plan::lists::uses_section_reorder(plan) {
@@ -831,6 +827,29 @@ pub(crate) fn reorder_refusals(
         return Vec::new();
     }
     plan.nodes.iter().enumerate().filter_map(refusal).collect()
+}
+
+fn check_tilts(plan: &Plan, target: &str, map: Option<&SourceMap>, errors: &mut Vec<CompileError>) {
+    use exact_core_plan::{node_bindings, BindingKey};
+    if target == "web" {
+        return;
+    }
+    for (index, node) in plan.nodes.iter().enumerate() {
+        let Some(value) = node_bindings(plan, &node)
+            .find(|b| b.is_style(StyleId::Transform) && has_tilt(plan, b))
+        else {
+            continue;
+        };
+        let source = map.and_then(|m| {
+            m.binding_source(index, value.kind, value.id)
+                .or_else(|| m.node(index).map(|(file, (span, _))| (file, span)))
+        });
+        errors.push(contract_lower::LowerError {
+            id: "lower-attr-value",
+            span: source.map_or(Span::default(), |(_, span)| span),
+            message: format!("Only the web draws `rotateY()` with or without `perspective()` in `transform`. For `{target}`, omit the tilt and keep `translate` and `rotate`."),
+        }.into());
+    }
 }
 
 fn has_tilt(plan: &Plan, binding: &exact_plan::BindingsRow) -> bool {

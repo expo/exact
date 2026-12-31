@@ -205,7 +205,8 @@ pub fn denied(row: &str, value: &str) -> Option<String> {
             None => unread(),
         },
         "transform" => match Transform::parse(v) {
-            Some(Transform::Tilt { degrees, .. }) => (degrees.abs() % 180.0 == 90.0)
+            Some(Transform::Tilt { degrees, .. }) => (f64::from(degrees).to_radians().cos().abs()
+                < 1e-6)
                 .then(|| format!("`transform: {v}` collapses its area")),
             Some(Transform::Affine(t)) => {
                 let [a, b, c, d, ..] = t.matrix().map(f64::from);
@@ -323,6 +324,22 @@ fn placement<'c>(c: &'c Component, out: &mut Vec<LowerError>) -> Option<Vec<&'c 
         ));
     }
     (found.len() == 1 && found[0].why.is_none()).then(|| found.swap_remove(0).chain)
+}
+
+/// A prop can supply a turn only after the library component has been inlined.
+pub(crate) fn on_library_chain(file: &File, node: Span) -> bool {
+    file.components.iter().any(|c| {
+        c.unnamed_slot
+            && c.params
+                .identity
+                .as_ref()
+                .is_some_and(|id| file.library.contains(id))
+            && placement(c, &mut Vec::new()).is_some_and(|chain| {
+                chain
+                    .iter()
+                    .any(|n| matches!(n, Node::Element { span, .. } if *span == node))
+            })
+    })
 }
 
 /// Whether the element draws SVG.

@@ -126,7 +126,7 @@ fn transitions(attrs: &[Attr], property: TransitionProperty) -> bool {
 
 impl Lowerer<'_> {
     /// Record a box's checked `transform`.
-    pub(crate) fn note_transform(&mut self, value: &Expr, span: Span) {
+    pub(crate) fn note_transform(&mut self, value: &Expr, span: Span, node: Span) {
         let mut lists = Vec::new();
         crate::svg::each_literal(value, &mut |text, _| {
             lists.push((text.to_owned(), span));
@@ -134,10 +134,31 @@ impl Lowerer<'_> {
         })
         .expect("the visit refuses nothing");
         // A turn has its own host refusal, including when another arm is none.
-        if !lists
+        if lists
             .iter()
             .any(|(text, _)| Transform::tilt(text).is_some())
         {
+            use crate::anatomy::slot;
+            if let Some(why) = lists
+                .iter()
+                .find_map(|(text, _)| slot::denied("transform", text))
+            {
+                if slot::on_library_chain(self.file, node)
+                    && !self
+                        .errors
+                        .iter()
+                        .any(|e| e.id == "lower-anatomy-slot" && e.span == span)
+                {
+                    self.push(LowerError {
+                        id: "lower-anatomy-slot",
+                        message: format!(
+                            "{why} and hides the slot fill. Choose a turn away from edge-on."
+                        ),
+                        span,
+                    });
+                }
+            }
+        } else {
             self.note_lists(&lists, false);
         }
     }

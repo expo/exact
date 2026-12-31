@@ -242,3 +242,41 @@ fn y_turn_keyframes_are_refused() {
     let src = "keyframes up:\n  from transform=\"rotateY(6deg)\"\ncomponent App:\n  view:\n    box animation=\"up 1s\"\n";
     assert_eq!(contract::compile(src).unwrap_err().id, "lower-keyframes");
 }
+
+#[test]
+fn only_selected_turns_need_web() {
+    let path = std::path::Path::new("app.contract");
+    let source = r#"type Page = { platform: string }
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    column:
+      if page.platform == "web":
+        box transform="rotateY(6deg)"
+      box transform=(page.platform == "web" ? "rotateY(6deg)" : "none")
+"#;
+    let mut session = contract::CompileSession::new();
+    session.set_contract_overlay(path, source);
+    session
+        .check_target(path, Some("ios"), &mut Default::default())
+        .unwrap();
+}
+
+#[test]
+fn a_font_refusal_does_not_hide_the_turn() {
+    let path = Path::new("app.contract");
+    let src = r#"component App:
+  view:
+    box font-size="-exact-scaled(20px, -exact-title2)" transform="rotateY(5deg)"
+"#;
+    let (plan, map) = contract::compile_path_source_mapped(path, src).unwrap();
+    for source in [Some(&map), None] {
+        let errors = contract::check_plan_target(&plan, "linux", source, path).unwrap_err();
+        for name in ["font-size", "rotateY"] {
+            assert!(
+                errors.iter().any(|e| e.message.contains(name)),
+                "{errors:?}"
+            );
+        }
+    }
+}
