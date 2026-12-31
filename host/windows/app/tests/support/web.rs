@@ -704,7 +704,7 @@ fn seeded_a_page_goes_on_with_its_own_request_when_the_app_lets_it() -> Result<(
         let visits = || served.visits.load(Ordering::Relaxed);
         window.shows("Forms");
         window.shows("1 arrived");
-        // A refusal keeps the page and sends nothing, also for a page that is loaded ahead.
+        // A refusal keeps the page and sends nothing.
         window.press("Send")?;
         window.shows("Asked 1 push https://pages.test/two?send");
         follow(&window, "Refuse")?;
@@ -733,6 +733,7 @@ fn seeded_a_page_goes_on_with_its_own_request_when_the_app_lets_it() -> Result<(
         window.shows("Refused");
         window.press("Start")?;
         window.shows("5 arrived");
+        // The browser asks for a page ahead by itself. It still opens only if the app lets it.
         window.press("Load")?;
         let start = Instant::now();
         while visits() < 4 {

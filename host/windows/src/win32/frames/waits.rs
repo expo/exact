@@ -1,7 +1,7 @@
 //! The requests of a web page that wait for the action of the app (LLP 1271.009 D12).
 use super::*;
 use exact_plan::EventKind::Navigate;
-use holds::{Paused, Step};
+use holds::{Paused, Step, Turn};
 
 /// Call a DevTools method. The browser refuses one for a request that it has given up, which needs
 /// no answer.
@@ -25,16 +25,19 @@ impl Open {
             return self.load();
         };
         let open = Rc::downgrade(self);
-        let next = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |done, _| {
-            let open = open.upgrade();
-            if let Some((open, (_, view))) =
-                open.and_then(|open| Some((open.clone(), open.view()?)))
-            {
-                // Without one of them a step could go on by itself, so then no page loads.
-                open.prepared(done.and_then(|()| open.hold_requests(&view, rest)));
-            }
-            Ok(())
-        }));
+        let next =
+            CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |done, answer| {
+                let open = open.upgrade();
+                if let Some((open, (_, view))) =
+                    open.and_then(|open| Some((open.clone(), open.view()?)))
+                {
+                    // Without one of them a step could go on by itself, so then no page loads.
+                    let known = || *method != holds::TREE || open.holds.borrow_mut().knows(&answer);
+                    let done = done.and_then(|()| known().then_some(()).ok_or(E_FAIL.into()));
+                    open.prepared(done.and_then(|()| open.hold_requests(&view, rest)));
+                }
+                Ok(())
+            }));
         view.CallDevToolsProtocolMethod(&HSTRING::from(*method), &HSTRING::from(*params), &next)
     }
 
@@ -73,6 +76,10 @@ impl Open {
         to: &str,
         navigation: u64,
     ) -> Result<bool> {
+        if kind.is_none() && self.view().is_some_and(|(_, view)| within(&view, to)) {
+            self.holds.borrow_mut().starts_here();
+            return Ok(true);
+        }
         let step = kind.map(|kind| Step {
             kind,
             to: to.into(),
@@ -110,30 +117,19 @@ impl Open {
         self.tell_of(Navigate, to, Default::default(), Some(number));
     }
 
-    /// A request waits in the browser. That of a frame, or of a page that the app has asked for, goes on.
-    unsafe fn paused(self: &Rc<Self>, paused: Paused) -> Result<()> {
+    /// A request waits in the browser.
+    unsafe fn paused(&self, paused: Paused) -> Result<()> {
         let Some((_, view)) = self.view() else {
             return Ok(());
         };
-        let open = Rc::downgrade(self);
-        let knows = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |_, tree| {
-            let Some(open) = open.upgrade() else {
-                return Ok(());
-            };
-            let Some((_, view)) = open.view() else {
-                return Ok(());
-            };
-            let step = match paused.of_page(&tree) {
-                true => open.holds.borrow_mut().paused(),
-                false => None,
-            };
-            match step {
-                Some(step) => open.hold(step, Some(paused.request.clone())),
-                None => call(&view, Paused::goes(&paused.request)),
-            }
-            Ok(())
-        }));
-        view.CallDevToolsProtocolMethod(w!("Page.getFrameTree"), w!("{}"), &knows)
+        let turn = self.holds.borrow_mut().paused(&paused);
+        match turn {
+            Turn::Goes => call(&view, Paused::goes(&paused.request)),
+            Turn::Stops => call(&view, Paused::stops(&paused.request)),
+            Turn::Asks(step) => self.hold(step, Some(paused.request)),
+            Turn::Waits => (),
+        }
+        Ok(())
     }
 
     /// The step that waits comes to nothing.
@@ -146,7 +142,7 @@ impl Open {
 
     /// The action has run for the step with this number.
     pub(super) unsafe fn answers(self: &Rc<Self>, number: u64, goes: bool) -> Result<()> {
-        let held = self.holds.borrow_mut().answered(number);
+        let held = self.holds.borrow_mut().answered(number, goes);
         let (Some(held), Some((_, view))) = (held, self.view()) else {
             return Ok(());
         };

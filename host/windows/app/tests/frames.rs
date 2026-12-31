@@ -8,7 +8,7 @@ use exact_linux::{
 use exact_plan::EventKind::*;
 use exact_windows::{
     frames::{
-        holds::{Holds, Paused, Step},
+        holds::{Holds, Paused, Step, Turn},
         Content, Heard, Measured, Shown, Start,
     },
     Display, Held, Input,
@@ -726,40 +726,99 @@ fn seeded_a_step_waits_with_its_request_until_the_action_has_run() {
         let event = format!(r#"{{"requestId":"{request}","frameId":"{frame}","request":{{}}}}"#);
         Paused::read(&event).unwrap()
     };
-    let tree = r#"{"frameTree":{"frame":{"id":"page"},"childFrames":[{"frame":{"id":"inner"}}]}}"#;
-    assert!(paused("1", "page").of_page(tree) && !paused("1", "inner").of_page(tree));
-    // Without a tree nothing says that a frame asks.
-    assert!(paused("1", "inner").of_page("") && Paused::read("{}").is_none());
-
     let step = |to: &str| Step {
         kind: "push",
         to: format!("https://pages.test/{to}"),
         navigation: 7,
     };
     let mut holds = Holds::default();
-    assert!(holds.starts(Some(step("one")), false));
-    let one = holds.paused().unwrap();
-    // The request of a page that the app asked for goes on.
-    assert!(one == step("one") && holds.paused().is_none());
-    let first = holds.hold(one, Some("a".into()));
+    // Without its frame nothing tells the page from a frame in it, so no page loads.
+    assert!(!holds.knows("") && Paused::read("{}").is_none());
+    let tree = r#"{"frameTree":{"frame":{"id":"page"},"childFrames":[{"frame":{"id":"inner"}}]}}"#;
+    assert!(holds.knows(tree));
+    let asks = |holds: &mut Holds, to: &str, request: &str| {
+        assert!(holds.starts(Some(step(to)), false));
+        assert_eq!(holds.paused(&paused("0", "inner")), Turn::Goes);
+        assert_eq!(holds.paused(&paused(request, "page")), Turn::Asks(step(to)));
+        holds.hold(step(to), Some(request.into()))
+    };
+    let first = asks(&mut holds, "one", "a");
     // An answer counts once, for its own step.
-    assert_eq!(holds.answered(first + 1), None);
-    assert_eq!(holds.answered(first).unwrap().request.unwrap(), "a");
-    assert_eq!(holds.answered(first), None);
-    // A command of the app takes the place of the step.
-    let second = holds.hold(step("two"), Some("b".into()));
-    assert_eq!(holds.drops().as_deref(), Some("b"));
-    assert_eq!(holds.answered(second), None);
+    assert_eq!(holds.answered(first + 1, true), None);
+    assert_eq!(holds.answered(first, true).unwrap().request.unwrap(), "a");
+    assert_eq!(holds.answered(first, true), None);
+    // The browser can start an allowed request over, but no refused one.
+    assert_eq!(holds.paused(&paused("b", "page")), Turn::Goes);
+    let second = asks(&mut holds, "two", "c");
+    assert!(holds.answered(second, false).is_some());
+    assert_eq!(holds.paused(&paused("d", "page")), Turn::Stops);
+    // A command of the app takes the place of the step, whose request can still be on its way.
+    let third = asks(&mut holds, "two", "e");
+    assert_eq!(holds.drops().as_deref(), Some("e"));
+    assert_eq!(holds.answered(third, true), None);
     assert!(holds.starts(Some(step("two")), false));
-    assert!(holds.starts(None, false) && holds.paused().is_none());
+    assert_eq!(holds.drops(), None);
+    assert_eq!(holds.paused(&paused("f", "page")), Turn::Stops);
+    // The page of the app loads without asking, also when another command follows.
+    assert!(holds.starts(None, false));
+    assert_eq!(holds.drops(), None);
+    assert_eq!(holds.paused(&paused("g", "page")), Turn::Goes);
 
     // A page that is loaded ahead opens without a request, so only a form can wait beside one.
     holds.preloads();
-    assert!(!holds.starts(Some(step("ahead")), false) && holds.paused().is_none());
-    assert!(holds.starts(Some(step("send")), true) && holds.paused().is_some());
+    assert!(!holds.starts(Some(step("ahead")), false));
+    assert_eq!(holds.paused(&paused("h", "page")), Turn::Stops);
+    assert!(holds.starts(Some(step("send")), true));
+    assert_eq!(holds.paused(&paused("i", "page")), Turn::Asks(step("send")));
     assert!(holds.starts(None, false));
     holds.arrives();
     assert!(holds.starts(Some(step("one")), false));
+}
+
+#[test]
+fn seeded_the_last_request_of_a_page_belongs_to_its_last_step() {
+    let paused = |request: &str| {
+        let event = format!(r#"{{"requestId":"{request}","frameId":"page"}}"#);
+        Paused::read(&event).unwrap()
+    };
+    let step = |to: &str| Step {
+        kind: "push",
+        to: format!("https://pages.test/{to}"),
+        navigation: 7,
+    };
+    let mut holds = Holds::default();
+    assert!(holds.knows(r#"{"frameTree":{"frame":{"id":"page"}}}"#));
+    // The page starts another step before the request of the first one pauses.
+    assert!(holds.starts(Some(step("one")), false));
+    assert!(holds.starts(Some(step("two")), false));
+    assert_eq!(holds.paused(&paused("first")), Turn::Asks(step("two")));
+    let number = holds.hold(step("two"), Some("first".into()));
+    holds.starts_here();
+    // The app is asked once, and its yes lets the request go that the browser still has.
+    assert_eq!(holds.paused(&paused("second")), Turn::Waits);
+    let held = holds.answered(number, true).unwrap();
+    assert_eq!(
+        (held.step, held.request.as_deref()),
+        (step("two"), Some("second"))
+    );
+    // A refusal is for the later request too.
+    assert!(holds.starts(Some(step("three")), false));
+    assert_eq!(holds.paused(&paused("third")), Turn::Asks(step("three")));
+    let number = holds.hold(step("three"), Some("third".into()));
+    assert!(holds.answered(number, false).is_some());
+    assert_eq!(holds.paused(&paused("fourth")), Turn::Stops);
+    // To go to a place in the page does not free the step before it. A reload there needs no answer.
+    assert!(holds.starts(Some(step("four")), false));
+    holds.starts_here();
+    assert_eq!(holds.paused(&paused("a")), Turn::Asks(step("four")));
+    holds.starts_here();
+    assert_eq!(holds.paused(&paused("b")), Turn::Goes);
+    assert!(holds.starts(Some(step("window")), false));
+    assert_eq!(holds.paused(&paused("c")), Turn::Asks(step("window")));
+    // A step that was refused as it came gets no request.
+    let number = holds.hold(step("window"), None);
+    assert_eq!(holds.paused(&paused("fifth")), Turn::Stops);
+    assert_eq!(holds.answered(number, true).unwrap().request, None);
 }
 
 #[test]

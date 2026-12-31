@@ -20,15 +20,19 @@ const PAGE: &str = r##"<body style="margin:0"><style>a,form,button{display:block
 const FRAME: &str = "<script>onmessage = ({ data }) => data === 'back' ? history.back() : data ? location = data : location.reload()</script>";
 
 /// The same for a page whose app can let it go on. The hidden frame posts to the address of a form.
-const WAYS: &str = r##"<body style="margin:0"><style>a,form,button{display:block;width:200px;height:25px;margin:0}</style>
+const WAYS: &str = r##"<body style="margin:0"><style>a,form,button,input{display:block;width:200px;height:25px;margin:0}</style>
 <form action="/post" method="post"><button name="reply" value="yes &amp; no">Post</button></form>
 <a href="/link">Link</a>
 <form action="/turn" method="post"><button name="reply" value="yes">Turn</button></form>
 <button onclick="setTimeout(() => location = '/script', 1500)">Script</button>
 <a href="/window" target="_blank">Window</a>
 <button onclick="inner.submit()">Frame</button>
+<button onclick="new FormData(document.forms[0]); inside.location = '/post?frame'">Query</button>
+<button onclick="new FormData(document.forms[0]); setTimeout(() => inner.submit(), 1500)">Data</button>
+<a href="#place">Place</a>
+<form action="/first" method="post"><button style="display:none">First</button><input type="image" alt="Image" formaction="/image"></form>
 <form id="inner" action="/post" method="post" target="inside"><input type="hidden" name="reply" value="inside"></form>
-<iframe hidden name="inside" src="/moved"></iframe>"##;
+<iframe hidden name="inside" src="/moved"></iframe><p id="place">"##;
 
 /// Serve `PAGE` at every path but `/turn`, which leads to `/end` through `/twice`, and note the
 /// method and path of each request.
@@ -418,17 +422,54 @@ fn goes_on(sandbox: &str) {
         );
         answer(&tab, true);
 
-        // A frame of the page posts to the address of a form that waits, and asks for nothing.
-        if scripts {
-            press(&tab, 5.).await;
-            until("the frame", || !asked.lock().unwrap().is_empty()).await;
+        // A frame of the page goes to the address of a form that the page has only read, or posts
+        // there, and asks for nothing.
+        for (row, request) in [
+            (5., "POST /post reply=inside"),
+            (6., "GET /post?frame"),
+            (7., "POST /post reply=inside"),
+        ] {
+            if !scripts {
+                break;
+            }
+            press(&tab, row).await;
+            let sent = || {
+                told(&tab, &mut Vec::new());
+                let seen = asked.lock().unwrap();
+                !tab.answers.borrow().is_empty()
+                    || seen.iter().any(|line| line.starts_with(request))
+            };
+            until(request, sent).await;
             glib::timeout_future(Duration::from_millis(300)).await;
             told(&tab, &mut Vec::new());
-            assert!(tab.answers.borrow().is_empty());
+            assert!(tab.answers.borrow().is_empty(), "{request}");
             let mut seen = asked.lock().unwrap().split_off(0);
-            seen.retain(|line| line.starts_with("POST"));
-            assert_eq!(seen, ["POST /post reply=inside strict=1; any=1 linked"]);
+            seen.retain(|line| line.contains("/post"));
+            assert_eq!(seen, [format!("{request} strict=1; any=1 linked")]);
         }
+        // A place in the page takes no request.
+        press(&tab, 8.).await;
+        until("the place", || tab.address().ends_with("/ways#place")).await;
+        glib::timeout_future(Duration::from_millis(300)).await;
+        told(&tab, &mut Vec::new());
+        assert!(tab.answers.borrow().is_empty() && asked.lock().unwrap().is_empty());
+        tab.mount.ask(Ask::Navigate(format!("{home}/ways")));
+        assert_eq!(hears(&tab, LOADED).await, (none(), loaded("GET /ways")));
+
+        // An image sends a form to an address of its own.
+        press(&tab, 9.).await;
+        assert_eq!(
+            hears(&tab, ASKS).await,
+            (one("navigate /ways  form /image"), none())
+        );
+        answer(&tab, true);
+        let (_, sent) = hears(&tab, LOADED).await;
+        assert!(
+            sent.len() == 1 && sent[0].starts_with("POST /image x=20&y="),
+            "{sent:?}"
+        );
+        tab.mount.ask(Ask::Navigate(format!("{home}/ways")));
+        assert_eq!(hears(&tab, LOADED).await, (none(), loaded("GET /ways")));
 
         // The form that the app allows arrives once, with what it posts.
         press(&tab, 0.).await;

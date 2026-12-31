@@ -1,6 +1,7 @@
 //! Where a page of the web goes, and what the app learns of it (LLP 1231.000 D20).
 use super::*;
 use exact_plan::EventKind::{self, Currententrychange, Navigate, Navigateerror, Navigatesuccess};
+use std::time::{Duration, Instant};
 
 /// The site that a page of the web stays on.
 pub(super) struct Site {
@@ -97,8 +98,8 @@ pub(super) struct Moves {
     /// The step that waits for the action of the app, and another number for each.
     held: RefCell<Option<Held>>,
     turn: Cell<u64>,
-    /// Where the page itself has just begun to go, as [`STEPS`] says.
-    next: RefCell<Option<String>>,
+    /// Where the page itself has just begun to go, as [`STEPS`] says, and when it said so.
+    next: RefCell<Option<(Instant, String)>>,
     /// The page that still loads is there.
     arrived: Cell<bool>,
     /// A page is on its way or still loads. Its end is one event.
@@ -145,15 +146,18 @@ const goes = (address, target) => {
 };
 addEventListener("click", event => {
     const link = event.composedPath().find(node => node.matches?.("a[href], area[href]"));
-    if (!link) return;
+    // A place in the page is no step.
+    const [page, place] = link?.href.split?.("#") ?? [];
+    if (!link || place !== undefined && page === document.URL.split("#")[0]) return;
     goes(link.getAttribute("href"), link.getAttribute("target"));
     setTimeout(() => event.defaultPrevented && name(""));
 }, true);
 const sends = (form, by) => {
     const has = name => by?.getAttribute("form" + name) ?? form.getAttribute(name);
     const address = new URL(has("action") || document.URL, document.baseURI);
-    if (has("method")?.toLowerCase() !== "post") address.search = "";
-    goes(address, has("target"));
+    const gets = has("method")?.toLowerCase() !== "post";
+    if (gets) address.search = address.hash = "";
+    goes(gets ? address + "?" : address, has("target"));
 };
 addEventListener("submit", event => sent = event, true);
 addEventListener("formdata", ({ target }) => {
@@ -166,13 +170,18 @@ globalThis.navigation?.addEventListener("navigate", ({ destination }) => {
 }, true);
 "##;
 
+/// How long a name counts. WebKit asks right after it, but `new FormData(form)` also names a form,
+/// which the page then need not send.
+const NAMED: Duration = Duration::from_secs(1);
+
 /// The same for a form of a page without scripts, where WebKit gives no event to [`STEPS`]. The
 /// form that the person sends has the focus. After a press inside a frame, the frame has it.
 const FOCUSED: &str = r##"
 {
-    const { form, type } = document.activeElement;
-    const button = type === "submit" ? document.activeElement
-        : [...form?.elements ?? []].find(field => field.type === "submit");
+    const { activeElement } = document, { form } = activeElement;
+    const submits = field => field.form === form && ["submit", "image"].includes(field.type);
+    const button = submits(activeElement) ? activeElement
+        : [...document.querySelectorAll("button, input")].find(submits);
     if (form) sends(form, button);
 }
 "##;
@@ -197,14 +206,17 @@ impl Moves {
     }
 
     pub(super) fn names(&self, address: &[u8]) {
-        let address = std::str::from_utf8(address).ok().map(str::to_owned);
-        self.next.replace(address);
+        let address = std::str::from_utf8(address).ok();
+        self.next
+            .replace(address.map(|address| (Instant::now(), address.to_owned())));
     }
 
-    /// Whether the page itself takes this step. A form that gets adds its fields to the address.
+    /// Whether the page itself takes this step. A form that gets adds its fields after the `?`.
     pub(super) fn named(&self, address: &str) -> bool {
-        let form = address.split('?').next();
-        let ours = |to: &mut String| to == address || form == Some(to);
+        let ours = |(at, to): &mut (Instant, String)| {
+            let form = to.ends_with('?') && address.starts_with(&**to);
+            at.elapsed() < NAMED && (to == address || form)
+        };
         self.next.borrow_mut().take_if(ours).is_some()
     }
 
