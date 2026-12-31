@@ -36,6 +36,63 @@ fn the_watch_app_names_its_iphone_app() {
 }
 
 #[test]
+fn watch_app_propagates_code_swift_watchos_info_plist_and_entitlements() {
+    let manifest = contract::Manifest {
+        json: serde_json::json!({
+            "app": { "id": "dev.exact.watchswift", "name": "WatchSwift" },
+            "code": {
+                "swift": {
+                    "infoPlist": { "SharedKey": "from-common" },
+                    "watchos": {
+                        "infoPlist": {
+                            "NSHealthShareUsageDescription": "Read heart rate",
+                            "WKBackgroundModes": ["workout-processing"]
+                        },
+                        "entitlements": {
+                            "com.apple.developer.healthkit": true
+                        }
+                    }
+                }
+            }
+        }),
+        ..contract::Manifest::default()
+    };
+    let phone = PlistOptions::minimal("dev.exact.watchswift", "WatchSwift");
+    let watch_info = info(&phone, &platform(true), true, &manifest);
+    assert_eq!(
+        watch_info["SharedKey"],
+        json!("from-common"),
+        "{watch_info}"
+    );
+    assert_eq!(
+        watch_info["NSHealthShareUsageDescription"],
+        json!("Read heart rate"),
+        "{watch_info}"
+    );
+    assert_eq!(
+        watch_info["WKBackgroundModes"],
+        json!(["workout-processing"]),
+        "{watch_info}"
+    );
+    let missing = json!({
+        "app": { "id": "dev.exact.watchswift", "name": "WatchSwift" },
+        "code": {
+            "swift": {
+                "watchos": {
+                    "infoPlist": { "ApiKey": { "env": "EXACT_TEST_UNSET_WATCH_ENV_999" } }
+                }
+            }
+        }
+    });
+    let err = exact_apple_stamp::plist::swift_code_dict(&missing, "watchos", "infoPlist")
+        .expect_err("unset watchos env var must fail");
+    assert!(
+        err.contains("EXACT_TEST_UNSET_WATCH_ENV_999"),
+        "expected env var name in error: {err}"
+    );
+}
+
+#[test]
 #[ignore = "links the watch simulator product with Xcode"]
 fn caltrain_watch_product() {
     let app = root().join("apps/caltrain");

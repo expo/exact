@@ -520,6 +520,7 @@ fn compile_file_lowered_with_holes<'a>(
     targets: (Option<&str>, bool),
     declared_views: BTreeMap<String, DeclaredView>,
 ) -> Result<(LoweredPlan, Option<contract_lower::Sites>), Vec<CompileError>> {
+    contract_lower::FramingCensus::report_slot_expansion(file);
     // Each later try starts from what the build held before the first.
     let again = contract_syntax::inline::inlines_shared_calls(file) || has_keyed_call(file);
     let held = again.then(|| {

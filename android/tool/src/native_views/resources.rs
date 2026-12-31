@@ -157,7 +157,7 @@ impl Resources {
 /// aapt2 refuses a second declaration of a value, even an equal one, such as `autofill` in two
 /// libraries of Compose. As in a Gradle build, the app gets one. A `msgid` numbers a text for its
 /// translators and is no part of the value. aapt2 still refuses a library that repeats its own.
-fn drop_repeats(values: &Path) -> Result<()> {
+pub(crate) fn drop_repeats(values: &Path) -> Result<()> {
     let (mut earlier, mut own) = (BTreeSet::new(), BTreeSet::new());
     let mut library = String::new();
     for (file, text) in xml_files(values)? {
@@ -220,7 +220,7 @@ fn xml_files(folder: &Path) -> Result<Vec<(PathBuf, String)>> {
 /// `SearchView` in AppCompat and Material Components. As in a Gradle build, the app gets one
 /// styleable with the attributes of all. An attribute's format stays in its library's file, where
 /// aapt2 compares it with the others.
-fn join_styleables(values: &Path) -> Result<()> {
+pub(crate) fn join_styleables(values: &Path) -> Result<()> {
     let files = xml_files(values)?;
     let documents = files
         .iter()
@@ -285,11 +285,15 @@ fn digest(bytes: &[u8]) -> String {
 #[derive(Deserialize, Serialize, PartialEq, Eq, Default)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Receipt {
-    modules: String,
-    files: BTreeMap<String, String>,
+    pub(crate) modules: String,
+    pub(crate) files: BTreeMap<String, String>,
 }
 
 impl Receipt {
+    pub(crate) fn preview_files(bytes: &[u8]) -> Result<BTreeMap<String, String>> {
+        Ok(Self::preview(bytes, &[])?.files)
+    }
+
     fn preview(bytes: &[u8], release: &[u8]) -> Result<Self> {
         let invalid = "invalid compiled Android resources";
         let dir = crate::hybrid_verify::hybrid_directory(Cursor::new(bytes), 2)?;

@@ -61,6 +61,26 @@ fn info(
         "WKRunsIndependentlyOfCompanionApp": independent,
     });
     publication::declare_languages(&mut info, phone);
+    if let Ok(extra) =
+        exact_apple_stamp::plist::swift_code_dict(&manifest.json, "watchos", "infoPlist")
+    {
+        if let Some(obj) = info.as_object_mut() {
+            for (k, v) in extra {
+                match (obj.get_mut(&k), v) {
+                    (Some(Value::Array(dst)), Value::Array(src)) => {
+                        for item in src {
+                            if !dst.contains(&item) {
+                                dst.push(item);
+                            }
+                        }
+                    }
+                    (_, v) => {
+                        obj.insert(k, v);
+                    }
+                }
+            }
+        }
+    }
     info
 }
 
@@ -457,6 +477,10 @@ impl Watch<'_> {
             phone,
             ..
         } = self;
+        exact_apple_stamp::plist::swift_code_dict(&self.manifest.json, "watchos", "infoPlist")
+            .map_err(Failure::check)?;
+        exact_apple_stamp::plist::swift_code_dict(&self.manifest.json, "watchos", "entitlements")
+            .map_err(Failure::check)?;
         let platform = platform(self.simulator);
         let Product { plan, modules, .. } = product;
         let archive = session(&platform, product)?;
@@ -620,10 +644,10 @@ impl Watch<'_> {
             false,
         );
         let phone_entitlements = self.entitlements.unwrap_or(&default_entitlements);
-        let sections = if self.simulator && !modules.purposes.is_empty() {
-            let manifest = contract::Manifest::default();
+        let sections = if self.simulator {
+            let empty_manifest = contract::Manifest::default();
             let mut watch = exact_apple_stamp::plist::Entitlements::new(
-                &manifest,
+                &empty_manifest,
                 &phone.bundle_id,
                 exact_apple_stamp::SdkTarget::Simulator,
                 false,
@@ -633,12 +657,22 @@ impl Watch<'_> {
             .watch_app(self.manifest);
             sign_health(bundle, &mut watch)?;
             // Keep the linker's input files outside the signed phone bundle.
-            Some(swift_link::entitle_simulator(
-                &mut args,
-                &work.join("Watch.app"),
-                true,
-                &watch,
-            )?)
+            if !modules.purposes.is_empty()
+                || !watch.devices.is_empty()
+                || !watch.application_groups.is_empty()
+                || !watch.associated_domains.is_empty()
+                || !watch.keychain_access_groups.is_empty()
+                || watch.aps_environment.is_some()
+            {
+                Some(swift_link::entitle_simulator(
+                    &mut args,
+                    &work.join("Watch.app"),
+                    true,
+                    &watch,
+                )?)
+            } else {
+                None
+            }
         } else {
             None
         };

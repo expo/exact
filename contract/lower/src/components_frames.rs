@@ -68,13 +68,25 @@ const FRAMED_ROLES: &[&str] = &[
     "separator",
 ];
 
+fn status(a: &Attr) -> bool {
+    a.name == "role" && matches!(&a.value, Expr::Str(role, _) if role == "status")
+}
+
 fn framed_placed(a: &Attr) -> bool {
     if a.name == "role" {
-        return !style_results(&a.value)
-            .all(|v| matches!(v, Expr::Str(r, _) if FRAMED_ROLES.contains(&r.as_str())));
+        return !status(a)
+            && !style_results(&a.value)
+                .all(|v| matches!(v, Expr::Str(r, _) if FRAMED_ROLES.contains(&r.as_str())));
     }
     crate::style_names::contains!(FRAMED_PLACED_ATTRS, a.name.as_str())
         || a.name.starts_with("navigation")
+}
+
+pub(crate) fn has_status(c: &Component) -> bool {
+    Node::walk(&c.view).any(|n| {
+        matches!(n, Node::Element { attrs, .. }
+            if attrs.iter().any(status))
+    })
 }
 
 /// Whether an element of `c` has a role that keeps `c` out of a frame.
@@ -150,7 +162,7 @@ pub(crate) fn copyable(
             }
             if is_scroller(tag) && !in_svg {
                 scrolls = true;
-                if framed_scroller(attrs, styles).is_err() {
+                if framed_scroller(attrs, styles, false).is_err() {
                     return false;
                 }
             }
@@ -179,17 +191,18 @@ pub(crate) type Signatures<'a> = BTreeMap<&'a str, Vec<Ty>>;
 /// Return whether the body needs a frame, and what each retained use must bind its bare
 /// `action` props to. `draws` tells that the host can draw an `svg` that reads the call, and
 /// `scrolled` that a scroller of the body can hold its `children`, and `placed` that the host can
-/// read them at one place.
+/// read them at one place. `popover` keeps a part of a native popover in the body of its page.
 pub(crate) fn framed_candidate<'a>(
     c: &'a Component,
     (types, ct): (&Types, &ComponentTypes),
     signatures: &AllSignatures<'a>,
     classes: Option<&BTreeSet<&str>>,
     styles: &BTreeMap<&str, &[Attr]>,
-    (keyed, strict, draws, scrolled, placed): (bool, bool, bool, bool, bool),
+    (keyed, strict, draws, scrolled, placed, popover): (bool, bool, bool, bool, bool, bool),
     tied: &BTreeSet<&str>,
-    views: &BTreeMap<String, crate::DeclaredView>,
+    options: &crate::LowerOptions,
 ) -> Result<(bool, Signatures<'a>), &'static str> {
+    let views = &options.declared_views;
     let untyped = match signatures.get(c.name.as_str()) {
         None => Signatures::new(),
         Some(Some(untyped)) => untyped.clone(),
@@ -212,6 +225,7 @@ pub(crate) fn framed_candidate<'a>(
     let states_ok =
         ct.slots.iter().all(Ty::is_complete) && c.states.iter().all(|s| !c.persists(&s.name));
     let derives_ok = ct.derives.iter().all(Ty::is_complete);
+    let is_tied = tied.contains(c.name.as_str());
     let actions_ok = ct
         .actions
         .iter()
@@ -220,7 +234,14 @@ pub(crate) fn framed_candidate<'a>(
             a.effects()
                 .iter()
                 .all(|e| c.states.iter().any(|s| s.name == e.target))
-                && framed_statements(&a.body, c, &action_props, tied.contains(c.name.as_str()))
+                && framed_statements(
+                    &a.body,
+                    c,
+                    &action_props,
+                    is_tied,
+                    options.web_target,
+                    popover,
+                )
         });
     if !(props_ok && states_ok && derives_ok && actions_ok) {
         return Err("incomplete-types-or-impure-action");
@@ -236,6 +257,10 @@ pub(crate) fn framed_candidate<'a>(
     let mut saw_framed_feature =
         !c.states.is_empty() || !c.actions.is_empty() || !action_props.is_empty();
 
+    if popover && has_status(c) {
+        return Err("popover-part");
+    }
+    let grouped = !popover && grouped_sections(c);
     let mut scrolls = false;
     let mut placed_views = false;
     let mut pending: Vec<_> = c.view.iter().rev().map(|n| (n, svg_root)).collect();
@@ -270,7 +295,7 @@ pub(crate) fn framed_candidate<'a>(
                 // (e.g. ButtonCore, CardSurface, FieldLabel) to share a frame.
                 saw_framed_feature |= matches!(tag.as_str(), "button" | "link" | "input");
                 if is_scroller(tag) && !in_svg {
-                    framed_scroller(attrs, styles)?;
+                    framed_scroller(attrs, styles, grouped)?;
                     if crate::collection::is_virtual_list(tag, attrs) && holds() {
                         return Err("placed-scroller");
                     }
@@ -281,6 +306,8 @@ pub(crate) fn framed_candidate<'a>(
                     let attrs: Vec<Attr> = attrs.iter().filter(plain).cloned().collect();
                     framed_element("view", &attrs, (false, classes, keyed))?;
                     scrolls = true;
+                } else if grouped && tag == "section" {
+                    framed_element("view", attrs, (false, classes, keyed))?;
                 } else {
                     let declared = views.contains_key(tag);
                     placed_views |= declared;
@@ -337,11 +364,37 @@ pub(crate) fn framed_candidate<'a>(
     Ok((saw_framed_feature || scrolls || placed_views, untyped))
 }
 
-/// Refuse a `list` or a `scroll` that reads its place or its call: a window that may have no end
-/// of its own, a grouped list, or the page's own scroll.
-fn framed_scroller(attrs: &[Attr], styles: &BTreeMap<&str, &[Attr]>) -> Result<(), &'static str> {
+/// A grouped list with its own text rows can build its sections once. A route that
+/// takes its background from such a list still needs the list in place.
+pub(crate) fn grouped_sections(c: &Component) -> bool {
+    let [Node::Element {
+        tag,
+        attrs,
+        children,
+        ..
+    }] = &c.view[..]
+    else {
+        return false;
+    };
+    tag == "list"
+        && matches!(
+            crate::grouped::style(tag, attrs),
+            Ok(Some("plain" | "grouped" | "inset-grouped"))
+        )
+        && children.iter().all(|n| {
+            matches!(n, Node::Element { tag, children, .. }
+            if tag == "section" && children.iter().all(|row| matches!(row,
+                Node::Element { tag, children, .. } if tag == "text" && children.is_empty())))
+        })
+}
+
+fn framed_scroller(
+    attrs: &[Attr],
+    styles: &BTreeMap<&str, &[Attr]>,
+    grouped: bool,
+) -> Result<(), &'static str> {
     let reads = |a: &Attr| match a.name.as_str() {
-        "listStyle" => !matches!(&a.value, Expr::Str(style, _) if style == "none"),
+        "listStyle" => !grouped && !matches!(&a.value, Expr::Str(style, _) if style == "none"),
         "virtualized" if matches!(a.value, Expr::Bool(true, _)) => !ends(attrs, styles),
         "virtualized" | "document" => !matches!(a.value, Expr::Bool(false, _)),
         "appearance" | "bind" | "refresh" => true,
@@ -788,8 +841,23 @@ fn framed_statements(
     c: &Component,
     action_props: &BTreeMap<&str, usize>,
     is_tied: bool,
+    web: bool,
+    popover: bool,
 ) -> bool {
-    let allowed = |s: &[Stmt]| framed_statements(s, c, action_props, is_tied);
+    let allowed = |s: &[Stmt]| framed_statements(s, c, action_props, is_tied, web, popover);
+    // UIKit can read a literal or a direct prop at each call. Expansion can also
+    // fold a local derive or a template into a literal target or source.
+    let panel_id = |arg: &Expr| {
+        let value = match arg {
+            Expr::NamedArg(_, value, _) => value.as_ref(),
+            value => value,
+        };
+        match value {
+            Expr::Str(..) => true,
+            Expr::Ident(id, _) => component_inputs(c).any(|p| p.name == *id),
+            _ => false,
+        }
+    };
     let authored_bare = |name: &str| {
         component_inputs(c)
             .find(|p| p.name == name)
@@ -800,6 +868,23 @@ fn framed_statements(
         Stmt::Command { name, args, .. } => match name.as_str() {
             // Bare focus() brings a window forward; blur() and blur(id) both act on the active field.
             "blur" => args.len() <= 1,
+            "preventDefault" | "stopPropagation" => !popover && args.is_empty(),
+            "copyText" => !popover && args.len() == 1,
+            "showPopover" | "hidePopover" => {
+                !popover
+                    && (args.len() == 1 || name == "showPopover" && args.len() == 2)
+                    && (web || args.iter().all(panel_id))
+            }
+            // A keyed seek needs the expanded list, and a completion needs its owning action.
+            "scrollIntoView" => {
+                !popover
+                    && crate::expr::command_then(args).is_none()
+                    && args
+                        .iter()
+                        .filter(|e| !matches!(e, Expr::NamedArg(..)))
+                        .count()
+                        == 1
+            }
             "focus" | "selectText" => args.len() == 1,
             "setSelectionRange" => {
                 matches!(args.len(), 3 | 4) && crate::expr::command_then(args).is_none()

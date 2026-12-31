@@ -320,7 +320,7 @@ pub fn build_dev_launch(
             let code_files = match (code.as_ref(), compiled_code) {
                 (Some(c), Some(job)) => {
                     let built = job.join().map_err(|_| "app code build panicked")??;
-                    c.copy_bundle(&built.library, &candidate_bundle)?;
+                    c.copy_built(&built, &candidate_bundle)?;
                     built.files
                 }
                 _ => Vec::new(),

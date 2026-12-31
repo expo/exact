@@ -14,7 +14,7 @@ const WS_MAX_READ_CREDITS: u32 = 32;
 pub(crate) struct UploadChannelState {
     pub(crate) request_id: Option<u64>,
     pub(crate) want_bytes: usize,
-    pub(crate) want_waker: Option<Waker>,
+    pub(crate) want_wakers: Vec<Waker>,
     pub(crate) closed: bool,
     pub(crate) eof_sent: bool,
     pub(crate) failed: Option<http::Error>,
@@ -25,7 +25,7 @@ impl Default for UploadChannelState {
         Self {
             request_id: None,
             want_bytes: 0,
-            want_waker: None,
+            want_wakers: Vec::new(),
             closed: false,
             eof_sent: false,
             failed: None,
@@ -51,10 +51,12 @@ pub(crate) struct HttpStreamState {
 
 pub(crate) struct WsSocketState {
     pub(crate) open_call: u64,
+    /// The host opened the socket, so it no longer ends with the call that asked for it.
+    pub(crate) is_open: bool,
     pub(crate) opened: Option<Result<(String, Vec<(String, String)>), socket::Error>>,
     pub(crate) open_waker: Option<Waker>,
     pub(crate) messages: VecDeque<socket::Message>,
-    pub(crate) recv_waker: Option<Waker>,
+    pub(crate) recv_wakers: Vec<Waker>,
     /// Incoming message credits currently outstanding at the host transport.
     pub(crate) in_flight_credits: u32,
     /// Consecutive same-turn `recv()` drains, used to ramp credit from 1 (strict slow-reader
@@ -73,14 +75,40 @@ pub(crate) struct WsSocketState {
     pub(crate) close_sent: bool,
 }
 
+/// Adds the task to those that wait. Several tasks may wait for one socket or upload.
+fn wait_too(wakers: &mut Vec<Waker>, cx: &Context<'_>) {
+    if !wakers.iter().any(|w| w.will_wake(cx.waker())) {
+        wakers.push(cx.waker().clone());
+    }
+}
+
+/// Ends an upload whose request is over, and returns the wakers of senders that wait for demand.
+fn end_upload(st: &HttpStreamState) -> Vec<Waker> {
+    let Some(upload) = &st.upload else {
+        return Vec::new();
+    };
+    let mut upload = upload.borrow_mut();
+    if !upload.eof_sent {
+        upload.failed.get_or_insert_with(|| {
+            http::Error::new(
+                http::ErrorKind::Other,
+                "E_CLOSED",
+                "the reply ended before the request body was sent",
+            )
+        });
+    }
+    std::mem::take(&mut upload.want_wakers)
+}
+
 impl Default for WsSocketState {
     fn default() -> Self {
         Self {
             open_call: abi::SESSION,
+            is_open: false,
             opened: None,
             open_waker: None,
             messages: VecDeque::new(),
-            recv_waker: None,
+            recv_wakers: Vec::new(),
             in_flight_credits: 0,
             fast_streak: 0,
             last_msg_turn: 0,
@@ -275,7 +303,7 @@ impl Runtime {
                 u.failed.get_or_insert_with(|| {
                     http::Error::new(http::ErrorKind::Cancelled, "E_NETWORK", "request cancelled")
                 });
-                if let Some(w) = u.want_waker.take() {
+                for w in std::mem::take(&mut u.want_wakers) {
                     w.wake();
                 }
             }
@@ -351,11 +379,11 @@ impl Runtime {
                     )));
                 }
                 let Some(request_id) = u.request_id else {
-                    u.want_waker = Some(cx.waker().clone());
+                    wait_too(&mut u.want_wakers, cx);
                     return Poll::Pending;
                 };
                 if u.want_bytes == 0 {
-                    u.want_waker = Some(cx.waker().clone());
+                    wait_too(&mut u.want_wakers, cx);
                     return Poll::Pending;
                 }
                 let take = (bytes.len() - offset)
@@ -654,7 +682,7 @@ impl Runtime {
         } else {
             0
         };
-        st.recv_waker = Some(cx.waker().clone());
+        wait_too(&mut st.recv_wakers, cx);
         drop(st);
         if want > 0 {
             self.ws_read(socket_id, want);
@@ -725,9 +753,7 @@ impl Runtime {
             if let Some(up) = &s.upload {
                 let mut u = up.borrow_mut();
                 u.failed.get_or_insert(err);
-                if let Some(w) = u.want_waker.take() {
-                    wakers.push(w);
-                }
+                wakers.append(&mut u.want_wakers);
             }
             drop(s);
             for w in wakers {
@@ -741,10 +767,11 @@ impl Runtime {
             .sockets
             .extract_if(.., |_, st| {
                 let s = st.borrow();
-                s.open_call == call_id && s.opened.is_none()
+                s.open_call == call_id && !s.is_open
             })
             .collect();
-        for (_, st) in pending_ws {
+        for (id, st) in pending_ws {
+            self.ws_send_close(id, &st, 1000, String::new());
             let mut s = st.borrow_mut();
             let err = socket::Error::new(
                 socket::ErrorKind::Cancelled,
@@ -756,9 +783,7 @@ impl Runtime {
             if let Some(w) = s.open_waker.take() {
                 wakers.push(w);
             }
-            if let Some(w) = s.recv_waker.take() {
-                wakers.push(w);
-            }
+            wakers.append(&mut s.recv_wakers);
             wakers.extend(std::mem::take(&mut s.send_waiters));
             wakers.extend(std::mem::take(&mut s.close_waiters));
             drop(s);
@@ -792,9 +817,7 @@ impl Runtime {
                 if let Some(up) = &s.upload {
                     let mut u = up.borrow_mut();
                     u.failed.get_or_insert(err);
-                    if let Some(w) = u.want_waker.take() {
-                        wakers.push(w);
-                    }
+                    wakers.append(&mut u.want_wakers);
                 }
             }
             for w in wakers {
@@ -817,9 +840,7 @@ impl Runtime {
                 if let Some(w) = s.open_waker.take() {
                     wakers.push(w);
                 }
-                if let Some(w) = s.recv_waker.take() {
-                    wakers.push(w);
-                }
+                wakers.append(&mut s.recv_wakers);
                 wakers.extend(std::mem::take(&mut s.send_waiters));
                 wakers.extend(std::mem::take(&mut s.close_waiters));
             }
@@ -889,7 +910,7 @@ impl Runtime {
                     self.net.borrow().http_streams.get(&request).cloned()
                 };
                 if let Some(st) = st {
-                    let waker = {
+                    let wakers = {
                         let mut s = st.borrow_mut();
                         s.read_in_flight = false;
                         if let Some(chunk) = bytes {
@@ -897,12 +918,14 @@ impl Runtime {
                                 s.chunks.push_back(chunk);
                             }
                         }
+                        let mut wakers = Vec::from_iter(s.chunk_waker.take());
                         if done {
                             s.done = true;
+                            wakers.append(&mut end_upload(&s));
                         }
-                        s.chunk_waker.take()
+                        wakers
                     };
-                    if let Some(w) = waker {
+                    for w in wakers {
                         w.wake();
                     }
                 }
@@ -914,12 +937,12 @@ impl Runtime {
                 if let Some(st) = st {
                     let up = st.borrow().upload.clone();
                     if let Some(up) = up {
-                        let waker = {
+                        let wakers = {
                             let mut u = up.borrow_mut();
                             u.want_bytes = u.want_bytes.saturating_add(max_bytes);
-                            u.want_waker.take()
+                            std::mem::take(&mut u.want_wakers)
                         };
-                        if let Some(w) = waker {
+                        for w in wakers {
                             w.wake();
                         }
                     }
@@ -929,13 +952,15 @@ impl Runtime {
                 let request = next()?.whole()?;
                 let bytes_written = next()?.whole()?;
                 if let Some(st) = self.net.borrow_mut().http_streams.remove(&request) {
-                    let waker = {
+                    let wakers = {
                         let mut s = st.borrow_mut();
                         s.file_done = Some(bytes_written);
                         s.done = true;
-                        s.file_waker.take()
+                        let mut wakers = end_upload(&s);
+                        wakers.extend(s.file_waker.take());
+                        wakers
                     };
-                    if let Some(w) = waker {
+                    for w in wakers {
                         w.wake();
                     }
                 }
@@ -991,9 +1016,7 @@ impl Runtime {
                         if let Some(up) = &s.upload {
                             let mut u = up.borrow_mut();
                             u.failed.get_or_insert(err);
-                            if let Some(w) = u.want_waker.take() {
-                                wakers.push(w);
-                            }
+                            wakers.append(&mut u.want_wakers);
                         }
                     }
                     for w in wakers {
@@ -1072,6 +1095,7 @@ impl Runtime {
                 if let Some(st) = st {
                     let waker = {
                         let mut s = st.borrow_mut();
+                        s.is_open = true;
                         s.opened = Some(Ok((protocol, headers)));
                         s.open_waker.take()
                     };
@@ -1108,14 +1132,14 @@ impl Runtime {
                     Ok(msg) => {
                         let st = self.net.borrow().sockets.get(&socket_id).cloned();
                         if let Some(st) = st {
-                            let waker = {
+                            let wakers = {
                                 let mut s = st.borrow_mut();
                                 s.in_flight_credits = s.in_flight_credits.saturating_sub(1);
                                 s.last_msg_turn = self.turn.get();
                                 s.messages.push_back(msg);
-                                s.recv_waker.take()
+                                std::mem::take(&mut s.recv_wakers)
                             };
-                            if let Some(w) = waker {
+                            for w in wakers {
                                 w.wake();
                             }
                         }
@@ -1127,9 +1151,7 @@ impl Runtime {
                             {
                                 let mut s = st.borrow_mut();
                                 s.failed.get_or_insert(err);
-                                if let Some(w) = s.recv_waker.take() {
-                                    wakers.push(w);
-                                }
+                                wakers.append(&mut s.recv_wakers);
                                 wakers.extend(std::mem::take(&mut s.send_waiters));
                                 wakers.extend(std::mem::take(&mut s.close_waiters));
                             }
@@ -1188,9 +1210,7 @@ impl Runtime {
                         if let Some(w) = s.open_waker.take() {
                             wakers.push(w);
                         }
-                        if let Some(w) = s.recv_waker.take() {
-                            wakers.push(w);
-                        }
+                        wakers.append(&mut s.recv_wakers);
                         wakers.extend(std::mem::take(&mut s.send_waiters));
                         wakers.extend(std::mem::take(&mut s.close_waiters));
                     }
@@ -1221,9 +1241,7 @@ impl Runtime {
                         if let Some(w) = s.open_waker.take() {
                             wakers.push(w);
                         }
-                        if let Some(w) = s.recv_waker.take() {
-                            wakers.push(w);
-                        }
+                        wakers.append(&mut s.recv_wakers);
                         wakers.extend(std::mem::take(&mut s.send_waiters));
                         wakers.extend(std::mem::take(&mut s.close_waiters));
                     }
