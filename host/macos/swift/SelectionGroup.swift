@@ -156,19 +156,20 @@ extension Snapshot {
   func write(to board: NSPasteboard) -> Bool {
     guard span.length > 0 else { return false }
     let document = parts.map(\.text).joined(separator: "\n\n") as NSString
-    let text = copiedText(document.substring(with: span), span) {
+    return copyParagraphs(document.substring(with: span), span, to: board) {
       parts.compactMap { part in
         part.reader?.textStorage.map { ($0 as NSAttributedString, part.start) }
       }
     }
-    board.clearContents()
-    return board.setString(text, forType: .string)
   }
 }
 
 // The inline presenter supplies the original words of each attachment.
-@inline(__always) private func copiedText<T>(_ text: String, _: NSRange, _: () -> [T]) -> String {
-  text
+@MainActor @inline(__always) private func copyParagraphs<T>(
+  _ text: String, _: NSRange, to board: NSPasteboard, _: () -> [T]
+) -> Bool {
+  board.clearContents()
+  return board.setString(text, forType: .string)
 }
 
 @MainActor private final class MacGroupReader: MacParagraph {

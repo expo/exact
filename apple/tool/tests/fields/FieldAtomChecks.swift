@@ -113,7 +113,8 @@ import UIKit
     plain.selectedRange = caret(NSMaxRange(ann))
     plain.deleteBackward()
     check(plain.selectedRange == ann, "Backspace selects \(plain.selectedRange)")
-    plain.deleteBackward()
+    plain.cut(nil)
+    check(UIPasteboard.general.string == "Ann Lee", "cut \(UIPasteboard.general.string ?? "")")
     let left = plain.text.replacingOccurrences(of: "  ", with: " ")
     check(left == "*Ask* # [Sam](who:1) @ann ", "plain deletion \(left)")
     plain.undoManager?.undo()
@@ -189,9 +190,24 @@ import UIKit
     area.selectedRange = at(sam)
     area.copy(nil)
     let copied = UIPasteboard.general.string ?? "nothing"
-    check(copied == sam, "copied \(copied)")
+    let token = UIPasteboard.general.data(forPasteboardType: "dev.exact.atom-source")
+    check(copied == "Sam Lee" && token == Data(sam.utf8), "copied \(copied)")
     let spoken = area.accessibilityValue ?? ""
     check(spoken.contains("蚊Sam from work蚊! now") && spoken.contains("by Kim"), "speech \(spoken)")
+    let original = area.text!
+    area.selectedRange = at(kim)
+    area.paste(nil)
+    wait({ area.text != original }) {
+      self.check(
+        area.text == original.replacingOccurrences(of: self.kim, with: self.sam),
+        "paste \(area.text!)")
+      area.undoManager?.undo()
+      self.check(area.text == original, "paste undo \(area.text!)")
+      self.afterPaste(area)
+    }
+  }
+
+  private func afterPaste(_ area: UITextView) {
     wait({ self.pictured() && self.value == area.text }) {
       self.check(self.pictured(), "no picture")
       self.check(self.value == area.text, "the value is \(self.value)")

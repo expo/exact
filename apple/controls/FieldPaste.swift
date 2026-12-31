@@ -2,6 +2,8 @@ import UIKit
 
 @inline(__always) private func verticalPaste<T>(_ input: T) -> ((String) -> String)? { nil }
 
+@inline(__always) private func acceptsAtomSource<T>(_ input: T) -> Bool { false }
+
 // UIKit adds an Undo step for a whole paste even when the field refuses it or shortens it. That
 // step reaches past the end of the text, and Undo then ends the app. A field that can do either
 // inserts the pasted text itself, so the step names what was inserted.
@@ -17,7 +19,9 @@ extension SessionView: UITextPasteDelegate {
 
   func syncFieldPaste(_ input: TextInputView, _ flags: UInt32) {
     guard let field = input as? any UITextPasteConfigurationSupporting else { return }
-    let own = !permitsEdit(flags) || lengthLimit(input) != nil || verticalPaste(input) != nil
+    let own =
+      !permitsEdit(flags) || lengthLimit(input) != nil || verticalPaste(input) != nil
+      || acceptsAtomSource(input)
     if own != (field.pasteDelegate === self) { field.pasteDelegate = own ? self : nil }
   }
 

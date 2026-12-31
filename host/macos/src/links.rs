@@ -358,6 +358,12 @@ class MacMenuView: SceneSelectView {
         } else {
             "SceneTextAreaView"
         };
+        let area = if selected.field_atoms {
+            writeln!(swift, "typealias MacAtomBase = {area}").unwrap();
+            "MacAtomArea"
+        } else {
+            area
+        };
         let area = if selected.textarea_input {
             writeln!(swift, "typealias MacInputBase = {area}").unwrap();
             swift.push_str(include_str!("../swift/MultilineInput.swift"));

@@ -6,15 +6,13 @@ extension MacParagraph {
     textStorage.flatMap { hasStandIns($0, NSRange(location: 0, length: $0.length)) ? $0 : nil }
   }
 
-  /// Text is copied, dragged and sent to services as the app wrote it.
   override func writeSelection(to board: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool
   {
     let ranges = selectedRanges.map(\.rangeValue)
     guard let atoms, ranges.contains(where: { hasStandIns(atoms, $0) }) else {
       return super.writeSelection(to: board, types: types)
     }
-    board.clearContents()
-    return board.setString(ranges.map { atomSource(atoms, $0) }.joined(), forType: .string)
+    return AtomTransfer(atoms, ranges).write(to: board)
   }
 
   override func accessibilityValue() -> String? {

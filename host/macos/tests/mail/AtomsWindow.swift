@@ -131,8 +131,11 @@ extension ExactMacAppDelegate {
       check(board.types?.contains(.rtfd) != true, "a copied attachment")
       return board.string(forType: .string)
     }
+    let token = NSPasteboard.PasteboardType("dev.exact.atom-source")
     var source = copied(reader)
-    check(source == "[Sam](who:1) kept notes", "copied \(source ?? "nothing")")
+    check(
+      source == "Sam Lee kept notes" && board.string(forType: token) == "[Sam](who:1) kept notes",
+      "copied \(source ?? "nothing")")
     // A selection beside the pill is copied as it is from any other text.
     reader.setSelectedRange(NSRange(location: 2, length: 4))
     board.clearContents()
@@ -151,12 +154,16 @@ extension ExactMacAppDelegate {
     board.clearContents()
     let several = reader.writeSelection(to: board, types: reader.writablePasteboardTypes)
     let both = board.string(forType: .string) ?? "nothing"
-    check(several && both == "[Sam](who:1)kept", "copied \(both)")
+    check(
+      several && both == "Sam Leekept" && board.string(forType: token) == "[Sam](who:1)kept",
+      "copied \(both)")
     let pair = MacParagraph.reader(text("twice"))!
     let named = pair.accessibilityString(for: NSRange(location: 1, length: 1))
     check(named == "Rank one", "speech of a pill: \(named ?? "")")
     source = copied(pair)
-    check(source == "[1](rank:key)[1](rank:key)", "copied \(source ?? "nothing")")
+    check(
+      source == "11" && board.string(forType: token) == "[1](rank:key)[1](rank:key)",
+      "copied \(source ?? "nothing")")
     let spoken = reader.accessibilityValue() as Any? as? String
     check(spoken == "Sam Lee kept notes", "speech \(spoken ?? "")")
     let line = NSRange(location: 0, length: 6)

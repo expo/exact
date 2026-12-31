@@ -35,20 +35,73 @@ func appRange(_ text: NSAttributedString, _ range: NSRange) -> NSRange {
     location: before.utf16.count, length: atomSource(text, range, .label).utf16.count)
 }
 
+/// Plain destinations see the label. A field with atoms can restore the token.
+struct AtomTransfer {
+  static let type = "dev.exact.atom-source"
+  let plain, source: String
+
+  init(_ plain: String, _ source: String) {
+    self.plain = plain
+    self.source = source
+  }
+
+  init(_ text: NSAttributedString, _ ranges: [NSRange]) {
+    self.init(
+      ranges.map { atomSource(text, $0, .label) }.joined(),
+      ranges.map { atomSource(text, $0) }.joined())
+  }
+}
+
+#if canImport(UIKit)
+  import UIKit
+  typealias AtomBoard = UIPasteboard
+
+  extension AtomTransfer {
+    @MainActor func write(to board: AtomBoard) -> Bool {
+      board.items = [["public.utf8-plain-text": plain, Self.type: Data(source.utf8)]]
+      return true
+    }
+
+    @MainActor func dragItem() -> UIDragItem {
+      let provider = NSItemProvider(object: plain as NSString)
+      provider.registerDataRepresentation(forTypeIdentifier: Self.type, visibility: .all) { done in
+        done(Data(source.utf8), nil)
+        return nil
+      }
+      return UIDragItem(itemProvider: provider)
+    }
+  }
+#else
+  import AppKit
+  typealias AtomBoard = NSPasteboard
+
+  extension AtomTransfer {
+    static let sourceType = NSPasteboard.PasteboardType(type)
+    @MainActor func write(to board: AtomBoard) -> Bool {
+      board.clearContents()
+      return board.setString(plain, forType: .string)
+        && board.setString(source, forType: Self.sourceType)
+    }
+  }
+#endif
+
 /// The selected text of a group, whose range is in its document. Each paragraph comes with its
 /// place there.
-func copiedText(
-  _ text: String, _ range: NSRange, _ paragraphs: () -> [(NSAttributedString, Int)]
-) -> String {
-  let result = NSMutableString(string: text)
+@MainActor func copyParagraphs(
+  _ text: String, _ range: NSRange, to board: AtomBoard,
+  _ paragraphs: () -> [(NSAttributedString, Int)]
+) -> Bool {
+  let source = NSMutableString(string: text)
+  let plain = NSMutableString(string: text)
   for (text, start) in paragraphs().reversed() {
     let cut = NSIntersectionRange(range, NSRange(location: start, length: text.length))
     guard cut.length > 0 else { continue }
-    let source = atomSource(text, NSRange(location: cut.location - start, length: cut.length))
+    let local = NSRange(location: cut.location - start, length: cut.length)
     let place = NSRange(location: cut.location - range.location, length: cut.length)
-    result.replaceCharacters(in: place, with: source)
+    source.replaceCharacters(in: place, with: atomSource(text, local))
+    plain.replaceCharacters(in: place, with: atomSource(text, local, .label))
   }
-  return result as String
+  return AtomTransfer(plain as String, source as String).write(to: board)
 }
 
 let runRoomKey = NSAttributedString.Key("ExactRunRoom")

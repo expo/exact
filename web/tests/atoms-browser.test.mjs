@@ -113,7 +113,7 @@ for(const markdown of [false,true])test('atom faces preserve the source selectio
         const copy=new ClipboardEvent('copy',{cancelable:true,clipboardData:new DataTransfer()});
         n.dispatchEvent(copy);
         return copy.clipboardData.getData('text/plain');
-      })).toBe('@ada');
+      })).toBe('Ada');
       await field.press('Backspace');
       expect(await field.evaluate(n=>n.value)).toBe(text.replace('@ada',''));
       await field.press('ControlOrMeta+z');
@@ -804,6 +804,52 @@ test('a click on a label has a place in the source only at its ends',()=>textPag
   expect(await page.getByTestId('places').textContent()).toBe('3 14 ');
 },{app:{web_live_markdown:true,data:['markdown-source-selection']}}),15000);
 
+for(const engine of ['chromium','firefox','webkit'])test('copy, cut and drag pills in '+engine,()=>textPage(`
+  state draft = "🐾 hi @ada and [Sam](ref:1) there"
+  state other = " now"
+  state faces = [${look('@ada',{label:'A & B',ariaLabel:'Team'})}]
+  view:
+    column:
+      textarea bind=draft markup="markdown" atoms="mention person" atomFaces=faces aria-label="Draft"
+      textarea bind=other markup="markdown" atoms="mention person" atomFaces=faces aria-label="Second"
+`,async page=>{
+  const field=page.getByLabel('Draft'),second=page.getByLabel('Second');
+  await field.locator('[data-exact-atom]').first().waitFor();
+  const original=await field.evaluate(n=>n.value),source='@ada and [Sam](ref:1)';
+  for(const type of ['copy','dragstart','cut']){
+    const result=await field.evaluate((n,[type,source])=>{
+      const start=n.value.indexOf(source);
+      n.focus();n.setSelectionRange(start,start+source.length);
+      const event=type==='dragstart'?new DragEvent(type,{dataTransfer:new DataTransfer()}):
+        new ClipboardEvent(type,{clipboardData:new DataTransfer(),cancelable:true});
+      n.dispatchEvent(event);
+      const dataTransfer=window.transfer=event.clipboardData??event.dataTransfer;
+      const html=new DOMParser().parseFromString(dataTransfer.getData('text/html'),'text/html');
+      return [dataTransfer.getData('text/plain'),html.body.textContent,n.value];
+    },[type,source]);
+    expect(result).toEqual(['A & B and Sam','A & B and Sam',type==='cut'?'🐾 hi  there':original]);
+    if(type==='cut'){
+      await field.press('ControlOrMeta+z');
+      expect(await field.evaluate(n=>n.value)).toBe(original);
+    }
+    await second.evaluate((n,drag)=>{
+      n.focus();n.setSelectionRange(0,0);
+      if(drag){
+        n.dispatchEvent(new DragEvent('drop',{dataTransfer:window.transfer}));
+        n.dispatchEvent(new InputEvent('beforeinput',{inputType:'insertFromDrop',cancelable:true,dataTransfer:window.transfer}));
+      }else{
+        const paste=new ClipboardEvent('paste',{cancelable:true});
+        Object.defineProperty(paste,'clipboardData',{value:window.transfer});
+        n.dispatchEvent(paste);
+      }
+    },type==='dragstart');
+    expect(await second.evaluate(n=>n.value)).toBe(source+' now');
+    expect(await second.locator('[data-exact-atom]').count()).toBe(2);
+    await second.press('ControlOrMeta+z');
+    expect(await second.evaluate(n=>n.value)).toBe(' now');
+  }
+},{engine}),15000);
+
 for(const engine of ['chromium','firefox','webkit'])test('a pill icon stays with its label in '+engine,()=>textPage(`
   state said = "hi @ada there"
   state faces = [${look('@ada',{label:'Ada',icon:'symbol:person'})}]
@@ -856,7 +902,7 @@ for(const engine of ['chromium','firefox','webkit'])test('a pill icon stays with
     const copy=new ClipboardEvent('copy',{cancelable:true,clipboardData:new DataTransfer()});
     n.dispatchEvent(copy);
     return copy.clipboardData.getData('text/plain');
-  })).toBe('@ada');
+  })).toBe('Ada');
   await field.press('Backspace');
   expect(await field.evaluate(n=>n.value)).toBe('hi  there');
   await field.press('ControlOrMeta+z');
