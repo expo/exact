@@ -219,6 +219,28 @@ impl Plan {
             .map_or(self.timers.len(), |row| row.timers.start as usize)
     }
 
+    /// A list supplies both arguments at activation, including its hidden arm.
+    pub fn is_list_press(&self, handler: &super::HandlersRow) -> bool {
+        handler.event == super::EventKind::Press
+            && handler.args.len == 0
+            && self
+                .action(handler.action)
+                .params
+                .iter()
+                .last()
+                .is_some_and(|i| self.str(self.param(i).name) == "@list")
+    }
+
+    /// UIKit needs the modifier flags even when no action reads a MouseEvent.
+    pub fn needs_press_detail(&self) -> bool {
+        self.reads_mouse_record() || self.has_list_primary()
+    }
+
+    /// Whether the release archive needs activation of a list selection.
+    pub fn has_list_primary(&self) -> bool {
+        self.handlers.iter().any(|h| self.is_list_press(h))
+    }
+
     /// Whether a press handler accepts the optional mouse record.
     pub fn takes_mouse_record(&self) -> bool {
         self.takes_event_record(super::EventKind::Press, 0)
@@ -398,10 +420,11 @@ impl Plan {
     /// Whether one of these handlers supplies a trailing record to a selected action.
     pub fn takes_record<'a>(
         &self,
-        mut handlers: impl Iterator<Item = &'a super::HandlersRow>,
+        handlers: impl Iterator<Item = &'a super::HandlersRow>,
         scalars: u32,
         selected: impl Fn(super::ActionsId) -> bool,
     ) -> bool {
+        let mut handlers = handlers.filter(|h| !self.is_list_press(h));
         let takes = |action, bound| self.action(action).params.len > bound && selected(action);
         let mut min_prop = u32::MAX;
         let mut max_prop = 0u32;

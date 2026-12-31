@@ -386,6 +386,7 @@ fn emitted_background_hook_typechecks_against_ios_simulator_sdk_embedded_and_sep
                             .arg(root().join("apple/native-views/HttpSender.swift"))
                             .arg(root().join("apple/background/WakeHTTP.swift"))
                             .arg(root().join("apple/background/BackgroundHost.swift"))
+                            .arg(root().join("apple/background/BackgroundIbex.swift"))
                             .arg(root().join("apple/background/BackgroundWake.swift"))
                             .arg(root().join("apple/background/PressHost.swift"))
                             .arg(root().join("apple/activities/Press.swift"));
@@ -528,8 +529,15 @@ fn background_host_decoder_and_host_idempotence_refuse_fail_open_seed() {
     let info_plist_path = dir.join("Info.plist");
     fs::write(&info_plist_path, &info_plist).unwrap();
 
-    let host_src = fs::read_to_string(root().join("apple/background/BackgroundHost.swift"))
-        .expect("read BackgroundHost.swift");
+    let host_src = format!(
+        "{}\n{}",
+        fs::read_to_string(root().join("apple/background/BackgroundHost.swift"))
+            .expect("read BackgroundHost.swift"),
+        fs::read_to_string(root().join("apple/background/BackgroundIbex.swift"))
+            .expect("read BackgroundIbex.swift")
+            .replace("import ExactBackgroundAdapter\n", "")
+            .replace("import Foundation\n", "")
+    );
     let store_src = fs::read_to_string(
         root().join("modules/packages/background/swift/ExactBackgroundStore.swift"),
     )
@@ -709,7 +717,11 @@ fn background_modules_bridge_verifies_context_expiration_and_main_thread_guard()
             .replace("import ExactBackgroundAdapter\n", "")
             .replace("import UIKit\n", "")
     };
-    let host_src = strip_imports("apple/background/BackgroundHost.swift");
+    let host_src = format!(
+        "{}\n{}",
+        strip_imports("apple/background/BackgroundHost.swift"),
+        strip_imports("apple/background/BackgroundIbex.swift").replace("import Foundation\n", "")
+    );
     let mod_src = strip_imports("apple/background/BackgroundModules.swift");
     let sdk_src = strip_imports("modules/apple-runtime/ExactSDK.swift");
     let app_mod_src = strip_imports("modules/apple-runtime/ExactAppModules.swift");

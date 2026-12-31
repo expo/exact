@@ -1141,6 +1141,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 session.drop_kept(i);
             } else if forbids_keep && committed.is_some() {
                 kept_store::scrub(&self.plan, &mut self.kept, session, i);
+                #[cfg(any(test, exact_names_issuers, exact_android_diagnostics))]
+                let unkept = kept_store::unkept(session.work_source(target).0, &resp_headers);
+                #[cfg(any(test, exact_names_issuers, exact_android_diagnostics))]
+                self.log.unkept.extend(unkept);
             } else if let Some(key) = resolved_from_304.filter(|_| committed.is_some()) {
                 if let Some(store) = &mut self.kept {
                     store.dirty |= store

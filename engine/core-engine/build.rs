@@ -131,6 +131,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_suggestions)");
     println!("cargo:rustc-check-cfg=cfg(exact_geometry_observers)");
     println!("cargo:rustc-check-cfg=cfg(exact_list_selection)");
+    println!("cargo:rustc-check-cfg=cfg(exact_list_primary)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_type_select)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_first_click)");
     println!("cargo:rustc-check-cfg=cfg(exact_control_focus)");

@@ -117,14 +117,20 @@ fn a_new_page_is_shown_in_the_states_that_its_elements_are_in() {
     assert!(live.turn(&over).is_some());
 }
 
-/// CSS changes one side's colour, and a page has one colour for all of a border.
 #[test]
-fn a_look_of_some_sides_leaves_the_border() {
-    let border = |sides| [look(7, State::Over, 7, Other::Border(sides, [RED, CLEAR]))];
-    let changes = |sides| page(&[boxed(paint(GREY, GREY))], &border(sides)).changes;
-    assert_eq!(changes(0b0001), []);
-    // Its other sides are not there.
-    assert_eq!(changes(0b0101).len(), 1);
+fn a_look_of_some_sides_changes_those() {
+    let to = |sides| [look(7, State::Over, 7, Other::Border(sides, [RED, CLEAR]))];
+    let over = |sides| {
+        let page = page(&[boxed(paint(CLEAR, GREY))], &to(sides));
+        let over = page.while_in(&[(State::Over, 7)]);
+        over.borders[0].colours.map(u32::from_be_bytes)
+    };
+    assert_eq!(over(0b0001), [RED, CLEAR, GREY, CLEAR]);
+    // What a side of no width has shows nowhere.
+    assert_eq!(over(0b1100), [GREY, CLEAR, RED, RED]);
+    // With all that are there it is one box still.
+    let all = page(&[boxed(paint(CLEAR, GREY))], &to(0b0101));
+    assert_eq!(colours(&all.while_in(&[(State::Over, 7)])), [RED]);
 }
 
 #[test]

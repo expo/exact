@@ -37,8 +37,8 @@ use crate::{Result, TARGET_SDK};
 use exact_module_schema::{local, GrantSpec, Target};
 use manifest::playback_tree;
 pub(crate) use manifest::{
-    check_cleartext, check_vulkan, component_tree, rtl_locale, rtl_tree, television_tree, xml_file,
-    PLAYBACK_PERMISSIONS, TV_BANNER, WINDOW_EXTENSIONS,
+    check_cleartext, check_vulkan, component_tree, library_background_tree, rtl_locale, rtl_tree,
+    television_tree, xml_file, PLAYBACK_PERMISSIONS, TV_BANNER, WINDOW_EXTENSIONS,
 };
 pub(crate) use options::{app_config, app_manifest, resolve_expectations, HybridExpectation};
 pub use options::{minimum_sdk, parse_verify_hybrid_args, HybridVerifyOptions};
@@ -608,6 +608,13 @@ fn verify_folder(
         (Some(manifest), Some(app)) => manifest.assets(app, "android")?,
         _ => Default::default(),
     };
+    let allow_app_code_assets = match (&expected.manifest, &options.app_dir) {
+        (Some(manifest), Some(app)) => {
+            crate::app_code::present(app)
+                && exact_library_build::services_need(app, &manifest.json).files
+        }
+        _ => false,
+    };
     let mut entries = HashMap::with_capacity(dir.count);
     let mut contents = HashMap::new();
     let mut core_entries = 0usize;
@@ -826,6 +833,13 @@ fn verify_folder(
                 sizes.resources += len;
                 continue;
             }
+            name if allow_app_code_assets
+                && name.starts_with(BUNDLED_ASSET_PREFIX)
+                && !name.contains("..") =>
+            {
+                sizes.resources += len;
+                continue;
+            }
             _ => {
                 assets::check_media(&item, &mut media_bytes)?;
                 sizes.resources += len;
@@ -936,9 +950,10 @@ fn verify_folder(
         reject_if!(recorded.is_empty() || !ids.eq(recorded) || release.target != Target::Android =>
             "{MODULES} disagrees with the linked Android providers");
         if let Some(app) = options.app_dir.as_deref() {
-            let expected = native_views::push::record(app, &decoded_plan)?;
-            reject_if!(expected.as_deref() != Some(bytes) =>
-                "{MODULES} disagrees with current Android provider inputs");
+            let now = native_views::push::record(app, &decoded_plan)?;
+            reject_if!(now.as_deref() != Some(bytes) =>
+                "{} changed while the app was built. Build again, and edit its files after the build has ended",
+                native_views::push::changed(&release, now.as_deref()));
         }
         routes = release.protocol_routes;
     } else {
@@ -1392,6 +1407,18 @@ fn verify_folder(
         "PlaybackService in DEX disagrees with the background playback of the plan. Rebuild the APK.");
     let tree = if playback {
         playback_tree(&tree)?
+    } else {
+        tree
+    };
+    let lib_bg = dex_classes.contains("exact.android.LibraryBackgroundService");
+    if let (Some(manifest), Some(app)) = (&expected.manifest, &options.app_dir) {
+        let expected_bg = crate::app_code::present(app)
+            && exact_library_build::services_need(app, &manifest.json).background;
+        reject_if!(lib_bg != expected_bg =>
+            "LibraryBackgroundService in DEX disagrees with compiled app-code background tasks. Rebuild the APK.");
+    }
+    let tree = if lib_bg {
+        library_background_tree(&tree)?
     } else {
         tree
     };

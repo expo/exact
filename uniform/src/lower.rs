@@ -1,6 +1,6 @@
 use crate::{
-    Change, Gradient, LetterKey, Look, Manner, Other, Outline, Pictures, QuickMap, Shadow, To,
-    Vectors,
+    Border, Change, Gradient, LetterKey, Look, Manner, Other, Outline, Pictures, QuickMap, Shadow,
+    To, Vectors,
     picture::{Enlarged, Fit, RasterKey},
 };
 use exact_painted::{APART, Clip, Clipper, Drawing, Faded, Figure};
@@ -104,6 +104,8 @@ pub enum Item {
     Image(u32),
     Gradient(u32),
     Shadow(u32),
+    /// Whose sides are not all alike, or not in some state.
+    Border(u32),
 }
 
 /// What moves together under one clip (LLP 1172.023.007 D6). Positions are those of a page
@@ -143,6 +145,7 @@ pub struct Page {
     pub images: Vec<Image>,
     pub gradients: Vec<Gradient>,
     pub shadows: Vec<Shadow>,
+    pub borders: Vec<Border>,
     /// The page's own group, then each group after the one it is within.
     pub groups: Vec<Group>,
     /// Each after the one it is in, and otherwise in paint order.
@@ -183,24 +186,31 @@ impl Page {
         self.items.push(Item::Shadow(nth));
     }
 
+    pub fn push_border(&mut self, border: Border) {
+        let nth = keep(&mut self.borders, border);
+        self.items.push(Item::Border(nth));
+    }
+
     /// How long `items` and each table are.
-    fn lengths(&self) -> [usize; 5] {
+    fn lengths(&self) -> [usize; 6] {
         [
             self.items.len(),
             self.quads.len(),
             self.images.len(),
             self.gradients.len(),
             self.shadows.len(),
+            self.borders.len(),
         ]
     }
 
     /// Takes out what was added since they were so long.
-    fn shorten(&mut self, [items, quads, images, gradients, shadows]: [usize; 5]) {
+    fn shorten(&mut self, [items, quads, images, gradients, shadows, borders]: [usize; 6]) {
         self.items.truncate(items);
         self.quads.truncate(quads);
         self.images.truncate(images);
         self.gradients.truncate(gradients);
         self.shadows.truncate(shadows);
+        self.borders.truncate(borders);
     }
 }
 
@@ -718,7 +728,7 @@ pub(crate) fn lower_some(
         let places: Vec<_> = fades.iter().map(place).collect();
         changes.retain_mut(|change| match &mut change.to {
             To::Opacity(fade, _) => places[*fade].map(|place| *fade = place).is_some(),
-            To::Colour(..) => true,
+            To::Colour(..) | To::Sides(..) => true,
         });
     }
     fades.retain(|fade| !fade.items.is_empty());
@@ -1043,22 +1053,42 @@ fn fills<'a>(
     }
     shadows(out, true, inner);
     let widths = [paint.top, paint.right, paint.bottom, paint.left];
-    let wide = (0..4).filter(|&side| widths[side] > 0.);
-    let mut drawn = wide.clone().map(|side| sides[side]);
-    let Some(colour) = drawn.next() else {
+    let mut wide = (0..4).filter(|&side| widths[side] > 0.);
+    let Some(first) = wide.next() else {
         return Ok(());
     };
     if patterns != 0 {
         return Err("a dashed or dotted border");
     }
-    if drawn.any(|side| side != colour) {
-        return Err("a border whose sides differ in colour");
+    let all = wide.clone().fold(1 << first, |all, side| all | 1 << side);
+    let some = |look: &Look| match look.other {
+        Other::Border(sides, _) => sides & all,
+        _ => 0,
+    };
+    let whole = |look: &'a Look| [0, all].contains(&some(look));
+    if wide.all(|side| sides[side] == sides[first]) && looks.clone().all(whole) {
+        fill(out, inner, sides[first], &|other| match other {
+            Other::Border(sides, colours) if sides & all == all => Some(colours),
+            _ => None,
+        });
+        return Ok(());
     }
-    // A state that changes only some of the sides leaves them as they are.
-    let all = wide.fold(0, |all, side| all | 1 << side);
-    fill(out, inner, colour, &|other| match other {
-        Other::Border(sides, colours) if sides & all == all => Some(colours),
-        _ => None,
-    });
+    let before = changes.len();
+    for look in looks {
+        if let Other::Border(sides, colours) = look.other
+            && sides & all != 0
+        {
+            let colour = colours[scheme as usize].to_be_bytes();
+            changes.push(look.changes(To::Sides(out.borders.len(), sides, colour)));
+        }
+    }
+    if sides.iter().any(|colour| colour & 0xff != 0) || changes.len() != before {
+        out.push_border(Border {
+            outer,
+            inner,
+            colours: sides.map(u32::to_be_bytes),
+            group,
+        });
+    }
     Ok(())
 }
