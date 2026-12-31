@@ -886,6 +886,16 @@ extension SessionView {{
         ),
         ("search?.isActive != true", "true", "an open search moved"),
         (
+            "placement = .integratedButton",
+            "placement = .automatic",
+            "dismissal lost the button request",
+        ),
+        (
+            "search?.isActive != true",
+            "search?.isActive != true || row.flags & (1 << 28) != 0",
+            "an open button search moved",
+        ),
+        (
             "    cancelled = true\n    controller.isActive = false\n",
             "",
             "the command left the search open",
