@@ -749,14 +749,37 @@ pub(crate) fn flush_pending_in_js(plan: &Plan, pending: &Pending, js: &str) -> R
     Ok(())
 }
 
-// A present item has no dependency on the fallback. The fallback derive
-// tracks its own inputs when the item is absent.
-fn item_or_derive(plan: &Plan, body: Code) -> bool {
-    use Opcode::*;
-    instructions(plan.code(body)).map(|i| i.unwrap().op).eq([
-        LoadItem, JumpIfNone, Unwrap, BindLocal, LoadLocal, DropLocal, Jump, Pop, LoadDerive,
-        Return,
-    ])
+// A present item must not read the fallback to build a cache key. A derive
+// tracks its own inputs. A resource holds its value unless a read joins pages.
+fn item_or_fallback(plan: &Plan, body: Code, joined: bool) -> bool {
+    use Opcode::{
+        BindLocal, DropLocal, Jump, JumpIfNone, LoadDerive, LoadItem, LoadLocal, LoadResource, Pop,
+        Return, Unwrap,
+    };
+    let mut ops = instructions(plan.code(body)).map(Result::unwrap);
+    for op in [
+        LoadItem, JumpIfNone, Unwrap, BindLocal, LoadLocal, DropLocal, Jump, Pop,
+    ] {
+        if !ops.next().is_some_and(|i| i.op == op) {
+            return false;
+        }
+    }
+    let Some(next) = ops.next() else {
+        return false;
+    };
+    let fallback = match next.op {
+        LoadResource => plan
+            .pagination(exact_plan::ResourcesId(next.args[0] as u32))
+            .is_none(),
+        LoadDerive => {
+            let d = &plan.derives[next.args[0] as usize];
+            joined
+                || d.owner.is_none()
+                    && crate::plan::direct(plan, d.body).is_some_and(|i| i.op == LoadResource)
+        }
+        _ => false,
+    };
+    fallback && ops.map(|i| i.op).eq([Return])
 }
 
 // A short status test reads the same flags as its cache key.
@@ -927,11 +950,10 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                 if load.op == Opcode::LoadDerive && field.op == Opcode::Field
                     && settled_root(plan, load.args[0] as usize));
         let direct_row = release_scalar && (field || direct || row_scalar(plan, d.body, &mut 64))
-            || joined
-                && !thunk
+            || !thunk
                 && frames
                 && !crate::expr::Helper::ListSteps.needed(plan)
-                && item_or_derive(plan, d.body)
+                && item_or_fallback(plan, d.body, joined)
             || release_scalar
                 && frames
                 && plan.type_(d.ty).kind == TypeKind::String
