@@ -177,6 +177,9 @@ pub fn check_ios_bundles(
     if !standalone_drawing && exact_core_plan::show_file_required(plan) {
         check(Some(build::sharing::SHOW_FILE));
     }
+    if !standalone_drawing && !canvas && !is_origin {
+        check(classify::unlinked_editor_find(plan));
+    }
     check(build::sharing::command_refusal(plan, canvas, is_origin));
     if selection::tab_targets(plan).any(|id| {
         last_prop(plan, &plan.node(id), PropId::DropAccept)

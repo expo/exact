@@ -397,6 +397,45 @@ fn scripted_reader_needs_a_message_or_link_handler_and_a_local_source() {
 }
 
 #[test]
+fn editor_find_links_without_a_frame() {
+    let cfg = MacosAppConfig::defaults_for("Note");
+    let dir = tempfile::tempdir().unwrap();
+    for (command, used) in [(r#"openFind("body")"#, true), ("note = \"text\"", false)] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state note = ""
+  action search:
+    {command}
+  view:
+    column:
+      textarea id="body" bind=note aria-label="Body" -exact-find=true
+      button "Find" press=search
+"#
+        ))
+        .unwrap();
+        admit_plan(&plan, dir.path(), false).unwrap();
+        for release in [false, true] {
+            let (selected, args) =
+                exact_macos::build::preview_recipe_args(&plan, &cfg, release).unwrap();
+            let (_, swift) = emit_links(&selected);
+            assert_eq!(
+                args.iter().any(|a| a.contains("exact_document_commands")),
+                used
+            );
+            assert!(!swift.contains("as? ExactWebViewReader)?.reload()"));
+            assert!(!swift.contains("class FindReader"));
+        }
+        if used {
+            let error = admit_plan(&plan, dir.path(), true).unwrap_err();
+            assert!(error
+                .iter()
+                .any(|e| e.key.as_deref() == Some("command.openFind")
+                    && e.message.contains("standalone")));
+        }
+    }
+}
+
+#[test]
 fn seeded_commands_to_a_document_link_only_where_an_action_has_one() {
     let config = MacosAppConfig::defaults_for("reader");
     for (command, used) in [

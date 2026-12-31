@@ -42,6 +42,11 @@ pub(super) fn select(
 ) -> Result<Commands, Refusal> {
     let limited = canvas || origin;
     let captured = reloadable && !limited;
+    if let Some(refusal) =
+        exact_apple_stamp::classify::unlinked_editor_find(plan).filter(|_| limited)
+    {
+        return Err(refusal);
+    }
     let template = exact_apple_stamp::classify::unlinked_template(plan);
     if let Some(refusal) = template.filter(|_| limited || reloadable) {
         return Err(refusal);

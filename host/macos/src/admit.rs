@@ -538,6 +538,12 @@ pub(super) fn plan_refusals(
         ));
     }
     if is_origin {
+        if exact_core_plan::opens_find(plan) {
+            out.push(keyed(
+                "command.openFind",
+                "Build a standalone Mac app for `openFind`, or use ⌘F in the focused editor.",
+            ));
+        }
         if exact_apple_stamp::classify::unlinked_inspector_width(plan).is_some() {
             out.push(keyed(
                 "table.route_inspector_widths",
