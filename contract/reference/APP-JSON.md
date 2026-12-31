@@ -410,7 +410,7 @@ The list starts again at each full hour while the app runs. After its last entry
 
 A widget that needs new data while the app is closed, such as a score, depends on the platform:
 
-- **iOS:** use [your own WidgetKit extension](#your-own-widgetkit-extension). Its `TimelineProvider` can [request the data itself](https://developer.apple.com/documentation/widgetkit/making-network-requests-in-a-widget-extension). Or a [background task](docs/recipes/background-work.md) can await a Swift module that writes to the App Group of the extension and reloads the widget. The task opens no window, so it cannot save the `refresh` value of an entry of `widgets`.
+- **iOS:** a [module task](#background-tasks-on-ios) can return the entries of a widget whose `refresh` names a root resource. For [your own WidgetKit extension](#your-own-widgetkit-extension), the `TimelineProvider` can [request the data itself](https://developer.apple.com/documentation/widgetkit/making-network-requests-in-a-widget-extension).
 - **Android:** a module gives the widget new values from a job of its own, as [below](#refresh-an-android-widget-from-a-job).
 - **Mac:** export the `refresh` function from `app.ts`, as in [Mac widgets](#mac-widgets).
 
@@ -859,11 +859,19 @@ Make duplicate submissions safe. The server can accept a score even if the answe
 
 ### Background tasks on iOS
 
-On iOS, background tasks require a standalone app. Handlers run only bundled bytecode, so the build refuses tasks in an app with `delivery.json`. Declare each handler in Contract with a return type of `unit`, `bool` or `string` and export it from `app.ts`. Return `null`, `true` or `"done"`, respectively, to complete the task. For a task of kind `refresh` or `processing`, returning `false` or any other string requests a retry.
+On iOS, background tasks require a standalone app. Handlers run only bundled bytecode, so the build refuses tasks in an app with `delivery.json`. For a completion status, declare the handler in Contract with a return type of `unit`, `bool` or `string` and export it from `app.ts`. Return `null`, `true` or `"done"`, respectively, to complete the task. For a task of kind `refresh` or `processing`, returning `false` or any other string requests a retry.
 
 A task of kind `refresh` or `processing` runs after the app calls [`registerSync` or `requestSync`](../../modules/PACKAGES.md#exactbackground) with its `id`. Until then nothing is scheduled.
 
 Exact does not retry a task of kind `module`. Instead, `runBackgroundTask` returns `false` to [the module that ran it](../../modules/AUTHORING.md#read-new-health-samples-while-the-app-is-closed), which can run the task again.
+
+A module task can also return the dated entries of a [widget](#iphone-widgets). Use the same zero-argument source for the handler and the root resource that the widget names in `refresh`. For example, with `"refresh": "widget"` and `"handler": "nights"`, declare the resource in the root component.
+
+```text
+resource widget = nights() as shape Entry[]
+```
+
+Export `nights` from `app.ts`. Return the full list of `{date, props}` entries, just as when the app opens. Exact saves the list without opening a window and asks WidgetKit to reload each kind whose entries changed. An empty list clears the entries. Throw on a failed read to keep the previous list. The same limits of 100 entries and 256 KiB apply. The task does not change a running window's resource.
 
 A background handler can call `fetch` from `exact:http` under the app's `net.fetch` grants. Keep request and response bodies in memory. File transfers need the foreground worker. Expiration cancels the request and discards the reply. The server may already have acted on a write, so make retries safe.
 

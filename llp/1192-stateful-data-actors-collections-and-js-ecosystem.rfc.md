@@ -251,7 +251,9 @@ a private table of arrows (LLP 1192.001 D3). A symbol returned by
 the unmodified global `Symbol` or `Symbol.for` cannot name a formatter.
 Follow calls through a statically named `call` or `apply`. Parentheses, optional chaining and
 erased TypeScript assertions preserve a direct call such as `n[k]!()`.
-Name the use and point to Contract's `formatNumber` and `formatDate`.
+Name the use. For `Intl.Locale` and `Intl.DisplayNames`, point to a direct
+function imported from `exact:app` (LLP 1279 D4). For formatting, point
+to Contract's `formatNumber` and `formatDate`.
 Apply the same rule to standalone test entries. A local binding
 named `Intl` and a bare `typeof Intl` probe need no catalogue. Reading
 `typeof Intl.NumberFormat` evaluates `Intl` and requires it.

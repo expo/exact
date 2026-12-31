@@ -21,7 +21,8 @@ typedef void *(*ExactWorkerCtxCreate)(void);\n\
 typedef void (*ExactWorkerCtxDrop)(void *);\n\
 typedef void (*ExactWorkerStyledMeasure)(void *, const ExactSceneMeasureRun *, size_t, const ExactSceneMeasureParagraph *, const uint8_t *, size_t, float, ExactSceneMetrics *);\n\
 void *exact_worker_create_styled_ctx_inputs(const uint8_t *, size_t, uint64_t, float, float, float, ExactWorkerCtxCreate, ExactWorkerCtxDrop, ExactWorkerStyledMeasure, void *);\n\
-void exact_worker_set_wake(void *, void *, void (*)(void *), void (*)(void *));\n";
+void exact_worker_set_wake(void *, void *, void (*)(void *), void (*)(void *));\n\
+void exact_worker_set_ahead(void *, void *, void (*)(void *, const void *), void (*)(void *));\n";
 
 /// Off-main `CoreEngine` worker Swift lifecycle hooks (`LLP 1250.001`, `P9`).
 pub(super) const WORKER_ENGINE_HOOKS: &str = "\

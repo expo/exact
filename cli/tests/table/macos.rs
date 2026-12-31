@@ -687,25 +687,24 @@ fn a_field_of_an_event_requires_a_host_that_sends_it() {
             assert!(finding(&check_focus(host, &source), "[event-field-target]").is_none());
         }
     }
-    let source = app(
-        "PointerEvent",
-        r#"box width=40 height=40 pointerdown"#,
-        r#"e.getModifierState("ScrollLock")"#,
-    );
-    for host in hosts {
-        let out = check_focus(host, &source);
-        let refused = finding(&out, "[event-field-target]");
-        assert_eq!(
-            refused.is_none(),
-            matches!(host, "web" | "android"),
-            "{host}"
-        );
-        if let Some(error) = refused {
-            assert!(error
-                .message
-                .contains(r#"PointerEvent.getModifierState("ScrollLock")"#));
-            let range = error.range.as_ref().unwrap();
-            assert_eq!(&source[range.start..range.end], "getModifierState");
+    let scroll = r#"getModifierState("ScrollLock")"#;
+    for (record, node, read) in [
+        ("PointerEvent", "box width=40 height=40 pointerdown", scroll),
+        ("MouseEvent", r#"button "Go" press"#, "isTrusted"),
+    ] {
+        let field = read.split('(').next().unwrap();
+        let source = app(record, node, &format!("e.{read}"));
+        for host in hosts {
+            let out = check_focus(host, &source);
+            let refused = finding(&out, "[event-field-target]");
+            let sends = matches!(host, "web" | "windows")
+                || (host == "android" && record == "PointerEvent");
+            assert_eq!(refused.is_none(), sends, "{host} {read}");
+            if let Some(error) = refused {
+                assert!(error.message.contains(&format!("{record}.{read}")));
+                let range = error.range.as_ref().unwrap();
+                assert_eq!(&source[range.start..range.end], field);
+            }
         }
     }
     // GTK opens a context menu without a record.

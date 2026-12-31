@@ -53,5 +53,6 @@ func exactRunBundledCarrier(
     return .retry
   }
   let reply = (outPtr != nil && outLen > 0) ? Data(bytes: outPtr!, count: outLen) : Data()
-  return exactDecodeBackgroundReply(reply)
+  return exactFinishBackgroundReply(
+    reply, handler: handlerName, plan: plan, authorized: stillAuthorized)
 }

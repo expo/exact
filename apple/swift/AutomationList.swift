@@ -41,8 +41,8 @@ extension UIView {
       } else if view.isHidden || view.accessibilityElementsHidden {
         path = .outside
       } else if parent.includes(view) || listed.contains(key) {
-        if isSceneContentPublisher(view) {
-          // UIKit asks the scene publisher for its subtree. Reading its list here would build it.
+        if isSceneContentPublisher(view) || givesTestList(view) {
+          // UIKit asks a page or a list for its subtree. Reading its list here would build it.
           path = .scene
         } else if view is UIScrollView, !isSemanticContainer(view) {
           path = .subviews
@@ -88,6 +88,7 @@ extension UIView {
     var current: UIView? = scope
     while let view = current {
       if view === self || view === boundary || isSceneContentPublisher(view) { return entered }
+      if givesTestList(view) { return entered }
       if view.isHidden || view.accessibilityElementsHidden { return false }
       if view.isAccessibilityElement || isSemanticContainer(view) {
         return entered

@@ -1171,6 +1171,7 @@ pub(super) fn link(
             &plan,
             app_bytecode.as_deref(),
             own.packages.launches(),
+            own.config.uikit.widget_values.then_some(&mut registry),
             &mut header,
             &mut sources,
         )?;
@@ -1226,8 +1227,7 @@ pub(super) fn link(
         hooks.emit(&mut registry);
         if origin.as_ref().is_some_and(|o| o.archive.widget_values) {
             header.push_str("int32_t exact_origin_view_widget_values(void *, const uint8_t *, size_t, const uint8_t **, size_t *);\n");
-            registry
-                .push_str("let exact_session_widget_values = exact_origin_view_widget_values\n");
+            registry += "let exact_session_widget_values = exact_origin_view_widget_values\n";
         }
         own.link_companions(app_dir, &manifest, &plan, &mut registry, &mut sources)?;
         let haptic_commands = own.select_haptic_commands(&plan, &hooks);

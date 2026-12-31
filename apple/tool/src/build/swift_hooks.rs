@@ -479,10 +479,12 @@ pub(super) struct SwiftHooks {
     pub popover_rect: bool,
     pub popover_range: bool,
     pub box_transforms: bool,
+    pub box_tilts: bool,
     pub list_transitions: bool,
     pub background_layers: bool,
     pub pane_choice: bool,
     pub menu_commands: bool,
+    pub shortcut_only: bool,
     /// The page lists rows in the menu of the app's icon.
     pub icon_rows: bool,
     /// `host.ios.infoPlist` gives that menu items of its own.

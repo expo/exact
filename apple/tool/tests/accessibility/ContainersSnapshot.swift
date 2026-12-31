@@ -51,6 +51,7 @@ final class Observe: XCTestCase {
       "wrapped-group-wrap",
       "wrapped-group-inner",
       "feed-scroll",
+      "feed-card",
       "feed-group",
       "scroll-region",
       "scroll-region-group",

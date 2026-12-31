@@ -30,6 +30,16 @@ pub(crate) fn animates_list(p: &Plan) -> bool {
     })
 }
 
+pub fn has_tilt(plan: &Plan, binding: &BindingsRow) -> bool {
+    exact_core_plan::result_has(plan, binding.expr, |s| {
+        exact_kernel_style::style::space::Transform::tilt(s).is_some()
+    })
+}
+
+pub fn plan_uses_box_tilts(plan: &Plan) -> bool {
+    box_lists(plan).any(|i| has_tilt(plan, &plan.binding(exact_plan::BindingsId(i as u32))))
+}
+
 pub fn plan_uses_box_lists(p: &Plan) -> bool {
     box_lists(p).next().is_some() || animates_list(p)
 }
