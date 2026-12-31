@@ -1311,3 +1311,31 @@ fn only_a_block_can_show_the_first_version_that_fits_and_its_value_is_written_ou
         assert!(error.message.contains(says), "{tag}: {error}");
     }
 }
+
+#[test]
+fn a_table_shows_the_first_version_that_fits_only_inside_a_block() {
+    const FITS: &str = " -exact-view-that-fits=\"horizontal\"";
+    // The style on `tag`, in a block with two tables.
+    let compile = |tag: &str| {
+        let fits = |t| if t == tag { FITS } else { "" };
+        let mut source = format!("component App\n  view\n    view{}\n", fits("view"));
+        for words in ["Long", "L"] {
+            source += &format!("      table{}\n", fits("table"));
+            for part in ["thead", "tbody", "tfoot"] {
+                let [part_fits, row, cell] = [part, "tr", "td"].map(fits);
+                source += &format!("        {part}{part_fits}\n          tr{row}\n            td{cell}\n              text \"{words}\"\n");
+            }
+        }
+        contract::compile(&source)
+    };
+    for tag in ["view", "td"] {
+        let compiled = compile(tag);
+        assert!(compiled.is_ok(), "{tag}: {:?}", compiled.err());
+    }
+    for tag in ["table", "thead", "tbody", "tfoot", "tr"] {
+        let error = compile(tag).unwrap_err();
+        assert_eq!(error.id, "lower-attr-tag", "{tag}: {error}");
+        let says = format!("does not work on a `{tag}`; put it on a `view`");
+        assert!(error.message.contains(&says), "{tag}: {error}");
+    }
+}
