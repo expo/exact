@@ -25,6 +25,7 @@ extension UniformPages {
     #endif
     return view is SceneBox || view is SceneScroll || view is SceneControl
       || view is GlyphTextView || view is UILabel || view is UIImageView || isParagraph(view)
+      || controlLabel(view) != nil
   }
 
   /// Whether this is the solid ground of a page. UIKit draws it too, under the renderer's layers,
@@ -234,6 +235,8 @@ final class UniformTextLayer: CALayer {
 
 // An app with text that can be selected links the concrete overload.
 @inline(__always) private func isParagraph<T: UIView>(_: T) -> Bool { false }
+// So does one with text that can be pressed.
+@MainActor private func controlLabel(_: some UIView) -> UILabel? { nil }
 
 /// An app without a colour of the system's has nothing that a raised contrast changes.
 @MainActor private func readContrast(_: some NSObject) {}
