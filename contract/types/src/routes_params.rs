@@ -1,6 +1,6 @@
 //! Check the props and query defaults of a route (LLP 1212 D2).
 
-use super::{path_parts, validate_typed_param, PathPart};
+use super::{path_parts, reserved::constant_text, validate_typed_param, PathPart};
 use crate::{err, Scope, Shapes, Sink, Ty, TypeError, Types};
 use contract_syntax::{Expr, File, IdCarrier, RouteDecl, RouteParam, RouteParamKindAst, Span};
 use std::collections::HashMap;
@@ -239,16 +239,8 @@ pub fn expand_absolute_path<'a>(
     path_parts(args, span, scope, shapes, table, name, 0)
 }
 
-fn literal_string(mut expr: &Expr) -> Option<&str> {
-    while let Expr::Typed(inner, ..) = expr {
-        expr = inner;
-    }
-    match expr {
-        Expr::Str(value, _) => Some(value.as_str()),
-        _ => None,
-    }
-}
-
+/// Check the type of a path or query value, and the text of an enum value known
+/// at build. The router checks other text when the app navigates.
 pub(super) fn check_route_value(
     kind: &RouteParamKindAst,
     arg: &Expr,
@@ -265,24 +257,23 @@ pub(super) fn check_route_value(
         };
         return err("type-argument", message, arg.span());
     }
-    if let (RouteParamKindAst::Enum(ename), Some(raw)) = (kind, literal_string(arg)) {
-        if let Some(variants) = shapes.tagged_enums.get(ename) {
-            if !variants.iter().any(|(v, _)| v == raw) {
-                let allowed = variants
-                    .iter()
-                    .map(|(v, _)| v.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                return err(
-                    "type-argument",
-                    format!(
-                        "{} expects a variant of `{ename}` ({allowed}), given {raw:?}",
-                        label()
-                    ),
-                    arg.span(),
-                );
-            }
-        }
+    let RouteParamKindAst::Enum(ename) = kind else {
+        return Ok(());
+    };
+    let (Some(variants), Some(raw)) = (shapes.tagged_enums.get(ename), constant_text(arg)) else {
+        return Ok(());
+    };
+    if variants.iter().any(|(v, _)| *v == raw) {
+        return Ok(());
     }
-    Ok(())
+    let allowed: Vec<_> = variants.iter().map(|(v, _)| v.as_str()).collect();
+    err(
+        "type-argument",
+        format!(
+            "{} expects a variant of `{ename}` ({}), given {raw:?}",
+            label(),
+            allowed.join(", ")
+        ),
+        arg.span(),
+    )
 }

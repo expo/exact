@@ -580,6 +580,7 @@ component NotFound:
     for (call, expects) in [
         (r#"path("help", "De")"#, "\"De\""),
         (r#"path("help", Locale.Ja, alt="De")"#, "\"De\""),
+        (r#"path("help", `De`)"#, "\"De\""),
         (r#"path("help", Other.De)"#, "given `Other`"),
         (r#"path("help", other)"#, "given `Other`"),
         (r#"path("help", Locale.Ja, alt=Other.De)"#, "given `Other`"),
@@ -639,4 +640,41 @@ component NotFound:
         "expected runtime enum refusal for query param, got: {err}"
     );
     assert_eq!(screen_text(&r), "Ja:Fr");
+}
+
+/// A constant or a state of an enum obeys an earlier route that owns its address.
+#[test]
+fn an_enum_value_cannot_open_a_reserved_address() {
+    let compile = |value: &str| {
+        contract::compile(&format!(
+            r#"enum Locale = Ja | Fr
+routes nav:
+  home "/" Screen
+  japanese "/Ja/help" Screen
+  help "/:lang: Locale/help" Screen
+component App:
+  state loc: Locale = Locale.Ja
+  action open:
+    nav = push(nav, path("help", {value}))
+  view:
+    column:
+      outlet
+component Screen:
+  view:
+    text "Screen"
+"#
+        ))
+    };
+    let why = format!("{:?}", compile("Locale.Ja").unwrap_err());
+    assert!(why.contains("/Ja/help is reserved for japanese"), "{why}");
+    let tests = |value: &str| {
+        let plan = compile(value).unwrap();
+        plan.actions
+            .iter()
+            .flat_map(|a| crate::exact_runner::vm::instructions(plan.code(a.body)))
+            .filter(|op| op.as_ref().unwrap().op == Opcode::JumpIfFalse)
+            .count()
+    };
+    assert_eq!(tests("Locale.Fr"), 0);
+    assert_eq!(tests("loc"), 1);
 }

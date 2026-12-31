@@ -247,6 +247,11 @@ fn constant(value: &Expr) -> Option<Constant> {
     }
 }
 
+/// The text that a path writes for a value known at build.
+pub(super) fn constant_text(value: &Expr) -> Option<String> {
+    constant(value).map(Constant::text)
+}
+
 /// Earlier rows that could own this path given the arguments known at build time. A row with a
 /// list of pages owns only those.
 pub fn reservations(
@@ -295,7 +300,7 @@ pub fn reservations(
             let Some((i, value)) = input.next() else {
                 continue 'row;
             };
-            if let Some(value) = constant(value).map(Constant::text) {
+            if let Some(value) = constant_text(value) {
                 if !admits(&value) {
                     continue 'row;
                 }
