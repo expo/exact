@@ -64,6 +64,8 @@ pub(crate) fn shared_constants<'a>(
     (declarations, names)
 }
 
+const FLAG_FACTORY: &str = "(k,$slot)=>";
+
 impl ViewFunctions {
     // Quoted JS strings escape NUL, so only a marked argument can delimit a literal.
     pub fn literal(&mut self, value: &str) -> String {
@@ -76,22 +78,41 @@ impl ViewFunctions {
         if !std::mem::take(&mut self.literals) {
             return;
         }
+        // A flag factory has a slot at each use. Count the factory alone so
+        // a handler used once stays inline with its original slot.
+        fn flag(part: &str) -> Option<(&str, &str)> {
+            part.strip_prefix('@')?.split_once(':')
+        }
         let literals = self
             .bodies
             .iter()
             .chain([&*view])
-            .flat_map(|body| body.split('\0').skip(1).step_by(2));
+            .flat_map(|body| body.split('\0').skip(1).step_by(2))
+            .map(|part| flag(part).map_or(part, |(_, factory)| factory));
         let (declarations, names) = shared_constants(literals, "j", self.bodies.len());
         for body in self.bodies.iter_mut().chain([view]) {
             if body.contains('\0') {
                 let mut text = String::with_capacity(body.len());
                 for (i, part) in body.split('\0').enumerate() {
-                    let name = names.get(part).filter(|_| i % 2 == 1);
+                    if i % 2 == 0 {
+                        text.push_str(part);
+                        continue;
+                    }
+                    if let Some((slot, factory)) = flag(part) {
+                        if let Some(name) = names.get(factory) {
+                            text.push_str(&format!("{name}(k,{slot})"));
+                        } else {
+                            let press = factory.strip_prefix(FLAG_FACTORY).unwrap();
+                            text.push_str(&press.replace("$slot", slot));
+                        }
+                        continue;
+                    }
+                    let name = names.get(part);
                     let fields = part.strip_prefix('{').and_then(|p| p.strip_suffix('}'));
                     match (name, fields) {
                         (Some(name), _) => text.push_str(name),
                         // An unshared record needs no object of its own to spread.
-                        (None, Some(fields)) if i % 2 == 1 && text.ends_with("...") => {
+                        (None, Some(fields)) if text.ends_with("...") => {
                             text.truncate(text.len() - "...".len());
                             text.push_str(fields);
                         }
@@ -288,9 +309,54 @@ impl ViewFunctions {
         }
     }
 
+    pub fn flag_handler(&mut self, slot: Option<u32>, press: String) -> String {
+        let Some(slot) = slot else { return press };
+        self.literal(&format!("@{slot}:{FLAG_FACTORY}{press}"))
+    }
+
     pub fn take(&mut self) -> String {
         std::mem::take(self).bodies.concat()
     }
+}
+
+/// A local flag follows the pointer or a fixed focus value. Only the instance key
+/// and the slot vary across copies of the same handler.
+pub(crate) fn local_setter(
+    plan: &Plan,
+    scope: &crate::expr::Scope,
+    handler: &exact_plan::HandlersRow,
+    shaped: bool,
+    body: &mut String,
+) -> Option<u32> {
+    if shaped
+        || !scope.flat
+        || scope.shared_press
+        || plan.facts.development
+        || plan.facts.tx_split
+        || plan.action(handler.action).params.len != 1
+    {
+        return None;
+    }
+    match handler.event {
+        EventKind::Hover if handler.args.len == 0 => {}
+        EventKind::Focus | EventKind::Blur if handler.args.len == 1 => {
+            let arg = plan.arg(handler.args.iter().next()?);
+            if !matches!(
+                crate::plan::scalar_literal(plan, arg.expr),
+                Some(exact_plan::Value::Bool(_))
+            ) {
+                return None;
+            }
+        }
+        _ => return None,
+    }
+    let slot = body
+        .strip_prefix("routeWrite(")?
+        .strip_suffix(",k,p0);")?
+        .parse()
+        .ok()?;
+    *body = "routeWrite($slot,k,p0);".into();
+    Some(slot)
 }
 
 /// The lexical inputs an action would lose if moved out of the view.

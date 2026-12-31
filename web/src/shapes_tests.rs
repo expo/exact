@@ -454,11 +454,15 @@ component App:
                     r#"component {name}:
   state label = "Ready"
   state count = 0
+  state hot = false
+  action highlight(value: bool):
+    hot = value
   action mark:
     count = count + 1
     label = label == "Ready" ? "routeWrite(42,k,{padding}" : "Ready"
   view:
-    button label press=mark
+    button label press=mark hover=highlight focus=highlight(true) blur=highlight(false)
+    text (hot ? "Active" : "Idle")
 "#
                 ))
                 .concat()
@@ -466,8 +470,12 @@ component App:
         false,
     );
     assert_eq!(page.matches("routeWrite(42,k,").count(), 1);
+    assert_eq!(page.matches("routeWrite($slot,k,p0);").count(), 3);
+    for slot in [2, 5] {
+        assert_eq!(page.matches(&format!("(k,{slot}),event:")).count(), 3);
+    }
     // Both slots are read before the first write checks its number.
-    assert!(page.contains(r#"(k,1,0,"count#1");"#) && page.contains(r#"(k,3,2,"count#2");"#));
+    assert!(page.contains(r#"(k,1,0,"count#1");"#) && page.contains(r#"(k,4,3,"count#2");"#));
 }
 
 #[test]
@@ -690,4 +698,13 @@ assert.equal(j1(null,1),3);
 assert.equal(j1(null,0),"d2() {label}");
 "#
     ));
+}
+
+#[test]
+fn a_single_flag_handler_keeps_its_slot_inline() {
+    let mut view = ViewFunctions::default();
+    let mut press = view.flag_handler(Some(7), "e=>routeWrite($slot,k,true)".into());
+    view.share_literals(&mut press);
+    assert!(view.take().is_empty());
+    assert_eq!(press, "e=>routeWrite(7,k,true)");
 }
