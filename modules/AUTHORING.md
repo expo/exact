@@ -207,6 +207,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`group-storage`](#share-files-between-ios-apps) | iOS, macOS | `group:<id>/` | App Group |
 | [`kv-storage`](#keep-drafts-and-preferences) | iOS, macOS, Android, web | `storage.files` | None |
 | [`storage`](#keep-files-between-launches) | iOS, macOS, Android | `storage.files` | None |
+| `process-speech` | macOS 14.2+ | `device.system-audio-recording`, `speech.recognize` | `NSAudioCaptureUsageDescription`, `NSSpeechRecognitionUsageDescription` |
 | `system-audio` | macOS 14.2+ | `device.system-audio-recording` | `NSAudioCaptureUsageDescription` |
 | [`watch-pulse`](#show-apple-watch-heart-rate-on-iphone) | Standalone iOS | None | None |
 | [`watch-workout`](#show-apple-watch-heart-rate-on-iphone) | watchOS 26+ | `device.health-read`, `device.workout-processing` | `NSHealthShareUsageDescription` |
@@ -315,7 +316,37 @@ call fails or the user declines.
   A cleanup error after a successful save says the file was saved and gives
   the Core Audio error code. Closing the session discards any unsaved take.
   For a separate microphone recording, use `@exact/media` with its own grant.
-  Speech recognition still uses the microphone.
+- To caption a call on macOS 14.2 or later, run `exact module install process-speech`.
+  Select `local/process-speech` in place of `local/system-audio`. Import the
+  recording and meter calls above from `local/process-speech` too so all
+  three consumers share one tap. Grant `device.system-audio-recording` and
+  `speech.recognize`. Set `NSAudioCaptureUsageDescription` and
+  `NSSpeechRecognitionUsageDescription` in `apple.permissions`. Playback
+  alone needs no microphone access.
+
+  In the [meeting example](https://github.com/expo/exact/blob/main/modules/schema/src/local/install/speech/meeting.contract),
+  replace 123 with the PID that plays the call. **Caption** calls
+  `startProcessListening(pid=123, locale="en-US")`. The recognizer runs
+  on the Mac. Subscribe to `processTranscript()` for the latest `text`,
+  `source` (`"process"`), `pid` and `state`. Replace the displayed text
+  on each update because the recognizer revises earlier words.
+  **Finish** calls `stopProcessListening()` and waits up to five seconds
+  for the final words. Save the result before starting another take.
+
+  The state goes from `idle` through `starting` to `listening`. Start can
+  fail if the language is unavailable or access is denied. Check Speech
+  Recognition and System Audio Recording in System Settings. A take ends
+  with `finished`, `failed`, `process-exited` or `output-changed`. After a
+  default output change, finish any recording and close the meter before
+  starting on the new output. A recognizer can finish on its own. Start
+  again for the next utterance.
+
+  For [both speakers](https://github.com/expo/exact/blob/main/modules/schema/src/local/install/speech/both.contract),
+  also install `speech` as below. **Caption me** calls `startListening`
+  and requests microphone access. On macOS, `microphoneTranscript()` gives
+  the latest `text` with `source` set to `"microphone"`. The two buttons
+  work independently. Ending the call captions leaves the microphone running.
+  On other hosts use `stopListening()` for the microphone text.
 - Run `exact module install speech` to hear one short command. Add
   `speech.recognize` and `media.microphone` to `grants`. On Android approve
   `android.permission.RECORD_AUDIO` in `android.permissions`. On Apple

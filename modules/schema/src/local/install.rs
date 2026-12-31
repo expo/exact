@@ -240,6 +240,21 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         "screen-capture" => windows!("screen-capture"),
         "screenshots" => windows!("screenshots"),
         "shortcut-holds" => apple!("shortcut-holds", "macos"),
+        "process-speech" => {
+            let contract = include_str!("install/system-audio/module.contract");
+            let provider = include_str!("install/system-audio/Provider.swift");
+            vec![
+                ("module.contract".into(), format!(
+                    "type ProcessTranscript = {{ source: string, pid: number, text: string, state: string }}\n{contract}  \
+                    requires speech.recognize\n  \
+                    present startProcessListening(pid: number, locale: string) -> boolean\n  \
+                    async stopProcessListening() -> ProcessTranscript\n  \
+                    stream processTranscript: ProcessTranscript latest-value\n"
+                )),
+                ("macos/Provider.swift".into(), provider.replace("LocalSystemAudio_", "LocalProcessSpeech_")
+                    + include_str!("install/speech/Process.swift")),
+            ]
+        }
         "system-audio" => apple!("system-audio", "macos"),
         "speech" => {
             let mut files = apple!("speech");
@@ -303,7 +318,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         ],
         _ => {
             return Err(
-                "Choose alarms, audio, camera, contacts, desktop-accessibility, desktop-window, documents, face-tracking, fit-actions, gallery, gamepad, global-pointer, global-shortcuts, group-storage, kv-storage, live-text, login-item, maps, microphone, midi, process, reading-editor, reading-text, reminders, scanner, scenes, screen-capture, screenshots, shortcut-holds, speech, speech-synthesis, storage, system-audio, watch-pulse, watch-workout, window-capture or window-resize."
+                "Choose alarms, audio, camera, contacts, desktop-accessibility, desktop-window, documents, face-tracking, fit-actions, gallery, gamepad, global-pointer, global-shortcuts, group-storage, kv-storage, live-text, login-item, maps, microphone, midi, process, process-speech, reading-editor, reading-text, reminders, scanner, scenes, screen-capture, screenshots, shortcut-holds, speech, speech-synthesis, storage, system-audio, watch-pulse, watch-workout, window-capture or window-resize."
                     .into(),
             )
         }
@@ -407,8 +422,21 @@ pub fn group_files(manifest: &serde_json::Value) -> Result<Vec<(String, String)>
     .collect())
 }
 
-const SPEECH: &str = "local/speech-synthesis";
-const AUDIO_STATUS: &str = "speechSynthesisAudioStatus";
+fn speech_stream(package: &str) -> Option<(&'static str, crate::Target, &'static str)> {
+    match package {
+        "local/speech-synthesis" => Some((
+            "speechSynthesisAudioStatus",
+            crate::Target::Ios,
+            "Offer manual playback instead.",
+        )),
+        "local/speech" => Some((
+            "microphoneTranscript",
+            crate::Target::Macos,
+            "Replace microphoneTranscript() with stopListening() to get the final words.",
+        )),
+        _ => None,
+    }
+}
 
 const TEXT_DOCUMENTS: &str = "apple/TextDocuments.swift";
 const TEXT_CALLS: [&str; 3] = ["openDocuments", "readText", "writeText"];
@@ -423,8 +451,10 @@ fn text_only(schema: &crate::ModuleSchema, target: crate::Target) -> bool {
 
 /// The adapter and the release record must agree on which calls the provider implements.
 pub(super) fn select_provider(schema: &mut crate::ModuleSchema, target: crate::Target) {
-    if schema.package_id == SPEECH && target != crate::Target::Ios {
-        schema.streams.retain(|s| s.name != AUDIO_STATUS);
+    if let Some((name, host, _)) = speech_stream(&schema.package_id) {
+        if target != host {
+            schema.streams.retain(|s| s.name != name);
+        }
     }
     if text_only(schema, target) {
         schema
@@ -453,15 +483,15 @@ fn add_slice(schema: &mut crate::ModuleSchema, name: &str) {
 /// Keep the full interface for Contract and refuse only the unsupported slice.
 pub(super) fn restrict_declaration(schema: &mut crate::ModuleSchema) {
     use crate::Target;
-    if schema.package_id == SPEECH {
-        let Some(status) = schema.streams.iter_mut().find(|s| s.name == AUDIO_STATUS) else {
+    if let Some((name, host, remedy)) = speech_stream(&schema.package_id) {
+        let Some(status) = schema.streams.iter_mut().find(|s| s.name == name) else {
             return;
         };
-        status.slice = "ios".into();
-        add_slice(schema, "ios");
+        status.slice = host.as_str().into();
+        add_slice(schema, host.as_str());
         for row in &mut schema.providers[0].targets {
-            if row.target != Target::Ios && row.supported {
-                restrict_to_core(row, "Offer manual playback instead.".into());
+            if row.target != host && row.supported {
+                restrict_to_core(row, remedy.into());
             }
         }
         return;
