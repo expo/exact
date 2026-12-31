@@ -369,11 +369,61 @@ extension MultilineLineHeightMain {
       }
       emoji.frame = area.frame
       emoji.text = "H\n🧩H\nH"
+      emoji.frame.size.height = line + 16
+      emoji.textContainerInset = UIEdgeInsets(top: 6, left: 0, bottom: 10, right: 0)
+      emoji.layoutIfNeeded()
+      host.snapshot!.hints.content_sizing = 0
+      style(font)
+      check(emoji.sizeThatFits(offer).height == 3 * line + 16, "fixed text area ignored padding")
+      host.snapshot!.omitHints = true
+      emoji.frame = area.frame
+      emoji.textContainerInset = .zero
+      emoji.layoutIfNeeded()
+      style(font)
+      let content = emoji.textLayoutManager!.textContentManager as! NSTextContentStorage
+      check(content.delegate != nil, "fixed text area missing hints")
+      emoji.frame.size.height = 0
+      style(font)
+      emoji.frame = area.frame
+      check(emoji.sizeThatFits(offer).height == whole.height, "fixed text area mounted at zero")
+      emoji.frame.size.height = line + 16
+      emoji.layoutIfNeeded()
+      emoji.contentInset = UIEdgeInsets(top: 6, left: 0, bottom: 10, right: 0)
+      emoji.layoutIfNeeded()
+      let layout = emoji.textLayoutManager!
+      layout.ensureLayout(for: layout.documentRange)
+      check(
+        ceil(layout.usageBoundsForTextContainer.height) == 3 * line,
+        "fixed text area ignored scroll insets")
+      emoji.contentInset = .zero
+      emoji.frame = area.frame
+      emoji.layoutIfNeeded()
+      let fixedFrame = emoji.frame
+      emoji.selectedRange = NSRange(location: 2, length: 2)
+      emoji.insertText("H")
+      check(emoji.sizeThatFits(offer).height == 3 * line, "fixed text area kept a removed emoji")
+      emoji.insertText("🧩")
+      check(
+        emoji.sizeThatFits(offer).height == whole.height && emoji.frame == fixedFrame,
+        "fixed text area missed a typed emoji or changed its frame")
+      for height in [line, fixedFrame.height] {
+        emoji.frame.size.height = height
+        emoji.layoutIfNeeded()
+        let expected = height == line ? 3 * line : whole.height
+        check(emoji.sizeThatFits(offer).height == expected, "fixed text area ignored a resize")
+      }
+      host.snapshot!.omitHints = false
+      host.snapshot!.style.line_height_set = 1
+      for height in [Float(line), -Float(bitPattern: 4 * 64)] {
+        host.snapshot!.style.line_height = height
+        style(font)
+        check(content.delegate == nil, "fixed text area overrode authored height")
+      }
+      host.snapshot!.hints.content_sizing = 1
       host.snapshot!.style.line_height_set = 1
       host.snapshot!.style.line_height = Float(line)
       style(font)
       check(emoji.sizeThatFits(offer).height == 3 * line, "text area lost its authored height")
-      let content = emoji.textLayoutManager!.textContentManager as! NSTextContentStorage
       host.snapshot!.style.line_height = -Float(bitPattern: 4 * 64)
       emoji.text = "Hส"
       style(.systemFont(ofSize: CGFloat(size)))

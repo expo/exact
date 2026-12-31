@@ -197,6 +197,8 @@ pub(super) fn tint(
 pub struct SnapFacts {
     pub axes: (bool, bool, bool),
     pub align: [u8; 2],
+    /// Whether a swipe stops here rather than pass this element (`scroll-snap-stop`).
+    pub always: bool,
     /// Whether this container's inline axis starts at the right.
     pub rtl: bool,
     pub margin: [i32; 4],
@@ -218,6 +220,7 @@ pub(super) fn presentation<const SPARSE: bool>(
             margin: exact_core_plan::native_tables::scroll_edges(core, row.id, true),
             padding: exact_core_plan::native_tables::scroll_edges(core, row.id, false),
             align: [false, true].map(|y| scroll_snap_align_along(snap >> 4, y)),
+            always: snap & exact_core::style_ir::literal::SNAP_STOP_ALWAYS != 0,
             rtl: style.direction == exact_core_plan::Direction::Rtl,
         });
     }

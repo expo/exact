@@ -799,7 +799,7 @@ component App:
             }
         }
         let stop = "style.scroll_snap_stop";
-        if apple || host == AdmissionHost::AndroidCanvas {
+        if apple || matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk) {
             assert_eq!(
                 lookup(stop),
                 Some(Lower::Style(StylePropId::SCROLL_SNAP_STOP))

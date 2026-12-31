@@ -104,9 +104,9 @@ fn a_scroller_that_reads_its_place_stays_inline() {
         ),
         ("bounded by the call", two, "    scroll flex=n:\n      text `${n}`\n"),
         (
-            "a window of rows",
+            "a window sized by the parent",
             two,
-            "    list virtualized=true height=90:\n      for i in [n] key=i:\n        text `${i}`\n",
+            "    list virtualized=true flex=1:\n      for i in [n] key=i:\n        text `${i}`\n",
         ),
         (
             "a grouped list",
@@ -719,4 +719,82 @@ component Note(v: string):
         "self-bounded child scroll stays shareable"
     );
     super::compare("self-bounded child scroll", pair_s, &[]).unwrap();
+}
+
+#[test]
+fn a_virtual_list_with_its_own_height_shares_one_body() {
+    let calls: String = (0..10)
+        .map(|i| format!("      Feed(id=\"f{i}\", items=items)\n"))
+        .collect();
+    let source = format!(
+        r#"component App:
+  state items = ["a", "b", "c", "d", "e", "f"]
+  view:
+    column:
+{calls}component Feed(id: string, items: string[]):
+  state selected = ""
+  action pick(item: string):
+    selected = item
+  view:
+    list id=id height=90 virtualized=true estimated-item-height=30:
+      for item in items key=item:
+        button press=pick(item) height=30 appearance="none" testId=`${{id}}-${{item}}`:
+          text `${{item}} ${{selected}}`
+
+test "independent selections":
+  tap "f0-a"
+  tap "f9-b"
+"#
+    );
+    let (shared, inline) = accepted(&source);
+    assert!(shared.encode().len() < inline.encode().len());
+    shares_alike("virtual list", &source, &[("Feed", 10)]);
+}
+
+#[test]
+fn a_shared_body_cannot_hide_a_third_virtual_list() {
+    let source = r#"component App:
+  view:
+    column:
+      Feed(count=1)
+      Feed(count=2)
+      list height=200 virtualized=true listStyle="none":
+        for i in range(4) key=i:
+          column:
+            list height=100 virtualized=true listStyle="none":
+              for j in range(4) key=j:
+                column:
+                  Feed(count=j)
+component Feed(count: number):
+  view:
+    list height=60 virtualized=true:
+      for n in range(count) key=n:
+        text `${n}` height=30
+"#;
+    assert_both_refused(
+        compile_both_source(source).unwrap(),
+        "lower-collection-depth",
+    );
+}
+
+#[test]
+fn visible_keys_follow_the_list_id_at_each_call() {
+    let source = r#"type Port = { visibleKeys: string[] }
+type Geo = { scroll: Port? }
+component App:
+  resource g = exactGeometry("f1") as shape Geo
+  view:
+    column:
+      Feed(id="f0", items=[1, 2])
+      Feed(id="f1", items=[3, 4])
+component Feed(id: string, items: number[]):
+  view:
+    list id=id height=90 virtualized=true:
+      for item in items key=item:
+        text `${item}` height=30
+"#;
+    assert_both_refused(compile_both_source(source).unwrap(), "lower-visible-keys");
+    let valid = source.replace("visibleKeys: string[]", "visibleKeys: number[]");
+    let (shared, _) = accepted(&valid);
+    assert_eq!(uses(&shared), [("Feed", 2)]);
 }

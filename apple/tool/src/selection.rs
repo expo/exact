@@ -1105,11 +1105,13 @@ pub(crate) fn scroll_drag_end(plan: &Plan) -> bool {
     listens(plan, EventKind::Scrolldragend)
 }
 
-/// Lists read offsets for windowing and edges. Plain scrollers need reports
-/// only for authored callbacks (LLP 1172.005 E2), such as the `toggle` of a row's swipe.
+/// Lists read offsets for windowing and edges. A plain scroller can move a pane
+/// across its clip even when the app has no scroll handler.
 pub fn reports(plan: &Plan) -> bool {
     exact_core_plan::geometry_scroll_phase(plan)
         || has_node(plan, NodeType::List)
+        || has_node(plan, NodeType::ScrollView)
+            && exact_core_plan::host_facts::reads_visible_visits(plan)
         || exact_core_plan::uses_scroll_metrics(plan)
         || exact_core_plan::snap_changes(plan)
         || exact_core_plan::presentation::has_swipe_toggles(plan)

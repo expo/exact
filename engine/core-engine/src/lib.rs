@@ -32,6 +32,8 @@ mod covered;
 mod data;
 #[cfg(all(exact_native, any(exact_page_keyframes, not(target_os = "android"))))]
 mod page_motion;
+#[cfg(exact_visible_visits)]
+mod presented;
 #[cfg(any(
     not(exact_core_product),
     exact_mac_key_groups,

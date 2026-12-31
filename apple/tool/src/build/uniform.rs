@@ -80,11 +80,15 @@ const RELEASE: [&str; 7] = [
     "package.exact-painted.opt-level=3",
 ];
 
-/// Builds the object that draws the scenes of `engine` into `out`. Apps of a checkout share the
-/// work.
+/// The frameworks that the object calls.
+pub(super) const FRAMEWORKS: [&str; 3] = ["Metal", "MetalPerformanceShaders", "Accelerate"];
+
+/// Builds the object that draws the scenes of an engine for `target` into `out`. `recipe` is what
+/// Cargo builds that engine with. Apps of a checkout share the work.
 #[cfg(target_os = "macos")]
 pub fn uniform_archive(
-    engine: &CoreArchivePlan,
+    target: &str,
+    recipe: &[String],
     minimum_os: &str,
     release: bool,
     out: &Path,
@@ -93,8 +97,7 @@ pub fn uniform_archive(
     let cache = std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET")
         .map(PathBuf::from)
         .unwrap_or_else(|| root().join("target"));
-    let target = engine.target.as_str();
-    let flags = scene_flags(&core_archive_recipe("out", engine, Some("links.rs"))?);
+    let flags = scene_flags(recipe);
     let mut command = std::process::Command::new("cargo");
     // Cargo skips `lto` for a library that it also builds for Rust, as the crate's manifest asks.
     command.args(["rustc", "--lib", "--crate-type", "staticlib"]);
@@ -134,9 +137,8 @@ pub fn uniform_archive(
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn uniform_archive(engine: &CoreArchivePlan, _: &str, _: bool, _: &Path) -> Result<PathBuf> {
-    let _ = RELEASE;
-    let _ = scene_flags(&core_archive_recipe("out", engine, Some("links.rs"))?);
+pub fn uniform_archive(_: &str, recipe: &[String], _: &str, _: bool, _: &Path) -> Result<PathBuf> {
+    let _ = (RELEASE, scene_flags(recipe));
     Err("the uniform renderer's archive needs a Mac"
         .to_owned()
         .into())
