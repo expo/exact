@@ -27,7 +27,7 @@ class ProjectedBarButton: UIBarButtonItem {
 
   // A tab can return to the window before the next projection of its navigation item.
   func detachReadout() {
-    guard customView != nil else { return }
+    guard customView != nil, !isBottomAction(self) else { return }
     if let bar = owner?.navigationItem {
       // Readouts occupy singleton groups. Removing the item alone leaves a gap.
       func remaining(_ items: [UIBarButtonItem]) -> [UIBarButtonItem]? {
@@ -57,6 +57,8 @@ class ProjectedBarButton: UIBarButtonItem {
   #endif
 
   final func applyFace(_ id: UInt32, in scene: Snapshot, host: SessionView) {
+    let previous = style
+    defer { refreshBottomAction(self, previous) }
     if !applyBarConfirmation(self, scene, id) {
       applyBarProminence(self, scene, id)
     }
@@ -1277,7 +1279,10 @@ func arrangementOwnsBar(_: some UIView, _: UIViewController) -> Bool { false }
 @MainActor private func nativeRootScrollView(_: some UIView, _: UIView?) -> UIScrollView? { nil }
 private func titleScroll(_: some UIView, _: UInt32, _: UIViewController) -> UIScrollView? { nil }
 
-@MainActor @inline(__always) private func isBottomAction<T: UIBarButtonItem>(_: T) -> Bool { false }
+@MainActor @inline(__always) func refreshBottomAction<T: UIBarButtonItem>(
+  _: T, _: UIBarButtonItem.Style
+) {}
+@MainActor @inline(__always) func isBottomAction<T: UIBarButtonItem>(_: T) -> Bool { false }
 @MainActor @inline(__always) private func showBottomAction<T: UIBarButtonItem>(_: T, title: String)
 {}
 

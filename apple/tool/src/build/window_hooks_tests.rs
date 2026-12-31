@@ -1457,19 +1457,31 @@ mod records;
 fn bottom_action_links_a_visible_title_only_with_an_image_and_text() {
     use super::super::SwiftHooks;
 
-    for (text, reloadable, expected) in [
-        ("", false, false),
-        ("", true, true),
-        ("\n          text \"Archive\"", false, true),
+    let verb = "\n          text \"Archive\"";
+    let action = "button press=archive";
+    let hold = r#"button press=archive contextPopover="m""#;
+    for (bar, child, text, reloadable, expected) in [
+        ("", action, "", false, false),
+        ("", action, "", true, true),
+        ("", action, verb, false, true),
+        (r#" appearance="none""#, action, verb, false, false),
+        ("", "view", verb, false, false),
+        ("", r#"button popovertarget="m""#, verb, false, false),
+        ("", hold, verb, false, false),
     ] {
         let plan = contract::compile(&format!(
             r#"routes nav:
   home "/"
 component App:
+  state saved = false
+  action archive:
+    saved = true
   view:
     main navigationBack="back":
-      row role="toolbar" toolbarPlacement="bottom":
-        button aria-label="Archive":
+      column id="m" popover="auto" role="menu":
+        button "Save" role="menuitem" press=archive popovertarget="m" popovertargetaction="hide"
+      row role="toolbar" toolbarPlacement="bottom"{bar}:
+        {child} aria-label="Archive":
           image "symbol:sf/archivebox" aria-hidden=true{text}
         button "Done"
 "#
@@ -1477,9 +1489,10 @@ component App:
         .unwrap();
         let mut sources = Vec::new();
         SwiftHooks::default().select_chrome_extras(true, &plan, reloadable, &mut sources);
+        let linked = sources.iter().any(|p| p.ends_with("BottomAction.swift"));
         assert_eq!(
-            sources.iter().any(|p| p.ends_with("BottomAction.swift")),
-            expected
+            linked, expected,
+            "{bar} {child} {text} reloadable={reloadable}"
         );
     }
 }

@@ -246,7 +246,7 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "missing bar prominence",
         ),
         (
-            ", item.customView == nil else { return }",
+            ", item.customView == nil || isBottomAction(item) else { return }",
             " else { return }",
             "status update read a button face",
         ),

@@ -88,8 +88,24 @@ pub(crate) fn bottom_action_title(plan: &Plan) -> bool {
     let mut cache = ComponentCache::default();
     let mounts = Mounts::new(plan, &mut cache);
     let mut actions = BTreeSet::new();
+    let mut menus = None;
     mounts.visit_child_sites(|id, parent, _| {
-        if bottom_toolbar(plan, &plan.node(parent)) {
+        if !bottom_toolbar(plan, &plan.node(parent)) {
+            return;
+        }
+        let node = plan.node(id);
+        let opener = has_prop(plan, &node, PropId::ContextPopover)
+            || has_prop(plan, &node, PropId::Popovertarget);
+        if opener
+            && menus
+                .get_or_insert_with(|| {
+                    exact_apple_stamp::popovers::inspect(plan, crate::admit::inactive_site).menus
+                })
+                .contains(&id)
+        {
+            return;
+        }
+        if bar_action(plan, &node, false) {
             actions.insert(id);
         }
     });

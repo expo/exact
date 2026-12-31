@@ -320,7 +320,7 @@ component App:
             button "Add" press=add
 ```
 
-To show a verb beside a symbol in the bottom toolbar on iPhone and iPad, put both an image and text in the button. For an icon alone, give the button an `aria-label` and omit the text. Here Archive changes to Unarchive while Delete stays icon-only.
+To show a verb beside a symbol in the bottom toolbar on iPhone and iPad, put both an image and text in a button that performs an immediate action. A button with a menu keeps the symbol alone. For an icon alone, give the button an `aria-label` and omit the text. Here Archive changes to Unarchive while Delete stays icon-only.
 
 ```text
 row role="toolbar" toolbarPlacement="bottom" aria-label="Actions":

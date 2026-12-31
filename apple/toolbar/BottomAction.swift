@@ -23,17 +23,34 @@ private final class BottomAction: UIButton {
   if !item.isEnabled { action.attributes.insert(.disabled) }
   item.menuRepresentation = action
 
-  var face = UIButton.Configuration.plain()
-  face.image = image
-  face.imagePadding = 6
-  face.title = title
-  face.titleLineBreakMode = .byTruncatingTail
-  let button = BottomAction(configuration: face)
+  let button = BottomAction()
   button.item = item
+  button.tintColor = item.tintColor
+  button.configuration = bottomFace(item, title, image)
   button.addAction(action, for: .primaryActionTriggered)
   button.isEnabled = item.isEnabled
   button.isAccessibilityElement = true
   button.accessibilityLabel = item.accessibilityLabel
   button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
   item.customView = button
+}
+
+@MainActor func refreshBottomAction(_ item: UIBarButtonItem, _ previous: UIBarButtonItem.Style) {
+  guard let button = item.customView as? BottomAction else { return }
+  button.tintColor = item.tintColor
+  if item.style != previous, let title = button.configuration?.title, let image = item.image {
+    button.configuration = bottomFace(item, title, image)
+  }
+}
+
+@MainActor private func bottomFace(_ item: UIBarButtonItem, _ title: String, _ image: UIImage)
+  -> UIButton.Configuration
+{
+  var face = UIButton.Configuration.plain()
+  if #available(iOS 26, *), item.style == .prominent { face = .prominentGlass() }
+  face.image = image
+  face.imagePadding = 6
+  face.title = title
+  face.titleLineBreakMode = .byTruncatingTail
+  return face
 }
