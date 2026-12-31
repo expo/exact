@@ -159,6 +159,18 @@ host_tool() {{
         mkdir -p "$4/drawable-xhdpi"
     fi
 }}
+ndk=$PWD ndk_host=fixture build_tools=$PWD
+mkdir -p assets lib dex unstripped toolchains/llvm/prebuilt/fixture/bin inherited/drawable-xhdpi
+ln -s /usr/bin/true toolchains/llvm/prebuilt/fixture/bin/llvm-objcopy
+cat > aapt2 <<'SH'
+#!/bin/sh
+set -eu
+test "$1 $2 $4" = "compile --dir -o"
+test -d "$3/drawable-xhdpi"
+touch "$5"
+SH
+chmod +x aapt2
+export EXACT_ANDROID_ICON=$PWD/inherited
 for tv in 0 1; do
     . "$root/android/hybrid/icons.sh"
     {manifest}
@@ -168,7 +180,16 @@ for tv in 0 1; do
         'android.software.leanback" android:required="false"'; do
         test "$(grep -Fc "$part" AndroidManifest.xml)" = "$tv"
     done
-done"#
+    (play_input=$PWD/export-$tv; . "$root/android/hybrid/play-input.sh")
+done
+test ! -e export-0/banner.zip
+test -f export-1/banner.zip
+mkdir -p "$nv_stage/src"
+touch "$nv_stage/src/resources.zip" "$nv_stage/src/resource-ids.txt"
+(play_input=$PWD/combined; . "$root/android/hybrid/play-input.sh")
+test -f combined/resources.zip
+test -f combined/resource-ids.txt
+test ! -e combined/banner.zip"#
     );
     let tmp = tempfile::tempdir().unwrap();
     assert!(std::process::Command::new("sh")
@@ -178,7 +199,6 @@ done"#
             "sh",
             concat!(env!("CARGO_MANIFEST_DIR"), "/../..")
         ])
-        .env_remove("EXACT_ANDROID_ICON")
         .current_dir(tmp.path())
         .status()
         .unwrap()

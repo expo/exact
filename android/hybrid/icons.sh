@@ -1,6 +1,7 @@
 # The app's icon, and the names of the icons that a person can choose (LLP 1163). `build.sh` sources
 # this file once it has made $nv_stage.
 
+unset EXACT_ANDROID_ICON
 icon_res="$nv_stage/icon"
 if [ -n "$play_input" ]; then
     # A Play worker adds the app's icon. The names are part of the folder that its receipt covers.

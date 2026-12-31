@@ -139,6 +139,16 @@ fn a_tv_banner_is_staged_for_direct_and_play_builds() {
     assert!(hybrid_settings(app, false).is_ok());
     hybrid_settings(app, true).unwrap();
     let play = app.join("play");
+    let mut config: serde_json::Value = serde_json::from_str(config).unwrap();
+    config["icons"] = serde_json::json!([{"src":"assets/tv.png"}]);
+    fs::write(app.join("app.json"), config.to_string()).unwrap();
+    stage_play_icons(app, &play).unwrap();
+    assert!(!play.join("drawable-nodpi/exact_app_icon.png").exists());
+    assert!(!play.join("mipmap-anydpi-v26/exact_app_icon.xml").exists());
+    config["alternate_icons"] = serde_json::json!([{"name":"Alt","icons":config["icons"]}]);
+    fs::write(app.join("app.json"), config.to_string()).unwrap();
+    let error = stage_play_icons(app, &play).unwrap_err();
+    assert!(error.contains("Added Alt"), "{error}");
     stage_play_icons(app, &play).unwrap();
     assert_eq!(
         fs::read(play.join("drawable-xhdpi/exact_tv_banner.png")).unwrap(),
