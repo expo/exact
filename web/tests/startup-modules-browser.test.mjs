@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {withStaticHandler} from './route-loading/publication-host.mjs';
-import {webPublisher} from './support/browser.mjs';
+import {publishedPage, webPublisher, withBrowserApp} from './support/browser.mjs';
 
 const source = (gate, write, parts) => `${parts ? 'use getInfo, DeviceInfo from "local/hardware"\n' : ''}routes nav:
   home "/" render=client
@@ -188,5 +188,66 @@ for (const [kind, config] of [
       await browser.close();
       rmSync(root, {recursive: true, force: true});
     }
+  }, 30000);
+}
+
+for (const saves of [false, true]) {
+  test(`a page ${saves ? 'that saves data leaves' : 'downloads'} a lazy import of app.ts before its first use`, async () => {
+    await withBrowserApp('lazy-preload', async (app, browser) => {
+      writeFileSync(join(app, 'app.json'), JSON.stringify({
+        app: { id: 'org.exact.fixture.lazy', name: 'Lazy' },
+        modules: ['app-sources'], web_module_preload: ['./action.ts'],
+      }));
+      writeFileSync(join(app, 'word.ts'), 'export const word = "Done".padEnd(5, "!")');
+      writeFileSync(join(app, 'action.ts'), `import { word } from './word'
+Object.assign(globalThis, { ran: true })
+export const act = () => word`);
+      writeFileSync(join(app, 'other.ts'), "import { word } from './word'\nexport const other = () => word + word");
+      writeFileSync(join(app, 'app.ts'), `export function load() { return 'Ready' }
+export async function run(other: boolean) {
+  return other ? (await import('./other')).other() : (await import('./action')).act()
+}`);
+      writeFileSync(join(app, 'app.contract'), `component App:
+  resource label = load() as shape string
+  mutation done as shape string
+  action act:
+    send done = run(false)
+  action more:
+    send done = run(true)
+  view:
+    column:
+      text label testId="label"
+      text match done { case some(x) => x, case none => "" } testId="done"
+      button "Act" press=act
+      button "More" press=more
+`);
+      const page = await publishedPage(app, join(app, 'site'), browser, {
+        init: `Object.defineProperty(navigator, 'connection', {value: {saveData: ${saves}}})`,
+      });
+      const chunks = () => page.evaluate(() => performance.getEntriesByType('resource')
+        .filter(entry => entry.name.includes('/chunk-')).length);
+      await page.getByTestId('label').filter({ hasText: 'Ready' }).waitFor();
+      if (saves) {
+        await page.evaluate(() => new Promise(done => requestIdleCallback(() => setTimeout(done, 100), { timeout: 2000 })));
+        expect(await page.locator('link[rel=modulepreload][href*="/chunk-"]').count()).toBe(0);
+      } else {
+        const links = page.locator('link[rel=modulepreload][href*="/chunk-"]');
+        await links.first().waitFor({ state: 'attached' });
+        const asked = await links.count();
+        await page.waitForFunction(count => performance.getEntriesByType('resource')
+          .filter(entry => entry.name.includes('/chunk-')).length === count, asked);
+        expect(await page.evaluate(() => 'ran' in globalThis)).toBe(false);
+      }
+      const before = await chunks();
+      await page.getByRole('button', { name: 'Act' }).click();
+      await page.getByTestId('done').filter({ hasText: /^Done!$/ }).waitFor();
+      expect(await page.evaluate(() => globalThis.ran)).toBe(true);
+      expect(await chunks() > before).toBe(saves);
+      // The other lazy import stays on demand.
+      const used = await chunks();
+      await page.getByRole('button', { name: 'More' }).click();
+      await page.getByTestId('done').filter({ hasText: 'Done!Done!' }).waitFor();
+      expect(await chunks()).toBeGreaterThan(used);
+    });
   }, 30000);
 }

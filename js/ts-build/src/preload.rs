@@ -45,7 +45,8 @@ fn from_app(importer: &str, import: &str) -> String {
     }
 }
 
-/// The end of the entry `index.mjs`, which asks for the files of the lazy `imports`.
+/// The end of the entry `index.mjs`, which asks for the files of the lazy `imports`. It bounds the
+/// wait, because Chromium can leave an idle page without an idle callback for many seconds.
 pub(crate) fn script(meta: &Metafile, imports: &[String]) -> Result<String, BuildError> {
     let mut lazy = BTreeMap::new();
     for (importer, input) in &meta.inputs {

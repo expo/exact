@@ -245,9 +245,9 @@ A helper behind `await import("./src/editor")` is downloaded when a source first
 }
 ```
 
-Once the page has loaded and is idle, the browser downloads that file and the files it imports statically, at low priority. They run at the `import()`, as before. Write the import as `app.ts` does. If another file has the `import()`, give the path from the directory of `app.ts`. The build refuses a name that no `import()` has.
+Once the page has loaded and is idle, or at most two seconds later, the browser downloads that file and the files it imports statically, at low priority. They run at the `import()`, as before. Write the import as `app.ts` does. If another file has the `import()`, give the path from the directory of `app.ts`. The build refuses a name that no `import()` has.
 
-Name only what most visits use, because the page downloads these files even if nobody needs them. A page with the browser's data saver on, or one that never becomes idle, loads them at the `import()`. The setting needs lazy imports in files of their own. The build refuses it with account operations, `dataActor` or `cropImage`, which keep `app.ts` in one file, and with a `modules/web` entry.
+Name only what most visits use, because the page downloads these files even if nobody needs them. With the browser's data saver on, the page downloads them at the `import()`. The setting needs lazy imports in files of their own. The build refuses it with account operations, `dataActor` or `cropImage`, which keep `app.ts` in one file, and with a `modules/web` entry.
 
 ### Read how a share ended
 
