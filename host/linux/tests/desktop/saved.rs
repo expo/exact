@@ -78,7 +78,7 @@ fn compile(root: &std::path::Path, page: &str) -> exact_plan::Plan {
 }
 
 /// What the picture draws in its box.
-fn painted(image: &Decoded) -> [u8; 3] {
+pub(super) fn painted(image: &Decoded) -> [u8; 3] {
     let mut shown = ImageSurface::create(Format::ARgb32, 8, 8).unwrap();
     let cr = Canvas::new(&shown).unwrap();
     cr.scale(4., 4.);

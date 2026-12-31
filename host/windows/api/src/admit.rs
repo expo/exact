@@ -8,11 +8,11 @@ use exact_core_plan::{
 };
 use exact_plan::{BindingKind, BindingsRow, EventKind, NodesId, NodesRow, Plan, Value};
 use exact_schema::{NodeType, PropId, StyleId};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
 mod family;
 mod menus;
+pub(crate) mod protocol;
 mod styles;
 use menus::{Menus, MENU};
 use styles::{ANY, ONLY, UNFRAMED, VALUES};
@@ -145,6 +145,8 @@ const PROPS: &[PropId] = {
         ListItemKey,
         EstimatedItemHeight,
         EstimatedItemWidth,
+        ScrollStart,
+        ScrollFollowEnd,
         ReachMargin,
         Command,
         Commandfor,
@@ -343,6 +345,7 @@ const STANDARD: &[&str] = &[
     "text-fit",
     "hints",
     "textarea",
+    "writeText with the built-in clipboard writer",
     "shapes that follow state",
     "pointer targets",
     "groups and second lines in a select",
@@ -372,27 +375,6 @@ const STANDARD: &[&str] = &[
     "appearance none on a radiogroup",
     "appearance none on a list",
 ];
-
-/// The engine compares the plan's own schema digest when it admits the plan.
-pub(crate) fn digest(runner: Runner, decorations: bool) -> String {
-    runner_digest(runner, STANDARD, decorations)
-}
-
-fn runner_digest(_runner: Runner, standard: &[&str], decorations: bool) -> String {
-    let fields = if decorations { "field decorations" } else { "" };
-    let lists =
-        format!("{ANY:?}{ONLY:?}{VALUES:?}{PROPS:?}{FIELD:?}{IMAGE:?}{VECTOR:?}{FRAME:?}{UNFRAMED:?}{MENU:?}{NODES:?}{CONTROLS:?}{FIELDS:?}{EVENTS:?}{COMMANDS:?}{GRANTS:?}{standard:?}{fields}");
-    #[cfg(feature = "video")]
-    let lists = if _runner == Runner::Video {
-        format!("{lists}{VIDEO:?}{MEDIA_EVENTS:?}{SEEK:?}")
-    } else {
-        lists
-    };
-    Sha256::digest(lists)[..8]
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
 
 struct Report<'a> {
     plan: &'a Plan,
@@ -789,6 +771,9 @@ impl Report<'_> {
                 false => self.binding(kind, &binding, site),
             }
         }
+        if exact_core_plan::lists::follows_unwindowed_end(self.plan, id) {
+            self.refuse(FOLLOW.into(), Some(site));
+        }
     }
 
     fn binding(&mut self, on: NodeType, b: &BindingsRow, site: AdmissionSite) {
@@ -860,6 +845,8 @@ impl Report<'_> {
         }
     }
 }
+
+const FOLLOW: &str = "Windows follows the end of a virtualized list only. Put the rows in a `list virtualized=true`, or remove `scrollFollowEnd` for Windows.";
 
 const FIT: &str =
     "Put `text-fit` on a `text` that has a literal `white-space=\"nowrap\"` and no elements inside it. To shrink the title of a `button`, put that `text` in a `button appearance=\"none\"`. Windows keeps the font size of any other text. To cut a long line off, use `white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"`.";
@@ -1121,6 +1108,11 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         if matches!(name, "setSelectionRange" | "setRangeText") && !fields {
             report.refuse(format!("Windows needs an `input` or `textarea` for `{name}`. Add the field or remove the command."), None);
         }
+        let name = if exact_core_plan::clipboard_command(plan, name) {
+            "copyText"
+        } else {
+            name
+        };
         outside |= matches!(
             (name, arity),
             (
@@ -1297,21 +1289,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             None,
         );
     }
-    #[cfg(feature = "modules")]
-    for row in plan.modules.iter() {
-        let package = plan.str(row.package);
-        if !package.starts_with("local/") {
-            let message = format!("Windows does not have the native package `{package}` yet.");
-            report.refuse(message, None);
-        }
-    }
-    #[cfg(not(feature = "modules"))]
-    if !plan.modules.is_empty() {
-        report.refuse(
-            "Windows apps cannot include native modules yet.".into(),
-            None,
-        );
-    }
+    crate::check_modules(plan, |message| report.refuse(message, None));
     if let Some(Err(message)) = app
         .local
         .as_ref()
@@ -1481,17 +1459,5 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             let sites = found.into_iter().map(|(_, at)| at).collect();
             Err(vec![Refusal { message, sites }])
         }
-    }
-}
-
-#[test]
-fn runners_that_refuse_set_mode_have_a_different_protocol() {
-    let mut earlier = STANDARD.to_vec();
-    earlier.retain(|&rule| rule != "setMode");
-    for runner in [Runner::Plain, Runner::Standard] {
-        assert_ne!(
-            digest(runner, false),
-            runner_digest(runner, &earlier, false)
-        );
     }
 }

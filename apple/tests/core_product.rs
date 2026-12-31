@@ -210,3 +210,45 @@ component App:
         assert_eq!(accepted, allowed);
     }
 }
+
+/// The release core shows a table that compiled app code answers (LLP 1279 D4).
+#[cfg(exact_app_library)]
+#[test]
+fn a_table_answer_is_shown() {
+    let source = "type Trip = { name: string, km: number }\n\
+        component App:\n\
+        \x20 resource trips = trips() as shape Trip[] else empty()\n\
+        \x20 view:\n\
+        \x20   text `${trips.length} trips`\n";
+    let plan = contract::compile(source).unwrap();
+    let trips = plan
+        .sources
+        .iter()
+        .find(|s| plan.str(s.name) == "trips")
+        .unwrap();
+    let layout = exact_slab::flat_list_layout(&plan, trips.ty).unwrap();
+    let mut table = exact_slab::SlabWriter::new(&layout, 2).unwrap();
+    for (row, (name, km)) in [("Harbor", 4.), ("Forest", 18.)].into_iter().enumerate() {
+        table.begin_row(row);
+        assert!(table.write_str_bytes(row, layout.cols[0].offset, name.as_bytes()));
+        assert!(table.write_f64(row, layout.cols[1].offset, km));
+    }
+    let (words, total) = table.finish_words();
+    let mut bytes: Vec<u8> = words.into_iter().flat_map(u64::to_le_bytes).collect();
+    bytes.truncate(total);
+
+    let mut session =
+        Session::boot_core(&plan.encode(), 1, viewport(390.), Box::new(Measured), true).unwrap();
+    let engine = session.engine().unwrap();
+    let mut scene = Snapshot::default();
+    present(engine, &mut scene, &mut Vec::new());
+    let calls = engine.engine.take_calls();
+    let answer = Reply::CalledTable(SharedBytes::new(bytes));
+    assert_eq!(
+        engine.engine.deliver(&calls[0].capability, answer),
+        Verdict::Accepted
+    );
+    present(engine, &mut scene, &mut Vec::new());
+    let shown = format!("{:?}", scene.tables());
+    assert!(shown.contains("2 trips"), "{shown}");
+}

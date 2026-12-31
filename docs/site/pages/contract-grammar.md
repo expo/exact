@@ -459,7 +459,26 @@ On the web, the colours and lines need a browser with the [CSS Custom Highlight 
 
 In a Windows contrast theme, the system supplies the text and background colours. Italics, weight and lines still apply.
 
-Android, Linux and Windows refuse `decorations` on a `text`. On Linux, an app with a Rust drawing, live activities or signed updates refuses them too. A Markdown editor and a `text` or field with `atoms` have paint of their own, so they refuse it everywhere.
+Android, Linux and Windows refuse `decorations` on a `text`. On Linux, an app with a Rust drawing, live activities or signed updates refuses them too, and so does one with `openWindow()` beside native modules or the clipboard. A Markdown editor and a `text` or field with `atoms` have paint of their own, so they refuse it everywhere.
+
+A Linux app that posts reminders can use `decorations` on a field. This one needs `"packages": ["@exact/notifications"]` and the grant `notifications.deliver` in `app.json`:
+
+```contract
+use scheduleLocal from "@exact/notifications"
+decoration comment color="#15803d" font-style="italic"
+component Example:
+  state draft = "let x = 1;\n// note"
+  derive start = draft.indexOf("//")
+  derive marks = TextDecorations(value=draft, spans=start < 0 ? [] : [TextDecorationSpan(name="comment", start=start, end=draft.length)])
+  action edit(value: string):
+    draft = value
+  action remind:
+    scheduleLocal(id="review", title="Review the draft")
+  view:
+    column:
+      textarea value=draft input=edit decorations=marks font-family="monospace" aria-label="Source"
+      button "Remind me" press=remind
+```
 
 ### atoms
 
@@ -1736,7 +1755,7 @@ The compiler also refuses unsupported SVG tags (`textPath`, `feImage`, `hatch`, 
 An attribute is a CSS property (`padding`, `font-size`), an HTML or ARIA attribute (`href`, `aria-label`), an [event](#events), or one of Exact's own. Exact's own names start with `-exact-`, use camel case (such as `testId`), or use hyphenated names (such as `estimated-item-height` and `reach-margin`).
 
 - A length without a unit is in pixels: `padding=12`.
-- `position` takes `"static"`, `"relative"`, `"absolute"`, `"sticky"` or, on the web and Linux, [`"fixed"`](styles.md#pin-a-header-or-button-to-the-window).
+- `position` takes `"static"`, `"relative"`, `"absolute"`, `"sticky"` ([each native host holds only some boxes](motion.md#keep-the-first-column-and-the-header-in-sight)) or, on the web and Linux, [`"fixed"`](styles.md#pin-a-header-or-button-to-the-window).
 - `data-` attributes need an entry in the `data` list of [app.json](../../@main/contract/reference/APP-JSON.md).
 - A few attributes belong to one platform and carry its name, such as `apple.allowsMagnification` on an `iframe`.
 

@@ -5,6 +5,8 @@ cargo test --locked -p exact-linux --lib --features "$features" -- video:: retry
 xvfb-run -a cargo test --locked -p exact-linux --lib --features "$features" -- --ignored video::feed_tests
 '''
 
+builds = "Builds the Linux window with the player once for both runs of its tests."
+exclusive = ["build-directory"]
 gate = false
 platform = "linux"
 package = "exact-linux"
