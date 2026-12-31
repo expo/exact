@@ -995,6 +995,29 @@ macos: 1 tests, 0 failed
 
 Without `--target`, a step such as `answer call "openBrowser"` is refused if the app makes that call on other platforms only. The refusal names those platforms and the option to add.
 
+To share a test between platforms, indent the steps that only some of them need under `on`. Here the Mac app saves through a package and the web app edits its own rows:
+
+```contract-test
+test "Edit a word":
+  on macos
+    answer call "saveWord" with {"ok":true}
+  tap "edit"
+  type "word" "Tokyo"
+  tap "save"
+  expect text "title" == "Tokyo"
+```
+
+```sh
+exact test --target macos --target web
+```
+
+```text
+macos: 1 tests, 0 failed
+web: 1 tests, 0 failed
+```
+
+The web run skips the answer. With `--json`, its `skipped` list gives the line of each skipped step. The Mac run still refuses a misspelled call. Without `--target`, the steps for `web` run. Put the block above the first test to share its launch lines among all tests. A list such as `on macos, ios` names several platforms. See [the rules for these blocks](../../@main/contract/reference/docs/contract-grammar.md#steps-for-some-platforms).
+
 The platforms are those of [`by platform`](styles.md#give-a-platform-its-own-styles): `ios`, `macos`, `tvos`, `android`, `web`, `linux` and `windows`. The target also decides `formatShortcut` labels, and the app does not run if it uses an element, attribute or package call that the platform does not support. To check everything that a build for the platform refuses, run `exact check macos`. If `host` in `app.json` names platforms and leaves this one out, a warning says so. Repeat the option to run the files once for each platform, as in `exact test --target ios --target macos`. Each line of the report then starts with its platform.
 
 The run still has no host. No simulator or device starts, and a test marked `on ios` stays `unknown`. On a Mac with Xcode, [`exact test ios`](#run-a-file-on-the-iphone-simulator) runs that test in UIKit if it uses only the steps listed there.
@@ -1206,7 +1229,7 @@ To let a command or an agent act in the app, press `a` in the `exact dev` termin
 
 ```sh
 exact press ios increment
-exact type ios search --text "Milk"
+exact type ios search "Milk"
 exact scroll ios list --to end
 exact back ios
 ```
@@ -1217,7 +1240,28 @@ Other commands that name `ios`, such as `open`, `clock`, `reopen`, `answer`, `re
 
 This works for an app that runs in the prebuilt host of `exact dev ios`, when the `exact dev` terminal says that `exact show ios` reads the app. If the app uses something that this host lacks, such as a Swift or Rust provider (including one from a standard package) or [`keep-mounted`](platforms/ios.md#link-the-whole-app-from-a-checkout), `exact dev ios` links the whole app. It then prints that `exact show ios` and `exact press ios` cannot reach the app, and those commands refuse with the same reason. Use the app by hand, and run `xcrun simctl io booted screenshot screen.png` for a picture. For commands that read and press, run the app in a browser with `exact open web /`, `exact show web` and `exact press web`.
 
-For the Mac app that `exact dev macos` or the `m` key opened, name `macos`, as in `exact show macos`. `show`, `inspect` and `requests` read the window you are using, or the app's main window while another app is in front. With input on, `press` and `type` act in it. The `a` key changes input for the iOS or Mac app you opened last, and `exact dev macos --agent-input` starts with it on. `exact close macos` stops sharing the app and leaves it open. Press `m` to share it again.
+### Look inside the Mac app
+
+Open the app with `exact dev macos`, or press `m` in the `exact dev` terminal. In a second terminal in the same folder, these commands read the app without bringing it forward. They read the window you are using, or the app's main window while another app is in front.
+
+```sh
+exact show macos
+exact inspect macos count
+exact requests macos
+```
+
+To let commands act in the app, press `a` in the `exact dev` terminal. The key applies to the iOS or Mac app that you opened last. You can also start with `exact dev macos --agent-input`. Then these commands work, with your account and your data:
+
+```sh
+exact press macos increment
+exact type macos search "Milk"
+```
+
+- Include `macos` to reach the Mac app. When both apps are shared, these five commands ask you to choose `ios` or `macos` if you omit the host.
+- `exact inspect macos` needs a test ID. `exact press macos` refuses `--action`, so omit it for an ordinary press.
+- In an app with a [collection](data.md#keep-records-in-a-collection), `exact show macos` works, but `inspect`, `requests`, `press` and `type` are refused.
+- `exact close macos` stops sharing the app and leaves it open. Press `m` to share it again.
+- `scroll`, `back`, `style`, `lookup` and `wait` do not take `macos`. To scroll or go back from a script, [send commands to a build's socket](platforms/macos.md#capture-and-measure-a-hidden-window).
 
 ## Walk the app with exact verify
 

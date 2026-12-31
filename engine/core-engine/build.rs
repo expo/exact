@@ -186,6 +186,7 @@ fn main() {
     product::marked("exact_view_timelines", product::code_links::VIEW_TIMELINES);
     product::marked("exact_vertical_text", ".with_vertical_text()");
     product::marked("exact_accent_roles", product::code_links::ACCENT_ROLES);
+    product::marked("exact_bottom_bar", product::code_links::BOTTOM_BAR);
     product::marked("exact_translate_math", product::code_links::TRANSLATE_MATH);
     println!("cargo:rustc-check-cfg=cfg(exact_family_headings)");
     if family_headings() {

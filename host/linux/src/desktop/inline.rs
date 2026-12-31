@@ -506,7 +506,8 @@ impl Paragraph {
         let parts = self.imp().parts.borrow();
         let mut spans = parts.spans.iter();
         spans.find(|s| s.target == target && s.crosses)?;
-        native::aim::crossing(self.upcast_ref(), inside, at, [r.x as f32, r.y as f32])
+        let corner = [r.x as f32, r.y as f32];
+        native::aim::crossing(self.upcast_ref(), inside, at, corner, None)
     }
 
     /// The boxes under a point of this widget, from the corner of the viewport.

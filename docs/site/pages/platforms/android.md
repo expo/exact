@@ -93,7 +93,7 @@ An `app.ts` that imports [`exact:secrets`](../typescript.md#keep-a-secret) build
 
 ## Test the app on a device
 
-Test what the app does with [`exact test --target android`](../testing.md#run-the-tests-as-another-platform), which needs no device. The commands that drive a running app work on the web and iOS only, except `exact press`. For the rest, use `adb`. Both need a development build, which `exact dev android` and `exact build android` make.
+Test what the app does with [`exact test --target android`](../testing.md#run-the-tests-as-another-platform), which needs no device. Of the commands that drive a running app, only `exact press` works on Android. For the rest, use `adb`. `exact press` and the element list below need a development build, which `exact dev android` and `exact build android` make.
 
 ### Press by testId
 

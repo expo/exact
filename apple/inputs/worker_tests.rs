@@ -846,7 +846,7 @@ fn carrier_open_kept_strips_per_app_url_scheme() {
 component App:
   view:
     box:
-      outlet nav
+      outlet
 
 component Home:
   view:

@@ -6,6 +6,8 @@ The [website guide](AUTHORING.md) shows how to publish an app. Each row below gi
 
 Use `clip-path="inset(50%)"` to clip a whole box while preserving its layout size. A binding such as `clip-path=(clipped ? "inset(50%)" : "none")` changes which points can receive pointer input. The button keeps its accessible name and keyboard focus behavior.
 
+iOS refuses that binding. Outside an SVG, it accepts only a literal `inset()` with square corners, or `none`, on a `button` or on a `text` that is not inside a button or another `text`. See [Clip a control and keep its name](../docs/site/pages/accessibility.md#clip-a-control-and-keep-its-name).
+
 To animate a sibling as a card scrolls into view, set `timeline-scope="--card"` on a common ancestor, `view-timeline="--card block 20px"` on the card and `animation-timeline="--card"` on the sibling with the animation. The inset moves both edges of the visible range inward by 20 CSS pixels.
 
 A `scale` can give separate horizontal and vertical factors, as in `scale="0.4 0.55"`, on a box and in a keyframe. A single factor applies to both axes. With `animation`, the browser runs the rule as CSS.

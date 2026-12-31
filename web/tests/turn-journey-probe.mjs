@@ -105,7 +105,7 @@ function observe(seed, sites) {
   else patch = walkRows;
 
   function recordBinding(id, key, inputs, compute, cache) {
-    if (!active || !String(id).startsWith('binding:')) return compute;
+    if (!active || typeof id !== 'number') return compute;
     const previous = cache.get(id + '|' + key)?.inputs;
     const equal = (a, b) => Object.is(a, b) || (Array.isArray(a) && Array.isArray(b)
       && a.length === b.length && a.every((value, i) => equal(value, b[i])));
@@ -125,28 +125,22 @@ function observe(seed, sites) {
     }
     return native.kept(id, key, inputs, recordBinding(id, key, inputs, compute, cache), site);
   };
-  region = (id, key, visible, version, compute, members, site) => {
-    visit('region');
-    let inputs;
-    const trackVersion = (...args) => inputs = version(...args);
-    const trackCompute = (...args) => recordBinding(id, key, inputs, compute, typeof $c === 'undefined' ? regionCache : $c.regionCache)(...args);
-    return native.region(id, key, visible, trackVersion, trackCompute, members, site);
-  };
+  region = count('region');
 
-  derived = (id, key, inputs, compute) => {
+  derived = (key, inputs, compute, ...options) => {
     visit('derived');
-    return native.derived(id, key, inputs, () => {
+    return native.derived(key, inputs, () => {
       const run = () => {
         if (active) {
-          const identity = id + '|' + key;
+          const identity = key.slice(2);
           active.deriveSites[identity] = (active.deriveSites[identity] || 0) + 1;
         }
         return compute();
       };
       const result = run();
-      if (active && seed === 'derive' && id === 0) run();
+      if (active && seed === 'derive' && key.startsWith('d|0|')) run();
       return result;
-    });
+    }, ...options);
   };
   turn = (body, ...args) => {
     if (active && seed === 'row') visitRow(catalogue(), 0);

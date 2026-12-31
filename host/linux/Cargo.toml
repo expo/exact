@@ -145,7 +145,7 @@ exact-data-actor-api = { path = "../../data/actor-api" }
 exact-vector = { path = "../../vector" }
 sha2 = "0.10"
 tempfile = "3"
-exact-linux-api = { path = "api", features = ["local-photos","account","script","query-clock","transfers","tray","context-menus","collections","reader"] }
+exact-linux-api = { path = "api", features = ["local-photos","account","script","query-motion","transfers","tray","context-menus","collections","reader"] }
 contract = { path = "../../contract/cli" }
 png = "0.18"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "webp"]}
@@ -215,8 +215,8 @@ slider = ["exact-core-engine/painted-range"]
 # One Tab stop, arrow keys and focus recovery in toolbars and grids, for a window that paints itself
 # (LLP 1271.002 D9).
 focus-groups = ["pointing"]
-# Checkboxes, switches and colour inputs for a window that paints itself (LLP 1271.002).
-toggles = ["exact-core-engine/painted-range", "exact-core-engine/color-wells"]
+# Checkboxes, switches, file inputs and colour inputs for a window that paints itself (LLP 1271.002).
+toggles = ["exact-core-engine/painted-range", "exact-core-engine/color-wells", "exact-core-engine/show-picker"]
 # The system's colours in place of the app's (LLP 1271.005 D4).
 contrast = []
 # What the page does not paint stays clear, for a window over the desktop (LLP 1271.005 D9).
@@ -283,6 +283,9 @@ query-secrets = ["query-needs", "exact-secrets/linux-service"]
 query-files = ["queries", "exact-engine-carrier/files"]
 wall-clock = ["desktop", "facts", "dep:exact-origin-state", "dep:getrandom", "exact-linux-api/wall-clock"]
 query-clock = ["wall-clock", "queries", "exact-linux-api/query-clock"]
+# Transitions, animations, transforms and gestures in the window with commands of an app with live
+# queries. With `reads` or `sends`, that window also makes requests.
+query-motion = ["query-clock", "exact-linux-api/query-motion"]
 commands = ["context-menus", "exact-core-engine/field-decorations", "exact-core-link/field-decorations", "dep:exact-stdlib", "exact-linux-api/commands", "exact-linux-api/local-photos", "dep:tempfile", "dep:exact-markdown", "exact-core-engine/contact-input", "exact-core-engine/color-wells", "exact-core-engine/show-picker"]
 showcase = ["desktop", "dep:exact-core", "dep:exact-sdui-host", "dep:exact-sdui-server", "dep:exact-sdui-wire"]
 region-provider = ["showcase", "dep:sha2", "dep:serde_json"]

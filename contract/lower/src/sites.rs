@@ -367,6 +367,8 @@ pub struct Sites {
     pub access_actions: Option<Span>,
     /// First `lang`, for host admission.
     pub text_language: Option<Span>,
+    /// First bottom bar that reserves room on a sibling scroller.
+    pub bottom_bar: Option<Span>,
     /// First `-exact-scroller-style`, for host admission.
     pub scroller_style: Option<Span>,
     /// First `-exact-scroll-clip-margin`, for host admission.
