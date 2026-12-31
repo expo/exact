@@ -817,7 +817,13 @@ fn give(
         return Ok(reply);
     }
     let reply = reply.expect("a request takes a reply");
-    if let (Some(parts), Reply::Response { status, headers, .. }) = (parts, &reply) {
+    if let (
+        Some(parts),
+        Reply::Response {
+            status, headers, ..
+        },
+    ) = (parts, &reply)
+    {
         let encoded: Vec<_> = parts
             .iter()
             .map(|(at, ev)| match ev {

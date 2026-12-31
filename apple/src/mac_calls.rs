@@ -10,11 +10,11 @@ use exact_js_ibex::IbexAppCarrier;
 use std::sync::Arc;
 #[cfg(exact_live_queries)]
 use std::sync::{
-    Mutex,
     atomic::{AtomicBool, Ordering},
+    Mutex,
 };
 use std::{
-    ffi::{CStr, c_char, c_void},
+    ffi::{c_char, c_void, CStr},
     slice,
     sync::mpsc,
     thread,

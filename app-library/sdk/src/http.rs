@@ -337,7 +337,9 @@ impl Request {
         self
     }
 
-    fn prepare(mut self) -> Result<(String, String, Vec<(String, String)>, OpenBody, Timeout), Error> {
+    fn prepare(
+        mut self,
+    ) -> Result<(String, String, Vec<(String, String)>, OpenBody, Timeout), Error> {
         if let Some(err) = self.json_error {
             return Err(Error {
                 code: "E_JSON",
@@ -733,7 +735,11 @@ fn decode_transfer_info(val: Value) -> Result<TransferInfo, Error> {
         _ => return Err(bad()),
     };
     let bytes_done = items.pop().and_then(|v| v.whole()).ok_or_else(bad)?;
-    let state = match items.pop().and_then(|v| v.text().map(str::to_owned)).as_deref() {
+    let state = match items
+        .pop()
+        .and_then(|v| v.text().map(str::to_owned))
+        .as_deref()
+    {
         Some("queued") => TransferState::Queued,
         Some("running") => TransferState::Running,
         Some("completed") => TransferState::Completed,
@@ -749,7 +755,11 @@ fn decode_transfer_info(val: Value) -> Result<TransferInfo, Error> {
         .pop()
         .and_then(|v| v.text().map(str::to_owned))
         .ok_or_else(bad)?;
-    let direction = match items.pop().and_then(|v| v.text().map(str::to_owned)).as_deref() {
+    let direction = match items
+        .pop()
+        .and_then(|v| v.text().map(str::to_owned))
+        .as_deref()
+    {
         Some("download") => TransferDirection::Download,
         Some("upload") => TransferDirection::Upload,
         _ => return Err(bad()),
@@ -773,7 +783,7 @@ fn decode_transfer_info(val: Value) -> Result<TransferInfo, Error> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Reply, RequestBody, post};
+    use super::{post, Reply, RequestBody};
 
     #[test]
     fn header_lookup_ignores_case_and_keeps_first() {

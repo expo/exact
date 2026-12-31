@@ -307,7 +307,12 @@ mod network {
     use std::collections::BTreeMap;
     use std::sync::{Condvar, Mutex};
 
-    fn emit_reply(on_event: &OnHopEvent, status: u16, headers: Vec<(String, String)>, body: Vec<u8>) {
+    fn emit_reply(
+        on_event: &OnHopEvent,
+        status: u16,
+        headers: Vec<(String, String)>,
+        body: Vec<u8>,
+    ) {
         on_event(HopEvent::Head { status, headers });
         on_event(HopEvent::Chunk {
             bytes: body,

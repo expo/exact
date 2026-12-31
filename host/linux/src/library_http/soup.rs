@@ -625,9 +625,8 @@ impl InFlight {
             return;
         }
         let src = unsafe { (api.g_unix_fd_source_new)(fd, G_IO_OUT | G_IO_ERR | G_IO_HUP) };
-        let cb: GSourceFunc = unsafe {
-            std::mem::transmute::<GUnixFdSourceFunc, GSourceFunc>(on_upload_writable)
-        };
+        let cb: GSourceFunc =
+            unsafe { std::mem::transmute::<GUnixFdSourceFunc, GSourceFunc>(on_upload_writable) };
         let ctx_ptr = CbCtx::into_raw(&self.shared, self.id);
         unsafe {
             (api.g_source_set_callback)(src, Some(cb), ctx_ptr, Some(destroy_box::<CbCtx>));

@@ -90,7 +90,7 @@ pub(crate) struct TestServices {
     hub: Arc<Mutex<TestClockHub>>,
     wake: Arc<dyn Fn() + Send + Sync>,
     grants: String,
-    entry: DynamicEntry,
+    entries: Vec<DynamicEntry>,
     faults: Option<Faults>,
     keys: Arc<MemoryHardwareKeys>,
     folders: AppFolders,
@@ -102,7 +102,7 @@ pub(crate) struct TestServices {
 impl TestServices {
     pub fn new(
         app_root: &Path,
-        entry: DynamicEntry,
+        entries: Vec<DynamicEntry>,
         grants: String,
         faults: Option<Faults>,
         wake: Arc<dyn Fn() + Send + Sync>,
@@ -141,7 +141,7 @@ impl TestServices {
             hub: Arc::new(Mutex::new(TestClockHub::new())),
             wake,
             grants,
-            entry,
+            entries,
             faults,
             keys: Arc::new(MemoryHardwareKeys::new()),
             folders,
@@ -168,7 +168,13 @@ impl TestServices {
         http: H,
         replies: Replies,
         ws_hub: Arc<Mutex<crate::libraries_net::TestWsHub>>,
-    ) -> Result<(ServiceBundle<H>, exact_library_session::sockets::SocketCloses), String> {
+    ) -> Result<
+        (
+            ServiceBundle<H>,
+            exact_library_session::sockets::SocketCloses,
+        ),
+        String,
+    > {
         {
             let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
             hub.replies = Some(replies.clone());
@@ -261,7 +267,16 @@ impl TestServices {
     }
 
     fn run_headless_background(&self, source: &str) {
-        let Ok(library) = self.entry.open() else {
+        let mut chosen = None;
+        for &entry in &self.entries {
+            if let Ok(lib) = entry.open() {
+                if lib.sources().any(|name| name == source) {
+                    chosen = Some(lib);
+                    break;
+                }
+            }
+        }
+        let Some(library) = chosen else {
             return;
         };
         let Ok(granted) = self.make_granted_secrets() else {

@@ -3,9 +3,9 @@
 
 use std::collections::VecDeque;
 use std::future::poll_fn;
-use std::sync::{Arc, Mutex};
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::Condvar;
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 
 /// Error returned by [`Sender::try_send`].
@@ -137,7 +137,8 @@ impl<T> Sender<T> {
                 return Poll::Ready(Err(value.take().expect("value still present")));
             }
             if q.items.len() < self.inner.cap {
-                q.items.push_back(value.take().expect("value still present"));
+                q.items
+                    .push_back(value.take().expect("value still present"));
                 let waker = q.recv_waker.take();
                 drop(q);
                 if let Some(w) = waker {
@@ -169,11 +170,7 @@ impl<T> Sender<T> {
                 }
                 return Ok(());
             }
-            q = self
-                .inner
-                .space
-                .wait(q)
-                .unwrap_or_else(|e| e.into_inner());
+            q = self.inner.space.wait(q).unwrap_or_else(|e| e.into_inner());
         }
     }
 }

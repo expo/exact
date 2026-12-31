@@ -387,6 +387,12 @@ impl Lowerer<'_> {
         let control_size =
             self.apply_control_size(tag, native_button, &mut expanded, &mut class_len)?;
         let expanded = &*expanded;
+        if matches!(self.cx.shortcut_platform, Some("ios" | "macos")) {
+            if let Some(dir) = expanded.iter().rev().find(|a| a.name == "direction") {
+                self.shortcut_direction =
+                    Some(std::rc::Rc::new((dir.value.clone(), scope.clone())));
+            }
+        }
         if matches!(tag.as_str(), "column" | "row" | "view" | "box") {
             if let Some(attr) = expanded.iter().find(|a| a.name == "disabled") {
                 if self.has_form_controls(children) {
@@ -735,12 +741,12 @@ impl Lowerer<'_> {
             .any(|a| contract_syntax::state::state_of(&a.name).is_some());
         checks::check_state_parts(run, has_state_part, expanded, &named.rows)?;
         self.list_actions.instance = *instance;
-        let disabled = if tag == "button" && !self.list_actions.actions.is_empty() {
-            self.list_disabled(expanded)
+        let list_button = if tag == "button" && !self.list_actions.actions.is_empty() {
+            self.list_button_attrs(expanded)
         } else {
             None
         };
-        let expanded = disabled.as_deref().unwrap_or(expanded);
+        let expanded = list_button.as_deref().unwrap_or(expanded);
         let states = if has_state_part {
             let mut implied: Vec<(&str, Expr)> = t
                 .fixed_styles
@@ -777,8 +783,9 @@ impl Lowerer<'_> {
         let mut bindings: Vec<BindingsRow> =
             Vec::with_capacity(t.fixed_styles.len() + t.fixed_props.len() + expanded.len());
         let mut handlers: Vec<(EventKind, exact_plan::ActionsId, Vec<Code>)> = Vec::new();
-        if let Some(&action) = self.list_actions.captures.get(&(*span, *instance)) {
-            handlers.push((EventKind::Contextmenu, action, vec![]));
+        if let Some((action, origin)) = self.list_actions.captures.get_mut(&(*span, *instance)) {
+            *origin = arm;
+            handlers.push((EventKind::Contextmenu, *action, vec![]));
             // A menu command is disabled while no row is selected.
             let menu = expanded.iter().find(|a| a.name == "contextPopover");
             if let Some(menu) = menu.filter(|_| !expanded.iter().any(|a| a.name == "delete")) {

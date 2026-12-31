@@ -13,9 +13,22 @@ pub(in crate::desktop) struct Port {
     pub quiet: Option<(f64, f64)>,
     /// Whether the window reports how far it has scrolled across, not down.
     pub across: bool,
+    pub end: End,
     pub rows: Option<Box<scroll::MountedRows>>,
     pub program: Option<Snapshot>,
     pub snap: [scroll::Stops; 2],
+}
+
+/// What a scroller does at the end of its axis.
+#[derive(Clone, Copy, Default)]
+pub(in crate::desktop) struct End {
+    /// It opens there: a list once its rows are there, and a sideways `scroll` each time its
+    /// content becomes wider than its box.
+    pub opens: bool,
+    /// A reader at the end of a list stays there.
+    pub follows: bool,
+    /// The length of the box, which GTK has yet to measure when a window opens.
+    pub page: i32,
 }
 
 #[derive(Default)]
@@ -208,6 +221,11 @@ pub(in crate::desktop) enum Action {
         keydown::Stroke,
         futures_channel::oneshot::Sender<bool>,
     ),
+    KeyUp(keydown::Stroke),
+    /// The window lost focus with these locks on.
+    KeysLeft(u8),
+    /// The worker has matched a release to the element that heard the press.
+    Release(keydown::Down),
     Scroll(Target, exact_engine_api::ScrollPosition),
     /// A scroller moved to where the engine needs no report. How far it is across and down, if that
     /// can be told.

@@ -11,21 +11,21 @@ mod table;
 pub use exact_library_abi as abi;
 use exact_plan::Value;
 pub use net_ops::{
-    HttpBodySpec, HttpOpenRequest, HttpResponseSpec, HttpStreamEvent, TransferEventWire,
-    TransferReply, TransferRequest, WsConnectRequest, WsEventWire, is_write_http,
+    is_write_http, HttpBodySpec, HttpOpenRequest, HttpResponseSpec, HttpStreamEvent,
+    TransferEventWire, TransferReply, TransferRequest, WsConnectRequest, WsEventWire,
 };
 pub use service_ops::{
-    BgReply, BgRequest, ClockSample, FileChangeEvent, FileReply, FileRequest, LifeEvent,
-    LifeTaskReply, SecretOptionsWire, SecretReply, SecretRequest, ServiceError, ServiceOp,
-    ServiceReply, refuse_unsupported_service,
+    refuse_unsupported_service, BgReply, BgRequest, ClockSample, FileChangeEvent, FileReply,
+    FileRequest, LifeEvent, LifeTaskReply, SecretOptionsWire, SecretReply, SecretRequest,
+    ServiceError, ServiceOp, ServiceReply,
 };
 use std::{
     ffi::c_void,
     fmt,
     sync::{
-        Arc,
         atomic::{AtomicU64, AtomicUsize, Ordering},
-        mpsc::{Sender, channel},
+        mpsc::{channel, Sender},
+        Arc,
     },
     thread::JoinHandle,
 };

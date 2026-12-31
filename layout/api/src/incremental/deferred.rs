@@ -44,6 +44,19 @@ pub(crate) struct Deferred {
     pub(crate) waiting: Vec<Resize>,
     /// Which records of the last of them an edit left waiting, until the next resize.
     unwritten: Option<Box<Unwritten>>,
+    /// The boxes that edits recorded since the last `release_recorded`.
+    recorded: Vec<NodeKey>,
+    /// Those that they recorded before it and whose old layouts still stand or are cached.
+    former: Vec<Former>,
+}
+
+/// A box that an edit recorded before the last `release_recorded`.
+struct Former {
+    node: NodeKey,
+    /// The layout that its record held then.
+    layout: Option<FragmentId>,
+    /// How many of the resizes that called it laid the box out anew.
+    anew: u8,
 }
 
 /// The turns with an edit since the last resize, and those between that resize and one before.
@@ -152,7 +165,7 @@ impl Unwritten {
 
 impl Resize {
     /// Every record. A box's answer comes after what it asked.
-    pub(crate) fn records(&self) -> impl Iterator<Item = &ColdObs> {
+    pub(crate) fn records(&self) -> impl DoubleEndedIterator<Item = &ColdObs> {
         self.below.iter().chain(&self.records)
     }
 
@@ -418,10 +431,13 @@ impl JobState {
             newer.reused = older.reused;
             return older.records;
         }
-        // With records from another pass below it, no single pass before it kept all of them.
-        if newer.below.is_empty() {
-            newer.reused = reused.as_slice().into();
-        }
+        // With records from another pass below it, no single pass before it kept all of them. A
+        // list from before those came in does not say so, and would let the next pass keep them.
+        newer.reused = if newer.below.is_empty() {
+            reused.as_slice().into()
+        } else {
+            Box::default()
+        };
         reused.small_sort();
         // Both lists are nearly in the order the layouts were made in, so the next one asked
         // for mostly stands just before the last.
@@ -492,6 +508,57 @@ impl JobState {
         }
     }
 
+    /// As `resize` commits: what edits recorded of a box would else hold its fragments until the next
+    /// edit there, and each of them its page of the arena. The record lets go of them where `resize`
+    /// laid the box out anew. The cache does so only the next time: until then the page finds its
+    /// layouts of the width that it had at the edit, however often it is resized.
+    #[cold]
+    #[inline(never)]
+    fn release_recorded(&mut self, resize: &Resize) {
+        const ENDED: u8 = 2;
+        let mut former = core::mem::take(&mut self.deferred.former);
+        let recorded = core::mem::take(&mut self.deferred.recorded);
+        former.extend(recorded.into_iter().map(|node| Former {
+            node,
+            layout: None,
+            anew: 0,
+        }));
+        let last = former.iter().map(|of| of.node.index as usize + 1).max();
+        // The place of the last entry of a box, counted from one. An older one ends, or the list would
+        // grow with every edit.
+        let mut places = alloc::vec![0; last.unwrap_or(0)];
+        for i in 0..former.len() {
+            let older = core::mem::replace(&mut places[former[i].node.index as usize], i + 1);
+            if older != 0 {
+                former[older - 1].anew = ENDED;
+            }
+        }
+        // The last answer of a box is the one it stands with.
+        for rec in resize.records().rev() {
+            let place = places.get_mut(rec.child.index as usize);
+            let Some(at) = place.map(core::mem::take).filter(|&at| at != 0) else {
+                continue;
+            };
+            let of = &mut former[at - 1];
+            let Some(obs) = self.caches.observation_mut(&rec.child) else {
+                continue;
+            };
+            of.layout = of.layout.or(obs.accepted());
+            let Some(layout) = of.layout.filter(|&layout| rec.fragment > layout) else {
+                continue;
+            };
+            of.anew += 1;
+            if of.anew < ENDED {
+                obs.release_layouts(&self.arena);
+            } else if let Some(cache) = self.caches.get_mut(&rec.child) {
+                cache.forget_up_to(layout);
+            }
+        }
+        // A box that is gone has no record.
+        former.retain(|of| of.anew < ENDED && self.caches.observation(&of.node).is_some());
+        self.deferred.former = former;
+    }
+
     /// Keeps the records of a resize the turn made as the turn commits; whether there
     /// was one.
     pub(crate) fn keep_resize_of_turn(&mut self) -> bool {
@@ -500,6 +567,11 @@ impl JobState {
             return false;
         };
         let mut resize = waiting.swap_remove(i);
+        // It looks at every record, so it waits until edits have recorded twice as many boxes.
+        if self.deferred.recorded.len() / 2 > resize.below.len() + resize.records.len() {
+            self.release_recorded(&resize);
+        }
+        let waiting = &mut self.deferred.waiting;
         if let Some(i) = waiting.iter().position(|r| r.root == resize.root) {
             let mut older = waiting.swap_remove(i);
             self.take_earlier(&mut older);
@@ -655,6 +727,7 @@ impl<T: LayoutTree> Asking<'_, T> {
             unwritten.about[rec.child.index as usize] -= 1;
             #[cfg(debug_assertions)]
             state.caches.mark_waiting(&rec.child, false);
+            state.deferred.recorded.push(rec.child);
             list.push(rec.take_written());
         }
         let Range { start, end } = resize.runs;
@@ -695,6 +768,8 @@ impl<T: LayoutTree> Asking<'_, T> {
             }
             resize.below.retain(|rec| !rec.is_written());
             resize.records.retain(|rec| !rec.is_written());
+            // The list names places among these, and after a rollback the resize waits again.
+            resize.reused = Box::default();
         }
         waiting.small_sort_by_key(|resize| resize.of_turn);
         let active = self.state.txn.active;
@@ -753,6 +828,34 @@ impl LayoutJob {
     /// settle, as it would come out as no host shows it. The next turn lays its root out whole.
     pub fn set_environment(&mut self, env: EnvRevision) {
         self.state.deferred.env = Some(env);
+    }
+
+    /// A box that a host would show otherwise by the layout `new` than by `old`, or place in another
+    /// way. A baseline that no box reads can be of before an edit (`keeps_old_baseline`).
+    #[cfg(debug_assertions)]
+    fn shown_otherwise(&self, old: FragmentId, new: FragmentId) -> Option<NodeKey> {
+        let mut pairs = alloc::vec![(old, new)];
+        while let Some((old, new)) = pairs.pop() {
+            if old == new {
+                continue;
+            }
+            let [old, new] = [old, new].map(|id| self.state.arena.get(id));
+            let [was, mut is] = [&old, &new].map(|f| Geometry::from(&**f));
+            let has = |lines: Baselines| [lines.first.is_some(), lines.last.is_some()];
+            if was.baselines != is.baselines
+                && has(was.baselines) == has(is.baselines)
+                && !baseline_is_read(&self.tree, new.node)
+            {
+                is.baselines = was.baselines;
+            }
+            let [before, after] = [&old, &new].map(|f| f.children.iter().map(|c| c.offset));
+            if old.node != new.node || was != is || !before.eq(after) {
+                return Some(new.node);
+            }
+            let [before, after] = [&old, &new].map(|f| f.children.iter().map(|c| c.fragment));
+            pairs.extend(before.zip(after));
+        }
+        None
     }
 
     /// Lays out again, recording, each root whose accepted layout recorded nothing
@@ -830,15 +933,10 @@ impl LayoutJob {
                 unreachable!()
             };
             let old_frag = core::mem::replace(&mut entry.2, new_frag);
-            if cfg!(debug_assertions) {
-                // Where the solvers differ, the host would keep the first layout.
-                let mut diff = ReceiptDiffJob::new(&self.state.arena, Some(old_frag), new_frag);
-                let receipt = core::iter::repeat_with(|| diff.step(&mut Budget::new(u32::MAX)));
-                let differs = receipt.flatten().next().unwrap().ops.into_iter().next();
-                assert_eq!(
-                    differs, None,
-                    "a box of {node:?} has another layout than its host"
-                );
+            // Where the solvers differ, the host would keep the first layout.
+            #[cfg(debug_assertions)]
+            if let Some(differs) = self.shown_otherwise(old_frag, new_frag) {
+                panic!("{differs:?} in {node:?} has another layout than its host");
             }
             if self.state.accepted == Some(old_frag) {
                 self.state.arena.retain(new_frag);

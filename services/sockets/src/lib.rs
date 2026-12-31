@@ -111,8 +111,16 @@ pub struct WsOpened {
 pub enum WsEvent {
     Opened(WsOpened),
     Message(WsFrame),
-    Sent { seq: u64, ok: bool, reason: String },
-    Closed { code: u16, reason: String, clean: bool },
+    Sent {
+        seq: u64,
+        ok: bool,
+        reason: String,
+    },
+    Closed {
+        code: u16,
+        reason: String,
+        clean: bool,
+    },
     Failed(String),
 }
 

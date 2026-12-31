@@ -57,6 +57,7 @@ fn load_record((width, height): (f32, f32)) -> exact_plan::Value {
 fn image_site((k, s): &(exact_scene::Kind, exact_core_plan::Site)) -> bool {
     s.node_type == NodeType::Image as u8
         || matches!(k, exact_scene::Kind::Svg | exact_scene::Kind::SvgPart)
+        || cfg!(feature = "gtk-video") && s.node_type == NodeType::Video as u8
 }
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
@@ -466,6 +467,27 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(exact_accent_roles)]
             let row = accented.map_or(row, |accented| accented.row);
             let paint = paint.as_ref();
+            // A poster is a picture of its video, which hears neither how it loads nor its size.
+            #[cfg(feature = "gtk-video")]
+            if site.node_type == NodeType::Video as u8 {
+                let columns = row.properties.carried();
+                let poster = crate::terminal_companion::VideoFacts::poster(columns.as_deref());
+                images.extend(poster.map(|source| ImageNodeRow {
+                    node,
+                    kind: 1,
+                    source,
+                    fit: paint.map_or(0, |p| p.object_fit),
+                    extend: 0,
+                    tint: None,
+                    tint_role: None,
+                    symbol_rendering: 0,
+                    symbol_value: 0,
+                    palette: None,
+                    lazy: false,
+                    observes_result: false,
+                }));
+                continue;
+            }
             if site.node_type != NodeType::Image as u8 {
                 let data = crate::border::resolve_vector_paint(
                     sites.uikit,

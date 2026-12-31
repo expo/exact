@@ -153,10 +153,7 @@ unsafe extern "system" {
         buffer_len: *mut u32,
         index: *mut u32,
     ) -> Bool;
-    pub(super) fn WinHttpQueryDataAvailable(
-        request: Hinternet,
-        bytes_available: *mut u32,
-    ) -> Bool;
+    pub(super) fn WinHttpQueryDataAvailable(request: Hinternet, bytes_available: *mut u32) -> Bool;
     pub(super) fn WinHttpReadData(
         request: Hinternet,
         buffer: *mut c_void,

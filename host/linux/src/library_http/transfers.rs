@@ -334,7 +334,10 @@ impl BackgroundTransferBackend for DesktopTransferBackend {
             let Some(rec) = st.records.get_mut(id) else {
                 return Ok(false);
             };
-            if matches!(rec.info.state, TransferState::Queued | TransferState::Running) {
+            if matches!(
+                rec.info.state,
+                TransferState::Queued | TransferState::Running
+            ) {
                 rec.info.state = TransferState::Cancelled;
             }
             let info = rec.info.clone();
@@ -413,7 +416,11 @@ fn persist_journal(path: &Path, records: &BTreeMap<String, Record>) {
                 .map(|n| n.to_string())
                 .unwrap_or_default(),
             rec.info.status.map(|n| n.to_string()).unwrap_or_default(),
-            rec.info.error.as_deref().map(hex_encode).unwrap_or_default(),
+            rec.info
+                .error
+                .as_deref()
+                .map(hex_encode)
+                .unwrap_or_default(),
             hdrs.join(","),
         ));
     }

@@ -67,10 +67,9 @@ fn handshake_request_and_response_validate_headers_and_subprotocol() {
         Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\
         Sec-WebSocket-Protocol: chat.v2\r\n\
         X-Server: test\r\n\r\nTRAILING";
-    let (used, opened) =
-        parse_handshake_response(resp, key, &["chat.v2".into(), "chat.v1".into()])
-            .unwrap()
-            .unwrap();
+    let (used, opened) = parse_handshake_response(resp, key, &["chat.v2".into(), "chat.v1".into()])
+        .unwrap()
+        .unwrap();
     assert_eq!(&resp[used..], b"TRAILING");
     assert_eq!(opened.protocol, "chat.v2");
     assert!(opened
@@ -137,7 +136,8 @@ fn frame_decoder_handles_fragments_interleaved_ping_large_binary_and_close() {
 
 #[test]
 fn websocket_admission_enforces_grants_headers_subprotocols_close_codes_and_ssrf() {
-    let session = session_with("net.websocket wss://chat.example\nnet.websocket ws://127.0.0.1:9000");
+    let session =
+        session_with("net.websocket wss://chat.example\nnet.websocket ws://127.0.0.1:9000");
 
     // Granted origin + custom headers + subprotocols pass.
     let admitted = admit_websocket(

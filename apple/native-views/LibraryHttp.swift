@@ -1,6 +1,7 @@
 import Foundation
+
 #if EXACT_BENCH_CA
-import Security
+  import Security
 #endif
 
 // Pooled streaming URLSession client + background URLSession transfer manager for compiled app
@@ -212,7 +213,8 @@ final class LibraryHttpPool: NSObject, URLSessionDataDelegate, StreamDelegate, @
           request.setValue(String(end - start), forHTTPHeaderField: "Content-Length")
         }
       } catch {
-        emitFailed(id: id, message: "cannot open upload file \(path): \(error.localizedDescription)")
+        emitFailed(
+          id: id, message: "cannot open upload file \(path): \(error.localizedDescription)")
         return
       }
     default:
@@ -303,7 +305,8 @@ final class LibraryHttpPool: NSObject, URLSessionDataDelegate, StreamDelegate, @
   }
 
   func pushBody(id: UInt64, data: UnsafeBufferPointer<UInt8>, eof: Bool) {
-    let copy = data.count > 0 && data.baseAddress != nil
+    let copy =
+      data.count > 0 && data.baseAddress != nil
       ? Data(bytes: data.baseAddress!, count: data.count)
       : Data()
     lock.lock()
@@ -441,7 +444,8 @@ final class LibraryHttpPool: NSObject, URLSessionDataDelegate, StreamDelegate, @
     if let file = entry.uploadFileHandle {
       // File-range streaming upload via pread.
       while out.hasSpaceAvailable && entry.uploadFileAt < entry.uploadFileEnd {
-        let want = Int(min(Int64(entry.uploadFileBuffer.count), entry.uploadFileEnd - entry.uploadFileAt))
+        let want = Int(
+          min(Int64(entry.uploadFileBuffer.count), entry.uploadFileEnd - entry.uploadFileAt))
         let got = pread(file.fileDescriptor, &entry.uploadFileBuffer, want, entry.uploadFileAt)
         if got <= 0 {
           let err = got == 0 ? "upload file ended early" : String(cString: strerror(errno))
@@ -546,7 +550,8 @@ final class LibraryHttpPool: NSObject, URLSessionDataDelegate, StreamDelegate, @
       self.lock.lock()
       entry.uploadOutput = out
       self.byOutputStream[ObjectIdentifier(out)] = entry
-      let askInitial = entry.uploadFileHandle == nil && !entry.uploadEof && !entry.uploadWantInFlight
+      let askInitial =
+        entry.uploadFileHandle == nil && !entry.uploadEof && !entry.uploadWantInFlight
       if askInitial {
         entry.uploadWantInFlight = true
       }
@@ -614,7 +619,8 @@ final class LibraryHttpPool: NSObject, URLSessionDataDelegate, StreamDelegate, @
         entry.stagedHandle = try FileHandle(forWritingTo: staged)
         entry.stagedURL = staged
       } catch {
-        entry.fileWriteError = "cannot create download file \(destPath): \(error.localizedDescription)"
+        entry.fileWriteError =
+          "cannot create download file \(destPath): \(error.localizedDescription)"
         lock.unlock()
         completionHandler(.cancel)
         return
@@ -723,7 +729,8 @@ final class LibraryHttpPool: NSObject, URLSessionDataDelegate, StreamDelegate, @
     }
 
     let errMessage: String? =
-      timedOut ? "The request timed out."
+      timedOut
+      ? "The request timed out."
       : fileErr ?? error?.localizedDescription
 
     if destKind == Self.destStream && hasPendingChunks {
@@ -789,7 +796,8 @@ final class LibraryHttpPool: NSObject, URLSessionDataDelegate, StreamDelegate, @
           emitFileDone(id: id, bytesWritten: written)
         } catch {
           try? FileManager.default.removeItem(at: stagedURL)
-          emitFailed(id: id, message: "cannot publish downloaded file: \(error.localizedDescription)")
+          emitFailed(
+            id: id, message: "cannot publish downloaded file: \(error.localizedDescription)")
         }
       } else {
         if let stagedURL { try? FileManager.default.removeItem(at: stagedURL) }
@@ -801,27 +809,27 @@ final class LibraryHttpPool: NSObject, URLSessionDataDelegate, StreamDelegate, @
     emitChunk(id: id, data: finalChunk ?? Data(), done: true)
   }
 
-#if EXACT_BENCH_CA
-  func urlSession(
-    _ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
-    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
-  ) {
-    if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
-      let trust = challenge.protectionSpace.serverTrust,
-      let caPath = ProcessInfo.processInfo.environment["EXACT_BENCH_CA_DER"],
-      let caData = try? Data(contentsOf: URL(fileURLWithPath: caPath)),
-      let cert = SecCertificateCreateWithData(nil, caData as CFData)
-    {
-      SecTrustSetAnchorCertificates(trust, [cert] as CFArray)
-      SecTrustSetAnchorCertificatesOnly(trust, true)
-      if SecTrustEvaluateWithError(trust, nil) {
-        completionHandler(.useCredential, URLCredential(trust: trust))
-        return
+  #if EXACT_BENCH_CA
+    func urlSession(
+      _ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+      completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+    ) {
+      if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+        let trust = challenge.protectionSpace.serverTrust,
+        let caPath = ProcessInfo.processInfo.environment["EXACT_BENCH_CA_DER"],
+        let caData = try? Data(contentsOf: URL(fileURLWithPath: caPath)),
+        let cert = SecCertificateCreateWithData(nil, caData as CFData)
+      {
+        SecTrustSetAnchorCertificates(trust, [cert] as CFArray)
+        SecTrustSetAnchorCertificatesOnly(trust, true)
+        if SecTrustEvaluateWithError(trust, nil) {
+          completionHandler(.useCredential, URLCredential(trust: trust))
+          return
+        }
       }
+      completionHandler(.performDefaultHandling, nil)
     }
-    completionHandler(.performDefaultHandling, nil)
-  }
-#endif
+  #endif
 
   func urlSession(
     _ session: URLSession, didBecomeInvalidWithError error: Error?
@@ -1023,9 +1031,11 @@ func installLibraryHTTP(_ worker: UnsafeMutableRawPointer) -> Bool {
     cancel: cancelLibraryTransfer,
     close: closeLibraryTransfers
   )
-  let dataDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+  let dataDir =
+    FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
     .first?.path ?? NSTemporaryDirectory()
-  let cachesDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)
+  let cachesDir =
+    FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)
     .first?.path ?? NSTemporaryDirectory()
   let dataBytes = Array(dataDir.utf8)
   let cachesBytes = Array(cachesDir.utf8)

@@ -6,7 +6,7 @@
 use crate::{abi, runtime, runtime::WsSocketState};
 use std::cell::RefCell;
 use std::fmt;
-use std::future::{Future, IntoFuture, poll_fn};
+use std::future::{poll_fn, Future, IntoFuture};
 use std::pin::Pin;
 use std::rc::Rc;
 use std::task::Poll;
@@ -88,8 +88,7 @@ impl Connect {
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
-        self.protocols
-            .extend(protocols.into_iter().map(Into::into));
+        self.protocols.extend(protocols.into_iter().map(Into::into));
         self
     }
 }

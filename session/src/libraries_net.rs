@@ -146,10 +146,7 @@ impl HttpInbox {
                         evs.iter().any(|(_, e)| matches!(e, StreamEvent::Error))
                     });
                     if has_err {
-                        out.push((
-                            live.on_event,
-                            HopEvent::Failed("Stream interrupted".into()),
-                        ));
+                        out.push((live.on_event, HopEvent::Failed("Stream interrupted".into())));
                         return out;
                     }
                     let final_ev = match write_file_atomic(&path, &body) {
@@ -163,7 +160,13 @@ impl HttpInbox {
                     let mut out = vec![(live.on_event.clone(), HopEvent::Head { status, headers })];
                     match parts {
                         None => {
-                            out.push((live.on_event, HopEvent::Chunk { bytes: body, done: true }));
+                            out.push((
+                                live.on_event,
+                                HopEvent::Chunk {
+                                    bytes: body,
+                                    done: true,
+                                },
+                            ));
                         }
                         Some(events) if events.is_empty() => {
                             out.push((
@@ -605,7 +608,15 @@ impl BackgroundTransferBackend for TestTransferBackend {
                     }
                     if spec.direction == TransferDirection::Upload {
                         let status = *status_slot.lock().unwrap_or_else(|e| e.into_inner());
-                        finish_bg(&store, &id, TransferState::Completed, total.unwrap_or(0), total, status, None);
+                        finish_bg(
+                            &store,
+                            &id,
+                            TransferState::Completed,
+                            total.unwrap_or(0),
+                            total,
+                            status,
+                            None,
+                        );
                     }
                 }
                 HopEvent::FileDone { bytes_written } => {
@@ -622,7 +633,15 @@ impl BackgroundTransferBackend for TestTransferBackend {
                 }
                 HopEvent::Failed(err) => {
                     let status = *status_slot.lock().unwrap_or_else(|e| e.into_inner());
-                    finish_bg(&store, &id, TransferState::Failed, 0, total, status, Some(err));
+                    finish_bg(
+                        &store,
+                        &id,
+                        TransferState::Failed,
+                        0,
+                        total,
+                        status,
+                        Some(err),
+                    );
                 }
                 HopEvent::BodyWant { .. } => {}
             }),

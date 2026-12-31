@@ -17,10 +17,10 @@ What app code beside `app.contract` can do across languages and hosts. TypeScrip
 | Keep a table past a turn | Keep a received IBSL v1 table alive across later turns and release it cleanly on close. | `none` | **256 MiB kept on the web:** Native hosts keep whatever memory allows; WebAssembly caps total kept bytes per open library at 256 MiB. |
 | Tables larger than 16 MiB | Send and return IBSL v1 tables larger than 16 MiB without any Exact size limit on native hosts. | `none` | **4 GiB per table on native hosts:** IBSL v1 stores section and string offsets as 32-bit unsigned integers; native hosts add no cap of Exact's own beyond host memory. **16 MiB per WebAssembly batch:** WebAssembly linear memory is 32-bit and shared with the library; batches exceeding 16 MiB fail with a WebAssembly memory limit error. |
 | Timers, clock, and random | Await sleep, intervals, and timeouts following the host or test clock, read now and Instant, and draw system random bytes. | `none` | **Native timer precision:** Native hosts schedule timers directly on OS kernel timers (kqueue NOTE_CRITICAL on Apple, timerfd on Linux/Android) with no shared slow tick; browsers clamp nested web timers to at least 4 ms. **Deterministic test clock:** Under exact test, timers, now, Instant, and random bytes follow the test clock and advance only with clock +N. |
-| App life | Receive foreground, background, and memory-warning events, and ask the OS for brief background finish time where supported. | `none` | **Background execution window:** iOS grants roughly 30 s via UIApplication.beginBackgroundTask and delivers TaskExpiring shortly before termination; macOS uses ProcessInfo.beginActivity without a 30 s cutoff; Android 12+ has no silent equivalent (use WorkManager or a foreground service); web delivers visibilitychange/pagehide and refuses begin_background_task. |
-| Secrets and hardware keys | Read, write, and delete secrets under secret.keep grants with full store accessibility, unlock prompts, access groups, and hardware-backed keys. | `secret.keep <key>` | **Native secret size:** Native stores accept arbitrary sizes bounded only by the system store and host memory (no 64 KiB cap like app.ts and no Exact batch cap). **Hardware key backing:** Apple uses Secure Enclave (P-256 ECDSA, ECIES, ECDH); Android uses Keystore with StrongBox where present and TEE fallback (P-256 ECDSA and ECDH on API 31+); Windows TPM keys are a dated gap. **No web secret store:** Browsers have no hardware-backed system secret store, so secrets are refused on the web. |
+| App life | Receive foreground, background, and memory-warning events, and ask the OS for brief background finish time where supported. | `none` | **Background execution window:** iOS grants roughly 30 s via UIApplication.beginBackgroundTask and delivers TaskExpiring shortly before termination; macOS uses ProcessInfo.beginActivity without a 30 s cutoff; Android 12+ has no silent equivalent (use JobScheduler or a foreground service); web delivers visibilitychange/pagehide and refuses begin_background_task. |
+| Secrets and hardware keys | Read, write, and delete secrets under secret.keep grants with full store accessibility, unlock prompts, access groups, and hardware-backed keys. | `secret.keep <key>` | **Native secret size:** Native stores accept arbitrary sizes bounded only by the system store and host memory (no 64 KiB cap like app.ts and no Exact batch cap). **Hardware key backing:** Apple uses Secure Enclave (P-256 ECDSA, ECIES, ECDH); Android uses Keystore with StrongBox where present and TEE fallback (P-256 ECDSA and ECDH on API 31+; biometry-only ECDH requires API 36.1+); Windows TPM keys are a dated gap. Call Apple Security or Android Keystore directly for other key types. **No web secret store:** Browsers have no hardware-backed system secret store, so secrets are refused on the web. |
 | App folders, picked files, assets, and watch | Discover app folders, open user-picked files across launches, read bundled assets, run blocking I/O off the turn thread, watch paths for changes, and use OPFS private storage on the web. | `none` | **Standard language file I/O:** Compiled native code reads and writes directly with std::fs, fopen, FileManager, or java.io.File inside the returned app folders and opened picked handles. **Web uses OPFS:** Web provides files::private backed by the Origin Private File System and files::asset over bundled files; native folders, picked handles, and OS watchers are refused on the web. **Isolated test folder:** exact test assigns each test a fresh temporary directory that persists across reload and is deleted when the test finishes. |
-| Background work | Schedule refresh and long processing tasks that open the library without a screen and run one declared source. | `background.sync` | **System scheduling:** iOS (BGTaskScheduler) and Android (WorkManager, 15-minute minimum recurring floor) run headless background wakes; desktop hosts run while-running tasks (1-minute floor) with closed-app relaunch recorded as a dated gap. **No web background wake:** Browsers cannot wake closed tabs to run headless app code, so background work is refused on the web. |
+| Background work | Schedule refresh and long processing tasks that open the library without a screen and run one declared source. | `background.sync` | **System scheduling:** iOS (BGTaskScheduler) and Android (JobScheduler, 15-minute minimum recurring floor) run headless background wakes; desktop hosts run while-running tasks with closed-app relaunch recorded as a dated gap. **No web background wake:** Browsers cannot wake closed tabs to run headless app code, so background work is refused on the web. |
 | HTTP replies in parts | Read HTTP status and headers as they arrive and pull response bodies chunk by chunk with slow-reader backpressure. | `net.fetch <origin>` | **Pull-based backpressure:** Each host pauses reading from the socket until the library asks for the next chunk, keeping memory bounded when the reader is slower than the sender. **WebAssembly chunk size:** Each streamed chunk crossing WebAssembly linear memory stays under the 16 MiB batch limit, lifting the 16 MiB cap on web replies. |
 | HTTP request bodies in parts and file transfers | Stream request bodies incrementally (known or unknown length, full-duplex where supported) and upload/download straight from and to files without copying bytes through the library. | `net.fetch <origin>` | **Half-duplex streaming uploads on the web:** Browser fetch requires `duplex: "half"` and HTTP/2 or HTTP/3 for streaming request bodies, and waits for the request body to finish before returning the response. **HTTP/1.1 full-duplex on native hosts:** Native hosts support full-duplex request and response streaming on HTTP/2 and HTTP/1.1 servers that answer while reading; HTTP/1.1 streaming uploads with unknown length use chunked transfer encoding. **OPFS paths on the web:** File uploads and downloads on the web read and write OPFS private files directly rather than native filesystem paths. |
 | Background HTTP transfers | Start file downloads and uploads that survive suspension, find them again on a new launch, watch progress, and cancel or finish them. | `net.fetch <origin>` | **System background transfer daemons:** Apple uses URLSession background configurations (nsurlsessiond); Android uses JobScheduler/JobService; Linux and Windows persist transfer records and resume when the app runs again. **Refused on the web:** Browsers terminate page fetch transfers when a tab closes; background transfers are refused on the web. |
@@ -41,33 +41,45 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 
 ### Answer a resource
 
-| Language | exact test | macOS | iOS | Android | Web | Linux | Windows |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| TypeScript (`app.ts`) | Works | Works | Works | Works | Works | Works | Works |
-| Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works |
-| C (`app.c`) | Works | Works | Works | Works | Works | Works | Works |
-| Swift (`app.swift`) | Works | Works | Works | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Works | Works | Works | Refused | Works | Works | Works | Works |
+| Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C++ (`app.cpp`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
+| Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
 ### Answer an action
 
-| Language | exact test | macOS | iOS | Android | Web | Linux | Windows |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| TypeScript (`app.ts`) | Works | Works | Works | Works | Works | Works | Works |
-| Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works |
-| C (`app.c`) | Works | Works | Works | Works | Works | Works | Works |
-| Swift (`app.swift`) | Works | Works | Works | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Works | Works | Works | Refused | Works | Works | Works | Works |
+| Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C++ (`app.cpp`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
+| Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
 ### Several calls waiting
 
-| Language | exact test | macOS | iOS | Android | Web | Linux | Windows |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works |
-| C (`app.c`) | Works | Works | Works | Works | Works | Works | Works |
-| Swift (`app.swift`) | Works | Works | Works | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C++ (`app.cpp`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
+| Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
 **Gaps**
 
@@ -81,13 +93,17 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 
 ### Send HTTP
 
-| Language | exact test | macOS | iOS | Android | Web | Linux | Windows |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works |
-| C (`app.c`) | Works | Works | Works | Works | Works | Works | Works |
-| Swift (`app.swift`) | Works | Works | Works | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C++ (`app.cpp`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
+| Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
 **Gaps**
 
@@ -101,39 +117,52 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 
 ### Direct functions
 
-| Language | exact test | macOS | iOS | Android | Web | Linux | Windows |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| TypeScript (`app.ts`) | Refused | Refused | Refused | Refused | Refused | Refused | Refused |
-| Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works |
-| C (`app.c`) | Refused | Refused | Refused | Refused | Refused | Refused | Refused |
-| Swift (`app.swift`) | Refused | Refused | Refused | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Refused | Refused | Refused |
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Refused | Refused | Refused | Refused | Refused | Refused | Refused | Refused |
+| Rust (`app.rs`) | Works | Works | Works | Refused | Works | Works | Works | Works |
+| C (`app.c`) | Works | Works | Works | Refused | Works | Works | Works | Works |
+| C++ (`app.cpp`) | Works | Works | Works | Refused | Works | Works | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Refused | Works | Works | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Refused | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Refused | Refused | Works | Works | Works |
+| Swift (`app.swift`) | Refused | Refused | Refused | Refused | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Refused | Refused | Refused | Refused |
 
 ### Tables
 
-| Language | exact test | macOS | iOS | Android | Web | Linux | Windows |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| TypeScript (`app.ts`) | Works | Works | Works | Works | Works | Works | Works |
-| Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works |
-| C (`app.c`) | Works | Works | Works | Works | Works | Works | Works |
-| Swift (`app.swift`) | Works | Works | Works | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Works | Works | Works | Refused | Works | Works | Works | Works |
+| Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C++ (`app.cpp`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
+| Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
 ### Keep a table past a turn
 
-| Language | exact test | macOS | iOS | Android | Web | Linux | Windows |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works |
-| C (`app.c`) | Works | Works | Works | Works | Works | Works | Works |
-| Swift (`app.swift`) | Works | Works | Works | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C++ (`app.cpp`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
+| Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
 **Gaps**
 
 - `app.ts` on exact test (2026-12-30): Ordinary app.ts keeps no state between calls outside dataActor.
 - `app.ts` on macOS (2026-12-30): Ordinary app.ts keeps no state between calls on macOS outside dataActor.
 - `app.ts` on iOS (2026-12-30): Ordinary app.ts keeps no state between calls on iOS outside dataActor.
+- `app.ts` on watchOS (2026-12-30): Ordinary app.ts keeps no state between calls on watchOS outside dataActor.
 - `app.ts` on Android (2026-12-30): Ordinary app.ts keeps no state between calls on Android outside dataActor.
 - `app.ts` on Web (2026-12-30): Ordinary app.ts forbids top-level mutable state on the web outside dataActor.
 - `app.ts` on Linux (2026-12-30): Ordinary app.ts keeps no state between calls on Linux outside dataActor.
@@ -141,23 +170,31 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 
 ### Tables larger than 16 MiB
 
-| Language | exact test | macOS | iOS | Android | Web | Linux | Windows |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| TypeScript (`app.ts`) | Works | Works | Works | Works | Works | Works | Works |
-| Rust (`app.rs`) | Works | Works | Works | Works | Refused | Works | Works |
-| C (`app.c`) | Works | Works | Works | Works | Refused | Works | Works |
-| Swift (`app.swift`) | Works | Works | Works | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Works | Refused | Refused | Refused |
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Rust (`app.rs`) | Works | Works | Works | Works | Works | Refused | Works | Works |
+| C (`app.c`) | Works | Works | Works | Works | Works | Refused | Works | Works |
+| C++ (`app.cpp`) | Works | Works | Works | Works | Works | Refused | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Works | Works | Refused | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Refused | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Works | Refused | Refused | Works | Works |
+| Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Refused | Refused | Refused |
 
 ### Timers, clock, and random
 
-| Language | exact test | macOS | iOS | Android | Web | Linux | Windows |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Rust (`app.rs`) | Works | Works | Works | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
-| C (`app.c`) | Works | Works | Works | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
-| Swift (`app.swift`) | Works | Works | Works | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
+| C (`app.c`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
+| C++ (`app.cpp`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused |
+| Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
 **Gaps**
 
@@ -168,20 +205,57 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Web (2026-12-30): Ordinary app.ts cannot await timers outside dataActor.
 - `app.ts` on Linux (2026-12-30): Ordinary app.ts cannot await timers outside dataActor.
 - `app.ts` on Windows (2026-12-30): Ordinary app.ts cannot await timers outside dataActor.
+- `app.rs` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 - `app.rs` on Linux (2026-12-30): Linux desktop host services for compiled app code are not wired yet.
 - `app.rs` on Windows (2026-12-30): Windows desktop host services for compiled app code are not wired yet.
+- `app.c` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 - `app.c` on Linux (2026-12-30): Linux desktop host services for compiled app code are not wired yet.
 - `app.c` on Windows (2026-12-30): Windows desktop host services for compiled app code are not wired yet.
+- `app.cpp` on exact test (2026-12-30): C++ helper for timers, clock, and random is not written yet; use app.rs or app.c.
+- `app.cpp` on macOS (2026-12-30): C++ helper for timers, clock, and random is not written yet; use app.rs or app.c.
+- `app.cpp` on iOS (2026-12-30): C++ helper for timers, clock, and random is not written yet; use app.rs or app.c.
+- `app.cpp` on watchOS (2026-12-30): C++ helper for timers, clock, and random is not written yet; use app.rs or app.c.
+- `app.cpp` on Android (2026-12-30): C++ helper for timers, clock, and random is not written yet; use app.rs or app.c.
+- `app.cpp` on Web (2026-12-30): C++ helper for timers, clock, and random is not written yet; use app.rs or app.c.
+- `app.cpp` on Linux (2026-12-30): C++ helper for timers, clock, and random is not written yet; use app.rs or app.c.
+- `app.cpp` on Windows (2026-12-30): C++ helper for timers, clock, and random is not written yet; use app.rs or app.c.
+- `app.zig` on exact test (2026-12-30): Zig helper for timers, clock, and random is not written yet; use app.rs or app.c.
+- `app.zig` on macOS (2026-12-30): Zig helper for timers, clock, and random is not written yet; use app.rs or app.c.
+- `app.zig` on iOS (2026-12-30): Zig helper for timers, clock, and random is not written yet; use app.rs or app.c.
+- `app.zig` on watchOS (2026-12-30): Zig helper for timers, clock, and random is not written yet; use app.rs or app.c.
+- `app.zig` on Android (2026-12-30): Zig helper for timers, clock, and random is not written yet; use app.rs or app.c.
+- `app.zig` on Web (2026-12-30): Zig helper for timers, clock, and random is not written yet; use app.rs or app.c.
+- `app.zig` on Linux (2026-12-30): Zig helper for timers, clock, and random is not written yet; use app.rs or app.c.
+- `app.zig` on Windows (2026-12-30): Zig helper for timers, clock, and random is not written yet; use app.rs or app.c.
+- `app.lsr` on exact test (2026-12-30): Laser S helper for timers, clock, and random is not written yet; use app.rs or app.c.
+- `app.lsr` on macOS (2026-12-30): Laser S helper for timers, clock, and random is not written yet; use app.rs or app.c.
+- `app.lsr` on iOS (2026-12-30): Laser S helper for timers, clock, and random is not written yet; use app.rs or app.c.
+- `app.lsr` on watchOS (2026-12-30): Laser S helper for timers, clock, and random is not written yet; use app.rs or app.c.
+- `app.lsr` on Android (2026-12-30): Laser S helper for timers, clock, and random is not written yet; use app.rs or app.c.
+- `app.lsr` on Web (2026-12-30): Laser S helper for timers, clock, and random is not written yet; use app.rs or app.c.
+- `app.lsr` on Linux (2026-12-30): Laser S helper for timers, clock, and random is not written yet; use app.rs or app.c.
+- `app.blood` on exact test (2026-12-30): Blood helper for timers, clock, and random is not written yet; use app.rs or app.c.
+- `app.blood` on macOS (2026-12-30): Blood helper for timers, clock, and random is not written yet; use app.rs or app.c.
+- `app.blood` on iOS (2026-12-30): Blood helper for timers, clock, and random is not written yet; use app.rs or app.c.
+- `app.blood` on watchOS (2026-12-30): Blood helper for timers, clock, and random is not written yet; use app.rs or app.c.
+- `app.blood` on Web (2026-12-30): Blood helper for timers, clock, and random is not written yet; use app.rs or app.c.
+- `app.blood` on Linux (2026-12-30): Blood helper for timers, clock, and random is not written yet; use app.rs or app.c.
+- `app.blood` on Windows (2026-12-30): Blood helper for timers, clock, and random is not written yet; use app.rs or app.c.
+- `app.swift` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 
 ### App life
 
-| Language | exact test | macOS | iOS | Android | Web | Linux | Windows |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Rust (`app.rs`) | Works | Works | Works | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
-| C (`app.c`) | Works | Works | Works | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
-| Swift (`app.swift`) | Works | Works | Works | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
+| C (`app.c`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
+| C++ (`app.cpp`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused |
+| Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
 **Gaps**
 
@@ -192,20 +266,57 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Web (2026-12-30): Ordinary app.ts does not receive lifecycle or memory-warning streams.
 - `app.ts` on Linux (2026-12-30): Ordinary app.ts does not receive lifecycle or memory-warning streams.
 - `app.ts` on Windows (2026-12-30): Ordinary app.ts does not receive lifecycle or memory-warning streams.
+- `app.rs` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 - `app.rs` on Linux (2026-12-30): Linux desktop host services for compiled app code are not wired yet.
 - `app.rs` on Windows (2026-12-30): Windows desktop host services for compiled app code are not wired yet.
+- `app.c` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 - `app.c` on Linux (2026-12-30): Linux desktop host services for compiled app code are not wired yet.
 - `app.c` on Windows (2026-12-30): Windows desktop host services for compiled app code are not wired yet.
+- `app.cpp` on exact test (2026-12-30): C++ helper for app life events is not written yet; use app.rs or app.c.
+- `app.cpp` on macOS (2026-12-30): C++ helper for app life events is not written yet; use app.rs or app.c.
+- `app.cpp` on iOS (2026-12-30): C++ helper for app life events is not written yet; use app.rs or app.c.
+- `app.cpp` on watchOS (2026-12-30): C++ helper for app life events is not written yet; use app.rs or app.c.
+- `app.cpp` on Android (2026-12-30): C++ helper for app life events is not written yet; use app.rs or app.c.
+- `app.cpp` on Web (2026-12-30): C++ helper for app life events is not written yet; use app.rs or app.c.
+- `app.cpp` on Linux (2026-12-30): C++ helper for app life events is not written yet; use app.rs or app.c.
+- `app.cpp` on Windows (2026-12-30): C++ helper for app life events is not written yet; use app.rs or app.c.
+- `app.zig` on exact test (2026-12-30): Zig helper for app life events is not written yet; use app.rs or app.c.
+- `app.zig` on macOS (2026-12-30): Zig helper for app life events is not written yet; use app.rs or app.c.
+- `app.zig` on iOS (2026-12-30): Zig helper for app life events is not written yet; use app.rs or app.c.
+- `app.zig` on watchOS (2026-12-30): Zig helper for app life events is not written yet; use app.rs or app.c.
+- `app.zig` on Android (2026-12-30): Zig helper for app life events is not written yet; use app.rs or app.c.
+- `app.zig` on Web (2026-12-30): Zig helper for app life events is not written yet; use app.rs or app.c.
+- `app.zig` on Linux (2026-12-30): Zig helper for app life events is not written yet; use app.rs or app.c.
+- `app.zig` on Windows (2026-12-30): Zig helper for app life events is not written yet; use app.rs or app.c.
+- `app.lsr` on exact test (2026-12-30): Laser S helper for app life events is not written yet; use app.rs or app.c.
+- `app.lsr` on macOS (2026-12-30): Laser S helper for app life events is not written yet; use app.rs or app.c.
+- `app.lsr` on iOS (2026-12-30): Laser S helper for app life events is not written yet; use app.rs or app.c.
+- `app.lsr` on watchOS (2026-12-30): Laser S helper for app life events is not written yet; use app.rs or app.c.
+- `app.lsr` on Android (2026-12-30): Laser S helper for app life events is not written yet; use app.rs or app.c.
+- `app.lsr` on Web (2026-12-30): Laser S helper for app life events is not written yet; use app.rs or app.c.
+- `app.lsr` on Linux (2026-12-30): Laser S helper for app life events is not written yet; use app.rs or app.c.
+- `app.blood` on exact test (2026-12-30): Blood helper for app life events is not written yet; use app.rs or app.c.
+- `app.blood` on macOS (2026-12-30): Blood helper for app life events is not written yet; use app.rs or app.c.
+- `app.blood` on iOS (2026-12-30): Blood helper for app life events is not written yet; use app.rs or app.c.
+- `app.blood` on watchOS (2026-12-30): Blood helper for app life events is not written yet; use app.rs or app.c.
+- `app.blood` on Web (2026-12-30): Blood helper for app life events is not written yet; use app.rs or app.c.
+- `app.blood` on Linux (2026-12-30): Blood helper for app life events is not written yet; use app.rs or app.c.
+- `app.blood` on Windows (2026-12-30): Blood helper for app life events is not written yet; use app.rs or app.c.
+- `app.swift` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 
 ### Secrets and hardware keys
 
-| Language | exact test | macOS | iOS | Android | Web | Linux | Windows |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| Rust (`app.rs`) | Works | Works | Works | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| C (`app.c`) | Works | Works | Works | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| Swift (`app.swift`) | Works | Works | Works | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Works | Refused | Refused | Refused |
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| C (`app.c`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| C++ (`app.cpp`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused |
+| Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Refused | Refused | Refused |
 
 **Gaps**
 
@@ -215,20 +326,53 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Android (2026-12-30): app.ts exact:secret is capped at 64 KiB and does not expose accessibility, unlock prompts, access groups, or hardware keys.
 - `app.ts` on Linux (2026-12-30): app.ts exact:secret is capped at 64 KiB and does not expose hardware keys.
 - `app.ts` on Windows (2026-12-30): app.ts exact:secret is capped at 64 KiB and does not expose TPM hardware keys.
+- `app.rs` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 - `app.rs` on Linux (2026-12-30): Linux desktop host services for compiled app code are not wired yet.
 - `app.rs` on Windows (2026-12-30): Windows desktop host services and TPM hardware keys are not wired yet.
+- `app.c` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 - `app.c` on Linux (2026-12-30): Linux desktop host services for compiled app code are not wired yet.
 - `app.c` on Windows (2026-12-30): Windows desktop host services and TPM hardware keys are not wired yet.
+- `app.cpp` on exact test (2026-12-30): C++ helper for secrets and hardware keys is not written yet; use app.rs or app.c.
+- `app.cpp` on macOS (2026-12-30): C++ helper for secrets and hardware keys is not written yet; use app.rs or app.c.
+- `app.cpp` on iOS (2026-12-30): C++ helper for secrets and hardware keys is not written yet; use app.rs or app.c.
+- `app.cpp` on watchOS (2026-12-30): C++ helper for secrets and hardware keys is not written yet; use app.rs or app.c.
+- `app.cpp` on Android (2026-12-30): C++ helper for secrets and hardware keys is not written yet; use app.rs or app.c.
+- `app.cpp` on Linux (2026-12-30): C++ helper for secrets and hardware keys is not written yet; use app.rs or app.c.
+- `app.cpp` on Windows (2026-12-30): C++ helper for secrets and hardware keys is not written yet; use app.rs or app.c.
+- `app.zig` on exact test (2026-12-30): Zig helper for secrets and hardware keys is not written yet; use app.rs or app.c.
+- `app.zig` on macOS (2026-12-30): Zig helper for secrets and hardware keys is not written yet; use app.rs or app.c.
+- `app.zig` on iOS (2026-12-30): Zig helper for secrets and hardware keys is not written yet; use app.rs or app.c.
+- `app.zig` on watchOS (2026-12-30): Zig helper for secrets and hardware keys is not written yet; use app.rs or app.c.
+- `app.zig` on Android (2026-12-30): Zig helper for secrets and hardware keys is not written yet; use app.rs or app.c.
+- `app.zig` on Linux (2026-12-30): Zig helper for secrets and hardware keys is not written yet; use app.rs or app.c.
+- `app.zig` on Windows (2026-12-30): Zig helper for secrets and hardware keys is not written yet; use app.rs or app.c.
+- `app.lsr` on exact test (2026-12-30): Laser S helper for secrets and hardware keys is not written yet; use app.rs or app.c.
+- `app.lsr` on macOS (2026-12-30): Laser S helper for secrets and hardware keys is not written yet; use app.rs or app.c.
+- `app.lsr` on iOS (2026-12-30): Laser S helper for secrets and hardware keys is not written yet; use app.rs or app.c.
+- `app.lsr` on watchOS (2026-12-30): Laser S helper for secrets and hardware keys is not written yet; use app.rs or app.c.
+- `app.lsr` on Android (2026-12-30): Laser S helper for secrets and hardware keys is not written yet; use app.rs or app.c.
+- `app.lsr` on Linux (2026-12-30): Laser S helper for secrets and hardware keys is not written yet; use app.rs or app.c.
+- `app.blood` on exact test (2026-12-30): Blood helper for secrets and hardware keys is not written yet; use app.rs or app.c.
+- `app.blood` on macOS (2026-12-30): Blood helper for secrets and hardware keys is not written yet; use app.rs or app.c.
+- `app.blood` on iOS (2026-12-30): Blood helper for secrets and hardware keys is not written yet; use app.rs or app.c.
+- `app.blood` on watchOS (2026-12-30): Blood helper for secrets and hardware keys is not written yet; use app.rs or app.c.
+- `app.blood` on Linux (2026-12-30): Blood helper for secrets and hardware keys is not written yet; use app.rs or app.c.
+- `app.blood` on Windows (2026-12-30): Blood helper for secrets and hardware keys is not written yet; use app.rs or app.c.
+- `app.swift` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 
 ### App folders, picked files, assets, and watch
 
-| Language | exact test | macOS | iOS | Android | Web | Linux | Windows |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Rust (`app.rs`) | Works | Works | Works | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
-| C (`app.c`) | Works | Works | Works | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
-| Swift (`app.swift`) | Works | Works | Works | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
+| C (`app.c`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
+| C++ (`app.cpp`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused |
+| Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
 **Gaps**
 
@@ -239,20 +383,57 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Web (2026-12-30): Ordinary app.ts does not expose OPFS private files or bundled assets.
 - `app.ts` on Linux (2026-12-30): Ordinary app.ts has no native folder paths or OS file watchers.
 - `app.ts` on Windows (2026-12-30): Ordinary app.ts has no native folder paths or OS file watchers.
+- `app.rs` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 - `app.rs` on Linux (2026-12-30): Linux desktop host services for compiled app code are not wired yet.
 - `app.rs` on Windows (2026-12-30): Windows desktop host services for compiled app code are not wired yet.
+- `app.c` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 - `app.c` on Linux (2026-12-30): Linux desktop host services for compiled app code are not wired yet.
 - `app.c` on Windows (2026-12-30): Windows desktop host services for compiled app code are not wired yet.
+- `app.cpp` on exact test (2026-12-30): C++ helper for app files and watchers is not written yet; use app.rs or app.c.
+- `app.cpp` on macOS (2026-12-30): C++ helper for app files and watchers is not written yet; use app.rs or app.c.
+- `app.cpp` on iOS (2026-12-30): C++ helper for app files and watchers is not written yet; use app.rs or app.c.
+- `app.cpp` on watchOS (2026-12-30): C++ helper for app files and watchers is not written yet; use app.rs or app.c.
+- `app.cpp` on Android (2026-12-30): C++ helper for app files and watchers is not written yet; use app.rs or app.c.
+- `app.cpp` on Web (2026-12-30): C++ helper for app files and watchers is not written yet; use app.rs or app.c.
+- `app.cpp` on Linux (2026-12-30): C++ helper for app files and watchers is not written yet; use app.rs or app.c.
+- `app.cpp` on Windows (2026-12-30): C++ helper for app files and watchers is not written yet; use app.rs or app.c.
+- `app.zig` on exact test (2026-12-30): Zig helper for app files and watchers is not written yet; use app.rs or app.c.
+- `app.zig` on macOS (2026-12-30): Zig helper for app files and watchers is not written yet; use app.rs or app.c.
+- `app.zig` on iOS (2026-12-30): Zig helper for app files and watchers is not written yet; use app.rs or app.c.
+- `app.zig` on watchOS (2026-12-30): Zig helper for app files and watchers is not written yet; use app.rs or app.c.
+- `app.zig` on Android (2026-12-30): Zig helper for app files and watchers is not written yet; use app.rs or app.c.
+- `app.zig` on Web (2026-12-30): Zig helper for app files and watchers is not written yet; use app.rs or app.c.
+- `app.zig` on Linux (2026-12-30): Zig helper for app files and watchers is not written yet; use app.rs or app.c.
+- `app.zig` on Windows (2026-12-30): Zig helper for app files and watchers is not written yet; use app.rs or app.c.
+- `app.lsr` on exact test (2026-12-30): Laser S helper for app files and watchers is not written yet; use app.rs or app.c.
+- `app.lsr` on macOS (2026-12-30): Laser S helper for app files and watchers is not written yet; use app.rs or app.c.
+- `app.lsr` on iOS (2026-12-30): Laser S helper for app files and watchers is not written yet; use app.rs or app.c.
+- `app.lsr` on watchOS (2026-12-30): Laser S helper for app files and watchers is not written yet; use app.rs or app.c.
+- `app.lsr` on Android (2026-12-30): Laser S helper for app files and watchers is not written yet; use app.rs or app.c.
+- `app.lsr` on Web (2026-12-30): Laser S helper for app files and watchers is not written yet; use app.rs or app.c.
+- `app.lsr` on Linux (2026-12-30): Laser S helper for app files and watchers is not written yet; use app.rs or app.c.
+- `app.blood` on exact test (2026-12-30): Blood helper for app files and watchers is not written yet; use app.rs or app.c.
+- `app.blood` on macOS (2026-12-30): Blood helper for app files and watchers is not written yet; use app.rs or app.c.
+- `app.blood` on iOS (2026-12-30): Blood helper for app files and watchers is not written yet; use app.rs or app.c.
+- `app.blood` on watchOS (2026-12-30): Blood helper for app files and watchers is not written yet; use app.rs or app.c.
+- `app.blood` on Web (2026-12-30): Blood helper for app files and watchers is not written yet; use app.rs or app.c.
+- `app.blood` on Linux (2026-12-30): Blood helper for app files and watchers is not written yet; use app.rs or app.c.
+- `app.blood` on Windows (2026-12-30): Blood helper for app files and watchers is not written yet; use app.rs or app.c.
+- `app.swift` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 
 ### Background work
 
-| Language | exact test | macOS | iOS | Android | Web | Linux | Windows |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| Rust (`app.rs`) | Works | Works | Works | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| C (`app.c`) | Works | Works | Works | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| Swift (`app.swift`) | Works | Works | Works | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Works | Refused | Refused | Refused |
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| C (`app.c`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| C++ (`app.cpp`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused |
+| Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Refused | Refused | Refused |
 
 **Gaps**
 
@@ -262,20 +443,53 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Android (2026-12-30): app.ts uses @exact/background module actions rather than compiled headless background sources.
 - `app.ts` on Linux (2026-12-30): app.ts uses @exact/background module actions rather than compiled headless background sources.
 - `app.ts` on Windows (2026-12-30): app.ts uses @exact/background module actions rather than compiled headless background sources.
+- `app.rs` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 - `app.rs` on Linux (2026-12-30): Linux desktop host services and closed-app background relaunch are not wired yet.
 - `app.rs` on Windows (2026-12-30): Windows desktop host services and closed-app background relaunch are not wired yet.
+- `app.c` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 - `app.c` on Linux (2026-12-30): Linux desktop host services and closed-app background relaunch are not wired yet.
 - `app.c` on Windows (2026-12-30): Windows desktop host services and closed-app background relaunch are not wired yet.
+- `app.cpp` on exact test (2026-12-30): C++ helper for background tasks is not written yet; use app.rs or app.c.
+- `app.cpp` on macOS (2026-12-30): C++ helper for background tasks is not written yet; use app.rs or app.c.
+- `app.cpp` on iOS (2026-12-30): C++ helper for background tasks is not written yet; use app.rs or app.c.
+- `app.cpp` on watchOS (2026-12-30): C++ helper for background tasks is not written yet; use app.rs or app.c.
+- `app.cpp` on Android (2026-12-30): C++ helper for background tasks is not written yet; use app.rs or app.c.
+- `app.cpp` on Linux (2026-12-30): C++ helper for background tasks is not written yet; use app.rs or app.c.
+- `app.cpp` on Windows (2026-12-30): C++ helper for background tasks is not written yet; use app.rs or app.c.
+- `app.zig` on exact test (2026-12-30): Zig helper for background tasks is not written yet; use app.rs or app.c.
+- `app.zig` on macOS (2026-12-30): Zig helper for background tasks is not written yet; use app.rs or app.c.
+- `app.zig` on iOS (2026-12-30): Zig helper for background tasks is not written yet; use app.rs or app.c.
+- `app.zig` on watchOS (2026-12-30): Zig helper for background tasks is not written yet; use app.rs or app.c.
+- `app.zig` on Android (2026-12-30): Zig helper for background tasks is not written yet; use app.rs or app.c.
+- `app.zig` on Linux (2026-12-30): Zig helper for background tasks is not written yet; use app.rs or app.c.
+- `app.zig` on Windows (2026-12-30): Zig helper for background tasks is not written yet; use app.rs or app.c.
+- `app.lsr` on exact test (2026-12-30): Laser S helper for background tasks is not written yet; use app.rs or app.c.
+- `app.lsr` on macOS (2026-12-30): Laser S helper for background tasks is not written yet; use app.rs or app.c.
+- `app.lsr` on iOS (2026-12-30): Laser S helper for background tasks is not written yet; use app.rs or app.c.
+- `app.lsr` on watchOS (2026-12-30): Laser S helper for background tasks is not written yet; use app.rs or app.c.
+- `app.lsr` on Android (2026-12-30): Laser S helper for background tasks is not written yet; use app.rs or app.c.
+- `app.lsr` on Linux (2026-12-30): Laser S helper for background tasks is not written yet; use app.rs or app.c.
+- `app.blood` on exact test (2026-12-30): Blood helper for background tasks is not written yet; use app.rs or app.c.
+- `app.blood` on macOS (2026-12-30): Blood helper for background tasks is not written yet; use app.rs or app.c.
+- `app.blood` on iOS (2026-12-30): Blood helper for background tasks is not written yet; use app.rs or app.c.
+- `app.blood` on watchOS (2026-12-30): Blood helper for background tasks is not written yet; use app.rs or app.c.
+- `app.blood` on Linux (2026-12-30): Blood helper for background tasks is not written yet; use app.rs or app.c.
+- `app.blood` on Windows (2026-12-30): Blood helper for background tasks is not written yet; use app.rs or app.c.
+- `app.swift` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 
 ### HTTP replies in parts
 
-| Language | exact test | macOS | iOS | Android | Web | Linux | Windows |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Rust (`app.rs`) | Works | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Works | Gap (2026-12-30) | Gap (2026-12-30) |
-| C (`app.c`) | Works | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Works | Gap (2026-12-30) | Gap (2026-12-30) |
-| Swift (`app.swift`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused |
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
+| C (`app.c`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
+| C++ (`app.cpp`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused |
+| Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Swift (`app.swift`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused |
 
 **Gaps**
 
@@ -286,31 +500,58 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Web (2026-12-30): Ordinary app.ts returns whole HTTP replies outside dataActor.
 - `app.ts` on Linux (2026-12-30): Ordinary app.ts returns whole HTTP replies outside dataActor.
 - `app.ts` on Windows (2026-12-30): Ordinary app.ts returns whole HTTP replies outside dataActor.
-- `app.rs` on macOS (2026-12-30): Apple streaming HTTP test pending.
-- `app.rs` on iOS (2026-12-30): iOS streaming HTTP test pending.
-- `app.rs` on Android (2026-12-30): Android streaming HTTP test pending.
-- `app.rs` on Linux (2026-12-30): Linux streaming HTTP test pending.
-- `app.rs` on Windows (2026-12-30): Windows streaming HTTP test pending.
-- `app.c` on macOS (2026-12-30): Apple streaming HTTP test pending.
-- `app.c` on iOS (2026-12-30): iOS streaming HTTP test pending.
-- `app.c` on Android (2026-12-30): Android streaming HTTP test pending.
-- `app.c` on Linux (2026-12-30): Linux streaming HTTP test pending.
-- `app.c` on Windows (2026-12-30): Windows streaming HTTP test pending.
+- `app.rs` on watchOS (2026-12-30): watchOS tests for streaming HTTP replies are not wired yet.
+- `app.c` on watchOS (2026-12-30): watchOS tests for streaming HTTP replies are not wired yet.
+- `app.cpp` on exact test (2026-12-30): C++ helper for streaming HTTP replies is not written yet; use app.rs or app.c.
+- `app.cpp` on macOS (2026-12-30): C++ helper for streaming HTTP replies is not written yet; use app.rs or app.c.
+- `app.cpp` on iOS (2026-12-30): C++ helper for streaming HTTP replies is not written yet; use app.rs or app.c.
+- `app.cpp` on watchOS (2026-12-30): C++ helper for streaming HTTP replies is not written yet; use app.rs or app.c.
+- `app.cpp` on Android (2026-12-30): C++ helper for streaming HTTP replies is not written yet; use app.rs or app.c.
+- `app.cpp` on Web (2026-12-30): C++ helper for streaming HTTP replies is not written yet; use app.rs or app.c.
+- `app.cpp` on Linux (2026-12-30): C++ helper for streaming HTTP replies is not written yet; use app.rs or app.c.
+- `app.cpp` on Windows (2026-12-30): C++ helper for streaming HTTP replies is not written yet; use app.rs or app.c.
+- `app.zig` on exact test (2026-12-30): Zig helper for streaming HTTP replies is not written yet; use app.rs or app.c.
+- `app.zig` on macOS (2026-12-30): Zig helper for streaming HTTP replies is not written yet; use app.rs or app.c.
+- `app.zig` on iOS (2026-12-30): Zig helper for streaming HTTP replies is not written yet; use app.rs or app.c.
+- `app.zig` on watchOS (2026-12-30): Zig helper for streaming HTTP replies is not written yet; use app.rs or app.c.
+- `app.zig` on Android (2026-12-30): Zig helper for streaming HTTP replies is not written yet; use app.rs or app.c.
+- `app.zig` on Web (2026-12-30): Zig helper for streaming HTTP replies is not written yet; use app.rs or app.c.
+- `app.zig` on Linux (2026-12-30): Zig helper for streaming HTTP replies is not written yet; use app.rs or app.c.
+- `app.zig` on Windows (2026-12-30): Zig helper for streaming HTTP replies is not written yet; use app.rs or app.c.
+- `app.lsr` on exact test (2026-12-30): Laser S helper for streaming HTTP replies is not written yet; use app.rs or app.c.
+- `app.lsr` on macOS (2026-12-30): Laser S helper for streaming HTTP replies is not written yet; use app.rs or app.c.
+- `app.lsr` on iOS (2026-12-30): Laser S helper for streaming HTTP replies is not written yet; use app.rs or app.c.
+- `app.lsr` on watchOS (2026-12-30): Laser S helper for streaming HTTP replies is not written yet; use app.rs or app.c.
+- `app.lsr` on Android (2026-12-30): Laser S helper for streaming HTTP replies is not written yet; use app.rs or app.c.
+- `app.lsr` on Web (2026-12-30): Laser S helper for streaming HTTP replies is not written yet; use app.rs or app.c.
+- `app.lsr` on Linux (2026-12-30): Laser S helper for streaming HTTP replies is not written yet; use app.rs or app.c.
+- `app.blood` on exact test (2026-12-30): Blood helper for streaming HTTP replies is not written yet; use app.rs or app.c.
+- `app.blood` on macOS (2026-12-30): Blood helper for streaming HTTP replies is not written yet; use app.rs or app.c.
+- `app.blood` on iOS (2026-12-30): Blood helper for streaming HTTP replies is not written yet; use app.rs or app.c.
+- `app.blood` on watchOS (2026-12-30): Blood helper for streaming HTTP replies is not written yet; use app.rs or app.c.
+- `app.blood` on Web (2026-12-30): Blood helper for streaming HTTP replies is not written yet; use app.rs or app.c.
+- `app.blood` on Linux (2026-12-30): Blood helper for streaming HTTP replies is not written yet; use app.rs or app.c.
+- `app.blood` on Windows (2026-12-30): Blood helper for streaming HTTP replies is not written yet; use app.rs or app.c.
 - `app.swift` on exact test (2026-12-30): Swift helper for streaming HTTP replies is not written yet; use the C ABI records directly or app.rs.
 - `app.swift` on macOS (2026-12-30): Swift helper for streaming HTTP replies is not written yet; use the C ABI records directly or app.rs.
 - `app.swift` on iOS (2026-12-30): Swift helper for streaming HTTP replies is not written yet; use the C ABI records directly or app.rs.
+- `app.swift` on watchOS (2026-12-30): Swift helper for streaming HTTP replies is not written yet; use the C ABI records directly or app.rs.
 - `app.kt` on Android (2026-12-30): Kotlin helper for streaming HTTP replies is not written yet; use the C ABI records directly or app.rs.
 - `app.kt` on Web (2026-12-30): Kotlin helper for streaming HTTP replies is not written yet; use the C ABI records directly or app.rs.
 
 ### HTTP request bodies in parts and file transfers
 
-| Language | exact test | macOS | iOS | Android | Web | Linux | Windows |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Rust (`app.rs`) | Works | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Works | Gap (2026-12-30) | Gap (2026-12-30) |
-| C (`app.c`) | Works | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Works | Gap (2026-12-30) | Gap (2026-12-30) |
-| Swift (`app.swift`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused |
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
+| C (`app.c`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
+| C++ (`app.cpp`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused |
+| Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Swift (`app.swift`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused |
 
 **Gaps**
 
@@ -321,31 +562,58 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Web (2026-12-30): Ordinary app.ts does not expose streaming request bodies or direct file HTTP transfers.
 - `app.ts` on Linux (2026-12-30): Ordinary app.ts does not expose streaming request bodies or direct file HTTP transfers.
 - `app.ts` on Windows (2026-12-30): Ordinary app.ts does not expose streaming request bodies or direct file HTTP transfers.
-- `app.rs` on macOS (2026-12-30): Apple streaming upload and file transfer test pending.
-- `app.rs` on iOS (2026-12-30): iOS streaming upload and file transfer test pending.
-- `app.rs` on Android (2026-12-30): Android streaming upload and file transfer test pending.
-- `app.rs` on Linux (2026-12-30): Linux streaming upload and file transfer test pending.
-- `app.rs` on Windows (2026-12-30): Windows streaming upload and file transfer test pending.
-- `app.c` on macOS (2026-12-30): Apple streaming upload and file transfer test pending.
-- `app.c` on iOS (2026-12-30): iOS streaming upload and file transfer test pending.
-- `app.c` on Android (2026-12-30): Android streaming upload and file transfer test pending.
-- `app.c` on Linux (2026-12-30): Linux streaming upload and file transfer test pending.
-- `app.c` on Windows (2026-12-30): Windows streaming upload and file transfer test pending.
+- `app.rs` on watchOS (2026-12-30): watchOS tests for streaming uploads and file transfers are not wired yet.
+- `app.c` on watchOS (2026-12-30): watchOS tests for streaming uploads and file transfers are not wired yet.
+- `app.cpp` on exact test (2026-12-30): C++ helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
+- `app.cpp` on macOS (2026-12-30): C++ helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
+- `app.cpp` on iOS (2026-12-30): C++ helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
+- `app.cpp` on watchOS (2026-12-30): C++ helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
+- `app.cpp` on Android (2026-12-30): C++ helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
+- `app.cpp` on Web (2026-12-30): C++ helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
+- `app.cpp` on Linux (2026-12-30): C++ helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
+- `app.cpp` on Windows (2026-12-30): C++ helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
+- `app.zig` on exact test (2026-12-30): Zig helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
+- `app.zig` on macOS (2026-12-30): Zig helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
+- `app.zig` on iOS (2026-12-30): Zig helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
+- `app.zig` on watchOS (2026-12-30): Zig helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
+- `app.zig` on Android (2026-12-30): Zig helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
+- `app.zig` on Web (2026-12-30): Zig helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
+- `app.zig` on Linux (2026-12-30): Zig helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
+- `app.zig` on Windows (2026-12-30): Zig helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
+- `app.lsr` on exact test (2026-12-30): Laser S helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
+- `app.lsr` on macOS (2026-12-30): Laser S helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
+- `app.lsr` on iOS (2026-12-30): Laser S helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
+- `app.lsr` on watchOS (2026-12-30): Laser S helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
+- `app.lsr` on Android (2026-12-30): Laser S helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
+- `app.lsr` on Web (2026-12-30): Laser S helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
+- `app.lsr` on Linux (2026-12-30): Laser S helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
+- `app.blood` on exact test (2026-12-30): Blood helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
+- `app.blood` on macOS (2026-12-30): Blood helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
+- `app.blood` on iOS (2026-12-30): Blood helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
+- `app.blood` on watchOS (2026-12-30): Blood helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
+- `app.blood` on Web (2026-12-30): Blood helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
+- `app.blood` on Linux (2026-12-30): Blood helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
+- `app.blood` on Windows (2026-12-30): Blood helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
 - `app.swift` on exact test (2026-12-30): Swift helper for streaming uploads and file transfers is not written yet; use the C ABI records directly or app.rs.
 - `app.swift` on macOS (2026-12-30): Swift helper for streaming uploads and file transfers is not written yet; use the C ABI records directly or app.rs.
 - `app.swift` on iOS (2026-12-30): Swift helper for streaming uploads and file transfers is not written yet; use the C ABI records directly or app.rs.
+- `app.swift` on watchOS (2026-12-30): Swift helper for streaming uploads and file transfers is not written yet; use the C ABI records directly or app.rs.
 - `app.kt` on Android (2026-12-30): Kotlin helper for streaming uploads and file transfers is not written yet; use the C ABI records directly or app.rs.
 - `app.kt` on Web (2026-12-30): Kotlin helper for streaming uploads and file transfers is not written yet; use the C ABI records directly or app.rs.
 
 ### Background HTTP transfers
 
-| Language | exact test | macOS | iOS | Android | Web | Linux | Windows |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| Rust (`app.rs`) | Works | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| C (`app.c`) | Works | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| Swift (`app.swift`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Gap (2026-12-30) | Refused | Refused | Refused |
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Works |
+| C (`app.c`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Works |
+| C++ (`app.cpp`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused |
+| Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| Swift (`app.swift`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Gap (2026-12-30) | Refused | Refused | Refused |
 
 **Gaps**
 
@@ -355,30 +623,53 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Android (2026-12-30): Ordinary app.ts does not expose background HTTP transfers.
 - `app.ts` on Linux (2026-12-30): Ordinary app.ts does not expose background HTTP transfers.
 - `app.ts` on Windows (2026-12-30): Ordinary app.ts does not expose background HTTP transfers.
-- `app.rs` on macOS (2026-12-30): Apple background transfer test pending.
-- `app.rs` on iOS (2026-12-30): iOS background transfer test pending.
-- `app.rs` on Android (2026-12-30): Android background transfer test pending.
-- `app.rs` on Linux (2026-12-30): Linux background transfer test pending.
-- `app.rs` on Windows (2026-12-30): Windows background transfer test pending.
-- `app.c` on macOS (2026-12-30): Apple background transfer test pending.
-- `app.c` on iOS (2026-12-30): iOS background transfer test pending.
-- `app.c` on Android (2026-12-30): Android background transfer test pending.
-- `app.c` on Linux (2026-12-30): Linux background transfer test pending.
-- `app.c` on Windows (2026-12-30): Windows background transfer test pending.
+- `app.rs` on watchOS (2026-12-30): watchOS tests for background HTTP transfers are not wired yet.
+- `app.c` on watchOS (2026-12-30): watchOS tests for background HTTP transfers are not wired yet.
+- `app.cpp` on exact test (2026-12-30): C++ helper for background HTTP transfers is not written yet; use app.rs or app.c.
+- `app.cpp` on macOS (2026-12-30): C++ helper for background HTTP transfers is not written yet; use app.rs or app.c.
+- `app.cpp` on iOS (2026-12-30): C++ helper for background HTTP transfers is not written yet; use app.rs or app.c.
+- `app.cpp` on watchOS (2026-12-30): C++ helper for background HTTP transfers is not written yet; use app.rs or app.c.
+- `app.cpp` on Android (2026-12-30): C++ helper for background HTTP transfers is not written yet; use app.rs or app.c.
+- `app.cpp` on Linux (2026-12-30): C++ helper for background HTTP transfers is not written yet; use app.rs or app.c.
+- `app.cpp` on Windows (2026-12-30): C++ helper for background HTTP transfers is not written yet; use app.rs or app.c.
+- `app.zig` on exact test (2026-12-30): Zig helper for background HTTP transfers is not written yet; use app.rs or app.c.
+- `app.zig` on macOS (2026-12-30): Zig helper for background HTTP transfers is not written yet; use app.rs or app.c.
+- `app.zig` on iOS (2026-12-30): Zig helper for background HTTP transfers is not written yet; use app.rs or app.c.
+- `app.zig` on watchOS (2026-12-30): Zig helper for background HTTP transfers is not written yet; use app.rs or app.c.
+- `app.zig` on Android (2026-12-30): Zig helper for background HTTP transfers is not written yet; use app.rs or app.c.
+- `app.zig` on Linux (2026-12-30): Zig helper for background HTTP transfers is not written yet; use app.rs or app.c.
+- `app.zig` on Windows (2026-12-30): Zig helper for background HTTP transfers is not written yet; use app.rs or app.c.
+- `app.lsr` on exact test (2026-12-30): Laser S helper for background HTTP transfers is not written yet; use app.rs or app.c.
+- `app.lsr` on macOS (2026-12-30): Laser S helper for background HTTP transfers is not written yet; use app.rs or app.c.
+- `app.lsr` on iOS (2026-12-30): Laser S helper for background HTTP transfers is not written yet; use app.rs or app.c.
+- `app.lsr` on watchOS (2026-12-30): Laser S helper for background HTTP transfers is not written yet; use app.rs or app.c.
+- `app.lsr` on Android (2026-12-30): Laser S helper for background HTTP transfers is not written yet; use app.rs or app.c.
+- `app.lsr` on Linux (2026-12-30): Laser S helper for background HTTP transfers is not written yet; use app.rs or app.c.
+- `app.blood` on exact test (2026-12-30): Blood helper for background HTTP transfers is not written yet; use app.rs or app.c.
+- `app.blood` on macOS (2026-12-30): Blood helper for background HTTP transfers is not written yet; use app.rs or app.c.
+- `app.blood` on iOS (2026-12-30): Blood helper for background HTTP transfers is not written yet; use app.rs or app.c.
+- `app.blood` on watchOS (2026-12-30): Blood helper for background HTTP transfers is not written yet; use app.rs or app.c.
+- `app.blood` on Linux (2026-12-30): Blood helper for background HTTP transfers is not written yet; use app.rs or app.c.
+- `app.blood` on Windows (2026-12-30): Blood helper for background HTTP transfers is not written yet; use app.rs or app.c.
 - `app.swift` on exact test (2026-12-30): Swift helper for background HTTP transfers is not written yet; use the C ABI records directly or app.rs.
 - `app.swift` on macOS (2026-12-30): Swift helper for background HTTP transfers is not written yet; use the C ABI records directly or app.rs.
 - `app.swift` on iOS (2026-12-30): Swift helper for background HTTP transfers is not written yet; use the C ABI records directly or app.rs.
+- `app.swift` on watchOS (2026-12-30): Swift helper for background HTTP transfers is not written yet; use the C ABI records directly or app.rs.
 - `app.kt` on Android (2026-12-30): Kotlin helper for background HTTP transfers is not written yet; use the C ABI records directly or app.rs.
 
 ### WebSockets
 
-| Language | exact test | macOS | iOS | Android | Web | Linux | Windows |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Rust (`app.rs`) | Works | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Works | Gap (2026-12-30) | Gap (2026-12-30) |
-| C (`app.c`) | Works | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Works | Gap (2026-12-30) | Gap (2026-12-30) |
-| Swift (`app.swift`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused |
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
+| C (`app.c`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
+| C++ (`app.cpp`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused |
+| Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Swift (`app.swift`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused |
 
 **Gaps**
 
@@ -389,31 +680,58 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Web (2026-12-30): Ordinary app.ts exposes WebSockets only inside dataActor, capped at 8 sockets and 1 MiB messages.
 - `app.ts` on Linux (2026-12-30): Ordinary app.ts exposes WebSockets only inside dataActor, capped at 8 sockets and 1 MiB messages.
 - `app.ts` on Windows (2026-12-30): Ordinary app.ts exposes WebSockets only inside dataActor, capped at 8 sockets and 1 MiB messages.
-- `app.rs` on macOS (2026-12-30): Apple WebSocket test pending.
-- `app.rs` on iOS (2026-12-30): iOS WebSocket test pending.
-- `app.rs` on Android (2026-12-30): Android WebSocket test pending.
-- `app.rs` on Linux (2026-12-30): Linux WebSocket test pending.
-- `app.rs` on Windows (2026-12-30): Windows WebSocket test pending.
-- `app.c` on macOS (2026-12-30): Apple WebSocket test pending.
-- `app.c` on iOS (2026-12-30): iOS WebSocket test pending.
-- `app.c` on Android (2026-12-30): Android WebSocket test pending.
-- `app.c` on Linux (2026-12-30): Linux WebSocket test pending.
-- `app.c` on Windows (2026-12-30): Windows WebSocket test pending.
+- `app.rs` on watchOS (2026-12-30): watchOS tests for WebSockets are not wired yet.
+- `app.c` on watchOS (2026-12-30): watchOS tests for WebSockets are not wired yet.
+- `app.cpp` on exact test (2026-12-30): C++ helper for WebSockets is not written yet; use app.rs or app.c.
+- `app.cpp` on macOS (2026-12-30): C++ helper for WebSockets is not written yet; use app.rs or app.c.
+- `app.cpp` on iOS (2026-12-30): C++ helper for WebSockets is not written yet; use app.rs or app.c.
+- `app.cpp` on watchOS (2026-12-30): C++ helper for WebSockets is not written yet; use app.rs or app.c.
+- `app.cpp` on Android (2026-12-30): C++ helper for WebSockets is not written yet; use app.rs or app.c.
+- `app.cpp` on Web (2026-12-30): C++ helper for WebSockets is not written yet; use app.rs or app.c.
+- `app.cpp` on Linux (2026-12-30): C++ helper for WebSockets is not written yet; use app.rs or app.c.
+- `app.cpp` on Windows (2026-12-30): C++ helper for WebSockets is not written yet; use app.rs or app.c.
+- `app.zig` on exact test (2026-12-30): Zig helper for WebSockets is not written yet; use app.rs or app.c.
+- `app.zig` on macOS (2026-12-30): Zig helper for WebSockets is not written yet; use app.rs or app.c.
+- `app.zig` on iOS (2026-12-30): Zig helper for WebSockets is not written yet; use app.rs or app.c.
+- `app.zig` on watchOS (2026-12-30): Zig helper for WebSockets is not written yet; use app.rs or app.c.
+- `app.zig` on Android (2026-12-30): Zig helper for WebSockets is not written yet; use app.rs or app.c.
+- `app.zig` on Web (2026-12-30): Zig helper for WebSockets is not written yet; use app.rs or app.c.
+- `app.zig` on Linux (2026-12-30): Zig helper for WebSockets is not written yet; use app.rs or app.c.
+- `app.zig` on Windows (2026-12-30): Zig helper for WebSockets is not written yet; use app.rs or app.c.
+- `app.lsr` on exact test (2026-12-30): Laser S helper for WebSockets is not written yet; use app.rs or app.c.
+- `app.lsr` on macOS (2026-12-30): Laser S helper for WebSockets is not written yet; use app.rs or app.c.
+- `app.lsr` on iOS (2026-12-30): Laser S helper for WebSockets is not written yet; use app.rs or app.c.
+- `app.lsr` on watchOS (2026-12-30): Laser S helper for WebSockets is not written yet; use app.rs or app.c.
+- `app.lsr` on Android (2026-12-30): Laser S helper for WebSockets is not written yet; use app.rs or app.c.
+- `app.lsr` on Web (2026-12-30): Laser S helper for WebSockets is not written yet; use app.rs or app.c.
+- `app.lsr` on Linux (2026-12-30): Laser S helper for WebSockets is not written yet; use app.rs or app.c.
+- `app.blood` on exact test (2026-12-30): Blood helper for WebSockets is not written yet; use app.rs or app.c.
+- `app.blood` on macOS (2026-12-30): Blood helper for WebSockets is not written yet; use app.rs or app.c.
+- `app.blood` on iOS (2026-12-30): Blood helper for WebSockets is not written yet; use app.rs or app.c.
+- `app.blood` on watchOS (2026-12-30): Blood helper for WebSockets is not written yet; use app.rs or app.c.
+- `app.blood` on Web (2026-12-30): Blood helper for WebSockets is not written yet; use app.rs or app.c.
+- `app.blood` on Linux (2026-12-30): Blood helper for WebSockets is not written yet; use app.rs or app.c.
+- `app.blood` on Windows (2026-12-30): Blood helper for WebSockets is not written yet; use app.rs or app.c.
 - `app.swift` on exact test (2026-12-30): Swift helper for WebSockets is not written yet; use the C ABI records directly or app.rs.
 - `app.swift` on macOS (2026-12-30): Swift helper for WebSockets is not written yet; use the C ABI records directly or app.rs.
 - `app.swift` on iOS (2026-12-30): Swift helper for WebSockets is not written yet; use the C ABI records directly or app.rs.
+- `app.swift` on watchOS (2026-12-30): Swift helper for WebSockets is not written yet; use the C ABI records directly or app.rs.
 - `app.kt` on Android (2026-12-30): Kotlin helper for WebSockets is not written yet; use the C ABI records directly or app.rs.
 - `app.kt` on Web (2026-12-30): Kotlin helper for WebSockets is not written yet; use the C ABI records directly or app.rs.
 
 ### TCP and UDP sockets
 
-| Language | exact test | macOS | iOS | Android | Web | Linux | Windows |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| Rust (`app.rs`) | Works | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| C (`app.c`) | Works | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| Swift (`app.swift`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Gap (2026-12-30) | Refused | Refused | Refused |
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Works |
+| C (`app.c`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Works |
+| C++ (`app.cpp`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused |
+| Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| Swift (`app.swift`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Gap (2026-12-30) | Refused | Refused | Refused |
 
 **Gaps**
 
@@ -423,20 +741,39 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Android (2026-12-30): app.ts has no raw TCP or UDP socket API.
 - `app.ts` on Linux (2026-12-30): app.ts has no raw TCP or UDP socket API.
 - `app.ts` on Windows (2026-12-30): app.ts has no raw TCP or UDP socket API.
-- `app.rs` on macOS (2026-12-30): macOS TCP/UDP test pending.
-- `app.rs` on iOS (2026-12-30): iOS TCP/UDP test pending.
-- `app.rs` on Android (2026-12-30): Android TCP/UDP test pending.
-- `app.rs` on Linux (2026-12-30): Linux TCP/UDP test pending.
-- `app.rs` on Windows (2026-12-30): Windows TCP/UDP test pending.
-- `app.c` on macOS (2026-12-30): macOS TCP/UDP test pending.
-- `app.c` on iOS (2026-12-30): iOS TCP/UDP test pending.
-- `app.c` on Android (2026-12-30): Android TCP/UDP test pending.
-- `app.c` on Linux (2026-12-30): Linux TCP/UDP test pending.
-- `app.c` on Windows (2026-12-30): Windows TCP/UDP test pending.
-- `app.swift` on exact test (2026-12-30): Swift TCP/UDP suite program is not added yet; Swift code can use Network.framework or POSIX sockets directly.
-- `app.swift` on macOS (2026-12-30): Swift TCP/UDP suite program is not added yet; Swift code can use Network.framework or POSIX sockets directly.
-- `app.swift` on iOS (2026-12-30): Swift TCP/UDP suite program is not added yet; Swift code can use Network.framework or POSIX sockets directly.
-- `app.kt` on Android (2026-12-30): Kotlin TCP/UDP suite program is not added yet; Kotlin code can use java.net directly on Android.
+- `app.rs` on watchOS (2026-12-30): watchOS tests for raw TCP and UDP sockets are not wired yet.
+- `app.c` on watchOS (2026-12-30): watchOS tests for raw TCP and UDP sockets are not wired yet.
+- `app.cpp` on exact test (2026-12-30): C++ helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
+- `app.cpp` on macOS (2026-12-30): C++ helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
+- `app.cpp` on iOS (2026-12-30): C++ helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
+- `app.cpp` on watchOS (2026-12-30): C++ helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
+- `app.cpp` on Android (2026-12-30): C++ helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
+- `app.cpp` on Linux (2026-12-30): C++ helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
+- `app.cpp` on Windows (2026-12-30): C++ helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
+- `app.zig` on exact test (2026-12-30): Zig helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
+- `app.zig` on macOS (2026-12-30): Zig helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
+- `app.zig` on iOS (2026-12-30): Zig helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
+- `app.zig` on watchOS (2026-12-30): Zig helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
+- `app.zig` on Android (2026-12-30): Zig helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
+- `app.zig` on Linux (2026-12-30): Zig helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
+- `app.zig` on Windows (2026-12-30): Zig helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
+- `app.lsr` on exact test (2026-12-30): Laser S helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
+- `app.lsr` on macOS (2026-12-30): Laser S helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
+- `app.lsr` on iOS (2026-12-30): Laser S helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
+- `app.lsr` on watchOS (2026-12-30): Laser S helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
+- `app.lsr` on Android (2026-12-30): Laser S helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
+- `app.lsr` on Linux (2026-12-30): Laser S helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
+- `app.blood` on exact test (2026-12-30): Blood helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
+- `app.blood` on macOS (2026-12-30): Blood helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
+- `app.blood` on iOS (2026-12-30): Blood helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
+- `app.blood` on watchOS (2026-12-30): Blood helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
+- `app.blood` on Linux (2026-12-30): Blood helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
+- `app.blood` on Windows (2026-12-30): Blood helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
+- `app.swift` on exact test (2026-12-30): Swift helper for raw TCP and UDP sockets is not written yet; use the C ABI records directly or app.rs.
+- `app.swift` on macOS (2026-12-30): Swift helper for raw TCP and UDP sockets is not written yet; use the C ABI records directly or app.rs.
+- `app.swift` on iOS (2026-12-30): Swift helper for raw TCP and UDP sockets is not written yet; use the C ABI records directly or app.rs.
+- `app.swift` on watchOS (2026-12-30): Swift helper for raw TCP and UDP sockets is not written yet; use the C ABI records directly or app.rs.
+- `app.kt` on Android (2026-12-30): Kotlin helper for raw TCP and UDP sockets is not written yet; use the C ABI records directly or app.rs.
 
 ## Minimum OS requirements
 
@@ -444,3 +781,4 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | --- | --- | --- | --- |
 | `app.swift` | macOS | 15.0 | app.swift requires macOS 15.0 or later; set host.macos.minimumOS to "15.0" or later in app.json. |
 | `app.swift` | iOS | 18.0 | app.swift requires iOS 18.0 or later; set host.ios.minimumOS to "18.0" or later in app.json. |
+| `app.swift` | watchOS | 26.0 | app.swift on watchOS requires watchOS 26.0 or later. |

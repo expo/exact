@@ -13,8 +13,8 @@ pub mod upload;
 pub use address::check_resolved_ips;
 use address::crosses_local_network;
 use download::{Download, StagedFile, Written};
-pub use exact_grants::{HttpMethod, Origin};
 use exact_grants::{origin_of, Operation};
+pub use exact_grants::{HttpMethod, Origin};
 use exact_service_authority::{
     BudgetDebit, BudgetLease, CapSecSession, DenialReason, DenialRecord,
 };
@@ -22,15 +22,15 @@ pub use exchange::{
     AdmittedHop, AsyncHttpClient, HeadOutcome, HopBody, HopDest, HopEvent, HopRequest, HopTimeout,
     HttpExchange, OnHopEvent,
 };
-pub use transfer::{
-    admit_transfer, BackgroundTransferBackend, OnTransferUpdate, TransferDirection,
-    TransferEventKind, TransferInfo, TransferSpec, TransferState, TransferUpdate,
-};
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::net::IpAddr;
 use std::sync::mpsc::{Receiver, SyncSender};
 use std::sync::Arc;
+pub use transfer::{
+    admit_transfer, BackgroundTransferBackend, OnTransferUpdate, TransferDirection,
+    TransferEventKind, TransferInfo, TransferSpec, TransferState, TransferUpdate,
+};
 use upload::{FilePart, RequestBody, Upload};
 use url::Url;
 

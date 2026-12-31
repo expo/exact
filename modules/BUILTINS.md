@@ -88,11 +88,20 @@ component App:
   machine. [`exact test --target ios`](../docs/site/pages/testing.md#run-the-tests-as-another-platform)
   answers `"ios"`.
 
-`exact check` accepts every field below on iOS, Android, macOS, Linux and
-Windows, but a host returns a fixed value for a field it does not measure.
-The tables name the hosts that measure each field. The web refuses a field
-it does not provide. For browser behavior, see [Read the browser clock and
-color scheme](../web/AUTHORING.md#read-the-browser-clock-and-color-scheme).
+Unless a table says otherwise, `exact check` accepts every field below on iOS,
+Android, macOS, Linux and Windows, but a host returns a fixed value for a field
+it does not measure. The tables name the hosts that measure each field. The web
+refuses a field it does not provide.
+
+[`exactPage()`](#page-fields) has limits in some native apps. An iOS app with a
+[collection](../docs/site/pages/data.md#check-which-hosts-run-it) that works
+without sign-in can read only `platform`. `exact check linux` refuses
+`exactPage()` in an app with a collection, an account, `@exact/notifications`,
+`host.linux.drawing`, live activities, signed updates, server regions or a
+game.
+
+For browser behavior, see [Read the browser clock and color
+scheme](../web/AUTHORING.md#read-the-browser-clock-and-color-scheme).
 
 ### Clock fields
 
@@ -281,17 +290,18 @@ component App:
 | Field | Type | Measured on | Value elsewhere |
 |---|---|---|---|
 | `platform` | `string` | All | |
-| `visibilityState` | `string` | Web, iOS, Android, macOS, Windows | `"visible"` |
+| `visibilityState` | `string` | Web, iOS, Android, macOS, Windows, Linux (with [an icon in the panel](../docs/site/pages/platforms/linux.md#put-an-icon-in-the-panel)) | `"visible"` |
 | `hasFocus` | `bool` | Web, iOS, Android, macOS, Linux, Windows | `true` |
 | `canShare` | `bool` | Web | `true` on iOS, on macOS and in an Android app that calls `share`. `false` elsewhere |
 | `canShareFiles` | `bool` | iOS, macOS, Web | `false` |
 | `canSharePictures` | `bool` | None | `true` on iOS, on macOS and in an Android app that links picture sharing. `false` elsewhere |
 | [`pictureInPictureEnabled`](../web/INTERACTIONS.md#float-a-video) | `bool` | Web | `true` in an iOS, macOS or Android app that can float a video, `false` elsewhere |
+| [`screenCaptured`](#keep-a-screen-out-of-screenshots) | `bool` | iOS 17 and later, in a standalone app | `false`. An iOS app that is not standalone refuses it |
 | `onLine` | `bool` | Web | `true` |
 | `navigationType` | `string` | Web | `""` |
-| `name` | `string` | macOS (the window's name), Web (the tab's `window.name`) | `""` |
-| `persisted` | `bool` | macOS, Windows (with [`keepRunning`](../docs/site/pages/platforms/windows.md#keep-running-without-a-window) or [an icon in the notification area](../docs/site/pages/platforms/windows.md#put-an-icon-in-the-notification-area)) | `false`. The web refuses it |
-| `restores` | `number` | macOS, Windows (with [`keepRunning`](../docs/site/pages/platforms/windows.md#keep-running-without-a-window) or [an icon in the notification area](../docs/site/pages/platforms/windows.md#put-an-icon-in-the-notification-area)) | 0. The web refuses it |
+| `name` | `string` | macOS (the window's name), Web (the tab's `window.name`) | `""`. Refused in a multi-window macOS account collection |
+| `persisted` | `bool` | macOS, Linux (with [an icon in the panel](../docs/site/pages/platforms/linux.md#put-an-icon-in-the-panel)), Windows (with [`keepRunning`](../docs/site/pages/platforms/windows.md#keep-running-without-a-window) or [an icon in the notification area](../docs/site/pages/platforms/windows.md#put-an-icon-in-the-notification-area)) | `false`. The web refuses it |
+| `restores` | `number` | macOS, Linux (with [an icon in the panel](../docs/site/pages/platforms/linux.md#put-an-icon-in-the-panel)), Windows (with [`keepRunning`](../docs/site/pages/platforms/windows.md#keep-running-without-a-window) or [an icon in the notification area](../docs/site/pages/platforms/windows.md#put-an-icon-in-the-notification-area)) | 0. The web refuses it |
 | `frozen`, `canOpenFiles`, `iframePartition` | `bool` | None | `false`. The web refuses them |
 
 Because `onLine` is always `true` in a native app, handle a failed request
@@ -337,6 +347,11 @@ panel of the window is open, so an app that covers private content while
 `hasFocus` is `false` keeps its own alerts. In a Mac app that declares an
 origin collection, `visibilityState` stays `"visible"` and `hasFocus` stays
 `true`.
+
+On Linux, an app with [an icon in the
+panel](../docs/site/pages/platforms/linux.md#put-an-icon-in-the-panel) updates
+`visibilityState`, `persisted` and `restores` as the window hides and returns.
+`hasFocus` is `false` while the window is hidden.
 
 On Windows, `visibilityState` is `"hidden"` and `hasFocus` is `false` while the
 window is minimized, or while the app [keeps running without
@@ -903,7 +918,7 @@ send `writeHtml` to a string mutation and check `failed` on that mutation.
 Clipboard reads are unavailable on account pages.
 
 iOS refuses `copyText` with
-`surfaces`, `worlds` or a `canvas` drawer, and macOS refuses it with a
+`worlds` or a `canvas` drawer, and macOS refuses it with a
 `collection`. On Linux, an app that uses `copyText` can have
 plain views, text fields, HTTP requests, context menus, a status item,
 `local/*` modules, [live Rust queries](https://exact.expo.dev/docs/learn/rust-data),
@@ -944,7 +959,7 @@ On iOS and macOS, `copyImage("#chart")` copies the same picture as
 `share(files=["#chart"])` without opening the share sheet. Add
 `"grants": ["clipboard.write"]` to `app.json`. No package import is needed.
 iOS and macOS apps with a `collection` refuse it, as do iOS apps with
-`surfaces`, `worlds` or a `canvas` drawer.
+`worlds` or a `canvas` drawer.
 
 ```contract
 component App:
@@ -1098,9 +1113,9 @@ app has focus. Hiding, fully covering or minimizing the window withdraws
 its request.
 
 On iOS and macOS, `exact check` refuses `wakelock` if the app declares an
-origin collection or has a nonempty `surfaces` or `worlds` object in
-`app.json`. On iOS, it also refuses `wakelock` if the app has both a `canvas`
-element and a `data/Cargo.toml` file.
+origin collection or has a nonempty `worlds` object in `app.json`. On macOS,
+it also refuses `wakelock` beside `surfaces`. On iOS, it refuses `wakelock` if
+the app has both a `canvas` element and a `data/Cargo.toml` file.
 
 ## Keep a screen out of screenshots
 
@@ -1292,8 +1307,8 @@ component App:
     video src="https://example.com/movie.mp4" controls=true
 ```
 
-`volume` goes from 0 to 1. `playbackRate` is the speed, and iOS, macOS
-and Android keep it between 0.25 and 4. `currentTime` is a position in
+`volume` goes from 0 to 1. `playbackRate` is the speed, and iOS, macOS,
+Android and Linux keep it between 0.25 and 4. `currentTime` is a position in
 seconds. The player jumps there each time the value changes.
 
 On the web, in a standalone iOS or Mac app, on Android and in a Linux
@@ -1343,7 +1358,7 @@ component App:
 
 `ratechange` also fires when the app itself sets another speed. It works on
 the web and in a standalone iOS or Mac app. Android's playback controls have
-no speed menu, so `exact check android` refuses it.
+no speed menu and Linux draws none, so `exact check` refuses it there.
 
 Between your own changes, the player keeps what the viewer chose. A new
 `loop` leaves a video paused or muted, and at its speed and volume.
@@ -1351,7 +1366,7 @@ Between your own changes, the player keeps what the viewer chose. A new
 The web also accepts `poster`, `preload`, `crossorigin`, `controlslist`,
 `disableremoteplayback`, `disablepictureinpicture`, `preservesPitch` and
 `playbackVisibilityThreshold` on `video`. Of these, iOS, macOS and Android
-accept `disablepictureinpicture` and `poster`.
+accept `disablepictureinpicture` and `poster`, and Linux accepts `poster`.
 
 On Android and in standalone iOS apps, set
 `canStartPictureInPictureAutomaticallyFromInline=true` on the main video
@@ -1392,7 +1407,7 @@ page. Close it to stop playback and save the position for your return.
 If you paused in the window, the video stays paused when you return or
 scroll it out of view and back, even without inline controls.
 
-On Android and in standalone iOS and Mac apps, the poster uses the video's
+On Android and Linux and in standalone iOS and Mac apps, the poster uses the video's
 `object-fit`. It stays until the video first plays or moves to another time
 and the player has a frame to show. Changing `src` restores the poster.
 If the picture fails to load, the video plays without it.

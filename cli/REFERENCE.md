@@ -59,6 +59,7 @@ Verbs:
   check            Check Contract and hosts or emit editor grammars.
   setup            Check host prerequisites.
   release          Inspect, sign or stage a mobile release.
+  swift            Select Swift inputs for an app-owned session.
   build            Build an app.
   keys             Create a trust root and release keys.
   sign             Sign an update manifest offline.
@@ -106,7 +107,7 @@ Run `exact --static-web build APP --out DIRECTORY` to publish a site. Add `--dev
 | `contract migrate <file.contract>` | Rewrites the Exact 2 spellings in one file in place. See [Migrate from Exact 2](../docs/site/pages/migrate.md#update-contract-files). |
 | `contract forma check <app>` | Checks the app's design tokens. See [Forma's commands](../docs/site/pages/forma.md#commands). |
 | `contract types <file.contract> [-o app.d.ts]` | Writes the TypeScript types of the file's data shapes. |
-| `contract rust <file.contract> [-o shapes.rs] [--sources]` | Writes the Rust structs of the file's data shapes. `--sources` adds a `Sources` trait with a method for each data source of the app, and `dispatch_source`, which calls them. The crate that includes that output depends on `exact-plan`. |
+| `contract rust <file.contract> [-o shapes.rs] [--sources [--source-dir <dir>]]` | Writes the Rust structs of the file's data shapes. `--sources` adds a `Sources` trait with a method for each data source of the app, and `dispatch_source`, which calls them. The crate that includes that output depends on `exact-plan`. `--source-dir` also writes two files for a worker that answers those calls without the app's view: `sources.json` lists the source names, and `sources.plan` holds their argument and result types. It creates the directory if needed and replaces both files on each run. |
 | `contract symbols <file.contract>` | Prints each definition and reference in the file and its imports, with its file, line and column, as JSON. |
 | `contract sources <file.contract>` | Lists the files the compiler reads, as JSON. |
 | `contract why <file.contract> <name>` | Prints what a state, derive or other name reads, what reads it and which actions write it, as JSON. |
@@ -127,7 +128,7 @@ Run `exact --static-web build APP --out DIRECTORY` to publish a site. Add `--dev
 - [Requests, records and checkpoints](#requests-records-and-checkpoints): [`requests`](#requests), [`answer`](#answer), [`record`](#record), [`why`](#why), [`checkpoint`](#checkpoint), [`reopen`](#reopen), [`leases`](#leases), [`handles`](#handles)
 - [Studio scenarios](#studio-scenarios): [`studio declare`](#studio-declare), [`studio select`](#studio-select), [`studio deselect`](#studio-deselect), [`studio input`](#studio-input), [`studio edit`](#studio-edit), [`studio tick`](#studio-tick), [`studio show`](#studio-show)
 - [Test and verify](#test-and-verify): [`test`](#test), [`verify`](#verify)
-- [Build and release](#build-and-release): [`build`](#build), [`cache`](#cache), [`release`](#release), [`keys`](#keys), [`sign`](#sign), [`push`](#push), [`symbolicate`](#symbolicate)
+- [Build and release](#build-and-release): [`build`](#build), [`swift`](#swift), [`cache`](#cache), [`release`](#release), [`keys`](#keys), [`sign`](#sign), [`push`](#push), [`symbolicate`](#symbolicate)
 
 ## Help and feedback
 
@@ -5050,6 +5051,29 @@ Its result, when it passes:
             "description": "The platform that --target names.",
             "type": "string"
           },
+          "skipped": {
+            "description": "Each step left out by an on block, with the platforms of the block.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "line": {
+                  "type": "integer"
+                },
+                "on": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "line",
+                "on"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "unknown": {
             "description": "Why the test could not run.",
             "type": "string"
@@ -5679,6 +5703,70 @@ Its result, when it passes:
     "permits_native_code_ota",
     "privacy_manifest",
     "symbol_archive"
+  ],
+  "type": "object"
+}
+```
+
+### `swift`
+
+```text
+exact swift: Select Swift inputs for an app-owned session.
+
+Usage: exact swift <host> --out <string> [--sdk <string>]
+
+From the app root, use --json for sources, defines and Rust flags.
+Decode each base64 resource to its path in the bundle.
+With no app.ts or app.ibc, answer app-source calls.
+
+Hosts: ios, macos; it needs one.
+Target: none.
+Arguments:
+  --out <string>  required. New output directory.
+  --sdk <string>  optional. iOS SDK directory.
+Global flags: --json, --strict, --help.
+Side effects: writes-files.
+Progress: none. Cancellation: per-file.
+Refusals: check.finding, and the parser's.
+`exact explain <id>` explains a refusal.
+```
+
+Its result, when it passes:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "defines": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "resources": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "type": "object"
+    },
+    "rustflags": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "sources": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "sources",
+    "defines",
+    "rustflags",
+    "resources"
   ],
   "type": "object"
 }

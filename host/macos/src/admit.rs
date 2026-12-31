@@ -82,10 +82,11 @@ pub(crate) fn collection_product(
     compiled: &contract::CompiledCollection,
 ) -> Result<Option<account_origin::Account>, String> {
     let dir = compiled.map.compiled_app_root();
-    if let Some((lang, _)) = exact_apple_tool::build::app_code::detect_for(
+    let langs = exact_apple_tool::build::app_code::detect_all_for(
         dir,
         exact_apple_tool::build::app_code::Host::Macos,
-    )? {
+    )?;
+    if let Some((lang, _)) = langs.first() {
         return Err(format!(
             "Use {} in a standalone app without collections.",
             lang.file_name()
@@ -94,10 +95,14 @@ pub(crate) fn collection_product(
     let collection = &compiled.plan;
     let plan = collection.plan();
     let Some(account) = account_origin::select(dir, collection)? else {
-        reject_if!(exact_core_plan::native_tables::plan_uses_window_links(plan)
+        let name = &collection.declaration().name;
+        let windows = exact_core_plan::native_tables::plan_uses_window_links(plan)
             || exact_core_link::plan_uses_open_window(plan)
-            || !plan.route_windows.is_empty() =>
-            r#"A local macOS collection supports one window. Remove `target="_blank"`, named window targets and `openWindow`. Use a link in the current window."#);
+            || !plan.route_windows.is_empty();
+        reject_if!(windows && collection.declaration().authority == exact_plan::collection::SERVED =>
+            "A source serves the macOS collection `{name}` in one window. Remove window targets and openWindow or use a local origin collection.");
+        reject_if!(exact_core_plan::native_tables::plan_uses_named_windows(plan) =>
+            r#"The local macOS collection `{name}` supports unnamed windows. Use target="_blank" or openWindow without a name."#);
         return exact_origin_start::check_installation_directory(collection, &compiled.directory)
             .map(|_| None)
             .map_err(|failure| format!("On macOS, {}", failure.message()));
@@ -142,18 +147,44 @@ pub(crate) fn collection_product(
     }
     reject_if!(selected.hrefs =>
         "In the macOS account collection `{name}`, use an internal link with target=\"_blank\" and no press handler, or a button with openWindow.");
-    reject_if!(selected.native_events
-        || selected.non_scroll_commands(plan)
-        || selected.custom_fonts
-        // Header buttons and split sidebars also select nav_chrome. Both work in collections.
-        || selection::navigation_controls(plan)
-        || selected.webview
-        || selected.video
-        || selected.audio
-        || selected.menus
-        || selected.reads_window_geometry(plan)
-        || selected.reads_window_preferences() =>
-        "The macOS account collection `{name}` supports text, input, buttons, lists, split sidebars, container margins, concentric window corners and viewport-fit=\"cover\". Remove native controls and events, custom fonts, host commands other than scrolling, navigation bars, embedded pages, audio, video and menus. Read only size, orientation and Liquid Glass availability from exactViewport().");
+    for (used, feature) in [
+        (
+            selected.non_scroll_commands(plan),
+            "host commands other than scrolling",
+        ),
+        (selected.custom_fonts, "custom fonts"),
+        (selection::navigation_controls(plan), "navigation bars"),
+        (selected.webview, "embedded pages"),
+        (selected.video, "video"),
+        (selected.audio, "audio"),
+        (selected.menus, "menus"),
+        (
+            selected.reads_window_geometry(plan) || selected.reads_window_preferences(),
+            "viewport reads other than size, orientation and Liquid Glass availability",
+        ),
+    ] {
+        reject_if!(used => "Remove {feature} from the macOS account collection `{name}`.");
+    }
+    if selected.native_events {
+        use exact_schema::ControlKind::*;
+        for node in plan.nodes.iter() {
+            match selection::control_kind(plan, &node) {
+                None
+                | Some(Button | Progress | ProgressBar | Switch | Checkbox | Select | Range) => {}
+                Some(kind) => {
+                    return Err(format!(
+                        "Remove the {kind:?} control from the macOS account collection `{name}`."
+                    ))
+                }
+            }
+        }
+        if let Some(event) = selected.unsupported_account_event() {
+            let feature = event.replace('_', " ");
+            return Err(format!(
+                "Remove {feature} from the macOS account collection `{name}`."
+            ));
+        }
+    }
     exact_core_link::admit_ios_account(plan)?;
     Ok(Some(account))
 }
@@ -190,59 +221,6 @@ fn audio_level_refusal(plan: &Plan, is_origin: bool) -> Option<MacosAdmissionRef
         )),
         _ => None,
     }
-}
-
-// A computed id can resolve only at presentation. It admits a literal that names no other
-// element, because the file input could have that id.
-fn file_picker_targets(plan: &Plan) -> bool {
-    use exact_apple_tool::admit::{inactive_site, last_prop};
-    use exact_core_plan::BindingKey;
-    use exact_plan::{NodesId, Opcode, StrId};
-    let files: BTreeSet<_> = exact_core_plan::file_inputs(plan).map(|id| id.0).collect();
-    let (mut ids, mut others, mut computed) = (BTreeSet::new(), BTreeSet::new(), false);
-    for (i, node) in plan.nodes.iter().enumerate() {
-        let id = NodesId(i as u32);
-        let Some(binding) = last_prop(plan, &node, exact_schema::PropId::Id) else {
-            continue;
-        };
-        if inactive_site(plan, id) {
-            continue;
-        }
-        match (files.contains(&id.0), binding.direct_text(plan)) {
-            (true, Some(name)) => _ = ids.insert(name),
-            (true, None) => computed = true,
-            (false, Some(name)) => _ = others.insert(name),
-            (false, None) => {}
-        }
-    }
-    if ids.is_empty() && !computed {
-        return false;
-    }
-    let mut supported = true;
-    plan.each_code(&mut |code| {
-        let mut joins = BTreeSet::new();
-        let mut literal = None;
-        for ins in exact_plan::bytecode::instructions(&plan.code_at(code)) {
-            let ins = ins.expect("validated instruction");
-            if matches!(
-                ins.op,
-                Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone
-            ) {
-                joins.insert(ins.args[0] as usize);
-            }
-            if ins.op == Opcode::Command
-                && !joins.contains(&ins.pc)
-                && plan.str(StrId(ins.args[0] as u32)) == "showPicker"
-                && literal.is_some_and(|name: &str| {
-                    !ids.contains(name) && (!computed || others.contains(name))
-                })
-            {
-                supported = false;
-            }
-            literal = (ins.op == Opcode::Str).then(|| plan.str(StrId(ins.args[0] as u32)));
-        }
-    });
-    supported
 }
 
 pub(super) fn plan_refusals(
@@ -551,7 +529,9 @@ pub(super) fn plan_refusals(
             });
         }
     }
-    if exact_core_plan::uses_show_picker(plan) && (is_origin || !file_picker_targets(plan)) {
+    if exact_core_plan::uses_show_picker(plan)
+        && (is_origin || !exact_core_plan::file_picker_targets(plan, inactive_site))
+    {
         out.push(keyed(
             "command.showPicker",
             "On macOS, use showPicker with the id of a file input in a standalone app. For other controls, show the control itself.",

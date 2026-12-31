@@ -177,12 +177,7 @@ fn read_http_request(
         loop {
             let mut size_line = String::new();
             reader.read_line(&mut size_line).ok()?;
-            let hex = size_line
-                .trim()
-                .split(';')
-                .next()
-                .unwrap_or("")
-                .trim();
+            let hex = size_line.trim().split(';').next().unwrap_or("").trim();
             let sz = usize::from_str_radix(hex, 16).ok()?;
             if sz == 0 {
                 let mut crlf = String::new();
@@ -272,7 +267,11 @@ fn verify_pooled_200_concurrent_large_reply_and_cookies() {
         start_buffered(
             &client,
             i + 1,
-            hop_req(format!("http://127.0.0.1:{port}/r/{i}"), port, HttpMethod::Get),
+            hop_req(
+                format!("http://127.0.0.1:{port}/r/{i}"),
+                port,
+                HttpMethod::Get,
+            ),
             move |res| {
                 let _ = tx.send((i, res));
             },
@@ -297,7 +296,11 @@ fn verify_pooled_200_concurrent_large_reply_and_cookies() {
         start_buffered(
             &client,
             id,
-            hop_req(format!("http://127.0.0.1:{port}/held"), port, HttpMethod::Get),
+            hop_req(
+                format!("http://127.0.0.1:{port}/held"),
+                port,
+                HttpMethod::Get,
+            ),
             move |res| {
                 let _ = tx.send(res);
             },
@@ -310,7 +313,11 @@ fn verify_pooled_200_concurrent_large_reply_and_cookies() {
 
     // >16 MiB reply succeeds without truncation.
     let (tx, rx) = mpsc::channel();
-    let mut big_req = hop_req(format!("http://127.0.0.1:{port}/big"), port, HttpMethod::Get);
+    let mut big_req = hop_req(
+        format!("http://127.0.0.1:{port}/big"),
+        port,
+        HttpMethod::Get,
+    );
     big_req.timeout = HopTimeout::None;
     start_buffered(&client, 300, big_req, move |res| {
         let _ = tx.send(res);
@@ -324,7 +331,11 @@ fn verify_pooled_200_concurrent_large_reply_and_cookies() {
     start_buffered(
         &client,
         301,
-        hop_req(format!("http://127.0.0.1:{port}/cookies"), port, HttpMethod::Get),
+        hop_req(
+            format!("http://127.0.0.1:{port}/cookies"),
+            port,
+            HttpMethod::Get,
+        ),
         move |res| {
             let _ = tx.send(res);
         },
@@ -534,7 +545,11 @@ fn verify_redirects_and_write_at_most_once() {
         start_buffered(
             &client,
             100 + idx as u64 * 2,
-            hop_req(format!("http://127.0.0.1:{port_a}/warm"), port_a, HttpMethod::Get),
+            hop_req(
+                format!("http://127.0.0.1:{port_a}/warm"),
+                port_a,
+                HttpMethod::Get,
+            ),
             move |res| {
                 let _ = tx.send(res);
             },
@@ -644,7 +659,11 @@ fn verify_timeouts_idle_vs_trickle_vs_limit_vs_none() {
     let send = |id: u64, path: &str, timeout: HopTimeout| {
         let (tx, rx) = mpsc::channel();
         let t0 = Instant::now();
-        let mut req = hop_req(format!("http://127.0.0.1:{port}{path}"), port, HttpMethod::Get);
+        let mut req = hop_req(
+            format!("http://127.0.0.1:{port}{path}"),
+            port,
+            HttpMethod::Get,
+        );
         req.timeout = timeout;
         start_buffered(&client, id, req, move |res| {
             let _ = tx.send(res);
@@ -758,7 +777,11 @@ fn verify_cancel_and_independent_pools() {
     let fired_a = fired.clone();
     pool_a.start(
         1,
-        hop_req(format!("http://127.0.0.1:{port}/hang"), port, HttpMethod::Get),
+        hop_req(
+            format!("http://127.0.0.1:{port}/hang"),
+            port,
+            HttpMethod::Get,
+        ),
         Arc::new(move |_| {
             fired_a.store(true, Ordering::SeqCst);
         }),
@@ -766,13 +789,19 @@ fn verify_cancel_and_independent_pools() {
 
     let deadline = Instant::now() + Duration::from_secs(5);
     while seen.load(Ordering::SeqCst) < 1 {
-        assert!(Instant::now() < deadline, "hang request never reached server");
+        assert!(
+            Instant::now() < deadline,
+            "hang request never reached server"
+        );
         std::thread::sleep(Duration::from_millis(5));
     }
     pool_a.cancel(1);
     let deadline = Instant::now() + Duration::from_secs(5);
     while closed.load(Ordering::SeqCst) < 1 {
-        assert!(Instant::now() < deadline, "cancelled request socket stayed open");
+        assert!(
+            Instant::now() < deadline,
+            "cancelled request socket stayed open"
+        );
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(!fired.load(Ordering::SeqCst), "cancelled callback fired");
@@ -819,7 +848,11 @@ fn verify_streaming_response_and_slow_reader_backpressure() {
     let (tx, rx) = mpsc::channel();
     client.start(
         701,
-        hop_req(format!("http://127.0.0.1:{port}/stream"), port, HttpMethod::Get),
+        hop_req(
+            format!("http://127.0.0.1:{port}/stream"),
+            port,
+            HttpMethod::Get,
+        ),
         Arc::new(move |ev| {
             let _ = tx.send(ev);
         }),
@@ -887,7 +920,11 @@ fn verify_streaming_uploads_known_and_chunked() {
     for (idx, length) in [Some(expected_len as u64), None].into_iter().enumerate() {
         let id = 800 + idx as u64;
         let (tx, rx) = mpsc::channel();
-        let mut req = hop_req(format!("http://127.0.0.1:{port}/up/{idx}"), port, HttpMethod::Post);
+        let mut req = hop_req(
+            format!("http://127.0.0.1:{port}/up/{idx}"),
+            port,
+            HttpMethod::Post,
+        );
         req.body = HopBody::Stream { length };
         let client_ref = client.clone();
         let queue = Arc::new(Mutex::new(parts.clone().into_iter()));
@@ -983,7 +1020,11 @@ fn verify_direct_file_upload_range_and_download() {
 
     // 1. Whole file upload.
     let (tx, rx) = mpsc::channel();
-    let mut r = hop_req(format!("http://127.0.0.1:{port}/up-whole"), port, HttpMethod::Put);
+    let mut r = hop_req(
+        format!("http://127.0.0.1:{port}/up-whole"),
+        port,
+        HttpMethod::Put,
+    );
     r.body = HopBody::File {
         path: src_path.to_string_lossy().into_owned(),
         start: 0,
@@ -992,11 +1033,21 @@ fn verify_direct_file_upload_range_and_download() {
     start_buffered(&client, 901, r, move |res| {
         let _ = tx.send(res);
     });
-    assert_eq!(rx.recv_timeout(Duration::from_secs(10)).unwrap().unwrap().body, b"ok");
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(10))
+            .unwrap()
+            .unwrap()
+            .body,
+        b"ok"
+    );
 
     // 2. Byte-range file upload.
     let (tx, rx) = mpsc::channel();
-    let mut r = hop_req(format!("http://127.0.0.1:{port}/up-range"), port, HttpMethod::Put);
+    let mut r = hop_req(
+        format!("http://127.0.0.1:{port}/up-range"),
+        port,
+        HttpMethod::Put,
+    );
     r.body = HopBody::File {
         path: src_path.to_string_lossy().into_owned(),
         start: 1000,
@@ -1005,12 +1056,22 @@ fn verify_direct_file_upload_range_and_download() {
     start_buffered(&client, 902, r, move |res| {
         let _ = tx.send(res);
     });
-    assert_eq!(rx.recv_timeout(Duration::from_secs(10)).unwrap().unwrap().body, b"range");
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(10))
+            .unwrap()
+            .unwrap()
+            .body,
+        b"range"
+    );
 
     // 3. Direct staged file download (200 publishes atomically).
     let dst_path = dir.join("downloaded.bin");
     let (tx, rx) = mpsc::channel();
-    let mut r = hop_req(format!("http://127.0.0.1:{port}/dl-ok"), port, HttpMethod::Get);
+    let mut r = hop_req(
+        format!("http://127.0.0.1:{port}/dl-ok"),
+        port,
+        HttpMethod::Get,
+    );
     r.dest = HopDest::File {
         path: dst_path.to_string_lossy().into_owned(),
     };
@@ -1038,7 +1099,11 @@ fn verify_direct_file_upload_range_and_download() {
 
     // 4. Non-2xx file download must NOT clobber existing file.
     let (tx, rx) = mpsc::channel();
-    let mut r = hop_req(format!("http://127.0.0.1:{port}/dl-404"), port, HttpMethod::Get);
+    let mut r = hop_req(
+        format!("http://127.0.0.1:{port}/dl-404"),
+        port,
+        HttpMethod::Get,
+    );
     r.dest = HopDest::File {
         path: dst_path.to_string_lossy().into_owned(),
     };
@@ -1118,7 +1183,10 @@ fn verify_background_transfers_and_relaunch() {
 
     // Relaunch a fresh backend on the same store dir and confirm it rediscovers "tx-dl-1".
     let reopened = open_transfers(dir.join("store")).unwrap();
-    let found = reopened.status("tx-dl-1").unwrap().expect("persisted transfer");
+    let found = reopened
+        .status("tx-dl-1")
+        .unwrap()
+        .expect("persisted transfer");
     assert_eq!(found.state, TransferState::Completed);
     assert_eq!(found.bytes_done, expected.len() as u64);
     assert!(reopened.list().unwrap().iter().any(|t| t.id == "tx-dl-1"));

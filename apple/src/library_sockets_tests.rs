@@ -182,7 +182,11 @@ fn read_client_ws_frame(reader: &mut BufReader<TcpStream>) -> Option<(u8, Vec<u8
     Some((opcode, data))
 }
 
-fn write_server_ws_frame(writer: &mut TcpStream, opcode: u8, payload: &[u8]) -> std::io::Result<()> {
+fn write_server_ws_frame(
+    writer: &mut TcpStream,
+    opcode: u8,
+    payload: &[u8],
+) -> std::io::Result<()> {
     let mut out = Vec::with_capacity(10 + payload.len());
     out.push(0x80 | (opcode & 0x0F));
     if payload.len() <= 125 {
@@ -261,7 +265,8 @@ fn start_ws_server() -> (u16, Arc<AtomicBool>, std::thread::JoinHandle<()>) {
                             // Send 100 messages immediately to test slow-reader credit gating.
                             for i in 0..100u32 {
                                 let msg = format!("m-{i}");
-                                if write_server_ws_frame(&mut writer, 0x1, msg.as_bytes()).is_err() {
+                                if write_server_ws_frame(&mut writer, 0x1, msg.as_bytes()).is_err()
+                                {
                                     return;
                                 }
                             }
@@ -307,7 +312,8 @@ fn start_ws_server() -> (u16, Arc<AtomicBool>, std::thread::JoinHandle<()>) {
 }
 
 #[test]
-fn live_url_session_websockets_verify_headers_subprotocols_messages_pings_close_backpressure_and_100_sockets() {
+fn live_url_session_websockets_verify_headers_subprotocols_messages_pings_close_backpressure_and_100_sockets(
+) {
     let hooks = load_swift_socket_hooks();
     let (port, stop, server) = start_ws_server();
     let client = open_client(hooks).unwrap();
@@ -432,7 +438,10 @@ fn live_url_session_websockets_verify_headers_subprotocols_messages_pings_close_
         other => panic!("expected m-0, got {other:?}"),
     }
     std::thread::sleep(Duration::from_millis(100));
-    assert!(rx.try_recv().is_err(), "delivered 2nd message with 0 remaining credits!");
+    assert!(
+        rx.try_recv().is_err(),
+        "delivered 2nd message with 0 remaining credits!"
+    );
     client.drop_socket(2);
 
     // 3. 100 simultaneous open sockets on ONE pool!

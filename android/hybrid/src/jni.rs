@@ -71,8 +71,6 @@ mod app_http;
 mod app_library;
 #[cfg(all(exact_app_library, exact_app_http))]
 mod app_library_http;
-#[cfg(all(exact_app_library, exact_app_sockets))]
-mod app_library_sockets;
 #[cfg(all(
     exact_app_library,
     any(
@@ -84,6 +82,8 @@ mod app_library_sockets;
     )
 ))]
 mod app_library_services;
+#[cfg(all(exact_app_library, exact_app_sockets))]
+mod app_library_sockets;
 #[cfg(all(target_os = "android", feature = "clipboard-writer"))]
 mod clipboard;
 #[cfg(exact_dynamic_colours)]

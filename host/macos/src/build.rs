@@ -22,26 +22,25 @@ pub(crate) mod symbols;
 use publish::{copy_dir_recursive, directory_bytes};
 
 pub use crate::links::emit_links;
-use crate::package::{self, MacosPackage, ReleaseOptions, run_tool};
+use crate::package::{self, run_tool, MacosPackage, ReleaseOptions};
 pub use crate::select::{
-    SelectedPlan, macos_target_triple, select_for_plan, swift_defines, swift_target_triple,
+    macos_target_triple, select_for_plan, swift_defines, swift_target_triple, SelectedPlan,
 };
-use crate::{MacosAppConfig, MacosBuildOptions, MacosProduct, plist::render_plan_plist, select};
+use crate::{plist::render_plan_plist, select, MacosAppConfig, MacosBuildOptions, MacosProduct};
 use exact_apple_tool::{
     build::{
-        EmbeddedSwift,
-        account_origin::{ACCOUNT_SIGNING_REMEDY, Account},
+        account_origin::{Account, ACCOUNT_SIGNING_REMEDY},
         app_code, build_target_core_archive,
         build_target_origin_archive_with_options as build_origin,
         build_target_world_archive_with_options as build_world, clipboard, compile_macos_release,
         core_archive_recipe, delivery, draws_with_gpu, link_swift_product,
         native_views::{local, reuse},
         prebuilt::compile_clock_object,
-        uniform_archive,
+        uniform_archive, EmbeddedSwift,
     },
     reject_if, root, run_swift, sdk_tool, strings,
 };
-use exact_diag::{Diagnostic, Range, ids};
+use exact_diag::{ids, Diagnostic, Range};
 use exact_plan::Plan;
 use sha2::{Digest, Sha256};
 use std::{
@@ -152,9 +151,8 @@ macro_rules! apple_tool {
 mod dev;
 use dev::preview_links;
 pub use dev::{
-    Preview, build_dev_generation_observing, build_dev_launch, build_dev_selection,
-    build_or_stamp_dev_host, build_or_stamp_dev_host_generation, dev_host_cache_key,
-    preview_recipe_args,
+    build_dev_generation_observing, build_dev_launch, build_dev_selection, build_or_stamp_dev_host,
+    build_or_stamp_dev_host_generation, dev_host_cache_key, preview_recipe_args, Preview,
 };
 
 pub(super) fn resolve(path: &Path) -> Result<PathBuf, String> {
@@ -266,6 +264,16 @@ use swift_job::{development_flags, swift_driver, swift_job_flags, write_host_hea
 /// Select the AppKit presenters for a host that links a native session.
 /// Use this target's scene headers. UIKit can omit tables that AppKit reads.
 pub fn embedded_swift(app: &Path, plan: &Plan, out: &Path) -> Result<EmbeddedSwift, String> {
+    embedded_swift_mapped(app, plan, None, out)
+}
+
+/// Supply the app's source map to validate file drag grants.
+pub fn embedded_swift_mapped(
+    app: &Path,
+    plan: &Plan,
+    map: Option<&contract::SourceMap>,
+    out: &Path,
+) -> Result<EmbeddedSwift, String> {
     EmbeddedSwift::check_inputs(app, plan)?;
     let config = MacosAppConfig::load(app)?;
     config.validate_workspace(plan)?;
@@ -279,20 +287,41 @@ pub fn embedded_swift(app: &Path, plan: &Plan, out: &Path) -> Result<EmbeddedSwi
     exact_core_link::dynamic_images(exact_core_plan::StyleColumn::Web)
         .admit_appkit(plan)?
         .require_supported()?;
-    let mut sources = host_sources(&selected, out, false);
-    sources.extend(crate::launch::sources(app, &config.launch)?);
-    fs::create_dir_all(out).map_err(|e| format!("create {}: {e}", out.display()))?;
-    let delegate = sources
-        .iter_mut()
-        .find(|path| path.ends_with("App.swift"))
-        .ok_or("missing AppKit delegate")?;
-    *delegate = exact_apple_tool::build::embedded_delegate(delegate, out)?;
-    write_host_headers(out, &selected, emit_links(&selected), false)?;
-    Ok(EmbeddedSwift {
-        sources,
-        defines: crate::select::swift_conditions(&selected)
-            .map(str::to_owned)
-            .collect(),
+    if app.join("app.ts").is_file() {
+        if exact_core_plan::has_app_sources(plan) {
+            let widgets = exact_apple_tool::mac_widgets::select(app, plan)?;
+            crate::calls::compile_mapped(plan, app, map, &config, false, true, widgets.as_ref())
+                .map_err(|e| e.message)?;
+        }
+    } else if app.join("app.ibc").is_file() {
+        EmbeddedSwift::read_bytecode(&app.join("app.ibc"), plan)?;
+    }
+    let documents = crate::reader::documents(plan, app, false)?;
+    let mut resources = EmbeddedSwift::bundle_resources(plan, map, documents)?;
+    if exact_apple_stamp::vectors::needed(plan) {
+        resources.insert(
+            "vectors.bin".into(),
+            exact_apple_stamp::vectors::bake_appkit(plan).map_err(|e| e.to_string())?,
+        );
+    }
+    EmbeddedSwift::generate(out, |out| {
+        let mut sources = host_sources(&selected, out, false);
+        sources.extend(crate::launch::sources(app, &config.launch)?);
+
+        let delegate = sources
+            .iter_mut()
+            .find(|path| path.ends_with("App.swift"))
+            .ok_or("missing AppKit delegate")?;
+        *delegate = exact_apple_tool::build::embedded_delegate(delegate, out)?;
+        write_host_headers(out, &selected, emit_links(&selected), false)?;
+        Ok(EmbeddedSwift {
+            resources,
+            sources,
+            rustflags: selected.archive_plan.embedded_rustflags(),
+            defines: crate::select::swift_conditions(&selected)
+                .map(str::to_owned)
+                .collect(),
+        })
     })
 }
 
@@ -981,7 +1010,9 @@ fn build_compiled(
     swift_args.extend(package_links);
     swift_args.extend(path_args([clock_o, archive]));
     if let Some(code) = code.as_ref().filter(|_| options.release) {
-        swift_args.extend(path_args(code.objects(true)?));
+        let (objs, flags) = code.objects_with_flags(true)?;
+        swift_args.extend(path_args(objs));
+        swift_args.extend(flags);
     }
     let archives = update_archive.into_iter().chain(world_archive);
     swift_args.extend(path_args(archives.chain(uniform_archive)));

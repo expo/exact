@@ -1,0 +1,20 @@
+// Laser S gap stub for `background` (LLP 1279 D1, step 5).
+use exact_app
+use exact_types
+
+const EXACT_SOURCES = "scheduleWork, readWork, cancelWork, bgTick"
+
+record App:
+	_unused: u32
+
+fn scheduleWork(edit app: App, call: u64):
+	exact_fail(call, "E_UNSUPPORTED", "background gap in Laser S")
+
+fn readWork(edit app: App, call: u64):
+	exact_fail(call, "E_UNSUPPORTED", "background gap in Laser S")
+
+fn cancelWork(edit app: App, call: u64):
+	exact_fail(call, "E_UNSUPPORTED", "background gap in Laser S")
+
+fn bgTick(edit app: App, call: u64):
+	exact_fail(call, "E_UNSUPPORTED", "background gap in Laser S")

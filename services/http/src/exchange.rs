@@ -32,7 +32,9 @@ pub enum HopBody {
     Bytes(Arc<[u8]>),
     /// Incremental request body pushed via [`AsyncHttpClient::push_body`].
     /// `length` is `Some(n)` for a known-length stream, or `None` for chunked / HTTP/2 streaming.
-    Stream { length: Option<u64> },
+    Stream {
+        length: Option<u64>,
+    },
     /// Direct upload from a local file path (`[start, start + length)` or to EOF when `None`).
     File {
         path: String,

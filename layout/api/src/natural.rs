@@ -170,6 +170,7 @@ fn reads_percent_within(
     &NodeInfo {
         style: node_s,
         children,
+        has_text,
         ..
     }: &NodeInfo<'_>,
     axis: usize,
@@ -226,8 +227,10 @@ fn reads_percent_within(
             return true;
         }
         let in_flow = |s: &BoxStyle| s.display != Display::None && crate::in_flow(s);
+        // Words of the column's own are an item beside it.
         let full = keeps_height
             && counted
+            && !has_text
             && keeps_item_full(node_s)
             && is_full_height(cs)
             && children.iter().filter(|&&c| in_flow(tree.style(c))).count() == 1;

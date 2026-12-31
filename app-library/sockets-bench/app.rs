@@ -92,7 +92,8 @@ fn log_platform(report: &str) {
         use std::ffi::c_char;
         unsafe extern "C" {
             fn dlopen(filename: *const c_char, flag: i32) -> *mut std::ffi::c_void;
-            fn dlsym(handle: *mut std::ffi::c_void, symbol: *const c_char) -> *mut std::ffi::c_void;
+            fn dlsym(handle: *mut std::ffi::c_void, symbol: *const c_char)
+                -> *mut std::ffi::c_void;
         }
         let lib = dlopen(c"liblog.so".as_ptr(), 1);
         if !lib.is_null() {
@@ -154,7 +155,10 @@ async fn run_verify(base: &str, ws_base: &str) -> Result<String, Error> {
         bytes += chunk.len();
     }
     if hcount < 300 {
-        return Err(Error::code("E_HDR", format!("expected >=300 headers, got {hcount}")));
+        return Err(Error::code(
+            "E_HDR",
+            format!("expected >=300 headers, got {hcount}"),
+        ));
     }
 
     // 2. Streaming upload + file upload + file download.
@@ -164,7 +168,10 @@ async fn run_verify(base: &str, ws_base: &str) -> Result<String, Error> {
         let _ = tx.send(b"upload").await;
         tx.close();
     });
-    let up = http::post(format!("{base}/upload")).body_stream(body).send().await?;
+    let up = http::post(format!("{base}/upload"))
+        .body_stream(body)
+        .send()
+        .await?;
     let up_text = String::from_utf8_lossy(&up.body).into_owned();
 
     files::private::write("bench_probe.bin", b"0123456789abcdef").await?;
@@ -480,7 +487,9 @@ fn serve_conn(stream: TcpStream) {
 
         let res = match path {
             "/1b" => writer.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nx"),
-            "/small" => writer.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\nsmall-bytes"),
+            "/small" => {
+                writer.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\nsmall-bytes")
+            }
             "/slow300" => {
                 std::thread::sleep(std::time::Duration::from_millis(300));
                 writer.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\ns")
@@ -652,8 +661,16 @@ fn b64(bytes: &[u8]) -> String {
         let n = (b0 << 16) | (b1 << 8) | b2;
         out.push(T[((n >> 18) & 63) as usize] as char);
         out.push(T[((n >> 12) & 63) as usize] as char);
-        out.push(if c.len() > 1 { T[((n >> 6) & 63) as usize] as char } else { '=' });
-        out.push(if c.len() > 2 { T[(n & 63) as usize] as char } else { '=' });
+        out.push(if c.len() > 1 {
+            T[((n >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if c.len() > 2 {
+            T[(n & 63) as usize] as char
+        } else {
+            '='
+        });
     }
     out
 }

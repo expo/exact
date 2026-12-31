@@ -163,7 +163,10 @@ typealias ListPlacementRow = (sequence: UInt32, input_epoch: UInt32, kind: UInt3
     swift_sources!(swift; selected.archive_plan.images && selected.symbol_replace => [
         include_str!("../swift/SymbolReplace.swift")
     ]);
-    swift_sources!(swift; selected.archive_plan.images && selected.symbol_paint => [
+    swift_sources!(swift; selected.archive_plan.images && selected.symbol_modes => [
+        include_str!("../../../apple/image-pipeline/SymbolModes.swift")
+    ]);
+    swift_sources!(swift; selected.archive_plan.images && (selected.symbol_paint || selected.symbol_modes) => [
         exact_scene_images::SYMBOL_INK_SWIFT,
         include_str!("../../../apple/image-pipeline/SymbolPaint.swift")
     ]);
@@ -247,6 +250,18 @@ let macKeyFlags = SceneFlag.fieldKey
         } else {
             "exact_session_viewport_cover(session)".to_owned()
         };
+        let worker_sidebar = selected.sidebar_list && selected.worker_engine;
+        swift_sources!(header; worker_sidebar => ["uint32_t exact_worker_sidebar_size(void *);\n"]);
+        swift_sources!(swift;
+            worker_sidebar => [r#"@MainActor private func macSidebarSceneSize(_ host: SessionView) -> UInt32 {
+  host.session.map(exact_worker_sidebar_size) ?? 0
+}
+"#];
+            selected.sidebar_list && !worker_sidebar => [r#"@MainActor private func macSidebarSceneSize(_ host: SessionView) -> UInt32 {
+  host.sidebarLists.sampledSize
+}
+"#];
+        );
         swift.push_str(&format!(
             "func openingViewportCover(_ session: UnsafeMutableRawPointer) -> Bool {{ {opening} }}\n"
         ));
@@ -453,6 +468,7 @@ private func macVerticalToolbar(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     let list_keys = selected.list_keys();
     swift_sources!(swift; list_keys => [include_str!("../swift/ListKeys.swift")]
         else r#"@inline(__always) func focusMacList(_ row: SceneControlView) {}
+@inline(__always) func macSelectionRow(_ scene: Snapshot, _ id: UInt32) -> Bool { false }
 @inline(__always) func macListKeyView(_ view: NSView) -> NSView? { nil }
 @inline(__always) func macListTabOrigin(_ view: NSView) -> UInt32? { nil }
 @inline(__always) func macListKeyNode(_ focused: NSResponder?) -> UInt32? { nil }

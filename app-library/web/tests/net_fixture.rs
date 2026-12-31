@@ -31,7 +31,10 @@ impl App for NetApp {
                         chunks += 1;
                     }
                     if chunks < 2 {
-                        return Err(Error::code("E_TEST", format!("expected multi-chunk stream, got {chunks}")));
+                        return Err(Error::code(
+                            "E_TEST",
+                            format!("expected multi-chunk stream, got {chunks}"),
+                        ));
                     }
                     Ok(Answer::Value(Value::Number(total as f64)))
                 }
@@ -112,12 +115,22 @@ impl App for NetApp {
                     ws.send_text("hello ws").await?;
                     let m1 = match ws.recv().await? {
                         Some(socket::Message::Text(t)) => t,
-                        other => return Err(Error::code("E_TEST", format!("expected text, got {other:?}"))),
+                        other => {
+                            return Err(Error::code(
+                                "E_TEST",
+                                format!("expected text, got {other:?}"),
+                            ))
+                        }
                     };
                     ws.send_binary(vec![1, 2, 3, 4]).await?;
                     let m2 = match ws.recv().await? {
                         Some(socket::Message::Binary(b)) => b,
-                        other => return Err(Error::code("E_TEST", format!("expected binary, got {other:?}"))),
+                        other => {
+                            return Err(Error::code(
+                                "E_TEST",
+                                format!("expected binary, got {other:?}"),
+                            ))
+                        }
                     };
                     ws.close(4001, "bye-web").await?;
                     let close = ws

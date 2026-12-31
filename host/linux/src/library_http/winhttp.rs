@@ -767,8 +767,10 @@ impl AsyncHttpClient for WinHttpClient {
                                 Ok(n) => n,
                                 Err(_) => {
                                     if !has_header(&req.headers, "content-length") {
-                                        extra_headers
-                                            .push(("Content-Length".into(), upload_len.to_string()));
+                                        extra_headers.push((
+                                            "Content-Length".into(),
+                                            upload_len.to_string(),
+                                        ));
                                     }
                                     WINHTTP_IGNORE_REQUEST_TOTAL_LENGTH
                                 }
@@ -1115,7 +1117,11 @@ impl AsyncHttpClient for WinHttpClient {
             req.deadline_ns.store(0, Ordering::Release);
             req.cancelled.store(true, Ordering::Release);
             req.finished.store(true, Ordering::Release);
-            let _ = req.on_event.lock().unwrap_or_else(|e| e.into_inner()).take();
+            let _ = req
+                .on_event
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take();
             {
                 let mut io = req.io.lock().unwrap_or_else(|e| e.into_inner());
                 if let DestIo::File { staging, .. } = &mut io.dest {
@@ -1138,7 +1144,11 @@ impl Drop for WinHttpClient {
             req.deadline_ns.store(0, Ordering::Release);
             req.cancelled.store(true, Ordering::Release);
             req.finished.store(true, Ordering::Release);
-            let _ = req.on_event.lock().unwrap_or_else(|e| e.into_inner()).take();
+            let _ = req
+                .on_event
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take();
             req.close_handle();
         }
         {
@@ -1335,7 +1345,8 @@ unsafe extern "system" fn status_callback(
             let Some(h_req) = state.current_handle() else {
                 return;
             };
-            let ok = unsafe { WinHttpReadData(h_req, buf_ptr.cast(), want as u32, ptr::null_mut()) };
+            let ok =
+                unsafe { WinHttpReadData(h_req, buf_ptr.cast(), want as u32, ptr::null_mut()) };
             if ok == 0 {
                 let err = unsafe { GetLastError() };
                 state.finish_with(HopEvent::Failed(map_error(state, err)));

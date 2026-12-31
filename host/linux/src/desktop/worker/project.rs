@@ -68,6 +68,8 @@ pub(super) struct Pictures<'a> {
     pub nests: bool,
     pub drawings: HashMap<u32, vector::Graphic>,
     pub photos: HashMap<u32, raster::Photo>,
+    #[cfg(feature = "videos")]
+    pub videos: Option<&'a api::videos::Sources>,
     pub images: &'a [exact_core_engine::ImageNodeRow],
 }
 
@@ -152,6 +154,8 @@ pub(super) fn project<const MOTION: bool>(
         nests,
         mut drawings,
         mut photos,
+        #[cfg(feature = "videos")]
+        videos,
         images,
     }: Pictures<'_>,
     #[cfg(feature = "world-trial")] receipt: &mut Receipt,
@@ -280,7 +284,7 @@ pub(super) fn project<const MOTION: bool>(
         // coordinate space, so no widget in it can attach above the aside.
         let pane = sidebar_root.filter(|_| in_sidebar.get());
         let pane_root = Some(node) == pane;
-        if meta.semantic_tag.as_deref() == Some("dialog") {
+        if companion.modal_box(node) {
             in_dialog = true;
             if top == Some(node) {
                 let motion = meta.motion.take().filter(|_| MOTION);
@@ -333,6 +337,11 @@ pub(super) fn project<const MOTION: bool>(
                 .and_then(api::symbol)
         };
         let mut symbol = icon(node);
+        // The picture of a video is its poster.
+        #[cfg(feature = "videos")]
+        let poster = (kind == Kind::Video)
+            .then(|| photos.remove(&node))
+            .flatten();
         let mut photo = photos.remove(&node);
         let mut graphic = drawings.remove(&node);
         let clips = scene.row::<exact_scene::ClipRect>(node).is_some();
@@ -661,11 +670,14 @@ pub(super) fn project<const MOTION: bool>(
             }
             #[cfg(feature = "videos")]
             Kind::Video => {
-                video = video::Packet::read(host.engine, scene, companion, node);
-                if video.is_none() {
+                video = videos.and_then(|videos| {
+                    video::Packet::read(host.engine, scene, companion, node, videos)
+                });
+                let Some(packet) = &mut video else {
                     unsupported = Some(kind);
                     return false;
-                }
+                };
+                packet.poster = poster;
                 String::new()
             }
             Kind::Scroll => {
@@ -681,7 +693,10 @@ pub(super) fn project<const MOTION: bool>(
                     extent.1,
                 );
                 compiled |= program.is_some();
-                let across = host.engine.reports_scroll_x(node);
+                let opens = host.engine.display_opens_at_end(node);
+                // Only a sideways `scroll` opens at its end. The engine names no axis for one
+                // that nothing reads.
+                let across = host.engine.reports_scroll_x(node) || opens && list.is_none();
                 port = Some(Port {
                     extent,
                     hide_bars: flags & flag::SCROLLBARHIDDEN != 0,
@@ -692,6 +707,11 @@ pub(super) fn project<const MOTION: bool>(
                         host.engine.scroll_quiet_interval(node)
                     },
                     across,
+                    end: End {
+                        opens,
+                        follows: list.is_some_and(|list| list.end_slack > 0.),
+                        page: if across { rect.w } else { rect.h },
+                    },
                     joins_press: host.joins_press,
                     pictured: images.iter().any(|row| row.kind != 2),
                     program,
@@ -880,9 +900,9 @@ pub(super) fn project<const MOTION: bool>(
             use exact_core_engine::recovery::GroupKeys::{Column, Grid, Row};
             let own = || keyed.get_or_init(|| recovery::keyed(scene, companion));
             match role {
-                Role::Toolbar | Role::Grid if own().contains(&node) => None,
+                Role::Toolbar | Role::Grid | Role::Radiogroup if own().contains(&node) => None,
                 Role::Toolbar if authored.state & state::VERTICAL != 0 => Some(Column),
-                Role::Toolbar => Some(Row),
+                Role::Toolbar | Role::Radiogroup => Some(Row),
                 Role::Grid => Some(Grid),
                 _ => None,
             }

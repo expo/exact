@@ -8,9 +8,7 @@
 //! (pauses `POLLIN` whenever caller read credits reach zero).
 
 use exact_service_sockets::{
-    rfc6455::{
-        self, DecodedFrame, FrameDecoder, OP_BINARY, OP_CLOSE, OP_PING, OP_PONG, OP_TEXT,
-    },
+    rfc6455::{self, DecodedFrame, FrameDecoder, OP_BINARY, OP_CLOSE, OP_PING, OP_PONG, OP_TEXT},
     AsyncWebSocketClient, OnWsEvent, SocketOpenRequest, WsEvent, WsFrame, WsMessageKind,
 };
 use ring::rand::{SecureRandom, SystemRandom};
@@ -447,7 +445,13 @@ fn start_connect(
     let spawned = thread::Builder::new()
         .name("exact-ws-dial".into())
         .spawn(move || {
-            let res = dial_tcp(&url, handshake_req, key, protocols, proxy_override.as_deref());
+            let res = dial_tcp(
+                &url,
+                handshake_req,
+                key,
+                protocols,
+                proxy_override.as_deref(),
+            );
             if let Some(tx) = shared_bg
                 .cmd_tx
                 .lock()
@@ -460,7 +464,10 @@ fn start_connect(
         });
     if let Err(e) = spawned {
         if let Some(mut conn) = conns.remove(&id) {
-            fail_conn(&mut conn, format!("cannot start WebSocket connect thread: {e}"));
+            fail_conn(
+                &mut conn,
+                format!("cannot start WebSocket connect thread: {e}"),
+            );
         }
     }
 }
@@ -481,29 +488,30 @@ fn dial_tcp(
         .to_owned();
     let port = parsed.port().unwrap_or(if secure { 443 } else { 80 });
 
-    let (stream, prefetched) = if let Some(proxy_addr) = resolve_ws_proxy(&host, secure, proxy_override) {
-        dial_via_http_connect(&proxy_addr, &host, port)?
-    } else {
-        let addrs: Vec<SocketAddr> = (host.as_str(), port)
-            .to_socket_addrs()
-            .map_err(|e| format!("DNS resolution failed for {host}: {e}"))?
-            .collect();
-        let mut last_err = "no addresses resolved".to_owned();
-        let mut connected = None;
-        for addr in addrs {
-            match TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(15)) {
-                Ok(s) => {
-                    connected = Some(s);
-                    break;
+    let (stream, prefetched) =
+        if let Some(proxy_addr) = resolve_ws_proxy(&host, secure, proxy_override) {
+            dial_via_http_connect(&proxy_addr, &host, port)?
+        } else {
+            let addrs: Vec<SocketAddr> = (host.as_str(), port)
+                .to_socket_addrs()
+                .map_err(|e| format!("DNS resolution failed for {host}: {e}"))?
+                .collect();
+            let mut last_err = "no addresses resolved".to_owned();
+            let mut connected = None;
+            for addr in addrs {
+                match TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(15)) {
+                    Ok(s) => {
+                        connected = Some(s);
+                        break;
+                    }
+                    Err(e) => last_err = e.to_string(),
                 }
-                Err(e) => last_err = e.to_string(),
             }
-        }
-        (
-            connected.ok_or_else(|| format!("WebSocket connect failed: {last_err}"))?,
-            Vec::new(),
-        )
-    };
+            (
+                connected.ok_or_else(|| format!("WebSocket connect failed: {last_err}"))?,
+                Vec::new(),
+            )
+        };
     let _ = stream.set_nodelay(true);
     stream
         .set_nonblocking(true)
@@ -542,7 +550,11 @@ fn resolve_ws_proxy(host: &str, secure: bool, proxy_override: Option<&str>) -> O
     None
 }
 
-fn dial_via_http_connect(proxy: &str, host: &str, port: u16) -> Result<(TcpStream, Vec<u8>), String> {
+fn dial_via_http_connect(
+    proxy: &str,
+    host: &str,
+    port: u16,
+) -> Result<(TcpStream, Vec<u8>), String> {
     let normalized = if proxy.contains("://") {
         proxy.to_owned()
     } else {
@@ -551,8 +563,8 @@ fn dial_via_http_connect(proxy: &str, host: &str, port: u16) -> Result<(TcpStrea
     let parsed = Url::parse(&normalized).map_err(|e| format!("bad proxy URL: {e}"))?;
     let p_host = parsed.host_str().ok_or("proxy has no host")?;
     let p_port = parsed.port().unwrap_or(8080);
-    let mut stream = TcpStream::connect((p_host, p_port))
-        .map_err(|e| format!("proxy connect failed: {e}"))?;
+    let mut stream =
+        TcpStream::connect((p_host, p_port)).map_err(|e| format!("proxy connect failed: {e}"))?;
     let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(15)));
     let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(15)));
     let req = format!("CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n");
@@ -910,7 +922,11 @@ fn drain_frames(rng: &SystemRandom, conn: &mut Conn) {
                     conn.close_sent = true;
                     let payload = rfc6455::encode_close_payload(code, &reason);
                     let mask = random_bytes::<4>(rng);
-                    queue_plain_bytes(conn, rfc6455::encode_client_frame(OP_CLOSE, &payload, mask), 0);
+                    queue_plain_bytes(
+                        conn,
+                        rfc6455::encode_client_frame(OP_CLOSE, &payload, mask),
+                        0,
+                    );
                     pump_write(conn);
                 }
                 conn.terminated = true;
@@ -1121,7 +1137,8 @@ mod tests {
                             if is_multi {
                                 write_server_frame(&mut stream, OP_TEXT, b"held");
                                 while !stop_c.load(Ordering::Relaxed) {
-                                    let _ = stream.set_read_timeout(Some(Duration::from_millis(50)));
+                                    let _ =
+                                        stream.set_read_timeout(Some(Duration::from_millis(50)));
                                     let mut b = [0u8; 1];
                                     match stream.read(&mut b) {
                                         Ok(0) => break,
@@ -1203,7 +1220,9 @@ mod tests {
             },
         );
         match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
-            WsEvent::Sent { seq: 10, ok: true, .. } => {}
+            WsEvent::Sent {
+                seq: 10, ok: true, ..
+            } => {}
             other => panic!("expected Sent(10), got {other:?}"),
         }
 
@@ -1247,7 +1266,9 @@ mod tests {
         while !(saw_sent && saw_pong) {
             assert!(Instant::now() < deadline);
             match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
-                WsEvent::Sent { seq: 11, ok: true, .. } => saw_sent = true,
+                WsEvent::Sent {
+                    seq: 11, ok: true, ..
+                } => saw_sent = true,
                 WsEvent::Message(f) if f.kind == WsMessageKind::Pong => {
                     assert_eq!(f.payload, b"ping!");
                     saw_pong = true;

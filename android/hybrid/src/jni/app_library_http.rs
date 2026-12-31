@@ -201,8 +201,7 @@ impl JniPoolFactory {
             let list_method = get_method(env, local_mgr, b"list\0", b"()[B\0");
             let status_method =
                 get_method(env, local_mgr, b"status\0", b"(Ljava/lang/String;)[B\0");
-            let cancel_method =
-                get_method(env, local_mgr, b"cancel\0", b"(Ljava/lang/String;)Z\0");
+            let cancel_method = get_method(env, local_mgr, b"cancel\0", b"(Ljava/lang/String;)Z\0");
             let close_method = get_method(env, local_mgr, b"close\0", b"()V\0");
             let global_mgr = new_global_ref(env, local_mgr);
             delete_local_ref(env, local_mgr);
@@ -258,12 +257,9 @@ impl AsyncHttpClient for JniPooledClient {
             match &req.body {
                 HopBody::Empty => (BODY_NONE, &[], 0, 0),
                 HopBody::Bytes(b) => (BODY_BYTES, b.as_ref(), 0, b.len() as i64),
-                HopBody::Stream { length } => (
-                    BODY_STREAM,
-                    &[],
-                    0,
-                    length.map(|n| n as i64).unwrap_or(-1),
-                ),
+                HopBody::Stream { length } => {
+                    (BODY_STREAM, &[], 0, length.map(|n| n as i64).unwrap_or(-1))
+                }
                 HopBody::File {
                     path,
                     start,
@@ -710,6 +706,8 @@ pub unsafe extern "C" fn Java_exact_android_LibraryHttpNative_releaseTransfers(
 ) {
     if mgr_ctx != 0 {
         // SAFETY: Matches `Arc::into_raw` in `JniPoolFactory::open_transfers`.
-        drop(Arc::from_raw(mgr_ctx as usize as *const TransferListenerState));
+        drop(Arc::from_raw(
+            mgr_ctx as usize as *const TransferListenerState,
+        ));
     }
 }

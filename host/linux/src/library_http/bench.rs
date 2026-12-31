@@ -353,8 +353,16 @@ fn ws_accept(key: &str) -> String {
         let n = (b0 << 16) | (b1 << 8) | b2;
         out.push(B64[((n >> 18) & 63) as usize] as char);
         out.push(B64[((n >> 12) & 63) as usize] as char);
-        out.push(if c.len() > 1 { B64[((n >> 6) & 63) as usize] as char } else { '=' });
-        out.push(if c.len() > 2 { B64[(n & 63) as usize] as char } else { '=' });
+        out.push(if c.len() > 1 {
+            B64[((n >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if c.len() > 2 {
+            B64[(n & 63) as usize] as char
+        } else {
+            '='
+        });
     }
     out
 }

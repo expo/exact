@@ -15,7 +15,7 @@ use exact_engine_api::{CallFailure, CallFailureKind, Reply};
 use exact_library_session::network::MakeClient;
 #[cfg(exact_app_sockets)]
 use exact_library_session::sockets::MakeSocketClient;
-pub use exact_library_session::{abi, AppLibraries};
+pub use exact_library_session::{abi, AppLibraries, Libraries};
 use std::sync::Arc;
 #[cfg(any(exact_app_http, exact_app_sockets))]
 use std::sync::OnceLock;
@@ -249,8 +249,9 @@ impl Session {
                 exact_app_files,
                 exact_app_background
             ))]
-            let staged_targets: Arc<std::sync::Mutex<Vec<exact_library_session::Replies>>> =
-                Arc::default();
+            let staged_targets: Arc<
+                std::sync::Mutex<Vec<exact_library_session::Replies>>,
+            > = Arc::default();
             libraries.install(app, platform, |grants| {
                 #[cfg(exact_app_http)]
                 let (make_http, http_closes) = {

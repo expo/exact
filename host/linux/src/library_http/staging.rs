@@ -94,7 +94,8 @@ pub fn open_upload_file(
     start: u64,
     length: Option<u64>,
 ) -> Result<(File, u64, u64), String> {
-    let mut file = File::open(Path::new(path)).map_err(|e| format!("open upload file {path}: {e}"))?;
+    let mut file =
+        File::open(Path::new(path)).map_err(|e| format!("open upload file {path}: {e}"))?;
     let meta = file
         .metadata()
         .map_err(|e| format!("stat upload file {path}: {e}"))?;

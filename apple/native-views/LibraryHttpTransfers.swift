@@ -125,7 +125,10 @@ final class LibraryBackgroundTransferManager: NSObject, URLSessionDownloadDelega
     }
   }
 
-  enum StartOutcome { case ok(Data); case err(String) }
+  enum StartOutcome {
+    case ok(Data)
+    case err(String)
+  }
 
   func start(
     id: String,

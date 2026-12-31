@@ -20,18 +20,36 @@ pub(crate) const EV_BODY_WANT: i32 = 3;
 pub(crate) const EV_FILE_DONE: i32 = 4;
 pub(crate) const EV_FAILED: i32 = 5;
 
-#[cfg_attr(not(any(target_os = "android", exact_android_open_url)), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "android", exact_android_open_url)),
+    allow(dead_code)
+)]
 pub(crate) const BODY_NONE: i32 = 0;
-#[cfg_attr(not(any(target_os = "android", exact_android_open_url)), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "android", exact_android_open_url)),
+    allow(dead_code)
+)]
 pub(crate) const BODY_BYTES: i32 = 1;
-#[cfg_attr(not(any(target_os = "android", exact_android_open_url)), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "android", exact_android_open_url)),
+    allow(dead_code)
+)]
 pub(crate) const BODY_STREAM: i32 = 2;
-#[cfg_attr(not(any(target_os = "android", exact_android_open_url)), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "android", exact_android_open_url)),
+    allow(dead_code)
+)]
 pub(crate) const BODY_FILE: i32 = 3;
 
-#[cfg_attr(not(any(target_os = "android", exact_android_open_url)), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "android", exact_android_open_url)),
+    allow(dead_code)
+)]
 pub(crate) const DEST_STREAM: i32 = 0;
-#[cfg_attr(not(any(target_os = "android", exact_android_open_url)), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "android", exact_android_open_url)),
+    allow(dead_code)
+)]
 pub(crate) const DEST_FILE: i32 = 1;
 
 #[cfg_attr(
@@ -75,9 +93,8 @@ impl PoolState {
     }
 
     pub(crate) fn deliver(&self, id: u64, kind: i32, status: u16, data: Vec<u8>, extra: i64) {
-        let terminal = kind == EV_FAILED
-            || kind == EV_FILE_DONE
-            || (kind == EV_CHUNK && extra != 0);
+        let terminal =
+            kind == EV_FAILED || kind == EV_FILE_DONE || (kind == EV_CHUNK && extra != 0);
         let sink = {
             let mut map = self.pending.lock().unwrap_or_else(|e| e.into_inner());
             if terminal {
@@ -255,7 +272,10 @@ pub(crate) fn parse_transfer_update(bytes: &[u8]) -> Option<TransferUpdate> {
             .get("status")
             .and_then(FlatVal::as_u64)
             .and_then(|n| u16::try_from(n).ok()),
-        error: obj.get("error").and_then(FlatVal::as_str).map(str::to_owned),
+        error: obj
+            .get("error")
+            .and_then(FlatVal::as_str)
+            .map(str::to_owned),
     })
 }
 
@@ -294,7 +314,10 @@ fn transfer_info_from_map(obj: &BTreeMap<String, FlatVal>) -> Result<TransferInf
             .get("status")
             .and_then(FlatVal::as_u64)
             .and_then(|n| u16::try_from(n).ok()),
-        error: obj.get("error").and_then(FlatVal::as_str).map(str::to_owned),
+        error: obj
+            .get("error")
+            .and_then(FlatVal::as_str)
+            .map(str::to_owned),
     })
 }
 

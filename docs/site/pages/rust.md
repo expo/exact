@@ -2,7 +2,7 @@
 
 An app's `app.rs` holds Rust functions that Contract calls by name, as it calls the functions of [`app.ts`](typescript.md). Exact compiles the file to machine code for a Mac, an iPhone, an Apple Watch, widgets, Android, Linux and Windows, and to WebAssembly on the web. An app with `app.rs` and no `app.ts` contains no JavaScript engine.
 
-Use it when you want Rust's speed, its types or its crates, or when Rust is the language you prefer. An app can have both files, and each function lives in one of them.
+Use it when you want Rust's speed, its types or its crates, or when Rust is the language you prefer. An app can combine `app.rs` with `app.ts` and other compiled languages such as [`app.c`](c.md), [`app.cpp`](cpp.md), [`app.zig`](zig.md), [`app.lsr`](laser-s.md), and [`app.blood`](blood.md); each source or direct function lives in one file.
 
 `app.rs` changes only with a new release of the app. If a function has to change in an [update over the air](../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates), write that function in `app.ts`.
 
@@ -271,15 +271,66 @@ spawn(async {
 });
 ```
 
-All requests share the system's connections. A server with HTTP/2 answers any number of them on one connection. With HTTP/1.1, each request waits for a free connection: Exact opens up to 100 to a server on a Mac, an iPhone, Linux, Windows and Android 10 and 11, while later Android versions open 6. Work that you `spawn` ends when the app closes or the person signs out.
+All requests share the system's connections. A server with HTTP/2 answers any number of them on one connection. With HTTP/1.1, each request waits for a free connection: Exact opens up to 100 connections per host on macOS, iOS, Linux, Windows, and Android's `HttpURLConnection` pool (while Android `HttpEngine` multiplexes HTTP/2 and HTTP/3). Work that you `spawn` ends when the app closes or the person signs out.
+
+### Stream replies, stream uploads, and transfer files
+
+Call `.open().await?` instead of `.send().await?` to receive the status and headers as soon as they arrive and pull the response body chunk by chunk with backpressure:
+
+```rust
+use exact_app::http;
+
+let mut resp = http::get(STREAM_URL).open().await?;
+let content_type = resp.header("content-type").map(str::to_owned);
+while let Some(chunk) = resp.chunk().await? {
+    process(&chunk);
+}
+```
+
+- **Streaming uploads:** attach `.body_channel()` (chunked transfer encoding on HTTP/1.1, streaming frames on HTTP/2) or `.body_channel_len(total)` to push chunks through `BodySender::send` and `BodySender::finish` on demand. On native hosts, request and response streaming run full-duplex when the server answers while reading; on the web, browser `fetch` requires HTTP/2 or HTTP/3 and half-duplex streaming.
+- **Direct file uploads and downloads:** `.body_file(path)`, `.body_file_range(path, offset, len)`, and `.save_to_file(path).await?` transfer straight between disk and the network without copying bytes through your library (staging downloads to a temporary file and replacing the destination atomically on 2xx). On the web, paths name files in `files::private` (OPFS).
+- **Background transfers:** `http::background_download(id, url, dest)`, `http::background_upload(id, url, src)`, `http::background_transfers()`, `http::background_transfer(id)`, `http::cancel_background_transfer(id)`, and `http::transfer_events()` continue downloads and uploads while the app is suspended (`URLSession` background sessions on Apple, `JobScheduler` on Android, and persistent resuming journals on Linux and Windows). Refused on the web.
 
 ### Allow web pages
 
 On the web, the browser sends the request, so your server must [allow the page's origin](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS). Three more rules apply there:
 
 - A reply that redirects is an error. Request the final address.
-- A reply larger than 16 MiB is an error. Ask the server for the data in smaller parts.
+- A single-buffer `.send()` reply larger than 16 MiB is an error because WebAssembly batches cap at 16 MiB; use `.open().await?` and `.chunk().await?` to stream replies of any length on the web.
 - The web refuses `net.fetch local-network` in an app with `app.rs`. List the origin of each server under `grants` instead.
+
+## WebSockets
+
+Declare each WebSocket origin under `grants` in `app.json` (`"net.websocket wss://chat.example.com"`). Sockets belong to the library opening rather than to one call, carry no fixed socket-count or message-size cap on native hosts, and close automatically when the person signs out or the app reloads:
+
+```rust
+use exact_app::socket::{self, Message};
+
+let sock = socket::connect("wss://chat.example.com/live")
+    .header("X-Client", "exact")
+    .protocol("chat.v1")
+    .await?;
+let (tx, mut rx) = sock.split();
+tx.send_text("hello").await?;
+while let Some(msg) = rx.next().await? {
+    match msg {
+        Message::Text(text) => handle_text(text),
+        Message::Binary(bytes) => handle_bytes(bytes),
+        Message::Ping(payload) => tx.send_pong(payload).await?,
+        Message::Pong(_) => {}
+    }
+}
+tx.close(1000, "done").await?;
+```
+
+- **Backpressure:** `rx.next().await?` grants receive credits on demand so a slow reader pauses reads from the socket without unbounded buffering.
+- **Browser limits on the web:** browser WebSockets refuse custom handshake headers (pass credentials via subprotocols, cookies, or query parameters), handle ping/pong frames internally without exposing application pings, and refuse `net.websocket local-network`.
+
+## TCP, UDP, and your own async runtime
+
+On macOS, iOS, Android, Linux, and Windows, `app.rs` can open raw TCP and UDP clients and servers through `std::net` or an async runtime such as `tokio` in `Cargo.toml`, bridging results into turns with `exact_app::blocking`, `exact_app::channel`, `wake`, and `exact_app::life()` to close or reopen sockets across background transitions. Raw TCP and UDP sockets are refused on the web.
+
+In `app.test.contract`, test streaming HTTP replies with `answer fetch ... parts [text "...", delay 50, text "..."]` and WebSockets with `answer socket "wss://..." protocol "..." { send "...", expect "...", close 4001 "..." }`.
 
 ## Timers, clock and randomness
 
@@ -550,14 +601,16 @@ WidgetKit enforces its own operating-system limits on every widget extension:
 
 ### Answers fixed at build time
 
-For web pages rendered at build time (`render=build` or `web.url_states`) and for first-frame baking, Exact compiles `app.rs` for the build machine and calls its pure sources natively during the build. A source that sends an HTTP request, reads the system clock, or keeps state between calls is never fixed silently: build-time web rendering refuses it with the reason, and native hosts leave it live at runtime.
+For web pages rendered at build time (`render=build` or `web.url_states`), Exact compiles `app.rs` for the build machine and calls its sources during the build. It refuses a source that sends an HTTP request, keeps state between calls, or names a clock such as `SystemTime::now()`. It cannot notice code that asks the system in another way, for example through a crate that reads a file or the time: the page would keep the build machine's answer. Render such a page on the client.
+
+Everywhere else, `app.rs` runs on the person's own device, also when its answers never change.
 
 ### Current limits
 
 Some features do not work with `app.rs` yet, and `exact check` names the one that is in the way:
 
 - collections, signed updates, `dataActor`, and a data-query crate in `rust.module.package` (a drawing-only `export_draw!` crate for a 2D canvas is allowed beside `app.rs`)
-- on an iPhone, also a Rust 3D world and a prebuilt host pack
+- on an iPhone, also a canvas under `surfaces` or `worlds`, a shader canvas, and a prebuilt host pack
 
 On Linux and Windows, apps with `app.rs` (or `app.c`) work with native modules, `copyText`, the uniform renderer, `surfaces`, `iframe`, `event_streams` (SSE and WebSocket), and on Linux also local reminders, live activities, `host.linux.store` document stores, and `host.linux.drawing` canvases; on Windows, single-file portable `--release --out Foo.exe` builds embed the compiled library and need no `clang-cl` when standalone.
 

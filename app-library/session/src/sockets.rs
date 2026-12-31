@@ -4,10 +4,10 @@
 //! private/metadata IP checks through [`exact_service_sockets`], and manages one platform
 //! [`AsyncWebSocketClient`] per opened library with no fixed socket count cap.
 
-use exact_library_carrier::{Replies, ServiceOp, WsEventWire, abi};
+use exact_library_carrier::{abi, Replies, ServiceOp, WsEventWire};
 use exact_service_authority::CapSecSession;
 use exact_service_sockets::{
-    AsyncWebSocketClient, WsEvent, WsFrame, WsMessageKind, admit_websocket, validate_close,
+    admit_websocket, validate_close, AsyncWebSocketClient, WsEvent, WsFrame, WsMessageKind,
 };
 use std::{
     collections::BTreeMap,
@@ -97,8 +97,11 @@ impl SocketsBackend {
                 ) {
                     Ok(a) => a,
                     Err(err) => {
-                        self.replies
-                            .push_ws(opening, socket, WsEventWire::Failed(err.user_message()));
+                        self.replies.push_ws(
+                            opening,
+                            socket,
+                            WsEventWire::Failed(err.user_message()),
+                        );
                         return;
                     }
                 };
@@ -322,7 +325,7 @@ impl crate::services::SocketBackend for SocketsBackend {
 mod tests {
     use super::*;
     use crate::services::ServiceBundle;
-    use exact_library_carrier::{AnswerValue, Carrier, Library, abi};
+    use exact_library_carrier::{abi, AnswerValue, Carrier, Library};
     use exact_service_sockets::{OnWsEvent, SocketOpenRequest, WsOpened};
     use std::cell::RefCell;
     use std::sync::{
@@ -380,7 +383,8 @@ mod tests {
     fn websocket_outlives_opening_call_enforces_grants_and_credit_backpressure() {
         let ws_state = Arc::new(MockWsState::default());
         let st = ws_state.clone();
-        let make_ws: Arc<MakeSocketClient> = Arc::new(move || Ok(Arc::new(MockWsClient(st.clone()))));
+        let make_ws: Arc<MakeSocketClient> =
+            Arc::new(move || Ok(Arc::new(MockWsClient(st.clone()))));
 
         #[derive(Default)]
         struct WsApp {
@@ -453,21 +457,38 @@ mod tests {
 
         // 1. Ungranted origin is refused before touching the transport.
         let (tx, rx) = mpsc::channel();
-        carrier.ask("denied", exact_plan::Value::list(vec![]).to_bytes(), Vec::new(), move |a| {
-            let _ = tx.send(a);
-        });
-        let AnswerValue::Bytes(bytes) = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap().unwrap() else {
+        carrier.ask(
+            "denied",
+            exact_plan::Value::list(vec![]).to_bytes(),
+            Vec::new(),
+            move |a| {
+                let _ = tx.send(a);
+            },
+        );
+        let AnswerValue::Bytes(bytes) = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap()
+            .unwrap()
+        else {
             panic!("bytes");
         };
         let denied_msg = exact_plan::Value::from_bytes(&bytes).unwrap();
-        assert!(denied_msg.as_str().unwrap().contains("denied"), "{denied_msg:?}");
+        assert!(
+            denied_msg.as_str().unwrap().contains("denied"),
+            "{denied_msg:?}"
+        );
         assert!(ws_state.connected.lock().unwrap().is_empty());
 
         // 2. Open socket in one call and verify it outlives that call!
         let (tx, rx) = mpsc::channel();
-        carrier.ask("open", exact_plan::Value::list(vec![]).to_bytes(), Vec::new(), move |a| {
-            let _ = tx.send(a);
-        });
+        carrier.ask(
+            "open",
+            exact_plan::Value::list(vec![]).to_bytes(),
+            Vec::new(),
+            move |a| {
+                let _ = tx.send(a);
+            },
+        );
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while ws_state.connected.lock().unwrap().is_empty() {
             assert!(std::time::Instant::now() < deadline);
@@ -481,22 +502,51 @@ mod tests {
         assert_eq!(req.headers, vec![("X-Auth".into(), "tok".into())]);
         assert_eq!(req.protocols, vec!["chat.v1".to_owned()]);
         // Zero credits granted before anyone calls recv()!
-        assert_eq!(ws_state.credits.lock().unwrap().get(&sock_id).copied().unwrap_or(0), 0);
+        assert_eq!(
+            ws_state
+                .credits
+                .lock()
+                .unwrap()
+                .get(&sock_id)
+                .copied()
+                .unwrap_or(0),
+            0
+        );
         on_ev(WsEvent::Opened(WsOpened {
             protocol: "chat.v1".into(),
             headers: Vec::new(),
         }));
-        let AnswerValue::Bytes(bytes) = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap().unwrap() else {
+        let AnswerValue::Bytes(bytes) = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap()
+            .unwrap()
+        else {
             panic!("bytes");
         };
-        assert_eq!(exact_plan::Value::from_bytes(&bytes).unwrap(), exact_plan::Value::str("chat.v1"));
+        assert_eq!(
+            exact_plan::Value::from_bytes(&bytes).unwrap(),
+            exact_plan::Value::str("chat.v1")
+        );
 
         // 3. Second call uses the kept socket: sends text/binary/ping, pulls 1 credit, closes with 4001.
         let (tx, rx) = mpsc::channel();
-        carrier.ask("exchange", exact_plan::Value::list(vec![]).to_bytes(), Vec::new(), move |a| {
-            let _ = tx.send(a);
-        });
-        while ws_state.credits.lock().unwrap().get(&sock_id).copied().unwrap_or(0) < 1 {
+        carrier.ask(
+            "exchange",
+            exact_plan::Value::list(vec![]).to_bytes(),
+            Vec::new(),
+            move |a| {
+                let _ = tx.send(a);
+            },
+        );
+        while ws_state
+            .credits
+            .lock()
+            .unwrap()
+            .get(&sock_id)
+            .copied()
+            .unwrap_or(0)
+            < 1
+        {
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
@@ -506,7 +556,11 @@ mod tests {
             kind: WsMessageKind::Text,
             payload: b"welcome".to_vec(),
         }));
-        let AnswerValue::Bytes(bytes) = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap().unwrap() else {
+        let AnswerValue::Bytes(bytes) = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap()
+            .unwrap()
+        else {
             panic!("bytes");
         };
         assert_eq!(

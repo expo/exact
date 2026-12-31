@@ -30,8 +30,7 @@ const BODY_FILE: u8 = 3;
 const DEST_STREAM: u8 = 0;
 const DEST_FILE: u8 = 1;
 
-pub type OnHttpEvent =
-    unsafe extern "C" fn(*mut c_void, u64, u8, u16, *const u8, usize, u64);
+pub type OnHttpEvent = unsafe extern "C" fn(*mut c_void, u64, u8, u16, *const u8, usize, u64);
 pub type Release = unsafe extern "C" fn(*mut c_void);
 
 #[repr(C)]
@@ -328,19 +327,18 @@ impl AppleTransferBackend {
 
 impl Drop for AppleTransferBackend {
     fn drop(&mut self) {
-        *self.state.listener.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self
+            .state
+            .listener
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
         unsafe { (self.hooks.close)(self.mgr) };
     }
 }
 
 struct SyncOut(Result<Vec<u8>, String>);
 
-unsafe extern "C" fn capture_sync_out(
-    ctx: *mut c_void,
-    ok: bool,
-    ptr: *const u8,
-    len: usize,
-) {
+unsafe extern "C" fn capture_sync_out(ctx: *mut c_void, ok: bool, ptr: *const u8, len: usize) {
     let slot = unsafe { &mut *ctx.cast::<Option<SyncOut>>() };
     let bytes = if ptr.is_null() || len == 0 {
         Vec::new()
@@ -356,7 +354,11 @@ unsafe extern "C" fn capture_sync_out(
 
 impl BackgroundTransferBackend for AppleTransferBackend {
     fn set_listener(&self, on_update: OnTransferUpdate) {
-        *self.state.listener.lock().unwrap_or_else(|e| e.into_inner()) = Some(on_update);
+        *self
+            .state
+            .listener
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(on_update);
     }
 
     fn start(&self, spec: TransferSpec) -> Result<TransferInfo, String> {
@@ -554,7 +556,7 @@ pub(crate) fn decode_headers(bytes: &[u8]) -> Result<Vec<(String, String)>, Stri
     Ok(pairs)
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, target_os = "macos", exact_app_sockets))]
 #[path = "library_http_bench.rs"]
 mod bench;
 #[cfg(all(test, target_os = "macos"))]

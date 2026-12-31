@@ -108,14 +108,14 @@ impl JniSocketsFactory {
                 drop(Arc::from_raw(ctx_ptr));
                 return Err("Android WebSocket pool failed to open".into());
             }
-            let connect_method =
-                get_method(env, local_pool, b"connect\0", b"(JLjava/nio/ByteBuffer;)V\0");
-            let send_method = get_method(
+            let connect_method = get_method(
                 env,
                 local_pool,
-                b"send\0",
-                b"(JJILjava/nio/ByteBuffer;)V\0",
+                b"connect\0",
+                b"(JLjava/nio/ByteBuffer;)V\0",
             );
+            let send_method =
+                get_method(env, local_pool, b"send\0", b"(JJILjava/nio/ByteBuffer;)V\0");
             let read_method = get_method(env, local_pool, b"read\0", b"(JI)V\0");
             let close_socket_method = get_method(
                 env,
@@ -173,11 +173,7 @@ fn push_str(out: &mut Vec<u8>, s: &str) {
     out.extend_from_slice(s.as_bytes());
 }
 
-fn encode_connect_spec(
-    url: &str,
-    headers: &[(String, String)],
-    protocols: &[String],
-) -> Vec<u8> {
+fn encode_connect_spec(url: &str, headers: &[(String, String)], protocols: &[String]) -> Vec<u8> {
     let mut out = Vec::new();
     push_str(&mut out, url);
     out.extend_from_slice(&(headers.len() as u32).to_le_bytes());

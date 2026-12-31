@@ -1,15 +1,15 @@
 use crate::{
-    Activity, AnswerValue, Asked, Failure, Library, Message, Reply, Request, Services, Table,
-    Token, Waker,
     batch::{self, Events, Work},
     net_ops::{HttpStreamEvent, NetWork},
     service_ops::{ServiceError, ServiceOp, ServiceReply, ServiceWork},
+    Activity, AnswerValue, Asked, Failure, Library, Message, Reply, Request, Services, Table,
+    Token, Waker,
 };
 use exact_library_abi::{Batch, Bytes};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::c_void,
-    sync::{Arc, mpsc::Receiver},
+    sync::{mpsc::Receiver, Arc},
 };
 
 struct Call {
@@ -121,7 +121,8 @@ impl<S: Services> Worker<S> {
             Message::Reply(token, reply) => self.reply(token, reply),
             Message::HttpStream(token, event) => {
                 if let Some(opening) = &mut self.opening {
-                    if opening.number == token.opening && opening.requests.contains_key(&token.request)
+                    if opening.number == token.opening
+                        && opening.requests.contains_key(&token.request)
                     {
                         if event.is_terminal() {
                             opening.requests.remove(&token.request);

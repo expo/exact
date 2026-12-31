@@ -1,0 +1,17 @@
+// Laser S gap stub for `timers` (LLP 1279 D1, step 5).
+use exact_app
+use exact_types
+
+const EXACT_SOURCES = "waitFor, raceTimeout, checkClock"
+
+record App:
+	_unused: u32
+
+fn waitFor(edit app: App, call: u64, ms: f64):
+	exact_fail(call, "E_UNSUPPORTED", "timers gap in Laser S")
+
+fn raceTimeout(edit app: App, call: u64):
+	exact_fail(call, "E_UNSUPPORTED", "timers gap in Laser S")
+
+fn checkClock(edit app: App, call: u64):
+	exact_fail(call, "E_UNSUPPORTED", "timers gap in Laser S")

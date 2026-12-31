@@ -2,7 +2,7 @@
 //! biometric/passcode unlock prompts, and access groups) and hardware-backed keys (Secure
 //! Enclave on Apple, StrongBox/TEE Android Keystore on Android) (LLP 1279 step 5).
 
-use crate::{Error, abi, runtime, value::Value};
+use crate::{abi, runtime, value::Value, Error};
 
 /// When a stored secret may be read relative to device lock state and backups.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -188,7 +188,7 @@ pub async fn delete_with(key: &str, options: &Options) -> Result<(), Error> {
 /// Hardware-backed keys whose private key material never leaves secure hardware.
 pub mod keys {
     use super::{Accessible, UnlockPolicy};
-    use crate::{Error, abi, runtime, value::Value};
+    use crate::{abi, runtime, value::Value, Error};
 
     /// Options for creating or using a hardware key (`P-256`).
     #[derive(Clone, Debug, Default, PartialEq, Eq)]

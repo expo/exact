@@ -1,14 +1,14 @@
 //! The records of a batch (LLP 1279.000 D3).
 use crate::{
-    Reply, Request, Table, Timeout,
     net_ops::{
-        HttpStreamEvent, NetWork, TransferEventWire, WsEventWire, decode_net_work,
-        encode_http_stream_event, encode_transfer_event, encode_ws_event,
+        decode_net_work, encode_http_stream_event, encode_transfer_event, encode_ws_event,
+        HttpStreamEvent, NetWork, TransferEventWire, WsEventWire,
     },
     service_ops::{
-        ClockSample, FileChangeEvent, LifeEvent, ServiceReply, ServiceWork, decode_service_work,
-        encode_clock_record, encode_service_reply,
+        decode_service_work, encode_clock_record, encode_service_reply, ClockSample,
+        FileChangeEvent, LifeEvent, ServiceReply, ServiceWork,
     },
+    Reply, Request, Table, Timeout,
 };
 use exact_library_abi::{self as abi, event, work};
 use exact_plan::Value;
@@ -161,12 +161,7 @@ impl Events {
         self.push_encoded_record(&encoded);
     }
 
-    pub fn http_stream(
-        &mut self,
-        request: u64,
-        ev: HttpStreamEvent,
-        last_handle: &mut u64,
-    ) {
+    pub fn http_stream(&mut self, request: u64, ev: HttpStreamEvent, last_handle: &mut u64) {
         let mut add_view = |table: Table| {
             *last_handle += 1;
             let place = self.views.len() as u64;

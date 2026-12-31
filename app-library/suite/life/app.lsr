@@ -1,0 +1,14 @@
+// Laser S gap stub for `life` (LLP 1279 D1, step 5).
+use exact_app
+use exact_types
+
+const EXACT_SOURCES = "lifeStatus, probeBgTask"
+
+record App:
+	_unused: u32
+
+fn lifeStatus(edit app: App, call: u64):
+	exact_fail(call, "E_UNSUPPORTED", "life gap in Laser S")
+
+fn probeBgTask(edit app: App, call: u64):
+	exact_fail(call, "E_UNSUPPORTED", "life gap in Laser S")

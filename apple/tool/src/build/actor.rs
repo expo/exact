@@ -1,10 +1,10 @@
 //! Standalone products link the selected source into a private archive.
-use super::{BuildAction, Failure, Options, Product, app_bytecode, publication};
+use super::{app_bytecode, publication, BuildAction, Failure, Options, Product};
 use crate::sign::Extensions;
 use exact_apple_stamp::{
-    SdkTarget, StampError,
     plist::Entitlements,
     stamp::{SignBundle, Staged},
+    SdkTarget, StampError,
 };
 use exact_op::{Outcome, Request};
 use serde_json::json;
@@ -50,17 +50,18 @@ pub(super) type Prepare<'a> =
     dyn Fn(&Entitlements, Extensions) -> super::Result<Box<SignBundle>> + 'a;
 
 pub(super) fn signing_error(error: StampError) -> Failure {
-    use exact_diag::{Applicability, Diagnostic, Fix, ids};
+    use exact_diag::{ids, Applicability, Diagnostic, Fix};
     let unsigned = ["exact", "build", "ios", "--sdk", "device", "--unsigned"];
-    Failure::Admission(vec![
-        Diagnostic::new(ids::BUILD_SIGNING_UNAVAILABLE, error.to_string())
-            .lost("No iOS app bundle was produced.")
-            .fix(Fix::command(
-                "Build for external signing",
-                Applicability::PossiblyWrong,
-                unsigned,
-            )),
-    ])
+    Failure::Admission(vec![Diagnostic::new(
+        ids::BUILD_SIGNING_UNAVAILABLE,
+        error.to_string(),
+    )
+    .lost("No iOS app bundle was produced.")
+    .fix(Fix::command(
+        "Build for external signing",
+        Applicability::PossiblyWrong,
+        unsigned,
+    ))])
 }
 
 pub fn link(

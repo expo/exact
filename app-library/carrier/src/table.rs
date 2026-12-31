@@ -21,7 +21,10 @@ impl Drop for BorrowedView {
 
 #[derive(Clone)]
 enum Backing {
-    Owned { words: Arc<Vec<u64>>, length: usize },
+    Owned {
+        words: Arc<Vec<u64>>,
+        length: usize,
+    },
     /// Raw byte buffer for HTTP bodies/chunks and WebSocket payloads without 8-byte IBSL copy.
     Bytes(Arc<[u8]>),
     Borrowed(Arc<BorrowedView>),

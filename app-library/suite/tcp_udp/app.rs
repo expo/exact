@@ -88,7 +88,8 @@ async fn run_udp() -> Result<String, Error> {
         let srv = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|e| e.to_string())?;
         let srv_addr = srv.local_addr().map_err(|e| e.to_string())?;
         let cli = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|e| e.to_string())?;
-        cli.send_to(b"hello-udp", srv_addr).map_err(|e| e.to_string())?;
+        cli.send_to(b"hello-udp", srv_addr)
+            .map_err(|e| e.to_string())?;
         let mut buf = [0u8; 64];
         let (n, peer) = srv.recv_from(&mut buf).map_err(|e| e.to_string())?;
         let mut out = b"udp:".to_vec();

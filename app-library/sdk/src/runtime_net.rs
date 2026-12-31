@@ -337,7 +337,9 @@ impl Runtime {
                     u.want_waker = Some(cx.waker().clone());
                     return Poll::Pending;
                 }
-                let take = (bytes.len() - offset).min(u.want_bytes).min(MAX_UPLOAD_CHUNK);
+                let take = (bytes.len() - offset)
+                    .min(u.want_bytes)
+                    .min(MAX_UPLOAD_CHUNK);
                 u.want_bytes = u.want_bytes.saturating_sub(take);
                 let slice = if offset == 0 && take == bytes.len() {
                     offset = bytes.len();
@@ -442,7 +444,10 @@ impl Runtime {
             net.next_socket
         };
         let state = Rc::new(RefCell::new(WsSocketState::default()));
-        self.net.borrow_mut().sockets.insert(socket_id, state.clone());
+        self.net
+            .borrow_mut()
+            .sockets
+            .insert(socket_id, state.clone());
         let hdrs = headers
             .into_iter()
             .map(|(k, v)| Value::List(vec![Value::Text(k), Value::Text(v)]))
@@ -570,11 +575,12 @@ impl Runtime {
                 (1u32 << (st.fast_streak - 1).min(5)).min(WS_MAX_READ_CREDITS)
             };
             let have = st.messages.len() as u32 + st.in_flight_credits;
-            let want = if st.closed.is_none() && st.failed.is_none() && target > 1 && have < target / 2 {
-                target - have
-            } else {
-                0
-            };
+            let want =
+                if st.closed.is_none() && st.failed.is_none() && target > 1 && have < target / 2 {
+                    target - have
+                } else {
+                    0
+                };
             st.in_flight_credits += want;
             drop(st);
             if want > 0 {
@@ -608,7 +614,13 @@ impl Runtime {
         Poll::Pending
     }
 
-    pub(crate) fn ws_send_close(&self, socket_id: u64, state: &Rc<RefCell<WsSocketState>>, code: u16, reason: String) {
+    pub(crate) fn ws_send_close(
+        &self,
+        socket_id: u64,
+        state: &Rc<RefCell<WsSocketState>>,
+        code: u16,
+        reason: String,
+    ) {
         let send = {
             let mut st = state.borrow_mut();
             if st.close_sent || st.closed.is_some() || st.failed.is_some() {
@@ -685,9 +697,15 @@ impl Runtime {
             let w2 = s.chunk_waker.take();
             let w3 = s.file_waker.take();
             drop(s);
-            if let Some(w) = w1 { w.wake(); }
-            if let Some(w) = w2 { w.wake(); }
-            if let Some(w) = w3 { w.wake(); }
+            if let Some(w) = w1 {
+                w.wake();
+            }
+            if let Some(w) = w2 {
+                w.wake();
+            }
+            if let Some(w) = w3 {
+                w.wake();
+            }
             return true;
         }
         false
@@ -901,9 +919,7 @@ impl Runtime {
                     _ => return None,
                 };
                 let msg = match msg_kind {
-                    abi::ws_kind::TEXT => {
-                        socket::Message::Text(String::from_utf8(payload).ok()?)
-                    }
+                    abi::ws_kind::TEXT => socket::Message::Text(String::from_utf8(payload).ok()?),
                     abi::ws_kind::BINARY => socket::Message::Binary(payload),
                     abi::ws_kind::PING => socket::Message::Ping(payload),
                     abi::ws_kind::PONG => socket::Message::Pong(payload),

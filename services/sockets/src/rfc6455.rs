@@ -191,7 +191,9 @@ pub fn parse_handshake_response(
     let version = parts.next().unwrap_or("");
     let status = parts.next().unwrap_or("");
     if !version.starts_with("HTTP/1.") {
-        return Err(format!("invalid HTTP version in WebSocket handshake: {version}"));
+        return Err(format!(
+            "invalid HTTP version in WebSocket handshake: {version}"
+        ));
     }
     if status != "101" {
         return Err(format!("WebSocket handshake rejected with HTTP {status}"));
@@ -423,7 +425,10 @@ impl FrameDecoder {
                 }
                 OP_TEXT | OP_BINARY => {
                     if self.frag_opcode.is_some() {
-                        return Err((1002, "unexpected data frame inside fragmented message".into()));
+                        return Err((
+                            1002,
+                            "unexpected data frame inside fragmented message".into(),
+                        ));
                     }
                     if fin {
                         let data = payload.to_vec();

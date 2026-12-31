@@ -21,17 +21,8 @@ const WS_BINARY: u8 = 2;
 const WS_PING: u8 = 3;
 const WS_PONG: u8 = 4;
 
-pub type OnWsCallback = unsafe extern "C" fn(
-    *mut c_void,
-    u64,
-    u8,
-    u64,
-    u16,
-    *const u8,
-    usize,
-    *const u8,
-    usize,
-);
+pub type OnWsCallback =
+    unsafe extern "C" fn(*mut c_void, u64, u8, u64, u16, *const u8, usize, *const u8, usize);
 pub type Release = unsafe extern "C" fn(*mut c_void);
 
 #[repr(C)]
@@ -216,11 +207,7 @@ fn push_str(out: &mut Vec<u8>, s: &str) {
     out.extend_from_slice(s.as_bytes());
 }
 
-fn encode_connect_spec(
-    url: &str,
-    headers: &[(String, String)],
-    protocols: &[String],
-) -> Vec<u8> {
+fn encode_connect_spec(url: &str, headers: &[(String, String)], protocols: &[String]) -> Vec<u8> {
     let mut out = Vec::with_capacity(64 + url.len());
     push_str(&mut out, url);
     out.extend_from_slice(&(headers.len() as u32).to_le_bytes());

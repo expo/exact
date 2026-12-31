@@ -25,7 +25,8 @@ func refreshWidget(_ kind: String, at date: Date) -> String? {
       #if EXACT_WIDGET_LIBRARY_HTTP
         return exact_widget_library_refresh_http(
           base, plan.count, exact_app_libraries(), now,
-          openLibraryHTTP, startLibraryHTTP, cancelLibraryHTTP, closeLibraryHTTP, out, write)
+          openLibraryHTTP, startLibraryHTTP, readNextLibraryHTTP, pushBodyLibraryHTTP,
+          cancelLibraryHTTP, closeLibraryHTTP, out, write)
       #else
         return exact_widget_library_refresh(
           base, plan.count, exact_app_libraries(), now, out, write)

@@ -1607,10 +1607,11 @@ is for microphone input.
 use speak, cancelSpeech, speechSynthesisState, SpeechUtteranceInfo, SpeechSynthesisState from "local/speech-synthesis"
 
 component Reader:
+  state voice: string? = none
   resource word = speechSynthesisState() as shape SpeechSynthesisState
   mutation reading as shape SpeechUtteranceInfo
   action tea:
-    send reading = speak(text="🍵を飲む", lang="ja-JP")
+    send reading = speak(text="🍵を飲む", lang="ja-JP", voice=voice)
   action stop:
     cancelSpeech()
   view:
@@ -1621,10 +1622,16 @@ component Reader:
         text `Start ${word.charIndex}, length ${word.charLength}`
 ```
 
+Pass an optional value directly to an optional argument. When `voice`
+holds a voice ID, the reader uses it. When it holds `none`, the reader
+uses the default voice, just as if you had left out `voice`. In TypeScript,
+`speak({ text: "tea", lang: "en-US" })` and the same call with `voice: null`
+both use the default voice.
+
 On iOS, pass `audioSession="ambient"` for autoplay that respects silent
 mode. Use `audioSession="voicePrompt"` for a Listen button that plays
 even in silent mode. To keep the app's usual settings, omit `audioSession`
-in Contract or pass `audioSession: null` in TypeScript. Do this on every
+in Contract or TypeScript. Do this on every
 call outside iOS. On those hosts, `exact check` refuses either policy in
 Contract and literal policies in TypeScript. If TypeScript computes the
 policy at runtime, the provider rejects it with `invalidArgument`.
@@ -1905,6 +1912,34 @@ component App:
   Each action gives the span’s text and its position among all spans.
   For 東京に東京 with a span on each 東 and 京, choose 京 4 to send the
   second 京’s ID to `activated`.
+
+For writing practice, give `hiddenSpans` the span IDs to leave blank.
+Each blank keeps the width of its answer and sends the same ID to
+`activated`. Copy and VoiceOver use `placeholder` once per hidden span
+(default `□`). VoiceOver also gives the span’s position in the action
+name. Choose a placeholder in the learner’s language.
+
+```contract
+derive quiz = [
+  ReadingRun(id="today", base="今日", reading=some("きょう"), spans=[
+    ReadingSpan(id="first", start=0, end=1),
+    ReadingSpan(id="second", start=1, end=2),
+  ]),
+  ReadingRun(id="read", base="読む", reading=none, spans=[
+    ReadingSpan(id="verb", start=0, end=1),
+  ]),
+]
+state blanks: string[] = ["first", "second", "verb"]
+action showFirst:
+  blanks = ["second", "verb"]
+view:
+  column:
+    reading-text runs=quiz revealed=["today"] hiddenSpans=blanks placeholder="空欄" activated=openPart width="100%" min-height=1
+    button "Show first" press=showFirst
+```
+
+Here `きょう` stays over both positions when the first blank becomes 今.
+Only 読 has a span in 読む, so む stays visible.
 
 Keep each character in one run, including any combining marks.
 Split a word where its reading ends. For 食べる, put 食 with the reading

@@ -175,9 +175,10 @@ impl<
                 };
                 binding = next;
             }
-            self.menus.activate(binding);
-            self.project_panes();
-            self.stale = true;
+            if self.menus.activate(binding) {
+                self.project_panes();
+                self.stale = true;
+            }
             return Ok(());
         }
         self.run(node, event)
@@ -557,6 +558,8 @@ impl<
             Some(node) if flags(node) & takes != 0 || self.text_action(node) => Some(node),
             _ => None,
         };
+        #[cfg(feature = "dialogs")]
+        self.start_tab_at(None);
         self.ring = false;
         self.stale |= before != self.painted_focus();
     }

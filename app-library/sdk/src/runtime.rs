@@ -1,6 +1,6 @@
 use crate::{
     __private::{Answer, Answering, App},
-    Error, abi, files, life,
+    abi, files, life,
     random::ChaChaRng,
     table::{bytes, drop_view, AnswerTable, ExactHold, RawTable, SlabBuf},
     timeout::Timeout,
@@ -243,8 +243,8 @@ struct Work {
 mod net;
 #[path = "runtime_services.rs"]
 mod services;
-pub(crate) use net::{HttpStreamState, OpenBody, OpenResponse, UploadChannelState, WsSocketState};
 use net::NetState;
+pub(crate) use net::{HttpStreamState, OpenBody, OpenResponse, UploadChannelState, WsSocketState};
 use services::ClockState;
 
 pub(crate) struct Runtime {

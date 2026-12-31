@@ -174,7 +174,10 @@ export function inspect(html, readRegion) {
         return;
       }
       case 'CallExpression':
-        if (node.callee.name === 'scopeUse' && !['b', 'r'].includes(node.arguments[0]?.value)) otherCacheTag = true;
+        if (node.callee.name === 'scopeUse') {
+          const key = node.arguments[0];
+          if (key?.operator !== '+' || !['b|', 'r|'].includes(key.left?.value)) otherCacheTag = true;
+        }
         if (node.callee.name === 'region') {
           const members = node.arguments[5];
           const hasMembers = node.arguments.some(arg => arg.type === 'SpreadElement') ||

@@ -52,7 +52,7 @@ struct Heard {
 
 impl DialogWidgets {
     /// Report what the dialog itself hears. All dialogs share these widgets.
-    pub(super) fn listen(&self, modal: &worker::Modal, tx: &Sender<Action>) {
+    pub(super) fn listen(&self, modal: &worker::Modal, mounts: &Mounts, tx: &Sender<Action>) {
         let (target, meta) = (modal.target, &modal.meta);
         let ignored = meta.pointer_ignored;
         let last = self.heard.take();
@@ -79,12 +79,19 @@ impl DialogWidgets {
             true => vec![self.content.clone().upcast()],
             false => vec![self.card.clone().upcast(), self.backdrop.clone().upcast()],
         };
+        let queue = || &mounts.pointer.get_or_init(Box::default).queue;
         let attach = |widget: &Widget| {
             if meta.has_hover {
                 let content = self.content.downgrade();
                 let shown = move |_: &Widget, _| Some(content.upgrade()?.upcast());
                 let over = (target, layers::crosses(meta));
-                watch_hover(widget, vec![(over, hovered.clone())], shown, tx.clone());
+                watch_hover(
+                    widget,
+                    vec![(over, hovered.clone())],
+                    queue().clone(),
+                    shown,
+                    tx.clone(),
+                );
             }
             #[cfg(feature = "context-menus")]
             if layers::asks_context(meta) {
@@ -99,6 +106,7 @@ impl DialogWidgets {
                     meta.pointer,
                     over,
                     trail.clone(),
+                    queue(),
                     tx.clone(),
                 );
             }
@@ -411,6 +419,12 @@ fn selection_keys(button: &Button) {
         }
         let current = keys.widget().unwrap();
         let parent = current.parent().unwrap();
+        if current.accessible_role() == Ar::Radio
+            && std::iter::successors(Some(parent.clone()), WidgetExt::parent)
+                .any(|w| w.accessible_role() == Ar::RadioGroup)
+        {
+            return glib::Propagation::Proceed;
+        }
         let mut next = current.clone();
         loop {
             let sibling = if forward {
@@ -577,6 +591,11 @@ pub(super) mod history;
 impl Native {
     pub(super) fn hidden(&self) -> bool {
         self.unseen || self.unread.as_ref().is_some_and(|flag| flag.get())
+    }
+
+    /// Whether other controls can be inside this one.
+    pub fn holds(&self) -> bool {
+        self.content.is_some() || self.scroll.is_some() || self.widget.is::<Fixed>()
     }
 
     pub fn container(&self) -> &Fixed {
@@ -874,7 +893,7 @@ impl Native {
                 true => Some(widget.clone()),
                 false => named(widget.root()?.upcast_ref(), over),
             };
-            watch_hover(&widget, hovered, shown, motion);
+            watch_hover(&widget, hovered, pointer().queue.clone(), shown, motion);
         }
         #[cfg(feature = "commands")]
         if c.meta.pointer.any() {
@@ -888,6 +907,7 @@ impl Native {
                 c.meta.pointer,
                 over,
                 trail,
+                &pointer().queue,
                 contacts.clone(),
             );
         }
@@ -911,6 +931,7 @@ impl Native {
                     hears,
                     contacts::Over::Fixed,
                     pointer().trails.of(owner),
+                    &pointer().queue,
                     context.clone(),
                 );
             }
@@ -1168,7 +1189,7 @@ impl Native {
         }
         #[cfg(feature = "videos")]
         if let Some(view) = w.downcast_ref::<video::View>() {
-            view.apply(c);
+            view.apply(c, sources);
         }
         #[cfg(feature = "uniform")]
         class(uniform::DRAWN, drawn);

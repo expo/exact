@@ -115,15 +115,20 @@ pub(crate) fn compile_mapped(
     let mut elsewhere = config.store_sources.clone();
     let mut uses_app_code = false;
     if config.app_code {
-        let (lang, _) = app_code::detect_for(dir, app_code::Host::Macos)?
+        let langs = app_code::detect_all_for(dir, app_code::Host::Macos)?;
+        let (first_lang, _) = langs
+            .first()
             .ok_or_else(|| "missing compiled app code file".to_owned())?;
-        let file = lang.file_name();
-        if let Some(req) = app_code::capabilities::minimum_os(lang.id(), app_code::Host::Macos) {
-            if config
-                .deployment_target()
-                .is_ok_and(|ver| ver[0] < req.major)
+        let file = first_lang.file_name();
+        for (lang, _) in &langs {
+            if let Some(req) = app_code::capabilities::minimum_os(lang.id(), app_code::Host::Macos)
             {
-                return Err(req.refusal.to_owned().into());
+                if config
+                    .deployment_target()
+                    .is_ok_and(|ver| ver[0] < req.major)
+                {
+                    return Err(req.refusal.to_owned().into());
+                }
             }
         }
         reject_if!(origin || config.store =>
@@ -136,7 +141,10 @@ pub(crate) fn compile_mapped(
             .or_else(|| contract::Manifest::read(dir).ok().map(|m| m.json))
             .unwrap_or(serde_json::Value::Null);
         app_code::check_service_grants(dir, &manifest_json, Some(app_code::Host::Macos))?;
-        let own = app_code::check_sources(dir, lang, &all_sources)?;
+        let own: Vec<String> = app_code::check_all_sources(dir, &all_sources)?
+            .into_iter()
+            .flat_map(|(_, srcs)| srcs)
+            .collect();
         uses_app_code = sources.iter().any(|source| own.contains(source));
         sources.retain(|source| !own.contains(source));
         elsewhere.extend(own);
@@ -242,7 +250,7 @@ pub(crate) fn compile_mapped(
     exact_apple_tool::build::admit_kept("macOS", &bytes, &reserved)
         .map_err(|why| format!("app.ts: {why}"))?;
     if account_actor {
-        exact_apple_tool::build::admit_account_actor(dir, &bytes)?;
+        exact_apple_tool::build::admit_account_actor(&bytes)?;
     }
     let uses_direct = config.app_code && exact_apple_tool::build::app_direct(Some(&bytes));
     Ok(Provider {
@@ -434,6 +442,12 @@ void exact_mac_calls_close(void *);
     } else {
         swift.push_str(exact_apple_tool::build::LIBRARY_HTTP_STUB);
     }
+    let library_sockets = archive.app_code && archive.app_services.sockets;
+    if library_sockets {
+        header.push_str(exact_apple_tool::build::LIBRARY_SOCKETS_HEADER);
+    } else {
+        swift.push_str(exact_apple_tool::build::LIBRARY_SOCKETS_STUB);
+    }
     let library_services = archive.app_code && archive.app_services.any();
     if library_services {
         header.push_str(exact_apple_tool::build::LIBRARY_SERVICES_HEADER);
@@ -448,7 +462,7 @@ void exact_mac_calls_close(void *);
         );
         if archive.app_services.background {
             let http_run = if library_http {
-                "var httpHooks = ExactAppleHttpHooks(open: openLibraryHTTP, start: startLibraryHTTP, cancel: cancelLibraryHTTP, close: closeLibraryHTTP)\n      _ = exactWithAppleFolders(appGroupId: exactLibraryAppGroupId()) { folders in\n        withUnsafePointer(to: &httpHooks) { httpPtr in\n          src.withCString { exact_library_background_run(libs, $0, 25_000, nil, folders, nil, 0, httpPtr) }\n        }\n      }"
+                "var httpHooks = ExactAppleHttpHooks(open: openLibraryHTTP, start: startLibraryHTTP, read_next: readNextLibraryHTTP, push_body: pushBodyLibraryHTTP, cancel: cancelLibraryHTTP, close: closeLibraryHTTP)\n      _ = exactWithAppleFolders(appGroupId: exactLibraryAppGroupId()) { folders in\n        withUnsafePointer(to: &httpHooks) { httpPtr in\n          src.withCString { exact_library_background_run(libs, $0, 25_000, nil, folders, nil, 0, httpPtr) }\n        }\n      }"
             } else {
                 "_ = exactWithAppleFolders(appGroupId: exactLibraryAppGroupId()) { folders in\n        src.withCString { exact_library_background_run(libs, $0, 25_000, nil, folders, nil, 0, nil) }\n      }"
             };

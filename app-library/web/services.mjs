@@ -610,33 +610,6 @@ export function instantiateModule(module, imports) {
     : new WebAssembly.Instance(module, imports);
 }
 
-function decodeExports(bytes, exportSource, exportFunction) {
-  const reader = new Reader(bytes);
-  try {
-    if (reader.u8() !== TAG_LIST) return null;
-    const count = reader.u32();
-    if (count > reader.left()) return null;
-    const result = new Array(count);
-    for (let i = 0; i < count; i++) {
-      if (reader.u8() !== TAG_LIST || reader.u32() !== 3) return null;
-      if (reader.u8() !== TAG_NUMBER) return null;
-      const kind = reader.f64();
-      let isFunction;
-      if (kind === exportSource) isFunction = false;
-      else if (kind === exportFunction) isFunction = true;
-      else return null;
-      if (reader.u8() !== TAG_TEXT) return null;
-      const name = reader.text();
-      if (reader.u8() !== TAG_TEXT) return null;
-      const digest = reader.text();
-      result[i] = Object.freeze({ function: isFunction, name, digest });
-    }
-    return reader.left() === 0 ? Object.freeze(result) : null;
-  } catch {
-    return null;
-  }
-}
-
 function checkModuleShape(module) {
   if (!(module instanceof WebAssembly.Module)) {
     throw new TypeError('expected a WebAssembly.Module');

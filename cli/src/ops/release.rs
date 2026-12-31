@@ -15,6 +15,7 @@ mod sets;
 mod setup;
 #[path = "store.rs"]
 mod store;
+mod swift;
 pub(super) mod windows;
 mod xcode;
 use macos::build_macos;
@@ -22,6 +23,7 @@ pub(super) use macos::build_refusal as macos_refusal;
 pub use push::push;
 pub use setup::*;
 pub use store::publish;
+pub use swift::swift;
 
 use super::check_admit::{self as admit, check_source_fix, source_finding};
 use exact_apple_stamp::classify::{
@@ -1064,15 +1066,15 @@ fn build_mobile(
     let pack = request.string("host-pack").filter(|_| !ios);
     if pack.is_some() {
         if exact_android_tool::app_code::present(&request.cwd) {
-            let message = match exact_android_tool::app_code::detect_for(
+            let message = match exact_android_tool::app_code::detect_all_for(
                 &request.cwd,
                 exact_android_tool::app_code::Host::Android,
             ) {
-                Ok(Some((lang, _))) => format!(
+                Ok(langs) if !langs.is_empty() => format!(
                     "Android cannot use {} with a prebuilt host pack yet; build from an Exact checkout on macOS or Linux without --host-pack.",
-                    lang.file_name()
+                    langs[0].0.file_name()
                 ),
-                Ok(None) => unreachable!(),
+                Ok(_) => unreachable!(),
                 Err(why) => why,
             };
             return Outcome::refused(vec![Diagnostic::new(ids::CHECK_FINDING, message)]);
@@ -1421,6 +1423,7 @@ fn build_web(request: &Request, profile: DistributionProfile, release: bool) -> 
         "permissions_policy",
         "reader_policies",
         "reader_worker",
+        "reader_wasm",
         "local_workers",
     ] {
         if let Some(value) = envelope.result.get(key) {

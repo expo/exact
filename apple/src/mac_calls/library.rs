@@ -166,8 +166,9 @@ impl Libraries {
                 exact_app_files,
                 exact_app_background
             ))]
-            let staged_targets: Arc<std::sync::Mutex<Vec<exact_library_session::Replies>>> =
-                Arc::default();
+            let staged_targets: Arc<
+                std::sync::Mutex<Vec<exact_library_session::Replies>>,
+            > = Arc::default();
 
             self.inner.install(app, &abi::Platform::NONE, |grants| {
                 #[cfg(exact_app_http)]
@@ -264,8 +265,9 @@ impl Libraries {
                             exact_library_session::sockets::SocketsBackend::new(
                                 &grants_owned,
                                 Arc::new(move || {
-                                    let hooks =
-                                        ws_cell.get().ok_or("the host installed no WebSocket pool")?;
+                                    let hooks = ws_cell
+                                        .get()
+                                        .ok_or("the host installed no WebSocket pool")?;
                                     crate::library_sockets::open_client(*hooks)
                                 }),
                                 replies,

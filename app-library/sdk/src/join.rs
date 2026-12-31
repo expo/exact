@@ -1,7 +1,7 @@
 //! Concurrent composition of futures on a library's single turn thread (LLP 1279).
 
 use std::{
-    future::{Future, IntoFuture, poll_fn},
+    future::{poll_fn, Future, IntoFuture},
     pin::Pin,
     sync::{Arc, Mutex},
     task::{Context, Poll, Wake, Waker},

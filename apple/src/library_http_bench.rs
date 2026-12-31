@@ -7,8 +7,8 @@
 //!   CARGO_TARGET_DIR=target/cfg RUSTFLAGS='--cfg exact_app_library --cfg exact_app_http --cfg exact_app_sockets' \
 //!     cargo test --offline --release -p exact-apple-session --lib library_http::bench -- --ignored --nocapture
 
-use super::{ExactLibraryHttpHooks, open_client_from_hooks};
-use crate::library_sockets::{ExactLibrarySocketsHooks, open_client as open_ws_client};
+use super::{open_client_from_hooks, ExactLibraryHttpHooks};
+use crate::library_sockets::{open_client as open_ws_client, ExactLibrarySocketsHooks};
 use exact_grants::{HttpMethod, Origin};
 use exact_service_http::{HopBody, HopDest, HopEvent, HopRequest, HopTimeout};
 use exact_service_sockets::{SocketOpenRequest, WsEvent, WsFrame, WsMessageKind};
@@ -17,7 +17,7 @@ use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const ONE_GIB: usize = 1024 * 1024 * 1024;
@@ -569,7 +569,10 @@ fn bench_macos_exact_vs_direct_urlsession() {
 
     let srv = start_node_h2_server(manifest);
     let port = srv.port;
-    println!("[BENCH] macOS HTTPS/H2+WSS server on port {port} baseline_rss={:.1}MiB", peak_rss_mib());
+    println!(
+        "[BENCH] macOS HTTPS/H2+WSS server on port {port} baseline_rss={:.1}MiB",
+        peak_rss_mib()
+    );
 
     // 1. Direct URLSession baseline.
     let ul_str = ul_file.to_str().unwrap();
@@ -764,7 +767,10 @@ fn bench_macos_exact_vs_direct_urlsession() {
         }),
     );
     rx.recv_timeout(Duration::from_secs(120)).unwrap().unwrap();
-    assert_eq!(String::from_utf8(body_out.lock().unwrap().clone()).unwrap(), format!("{ONE_GIB}"));
+    assert_eq!(
+        String::from_utf8(body_out.lock().unwrap().clone()).unwrap(),
+        format!("{ONE_GIB}")
+    );
     let secs = t0.elapsed().as_secs_f64();
     println!(
         "[BENCH] exact_apple ul_1gb_file={:.3}s ({:.1} MiB/s) rss={:.1}MiB",
@@ -824,7 +830,10 @@ fn bench_macos_exact_vs_direct_urlsession() {
         }),
     );
     rx.recv_timeout(Duration::from_secs(120)).unwrap().unwrap();
-    assert_eq!(String::from_utf8(body_out2.lock().unwrap().clone()).unwrap(), format!("{ONE_GIB}"));
+    assert_eq!(
+        String::from_utf8(body_out2.lock().unwrap().clone()).unwrap(),
+        format!("{ONE_GIB}")
+    );
     let secs = t0.elapsed().as_secs_f64();
     println!(
         "[BENCH] exact_apple ul_1gb_stream={:.3}s ({:.1} MiB/s) rss={:.1}MiB",

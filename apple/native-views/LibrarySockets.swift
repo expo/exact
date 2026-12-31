@@ -1,6 +1,7 @@
 import Foundation
+
 #if EXACT_BENCH_CA
-import Security
+  import Security
 #endif
 
 // Pooled URLSessionWebSocketTask client for compiled app code on Apple hosts (LLP 1279 step 5b).
@@ -90,7 +91,8 @@ final class LibrarySocketsPool: NSObject, URLSessionWebSocketDelegate, @unchecke
       req.addValue(v, forHTTPHeaderField: k)
     }
     if !parsed.protocols.isEmpty {
-      req.setValue(parsed.protocols.joined(separator: ", "), forHTTPHeaderField: "Sec-WebSocket-Protocol")
+      req.setValue(
+        parsed.protocols.joined(separator: ", "), forHTTPHeaderField: "Sec-WebSocket-Protocol")
     }
 
     lock.lock()
@@ -118,7 +120,8 @@ final class LibrarySocketsPool: NSObject, URLSessionWebSocketDelegate, @unchecke
     }
     lock.unlock()
 
-    let data = payload.count > 0 && payload.baseAddress != nil
+    let data =
+      payload.count > 0 && payload.baseAddress != nil
       ? Data(bytes: payload.baseAddress!, count: payload.count)
       : Data()
 
@@ -229,9 +232,11 @@ final class LibrarySocketsPool: NSObject, URLSessionWebSocketDelegate, @unchecke
         if shouldReport {
           if code != .invalid {
             let reason = reasonData.flatMap { String(data: $0, encoding: .utf8) } ?? ""
-            self.emitClosed(id: entry.id, code: UInt16(clamping: code.rawValue), reason: reason, clean: true)
+            self.emitClosed(
+              id: entry.id, code: UInt16(clamping: code.rawValue), reason: reason, clean: true)
           } else if wasOpened {
-            self.emitClosed(id: entry.id, code: 1006, reason: error.localizedDescription, clean: false)
+            self.emitClosed(
+              id: entry.id, code: 1006, reason: error.localizedDescription, clean: false)
           } else {
             self.emitFailed(id: entry.id, message: error.localizedDescription)
           }
@@ -241,7 +246,8 @@ final class LibrarySocketsPool: NSObject, URLSessionWebSocketDelegate, @unchecke
   }
 
   func closeSocket(id: UInt64, code: UInt16, reasonBuf: UnsafeBufferPointer<UInt8>) {
-    let reason = reasonBuf.count > 0 && reasonBuf.baseAddress != nil
+    let reason =
+      reasonBuf.count > 0 && reasonBuf.baseAddress != nil
       ? String(decoding: reasonBuf, as: UTF8.self)
       : ""
     lock.lock()
@@ -296,27 +302,27 @@ final class LibrarySocketsPool: NSObject, URLSessionWebSocketDelegate, @unchecke
 
   // MARK: - URLSessionWebSocketDelegate
 
-#if EXACT_BENCH_CA
-  func urlSession(
-    _ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
-    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
-  ) {
-    if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
-      let trust = challenge.protectionSpace.serverTrust,
-      let caPath = ProcessInfo.processInfo.environment["EXACT_BENCH_CA_DER"],
-      let caData = try? Data(contentsOf: URL(fileURLWithPath: caPath)),
-      let cert = SecCertificateCreateWithData(nil, caData as CFData)
-    {
-      SecTrustSetAnchorCertificates(trust, [cert] as CFArray)
-      SecTrustSetAnchorCertificatesOnly(trust, true)
-      if SecTrustEvaluateWithError(trust, nil) {
-        completionHandler(.useCredential, URLCredential(trust: trust))
-        return
+  #if EXACT_BENCH_CA
+    func urlSession(
+      _ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+      completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+    ) {
+      if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+        let trust = challenge.protectionSpace.serverTrust,
+        let caPath = ProcessInfo.processInfo.environment["EXACT_BENCH_CA_DER"],
+        let caData = try? Data(contentsOf: URL(fileURLWithPath: caPath)),
+        let cert = SecCertificateCreateWithData(nil, caData as CFData)
+      {
+        SecTrustSetAnchorCertificates(trust, [cert] as CFArray)
+        SecTrustSetAnchorCertificatesOnly(trust, true)
+        if SecTrustEvaluateWithError(trust, nil) {
+          completionHandler(.useCredential, URLCredential(trust: trust))
+          return
+        }
       }
+      completionHandler(.performDefaultHandling, nil)
     }
-    completionHandler(.performDefaultHandling, nil)
-  }
-#endif
+  #endif
 
   func urlSession(
     _ session: URLSession, webSocketTask: URLSessionWebSocketTask,
@@ -369,7 +375,8 @@ final class LibrarySocketsPool: NSObject, URLSessionWebSocketDelegate, @unchecke
     byID.removeValue(forKey: entry.id)
     lock.unlock()
     let reasonStr = reason.flatMap { String(data: $0, encoding: .utf8) } ?? ""
-    emitClosed(id: entry.id, code: UInt16(clamping: closeCode.rawValue), reason: reasonStr, clean: true)
+    emitClosed(
+      id: entry.id, code: UInt16(clamping: closeCode.rawValue), reason: reasonStr, clean: true)
   }
 
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {

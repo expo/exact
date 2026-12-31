@@ -27,7 +27,8 @@ pub(super) type GSourceFunc = unsafe extern "C" fn(*mut c_void) -> c_int;
 pub(super) type GUnixFdSourceFunc = unsafe extern "C" fn(c_int, u32, *mut c_void) -> c_int;
 pub(super) type GDestroyNotify = unsafe extern "C" fn(*mut c_void);
 pub(super) type GAsyncReadyCallback = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void);
-pub(super) type SoupHeadersForeach = unsafe extern "C" fn(*const c_char, *const c_char, *mut c_void);
+pub(super) type SoupHeadersForeach =
+    unsafe extern "C" fn(*const c_char, *const c_char, *mut c_void);
 
 unsafe extern "C" {
     fn dlopen(file: *const c_char, flags: c_int) -> *mut c_void;
@@ -97,7 +98,8 @@ pub(super) struct SoupApi {
     pub g_input_stream_read_finish:
         unsafe extern "C" fn(*mut c_void, *mut c_void, *mut *mut GError) -> isize,
     pub g_unix_input_stream_new: unsafe extern "C" fn(c_int, c_int) -> *mut c_void,
-    pub g_tls_file_database_new: unsafe extern "C" fn(*const c_char, *mut *mut GError) -> *mut c_void,
+    pub g_tls_file_database_new:
+        unsafe extern "C" fn(*const c_char, *mut *mut GError) -> *mut c_void,
     // libsoup-3.0
     pub soup_session_new_with_options: unsafe extern "C" fn(*const c_char, ...) -> *mut c_void,
     pub soup_session_abort: unsafe extern "C" fn(*mut c_void),
@@ -119,7 +121,8 @@ pub(super) struct SoupApi {
     pub soup_message_get_status: unsafe extern "C" fn(*mut c_void) -> u32,
     pub soup_message_get_request_headers: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
     pub soup_message_get_response_headers: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
-    pub soup_message_headers_append: unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char),
+    pub soup_message_headers_append:
+        unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char),
     pub soup_message_headers_foreach:
         unsafe extern "C" fn(*mut c_void, SoupHeadersForeach, *mut c_void),
     pub soup_message_set_request_body:

@@ -904,6 +904,34 @@ file = "app.c"
 compiled = true
 
 [[language]]
+id = "cpp"
+variant = "Cpp"
+label = "C++"
+file = "app.cpp"
+compiled = true
+
+[[language]]
+id = "zig"
+variant = "Zig"
+label = "Zig"
+file = "app.zig"
+compiled = true
+
+[[language]]
+id = "laser"
+variant = "Laser"
+label = "Laser S"
+file = "app.lsr"
+compiled = true
+
+[[language]]
+id = "blood"
+variant = "Blood"
+label = "Blood"
+file = "app.blood"
+compiled = true
+
+[[language]]
 id = "swift"
 variant = "Swift"
 label = "Swift"
@@ -1051,6 +1079,46 @@ web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.c w
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
 windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
 
+[capability.cells.cpp]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_cpp_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_cpp_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_langs_tests.rs::watch_and_widgets_link_and_run_c_cpp_zig_laser_and_blood"] }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_cpp_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.cpp works on the web in dev, release, coexistence with app.ts, and live edit/error recovery"] }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
+
+[capability.cells.zig]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_zig_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_zig_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_langs_tests.rs::watch_and_widgets_link_and_run_c_cpp_zig_laser_and_blood"] }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_zig_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.zig works on the web in dev, release, coexistence with app.ts, and live edit/error recovery"] }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
+
+[capability.cells.laser]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_laser_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_laser_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_langs_tests.rs::watch_and_widgets_link_and_run_c_cpp_zig_laser_and_blood"] }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_laser_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.lsr works on the web in dev, release, coexistence with app.ts, and live edit/error recovery"] }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+
+[capability.cells.blood]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_blood_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_blood_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_langs_tests.rs::watch_and_widgets_link_and_run_c_cpp_zig_laser_and_blood"] }
+android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
+web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.blood works on the web in dev, release, coexistence with app.ts, and live edit/error recovery"] }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
+
 [capability.cells.swift]
 hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::swift_executor_stays_on_turn_thread_and_wakes_from_other_threads"] }
 macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::releases_link_rust_c_and_swift_with_grants_hide_other_names_and_open_cleanly"] }
@@ -1112,6 +1180,46 @@ web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.c w
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
 windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
 
+[capability.cells.cpp]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_cpp_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_cpp_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_langs_tests.rs::watch_and_widgets_link_and_run_c_cpp_zig_laser_and_blood"] }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_cpp_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.cpp works on the web in dev, release, coexistence with app.ts, and live edit/error recovery"] }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
+
+[capability.cells.zig]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_zig_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_zig_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_langs_tests.rs::watch_and_widgets_link_and_run_c_cpp_zig_laser_and_blood"] }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_zig_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.zig works on the web in dev, release, coexistence with app.ts, and live edit/error recovery"] }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
+
+[capability.cells.laser]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_laser_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_laser_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_langs_tests.rs::watch_and_widgets_link_and_run_c_cpp_zig_laser_and_blood"] }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_laser_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.lsr works on the web in dev, release, coexistence with app.ts, and live edit/error recovery"] }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+
+[capability.cells.blood]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_blood_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_blood_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_langs_tests.rs::watch_and_widgets_link_and_run_c_cpp_zig_laser_and_blood"] }
+android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
+web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.blood works on the web in dev, release, coexistence with app.ts, and live edit/error recovery"] }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
+
 [capability.cells.swift]
 hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::many_calls_at_once_can_each_send_several_requests"] }
 macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::releases_link_rust_c_and_swift_with_grants_hide_other_names_and_open_cleanly"] }
@@ -1170,6 +1278,46 @@ ios = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a
 watchos = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_write_waits_for_its_reply_and_delays_no_other_call"] }
 android = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_write_waits_for_its_reply_and_delays_no_other_call"] }
 web = { status = "works", tests = ["app-library/web/tests/carrier.test.mjs::a write waits for its reply and delays no other call"] }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
+
+[capability.cells.cpp]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_cpp_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_cpp_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_langs_tests.rs::watch_and_widgets_link_and_run_c_cpp_zig_laser_and_blood"] }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_cpp_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.cpp works on the web in dev, release, coexistence with app.ts, and live edit/error recovery"] }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
+
+[capability.cells.zig]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_zig_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_zig_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_langs_tests.rs::watch_and_widgets_link_and_run_c_cpp_zig_laser_and_blood"] }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_zig_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.zig works on the web in dev, release, coexistence with app.ts, and live edit/error recovery"] }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
+
+[capability.cells.laser]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_laser_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_laser_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_langs_tests.rs::watch_and_widgets_link_and_run_c_cpp_zig_laser_and_blood"] }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_laser_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.lsr works on the web in dev, release, coexistence with app.ts, and live edit/error recovery"] }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+
+[capability.cells.blood]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_blood_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_blood_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_langs_tests.rs::watch_and_widgets_link_and_run_c_cpp_zig_laser_and_blood"] }
+android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
+web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.blood works on the web in dev, release, coexistence with app.ts, and live edit/error recovery"] }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
 windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
 
@@ -1246,6 +1394,46 @@ web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.c w
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end", "host/linux/src/library_http/tests.rs::live_desktop_pool_verifies_reuse_redirects_writes_timeouts_and_cancel"] }
 windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end", "host/linux/src/library_http/tests.rs::live_desktop_pool_verifies_reuse_redirects_writes_timeouts_and_cancel"] }
 
+[capability.cells.cpp]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_cpp_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_cpp_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_langs_tests.rs::watch_and_widgets_link_and_run_c_cpp_zig_laser_and_blood"] }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_cpp_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.cpp works on the web in dev, release, coexistence with app.ts, and live edit/error recovery"] }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
+
+[capability.cells.zig]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_zig_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_zig_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_langs_tests.rs::watch_and_widgets_link_and_run_c_cpp_zig_laser_and_blood"] }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_zig_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.zig works on the web in dev, release, coexistence with app.ts, and live edit/error recovery"] }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
+
+[capability.cells.laser]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_laser_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_laser_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_langs_tests.rs::watch_and_widgets_link_and_run_c_cpp_zig_laser_and_blood"] }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_laser_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.lsr works on the web in dev, release, coexistence with app.ts, and live edit/error recovery"] }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+
+[capability.cells.blood]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_blood_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_blood_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_langs_tests.rs::watch_and_widgets_link_and_run_c_cpp_zig_laser_and_blood"] }
+android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
+web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.blood works on the web in dev, release, coexistence with app.ts, and live edit/error recovery"] }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
+
 [capability.cells.swift]
 hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_dropped_call_sends_no_more_of_its_requests"] }
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_dropped_call_sends_no_more_of_its_requests"] }
@@ -1302,14 +1490,54 @@ linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_sessio
 windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
 
 [capability.cells.c]
-hostless = { status = "refused", sentence = "app.c cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-macos = { status = "refused", sentence = "app.c cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-ios = { status = "refused", sentence = "app.c cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-watchos = { status = "refused", sentence = "app.c cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-android = { status = "refused", sentence = "app.c cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-web = { status = "refused", sentence = "app.c cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-linux = { status = "refused", sentence = "app.c cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-windows = { status = "refused", sentence = "app.c cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
+hostless = { status = "works", tests = ["app-library/build/src/typed_c_tests.rs::c_table_builder_matches_golden_bytes_and_json_roundtrips_with_rfc6901_paths", "app-library/build/src/typed_c_tests.rs::c_check_catches_signature_errors_and_code_c_compiles_siblings_archives_and_flags"] }
+macos = { status = "works", tests = ["host/macos/src/calls_tests.rs::direct_only_and_unused_source_app_rs_stay_used_and_non_rust_direct_is_refused"] }
+ios = { status = "works", tests = ["cli/src/ops/check_app_code_tests.rs::all_hosts_accept_direct_functions_in_check"] }
+watchos = { status = "refused", sentence = "The watch entry cannot run app.ts; direct functions require app.ts." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::check_android_refuses_unsupported_combinations_with_actionable_sentences"] }
+web = { status = "works", tests = ["web/src/app_data_direct_tests.rs::web_direct_functions_run_survive_memory_grow_and_refuse_mismatched_wasm_on_open"] }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
+
+[capability.cells.cpp]
+hostless = { status = "works", tests = ["app-library/build/src/typed_cpp_tests.rs::cpp_table_builder_matches_golden_bytes_json_paths_and_exception_barrier", "app-library/build/src/typed_cpp_tests.rs::cpp_check_catches_signature_errors_and_code_cpp_compiles_siblings_archives_and_flags"] }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_cpp_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_cpp_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "refused", sentence = "The watch entry cannot run app.ts; direct functions require app.ts." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_cpp_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works", tests = ["cli/tests/app_code_suite.rs::cpp_guide_example_and_mixed_rust_cpp_ts_pass_hostless_and_web"] }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
+
+[capability.cells.zig]
+hostless = { status = "works", tests = ["app-library/build/src/typed_zig_tests.rs::zig_table_builder_matches_golden_bytes_json_paths_and_direct_entry", "app-library/build/src/typed_zig_tests.rs::zig_code_config_named_module_sibling_and_check_all"] }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_zig_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_zig_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "refused", sentence = "The watch entry cannot run app.ts; direct functions require app.ts." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_zig_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works", tests = ["cli/tests/app_code_langs.rs::zig_guide_example_and_mixed_rust_zig_ts_pass_hostless_and_web"] }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
+
+[capability.cells.laser]
+hostless = { status = "works", tests = ["app-library/build/src/typed_laser_tests.rs::laser_table_builder_matches_golden_bytes_json_paths_direct_and_trap_barrier", "app-library/build/src/typed_laser_tests.rs::laser_code_config_sibling_and_check_all"] }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_laser_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_laser_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "refused", sentence = "The watch entry cannot run app.ts; direct functions require app.ts." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_laser_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works", tests = ["cli/tests/app_code_langs.rs::laser_guide_example_and_mixed_rust_laser_ts_pass_hostless_and_web"] }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+
+[capability.cells.blood]
+hostless = { status = "works", tests = ["app-library/build/src/typed_blood_tests.rs::blood_table_builder_matches_golden_bytes_json_paths_direct_and_trap_barrier", "app-library/build/src/typed_blood_tests.rs::blood_code_config_sibling_check_all_and_android_refusal"] }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_blood_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_blood_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "refused", sentence = "The watch entry cannot run app.ts; direct functions require app.ts." }
+android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
+web = { status = "works", tests = ["cli/tests/app_code_langs.rs::blood_guide_example_and_mixed_rust_blood_ts_pass_hostless_and_web"] }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
 
 [capability.cells.swift]
 hostless = { status = "refused", sentence = "app.swift cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
@@ -1380,6 +1608,46 @@ web = { status = "works", tests = ["app-library/web/tests/carrier.test.mjs::a li
 linux = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
 windows = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
 
+[capability.cells.cpp]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_cpp_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_cpp_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_langs_tests.rs::watch_and_widgets_link_and_run_c_cpp_zig_laser_and_blood"] }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_cpp_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works" }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
+
+[capability.cells.zig]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_zig_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_zig_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_langs_tests.rs::watch_and_widgets_link_and_run_c_cpp_zig_laser_and_blood"] }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_zig_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works" }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
+
+[capability.cells.laser]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_laser_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_laser_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_langs_tests.rs::watch_and_widgets_link_and_run_c_cpp_zig_laser_and_blood"] }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_laser_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works" }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+
+[capability.cells.blood]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_blood_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_blood_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_langs_tests.rs::watch_and_widgets_link_and_run_c_cpp_zig_laser_and_blood"] }
+android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
+web = { status = "works" }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
+
 [capability.cells.swift]
 hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::read_range_slices_in_place_on_swift", "app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_table_that_is_kept_twice_stays_until_both_are_released", "app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
@@ -1440,6 +1708,46 @@ android = { status = "works", tests = ["app-library/carrier/tests/shared/suite.r
 web = { status = "works" }
 linux = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_thread_answers_from_a_kept_table"] }
 windows = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_thread_answers_from_a_kept_table"] }
+
+[capability.cells.cpp]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["app-library/build/tests/table_asan/main.rs::c_and_cpp_zero_copy_tables_pass_under_asan_and_werror", "apple/tool/src/build/app_code_tests.rs::app_cpp_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_cpp_links_and_bundles_on_macos_and_ios", "apple/tool/src/build/widgets/declared_tests.rs::ios_widget_links_and_runs_c_cpp_zig_laser_and_blood"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_langs_tests.rs::watch_and_widgets_link_and_run_c_cpp_zig_laser_and_blood"] }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_cpp_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works" }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
+
+[capability.cells.zig]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["app-library/build/tests/table_asan/main.rs::zig_zero_copy_tables_pass_under_asan", "apple/tool/src/build/app_code_tests.rs::app_zig_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_zig_links_and_bundles_on_macos_and_ios", "apple/tool/src/build/widgets/declared_tests.rs::ios_widget_links_and_runs_c_cpp_zig_laser_and_blood"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_langs_tests.rs::watch_and_widgets_link_and_run_c_cpp_zig_laser_and_blood"] }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_zig_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works" }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
+
+[capability.cells.laser]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["app-library/build/tests/table_asan/main.rs::laser_and_blood_zero_copy_tables_drop_and_trap_without_leaks", "apple/tool/src/build/app_code_tests.rs::app_laser_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_laser_links_and_bundles_on_macos_and_ios", "apple/tool/src/build/widgets/declared_tests.rs::ios_widget_links_and_runs_c_cpp_zig_laser_and_blood"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_langs_tests.rs::watch_and_widgets_link_and_run_c_cpp_zig_laser_and_blood"] }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_laser_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works" }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+
+[capability.cells.blood]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["app-library/build/tests/table_asan/main.rs::laser_and_blood_zero_copy_tables_drop_and_trap_without_leaks", "apple/tool/src/build/app_code_tests.rs::app_blood_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_blood_links_and_bundles_on_macos_and_ios", "apple/tool/src/build/widgets/declared_tests.rs::ios_widget_links_and_runs_c_cpp_zig_laser_and_blood"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_langs_tests.rs::watch_and_widgets_link_and_run_c_cpp_zig_laser_and_blood"] }
+android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
+web = { status = "works" }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
 
 [capability.cells.swift]
 hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_table_that_is_kept_twice_stays_until_both_are_released"] }
@@ -1506,6 +1814,46 @@ web = { status = "refused", sentence = "WebAssembly caps each turn batch at 16 M
 linux = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
 windows = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
 
+[capability.cells.cpp]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["app-library/build/tests/table_asan/main.rs::c_and_cpp_zero_copy_tables_pass_under_asan_and_werror", "apple/tool/src/build/app_code_tests.rs::app_cpp_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_cpp_links_and_bundles_on_macos_and_ios", "apple/tool/src/build/widgets/declared_tests.rs::ios_widget_links_and_runs_c_cpp_zig_laser_and_blood"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_langs_tests.rs::watch_and_widgets_link_and_run_c_cpp_zig_laser_and_blood"] }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_cpp_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "refused", sentence = "WebAssembly caps each turn batch at 16 MiB; tables larger than 16 MiB work on native hosts and in TypeScript." }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
+
+[capability.cells.zig]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["app-library/build/tests/table_asan/main.rs::zig_zero_copy_tables_pass_under_asan", "apple/tool/src/build/app_code_tests.rs::app_zig_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_zig_links_and_bundles_on_macos_and_ios", "apple/tool/src/build/widgets/declared_tests.rs::ios_widget_links_and_runs_c_cpp_zig_laser_and_blood"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_langs_tests.rs::watch_and_widgets_link_and_run_c_cpp_zig_laser_and_blood"] }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_zig_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "refused", sentence = "WebAssembly caps each turn batch at 16 MiB; tables larger than 16 MiB work on native hosts and in TypeScript." }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
+
+[capability.cells.laser]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["app-library/build/tests/table_asan/main.rs::laser_and_blood_zero_copy_tables_drop_and_trap_without_leaks", "apple/tool/src/build/app_code_tests.rs::app_laser_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_laser_links_and_bundles_on_macos_and_ios", "apple/tool/src/build/widgets/declared_tests.rs::ios_widget_links_and_runs_c_cpp_zig_laser_and_blood"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_langs_tests.rs::watch_and_widgets_link_and_run_c_cpp_zig_laser_and_blood"] }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_laser_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "refused", sentence = "WebAssembly caps each turn batch at 16 MiB; tables larger than 16 MiB work on native hosts and in TypeScript." }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+
+[capability.cells.blood]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["app-library/build/tests/table_asan/main.rs::laser_and_blood_zero_copy_tables_drop_and_trap_without_leaks", "apple/tool/src/build/app_code_tests.rs::app_blood_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_blood_links_and_bundles_on_macos_and_ios", "apple/tool/src/build/widgets/declared_tests.rs::ios_widget_links_and_runs_c_cpp_zig_laser_and_blood"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_langs_tests.rs::watch_and_widgets_link_and_run_c_cpp_zig_laser_and_blood"] }
+android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
+web = { status = "refused", sentence = "WebAssembly caps each turn batch at 16 MiB; tables larger than 16 MiB work on native hosts and in TypeScript." }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
+
 [capability.cells.swift]
 hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::native_batches_and_kept_tables_have_no_16_mib_or_256_mib_cap", "app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::native_batches_and_kept_tables_have_no_16_mib_or_256_mib_cap"] }
@@ -1571,6 +1919,46 @@ web = { status = "works" }
 linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services for compiled app code are not wired yet." }
 windows = { status = "gap", date = "2026-12-30", reason = "Windows desktop host services for compiled app code are not wired yet." }
 
+[capability.cells.cpp]
+hostless = { status = "gap", date = "2026-12-30", reason = "C++ helper for timers, clock, and random is not written yet; use app.rs or app.c." }
+macos = { status = "gap", date = "2026-12-30", reason = "C++ helper for timers, clock, and random is not written yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "C++ helper for timers, clock, and random is not written yet; use app.rs or app.c." }
+watchos = { status = "gap", date = "2026-12-30", reason = "C++ helper for timers, clock, and random is not written yet; use app.rs or app.c." }
+android = { status = "gap", date = "2026-12-30", reason = "C++ helper for timers, clock, and random is not written yet; use app.rs or app.c." }
+web = { status = "gap", date = "2026-12-30", reason = "C++ helper for timers, clock, and random is not written yet; use app.rs or app.c." }
+linux = { status = "gap", date = "2026-12-30", reason = "C++ helper for timers, clock, and random is not written yet; use app.rs or app.c." }
+windows = { status = "gap", date = "2026-12-30", reason = "C++ helper for timers, clock, and random is not written yet; use app.rs or app.c." }
+
+[capability.cells.zig]
+hostless = { status = "gap", date = "2026-12-30", reason = "Zig helper for timers, clock, and random is not written yet; use app.rs or app.c." }
+macos = { status = "gap", date = "2026-12-30", reason = "Zig helper for timers, clock, and random is not written yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "Zig helper for timers, clock, and random is not written yet; use app.rs or app.c." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Zig helper for timers, clock, and random is not written yet; use app.rs or app.c." }
+android = { status = "gap", date = "2026-12-30", reason = "Zig helper for timers, clock, and random is not written yet; use app.rs or app.c." }
+web = { status = "gap", date = "2026-12-30", reason = "Zig helper for timers, clock, and random is not written yet; use app.rs or app.c." }
+linux = { status = "gap", date = "2026-12-30", reason = "Zig helper for timers, clock, and random is not written yet; use app.rs or app.c." }
+windows = { status = "gap", date = "2026-12-30", reason = "Zig helper for timers, clock, and random is not written yet; use app.rs or app.c." }
+
+[capability.cells.laser]
+hostless = { status = "gap", date = "2026-12-30", reason = "Laser S helper for timers, clock, and random is not written yet; use app.rs or app.c." }
+macos = { status = "gap", date = "2026-12-30", reason = "Laser S helper for timers, clock, and random is not written yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "Laser S helper for timers, clock, and random is not written yet; use app.rs or app.c." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Laser S helper for timers, clock, and random is not written yet; use app.rs or app.c." }
+android = { status = "gap", date = "2026-12-30", reason = "Laser S helper for timers, clock, and random is not written yet; use app.rs or app.c." }
+web = { status = "gap", date = "2026-12-30", reason = "Laser S helper for timers, clock, and random is not written yet; use app.rs or app.c." }
+linux = { status = "gap", date = "2026-12-30", reason = "Laser S helper for timers, clock, and random is not written yet; use app.rs or app.c." }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+
+[capability.cells.blood]
+hostless = { status = "gap", date = "2026-12-30", reason = "Blood helper for timers, clock, and random is not written yet; use app.rs or app.c." }
+macos = { status = "gap", date = "2026-12-30", reason = "Blood helper for timers, clock, and random is not written yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "Blood helper for timers, clock, and random is not written yet; use app.rs or app.c." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Blood helper for timers, clock, and random is not written yet; use app.rs or app.c." }
+android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
+web = { status = "gap", date = "2026-12-30", reason = "Blood helper for timers, clock, and random is not written yet; use app.rs or app.c." }
+linux = { status = "gap", date = "2026-12-30", reason = "Blood helper for timers, clock, and random is not written yet; use app.rs or app.c." }
+windows = { status = "gap", date = "2026-12-30", reason = "Blood helper for timers, clock, and random is not written yet; use app.rs or app.c." }
+
 [capability.cells.swift]
 hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::swift_executor_stays_on_turn_thread_and_wakes_from_other_threads"] }
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::swift_executor_stays_on_turn_thread_and_wakes_from_other_threads"] }
@@ -1631,6 +2019,46 @@ android = { status = "works", tests = ["android/hybrid/src/library_services_test
 web = { status = "works" }
 linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services for compiled app code are not wired yet." }
 windows = { status = "gap", date = "2026-12-30", reason = "Windows desktop host services for compiled app code are not wired yet." }
+
+[capability.cells.cpp]
+hostless = { status = "gap", date = "2026-12-30", reason = "C++ helper for app life events is not written yet; use app.rs or app.c." }
+macos = { status = "gap", date = "2026-12-30", reason = "C++ helper for app life events is not written yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "C++ helper for app life events is not written yet; use app.rs or app.c." }
+watchos = { status = "gap", date = "2026-12-30", reason = "C++ helper for app life events is not written yet; use app.rs or app.c." }
+android = { status = "gap", date = "2026-12-30", reason = "C++ helper for app life events is not written yet; use app.rs or app.c." }
+web = { status = "gap", date = "2026-12-30", reason = "C++ helper for app life events is not written yet; use app.rs or app.c." }
+linux = { status = "gap", date = "2026-12-30", reason = "C++ helper for app life events is not written yet; use app.rs or app.c." }
+windows = { status = "gap", date = "2026-12-30", reason = "C++ helper for app life events is not written yet; use app.rs or app.c." }
+
+[capability.cells.zig]
+hostless = { status = "gap", date = "2026-12-30", reason = "Zig helper for app life events is not written yet; use app.rs or app.c." }
+macos = { status = "gap", date = "2026-12-30", reason = "Zig helper for app life events is not written yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "Zig helper for app life events is not written yet; use app.rs or app.c." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Zig helper for app life events is not written yet; use app.rs or app.c." }
+android = { status = "gap", date = "2026-12-30", reason = "Zig helper for app life events is not written yet; use app.rs or app.c." }
+web = { status = "gap", date = "2026-12-30", reason = "Zig helper for app life events is not written yet; use app.rs or app.c." }
+linux = { status = "gap", date = "2026-12-30", reason = "Zig helper for app life events is not written yet; use app.rs or app.c." }
+windows = { status = "gap", date = "2026-12-30", reason = "Zig helper for app life events is not written yet; use app.rs or app.c." }
+
+[capability.cells.laser]
+hostless = { status = "gap", date = "2026-12-30", reason = "Laser S helper for app life events is not written yet; use app.rs or app.c." }
+macos = { status = "gap", date = "2026-12-30", reason = "Laser S helper for app life events is not written yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "Laser S helper for app life events is not written yet; use app.rs or app.c." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Laser S helper for app life events is not written yet; use app.rs or app.c." }
+android = { status = "gap", date = "2026-12-30", reason = "Laser S helper for app life events is not written yet; use app.rs or app.c." }
+web = { status = "gap", date = "2026-12-30", reason = "Laser S helper for app life events is not written yet; use app.rs or app.c." }
+linux = { status = "gap", date = "2026-12-30", reason = "Laser S helper for app life events is not written yet; use app.rs or app.c." }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+
+[capability.cells.blood]
+hostless = { status = "gap", date = "2026-12-30", reason = "Blood helper for app life events is not written yet; use app.rs or app.c." }
+macos = { status = "gap", date = "2026-12-30", reason = "Blood helper for app life events is not written yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "Blood helper for app life events is not written yet; use app.rs or app.c." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Blood helper for app life events is not written yet; use app.rs or app.c." }
+android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
+web = { status = "gap", date = "2026-12-30", reason = "Blood helper for app life events is not written yet; use app.rs or app.c." }
+linux = { status = "gap", date = "2026-12-30", reason = "Blood helper for app life events is not written yet; use app.rs or app.c." }
+windows = { status = "gap", date = "2026-12-30", reason = "Blood helper for app life events is not written yet; use app.rs or app.c." }
 
 [capability.cells.swift]
 hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::swift_executor_stays_on_turn_thread_and_wakes_from_other_threads"] }
@@ -1701,6 +2129,46 @@ web = { status = "refused", sentence = "A web page has no hardware-backed system
 linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services for compiled app code are not wired yet." }
 windows = { status = "gap", date = "2026-12-30", reason = "Windows desktop host services and TPM hardware keys are not wired yet." }
 
+[capability.cells.cpp]
+hostless = { status = "gap", date = "2026-12-30", reason = "C++ helper for secrets and hardware keys is not written yet; use app.rs or app.c." }
+macos = { status = "gap", date = "2026-12-30", reason = "C++ helper for secrets and hardware keys is not written yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "C++ helper for secrets and hardware keys is not written yet; use app.rs or app.c." }
+watchos = { status = "gap", date = "2026-12-30", reason = "C++ helper for secrets and hardware keys is not written yet; use app.rs or app.c." }
+android = { status = "gap", date = "2026-12-30", reason = "C++ helper for secrets and hardware keys is not written yet; use app.rs or app.c." }
+web = { status = "refused", sentence = "A web page has no hardware-backed system secret store; keep secrets on a native host or on your server." }
+linux = { status = "gap", date = "2026-12-30", reason = "C++ helper for secrets and hardware keys is not written yet; use app.rs or app.c." }
+windows = { status = "gap", date = "2026-12-30", reason = "C++ helper for secrets and hardware keys is not written yet; use app.rs or app.c." }
+
+[capability.cells.zig]
+hostless = { status = "gap", date = "2026-12-30", reason = "Zig helper for secrets and hardware keys is not written yet; use app.rs or app.c." }
+macos = { status = "gap", date = "2026-12-30", reason = "Zig helper for secrets and hardware keys is not written yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "Zig helper for secrets and hardware keys is not written yet; use app.rs or app.c." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Zig helper for secrets and hardware keys is not written yet; use app.rs or app.c." }
+android = { status = "gap", date = "2026-12-30", reason = "Zig helper for secrets and hardware keys is not written yet; use app.rs or app.c." }
+web = { status = "refused", sentence = "A web page has no hardware-backed system secret store; keep secrets on a native host or on your server." }
+linux = { status = "gap", date = "2026-12-30", reason = "Zig helper for secrets and hardware keys is not written yet; use app.rs or app.c." }
+windows = { status = "gap", date = "2026-12-30", reason = "Zig helper for secrets and hardware keys is not written yet; use app.rs or app.c." }
+
+[capability.cells.laser]
+hostless = { status = "gap", date = "2026-12-30", reason = "Laser S helper for secrets and hardware keys is not written yet; use app.rs or app.c." }
+macos = { status = "gap", date = "2026-12-30", reason = "Laser S helper for secrets and hardware keys is not written yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "Laser S helper for secrets and hardware keys is not written yet; use app.rs or app.c." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Laser S helper for secrets and hardware keys is not written yet; use app.rs or app.c." }
+android = { status = "gap", date = "2026-12-30", reason = "Laser S helper for secrets and hardware keys is not written yet; use app.rs or app.c." }
+web = { status = "refused", sentence = "A web page has no hardware-backed system secret store; keep secrets on a native host or on your server." }
+linux = { status = "gap", date = "2026-12-30", reason = "Laser S helper for secrets and hardware keys is not written yet; use app.rs or app.c." }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+
+[capability.cells.blood]
+hostless = { status = "gap", date = "2026-12-30", reason = "Blood helper for secrets and hardware keys is not written yet; use app.rs or app.c." }
+macos = { status = "gap", date = "2026-12-30", reason = "Blood helper for secrets and hardware keys is not written yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "Blood helper for secrets and hardware keys is not written yet; use app.rs or app.c." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Blood helper for secrets and hardware keys is not written yet; use app.rs or app.c." }
+android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
+web = { status = "refused", sentence = "A web page has no hardware-backed system secret store; keep secrets on a native host or on your server." }
+linux = { status = "gap", date = "2026-12-30", reason = "Blood helper for secrets and hardware keys is not written yet; use app.rs or app.c." }
+windows = { status = "gap", date = "2026-12-30", reason = "Blood helper for secrets and hardware keys is not written yet; use app.rs or app.c." }
+
 [capability.cells.swift]
 hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::swift_executor_stays_on_turn_thread_and_wakes_from_other_threads"] }
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::swift_executor_stays_on_turn_thread_and_wakes_from_other_threads"] }
@@ -1770,6 +2238,46 @@ web = { status = "works" }
 linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services for compiled app code are not wired yet." }
 windows = { status = "gap", date = "2026-12-30", reason = "Windows desktop host services for compiled app code are not wired yet." }
 
+[capability.cells.cpp]
+hostless = { status = "gap", date = "2026-12-30", reason = "C++ helper for app files and watchers is not written yet; use app.rs or app.c." }
+macos = { status = "gap", date = "2026-12-30", reason = "C++ helper for app files and watchers is not written yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "C++ helper for app files and watchers is not written yet; use app.rs or app.c." }
+watchos = { status = "gap", date = "2026-12-30", reason = "C++ helper for app files and watchers is not written yet; use app.rs or app.c." }
+android = { status = "gap", date = "2026-12-30", reason = "C++ helper for app files and watchers is not written yet; use app.rs or app.c." }
+web = { status = "gap", date = "2026-12-30", reason = "C++ helper for app files and watchers is not written yet; use app.rs or app.c." }
+linux = { status = "gap", date = "2026-12-30", reason = "C++ helper for app files and watchers is not written yet; use app.rs or app.c." }
+windows = { status = "gap", date = "2026-12-30", reason = "C++ helper for app files and watchers is not written yet; use app.rs or app.c." }
+
+[capability.cells.zig]
+hostless = { status = "gap", date = "2026-12-30", reason = "Zig helper for app files and watchers is not written yet; use app.rs or app.c." }
+macos = { status = "gap", date = "2026-12-30", reason = "Zig helper for app files and watchers is not written yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "Zig helper for app files and watchers is not written yet; use app.rs or app.c." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Zig helper for app files and watchers is not written yet; use app.rs or app.c." }
+android = { status = "gap", date = "2026-12-30", reason = "Zig helper for app files and watchers is not written yet; use app.rs or app.c." }
+web = { status = "gap", date = "2026-12-30", reason = "Zig helper for app files and watchers is not written yet; use app.rs or app.c." }
+linux = { status = "gap", date = "2026-12-30", reason = "Zig helper for app files and watchers is not written yet; use app.rs or app.c." }
+windows = { status = "gap", date = "2026-12-30", reason = "Zig helper for app files and watchers is not written yet; use app.rs or app.c." }
+
+[capability.cells.laser]
+hostless = { status = "gap", date = "2026-12-30", reason = "Laser S helper for app files and watchers is not written yet; use app.rs or app.c." }
+macos = { status = "gap", date = "2026-12-30", reason = "Laser S helper for app files and watchers is not written yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "Laser S helper for app files and watchers is not written yet; use app.rs or app.c." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Laser S helper for app files and watchers is not written yet; use app.rs or app.c." }
+android = { status = "gap", date = "2026-12-30", reason = "Laser S helper for app files and watchers is not written yet; use app.rs or app.c." }
+web = { status = "gap", date = "2026-12-30", reason = "Laser S helper for app files and watchers is not written yet; use app.rs or app.c." }
+linux = { status = "gap", date = "2026-12-30", reason = "Laser S helper for app files and watchers is not written yet; use app.rs or app.c." }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+
+[capability.cells.blood]
+hostless = { status = "gap", date = "2026-12-30", reason = "Blood helper for app files and watchers is not written yet; use app.rs or app.c." }
+macos = { status = "gap", date = "2026-12-30", reason = "Blood helper for app files and watchers is not written yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "Blood helper for app files and watchers is not written yet; use app.rs or app.c." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Blood helper for app files and watchers is not written yet; use app.rs or app.c." }
+android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
+web = { status = "gap", date = "2026-12-30", reason = "Blood helper for app files and watchers is not written yet; use app.rs or app.c." }
+linux = { status = "gap", date = "2026-12-30", reason = "Blood helper for app files and watchers is not written yet; use app.rs or app.c." }
+windows = { status = "gap", date = "2026-12-30", reason = "Blood helper for app files and watchers is not written yet; use app.rs or app.c." }
+
 [capability.cells.swift]
 hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::swift_executor_stays_on_turn_thread_and_wakes_from_other_threads"] }
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::swift_executor_stays_on_turn_thread_and_wakes_from_other_threads"] }
@@ -1835,6 +2343,46 @@ web = { status = "refused", sentence = "A web page cannot wake an app in the bac
 linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services and closed-app background relaunch are not wired yet." }
 windows = { status = "gap", date = "2026-12-30", reason = "Windows desktop host services and closed-app background relaunch are not wired yet." }
 
+[capability.cells.cpp]
+hostless = { status = "gap", date = "2026-12-30", reason = "C++ helper for background tasks is not written yet; use app.rs or app.c." }
+macos = { status = "gap", date = "2026-12-30", reason = "C++ helper for background tasks is not written yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "C++ helper for background tasks is not written yet; use app.rs or app.c." }
+watchos = { status = "gap", date = "2026-12-30", reason = "C++ helper for background tasks is not written yet; use app.rs or app.c." }
+android = { status = "gap", date = "2026-12-30", reason = "C++ helper for background tasks is not written yet; use app.rs or app.c." }
+web = { status = "refused", sentence = "A web page cannot wake an app in the background after the tab closes." }
+linux = { status = "gap", date = "2026-12-30", reason = "C++ helper for background tasks is not written yet; use app.rs or app.c." }
+windows = { status = "gap", date = "2026-12-30", reason = "C++ helper for background tasks is not written yet; use app.rs or app.c." }
+
+[capability.cells.zig]
+hostless = { status = "gap", date = "2026-12-30", reason = "Zig helper for background tasks is not written yet; use app.rs or app.c." }
+macos = { status = "gap", date = "2026-12-30", reason = "Zig helper for background tasks is not written yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "Zig helper for background tasks is not written yet; use app.rs or app.c." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Zig helper for background tasks is not written yet; use app.rs or app.c." }
+android = { status = "gap", date = "2026-12-30", reason = "Zig helper for background tasks is not written yet; use app.rs or app.c." }
+web = { status = "refused", sentence = "A web page cannot wake an app in the background after the tab closes." }
+linux = { status = "gap", date = "2026-12-30", reason = "Zig helper for background tasks is not written yet; use app.rs or app.c." }
+windows = { status = "gap", date = "2026-12-30", reason = "Zig helper for background tasks is not written yet; use app.rs or app.c." }
+
+[capability.cells.laser]
+hostless = { status = "gap", date = "2026-12-30", reason = "Laser S helper for background tasks is not written yet; use app.rs or app.c." }
+macos = { status = "gap", date = "2026-12-30", reason = "Laser S helper for background tasks is not written yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "Laser S helper for background tasks is not written yet; use app.rs or app.c." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Laser S helper for background tasks is not written yet; use app.rs or app.c." }
+android = { status = "gap", date = "2026-12-30", reason = "Laser S helper for background tasks is not written yet; use app.rs or app.c." }
+web = { status = "refused", sentence = "A web page cannot wake an app in the background after the tab closes." }
+linux = { status = "gap", date = "2026-12-30", reason = "Laser S helper for background tasks is not written yet; use app.rs or app.c." }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+
+[capability.cells.blood]
+hostless = { status = "gap", date = "2026-12-30", reason = "Blood helper for background tasks is not written yet; use app.rs or app.c." }
+macos = { status = "gap", date = "2026-12-30", reason = "Blood helper for background tasks is not written yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "Blood helper for background tasks is not written yet; use app.rs or app.c." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Blood helper for background tasks is not written yet; use app.rs or app.c." }
+android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
+web = { status = "refused", sentence = "A web page cannot wake an app in the background after the tab closes." }
+linux = { status = "gap", date = "2026-12-30", reason = "Blood helper for background tasks is not written yet; use app.rs or app.c." }
+windows = { status = "gap", date = "2026-12-30", reason = "Blood helper for background tasks is not written yet; use app.rs or app.c." }
+
 [capability.cells.swift]
 hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::swift_executor_stays_on_turn_thread_and_wakes_from_other_threads"] }
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::swift_executor_stays_on_turn_thread_and_wakes_from_other_threads"] }
@@ -1874,6 +2422,7 @@ reason = "Each streamed chunk crossing WebAssembly linear memory stays under the
 hostless = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts returns whole HTTP replies outside dataActor." }
 macos = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts returns whole HTTP replies outside dataActor." }
 ios = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts returns whole HTTP replies outside dataActor." }
+watchos = { status = "refused", sentence = "The watch entry cannot run app.ts; use app.rs, app.c or app.swift." }
 android = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts returns whole HTTP replies outside dataActor." }
 web = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts returns whole HTTP replies outside dataActor." }
 linux = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts returns whole HTTP replies outside dataActor." }
@@ -1881,26 +2430,69 @@ windows = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts retur
 
 [capability.cells.rust]
 hostless = { status = "works" }
-macos = { status = "gap", date = "2026-12-30", reason = "Apple streaming HTTP test pending." }
-ios = { status = "gap", date = "2026-12-30", reason = "iOS streaming HTTP test pending." }
-android = { status = "gap", date = "2026-12-30", reason = "Android streaming HTTP test pending." }
+macos = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
+ios = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
+watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for streaming HTTP replies are not wired yet." }
+android = { status = "works", tests = ["android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "works" }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux streaming HTTP test pending." }
-windows = { status = "gap", date = "2026-12-30", reason = "Windows streaming HTTP test pending." }
+linux = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
+windows = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
 
 [capability.cells.c]
 hostless = { status = "works" }
-macos = { status = "gap", date = "2026-12-30", reason = "Apple streaming HTTP test pending." }
-ios = { status = "gap", date = "2026-12-30", reason = "iOS streaming HTTP test pending." }
-android = { status = "gap", date = "2026-12-30", reason = "Android streaming HTTP test pending." }
+macos = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
+ios = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
+watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for streaming HTTP replies are not wired yet." }
+android = { status = "works", tests = ["android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "works" }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux streaming HTTP test pending." }
-windows = { status = "gap", date = "2026-12-30", reason = "Windows streaming HTTP test pending." }
+linux = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
+windows = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
+
+[capability.cells.cpp]
+hostless = { status = "gap", date = "2026-12-30", reason = "C++ helper for streaming HTTP replies is not written yet; use app.rs or app.c." }
+macos = { status = "gap", date = "2026-12-30", reason = "C++ helper for streaming HTTP replies is not written yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "C++ helper for streaming HTTP replies is not written yet; use app.rs or app.c." }
+watchos = { status = "gap", date = "2026-12-30", reason = "C++ helper for streaming HTTP replies is not written yet; use app.rs or app.c." }
+android = { status = "gap", date = "2026-12-30", reason = "C++ helper for streaming HTTP replies is not written yet; use app.rs or app.c." }
+web = { status = "gap", date = "2026-12-30", reason = "C++ helper for streaming HTTP replies is not written yet; use app.rs or app.c." }
+linux = { status = "gap", date = "2026-12-30", reason = "C++ helper for streaming HTTP replies is not written yet; use app.rs or app.c." }
+windows = { status = "gap", date = "2026-12-30", reason = "C++ helper for streaming HTTP replies is not written yet; use app.rs or app.c." }
+
+[capability.cells.zig]
+hostless = { status = "gap", date = "2026-12-30", reason = "Zig helper for streaming HTTP replies is not written yet; use app.rs or app.c." }
+macos = { status = "gap", date = "2026-12-30", reason = "Zig helper for streaming HTTP replies is not written yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "Zig helper for streaming HTTP replies is not written yet; use app.rs or app.c." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Zig helper for streaming HTTP replies is not written yet; use app.rs or app.c." }
+android = { status = "gap", date = "2026-12-30", reason = "Zig helper for streaming HTTP replies is not written yet; use app.rs or app.c." }
+web = { status = "gap", date = "2026-12-30", reason = "Zig helper for streaming HTTP replies is not written yet; use app.rs or app.c." }
+linux = { status = "gap", date = "2026-12-30", reason = "Zig helper for streaming HTTP replies is not written yet; use app.rs or app.c." }
+windows = { status = "gap", date = "2026-12-30", reason = "Zig helper for streaming HTTP replies is not written yet; use app.rs or app.c." }
+
+[capability.cells.laser]
+hostless = { status = "gap", date = "2026-12-30", reason = "Laser S helper for streaming HTTP replies is not written yet; use app.rs or app.c." }
+macos = { status = "gap", date = "2026-12-30", reason = "Laser S helper for streaming HTTP replies is not written yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "Laser S helper for streaming HTTP replies is not written yet; use app.rs or app.c." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Laser S helper for streaming HTTP replies is not written yet; use app.rs or app.c." }
+android = { status = "gap", date = "2026-12-30", reason = "Laser S helper for streaming HTTP replies is not written yet; use app.rs or app.c." }
+web = { status = "gap", date = "2026-12-30", reason = "Laser S helper for streaming HTTP replies is not written yet; use app.rs or app.c." }
+linux = { status = "gap", date = "2026-12-30", reason = "Laser S helper for streaming HTTP replies is not written yet; use app.rs or app.c." }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+
+[capability.cells.blood]
+hostless = { status = "gap", date = "2026-12-30", reason = "Blood helper for streaming HTTP replies is not written yet; use app.rs or app.c." }
+macos = { status = "gap", date = "2026-12-30", reason = "Blood helper for streaming HTTP replies is not written yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "Blood helper for streaming HTTP replies is not written yet; use app.rs or app.c." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Blood helper for streaming HTTP replies is not written yet; use app.rs or app.c." }
+android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
+web = { status = "gap", date = "2026-12-30", reason = "Blood helper for streaming HTTP replies is not written yet; use app.rs or app.c." }
+linux = { status = "gap", date = "2026-12-30", reason = "Blood helper for streaming HTTP replies is not written yet; use app.rs or app.c." }
+windows = { status = "gap", date = "2026-12-30", reason = "Blood helper for streaming HTTP replies is not written yet; use app.rs or app.c." }
 
 [capability.cells.swift]
 hostless = { status = "gap", date = "2026-12-30", reason = "Swift helper for streaming HTTP replies is not written yet; use the C ABI records directly or app.rs." }
 macos = { status = "gap", date = "2026-12-30", reason = "Swift helper for streaming HTTP replies is not written yet; use the C ABI records directly or app.rs." }
 ios = { status = "gap", date = "2026-12-30", reason = "Swift helper for streaming HTTP replies is not written yet; use the C ABI records directly or app.rs." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Swift helper for streaming HTTP replies is not written yet; use the C ABI records directly or app.rs." }
 android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
@@ -1910,6 +2502,7 @@ windows = { status = "refused", sentence = "Windows cannot build app.swift yet; 
 hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
 macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
 android = { status = "gap", date = "2026-12-30", reason = "Kotlin helper for streaming HTTP replies is not written yet; use the C ABI records directly or app.rs." }
 web = { status = "gap", date = "2026-12-30", reason = "Kotlin helper for streaming HTTP replies is not written yet; use the C ABI records directly or app.rs." }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
@@ -1938,6 +2531,7 @@ reason = "File uploads and downloads on the web read and write OPFS private file
 hostless = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does not expose streaming request bodies or direct file HTTP transfers." }
 macos = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does not expose streaming request bodies or direct file HTTP transfers." }
 ios = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does not expose streaming request bodies or direct file HTTP transfers." }
+watchos = { status = "refused", sentence = "The watch entry cannot run app.ts; use app.rs, app.c or app.swift." }
 android = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does not expose streaming request bodies or direct file HTTP transfers." }
 web = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does not expose streaming request bodies or direct file HTTP transfers." }
 linux = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does not expose streaming request bodies or direct file HTTP transfers." }
@@ -1945,26 +2539,69 @@ windows = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does 
 
 [capability.cells.rust]
 hostless = { status = "works" }
-macos = { status = "gap", date = "2026-12-30", reason = "Apple streaming upload and file transfer test pending." }
-ios = { status = "gap", date = "2026-12-30", reason = "iOS streaming upload and file transfer test pending." }
-android = { status = "gap", date = "2026-12-30", reason = "Android streaming upload and file transfer test pending." }
+macos = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
+ios = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
+watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for streaming uploads and file transfers are not wired yet." }
+android = { status = "works", tests = ["android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "works" }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux streaming upload and file transfer test pending." }
-windows = { status = "gap", date = "2026-12-30", reason = "Windows streaming upload and file transfer test pending." }
+linux = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
+windows = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
 
 [capability.cells.c]
 hostless = { status = "works" }
-macos = { status = "gap", date = "2026-12-30", reason = "Apple streaming upload and file transfer test pending." }
-ios = { status = "gap", date = "2026-12-30", reason = "iOS streaming upload and file transfer test pending." }
-android = { status = "gap", date = "2026-12-30", reason = "Android streaming upload and file transfer test pending." }
+macos = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
+ios = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
+watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for streaming uploads and file transfers are not wired yet." }
+android = { status = "works", tests = ["android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "works" }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux streaming upload and file transfer test pending." }
-windows = { status = "gap", date = "2026-12-30", reason = "Windows streaming upload and file transfer test pending." }
+linux = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
+windows = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
+
+[capability.cells.cpp]
+hostless = { status = "gap", date = "2026-12-30", reason = "C++ helper for streaming uploads and file transfers is not written yet; use app.rs or app.c." }
+macos = { status = "gap", date = "2026-12-30", reason = "C++ helper for streaming uploads and file transfers is not written yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "C++ helper for streaming uploads and file transfers is not written yet; use app.rs or app.c." }
+watchos = { status = "gap", date = "2026-12-30", reason = "C++ helper for streaming uploads and file transfers is not written yet; use app.rs or app.c." }
+android = { status = "gap", date = "2026-12-30", reason = "C++ helper for streaming uploads and file transfers is not written yet; use app.rs or app.c." }
+web = { status = "gap", date = "2026-12-30", reason = "C++ helper for streaming uploads and file transfers is not written yet; use app.rs or app.c." }
+linux = { status = "gap", date = "2026-12-30", reason = "C++ helper for streaming uploads and file transfers is not written yet; use app.rs or app.c." }
+windows = { status = "gap", date = "2026-12-30", reason = "C++ helper for streaming uploads and file transfers is not written yet; use app.rs or app.c." }
+
+[capability.cells.zig]
+hostless = { status = "gap", date = "2026-12-30", reason = "Zig helper for streaming uploads and file transfers is not written yet; use app.rs or app.c." }
+macos = { status = "gap", date = "2026-12-30", reason = "Zig helper for streaming uploads and file transfers is not written yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "Zig helper for streaming uploads and file transfers is not written yet; use app.rs or app.c." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Zig helper for streaming uploads and file transfers is not written yet; use app.rs or app.c." }
+android = { status = "gap", date = "2026-12-30", reason = "Zig helper for streaming uploads and file transfers is not written yet; use app.rs or app.c." }
+web = { status = "gap", date = "2026-12-30", reason = "Zig helper for streaming uploads and file transfers is not written yet; use app.rs or app.c." }
+linux = { status = "gap", date = "2026-12-30", reason = "Zig helper for streaming uploads and file transfers is not written yet; use app.rs or app.c." }
+windows = { status = "gap", date = "2026-12-30", reason = "Zig helper for streaming uploads and file transfers is not written yet; use app.rs or app.c." }
+
+[capability.cells.laser]
+hostless = { status = "gap", date = "2026-12-30", reason = "Laser S helper for streaming uploads and file transfers is not written yet; use app.rs or app.c." }
+macos = { status = "gap", date = "2026-12-30", reason = "Laser S helper for streaming uploads and file transfers is not written yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "Laser S helper for streaming uploads and file transfers is not written yet; use app.rs or app.c." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Laser S helper for streaming uploads and file transfers is not written yet; use app.rs or app.c." }
+android = { status = "gap", date = "2026-12-30", reason = "Laser S helper for streaming uploads and file transfers is not written yet; use app.rs or app.c." }
+web = { status = "gap", date = "2026-12-30", reason = "Laser S helper for streaming uploads and file transfers is not written yet; use app.rs or app.c." }
+linux = { status = "gap", date = "2026-12-30", reason = "Laser S helper for streaming uploads and file transfers is not written yet; use app.rs or app.c." }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+
+[capability.cells.blood]
+hostless = { status = "gap", date = "2026-12-30", reason = "Blood helper for streaming uploads and file transfers is not written yet; use app.rs or app.c." }
+macos = { status = "gap", date = "2026-12-30", reason = "Blood helper for streaming uploads and file transfers is not written yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "Blood helper for streaming uploads and file transfers is not written yet; use app.rs or app.c." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Blood helper for streaming uploads and file transfers is not written yet; use app.rs or app.c." }
+android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
+web = { status = "gap", date = "2026-12-30", reason = "Blood helper for streaming uploads and file transfers is not written yet; use app.rs or app.c." }
+linux = { status = "gap", date = "2026-12-30", reason = "Blood helper for streaming uploads and file transfers is not written yet; use app.rs or app.c." }
+windows = { status = "gap", date = "2026-12-30", reason = "Blood helper for streaming uploads and file transfers is not written yet; use app.rs or app.c." }
 
 [capability.cells.swift]
 hostless = { status = "gap", date = "2026-12-30", reason = "Swift helper for streaming uploads and file transfers is not written yet; use the C ABI records directly or app.rs." }
 macos = { status = "gap", date = "2026-12-30", reason = "Swift helper for streaming uploads and file transfers is not written yet; use the C ABI records directly or app.rs." }
 ios = { status = "gap", date = "2026-12-30", reason = "Swift helper for streaming uploads and file transfers is not written yet; use the C ABI records directly or app.rs." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Swift helper for streaming uploads and file transfers is not written yet; use the C ABI records directly or app.rs." }
 android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
@@ -1974,6 +2611,7 @@ windows = { status = "refused", sentence = "Windows cannot build app.swift yet; 
 hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
 macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
 android = { status = "gap", date = "2026-12-30", reason = "Kotlin helper for streaming uploads and file transfers is not written yet; use the C ABI records directly or app.rs." }
 web = { status = "gap", date = "2026-12-30", reason = "Kotlin helper for streaming uploads and file transfers is not written yet; use the C ABI records directly or app.rs." }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
@@ -1998,6 +2636,7 @@ reason = "Browsers terminate page fetch transfers when a tab closes; background 
 hostless = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does not expose background HTTP transfers." }
 macos = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does not expose background HTTP transfers." }
 ios = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does not expose background HTTP transfers." }
+watchos = { status = "refused", sentence = "The watch entry cannot run app.ts; use app.rs, app.c or app.swift." }
 android = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does not expose background HTTP transfers." }
 web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
 linux = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does not expose background HTTP transfers." }
@@ -2005,26 +2644,69 @@ windows = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does 
 
 [capability.cells.rust]
 hostless = { status = "works" }
-macos = { status = "gap", date = "2026-12-30", reason = "Apple background transfer test pending." }
-ios = { status = "gap", date = "2026-12-30", reason = "iOS background transfer test pending." }
-android = { status = "gap", date = "2026-12-30", reason = "Android background transfer test pending." }
+macos = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
+ios = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
+watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for background HTTP transfers are not wired yet." }
+android = { status = "works", tests = ["android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux background transfer test pending." }
-windows = { status = "gap", date = "2026-12-30", reason = "Windows background transfer test pending." }
+linux = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
+windows = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
 
 [capability.cells.c]
 hostless = { status = "works" }
-macos = { status = "gap", date = "2026-12-30", reason = "Apple background transfer test pending." }
-ios = { status = "gap", date = "2026-12-30", reason = "iOS background transfer test pending." }
-android = { status = "gap", date = "2026-12-30", reason = "Android background transfer test pending." }
+macos = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
+ios = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
+watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for background HTTP transfers are not wired yet." }
+android = { status = "works", tests = ["android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux background transfer test pending." }
-windows = { status = "gap", date = "2026-12-30", reason = "Windows background transfer test pending." }
+linux = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
+windows = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
+
+[capability.cells.cpp]
+hostless = { status = "gap", date = "2026-12-30", reason = "C++ helper for background HTTP transfers is not written yet; use app.rs or app.c." }
+macos = { status = "gap", date = "2026-12-30", reason = "C++ helper for background HTTP transfers is not written yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "C++ helper for background HTTP transfers is not written yet; use app.rs or app.c." }
+watchos = { status = "gap", date = "2026-12-30", reason = "C++ helper for background HTTP transfers is not written yet; use app.rs or app.c." }
+android = { status = "gap", date = "2026-12-30", reason = "C++ helper for background HTTP transfers is not written yet; use app.rs or app.c." }
+web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
+linux = { status = "gap", date = "2026-12-30", reason = "C++ helper for background HTTP transfers is not written yet; use app.rs or app.c." }
+windows = { status = "gap", date = "2026-12-30", reason = "C++ helper for background HTTP transfers is not written yet; use app.rs or app.c." }
+
+[capability.cells.zig]
+hostless = { status = "gap", date = "2026-12-30", reason = "Zig helper for background HTTP transfers is not written yet; use app.rs or app.c." }
+macos = { status = "gap", date = "2026-12-30", reason = "Zig helper for background HTTP transfers is not written yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "Zig helper for background HTTP transfers is not written yet; use app.rs or app.c." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Zig helper for background HTTP transfers is not written yet; use app.rs or app.c." }
+android = { status = "gap", date = "2026-12-30", reason = "Zig helper for background HTTP transfers is not written yet; use app.rs or app.c." }
+web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
+linux = { status = "gap", date = "2026-12-30", reason = "Zig helper for background HTTP transfers is not written yet; use app.rs or app.c." }
+windows = { status = "gap", date = "2026-12-30", reason = "Zig helper for background HTTP transfers is not written yet; use app.rs or app.c." }
+
+[capability.cells.laser]
+hostless = { status = "gap", date = "2026-12-30", reason = "Laser S helper for background HTTP transfers is not written yet; use app.rs or app.c." }
+macos = { status = "gap", date = "2026-12-30", reason = "Laser S helper for background HTTP transfers is not written yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "Laser S helper for background HTTP transfers is not written yet; use app.rs or app.c." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Laser S helper for background HTTP transfers is not written yet; use app.rs or app.c." }
+android = { status = "gap", date = "2026-12-30", reason = "Laser S helper for background HTTP transfers is not written yet; use app.rs or app.c." }
+web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
+linux = { status = "gap", date = "2026-12-30", reason = "Laser S helper for background HTTP transfers is not written yet; use app.rs or app.c." }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+
+[capability.cells.blood]
+hostless = { status = "gap", date = "2026-12-30", reason = "Blood helper for background HTTP transfers is not written yet; use app.rs or app.c." }
+macos = { status = "gap", date = "2026-12-30", reason = "Blood helper for background HTTP transfers is not written yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "Blood helper for background HTTP transfers is not written yet; use app.rs or app.c." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Blood helper for background HTTP transfers is not written yet; use app.rs or app.c." }
+android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
+web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
+linux = { status = "gap", date = "2026-12-30", reason = "Blood helper for background HTTP transfers is not written yet; use app.rs or app.c." }
+windows = { status = "gap", date = "2026-12-30", reason = "Blood helper for background HTTP transfers is not written yet; use app.rs or app.c." }
 
 [capability.cells.swift]
 hostless = { status = "gap", date = "2026-12-30", reason = "Swift helper for background HTTP transfers is not written yet; use the C ABI records directly or app.rs." }
 macos = { status = "gap", date = "2026-12-30", reason = "Swift helper for background HTTP transfers is not written yet; use the C ABI records directly or app.rs." }
 ios = { status = "gap", date = "2026-12-30", reason = "Swift helper for background HTTP transfers is not written yet; use the C ABI records directly or app.rs." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Swift helper for background HTTP transfers is not written yet; use the C ABI records directly or app.rs." }
 android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
@@ -2034,6 +2716,7 @@ windows = { status = "refused", sentence = "Windows cannot build app.swift yet; 
 hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
 macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
 android = { status = "gap", date = "2026-12-30", reason = "Kotlin helper for background HTTP transfers is not written yet; use the C ABI records directly or app.rs." }
 web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
@@ -2062,6 +2745,7 @@ reason = "A web page cannot resolve addresses to identify hosts on the local net
 hostless = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts exposes WebSockets only inside dataActor, capped at 8 sockets and 1 MiB messages." }
 macos = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts exposes WebSockets only inside dataActor, capped at 8 sockets and 1 MiB messages." }
 ios = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts exposes WebSockets only inside dataActor, capped at 8 sockets and 1 MiB messages." }
+watchos = { status = "refused", sentence = "The watch entry cannot run app.ts; use app.rs, app.c or app.swift." }
 android = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts exposes WebSockets only inside dataActor, capped at 8 sockets and 1 MiB messages." }
 web = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts exposes WebSockets only inside dataActor, capped at 8 sockets and 1 MiB messages." }
 linux = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts exposes WebSockets only inside dataActor, capped at 8 sockets and 1 MiB messages." }
@@ -2069,26 +2753,69 @@ windows = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts expos
 
 [capability.cells.rust]
 hostless = { status = "works" }
-macos = { status = "gap", date = "2026-12-30", reason = "Apple WebSocket test pending." }
-ios = { status = "gap", date = "2026-12-30", reason = "iOS WebSocket test pending." }
-android = { status = "gap", date = "2026-12-30", reason = "Android WebSocket test pending." }
+macos = { status = "works", tests = ["apple/src/library_sockets_tests.rs::live_url_session_websockets_verify_headers_subprotocols_messages_pings_close_backpressure_and_100_sockets"] }
+ios = { status = "works", tests = ["apple/src/library_sockets_tests.rs::live_url_session_websockets_verify_headers_subprotocols_messages_pings_close_backpressure_and_100_sockets"] }
+watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for WebSockets are not wired yet." }
+android = { status = "works", tests = ["android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "works" }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux WebSocket test pending." }
-windows = { status = "gap", date = "2026-12-30", reason = "Windows WebSocket test pending." }
+linux = { status = "works", tests = ["host/linux/src/library_http/ws.rs::desktop_ws_pool_verifies_headers_protocol_frames_backpressure_and_100_sockets"] }
+windows = { status = "works", tests = ["host/linux/src/library_http/ws.rs::desktop_ws_pool_verifies_headers_protocol_frames_backpressure_and_100_sockets"] }
 
 [capability.cells.c]
 hostless = { status = "works" }
-macos = { status = "gap", date = "2026-12-30", reason = "Apple WebSocket test pending." }
-ios = { status = "gap", date = "2026-12-30", reason = "iOS WebSocket test pending." }
-android = { status = "gap", date = "2026-12-30", reason = "Android WebSocket test pending." }
+macos = { status = "works", tests = ["apple/src/library_sockets_tests.rs::live_url_session_websockets_verify_headers_subprotocols_messages_pings_close_backpressure_and_100_sockets"] }
+ios = { status = "works", tests = ["apple/src/library_sockets_tests.rs::live_url_session_websockets_verify_headers_subprotocols_messages_pings_close_backpressure_and_100_sockets"] }
+watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for WebSockets are not wired yet." }
+android = { status = "works", tests = ["android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "works" }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux WebSocket test pending." }
-windows = { status = "gap", date = "2026-12-30", reason = "Windows WebSocket test pending." }
+linux = { status = "works", tests = ["host/linux/src/library_http/ws.rs::desktop_ws_pool_verifies_headers_protocol_frames_backpressure_and_100_sockets"] }
+windows = { status = "works", tests = ["host/linux/src/library_http/ws.rs::desktop_ws_pool_verifies_headers_protocol_frames_backpressure_and_100_sockets"] }
+
+[capability.cells.cpp]
+hostless = { status = "gap", date = "2026-12-30", reason = "C++ helper for WebSockets is not written yet; use app.rs or app.c." }
+macos = { status = "gap", date = "2026-12-30", reason = "C++ helper for WebSockets is not written yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "C++ helper for WebSockets is not written yet; use app.rs or app.c." }
+watchos = { status = "gap", date = "2026-12-30", reason = "C++ helper for WebSockets is not written yet; use app.rs or app.c." }
+android = { status = "gap", date = "2026-12-30", reason = "C++ helper for WebSockets is not written yet; use app.rs or app.c." }
+web = { status = "gap", date = "2026-12-30", reason = "C++ helper for WebSockets is not written yet; use app.rs or app.c." }
+linux = { status = "gap", date = "2026-12-30", reason = "C++ helper for WebSockets is not written yet; use app.rs or app.c." }
+windows = { status = "gap", date = "2026-12-30", reason = "C++ helper for WebSockets is not written yet; use app.rs or app.c." }
+
+[capability.cells.zig]
+hostless = { status = "gap", date = "2026-12-30", reason = "Zig helper for WebSockets is not written yet; use app.rs or app.c." }
+macos = { status = "gap", date = "2026-12-30", reason = "Zig helper for WebSockets is not written yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "Zig helper for WebSockets is not written yet; use app.rs or app.c." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Zig helper for WebSockets is not written yet; use app.rs or app.c." }
+android = { status = "gap", date = "2026-12-30", reason = "Zig helper for WebSockets is not written yet; use app.rs or app.c." }
+web = { status = "gap", date = "2026-12-30", reason = "Zig helper for WebSockets is not written yet; use app.rs or app.c." }
+linux = { status = "gap", date = "2026-12-30", reason = "Zig helper for WebSockets is not written yet; use app.rs or app.c." }
+windows = { status = "gap", date = "2026-12-30", reason = "Zig helper for WebSockets is not written yet; use app.rs or app.c." }
+
+[capability.cells.laser]
+hostless = { status = "gap", date = "2026-12-30", reason = "Laser S helper for WebSockets is not written yet; use app.rs or app.c." }
+macos = { status = "gap", date = "2026-12-30", reason = "Laser S helper for WebSockets is not written yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "Laser S helper for WebSockets is not written yet; use app.rs or app.c." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Laser S helper for WebSockets is not written yet; use app.rs or app.c." }
+android = { status = "gap", date = "2026-12-30", reason = "Laser S helper for WebSockets is not written yet; use app.rs or app.c." }
+web = { status = "gap", date = "2026-12-30", reason = "Laser S helper for WebSockets is not written yet; use app.rs or app.c." }
+linux = { status = "gap", date = "2026-12-30", reason = "Laser S helper for WebSockets is not written yet; use app.rs or app.c." }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+
+[capability.cells.blood]
+hostless = { status = "gap", date = "2026-12-30", reason = "Blood helper for WebSockets is not written yet; use app.rs or app.c." }
+macos = { status = "gap", date = "2026-12-30", reason = "Blood helper for WebSockets is not written yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "Blood helper for WebSockets is not written yet; use app.rs or app.c." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Blood helper for WebSockets is not written yet; use app.rs or app.c." }
+android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
+web = { status = "gap", date = "2026-12-30", reason = "Blood helper for WebSockets is not written yet; use app.rs or app.c." }
+linux = { status = "gap", date = "2026-12-30", reason = "Blood helper for WebSockets is not written yet; use app.rs or app.c." }
+windows = { status = "gap", date = "2026-12-30", reason = "Blood helper for WebSockets is not written yet; use app.rs or app.c." }
 
 [capability.cells.swift]
 hostless = { status = "gap", date = "2026-12-30", reason = "Swift helper for WebSockets is not written yet; use the C ABI records directly or app.rs." }
 macos = { status = "gap", date = "2026-12-30", reason = "Swift helper for WebSockets is not written yet; use the C ABI records directly or app.rs." }
 ios = { status = "gap", date = "2026-12-30", reason = "Swift helper for WebSockets is not written yet; use the C ABI records directly or app.rs." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Swift helper for WebSockets is not written yet; use the C ABI records directly or app.rs." }
 android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
@@ -2098,6 +2825,7 @@ windows = { status = "refused", sentence = "Windows cannot build app.swift yet; 
 hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
 macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
 android = { status = "gap", date = "2026-12-30", reason = "Kotlin helper for WebSockets is not written yet; use the C ABI records directly or app.rs." }
 web = { status = "gap", date = "2026-12-30", reason = "Kotlin helper for WebSockets is not written yet; use the C ABI records directly or app.rs." }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
@@ -2122,6 +2850,7 @@ reason = "Browsers do not expose raw TCP or UDP sockets to web pages."
 hostless = { status = "gap", date = "2026-12-30", reason = "app.ts has no raw TCP or UDP socket API." }
 macos = { status = "gap", date = "2026-12-30", reason = "app.ts has no raw TCP or UDP socket API." }
 ios = { status = "gap", date = "2026-12-30", reason = "app.ts has no raw TCP or UDP socket API." }
+watchos = { status = "refused", sentence = "The watch entry cannot run app.ts; use app.rs, app.c or app.swift." }
 android = { status = "gap", date = "2026-12-30", reason = "app.ts has no raw TCP or UDP socket API." }
 web = { status = "refused", sentence = "A web page cannot open raw TCP or UDP sockets; use WebSockets or HTTP on the web, or run raw sockets on a native host." }
 linux = { status = "gap", date = "2026-12-30", reason = "app.ts has no raw TCP or UDP socket API." }
@@ -2129,26 +2858,69 @@ windows = { status = "gap", date = "2026-12-30", reason = "app.ts has no raw TCP
 
 [capability.cells.rust]
 hostless = { status = "works" }
-macos = { status = "gap", date = "2026-12-30", reason = "macOS TCP/UDP test pending." }
-ios = { status = "gap", date = "2026-12-30", reason = "iOS TCP/UDP test pending." }
-android = { status = "gap", date = "2026-12-30", reason = "Android TCP/UDP test pending." }
+macos = { status = "works", tests = ["cli/tests/app_code_suite_services.rs::step5b_suite_rows_pass_hostless_and_tokio_tcp_udp_works_with_cargo_toml"] }
+ios = { status = "works", tests = ["cli/tests/app_code_suite_services.rs::step5b_suite_rows_pass_hostless_and_tokio_tcp_udp_works_with_cargo_toml"] }
+watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for raw TCP and UDP sockets are not wired yet." }
+android = { status = "works", tests = ["cli/tests/app_code_suite_services.rs::step5b_suite_rows_pass_hostless_and_tokio_tcp_udp_works_with_cargo_toml"] }
 web = { status = "refused", sentence = "A web page cannot open raw TCP or UDP sockets; use WebSockets or HTTP on the web, or run raw sockets on a native host." }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux TCP/UDP test pending." }
-windows = { status = "gap", date = "2026-12-30", reason = "Windows TCP/UDP test pending." }
+linux = { status = "works", tests = ["cli/tests/app_code_suite_services.rs::step5b_suite_rows_pass_hostless_and_tokio_tcp_udp_works_with_cargo_toml"] }
+windows = { status = "works", tests = ["cli/tests/app_code_suite_services.rs::step5b_suite_rows_pass_hostless_and_tokio_tcp_udp_works_with_cargo_toml"] }
 
 [capability.cells.c]
 hostless = { status = "works" }
-macos = { status = "gap", date = "2026-12-30", reason = "macOS TCP/UDP test pending." }
-ios = { status = "gap", date = "2026-12-30", reason = "iOS TCP/UDP test pending." }
-android = { status = "gap", date = "2026-12-30", reason = "Android TCP/UDP test pending." }
+macos = { status = "works", tests = ["cli/tests/app_code_suite_services.rs::step5b_suite_rows_pass_hostless_and_tokio_tcp_udp_works_with_cargo_toml"] }
+ios = { status = "works", tests = ["cli/tests/app_code_suite_services.rs::step5b_suite_rows_pass_hostless_and_tokio_tcp_udp_works_with_cargo_toml"] }
+watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for raw TCP and UDP sockets are not wired yet." }
+android = { status = "works", tests = ["cli/tests/app_code_suite_services.rs::step5b_suite_rows_pass_hostless_and_tokio_tcp_udp_works_with_cargo_toml"] }
 web = { status = "refused", sentence = "A web page cannot open raw TCP or UDP sockets; use WebSockets or HTTP on the web, or run raw sockets on a native host." }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux TCP/UDP test pending." }
-windows = { status = "gap", date = "2026-12-30", reason = "Windows TCP/UDP test pending." }
+linux = { status = "works", tests = ["cli/tests/app_code_suite_services.rs::step5b_suite_rows_pass_hostless_and_tokio_tcp_udp_works_with_cargo_toml"] }
+windows = { status = "works", tests = ["cli/tests/app_code_suite_services.rs::step5b_suite_rows_pass_hostless_and_tokio_tcp_udp_works_with_cargo_toml"] }
+
+[capability.cells.cpp]
+hostless = { status = "gap", date = "2026-12-30", reason = "C++ helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c." }
+macos = { status = "gap", date = "2026-12-30", reason = "C++ helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "C++ helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c." }
+watchos = { status = "gap", date = "2026-12-30", reason = "C++ helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c." }
+android = { status = "gap", date = "2026-12-30", reason = "C++ helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c." }
+web = { status = "refused", sentence = "A web page cannot open raw TCP or UDP sockets; use WebSockets or HTTP on the web, or run raw sockets on a native host." }
+linux = { status = "gap", date = "2026-12-30", reason = "C++ helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c." }
+windows = { status = "gap", date = "2026-12-30", reason = "C++ helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c." }
+
+[capability.cells.zig]
+hostless = { status = "gap", date = "2026-12-30", reason = "Zig helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c." }
+macos = { status = "gap", date = "2026-12-30", reason = "Zig helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "Zig helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Zig helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c." }
+android = { status = "gap", date = "2026-12-30", reason = "Zig helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c." }
+web = { status = "refused", sentence = "A web page cannot open raw TCP or UDP sockets; use WebSockets or HTTP on the web, or run raw sockets on a native host." }
+linux = { status = "gap", date = "2026-12-30", reason = "Zig helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c." }
+windows = { status = "gap", date = "2026-12-30", reason = "Zig helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c." }
+
+[capability.cells.laser]
+hostless = { status = "gap", date = "2026-12-30", reason = "Laser S helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c." }
+macos = { status = "gap", date = "2026-12-30", reason = "Laser S helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "Laser S helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Laser S helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c." }
+android = { status = "gap", date = "2026-12-30", reason = "Laser S helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c." }
+web = { status = "refused", sentence = "A web page cannot open raw TCP or UDP sockets; use WebSockets or HTTP on the web, or run raw sockets on a native host." }
+linux = { status = "gap", date = "2026-12-30", reason = "Laser S helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c." }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+
+[capability.cells.blood]
+hostless = { status = "gap", date = "2026-12-30", reason = "Blood helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c." }
+macos = { status = "gap", date = "2026-12-30", reason = "Blood helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "Blood helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Blood helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c." }
+android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
+web = { status = "refused", sentence = "A web page cannot open raw TCP or UDP sockets; use WebSockets or HTTP on the web, or run raw sockets on a native host." }
+linux = { status = "gap", date = "2026-12-30", reason = "Blood helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c." }
+windows = { status = "gap", date = "2026-12-30", reason = "Blood helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c." }
 
 [capability.cells.swift]
-hostless = { status = "gap", date = "2026-12-30", reason = "Swift TCP/UDP suite program is not added yet; Swift code can use Network.framework or POSIX sockets directly." }
-macos = { status = "gap", date = "2026-12-30", reason = "Swift TCP/UDP suite program is not added yet; Swift code can use Network.framework or POSIX sockets directly." }
-ios = { status = "gap", date = "2026-12-30", reason = "Swift TCP/UDP suite program is not added yet; Swift code can use Network.framework or POSIX sockets directly." }
+hostless = { status = "gap", date = "2026-12-30", reason = "Swift helper for raw TCP and UDP sockets is not written yet; use the C ABI records directly or app.rs." }
+macos = { status = "gap", date = "2026-12-30", reason = "Swift helper for raw TCP and UDP sockets is not written yet; use the C ABI records directly or app.rs." }
+ios = { status = "gap", date = "2026-12-30", reason = "Swift helper for raw TCP and UDP sockets is not written yet; use the C ABI records directly or app.rs." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Swift helper for raw TCP and UDP sockets is not written yet; use the C ABI records directly or app.rs." }
 android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
@@ -2158,7 +2930,8 @@ windows = { status = "refused", sentence = "Windows cannot build app.swift yet; 
 hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
 macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
-android = { status = "gap", date = "2026-12-30", reason = "Kotlin TCP/UDP suite program is not added yet; Kotlin code can use java.net directly on Android." }
+watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
+android = { status = "gap", date = "2026-12-30", reason = "Kotlin helper for raw TCP and UDP sockets is not written yet; use the C ABI records directly or app.rs." }
 web = { status = "refused", sentence = "A web page cannot open raw TCP or UDP sockets; use WebSockets or HTTP on the web, or run raw sockets on a native host." }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }

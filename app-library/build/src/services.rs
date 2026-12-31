@@ -1,7 +1,9 @@
 //! Service usage detection and pre-build grant/setting checks for compiled app code
 //! (`app.rs`, `app.c`, `app.swift`, `app.kt`) (`LLP 1279 step 5`, `P9`).
 
-use crate::{capabilities, detect, keeps_secrets, opens_sockets, sends, sources, Host, Language};
+use crate::{
+    capabilities, detect_all, keeps_secrets, opens_sockets, sends, sources, Host, Language,
+};
 use std::{fs, path::Path};
 
 /// Which Step 5 host services compiled app code uses, so apps without them link zero bytes (P9).
@@ -187,14 +189,22 @@ fn collect_rust_sources(dir: &Path, root: &Path, out: &mut String) {
     }
 }
 
-fn compiled_code_text(app: &Path) -> Option<(Language, String)> {
-    let (lang, entry) = detect(app).ok().flatten()?;
-    let raw = fs::read_to_string(&entry).ok()?;
-    let mut code = strip_comments_and_strings(&raw);
-    if lang == Language::Rust {
-        collect_rust_sources(app, app, &mut code);
+fn compiled_code_text(app: &Path) -> Option<String> {
+    let entries = detect_all(app).ok()?;
+    if entries.is_empty() {
+        return None;
     }
-    Some((lang, code))
+    let mut code = String::new();
+    for (lang, entry) in entries {
+        if let Ok(raw) = fs::read_to_string(&entry) {
+            code.push('\n');
+            code.push_str(&strip_comments_and_strings(&raw));
+        }
+        if lang == Language::Rust {
+            collect_rust_sources(app, app, &mut code);
+        }
+    }
+    Some(code)
 }
 
 fn uses_http_code(code: &str) -> bool {
@@ -476,7 +486,7 @@ fn has_non_empty_string(manifest: &serde_json::Value, pointer: &str) -> bool {
 /// Detects Step 5a host services needed by compiled app code in `app` with `manifest`.
 /// Returns all `false` when no compiled app code exists or when it uses no host services (P9).
 pub fn services_need(app: &Path, manifest: &serde_json::Value) -> ServicesNeed {
-    let Some((_, code)) = compiled_code_text(app) else {
+    let Some(code) = compiled_code_text(app) else {
         return ServicesNeed::default();
     };
     let background =
@@ -498,7 +508,7 @@ pub fn check_service_grants(
     manifest: &serde_json::Value,
     host: Option<Host>,
 ) -> Result<(), String> {
-    let Some((_, code)) = compiled_code_text(app) else {
+    let Some(code) = compiled_code_text(app) else {
         return Ok(());
     };
 
@@ -598,4 +608,104 @@ pub fn check_service_grants(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn check_service_grants_names_every_missing_grant_and_setting() {
+        let dir = tempfile::tempdir().unwrap();
+        let write_rs = |body: &str| {
+            fs::write(
+                dir.path().join("app.rs"),
+                format!("exact_app::export!(A: run);\n{body}\n"),
+            )
+            .unwrap();
+        };
+        let empty = serde_json::json!({});
+
+        // Missing net.fetch
+        write_rs("async fn f() { let _ = exact_app::http::get(\"https://a.test\").send().await; }");
+        let err = check_service_grants(dir.path(), &empty, None).unwrap_err();
+        assert!(err.contains("net.fetch"), "{err}");
+        let with_fetch = serde_json::json!({ "grants": ["net.fetch https://a.test"] });
+        check_service_grants(dir.path(), &with_fetch, Some(Host::Ios)).unwrap();
+
+        // Missing secret.keep + Web refusal
+        write_rs("async fn f() { let _ = exact_app::secrets::read(\"tok\").await; }");
+        let err = check_service_grants(dir.path(), &empty, Some(Host::Android)).unwrap_err();
+        assert!(err.contains("secret.keep"), "{err}");
+        let web_err = check_service_grants(dir.path(), &empty, Some(Host::Web)).unwrap_err();
+        assert!(web_err.to_lowercase().contains("web"), "{web_err}");
+        let with_secret = serde_json::json!({ "grants": ["secret.keep tok"] });
+        check_service_grants(dir.path(), &with_secret, Some(Host::Ios)).unwrap();
+
+        // Missing NSFaceIDUsageDescription on iOS for biometric unlock
+        write_rs(
+            "async fn f() { let o = exact_app::secrets::Options::new().unlock(exact_app::secrets::UnlockPolicy::UserPresence); let _ = exact_app::secrets::read_with(\"tok\", &o).await; }",
+        );
+        let err = check_service_grants(dir.path(), &with_secret, Some(Host::Ios)).unwrap_err();
+        assert!(
+            err.contains("apple.permissions.NSFaceIDUsageDescription"),
+            "{err}"
+        );
+        check_service_grants(dir.path(), &with_secret, Some(Host::Android)).unwrap();
+        let with_face = serde_json::json!({
+            "grants": ["secret.keep tok"],
+            "apple": { "permissions": { "NSFaceIDUsageDescription": "Unlock secret" } }
+        });
+        check_service_grants(dir.path(), &with_face, Some(Host::Ios)).unwrap();
+
+        // Missing host.ios.keychainGroups for shared access group
+        write_rs(
+            "async fn f() { let o = exact_app::secrets::Options::new().access_group(\"TEAM.shared\"); let _ = exact_app::secrets::read_with(\"tok\", &o).await; }",
+        );
+        let err = check_service_grants(dir.path(), &with_secret, Some(Host::Ios)).unwrap_err();
+        assert!(err.contains("host.ios.keychainGroups"), "{err}");
+        let with_kc = serde_json::json!({
+            "grants": ["secret.keep tok"],
+            "host": { "ios": { "keychainGroups": ["org.example.shared"] } }
+        });
+        check_service_grants(dir.path(), &with_kc, Some(Host::Ios)).unwrap();
+
+        // Missing host.ios.appGroups / host.macos.appGroups when reading dirs.shared
+        write_rs(
+            "async fn f() { let d = exact_app::files::dirs().await.unwrap(); let _ = d.shared; }",
+        );
+        let ios_err = check_service_grants(dir.path(), &empty, Some(Host::Ios)).unwrap_err();
+        assert!(ios_err.contains("host.ios.appGroups"), "{ios_err}");
+        let mac_err = check_service_grants(dir.path(), &empty, Some(Host::Macos)).unwrap_err();
+        assert!(mac_err.contains("host.macos.appGroups"), "{mac_err}");
+        let with_groups = serde_json::json!({
+            "host": {
+                "ios": { "appGroups": ["group.org.example.shared"] },
+                "macos": { "appGroups": ["TEAM.group.org.example.shared"] }
+            }
+        });
+        check_service_grants(dir.path(), &with_groups, Some(Host::Ios)).unwrap();
+        check_service_grants(dir.path(), &with_groups, Some(Host::Macos)).unwrap();
+
+        // Missing background.sync, missing background_tasks on iOS/Android, and Web refusal
+        write_rs(
+            "async fn f() { let _ = exact_app::background::register(\"sync\", &exact_app::background::TaskSpec::refresh(\"tick\")).await; }",
+        );
+        let err = check_service_grants(dir.path(), &empty, None).unwrap_err();
+        assert!(err.contains("background.sync"), "{err}");
+        let web_err = check_service_grants(dir.path(), &empty, Some(Host::Web)).unwrap_err();
+        assert!(web_err.to_lowercase().contains("web"), "{web_err}");
+        let bg_grant_only = serde_json::json!({ "grants": ["background.sync"] });
+        check_service_grants(dir.path(), &bg_grant_only, None).unwrap();
+        for host in [Host::Ios, Host::Android] {
+            let err = check_service_grants(dir.path(), &bg_grant_only, Some(host)).unwrap_err();
+            assert!(err.contains("background_tasks"), "{host:?}: {err}");
+        }
+        let bg_full = serde_json::json!({
+            "grants": ["background.sync"],
+            "background_tasks": [{ "id": "sync", "kind": "refresh", "handler": "tick" }]
+        });
+        check_service_grants(dir.path(), &bg_full, Some(Host::Ios)).unwrap();
+        check_service_grants(dir.path(), &bg_full, Some(Host::Android)).unwrap();
+    }
 }

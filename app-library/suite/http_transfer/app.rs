@@ -63,13 +63,10 @@ impl TransferApp {
                 Ok(format!("found:{state}:{body}"))
             }
             "cancel" => {
-                let _ = http::background_download(
-                    "https://api.example.test/slow.bin",
-                    "slow.bin",
-                )
-                .id("bg-2")
-                .start()
-                .await?;
+                let _ = http::background_download("https://api.example.test/slow.bin", "slow.bin")
+                    .id("bg-2")
+                    .start()
+                    .await?;
                 let ok = http::cancel_background_transfer("bg-2").await?;
                 if !ok {
                     return Err(Error::code("E_CANCEL", "cancel returned false"));

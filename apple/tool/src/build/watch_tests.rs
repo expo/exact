@@ -855,6 +855,10 @@ impl App {{
             .join("apple/native-views/LibraryHttp.swift")
             .to_str()
             .unwrap(),
+        root()
+            .join("apple/native-views/LibraryHttpTransfers.swift")
+            .to_str()
+            .unwrap(),
         watch_probe_src.to_str().unwrap(),
         watch_archive.to_str().unwrap(),
         app_code_objects[0].to_str().unwrap(),
@@ -913,7 +917,8 @@ impl App {{
       return withUnsafeMutablePointer(to: &output) {{ out in
         exact_widget_library_refresh_http(
           base, buf.count, exact_app_libraries(), 1_787_915_400_000,
-          openLibraryHTTP, startLibraryHTTP, cancelLibraryHTTP, closeLibraryHTTP, out, write)
+          openLibraryHTTP, startLibraryHTTP, readNextLibraryHTTP, pushBodyLibraryHTTP,
+          cancelLibraryHTTP, closeLibraryHTTP, out, write)
       }}
     }}
     precondition(ok)
@@ -976,6 +981,10 @@ impl App {{
             .unwrap(),
         root()
             .join("apple/native-views/LibraryHttp.swift")
+            .to_str()
+            .unwrap(),
+        root()
+            .join("apple/native-views/LibraryHttpTransfers.swift")
             .to_str()
             .unwrap(),
         widget_work.join("Scene.swift").to_str().unwrap(),

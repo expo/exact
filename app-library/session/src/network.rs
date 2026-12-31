@@ -7,24 +7,24 @@
 //! ends (P12). Replies on native hosts have no 16 MB cap.
 
 use exact_library_carrier::{
-    HttpBodySpec, HttpOpenRequest, HttpResponseSpec, HttpStreamEvent, Replies, Reply, Request,
+    abi, HttpBodySpec, HttpOpenRequest, HttpResponseSpec, HttpStreamEvent, Replies, Reply, Request,
     ServiceError, ServiceOp, ServiceReply, Services, Table, Timeout, Token, TransferEventWire,
-    TransferReply, TransferRequest, abi,
+    TransferReply, TransferRequest,
 };
 use exact_plan::Value;
 use exact_service_authority::CapSecSession;
 use exact_service_http::{
-    AdmittedHop, AsyncHttpClient, BackgroundTransferBackend, CarrierError, HeadOutcome, HopBody,
-    HopDest, HopEvent, HopRequest, HopTimeout, HttpExchange, TransferDirection, TransferEventKind,
-    TransferInfo, TransferSpec, TransferUpdate, admit_transfer,
+    admit_transfer, AdmittedHop, AsyncHttpClient, BackgroundTransferBackend, CarrierError,
+    HeadOutcome, HopBody, HopDest, HopEvent, HopRequest, HopTimeout, HttpExchange,
+    TransferDirection, TransferEventKind, TransferInfo, TransferSpec, TransferUpdate,
 };
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
     rc::Rc,
     sync::{
-        Arc, Mutex,
         atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
     },
 };
 
@@ -535,9 +535,10 @@ impl Shared {
                                     *hdrs = headers;
                                     Action::None
                                 }
-                                DeliveryMode::Stream | DeliveryMode::File => {
-                                    Action::PushHttp(token, HttpStreamEvent::Head { status, headers })
-                                }
+                                DeliveryMode::Stream | DeliveryMode::File => Action::PushHttp(
+                                    token,
+                                    HttpStreamEvent::Head { status, headers },
+                                ),
                             }
                         }
                         Err(why) => {
@@ -610,7 +611,10 @@ impl Shared {
                                     state.active.remove(&key);
                                 }
                                 let table = (!bytes.is_empty()).then(|| Table::from_vec(bytes));
-                                Action::PushHttp(token, HttpStreamEvent::Chunk { bytes: table, done })
+                                Action::PushHttp(
+                                    token,
+                                    HttpStreamEvent::Chunk { bytes: table, done },
+                                )
                             }
                             DeliveryMode::File => Action::None,
                         }
@@ -744,9 +748,8 @@ impl Shared {
                                 }
                                 Ok((method, normalized_url, headers)) => {
                                     let id = if req.transfer_id.is_empty() {
-                                        let n = self
-                                            .next_transfer_id
-                                            .fetch_add(1, Ordering::Relaxed);
+                                        let n =
+                                            self.next_transfer_id.fetch_add(1, Ordering::Relaxed);
                                         format!("transfer-{n}")
                                     } else {
                                         req.transfer_id
@@ -891,7 +894,7 @@ fn wire_transfer_update(update: TransferUpdate) -> TransferEventWire {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use exact_library_carrier::{AnswerValue, Carrier, Library, abi};
+    use exact_library_carrier::{abi, AnswerValue, Carrier, Library};
     use exact_service_http::{HopRequest, OnHopEvent};
     use std::sync::{
         atomic::{AtomicUsize, Ordering},
@@ -952,7 +955,12 @@ mod tests {
         exact_plan::Value::from_bytes(bytes).unwrap()
     }
 
-    fn emit_whole(on_event: &OnHopEvent, status: u16, headers: Vec<(String, String)>, body: Vec<u8>) {
+    fn emit_whole(
+        on_event: &OnHopEvent,
+        status: u16,
+        headers: Vec<(String, String)>,
+        body: Vec<u8>,
+    ) {
         on_event(HopEvent::Head { status, headers });
         on_event(HopEvent::Chunk {
             bytes: body,
@@ -1143,11 +1151,12 @@ mod tests {
                                 let _ = tx.send(b"up-2".to_vec()).await;
                                 tx.close();
                             });
-                            let mut reply = exact_app::http::post("https://api.example.test/duplex")
-                                .body_stream(body)
-                                .open()
-                                .await
-                                .map_err(|e| exact_app::Error::code("E_NET", said(e)))?;
+                            let mut reply =
+                                exact_app::http::post("https://api.example.test/duplex")
+                                    .body_stream(body)
+                                    .open()
+                                    .await
+                                    .map_err(|e| exact_app::Error::code("E_NET", said(e)))?;
                             let tag = reply.header("x-stream").unwrap_or("").to_owned();
                             let mut got = Vec::new();
                             while let Some(part) = reply.chunk().await? {
@@ -1177,9 +1186,14 @@ mod tests {
         let carrier = Carrier::start(library, make_net);
 
         let (tx, rx) = mpsc::channel();
-        carrier.ask("stream", exact_plan::Value::list(vec![]).to_bytes(), Vec::new(), move |a| {
-            let _ = tx.send(a);
-        });
+        carrier.ask(
+            "stream",
+            exact_plan::Value::list(vec![]).to_bytes(),
+            Vec::new(),
+            move |a| {
+                let _ = tx.send(a);
+            },
+        );
 
         let (hop_id, req, on_ev) = loop {
             if let Some((id, (req, ev))) = pool.in_flight.lock().unwrap().pop_first() {
@@ -1229,7 +1243,15 @@ mod tests {
             bytes: b"part-a-".to_vec(),
             done: false,
         });
-        while pool.reads.lock().unwrap().get(&hop_id).copied().unwrap_or(0) < 1 {
+        while pool
+            .reads
+            .lock()
+            .unwrap()
+            .get(&hop_id)
+            .copied()
+            .unwrap_or(0)
+            < 1
+        {
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
@@ -1242,10 +1264,7 @@ mod tests {
             .recv_timeout(std::time::Duration::from_secs(5))
             .unwrap()
             .unwrap();
-        assert_eq!(
-            value(&ans),
-            exact_plan::Value::str("200:yes:part-a-part-b")
-        );
+        assert_eq!(value(&ans), exact_plan::Value::str("200:yes:part-a-part-b"));
 
         drop(closes);
         carrier.close();

@@ -5,7 +5,9 @@
 use super::*;
 use exact_grants::{policy::AppGrantPolicy, GrantSet, HttpMethod, Origin};
 use exact_service_authority::CapSecSession;
-use exact_service_http::{HeadOutcome, HopBody, HopDest, HopEvent, HopRequest, HopTimeout, HttpExchange};
+use exact_service_http::{
+    HeadOutcome, HopBody, HopDest, HopEvent, HopRequest, HopTimeout, HttpExchange,
+};
 use std::{
     ffi::CString,
     io::{BufRead, BufReader, Read, Write},
@@ -32,10 +34,7 @@ fn load_swift_hooks() -> SwiftHooks {
 }
 
 fn compile_and_load_swift_hooks() -> SwiftHooks {
-    let dir = std::env::temp_dir().join(format!(
-        "exact-library-http-test-{}",
-        std::process::id(),
-    ));
+    let dir = std::env::temp_dir().join(format!("exact-library-http-test-{}", std::process::id(),));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let header = dir.join("Bridge.h");
@@ -371,8 +370,8 @@ fn read_http_request(
         loop {
             let mut sz_line = String::new();
             reader.read_line(&mut sz_line).ok()?;
-            let sz = usize::from_str_radix(sz_line.trim().split(';').next().unwrap_or("0"), 16)
-                .ok()?;
+            let sz =
+                usize::from_str_radix(sz_line.trim().split(';').next().unwrap_or("0"), 16).ok()?;
             if sz == 0 {
                 let mut tail = String::new();
                 let _ = reader.read_line(&mut tail);
@@ -715,8 +714,13 @@ fn verify_redirects_and_write_at_most_once(hooks: &SwiftHooks) {
     let final_reply = loop {
         let mut admitted = exchange.next_hop().unwrap();
         next_id += 1;
-        let reply = collect_hop(&client, next_id, admitted.request.clone(), Duration::from_secs(5))
-            .unwrap();
+        let reply = collect_hop(
+            &client,
+            next_id,
+            admitted.request.clone(),
+            Duration::from_secs(5),
+        )
+        .unwrap();
         match exchange
             .accept_head(&mut admitted, reply.status, reply.headers.clone())
             .unwrap()
@@ -1070,10 +1074,14 @@ fn verify_direct_file_upload_and_download(hooks: &SwiftHooks) {
             let (_, path, _, body) = read_http_request(&mut reader).unwrap();
             if path == "/up" {
                 assert_eq!(body, expected);
-                let _ = writer.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+                let _ = writer.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                );
             } else if path == "/up-range" {
                 assert_eq!(body, &expected[1000..5000]);
-                let _ = writer.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nrange");
+                let _ = writer.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nrange",
+                );
             } else if path == "/down" {
                 let head = format!(
                     "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -1207,7 +1215,8 @@ fn verify_background_transfers_survive_relaunch(hooks: &SwiftHooks) {
     });
 
     let session_id = format!("exact.test.bg.{}", std::process::id());
-    let mgr1 = AppleTransferBackend::open(hooks.transfers, &session_id, dir.to_str().unwrap()).unwrap();
+    let mgr1 =
+        AppleTransferBackend::open(hooks.transfers, &session_id, dir.to_str().unwrap()).unwrap();
     let (tx, rx) = mpsc::channel();
     mgr1.set_listener(Arc::new(move |u| {
         let _ = tx.send(u);
@@ -1233,7 +1242,11 @@ fn verify_background_transfers_survive_relaunch(hooks: &SwiftHooks) {
             assert_eq!(ev.status, Some(200));
             break;
         }
-        assert_ne!(ev.kind, TransferEventKind::Failed, "bg transfer failed: {ev:?}");
+        assert_ne!(
+            ev.kind,
+            TransferEventKind::Failed,
+            "bg transfer failed: {ev:?}"
+        );
     }
     assert_eq!(std::fs::read(&dest_path).unwrap(), payload);
     drop(mgr1);
@@ -1250,7 +1263,10 @@ fn verify_background_transfers_survive_relaunch(hooks: &SwiftHooks) {
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].id, "dl-1");
     assert_eq!(found[0].state, TransferState::Completed);
-    assert_eq!(mgr2.status("dl-1").unwrap().unwrap().bytes_done, payload.len() as u64);
+    assert_eq!(
+        mgr2.status("dl-1").unwrap().unwrap().bytes_done,
+        payload.len() as u64
+    );
     drop(mgr2);
     server.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);

@@ -46,12 +46,10 @@ impl WsApp {
                 let info = sock.close(4001, "done").await?;
                 Ok(format!("closed:{}:{}", info.code, info.reason))
             }
-            "denied" => {
-                match socket::connect("wss://evil.example.test/nope").await {
-                    Ok(_) => Err(Error::code("E_UNEXPECTED", "denied socket succeeded")),
-                    Err(_) => Ok("denied".into()),
-                }
-            }
+            "denied" => match socket::connect("wss://evil.example.test/nope").await {
+                Ok(_) => Err(Error::code("E_UNEXPECTED", "denied socket succeeded")),
+                Err(_) => Ok("denied".into()),
+            },
             other => Err(Error::code("E_BAD_OP", other)),
         }
     }
