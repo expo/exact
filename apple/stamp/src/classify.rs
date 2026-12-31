@@ -1143,7 +1143,44 @@ fn classify_plan(
     for refusal in crate::kinds::kind_refusals(plan, true) {
         contract_reason(reasons, "uikit_kind_unsupported", refusal.message());
     }
-    links::check_links(plan, template, reasons);
+    for (kind, check) in [
+        ("delivery_check_unlinked", unlinked_delivery(plan)),
+        ("geometry_unlinked", unlinked_geometry(plan)),
+        ("audio_unlinked", unlinked_audio(plan)),
+        ("video_policy_unlinked", unlinked_video_policy(plan)),
+        ("video_seek_unlinked", unlinked_video_seek(plan)),
+        ("video_events_unlinked", unlinked_video_events(plan)),
+        ("video_cuts_unlinked", unlinked_video_cuts(plan)),
+        ("video_start_unlinked", unlinked_video_start(plan)),
+        ("video_poster_unlinked", unlinked_video_poster(plan)),
+        ("video_part_unlinked", unlinked_video_part(plan)),
+        ("video_picture_unlinked", unlinked_video_picture(plan)),
+        ("list_placement_unlinked", unlinked_list_strip(plan)),
+        ("list_pins_unlinked", unlinked_list_pins(plan)),
+        ("list_selection_unlinked", unlinked_list_selection(plan)),
+        (
+            "split_reader_unlinked",
+            unlinked_split_reader(plan).filter(|_| !template.split_presenter),
+        ),
+        ("pane_choice_unlinked", unlinked_pane_choice(plan)),
+        ("inspector_width_unlinked", unlinked_inspector_width(plan)),
+        ("sidebar_unlinked", unlinked_sidebar(plan)),
+        ("decorations_unlinked", unlinked_field_decorations(plan)),
+        ("atom_faces_unlinked", unlinked_atom_faces(plan)),
+        ("orientationlock_unlinked", unlinked_orientationlock(plan)),
+        ("wakelock_unlinked", unlinked_wakelock(plan)),
+        ("brightness_unlinked", unlinked_brightness(plan)),
+        ("scene_capture_unlinked", unlinked_scene_capture(plan)),
+        ("sounds_unlinked", unlinked_sounds(plan)),
+        (
+            "reader_unlinked",
+            unlinked_reader(plan).or_else(|| unlinked_editor_find(plan)),
+        ),
+    ] {
+        if let Some((_, message)) = check {
+            contract_reason(reasons, kind, message);
+        }
+    }
     let app_sources: Vec<&str> = plan
         .sources
         .iter()
