@@ -1013,6 +1013,10 @@ impl SwiftHooks {
                 *out += "extension SessionView: UIScrollViewDelegate {}\n";
             }
         }
+        if self.owner.scroll_drag_start {
+            let _ = writeln!(out, "typealias DragInputScrollBase = {scroll}");
+            scroll = "DragInputScroll";
+        }
         if self.owner.scroll_drag_end {
             let _ = writeln!(out, "typealias DragScrollBase = {scroll}");
             out.push_str(include_str!("../../../scroll/DragScroll.swift"));

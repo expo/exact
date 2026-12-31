@@ -1226,6 +1226,8 @@ fn core_layout_covered_hygiene_nan_border_modal_rollback_and_percent_lengths() {
 
 #[path = "inline_ellipsis_tests.rs"]
 mod ellipsis;
+#[path = "inline_every_text_tests.rs"]
+mod every_text;
 #[path = "inline_language_tests.rs"]
 mod language;
 

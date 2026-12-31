@@ -1116,3 +1116,94 @@ if(cacheEqual(before,read()))throw Error('missed x');
         runtime(false, false, false)
     ));
 }
+
+#[test]
+fn optional_row_labels_share_the_record_cache() {
+    let source = r#"type Entry = { id: number, label: string, tags: string[] }
+component App:
+  state entries = [Entry(id=1, label="One", tags=[])]
+  view:
+    column:
+      for n in [1, 2] key=n:
+        let chosen = entries.find(x => x.id == n)
+        let title = match chosen { case some(x) => x.label, case none => "Empty" }
+        let short = chosen?.label ?? "Empty"
+        let id = chosen?.id ?? 0
+        let next = chosen?.label ?? `Row ${n}`
+        text `${title} ${short} ${id} ${next}`
+"#;
+    let compiled = contract::compile(source).unwrap();
+    for development in [false, true] {
+        let mut plan = Plan::new(&compiled);
+        plan.facts.development = development;
+        plan.facts.derive_cache.set(true);
+        plan.facts.joined.set(true).unwrap();
+        for id in 1..5 {
+            define(&plan, id).unwrap();
+        }
+        let labels = if development { 3 } else { 0 };
+        crate::tests::run_js(&format!(
+            r#"import assert from 'node:assert/strict';
+{}{}
+const $work = {{derives: {{}}}};
+let s0 = [[1, "One", []]];
+const read = (key, n) => [d1, d2, d3].map(f => f(key, [n]));
+assert.deepEqual([read('a', 1), read('b', 2)], [["One", "One", 1], ["Empty", "Empty", 0]]);
+s0 = [[2, "", []]];
+assert.deepEqual([read('a', 1), read('b', 2)], [["Empty", "Empty", 0], ["", "", 2]]);
+s0 = [];
+assert.deepEqual(read('b', 2), ["Empty", "Empty", 0]);
+assert.equal(deriveCache.size, 2 + 2 * {labels});
+// A fallback that reads the row keeps its own entry.
+assert.equal(d4('a', [1]), "Row 1");
+assert.equal(deriveCache.size, 3 + 2 * {labels});
+s0 = [[1, "One", []], [1, "Two", []]];
+s0[0][0] = NaN;
+assert.deepEqual(read('a', 1), ["Two", "Two", 1]);
+"#,
+            prelude(&plan),
+            runtime(false, false, false),
+        ));
+    }
+}
+
+#[test]
+fn rows_compare_a_one_field_record_without_a_cache_entry() {
+    let long = "x".repeat(33);
+    let compiled = contract::compile(&format!(
+        r#"type Tag = {{ name: string }}
+type Product = {{ hidden: bool, label: string, tag: Tag }}
+component App:
+  state products = [Product(hidden=false, label="Apple", tag=Tag(name="Sale"))]
+  view:
+    column:
+      for p in products key=p.label:
+        let badge = !p.hidden && p.tag == Tag(name="Sale") ? p.label : ""
+        let long = p.tag == Tag(name="{long}")
+        let other = p.tag != (p.hidden ? p.tag : Tag(name="Sale"))
+        text `${{badge}} ${{long}} ${{other}}`
+"#
+    ))
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.derive_cache.set(true);
+    for id in 0..3 {
+        define(&plan, id).unwrap();
+    }
+    assert!(emit_definitions(&plan).contains("derived('d|1|"));
+    crate::tests::run_js(&format!(
+        r#"import assert from 'node:assert/strict';
+{}{}
+const item = (hidden, name) => [[hidden, "Apple", [name]]];
+const badge = (...p) => d0('p', item(...p));
+assert.deepEqual([badge(false, "Sale"), badge(false, "New"), badge(true, "Sale")], ["Apple", "", ""]);
+assert.equal(deriveCache.size, 0);
+// An operand that a branch supplies keeps its entry.
+assert.deepEqual([d2('p', item(true, "New")), d2('p', item(false, "New"))], [false, true]);
+assert.equal(deriveCache.size, 1);
+"#,
+        prelude(&plan),
+        runtime(false, false, false)
+    ));
+}

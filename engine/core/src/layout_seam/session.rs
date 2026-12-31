@@ -282,6 +282,14 @@ pub struct TextSource {
 }
 
 impl TextSource {
+    /// The answers of a measurer that is not the host's.
+    pub fn custom(measurer: Box<dyn TextMeasurer>) -> Self {
+        Self {
+            host: Some(Rc::new(HostText::Custom(measurer))),
+            ..Self::default()
+        }
+    }
+
     #[cfg(exact_button_metrics)]
     pub fn buttons(&self) -> Option<&Rc<ButtonMetrics>> {
         self.buttons.as_ref()
@@ -566,7 +574,7 @@ impl CoreSession {
     }
     pub fn with_text_measurer(session_id: u64, measurer: Box<dyn TextMeasurer>) -> Self {
         let mut s = Self::new(session_id);
-        s.layout_links.text.host = Some(Rc::new(HostText::Custom(measurer)));
+        s.layout_links.text = TextSource::custom(measurer);
         s
     }
     /// The layout driver reported scrollport bounds on flush. A scroll reads only the settled row.

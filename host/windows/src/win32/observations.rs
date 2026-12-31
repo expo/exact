@@ -177,7 +177,7 @@ pub(super) fn publish<C: crate::Sources>(
             "editable": editable,
             "canvas": kind == Some(Kind::Canvas),
             "point": [bounds.x + bounds.w / 2, bounds.y + bounds.h / 2],
-            "text": crate::tree::visible_text(host.snapshot(), place.node),
+            "text": crate::tree::visible_text(host, place.node),
             "boxes": [[edges(place.rect), edges(shown)]],
         }));
     }
