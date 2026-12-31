@@ -110,6 +110,27 @@ impl InlineState {
     }
 }
 
+/// The box of a run. The room beside its text is its padding, before the text at the start side of
+/// the paragraph and after it at the end side (CSS 2.2 §8.6).
+#[cfg(exact_run_room)]
+fn run_box(
+    plain: &Rc<BoxStyle>,
+    room: [f32; 2],
+    direction: exact_core::style_ir::Direction,
+) -> Rc<BoxStyle> {
+    if room == [0.; 2] {
+        return plain.clone();
+    }
+    let mut style = BoxStyle::clone(plain);
+    let [mut left, mut right] = room.map(LengthValue::Px);
+    if direction == exact_core::style_ir::Direction::Rtl {
+        style.writing.direction = Direction::Rtl;
+        (left, right) = (right, left);
+    }
+    (style.padding[3], style.padding[1]) = (left, right);
+    Rc::new(style)
+}
+
 fn default_balance_policy() -> exact_text::lines::BalancePolicy {
     exact_text::lines::BalancePolicy {
         max_lines: 6,
@@ -998,6 +1019,11 @@ impl CoreLayoutDriver {
         for ((&child, run), lang) in children.iter().zip(runs.iter()).zip(langs) {
             self.job
                 .txn_set_text_style(child, run_text_style(&base_ts, run, lang));
+            #[cfg(exact_run_room)]
+            self.job.txn_set_shared_style(
+                child,
+                run_box(&inline.inline_box, run.room, style.direction),
+            );
             let divided = divided.as_mut().and_then(Iterator::next);
             if self.job.tree().text(child) != divided.as_ref().unwrap_or(&run.text) {
                 let wanted = divided.unwrap_or_else(|| run.text.clone());

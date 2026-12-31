@@ -38,9 +38,13 @@ fn definite_image<'a>(
         return false;
     };
     let definite = |v: LengthValue| v.is_nonneg_finite_px() || !missing_src && v.is_percentage();
-    if !matches!(parent.display, Display::Block | Display::FlowRoot)
+    let parent_sized = match parent.display {
+        Display::Block | Display::FlowRoot => parent.size[0].is_nonneg_finite_px(),
+        Display::InlineBlock => missing_src,
+        _ => false,
+    };
+    if !parent_sized
         || parent.writing != Writing::default()
-        || !parent.size[0].is_nonneg_finite_px()
         || style.writing != parent.writing
         || style.position != Position::Static
         || style.float != FloatSide::None

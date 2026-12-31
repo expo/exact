@@ -4,6 +4,7 @@
 // frame using the web's one comparison. Every difference is reported; none stops a run.
 import vm from 'node:vm';
 import {compareFrame} from './comparison.mjs';
+import {MutationObserver} from './saves-hostless.mjs';
 
 class Text {
   constructor(data){this.data=data;this.parentElement=null;}
@@ -12,6 +13,9 @@ class Text {
   contains(n){return n===this;}
 }
 class Element {
+  scrollLeft=0;
+  scrollTop=0;
+  scrollTo({left,top}){this.scrollLeft=left;this.scrollTop=top;}
   constructor(tag,document){this.tagName=tag.toUpperCase();this.ownerDocument=document;this.childNodes=[];this.attrs={};this.dataset={};this.parentElement=null;this._value='';}
   get parentNode(){return this.parentElement;}
   get isConnected(){return this===this.ownerDocument.body||this.parentElement?.isConnected===true;}
@@ -29,7 +33,8 @@ class Element {
   insertBefore(n,cursor){n.remove();n.parentElement=this;const i=cursor?this.childNodes.indexOf(cursor):-1;if(i<0)this.childNodes.push(n);else this.childNodes.splice(i,0,n);}
   remove(){if(this.parentElement){const a=this.parentElement.childNodes;a.splice(a.indexOf(this),1);this.parentElement=null;}}
   contains(n){return n===this||this.childNodes.some(c=>c.contains(n));}
-  within(selector){let n=this.parentElement;while(n&&!n.matches(selector))n=n.parentElement;return!!n;}
+  closest(selector){let n=this;while(n&&!n.matches(selector))n=n.parentElement;return n;}
+  within(selector){return!!this.parentElement?.closest(selector);}
   matches(selector){
     if(selector==='input:not([type=file]),select,textarea'){
       return this.tagName==='SELECT'||this.tagName==='TEXTAREA'||
@@ -39,6 +44,12 @@ class Element {
     if(heading){
       const [,frame,top]=heading;
       return(/^H[1-6]$/.test(this.tagName)||this.attrs.role==='heading')&&(!frame||this.within(frame))&&!(top&&this.within('[data-route-top=false]'));
+    }
+    // The scrollers of the panes that are shown.
+    const shown=/^:is\((.+)\):not\(\[hidden\],\[inert\],:scope :is\(\[hidden\],\[inert\]\) \*\)$/.exec(selector);
+    if(shown){
+      for(let n=this;n;n=n.parentElement)if(n.hidden||n.inert||n.getAttribute('hidden')!==null||n.getAttribute('inert')!==null)return false;
+      return shown[1].split(',').some(key=>this.matches(key));
     }
     const m=/^\[([\w-]+)(\^?=)?["']?([^\]"']*)["']?\]$/.exec(selector);
     if(!m)throw Error(`unsupported selector ${selector}`);
@@ -91,7 +102,7 @@ const settle=()=>new Promise(resolve=>setImmediate(resolve));
 
 // Runs one case on one build. `door` is false for a release document.
 export async function run(p,html,door){
-  const document={head:{insertAdjacentHTML(){}},activeElement:null,createElement(tag){return new Element(tag,this)},createTextNode(data){return new Text(data)}};
+  const document={head:{insertAdjacentHTML(){}},activeElement:null,get scrollingElement(){return this.body;},createElement(tag){return new Element(tag,this)},createTextNode(data){return new Text(data)}};
   const {body,scripts,map}=read(html,document);document.body=body;
   document.readyState='loading';
   document.querySelector=s=>body.querySelector(s);document.querySelectorAll=s=>body.querySelectorAll(s);
@@ -127,7 +138,7 @@ export async function run(p,html,door){
     for(const handler of [...handlers,interception.handler].filter(Boolean))await handler();
   }
   // Nothing has a size here, so every page is outside the flow and none is measured.
-  const context=vm.createContext({document,navigation,requestAnimationFrame(){},scrollTo(){},
+  const context=vm.createContext({document,navigation,MutationObserver,scrollX:0,scrollY:0,requestAnimationFrame(){},scrollTo(){},
     getComputedStyle:()=>({visibility:'visible',position:'fixed'}),console,crypto,AbortController,DOMException,structuredClone,performance,
     location,URL,URLSearchParams,history:{state:null,length:1,pushState(state,_,url){this.state=state;this.length++;go(url);},replaceState(state,_,url){this.state=state;go(url);},back(){},forward(){},go(){}},
     addEventListener(name,f){listeners.set(name,f);},

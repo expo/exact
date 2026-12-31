@@ -22,6 +22,58 @@ pub fn check_module(
     app_bytecode::resolve(map.compiled_app_root(), plan, map, !release, false).map(drop)
 }
 
+/// Check the app's actor with all its declared sources. The sample has its own
+/// root, so none of the resulting bytecode belongs in the preview bundle.
+pub(super) fn check_preview(
+    app: &Path,
+    manifest: &contract::Manifest,
+    sample: &exact_plan::Plan,
+) -> super::Result<()> {
+    let actor = manifest.data_actor();
+    if actor.is_empty() {
+        return Ok(());
+    }
+    let entry = app.join("app.contract");
+    let compiled = contract::compile_path_ported_for_target(&entry, "ios")
+        .map_err(|errors| super::resident::compile_failure(&entry, errors))?;
+    let (plan, map) = match &compiled {
+        contract::PortCompiled::Ordinary(plan, map) => (plan, map),
+        contract::PortCompiled::Collection(app) => (app.plan.plan(), &app.map),
+    };
+    let own =
+        super::app_code::check_ios(app, plan, manifest, false, false).map_err(Failure::check)?;
+    let code = app_bytecode::resolve(app, plan, map, true, false).map_err(Failure::check)?;
+    check_sample("ios", sample, &actor, &own, code.as_deref()).map_err(Failure::check)
+}
+
+/// The host checks the complete app. Only the sample's calls determine whether
+/// it can run without that app's session.
+pub fn check_sample(
+    host: &str,
+    sample: &exact_plan::Plan,
+    actor: &[String],
+    compiled: &[String],
+    code: Option<&[u8]>,
+) -> Result<(), String> {
+    let calls = exact_core_plan::app_source_names(sample)
+        .filter(|name| actor.iter().any(|s| s == name))
+        .map(|name| format!("`{name}`"))
+        .collect::<Vec<_>>();
+    if !calls.is_empty() {
+        let names = calls.join(", ");
+        let needs = if super::app_socket(code, actor) || super::app_http(code) {
+            "the app's network client"
+        } else {
+            "the app's session actor"
+        };
+        return Err(format!("This preview needs {needs} for {names}. Pass sample data to the component or run `exact dev {host}` without --preview to use the live source."));
+    }
+    if let Some(name) = app_bytecode::remaining_sources(sample, compiled).first() {
+        return Err(format!("This preview calls `{name}` from app.ts, which also defines the app's session actor. Pass sample data to the component or run `exact dev {host}` without --preview."));
+    }
+    Ok(())
+}
+
 /// Link the app of `exact dev ios` that no prebuilt host runs. The next build in `out` keeps the
 /// executable while nothing that the link reads changes.
 pub fn link_interactive(app: &Path, out: &Path) -> super::Result<Product> {

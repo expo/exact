@@ -760,7 +760,7 @@ fn gestures_select_measurement_and_feedback_independently() {
             true,
         ),
         (
-            r#"(n == 1 ? "swipe(left, haptic=both), swipe(right, haptic=both)" : "swipe(left, haptic=both), swipe(right, haptic=none)")"#,
+            r#"(n == 1 ? "swipe(left, haptic=both), swipe(right, haptic=both), simultaneous(0, 1)" : "swipe(left, haptic=both), swipe(right, haptic=none), simultaneous(0, 1)")"#,
             false,
             true,
             true,

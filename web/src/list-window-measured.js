@@ -15,7 +15,7 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
   /*}else{*/const heights=new Map();/*}window-kept*/
   const tree=new Map(),pending=new Map(),dirty=new Set();/*fresh{*/const fresh=new Set();/*}else{*//*}fresh*/
   state.markKeys=positions=>{/*section-gaps{*/rerendered=true;/*}else{*//*}section-gaps*//*measured-end{*/if(positions.length){state.a=null;state.y=port.scrollTop;}/*}else{*//*}measured-end*/for(const i of positions)dirty.add(i);};
-  const reset=()=>{invalid=true;pending.clear();/*measured-end{*/state.a=null;/*}else{*//*}measured-end*/queue();};
+  const reset=()=>{invalid=true;/*window-kept{*/state.savedPixel=undefined;/*}else{*//*}window-kept*/pending.clear();/*measured-end{*/state.a=null;/*}else{*//*}measured-end*/queue();};
   state.resize=entries=>{/*shares{*/
     let reflow=false;/*}else{*//*}shares*/
     for(const {target:slot,contentRect:{width:next,height}} of entries){
