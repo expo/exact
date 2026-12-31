@@ -505,7 +505,7 @@ pub(super) fn dynamic(
             format!("Object.defineProperty(regionState.slots,{target},{{get:()=>s{i}}});")
         })
         .collect::<String>();
-    let texts = crate::texts::loads(&cold_plan) && !cold_plan.texts.is_empty();
+    let texts = crate::texts::loads(&cold_plan) && crate::texts::files(&cold_plan);
     bridge.push_if(texts, "regionState.texts=$texts;");
     // `routeTop` reads the fragment from the address. Kept rows and derives compare `nav`.
     bridge.push_if(

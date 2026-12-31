@@ -59,7 +59,7 @@ fn paragraph(outer: &[(P, V)]) -> (CoreSession, SlotId, SlotId) {
 fn rooms(s: &CoreSession, root: SlotId) -> Vec<(String, [f32; 2])> {
     let mut runs = Runs::default();
     s.layout
-        .collect_descendant_runs(root, 0, &mut runs)
+        .collect_descendant_runs(root, Ink::default(), &mut runs)
         .unwrap();
     for (run, (id, units)) in runs.list.iter().zip(&runs.rooms) {
         let row = s.layout.row(*id).unwrap();
@@ -220,7 +220,7 @@ fn an_image_in_a_paragraph_has_its_width_in_front_of_a_word_joiner() {
     let runs = |s: &CoreSession| {
         let mut runs = Runs::default();
         s.layout
-            .collect_descendant_runs(root, 0, &mut runs)
+            .collect_descendant_runs(root, Ink::default(), &mut runs)
             .unwrap();
         runs.list
             .into_iter()
@@ -250,7 +250,9 @@ fn a_host_that_places_no_room_gets_what_it_gets_without_padding() {
     ];
     let seen = |s: &CoreSession, root| {
         let mut runs = Runs::default();
-        (s.layout.collect_descendant_runs(root, 0, &mut runs)).unwrap();
+        (s.layout
+            .collect_descendant_runs(root, Ink::default(), &mut runs))
+        .unwrap();
         let list = runs.list.clone();
         let texts = alloc::rc::Rc::new(core::cell::RefCell::new(Vec::new()));
         let measured = texts.clone();

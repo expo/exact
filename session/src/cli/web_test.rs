@@ -51,7 +51,7 @@ enum Action<'a> {
     Burst(bool),
     Text(&'a str, &'a str),
     Tree(&'a str, bool),
-    Screenshot(&'a str, [u32; 4], &'a str, Option<u8>),
+    Screenshot(&'a str, [u32; 4], &'a str, Option<(u8, u16)>),
 }
 
 pub trait Browser: Host {
@@ -271,8 +271,9 @@ fn preflight<'a>(
                 rect,
                 name,
                 within,
+                except,
                 ..
-            } => Action::Screenshot(target, *rect, name, *within),
+            } => Action::Screenshot(target, *rect, name, within.map(|n| (n, *except))),
             _ => {
                 let span = step.span();
                 if let Some(action) = input(step, root) {
@@ -1182,7 +1183,7 @@ impl<'a> Action<'a> {
     fn is_independent(&self) -> bool {
         match self {
             Self::Check(step) => !matches!(step, Step::RememberLayout { .. }),
-            Self::Screenshot(.., within) => within.is_some(),
+            Self::Screenshot(.., limits) => limits.is_some(),
             _ => matches!(self, Self::Requests(_) | Self::Text(..) | Self::Tree(..)),
         }
     }
@@ -1283,7 +1284,7 @@ impl<'a> Action<'a> {
                     return Err(Failed(why));
                 }
             }
-            Self::Screenshot(id, rect, name, within) => {
+            Self::Screenshot(id, rect, name, limits) => {
                 let capture = Record::Screenshot {
                     test_id: id.into(),
                     rect,
@@ -1294,13 +1295,13 @@ impl<'a> Action<'a> {
                 let [_, _, width, height] = rect;
                 let pixels = rgba(&png, width, height)
                     .map_err(|why| Incomplete(format!("screenshot {id:?}: {why}")))?;
-                if let Some(tolerance) = within {
+                if let Some(limits) = limits {
                     let saved = remembered
                         .screenshots
                         .get(name)
                         .ok_or_else(|| Incomplete(format!("no screenshot named {name:?}")))?;
                     if let Some(why) = expect::screenshot(
-                        (id, name, tolerance),
+                        (id, name, limits),
                         (saved, &pixels),
                         (width as usize, 4),
                         (width, height),

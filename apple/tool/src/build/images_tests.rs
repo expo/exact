@@ -2,14 +2,14 @@ use super::*;
 #[test]
 fn seeded_image_api_hooks_refuse_missing_and_duplicate_declarations() {
     let source = SESSION_HEADER;
-    image_api_from(source, true, true, false).unwrap();
+    image_api_from(source, true, true, false, false).unwrap();
     let anchor = "void *exact_snapshot_create(void);";
     assert_eq!(source.matches(anchor).count(), 1);
     for seed in [
         source.replace(anchor, ""),
         source.replace(anchor, &anchor.repeat(2)),
     ] {
-        assert!(image_api_from(&seed, true, true, false)
+        assert!(image_api_from(&seed, true, true, false, false)
             .unwrap_err()
             .to_string()
             .contains("restore exactly one"));
@@ -19,7 +19,11 @@ fn seeded_image_api_hooks_refuse_missing_and_duplicate_declarations() {
 #[test]
 fn image_snapshot_exports_follow_scene_admission() {
     for (admission, panels) in [(false, false), (false, true), (true, false), (true, true)] {
-        let (header, swift) = image_api(admission, panels).unwrap();
+        let (header, swift) =
+            image_api_from(SESSION_HEADER, admission, panels, false, !panels).unwrap();
+        let backdrop = "exact_images_snapshot_backdrop_colour";
+        assert_eq!(header.contains(backdrop), !panels);
+        assert_eq!(swift.contains(backdrop), !panels);
         for suffix in ["dialog_can_open", "modal_dialog", "set_modal_panel"] {
             let name = format!("exact_images_snapshot_{suffix}");
             assert_eq!(header.contains(&name), panels, "{name}");
@@ -42,7 +46,7 @@ fn image_snapshot_exports_follow_scene_admission() {
 fn image_snapshot_visitors_are_c_callbacks() {
     let dir = tempfile::tempdir().unwrap();
     let (scene, _) = scene_headers::scene_headers(true, false, true, true, true, false);
-    let (mut header, mut swift) = image_api_from(SESSION_HEADER, true, false, true).unwrap();
+    let (mut header, mut swift) = image_api_from(SESSION_HEADER, true, false, true, true).unwrap();
     scroll_clip::emit(true, &mut header, &mut swift);
     fs::write(dir.path().join("Scene.h"), scene).unwrap();
     fs::write(

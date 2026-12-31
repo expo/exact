@@ -326,6 +326,8 @@ pub struct SourceDecl {
     /// Whether `event_streams` in `app.json` names every resource that reads it. The compiler
     /// sets this once it holds the manifest.
     pub streamed: bool,
+    /// Where `skip invalid` is written after the type of the answer (LLP 1016.005).
+    pub skips: Option<Span>,
     /// Where.
     pub span: Span,
 }

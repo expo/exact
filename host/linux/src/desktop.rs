@@ -3,7 +3,7 @@
 pub mod account;
 #[cfg(any(
     feature = "desktop-app-code",
-    all(feature = "queries", feature = "app-code")
+    all(feature = "app-code", any(feature = "queries", feature = "origin"))
 ))]
 pub mod app_code;
 mod details;
@@ -363,6 +363,7 @@ async fn session(
         glib::Propagation::Proceed
     });
     window.add_controller(keys);
+    scroll::wheel::route(&window);
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
     let follow_canvas_scale = options.follow_canvas_scale;
     #[cfg(not(all(feature = "canvas-trial", exact_canvas_draw)))]

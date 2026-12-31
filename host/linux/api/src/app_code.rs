@@ -84,7 +84,7 @@ pub fn describe_script(
 ) -> Result<App, Refusals> {
     let app = describe_with_app_code(root, plan, dev, Some(Payload::Script(module)), Some(code))?;
     if let (Some(Payload::Script(module)), Some(code)) = (&app.payload, &app.app_code) {
-        verify_script(plan, module, &code.sources)?;
+        verify_script(plan, module, &code.sources, script::keeps_client(&app))?;
     }
     Ok(app)
 }
@@ -112,21 +112,29 @@ pub fn describe_documents(
         if !module.is_empty() {
             let mut native = binding.sources.clone();
             native.extend(code.sources.iter().cloned());
-            verify_script(plan, module, &native)?;
+            verify_script(plan, module, &native, false)?;
         }
     }
     Ok(app)
 }
 
 #[cfg(feature = "script")]
-pub(super) fn verify_script(plan: &Plan, module: &[u8], native: &[String]) -> Result<(), String> {
+pub(super) fn verify_script(
+    plan: &Plan,
+    module: &[u8],
+    native: &[String],
+    keeps: bool,
+) -> Result<(), String> {
     #[cfg(feature = "script-app-code")]
     {
-        exact_js_ibex::IbexAppCarrier::verify_sending_with_direct(plan, module, native, false)
+        exact_js_ibex::IbexAppCarrier::verify_sending_with_direct(plan, module, native, keeps)
     }
     #[cfg(not(feature = "script-app-code"))]
     {
-        exact_js_ibex::IbexAppCarrier::verify_sending(plan, module, native)
+        match keeps {
+            true => exact_js_ibex::IbexAppCarrier::verify_sending_and_keeping(plan, module, native),
+            false => exact_js_ibex::IbexAppCarrier::verify_sending(plan, module, native),
+        }
     }
 }
 
@@ -177,7 +185,7 @@ pub(super) fn validate(app: &App, p: &Plan) -> Result<(), String> {
             {
                 let mut native = binding.sources.clone();
                 native.extend(code.sources.iter().cloned());
-                return verify_script(p, module, &native);
+                return verify_script(p, module, &native, false);
             }
             #[cfg(not(feature = "script"))]
             return Err("Linux document app code with app.ts requires the script feature".into());
@@ -193,7 +201,7 @@ pub(super) fn validate(app: &App, p: &Plan) -> Result<(), String> {
     }
     #[cfg(feature = "script")]
     if let Some(Payload::Script(module) | Payload::DeviceScript(_, module)) = &app.payload {
-        return verify_script(p, module, &code.sources);
+        return verify_script(p, module, &code.sources, script::keeps_client(app));
     }
     if let Some(missing) =
         exact_core_plan::app_source_names(p).find(|name| !code.sources.iter().any(|s| s == name))
