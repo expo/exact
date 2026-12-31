@@ -93,6 +93,62 @@ fun Files.watchFlow(path: String, recursive: Boolean = false): Flow<Files.Change
     }
 }
 
+/** Streams HTTP response body chunks as a cold [Flow], cancelling the stream when collection ends. */
+fun Http.StreamReply.asFlow(): Flow<ByteArray> = flow {
+    use { reply ->
+        while (true) {
+            val part = reply.chunk() ?: break
+            emit(part)
+        }
+    }
+}
+
+/** Streams background transfer lifecycle events as a [Flow], unsubscribing when collection ends. */
+fun Http.TransferEvents.asFlow(): Flow<Http.TransferEvent> = flow {
+    use { events ->
+        while (true) {
+            val ev = events.next() ?: break
+            emit(ev)
+        }
+    }
+}
+
+/** Subscribes to background transfer lifecycle events as a [Flow]. */
+fun Http.transferEventsFlow(): Flow<Http.TransferEvent> = flow {
+    transferEvents().use { events ->
+        while (true) {
+            val ev = events.next() ?: break
+            emit(ev)
+        }
+    }
+}
+
+/** Collects incoming WebSocket frames as a [Flow] until the socket closes. */
+fun Socket.asFlow(): Flow<Socket.Message> = flow {
+    while (true) {
+        val msg = recv() ?: break
+        emit(msg)
+    }
+}
+
+/** Collects incoming WebSocket frames from a split [SocketReceiver] as a [Flow]. */
+fun SocketReceiver.asFlow(): Flow<Socket.Message> = flow {
+    while (true) {
+        val msg = recv() ?: break
+        emit(msg)
+    }
+}
+
+/** Collects device package events as a [Flow], unsubscribing automatically when collection ends. */
+fun <T> PackageEvents<T>.asFlow(): Flow<T> = flow {
+    use { events ->
+        while (true) {
+            val item = events.next() ?: break
+            emit(item)
+        }
+    }
+}
+
 /** Instantiated reflectively per `Runtime` when `exact-coroutines.jar` is present (P9, P12). */
 class ExactCoroutinesBridge : CoroutinesBridge {
     override fun createCallContext(

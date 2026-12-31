@@ -3,9 +3,9 @@
 //! `wasm-klib` so edits recompile only `app.kt` and its entry (LLP 1279 D1, D4, D6).
 
 use crate::{
-    cached, codegen::ContractPlans, codegen_kotlin, collect_ext, direct, direct_kotlin, env_value,
-    fingerprint, ir, kotlin_maven, lock_work, run, write_changed, write_depfile, Built, CrateType,
-    Language, Package,
+    cached, codegen::ContractPlans, codegen_kotlin, codegen_packages, codegen_packages_kotlin,
+    collect_ext, direct, direct_kotlin, env_value, fingerprint, ir, kotlin_maven, lock_work, run,
+    write_changed, write_depfile, Built, CrateType, Language, Package,
 };
 use std::{
     collections::BTreeSet,
@@ -15,7 +15,7 @@ use std::{
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
 };
 
-const CP_SEP: &str = if cfg!(windows) { ";" } else { ":" };
+pub(crate) const CP_SEP: &str = if cfg!(windows) { ";" } else { ":" };
 
 pub(crate) struct KotlinTools {
     pub(crate) java_home: PathBuf,
@@ -239,7 +239,7 @@ pub(crate) fn render_kotlin_generated(
 ) -> Result<(String, String, ir::AppIr), String> {
     let kt_path = app.join(Language::Kotlin.file_name());
     let text = fs::read_to_string(&kt_path).map_err(|e| format!("{}: {e}", kt_path.display()))?;
-    let decl = direct_kotlin::parse_kotlin_export_header(&text)?;
+    let mut decl = direct_kotlin::parse_kotlin_export_header(&text)?;
     let shapes = direct::contract_shapes(app)?;
     let target = if is_jvm {
         "aarch64-linux-android"
@@ -255,6 +255,7 @@ pub(crate) fn render_kotlin_generated(
             combined.push_str(&s);
         }
     }
+    direct_kotlin::detect_kotlin_stream_sources(&combined, &mut decl);
     let direct_surface = direct_kotlin::inspect_kotlin_direct(&combined, &decl, &shapes)?;
     let app_ir = ir::build(plans, &decl, &direct_surface)?;
     let types_src = codegen_kotlin::render_kotlin_types(&app_ir, is_jvm);
@@ -266,10 +267,25 @@ pub(crate) fn render_kotlin_generated(
     Ok((types_src, entry_src, app_ir))
 }
 
+fn render_used_kotlin_packages(
+    app: &Path,
+    plans: Option<&ContractPlans>,
+) -> Result<Option<String>, String> {
+    let used = codegen_packages::used_packages(app, plans);
+    if used.is_empty() {
+        return Ok(None);
+    }
+    let src = codegen_packages_kotlin::render_packages_kotlin(&used)?;
+    Ok(Some(src))
+}
+
 /// Combined generated Kotlin source for cache-key stamping in `host_test.rs` and `web/`.
 pub fn kotlin_types_source(app: &Path, plans: &ContractPlans) -> Result<String, String> {
     let (types, entry, _) = render_kotlin_generated(app, plans, true)?;
-    Ok(format!("{types}\n// --- ENTRY ---\n{entry}"))
+    let pkgs = render_used_kotlin_packages(app, Some(plans))?.unwrap_or_default();
+    Ok(format!(
+        "{types}\n// --- ENTRY ---\n{entry}\n// --- PACKAGES ---\n{pkgs}"
+    ))
 }
 
 fn validated_kotlin_source(source: &Path) -> Result<PathBuf, String> {
@@ -281,7 +297,7 @@ fn validated_kotlin_source(source: &Path) -> Result<PathBuf, String> {
     Ok(source)
 }
 
-fn run_kotlinc_jvm(
+pub(crate) fn run_kotlinc_jvm(
     tools: &KotlinTools,
     cp: &str,
     extra: &[&str],
@@ -312,7 +328,7 @@ fn run_kotlinc_jvm(
     run(cmd, what)
 }
 
-fn kotlinc_wasm(tools: &KotlinTools, libs: &str, out_dir: &Path, name: &str) -> Command {
+pub(crate) fn kotlinc_wasm(tools: &KotlinTools, libs: &str, out_dir: &Path, name: &str) -> Command {
     let mut cmd = Command::new(&tools.kotlinc_js);
     cmd.env("JAVA_HOME", &tools.java_home)
         .args([
@@ -502,6 +518,7 @@ fn prepare_kotlin_jvm_inputs(
     main_source: &Path,
     sdk_jar: &Path,
     types_jar: Option<&Path>,
+    plans: Option<&ContractPlans>,
     tools: &KotlinTools,
     release: bool,
     override_android_jar: Option<&Path>,
@@ -515,6 +532,17 @@ fn prepare_kotlin_jvm_inputs(
     extra_flags.extend(cfg.flags.clone());
 
     let mut runtime_jars = Vec::new();
+    if let Some(pkg_src) = render_used_kotlin_packages(app, plans)? {
+        let pkgs_out = work
+            .join("kotlin")
+            .join(target)
+            .join(if release { "release" } else { "debug" })
+            .join("packages");
+        let pkgs_jar = codegen_packages_kotlin::ensure_exact_packages_jar(
+            &pkgs_out, sdk_jar, tools, &pkg_src,
+        )?;
+        runtime_jars.push(pkgs_jar);
+    }
     let need_coro = uses_kotlinx_coroutines(&all_sources, &cfg);
     if need_coro {
         let user_coro = deps
@@ -704,6 +732,7 @@ impl Package<'_> {
             &source,
             &sdk_jar,
             Some(&types_jar),
+            Some(plans),
             &tools,
             release,
             None,
@@ -749,6 +778,7 @@ impl Package<'_> {
             &source,
             &sdk_jar,
             Some(&types_jar),
+            Some(plans),
             &tools,
             release,
             None,
@@ -1009,12 +1039,21 @@ impl Package<'_> {
         let entry_path = out_dir.join("ExactWasmEntry.kt");
         write_changed(&entry_path, &entry_src)?;
 
-        let libs = format!(
-            "{}{CP_SEP}{}{CP_SEP}{}",
-            tools.stdlib_wasm_klib.display(),
-            sdk_klib_dir.display(),
-            types_klib_dir.display()
-        );
+        let mut lib_parts = vec![
+            tools.stdlib_wasm_klib.display().to_string(),
+            sdk_klib_dir.display().to_string(),
+            types_klib_dir.display().to_string(),
+        ];
+        if let Some(pkg_src) = render_used_kotlin_packages(self.app, Some(plans))? {
+            let pkg_klib_dir = codegen_packages_kotlin::ensure_exact_packages_wasm_klib(
+                &out_dir.join("packages"),
+                &sdk_klib_dir,
+                &tools,
+                &pkg_src,
+            )?;
+            lib_parts.push(pkg_klib_dir.display().to_string());
+        }
+        let libs = lib_parts.join(CP_SEP);
         let mut compile = kotlinc_wasm(&tools, &libs, &app_klib_dir, "exact_app_code");
         compile
             .arg("-nopack")
@@ -1058,7 +1097,7 @@ impl Package<'_> {
     }
 }
 
-fn ensure_exact_app_wasm_klib(
+pub(crate) fn ensure_exact_app_wasm_klib(
     root: &Path,
     work: &Path,
     tools: &KotlinTools,
@@ -1340,6 +1379,7 @@ impl KotlinDevCompiler {
             &source,
             &sdk_jar,
             None,
+            Some(plans),
             &tools,
             false,
             Some(&self.android_jar),

@@ -22,6 +22,8 @@ sealed class Value {
     class KeptTable internal constructor(val kept: Kept) : Value()
     /** Auto-kept typed table passed through without copying via `EXACT_ANSWER_HANDLE`. */
     class AutoHeldTable internal constructor(internal val hold: PlatformAutoHold) : Value()
+    /** Sentinel returned by stream sources so Exact omits `WORK_ANSWER` and lets the stream drive output. */
+    data object StreamDone : Value()
 
     val text: String?
         get() = (this as? Text)?.value
@@ -102,7 +104,7 @@ sealed class Value {
                 }
                 return true
             }
-            is Table, is TableHandle, is KeptTable, is AutoHeldTable -> return false
+            is Table, is TableHandle, is KeptTable, is AutoHeldTable, StreamDone -> return false
         }
     }
 

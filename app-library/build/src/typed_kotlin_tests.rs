@@ -976,3 +976,146 @@ int main(void) {{
         "expected generated Order getters and codec to route through fenced SlabSource readers:\n{types_bc}"
     );
 }
+
+#[test]
+fn kotlin_typed_streams_and_packages_compile_and_reject_mismatched_bytes_type() {
+    if !crate::test_compiler(Language::Kotlin) {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    fs::create_dir_all(&app).unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.kt5c","name":"Kt5c"}}"#,
+    )
+    .unwrap();
+
+    let mut b = exact_plan::builder::PlanBuilder::new(0, 0);
+    let num = b.primitive(exact_plan::TypeKind::Number);
+    let string = b.primitive(exact_plan::TypeKind::String);
+    let tick = b.record("Tick", &[("n", num), ("label", string)]);
+    let ticks_list = b.list(tick);
+    b.source("latestTick", &[string], tick);
+    b.source("everyNum", &[num], num);
+    b.source("tableFeed", &[], ticks_list);
+    b.source("rawFeed", &[], string);
+    b.source("deviceArch", &[], string);
+    let plans = ContractPlans::from_plan(b.finish().unwrap());
+
+    let app_kt = r#"import exact.app.*
+import exact.packages.*
+import exact.types.*
+
+class StreamApp {
+    suspend fun latestTick(tag: String, out: Stream<Tick>) {
+        out.push(Tick(n = 1.0, label = tag))
+    }
+
+    suspend fun everyNum(count: Double, out: EveryStream<Double>) {
+        val n = count.toInt().coerceAtLeast(1)
+        for (i in 1..n) {
+            out.send(i.toDouble())
+        }
+    }
+
+    suspend fun tableFeed(out: Stream<Table<Tick>>) {
+        val tb = TableBuilder(Tick, 1)
+        tb.push(Tick(n = 42.0, label = "ok"))
+        out.push(tb.finish())
+    }
+
+    suspend fun rawFeed(out: Stream<Bytes>) {
+        out.push(Bytes("hello"))
+    }
+
+    suspend fun deviceArch(): String {
+        val info = Device.getInfo()
+        return info.arch
+    }
+}
+
+val exactApp = exactExport(
+    ::StreamApp,
+    "latestTick",
+    "everyNum",
+    "tableFeed",
+    "rawFeed",
+    "deviceArch",
+)
+"#;
+    fs::write(app.join("app.kt"), app_kt).unwrap();
+
+    let root = repo_root();
+    let target = host_target();
+    let work = dir.path().join("work");
+    let built = Package {
+        app: &app,
+        root,
+        work: &work,
+        target: &target,
+        crate_type: CrateType::Cdylib,
+        env: &[],
+        plans: Some(&plans),
+    }
+    .build_lang(Language::Kotlin, false)
+    .unwrap();
+    assert!(built.library.is_file());
+
+    // Also compile the exact same app.kt to Kotlin/Wasm when kotlinc-js is present.
+    if crate::kotlin::check_kotlin_wasm_tools().is_ok() {
+        let built_wasm = Package {
+            app: &app,
+            root,
+            work: &work,
+            target: "wasm32-unknown-unknown",
+            crate_type: CrateType::Cdylib,
+            env: &[],
+            plans: Some(&plans),
+        }
+        .build_lang(Language::Kotlin, false)
+        .unwrap();
+        assert!(built_wasm.library.is_file());
+    }
+
+    // Negative check: `Stream<Bytes>` must be refused when Contract returns a non-string type.
+    let bad_app = dir.path().join("bad_app");
+    fs::create_dir_all(&bad_app).unwrap();
+    fs::write(
+        bad_app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.kt5c.bad","name":"Kt5cBad"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        bad_app.join("app.kt"),
+        r#"import exact.app.*
+import exact.types.*
+
+class BadStreamApp {
+    suspend fun everyNum(count: Double, out: Stream<Bytes>) {
+        out.push(Bytes("nope"))
+    }
+}
+
+val exactApp = exactExport(::BadStreamApp, "everyNum")
+"#,
+    )
+    .unwrap();
+    let err = Package {
+        app: &bad_app,
+        root,
+        work: &work,
+        target: &target,
+        crate_type: CrateType::Cdylib,
+        env: &[],
+        plans: Some(&plans),
+    }
+    .build_lang(Language::Kotlin, false)
+    .err()
+    .expect("Stream<Bytes> with non-string Contract type must fail");
+    let msg = format!("{err:#}");
+    assert!(
+        msg.contains("Bytes") || msg.contains("string"),
+        "expected Stream<Bytes> Contract type mismatch error, got: {msg}"
+    );
+}

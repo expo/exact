@@ -45,7 +45,24 @@ internal sealed class ServiceSlot(val callId: Long) {
         }
     }
 
-    class PlatformMain(callId: Long, val waiter: Waiter<Unit>) : ServiceSlot(callId) {
+    class PlatformMain(
+        callId: Long,
+        val waiter: Waiter<Unit>,
+        val onCancel: (() -> Unit)? = null,
+    ) : ServiceSlot(callId) {
+        override fun fail(error: Throwable) {
+            onCancel?.invoke()
+            waiter.resolve(Result.failure(error))
+        }
+    }
+
+    class Transfer(callId: Long, val waiter: Waiter<Value>) : ServiceSlot(callId) {
+        override fun fail(error: Throwable) {
+            waiter.resolve(Result.failure(error))
+        }
+    }
+
+    class PackageCall(callId: Long, val waiter: Waiter<PackageReplyRaw>) : ServiceSlot(callId) {
         override fun fail(error: Throwable) {
             waiter.resolve(Result.failure(error))
         }
@@ -78,7 +95,15 @@ internal class ServiceRuntime(private val rt: Runtime) {
     private val lifeSubs = LinkedHashMap<Long, LifeSubState>()
 
     private val watchers = LinkedHashMap<Long, WatchState>()
+    private var nextPkgSubId: Long = 0L
+    private val pkgSubs = LinkedHashMap<Long, PkgSubState>()
     private val serviceReplies = LinkedHashMap<Long, ServiceSlot>()
+
+    internal fun registerSlot(req: Long, slot: ServiceSlot) {
+        serviceReplies[req] = slot
+    }
+
+    internal fun takeSlot(req: Long): ServiceSlot? = serviceReplies.remove(req)
     private val mainClosuresLock = PlatformLock()
     private var nextMainClosure: Long = 0L
     private val mainClosures = LinkedHashMap<Long, (Int, Any?, Any?, Any?) -> Unit>()
@@ -385,6 +410,7 @@ internal class ServiceRuntime(private val rt: Runtime) {
 
     suspend fun platformMain(
         callId: Long,
+        onCancel: (() -> Unit)? = null,
         invoke: (Int, Any?, Any?, Any?) -> Unit,
     ) {
         rt.ensureTurnThread()
@@ -397,7 +423,7 @@ internal class ServiceRuntime(private val rt: Runtime) {
             mainClosures[id] = invoke
             id
         }
-        serviceReplies[number] = ServiceSlot.PlatformMain(rootId, waiter)
+        serviceReplies[number] = ServiceSlot.PlatformMain(rootId, waiter, onCancel)
         val idBytes = ByteArray(8)
         for (i in 0 until 8) idBytes[i] = ((closureId ushr (i * 8)) and 0xffL).toByte()
         rt.enqueueWork(
@@ -414,7 +440,113 @@ internal class ServiceRuntime(private val rt: Runtime) {
                 mainClosureId = closureId,
             )
         )
-        rt.awaitWaiter(callId, waiter)
+        rt.awaitWaiter(callId, waiter) {
+            onCancel?.invoke()
+            removeMainClosure(closureId)
+        }
+    }
+
+    suspend fun packageCall(
+        callId: Long,
+        packageName: String,
+        operation: String,
+        args: Value,
+        views: List<ByteArray>,
+    ): PackageReplyRaw {
+        rt.ensureTurnThread()
+        rt.checkNotCancelled(callId)
+        val rootId = rt.rootCallIdOf(callId)
+        val number = rt.allocRequestId()
+        val waiter = Waiter<PackageReplyRaw>()
+        serviceReplies[number] = ServiceSlot.PackageCall(rootId, waiter)
+        rt.enqueueWork(
+            WorkItem(
+                call = rootId,
+                request = number,
+                fields = mutableListOf(
+                    Value.Number(Abi.WORK_PACKAGE_CALL.toDouble()),
+                    Value.Number(rootId.toDouble()),
+                    Value.Number(number.toDouble()),
+                    Value.Text(packageName),
+                    Value.Text(operation),
+                    args,
+                    Value.List(emptyList()),
+                ),
+                extraViews = if (views.isEmpty()) null else views,
+                extraViewsFieldIndex = if (views.isEmpty()) null else 6,
+            )
+        )
+        return rt.awaitWaiter(callId, waiter)
+    }
+
+    suspend fun packageSubscribe(
+        callId: Long,
+        packageName: String,
+        event: String,
+        args: Value,
+        views: List<ByteArray>,
+    ): Long {
+        rt.ensureTurnThread()
+        rt.checkNotCancelled(callId)
+        val rootId = rt.rootCallIdOf(callId)
+        val subId = ++nextPkgSubId
+        pkgSubs[subId] = PkgSubState()
+        rt.enqueueWork(
+            WorkItem(
+                call = rootId,
+                request = null,
+                fields = mutableListOf(
+                    Value.Number(Abi.WORK_PACKAGE_SUBSCRIBE.toDouble()),
+                    Value.Number(rootId.toDouble()),
+                    Value.Number(subId.toDouble()),
+                    Value.Text(packageName),
+                    Value.Text(event),
+                    args,
+                    Value.List(emptyList()),
+                ),
+                extraViews = if (views.isEmpty()) null else views,
+                extraViewsFieldIndex = if (views.isEmpty()) null else 6,
+            )
+        )
+        return subId
+    }
+
+    fun emitPackageUnsubscribe(subId: Long) {
+        if (subId == 0L) return
+        val st = pkgSubs.remove(subId) ?: return
+        st.ended = true
+        st.waiter?.resolve(Result.success(PkgEventItem.End))
+        st.waiter = null
+        rt.enqueueWork(
+            WorkItem(
+                call = Abi.SESSION,
+                request = null,
+                fields = mutableListOf(
+                    Value.Number(Abi.WORK_PACKAGE_UNSUBSCRIBE.toDouble()),
+                    Value.Number(subId.toDouble()),
+                ),
+            )
+        )
+    }
+
+    suspend fun nextPackageEvent(callId: Long, subId: Long): PkgEventItem? {
+        rt.ensureTurnThread()
+        val st = pkgSubs[subId] ?: return null
+        if (st.queue.isNotEmpty()) return st.queue.removeFirst()
+        if (st.ended || rt.isCancelled(callId)) return null
+        val waiter = Waiter<PkgEventItem>()
+        st.waiter = waiter
+        return try {
+            rt.awaitWaiter(callId, waiter) {
+                waiter.resolve(Result.success(PkgEventItem.End))
+            }
+        } catch (_: CallCancelledException) {
+            null
+        } finally {
+            if (pkgSubs[subId]?.waiter === waiter) {
+                pkgSubs[subId]?.waiter = null
+            }
+        }
     }
 
     fun takeMainClosure(closureId: Long): ((Int, Any?, Any?, Any?) -> Unit)? =
@@ -440,6 +572,9 @@ internal class ServiceRuntime(private val rt: Runtime) {
         }
         for (watchId in rt.shared.drainStoppedWatches()) {
             emitStopWatch(watchId)
+        }
+        for (subId in rt.shared.drainUnsubscribedPackages()) {
+            emitPackageUnsubscribe(subId)
         }
     }
 
@@ -493,6 +628,11 @@ internal class ServiceRuntime(private val rt: Runtime) {
             w.waiter?.resolve(Result.success(null))
         }
         watchers.clear()
+        for (p in pkgSubs.values.toList()) {
+            p.ended = true
+            p.waiter?.resolve(Result.success(PkgEventItem.End))
+        }
+        pkgSubs.clear()
         for (slot in serviceReplies.values.toList()) {
             slot.fail(cancelErr)
         }
@@ -719,9 +859,87 @@ internal class ServiceRuntime(private val rt: Runtime) {
             }
             true
         }
-        Abi.EVENT_PACKAGE_RESULT, Abi.EVENT_PACKAGE_EVENT -> fields.size == 7
-        Abi.EVENT_STREAM_DEMAND -> fields.size == 3
+        Abi.EVENT_PACKAGE_RESULT -> {
+            if (fields.size != 7) return false
+            val req = fields[1].whole ?: return false
+            val ok = fields[2].bool ?: return false
+            val replyViews = readViewsList(fields[4], views) ?: return false
+            val code = fields[5].text ?: return false
+            val msg = fields[6].text ?: return false
+            val slot = serviceReplies.remove(req)
+            if (slot != null) {
+                when (slot) {
+                    is ServiceSlot.PackageCall -> {
+                        val res = if (ok) {
+                            Result.success(PackageReplyRaw(fields[3], replyViews))
+                        } else {
+                            Result.failure(ExactError(code, msg))
+                        }
+                        slot.waiter.resolve(res)
+                    }
+                    else -> slot.fail(ExactError("E_PROTOCOL", "mismatched service reply"))
+                }
+            }
+            true
+        }
+        Abi.EVENT_PACKAGE_EVENT -> {
+            if (fields.size != 7) return false
+            val subId = fields[1].whole ?: return false
+            val evKind = fields[2].wholeInt ?: return false
+            val evViews = readViewsList(fields[4], views) ?: return false
+            val code = fields[5].text ?: return false
+            val msg = fields[6].text ?: return false
+            val st = pkgSubs[subId]
+            if (st != null) {
+                val item: PkgEventItem? = when (evKind) {
+                    Abi.PKG_EVENT_ITEM -> PkgEventItem.Item(fields[3], evViews)
+                    Abi.PKG_EVENT_END -> {
+                        st.ended = true
+                        pkgSubs.remove(subId)
+                        PkgEventItem.End
+                    }
+                    Abi.PKG_EVENT_ERROR -> {
+                        st.ended = true
+                        pkgSubs.remove(subId)
+                        PkgEventItem.Failure(code, msg)
+                    }
+                    else -> null
+                }
+                if (item != null) {
+                    val w = st.waiter
+                    if (w != null) {
+                        st.waiter = null
+                        if (!w.resolve(Result.success(item))) {
+                            st.queue.addLast(item)
+                        }
+                    } else {
+                        st.queue.addLast(item)
+                    }
+                }
+            }
+            true
+        }
+        Abi.EVENT_STREAM_DEMAND -> {
+            if (fields.size != 3) return false
+            val callId = fields[1].whole ?: return false
+            val credits = fields[2].wholeInt ?: return false
+            rt.streams[callId]?.grantDemand(credits)
+            true
+        }
         else -> false
+    }
+
+    private fun readViewsList(value: Value, views: List<IncomingView>): List<ByteArray>? {
+        val places = (value as? Value.List)?.items ?: return null
+        val out = ArrayList<ByteArray>(places.size)
+        for (p in places) {
+            val idx = p.wholeInt ?: return null
+            if (idx < 0 || idx >= views.size) return null
+            val v = views[idx]
+            val bytes = v.raw.copyAll(v.handle, v.length) ?: return null
+            out.add(bytes)
+        }
+        return out
     }
 
     private fun cleanupPickedMeta(meta: Value) {

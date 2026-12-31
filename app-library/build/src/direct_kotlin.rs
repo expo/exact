@@ -5,6 +5,7 @@ use crate::direct::{
     is_reserved_direct_fn_name, return_record_of, sig_err, AppDirectSurface, ContractShapes,
     ExportDecl,
 };
+use crate::ir::{StreamMode, StreamSourceIr};
 use exact_js_api::direct::{DirectFunction, DirectParam, DirectReturn, MAX_DIRECT_PARAMS};
 
 const HELP: &str = "app.kt names its sources in a line `val exactApp = exactExport(::Notes, \"notes\", \"addNote\")` (or `val exactApp = exactExport(direct = listOf(\"total\"))` for direct functions).";
@@ -234,6 +235,123 @@ pub(crate) fn inspect_kotlin_direct(
         owners,
         owned_table_params,
     })
+}
+
+/// Scans `app.kt` (and sibling `.kt` sources) for exported source methods whose last parameter
+/// is a `Stream<T>` (latest-value) or `EveryStream<T>` (every-value) sender.
+pub(crate) fn detect_kotlin_stream_sources(sources_text: &str, export: &mut ExportDecl) {
+    if export.sources.is_empty() {
+        return;
+    }
+    let clean = strip_kotlin_comments_and_strings(sources_text);
+    for source_name in &export.sources {
+        let Some(params_raw) = find_kotlin_method_params(&clean, source_name) else {
+            continue;
+        };
+        let params = split_top_level(&params_raw, ',');
+        let Some(last) = params.last() else {
+            continue;
+        };
+        let Some((_, ty_part)) = last.split_once(':') else {
+            continue;
+        };
+        let ty_no_default = ty_part.split('=').next().unwrap_or(ty_part).trim();
+        let compact: String = ty_no_default
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        if let Some(inner) = strip_generic(&compact, &["exact.app.Stream<", "Stream<"]) {
+            let is_bytes = matches!(inner.as_str(), "Bytes" | "exact.app.Bytes");
+            export.stream_sources.insert(
+                source_name.clone(),
+                StreamSourceIr {
+                    mode: StreamMode::Latest,
+                    is_bytes,
+                },
+            );
+        } else if let Some(inner) =
+            strip_generic(&compact, &["exact.app.EveryStream<", "EveryStream<"])
+        {
+            let is_bytes = matches!(inner.as_str(), "Bytes" | "exact.app.Bytes");
+            export.stream_sources.insert(
+                source_name.clone(),
+                StreamSourceIr {
+                    mode: StreamMode::Every,
+                    is_bytes,
+                },
+            );
+        }
+    }
+}
+
+/// Finds the parameter list of a method `fun <name>(...)` at brace depth >= 1 (inside a class).
+fn find_kotlin_method_params(clean: &str, method_name: &str) -> Option<String> {
+    let bytes = clean.as_bytes();
+    let mut i = 0usize;
+    let mut brace_depth = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'{' => {
+                brace_depth += 1;
+                i += 1;
+            }
+            b'}' => {
+                brace_depth = brace_depth.saturating_sub(1);
+                i += 1;
+            }
+            _ if brace_depth >= 1 && clean[i..].starts_with("fun") => {
+                let before_ok =
+                    i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+                let after = i + 3;
+                let after_ok = after < bytes.len() && bytes[after].is_ascii_whitespace();
+                if before_ok && after_ok {
+                    let mut j = after;
+                    while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                        j += 1;
+                    }
+                    let backtick = j < bytes.len() && bytes[j] == b'`';
+                    if backtick {
+                        j += 1;
+                    }
+                    if clean[j..].starts_with(method_name) {
+                        let name_end = j + method_name.len();
+                        let end_ok = if backtick {
+                            name_end < bytes.len() && bytes[name_end] == b'`'
+                        } else {
+                            name_end < bytes.len()
+                                && !(bytes[name_end].is_ascii_alphanumeric()
+                                    || bytes[name_end] == b'_')
+                        };
+                        if end_ok {
+                            let mut k = if backtick { name_end + 1 } else { name_end };
+                            while k < bytes.len() && bytes[k].is_ascii_whitespace() {
+                                k += 1;
+                            }
+                            if k < bytes.len() && bytes[k] == b'(' {
+                                let params_start = k + 1;
+                                let mut depth = 1usize;
+                                k += 1;
+                                while k < bytes.len() && depth > 0 {
+                                    if bytes[k] == b'(' {
+                                        depth += 1;
+                                    } else if bytes[k] == b')' {
+                                        depth -= 1;
+                                    }
+                                    k += 1;
+                                }
+                                if depth == 0 {
+                                    return Some(clean[params_start..k - 1].to_owned());
+                                }
+                            }
+                        }
+                    }
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    None
 }
 
 struct KotlinFnSig {

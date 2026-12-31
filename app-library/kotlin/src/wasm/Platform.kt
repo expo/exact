@@ -241,6 +241,17 @@ internal class PlatformLock {
     inline fun <T> withLock(block: () -> T): T = block()
 }
 
+internal class PlatformConditionLock {
+    inline fun <T> withLock(block: () -> T): T = block()
+    fun awaitUninterruptibly(): Nothing {
+        throw ExactError.code(
+            "E_WOULD_DEADLOCK",
+            "sendBlocking cannot block on single-threaded WebAssembly; use suspend send()",
+        )
+    }
+    fun signalAll() {}
+}
+
 internal class PlatformView {
     fun <T> readRange(handle: Long, start: Int, end: Int, block: (RawBytes) -> T): T {
         val length = end - start
@@ -273,6 +284,14 @@ internal class SharedState(val opening: Long) {
     private val closedPickedLeases = ArrayList<Long>()
     private val stoppedWatches = ArrayList<Long>()
     private val unsubscribedLifeSubs = ArrayList<Long>()
+    private val cancelledHttp = ArrayList<Long>()
+    private val httpBodyEofs = ArrayList<UploadChannelState>()
+    private val closedSockets = ArrayList<Long>()
+    private val unsubscribedTransfers = ArrayList<Long>()
+    private val unsubscribedPackages = ArrayList<Long>()
+    private val readyStreams = LinkedHashSet<Long>()
+    private var refreshAllFlag = false
+    private val refreshNames = ArrayList<String>()
 
     fun wakeHost() {
         hostWake(opening)
@@ -285,7 +304,12 @@ internal class SharedState(val opening: Long) {
             endedLifeTasks.isNotEmpty() ||
             closedPickedLeases.isNotEmpty() ||
             stoppedWatches.isNotEmpty() ||
-            unsubscribedLifeSubs.isNotEmpty()
+            unsubscribedLifeSubs.isNotEmpty() ||
+            cancelledHttp.isNotEmpty() ||
+            httpBodyEofs.isNotEmpty() ||
+            closedSockets.isNotEmpty() ||
+            unsubscribedTransfers.isNotEmpty() ||
+            unsubscribedPackages.isNotEmpty()
 
     fun enqueue(task: () -> Unit) {
         if (closed) return
@@ -324,11 +348,10 @@ internal class SharedState(val opening: Long) {
         turning = false
         return queue.isNotEmpty() ||
             free.isNotEmpty() ||
-            cancelledTimers.isNotEmpty() ||
-            endedLifeTasks.isNotEmpty() ||
-            closedPickedLeases.isNotEmpty() ||
-            stoppedWatches.isNotEmpty() ||
-            unsubscribedLifeSubs.isNotEmpty()
+            hasDeferredCleanups() ||
+            readyStreams.isNotEmpty() ||
+            refreshAllFlag ||
+            refreshNames.isNotEmpty()
     }
 
     fun scheduleTimerClear(timerId: Long) {
@@ -394,6 +417,111 @@ internal class SharedState(val opening: Long) {
         val out = ArrayList(unsubscribedLifeSubs)
         unsubscribedLifeSubs.clear()
         return out
+    }
+
+    fun scheduleHttpCancel(reqId: Long) {
+        if (reqId == 0L || closed) return
+        cancelledHttp.add(reqId)
+        if (!turning && !closing) wakeHost()
+    }
+
+    fun drainCancelledHttp(): List<Long> {
+        if (cancelledHttp.isEmpty()) return emptyList()
+        val out = ArrayList(cancelledHttp)
+        cancelledHttp.clear()
+        return out
+    }
+
+    fun scheduleHttpBodyEof(state: UploadChannelState) {
+        if (closed) return
+        httpBodyEofs.add(state)
+        if (!turning && !closing) wakeHost()
+    }
+
+    fun drainHttpBodyEofs(): List<UploadChannelState> {
+        if (httpBodyEofs.isEmpty()) return emptyList()
+        val out = ArrayList(httpBodyEofs)
+        httpBodyEofs.clear()
+        return out
+    }
+
+    fun scheduleWsClose(socketId: Long) {
+        if (socketId == 0L || closed) return
+        closedSockets.add(socketId)
+        if (!turning && !closing) wakeHost()
+    }
+
+    fun drainClosedSockets(): List<Long> {
+        if (closedSockets.isEmpty()) return emptyList()
+        val out = ArrayList(closedSockets)
+        closedSockets.clear()
+        return out
+    }
+
+    fun scheduleUnsubscribeTransfer(subId: Long) {
+        if (subId == 0L || closed) return
+        unsubscribedTransfers.add(subId)
+        if (!turning && !closing) wakeHost()
+    }
+
+    fun drainUnsubscribedTransfers(): List<Long> {
+        if (unsubscribedTransfers.isEmpty()) return emptyList()
+        val out = ArrayList(unsubscribedTransfers)
+        unsubscribedTransfers.clear()
+        return out
+    }
+
+    fun scheduleUnsubscribePackage(subId: Long) {
+        if (subId == 0L || closed) return
+        unsubscribedPackages.add(subId)
+        if (!turning && !closing) wakeHost()
+    }
+
+    fun drainUnsubscribedPackages(): List<Long> {
+        if (unsubscribedPackages.isEmpty()) return emptyList()
+        val out = ArrayList(unsubscribedPackages)
+        unsubscribedPackages.clear()
+        return out
+    }
+
+    fun wakeStream(callId: Long) {
+        if (closed) return
+        if (readyStreams.add(callId) && !turning && !closing) wakeHost()
+    }
+
+    fun drainReadyStreams(): List<Long> {
+        if (readyStreams.isEmpty()) return emptyList()
+        val out = ArrayList(readyStreams)
+        readyStreams.clear()
+        return out
+    }
+
+    fun pushRefreshAll() {
+        if (closed) return
+        val needed = !refreshAllFlag && refreshNames.isEmpty()
+        refreshAllFlag = true
+        refreshNames.clear()
+        if (needed && !turning && !closing) wakeHost()
+    }
+
+    fun pushRefreshNames(names: Iterable<String>) {
+        if (closed || refreshAllFlag) return
+        val wasEmpty = refreshNames.isEmpty()
+        for (name in names) {
+            if (name.isNotEmpty() && !refreshNames.contains(name)) {
+                refreshNames.add(name)
+            }
+        }
+        if (wasEmpty && refreshNames.isNotEmpty() && !turning && !closing) wakeHost()
+    }
+
+    fun drainRefreshes(): Pair<Boolean, List<String>> {
+        if (!refreshAllFlag && refreshNames.isEmpty()) return Pair(false, emptyList())
+        val all = refreshAllFlag
+        refreshAllFlag = false
+        val names = ArrayList(refreshNames)
+        refreshNames.clear()
+        return Pair(all, names)
     }
 
     fun beginClosing() {

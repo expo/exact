@@ -561,6 +561,22 @@ class Table<R : Any> internal constructor(
         return Value.Table(bytes)
     }
 
+    /** Converts this table to a zero-copy stream sample wire payload. */
+    fun intoStreamWire(): StreamSampleWire {
+        if (autoHold != null) {
+            val passthrough = autoHold.passthroughValue()
+            if (passthrough is Value.AutoHeldTable) {
+                return StreamSampleWire.ExactHandle(passthrough.hold, isBytes = false)
+            }
+        }
+        val bytes = try {
+            ownedBytes ?: access.copyAllBytes()
+        } finally {
+            source.keepAlive()
+        }
+        return StreamSampleWire.OwnedView(bytes, isBytes = false)
+    }
+
     companion object {
         fun <R : Any> empty(schema: RowSchema<R>): Table<R> {
             val buf = ByteArray(SLAB_HEADER_BYTES)

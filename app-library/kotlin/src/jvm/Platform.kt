@@ -13,6 +13,7 @@ import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.coroutines.coroutineContext
@@ -46,24 +47,33 @@ object Platform {
         val ctx = coroutineContext[CallContext]
             ?: throw ExactError("E_THREAD", "Platform.mainThread must run inside a source call")
         val resultRef = AtomicReference<Result<R>?>(null)
-        ctx.runtime.services.platformMain(ctx.callId) { kindCode, appObj, actObj, loaderObj ->
-            val handles = PlatformHandles(
-                kind = PlatformKind.fromWire(kindCode),
-                rawApplication = appObj,
-                rawActivity = actObj,
-                classLoader = loaderObj as? ClassLoader,
-            )
-            val outcome = try {
-                Result.success(body(handles))
-            } catch (t: Throwable) {
-                Result.failure(
-                    when (t) {
-                        is ExactError -> t
-                        else -> ExactError("E_PANIC", t.message ?: t.javaClass.simpleName)
-                    }
+        val cancelled = AtomicBoolean(false)
+        try {
+            ctx.runtime.services.platformMain(
+                callId = ctx.callId,
+                onCancel = { cancelled.set(true) },
+            ) { kindCode, appObj, actObj, loaderObj ->
+                if (!cancelled.compareAndSet(false, true)) return@platformMain
+                val handles = PlatformHandles(
+                    kind = PlatformKind.fromWire(kindCode),
+                    rawApplication = appObj,
+                    rawActivity = actObj,
+                    classLoader = loaderObj as? ClassLoader,
                 )
+                val outcome = try {
+                    Result.success(body(handles))
+                } catch (t: Throwable) {
+                    Result.failure(
+                        when (t) {
+                            is ExactError -> t
+                            else -> ExactError("E_PANIC", t.message ?: t.javaClass.simpleName)
+                        }
+                    )
+                }
+                resultRef.set(outcome)
             }
-            resultRef.set(outcome)
+        } finally {
+            cancelled.set(true)
         }
         val outcome = resultRef.get()
             ?: throw ExactError("E_CANCELLED", "mainThread closure did not complete")
@@ -354,6 +364,28 @@ internal class PlatformLock {
     inline fun <T> withLock(block: () -> T): T = synchronized(monitor, block)
 }
 
+internal class PlatformConditionLock {
+    private val lock = ReentrantLock()
+    private val cond = lock.newCondition()
+
+    inline fun <T> withLock(block: () -> T): T {
+        lock.lock()
+        try {
+            return block()
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    fun awaitUninterruptibly() {
+        cond.awaitUninterruptibly()
+    }
+
+    fun signalAll() {
+        cond.signalAll()
+    }
+}
+
 internal class PlatformView(internal val directBuffer: ByteBuffer?) {
     fun <T> readRange(handle: Long, start: Int, end: Int, block: (RawBytes) -> T): T {
         val length = end - start
@@ -489,6 +521,14 @@ internal class SharedState(
     private val closedPickedLeases = ArrayList<Long>()
     private val stoppedWatches = ArrayList<Long>()
     private val unsubscribedLifeSubs = ArrayList<Long>()
+    private val cancelledHttp = ArrayList<Long>()
+    private val httpBodyEofs = ArrayList<UploadChannelState>()
+    private val closedSockets = ArrayList<Long>()
+    private val unsubscribedTransfers = ArrayList<Long>()
+    private val unsubscribedPackages = ArrayList<Long>()
+    private val readyStreams = LinkedHashSet<Long>()
+    private var refreshAllFlag = false
+    private val refreshNames = ArrayList<String>()
 
     private class AutoHoldEntry(
         var count: Int,
@@ -594,12 +634,22 @@ internal class SharedState(
             endedLifeTasks.isNotEmpty() ||
             closedPickedLeases.isNotEmpty() ||
             stoppedWatches.isNotEmpty() ||
-            unsubscribedLifeSubs.isNotEmpty()
+            unsubscribedLifeSubs.isNotEmpty() ||
+            cancelledHttp.isNotEmpty() ||
+            httpBodyEofs.isNotEmpty() ||
+            closedSockets.isNotEmpty() ||
+            unsubscribedTransfers.isNotEmpty() ||
+            unsubscribedPackages.isNotEmpty()
 
     fun endTurn(): Boolean = withLock {
         turning = false
         turnThread = null
-        queue.isNotEmpty() || free.isNotEmpty() || hasDeferredServiceWorkLocked()
+        queue.isNotEmpty() ||
+            free.isNotEmpty() ||
+            hasDeferredServiceWorkLocked() ||
+            readyStreams.isNotEmpty() ||
+            refreshAllFlag ||
+            refreshNames.isNotEmpty()
     }
 
     fun scheduleTimerClear(timerId: Long) {
@@ -695,6 +745,149 @@ internal class SharedState(
         unsubscribedLifeSubs.clear()
         hasDeferredCleanupsFlag = hasDeferredServiceWorkLocked()
         out
+    }
+
+    fun scheduleHttpCancel(reqId: Long) {
+        if (reqId == 0L) return
+        val shouldWake = withLock {
+            if (closed) return
+            cancelledHttp.add(reqId)
+            hasDeferredCleanupsFlag = true
+            !turning && !closing
+        }
+        if (shouldWake) wakeHost()
+    }
+
+    fun drainCancelledHttp(): List<Long> = withLock {
+        if (cancelledHttp.isEmpty()) return emptyList()
+        val out = ArrayList(cancelledHttp)
+        cancelledHttp.clear()
+        hasDeferredCleanupsFlag = hasDeferredServiceWorkLocked()
+        out
+    }
+
+    fun scheduleHttpBodyEof(state: UploadChannelState) {
+        val shouldWake = withLock {
+            if (closed) return
+            httpBodyEofs.add(state)
+            hasDeferredCleanupsFlag = true
+            !turning && !closing
+        }
+        if (shouldWake) wakeHost()
+    }
+
+    fun drainHttpBodyEofs(): List<UploadChannelState> = withLock {
+        if (httpBodyEofs.isEmpty()) return emptyList()
+        val out = ArrayList(httpBodyEofs)
+        httpBodyEofs.clear()
+        hasDeferredCleanupsFlag = hasDeferredServiceWorkLocked()
+        out
+    }
+
+    fun scheduleWsClose(socketId: Long) {
+        if (socketId == 0L) return
+        val shouldWake = withLock {
+            if (closed) return
+            closedSockets.add(socketId)
+            hasDeferredCleanupsFlag = true
+            !turning && !closing
+        }
+        if (shouldWake) wakeHost()
+    }
+
+    fun drainClosedSockets(): List<Long> = withLock {
+        if (closedSockets.isEmpty()) return emptyList()
+        val out = ArrayList(closedSockets)
+        closedSockets.clear()
+        hasDeferredCleanupsFlag = hasDeferredServiceWorkLocked()
+        out
+    }
+
+    fun scheduleUnsubscribeTransfer(subId: Long) {
+        if (subId == 0L) return
+        val shouldWake = withLock {
+            if (closed) return
+            unsubscribedTransfers.add(subId)
+            hasDeferredCleanupsFlag = true
+            !turning && !closing
+        }
+        if (shouldWake) wakeHost()
+    }
+
+    fun drainUnsubscribedTransfers(): List<Long> = withLock {
+        if (unsubscribedTransfers.isEmpty()) return emptyList()
+        val out = ArrayList(unsubscribedTransfers)
+        unsubscribedTransfers.clear()
+        hasDeferredCleanupsFlag = hasDeferredServiceWorkLocked()
+        out
+    }
+
+    fun scheduleUnsubscribePackage(subId: Long) {
+        if (subId == 0L) return
+        val shouldWake = withLock {
+            if (closed) return
+            unsubscribedPackages.add(subId)
+            hasDeferredCleanupsFlag = true
+            !turning && !closing
+        }
+        if (shouldWake) wakeHost()
+    }
+
+    fun drainUnsubscribedPackages(): List<Long> = withLock {
+        if (unsubscribedPackages.isEmpty()) return emptyList()
+        val out = ArrayList(unsubscribedPackages)
+        unsubscribedPackages.clear()
+        hasDeferredCleanupsFlag = hasDeferredServiceWorkLocked()
+        out
+    }
+
+    fun wakeStream(callId: Long) {
+        val shouldWake = withLock {
+            if (closed) return
+            readyStreams.add(callId) && !turning && !closing
+        }
+        if (shouldWake) wakeHost()
+    }
+
+    fun drainReadyStreams(): List<Long> = withLock {
+        if (readyStreams.isEmpty()) return emptyList()
+        val out = ArrayList(readyStreams)
+        readyStreams.clear()
+        out
+    }
+
+    fun pushRefreshAll() {
+        val shouldWake = withLock {
+            if (closed) return
+            val needed = !refreshAllFlag && refreshNames.isEmpty()
+            refreshAllFlag = true
+            refreshNames.clear()
+            needed && !turning && !closing
+        }
+        if (shouldWake) wakeHost()
+    }
+
+    fun pushRefreshNames(names: Iterable<String>) {
+        val shouldWake = withLock {
+            if (closed || refreshAllFlag) return
+            val wasEmpty = refreshNames.isEmpty()
+            for (name in names) {
+                if (name.isNotEmpty() && !refreshNames.contains(name)) {
+                    refreshNames.add(name)
+                }
+            }
+            wasEmpty && refreshNames.isNotEmpty() && !turning && !closing
+        }
+        if (shouldWake) wakeHost()
+    }
+
+    fun drainRefreshes(): Pair<Boolean, List<String>> = withLock {
+        if (!refreshAllFlag && refreshNames.isEmpty()) return Pair(false, emptyList())
+        val all = refreshAllFlag
+        refreshAllFlag = false
+        val names = ArrayList(refreshNames)
+        refreshNames.clear()
+        Pair(all, names)
     }
 
     fun submitBlocking(task: () -> Unit) {

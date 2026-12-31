@@ -253,6 +253,10 @@ internal class WorkItem(
     val keptTable: Kept? = null,
     val mainClosureId: Long? = null,
     val autoHold: PlatformAutoHold? = null,
+    val httpOpenBody: Boolean = false,
+    val extraViews: List<ByteArray>? = null,
+    val extraViewsFieldIndex: Int? = null,
+    val streamEmitView: Boolean = false,
 )
 
 private class ReplyEntry(val call: Long, val waiter: Waiter<Http.Reply>)
@@ -307,6 +311,118 @@ internal class Runtime(val shared: SharedState) {
     private val keeping = LinkedHashMap<Long, KeepEntry>()
 
     internal val services = ServiceRuntime(this)
+    internal val net = NetRuntime(this)
+    internal val streams = LinkedHashMap<Long, AnyStreamSource>()
+
+    internal fun openStream(callId: Long, kind: Int, capacity: Int, source: AnyStreamSource) {
+        streams[callId] = source
+        enqueueWork(
+            WorkItem(
+                call = callId,
+                request = null,
+                fields = mutableListOf(
+                    Value.Number(Abi.WORK_STREAM_OPEN.toDouble()),
+                    Value.Number(callId.toDouble()),
+                    Value.Number(kind.toDouble()),
+                    Value.Number(capacity.toDouble()),
+                ),
+            )
+        )
+    }
+
+    internal fun drainStreamsAndRefreshes() {
+        val ready = shared.drainReadyStreams()
+        if (ready.isNotEmpty()) {
+            val endedCalls = ArrayList<Long>()
+            for (callId in ready) {
+                val src = streams[callId] ?: continue
+                val ended = src.drain { wire ->
+                    when (wire) {
+                        is StreamSampleWire.ValueSample -> {
+                            work.addLast(
+                                WorkItem(
+                                    call = callId,
+                                    request = null,
+                                    fields = mutableListOf(
+                                        Value.Number(Abi.WORK_STREAM_EMIT.toDouble()),
+                                        Value.Number(callId.toDouble()),
+                                        wire.value,
+                                    ),
+                                )
+                            )
+                        }
+                        is StreamSampleWire.OwnedView -> {
+                            work.addLast(
+                                WorkItem(
+                                    call = callId,
+                                    request = null,
+                                    fields = mutableListOf(
+                                        Value.Number(Abi.WORK_STREAM_EMIT_VIEW.toDouble()),
+                                        Value.Number(callId.toDouble()),
+                                        Value.Number(0.0),
+                                        Value.Bool(wire.isBytes),
+                                    ),
+                                    tableBytes = wire.bytes,
+                                    streamEmitView = true,
+                                )
+                            )
+                        }
+                        is StreamSampleWire.ExactHandle -> {
+                            work.addLast(
+                                WorkItem(
+                                    call = callId,
+                                    request = null,
+                                    fields = mutableListOf(
+                                        Value.Number(Abi.WORK_STREAM_EMIT_HANDLE.toDouble()),
+                                        Value.Number(callId.toDouble()),
+                                        Value.Number(wire.hold.handle.toDouble()),
+                                        Value.Bool(wire.isBytes),
+                                    ),
+                                    answerHandle = wire.hold.handle,
+                                    autoHold = wire.hold,
+                                )
+                            )
+                        }
+                    }
+                }
+                if (ended) {
+                    work.addLast(
+                        WorkItem(
+                            call = callId,
+                            request = null,
+                            fields = mutableListOf(
+                                Value.Number(Abi.WORK_STREAM_END.toDouble()),
+                                Value.Number(callId.toDouble()),
+                            ),
+                        )
+                    )
+                    endedCalls.add(callId)
+                }
+            }
+            for (c in endedCalls) {
+                streams.remove(c)
+            }
+        }
+
+        val (refreshAll, refreshNames) = shared.drainRefreshes()
+        if (refreshAll || refreshNames.isNotEmpty()) {
+            val encodedNames = if (refreshAll) {
+                emptyList()
+            } else {
+                refreshNames.map { Value.Text(it) }
+            }
+            work.addLast(
+                WorkItem(
+                    call = Abi.SESSION,
+                    request = null,
+                    fields = mutableListOf(
+                        Value.Number(Abi.WORK_REFRESH.toDouble()),
+                        Value.List(encodedNames),
+                    ),
+                )
+            )
+        }
+    }
 
     internal fun allocRequestId(): Long = ++nextRequest
 
@@ -526,6 +642,7 @@ internal class Runtime(val shared: SharedState) {
     }
 
     private fun recordCallSuccess(id: Long, value: Value) {
+        if (value === Value.StreamDone) return
         val item = when (value) {
             is Value.Table -> WorkItem(
                 call = id,
@@ -582,6 +699,7 @@ internal class Runtime(val shared: SharedState) {
     }
 
     private fun recordCallFailure(id: Long, error: Throwable) {
+        streams.remove(id)?.closeFromHost()
         when (error) {
             is ExactError -> {
                 work.addLast(
@@ -643,6 +761,8 @@ internal class Runtime(val shared: SharedState) {
             ExactError("E_NETWORK", "the call that sent it was dropped")
         )
         for (waiter in stopped) waiter.resolve(err)
+        net.dropCall(id)
+        streams.remove(id)?.closeFromHost()
         services.dropCall(id)
         state?.cancel()
     }
@@ -679,12 +799,14 @@ internal class Runtime(val shared: SharedState) {
         return false
     }
 
-    private fun refuse(
-        call: Long,
-        request: Long?,
+    private fun refuseItem(
+        item: WorkItem,
         code: String = "E_TOO_LARGE",
         why: String = "WebAssembly memory limit: payload exceeds 16 MiB batch limit",
     ) {
+        if (net.refuseWork(item, why)) return
+        val call = item.call
+        val request = item.request
         if (request != null) {
             val err = ExactError(code, why)
             if (replies.containsKey(request)) {
@@ -729,6 +851,9 @@ internal class Runtime(val shared: SharedState) {
         for (entry in pendingKeeps) {
             for (waiter in entry.waiters) waiter.resolve(cancelKeep)
         }
+        net.clearOnClose()
+        for (src in streams.values.toList()) src.closeFromHost()
+        streams.clear()
         services.clearOnClose()
 
         work.clear()
@@ -753,6 +878,7 @@ internal class Runtime(val shared: SharedState) {
 
         shared.pollAutoHolds()
         services.flushDeferredCleanups()
+        net.flushDeferredCleanups()
         val autoKeeps = shared.takePendingAutoKeeps()
         for (handle in autoKeeps) {
             appendControlRecord(Abi.WORK_KEEP, handle, recordsOut)
@@ -783,6 +909,20 @@ internal class Runtime(val shared: SharedState) {
                 } else {
                     Value.none
                 }
+            } else if (item.httpOpenBody) {
+                item.fields[6] = Value.List(
+                    listOf(
+                        Value.Number(Abi.HTTP_BODY_BYTES.toDouble()),
+                        Value.Number(viewsOut.size.toDouble()),
+                    )
+                )
+            } else if (item.extraViews != null && item.extraViewsFieldIndex != null) {
+                val base = viewsOut.size
+                item.fields[item.extraViewsFieldIndex] = Value.List(
+                    List(item.extraViews.size) { idx -> Value.Number((base + idx).toDouble()) }
+                )
+            } else if (item.streamEmitView) {
+                item.fields[2] = Value.Number(viewsOut.size.toDouble())
             } else if (item.request != null && item.timeout != null) {
                 val place = if (item.body != null) {
                     Value.some(Value.Number(viewsOut.size.toDouble()))
@@ -804,23 +944,37 @@ internal class Runtime(val shared: SharedState) {
 
             if (!Value.List(item.fields).tryEncode(recordsOut, 1)) {
                 recordsOut.truncate(start)
-                refuse(item.call, item.request, "E_TOO_DEEP", "value exceeds maximum nesting depth")
+                refuseItem(item, "E_TOO_DEEP", "value exceeds maximum nesting depth")
                 continue
             }
-            val viewLen = item.body?.size ?: item.tableBytes?.size ?: 0
+            val viewLen = item.extraViews?.sumOf { it.size }
+                ?: item.body?.size
+                ?: item.tableBytes?.size
+                ?: 0
 
             if (enforceBytes) {
                 val itemBytes = (recordsOut.size - start) + viewLen
                 if (5 + itemBytes + spare > maxBytes) {
                     recordsOut.truncate(start)
                     item.keptTable?.close()
-                    refuse(item.call, item.request)
+                    refuseItem(item)
                     continue
                 }
                 if (count >= room || recordsOut.size + viewBytesTotal + viewLen + spare > maxBytes) {
                     recordsOut.truncate(start)
                     if (item.viewIndex != null) {
                         item.fields[item.viewIndex] = Value.none
+                    } else if (item.httpOpenBody) {
+                        item.fields[6] = Value.List(
+                            listOf(
+                                Value.Number(Abi.HTTP_BODY_BYTES.toDouble()),
+                                Value.Number(0.0),
+                            )
+                        )
+                    } else if (item.extraViews != null && item.extraViewsFieldIndex != null) {
+                        item.fields[item.extraViewsFieldIndex] = Value.List(emptyList())
+                    } else if (item.streamEmitView) {
+                        item.fields[2] = Value.Number(0.0)
                     } else if (item.request != null && item.timeout != null) {
                         item.fields.removeAt(item.fields.lastIndex)
                         item.fields.removeAt(item.fields.lastIndex)
@@ -838,7 +992,11 @@ internal class Runtime(val shared: SharedState) {
             count++
             emittedWork++
             viewBytesTotal += viewLen
-            if (item.body != null) {
+            if (item.extraViews != null) {
+                for (v in item.extraViews) {
+                    viewsOut.add(OutView(v, ownedTable = false))
+                }
+            } else if (item.body != null) {
                 viewsOut.add(OutView(item.body, ownedTable = false, mainClosure = item.mainClosureId != null))
             } else if (item.tableBytes != null) {
                 viewsOut.add(OutView(item.tableBytes, ownedTable = true))
@@ -928,6 +1086,7 @@ internal class OpenSession(
             } else {
                 0
             }
+            runtime.drainStreamsAndRefreshes()
             runtime.shared.reapFinishedThreads()
 
             if (runtime.turnFailed) {
@@ -1079,6 +1238,19 @@ internal class OpenSession(
                 val ok = fields[2].bool ?: return false
                 runtime.deliverKept(handle, ok)
             }
+            Abi.EVENT_HTTP_HEAD,
+            Abi.EVENT_HTTP_CHUNK,
+            Abi.EVENT_HTTP_BODY_WANT,
+            Abi.EVENT_HTTP_FAILED,
+            Abi.EVENT_HTTP_FILE_DONE,
+            Abi.EVENT_HTTP_PROGRESS,
+            Abi.EVENT_TRANSFER_RESULT,
+            Abi.EVENT_TRANSFER_EVENT,
+            Abi.EVENT_WS_OPENED,
+            Abi.EVENT_WS_MESSAGE,
+            Abi.EVENT_WS_SENT,
+            Abi.EVENT_WS_CLOSED,
+            Abi.EVENT_WS_FAILED -> runtime.net.hearNet(kind, fields, views)
             Abi.EVENT_CLOCK,
             Abi.EVENT_TIMER_FIRED,
             Abi.EVENT_LIFE,

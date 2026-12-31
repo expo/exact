@@ -5,7 +5,7 @@
 use crate::codegen_kotlin_table::{emit_row_schema_impl, emit_table_record_body};
 use crate::ir::{
     AppIr, DefaultVal, DirectFnIr, DirectParamIr, DirectReturnIr, RecordIr, SourceIr,
-    SourceParamKind, StringEnumIr, TaggedEnumIr, TypeRef,
+    SourceParamKind, StreamMode, StringEnumIr, TaggedEnumIr, TypeRef,
 };
 use exact_js_api::direct::ReturnScalar;
 use std::collections::BTreeSet;
@@ -435,7 +435,7 @@ fn emit_generated_app(out: &mut String, class_name: &str, ir: &AppIr, with_jvm_e
             out.push_str("                if (false) {\n");
             for s in pruned {
                 let method = kt_ident(&s.name);
-                let dummy_args: Vec<String> = s
+                let mut dummy_args: Vec<String> = s
                     .params
                     .iter()
                     .map(|p| match &p.kind {
@@ -445,19 +445,33 @@ fn emit_generated_app(out: &mut String, class_name: &str, ir: &AppIr, with_jvm_e
                         }
                     })
                     .collect();
-                let ret_ty = if let Some(tbl) = &s.ret_table {
-                    format!("Table<{}>", kt_ident(&tbl.name))
+                if let Some(stream) = &s.stream {
+                    let elem_ty = kt_stream_elem_type(s, stream.is_bytes);
+                    let st_ty = match stream.mode {
+                        StreamMode::Latest => format!("Stream<{elem_ty}>"),
+                        StreamMode::Every => format!("EveryStream<{elem_ty}>"),
+                    };
+                    dummy_args.push(format!("null as {st_ty}"));
+                    let _ = writeln!(
+                        out,
+                        "                    @Suppress(\"UNCHECKED_CAST\") inner.{method}({})",
+                        dummy_args.join(", ")
+                    );
                 } else {
-                    match s.ret.as_ref() {
-                        Some(TypeRef::Unit) | None => "Unit".into(),
-                        Some(t) => kt_type(t),
-                    }
-                };
-                let _ = writeln!(
-                    out,
-                    "                    @Suppress(\"UNCHECKED_CAST\") val _c: {ret_ty} = inner.{method}({})",
-                    dummy_args.join(", ")
-                );
+                    let ret_ty = if let Some(tbl) = &s.ret_table {
+                        format!("Table<{}>", kt_ident(&tbl.name))
+                    } else {
+                        match s.ret.as_ref() {
+                            Some(TypeRef::Unit) | None => "Unit".into(),
+                            Some(t) => kt_type(t),
+                        }
+                    };
+                    let _ = writeln!(
+                        out,
+                        "                    @Suppress(\"UNCHECKED_CAST\") val _c: {ret_ty} = inner.{method}({})",
+                        dummy_args.join(", ")
+                    );
+                }
             }
             out.push_str("                }\n");
         }
@@ -513,7 +527,23 @@ fn emit_source_arm(out: &mut String, s: &SourceIr) {
         }
     }
 
-    if let Some(tbl) = &s.ret_table {
+    if let Some(stream) = &s.stream {
+        let elem_ty = kt_stream_elem_type(s, stream.is_bytes);
+        let encode_expr = kt_stream_encode_expr(s, stream.is_bytes);
+        let open_fn = match stream.mode {
+            StreamMode::Latest => format!("Stream.openForCurrentCall<{elem_ty}>"),
+            StreamMode::Every => format!("EveryStream.openForCurrentCall<{elem_ty}>"),
+        };
+        call_args.push("_out".into());
+        let _ = writeln!(
+            out,
+            "                val _out = {open_fn} {{ _v -> {encode_expr} }}\n\
+             \x20               inner.{method}({})\n\
+             \x20               if (!_out.isKeptOpen) _out.close()\n\
+             \x20               Value.StreamDone",
+            call_args.join(", ")
+        );
+    } else if let Some(tbl) = &s.ret_table {
         let rty = kt_ident(&tbl.name);
         let _ = writeln!(
             out,
@@ -537,6 +567,35 @@ fn emit_source_arm(out: &mut String, s: &SourceIr) {
         );
     }
     out.push_str("            }\n");
+}
+
+fn kt_stream_elem_type(s: &SourceIr, is_bytes: bool) -> String {
+    if is_bytes {
+        "Bytes".into()
+    } else if let Some(tbl) = &s.ret_table {
+        format!("Table<{}>", kt_ident(&tbl.name))
+    } else {
+        match s.ret.as_ref() {
+            Some(TypeRef::Unit) | None => "Unit".into(),
+            Some(t) => kt_type(t),
+        }
+    }
+}
+
+fn kt_stream_encode_expr(s: &SourceIr, is_bytes: bool) -> String {
+    if is_bytes {
+        "_v.intoStreamWire()".into()
+    } else if s.ret_table.is_some() {
+        "_v.intoStreamWire()".into()
+    } else {
+        match s.ret.as_ref() {
+            Some(TypeRef::Unit) | None => "StreamSampleWire.ValueSample(Value.Unit)".into(),
+            Some(t) => format!(
+                "StreamSampleWire.ValueSample({})",
+                kt_to_value_expr(t, "_v")
+            ),
+        }
+    }
 }
 
 fn emit_string_enum(out: &mut String, e: &StringEnumIr) {
@@ -1144,7 +1203,7 @@ fn enum_case_names(e: &StringEnumIr) -> Vec<(String, &str)> {
     out
 }
 
-fn kt_enum_ident(val: &str) -> String {
+pub(crate) fn kt_enum_ident(val: &str) -> String {
     let mut out = String::new();
     let mut prev_sep = false;
     for ch in val.chars() {
