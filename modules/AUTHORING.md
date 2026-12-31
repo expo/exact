@@ -228,7 +228,9 @@ call fails or the user declines.
 - Import `use { startFaceTracking, stopFaceTracking } from "local/face-tracking"`.
   Release any camera preview first. From a button action, use
   `send started = startFaceTracking()` with `mutation started as shape bool`.
-  Starts that overlap a permission request wait for the same result.
+  On Android, disable Start until the call finishes. The host rejects a
+  second presentation while the first is pending. On iOS, starts that
+  overlap a permission request share its result.
   Starting again during capture returns true. Offer manual controls on
   unsupported devices or after denial.
   Call `stopFaceTracking()` when leaving the avatar.
