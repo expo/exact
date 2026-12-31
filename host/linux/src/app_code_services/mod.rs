@@ -1,10 +1,10 @@
 //! Per-session desktop services (`timers`, `life`, `secrets`, `files`, `background`) for compiled
 //! app code on Linux and Windows (LLP 1279 step 5d, P9, P12).
-//!
-//! Each service sits behind its own Cargo feature (`app-code-timers`, `app-code-life`,
-//! `app-code-secrets`, `app-code-files`, `app-code-background`) so apps that do not use a service
-//! link none of it (P9). All runtime state hangs off the session (P12).
 
+#[cfg(feature = "app-code-secrets")]
+pub mod crypto_util;
+#[cfg(all(target_os = "linux", feature = "app-code-background"))]
+pub mod linux_background;
 #[cfg(all(
     target_os = "linux",
     any(
@@ -14,39 +14,24 @@
     )
 ))]
 pub mod linux_dbus;
-
-#[cfg(all(target_os = "linux", feature = "app-code-life"))]
-pub mod linux_life;
-
-#[cfg(feature = "app-code-secrets")]
-pub mod crypto_util;
-
-#[cfg(all(any(target_os = "linux", windows), feature = "app-code-secrets"))]
-pub mod tpm2_wire;
-
-#[cfg(all(target_os = "linux", feature = "app-code-secrets"))]
-pub mod linux_secrets;
-
-#[cfg(all(target_os = "linux", feature = "app-code-secrets"))]
-pub mod linux_tpm;
-
 #[cfg(all(target_os = "linux", feature = "app-code-files"))]
 pub mod linux_files;
-
-#[cfg(all(target_os = "linux", feature = "app-code-background"))]
-pub mod linux_background;
-
-#[cfg(all(windows, feature = "app-code-life"))]
-pub mod windows_life;
-
-#[cfg(all(windows, feature = "app-code-secrets"))]
-pub mod windows_secrets;
-
-#[cfg(all(windows, feature = "app-code-files"))]
-pub mod windows_files;
-
+#[cfg(all(target_os = "linux", feature = "app-code-life"))]
+pub mod linux_life;
+#[cfg(all(target_os = "linux", feature = "app-code-secrets"))]
+pub mod linux_secrets;
+#[cfg(all(target_os = "linux", feature = "app-code-secrets"))]
+pub mod linux_tpm;
+#[cfg(all(any(target_os = "linux", windows), feature = "app-code-secrets"))]
+pub mod tpm2_wire;
 #[cfg(all(windows, feature = "app-code-background"))]
 pub mod windows_background;
+#[cfg(all(windows, feature = "app-code-files"))]
+pub mod windows_files;
+#[cfg(all(windows, feature = "app-code-life"))]
+pub mod windows_life;
+#[cfg(all(windows, feature = "app-code-secrets"))]
+pub mod windows_secrets;
 
 pub use exact_library_session as library_session;
 use exact_library_session::{services::ServiceBundle, LifeEvent, Replies, Services};
@@ -70,47 +55,26 @@ struct CombinedLifeState {
 }
 
 impl CombinedLifeState {
-    fn new() -> Self {
-        Self {
-            window_active: true,
-            system_awake: true,
-            session_unlocked: true,
-            last_foreground: true,
-        }
-    }
-
-    fn effective(&self) -> bool {
-        self.window_active && self.system_awake && self.session_unlocked
-    }
-
     fn transition(&mut self) -> Option<LifeEvent> {
-        let next = self.effective();
+        let next = self.window_active && self.system_awake && self.session_unlocked;
         if next == self.last_foreground {
             return None;
         }
         self.last_foreground = next;
-        Some(LifeEvent {
-            kind: if next {
-                exact_library_session::abi::life_kind::FOREGROUND
-            } else {
-                exact_library_session::abi::life_kind::BACKGROUND
-            },
-            task_id: 0,
-        })
+        let kind = if next {
+            exact_library_session::abi::life_kind::FOREGROUND
+        } else {
+            exact_library_session::abi::life_kind::BACKGROUND
+        };
+        Some(LifeEvent { kind, task_id: 0 })
     }
 }
 
-struct LifePusherInner {
-    state: CombinedLifeState,
-    targets: Vec<Replies>,
-}
-
 /// Thread-safe handle combining window visibility/focus with system sleep and session-lock state
-/// in one place and pushing `LifeEvent`s to every installed compiled library in a session without
-/// global mutable state (P12).
+/// in one place and pushing `LifeEvent`s to every installed library in a session (P12).
 #[derive(Clone)]
 pub struct DesktopLifePusher {
-    inner: Arc<Mutex<LifePusherInner>>,
+    inner: Arc<Mutex<(CombinedLifeState, Vec<Replies>)>>,
 }
 
 impl Default for DesktopLifePusher {
@@ -127,17 +91,20 @@ impl std::fmt::Debug for DesktopLifePusher {
 
 impl DesktopLifePusher {
     pub fn new() -> Self {
+        let init = CombinedLifeState {
+            window_active: true,
+            system_awake: true,
+            session_unlocked: true,
+            last_foreground: true,
+        };
         Self {
-            inner: Arc::new(Mutex::new(LifePusherInner {
-                state: CombinedLifeState::new(),
-                targets: Vec::new(),
-            })),
+            inner: Arc::new(Mutex::new((init, Vec::new()))),
         }
     }
 
     pub fn register(&self, replies: Replies) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if !inner.state.last_foreground {
+        if !inner.0.last_foreground {
             replies.push_life(
                 None,
                 LifeEvent {
@@ -146,7 +113,7 @@ impl DesktopLifePusher {
                 },
             );
         }
-        inner.targets.push(replies);
+        inner.1.push(replies);
     }
 
     pub fn set_window_active(&self, active: bool) -> Option<LifeEvent> {
@@ -165,31 +132,29 @@ impl DesktopLifePusher {
         self.inner
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .state
+            .0
             .last_foreground
     }
 
     pub fn push_event(&self, opening: Option<u64>, event: LifeEvent) {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        for replies in inner.targets.iter() {
+        for replies in &inner.1 {
             replies.push_life(opening, event);
         }
     }
 
     fn update_state(&self, edit: impl FnOnce(&mut CombinedLifeState)) -> Option<LifeEvent> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        edit(&mut inner.state);
-        let event = inner.state.transition()?;
-        for replies in inner.targets.iter() {
+        edit(&mut inner.0);
+        let event = inner.0.transition()?;
+        for replies in &inner.1 {
             replies.push_life(None, event);
         }
         Some(event)
     }
 }
 
-/// Identity of the desktop app opening compiled app code: its `app.id` and whether this is a
-/// development build (`dev`), separating dev data, secrets, and background schedules from
-/// installed apps.
+/// Identity of the desktop app opening compiled app code (`app.id` and `dev`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppIdentity {
     pub id: String,
@@ -202,8 +167,7 @@ impl AppIdentity {
     }
 }
 
-/// Canonical per-app data folder using `exact_linux_api::app_dir`, shared by HTTP private files,
-/// transfer journals, secrets/TPM blobs, and `files::dirs()`.
+/// Canonical per-app data folder via `exact_linux_api::app_dir`.
 pub fn app_data_dir(identity: &AppIdentity) -> PathBuf {
     #[cfg(all(windows, feature = "app-code-files"))]
     if std::env::var_os("LOCALAPPDATA")
@@ -220,7 +184,6 @@ pub fn app_data_dir(identity: &AppIdentity) -> PathBuf {
     exact_linux_api::desktop_app_dir(&identity.id, identity.dev)
 }
 
-/// Per-session desktop host configuration for Step 5d services.
 #[derive(Clone)]
 pub struct DesktopServiceConfig {
     pub identity: AppIdentity,
@@ -236,7 +199,6 @@ impl std::fmt::Debug for DesktopServiceConfig {
             .field("identity", &self.identity)
             .field("exe_path", &self.exe_path)
             .field("assets_dir", &self.assets_dir)
-            .field("life_pusher", &self.life_pusher)
             .finish()
     }
 }
@@ -275,7 +237,6 @@ impl From<AppIdentity> for DesktopServiceConfig {
     }
 }
 
-/// Validated per-library desktop service state ready to attach to a [`ServiceBundle`].
 pub struct PreparedDesktopServices {
     config: DesktopServiceConfig,
     grants: String,
@@ -283,8 +244,6 @@ pub struct PreparedDesktopServices {
     granted_secrets: Arc<exact_service_secrets::native::GrantedSecrets>,
 }
 
-/// Validates desktop service grants upfront (inside `Libraries::install`) so attaching to a
-/// [`ServiceBundle`] never fails later.
 pub fn prepare_desktop_services(
     grants: &str,
     config: DesktopServiceConfig,
@@ -340,7 +299,6 @@ pub fn prepare_desktop_services(
 }
 
 impl PreparedDesktopServices {
-    /// Attaches every enabled desktop Step 5d service to `bundle` for one library opening.
     #[allow(unused_mut)]
     pub fn attach<H: Services>(
         self,
@@ -348,14 +306,12 @@ impl PreparedDesktopServices {
         replies: Replies,
     ) -> ServiceBundle<H> {
         self.config.life_pusher.register(replies.clone());
-
         #[cfg(feature = "app-code-timers")]
         {
             bundle = bundle.with_timers(exact_library_session::services::OsTimerBackend::new(
                 replies.clone(),
             ));
         }
-
         #[cfg(all(target_os = "linux", feature = "app-code-life"))]
         {
             bundle = bundle.with_life(linux_life::LinuxLifeBackend::new(
@@ -372,14 +328,12 @@ impl PreparedDesktopServices {
                 self.config.life_pusher.clone(),
             ));
         }
-
         #[cfg(all(any(target_os = "linux", windows), feature = "app-code-secrets"))]
         {
             bundle = bundle.with_secrets(
                 exact_library_session::services::NativeSecretBackend::new(self.granted_secrets),
             );
         }
-
         #[cfg(all(target_os = "linux", feature = "app-code-files"))]
         {
             let folders = linux_files::xdg_app_folders(
@@ -421,7 +375,6 @@ impl PreparedDesktopServices {
                 replies.clone(),
             ));
         }
-
         #[cfg(all(target_os = "linux", feature = "app-code-background"))]
         {
             bundle = bundle.with_background(linux_background::LinuxSystemdBackgroundBackend::new(
@@ -440,327 +393,276 @@ impl PreparedDesktopServices {
                 self.config.exe_path.clone(),
             ));
         }
-
         let _ = &self.grants;
         bundle
     }
 }
 
-/// Removes all persisted background schedules (systemd user units on Linux, scheduled tasks on
-/// Windows) owned by `(app_id, dev)`.
 pub fn clean_background_schedules(app_id: &str, dev: bool) -> Result<usize, String> {
     exact_linux_api::bg_names::clean_app_schedules(app_id, dev)
 }
 
 #[cfg(all(any(target_os = "linux", windows), feature = "app-code-background"))]
-pub(super) fn check_no_control_chars(
-    label: &str,
-    raw: &str,
-) -> Result<(), exact_library_session::ServiceError> {
-    if raw.bytes().any(|b| b < 0x20 || b == 0x7f) {
-        return Err(exact_library_session::ServiceError::new(
-            "E_INVALID",
-            format!("{label} must not contain control characters or line breaks"),
-        ));
-    }
-    Ok(())
-}
+mod bg_worker {
+    use exact_library_session::{
+        abi::bg_action as act, services::BackgroundBackend, BgReply, BgRequest, Replies,
+        ServiceError, ServiceReply, Token,
+    };
+    use exact_plan::Value;
+    use std::{
+        collections::{BTreeMap, BTreeSet},
+        sync::{mpsc, Arc, Mutex},
+    };
 
-#[cfg(all(any(target_os = "linux", windows), feature = "app-code-background"))]
-pub(super) struct BgTaskSpec<'a> {
-    pub task_id: &'a str,
-    pub source: &'a str,
-    pub earliest_ms: Option<u64>,
-    pub one_shot: bool,
-    pub req_net: bool,
-    pub req_power: bool,
-}
-
-#[cfg(all(any(target_os = "linux", windows), feature = "app-code-background"))]
-pub(super) trait DesktopBgOps: Send + 'static {
-    fn thread_name(&self) -> &'static str;
-    fn availability(&self) -> (&'static str, String);
-    fn schedule(&self, spec: &BgTaskSpec<'_>) -> Result<(), exact_library_session::ServiceError>;
-    fn remove(&self, task_id: &str) -> Result<(), exact_library_session::ServiceError>;
-}
-
-#[cfg(all(any(target_os = "linux", windows), feature = "app-code-background"))]
-enum BgJob {
-    Availability {
-        token: exact_library_session::Token,
-        replies: Replies,
-    },
-    Register {
-        token: exact_library_session::Token,
-        task_id: String,
-        source: String,
-        earliest_ms: Option<u64>,
-        req_net: bool,
-        req_power: bool,
-        replies: Replies,
-    },
-    Request {
-        token: exact_library_session::Token,
-        task_id: String,
-        earliest_ms: Option<u64>,
-        req_net: bool,
-        req_power: bool,
-        replies: Replies,
-    },
-    Unregister {
-        token: exact_library_session::Token,
-        task_id: String,
-        replies: Replies,
-    },
-}
-
-/// Shared off-thread FIFO worker for Linux `systemd` and Windows Task Scheduler background
-/// backends so `register`/`request`/`unregister` never block the library's turn thread (B.6, P12).
-#[cfg(all(any(target_os = "linux", windows), feature = "app-code-background"))]
-pub struct DesktopBgBackend<O: DesktopBgOps> {
-    permitted: bool,
-    ops: Option<O>,
-    cancelled: Arc<Mutex<std::collections::BTreeSet<(u64, u64)>>>,
-    worker_tx: Option<std::sync::mpsc::Sender<BgJob>>,
-}
-
-#[cfg(all(any(target_os = "linux", windows), feature = "app-code-background"))]
-impl<O: DesktopBgOps> DesktopBgBackend<O> {
-    pub(super) fn from_ops(grants: &str, ops: O) -> Self {
-        let permitted = grants
-            .lines()
-            .any(|line| line.split_whitespace().next() == Some("background.sync"));
-        Self {
-            permitted,
-            ops: Some(ops),
-            cancelled: Arc::default(),
-            worker_tx: None,
+    pub(in crate::app_code_services) fn check_no_control_chars(
+        label: &str,
+        raw: &str,
+    ) -> Result<(), ServiceError> {
+        if raw.bytes().any(|b| b < 0x20 || b == 0x7f) {
+            return Err(ServiceError::new(
+                "E_INVALID",
+                format!("{label} must not contain control characters or line breaks"),
+            ));
         }
+        Ok(())
     }
 
-    fn opt_ms(v: Option<&exact_plan::Value>) -> Option<u64> {
-        match v {
-            Some(exact_plan::Value::Option(Some(inner))) => match inner.as_ref() {
-                exact_plan::Value::Number(n) if *n >= 0.0 => Some(*n as u64),
-                _ => None,
-            },
-            _ => None,
-        }
+    pub(in crate::app_code_services) struct BgTaskSpec<'a> {
+        pub task_id: &'a str,
+        pub source: &'a str,
+        pub earliest_ms: Option<u64>,
+        pub one_shot: bool,
+        pub req_net: bool,
+        pub req_power: bool,
     }
 
-    fn sender(
-        &mut self,
-    ) -> Result<&std::sync::mpsc::Sender<BgJob>, exact_library_session::ServiceError> {
-        use exact_library_session::{BgReply, ServiceError, ServiceReply};
-        use exact_plan::Value;
-        if self.worker_tx.is_none() {
-            let ops = self
-                .ops
-                .take()
-                .ok_or_else(|| ServiceError::new("E_UNAVAILABLE", "background worker exited"))?;
-            let cancelled = self.cancelled.clone();
-            let (tx, rx) = std::sync::mpsc::channel::<BgJob>();
-            std::thread::Builder::new()
-                .name(ops.thread_name().into())
-                .spawn(move || {
-                    let is_cancelled = |tok: exact_library_session::Token| {
-                        cancelled
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .remove(&(tok.opening(), tok.request_id()))
-                    };
-                    let mut sources = std::collections::BTreeMap::<String, String>::new();
-                    while let Ok(job) = rx.recv() {
-                        match job {
-                            BgJob::Availability { token, replies } => {
-                                if is_cancelled(token) {
-                                    continue;
-                                }
-                                let (lt, why) = ops.availability();
-                                if !is_cancelled(token) {
-                                    replies.give_service(
-                                        token,
-                                        ServiceReply::Bg(Ok(BgReply {
-                                            value: Value::list(vec![
-                                                Value::str(lt),
-                                                Value::str(&why),
-                                            ])
-                                            .to_bytes(),
-                                        })),
-                                    );
-                                }
-                            }
-                            BgJob::Register {
-                                token,
-                                task_id,
-                                source,
-                                earliest_ms,
-                                req_net,
-                                req_power,
-                                replies,
-                            } => {
-                                if is_cancelled(token) {
-                                    continue;
-                                }
-                                sources.insert(task_id.clone(), source.clone());
-                                let res = ops
-                                    .schedule(&BgTaskSpec {
-                                        task_id: &task_id,
-                                        source: &source,
-                                        earliest_ms,
-                                        one_shot: false,
-                                        req_net,
-                                        req_power,
-                                    })
-                                    .map(|()| BgReply {
-                                        value: Value::Unit.to_bytes(),
-                                    });
-                                if !is_cancelled(token) {
-                                    replies.give_service(token, ServiceReply::Bg(res));
-                                }
-                            }
-                            BgJob::Request {
-                                token,
-                                task_id,
-                                earliest_ms,
-                                req_net,
-                                req_power,
-                                replies,
-                            } => {
-                                if is_cancelled(token) {
-                                    continue;
-                                }
-                                let res = match sources.get(&task_id).cloned() {
-                                    None => Err(ServiceError::new(
-                                        "E_NOT_FOUND",
-                                        format!("background task `{task_id}` is not registered"),
-                                    )),
-                                    Some(source) => ops
-                                        .schedule(&BgTaskSpec {
-                                            task_id: &task_id,
-                                            source: &source,
-                                            earliest_ms,
-                                            one_shot: true,
-                                            req_net,
-                                            req_power,
-                                        })
-                                        .map(|()| BgReply {
-                                            value: Value::Unit.to_bytes(),
-                                        }),
-                                };
-                                if !is_cancelled(token) {
-                                    replies.give_service(token, ServiceReply::Bg(res));
-                                }
-                            }
-                            BgJob::Unregister {
-                                token,
-                                task_id,
-                                replies,
-                            } => {
-                                sources.remove(&task_id);
-                                let res = ops.remove(&task_id).map(|()| BgReply {
-                                    value: Value::Unit.to_bytes(),
-                                });
-                                if !is_cancelled(token) {
-                                    replies.give_service(token, ServiceReply::Bg(res));
-                                }
-                            }
-                        }
-                    }
-                })
-                .map_err(|e| ServiceError::new("E_IO", format!("spawn background worker: {e}")))?;
-            self.worker_tx = Some(tx);
-        }
-        Ok(self.worker_tx.as_ref().unwrap())
+    pub(in crate::app_code_services) trait DesktopBgOps:
+        Send + 'static
+    {
+        fn thread_name(&self) -> &'static str;
+        fn availability(&self) -> (&'static str, String);
+        fn schedule(&self, spec: &BgTaskSpec<'_>) -> Result<(), ServiceError>;
+        fn remove(&self, task_id: &str) -> Result<(), ServiceError>;
     }
-}
 
-#[cfg(all(any(target_os = "linux", windows), feature = "app-code-background"))]
-impl<O: DesktopBgOps> exact_library_session::services::BackgroundBackend for DesktopBgBackend<O> {
-    fn handle(
-        &mut self,
-        token: exact_library_session::Token,
-        req: exact_library_session::BgRequest,
-        replies: &Replies,
+    enum BgJob {
+        Availability(Token, Replies),
+        Schedule {
+            token: Token,
+            task_id: String,
+            source: Option<String>,
+            earliest_ms: Option<u64>,
+            req_net: bool,
+            req_power: bool,
+            replies: Replies,
+        },
+        Unregister(Token, String, Replies),
+    }
+
+    fn run_bg_worker<O: DesktopBgOps>(
+        ops: O,
+        cancelled: Arc<Mutex<BTreeSet<(u64, u64)>>>,
+        rx: mpsc::Receiver<BgJob>,
     ) {
-        use exact_library_session::{abi::bg_action as act, ServiceError, ServiceReply};
-        use exact_plan::Value;
-        let denied =
-            || ServiceError::new("E_DENIED", "Add `background.sync` to grants in app.json");
-        let extra = Value::from_bytes(&req.extra).unwrap_or(Value::Unit);
-        let job = match req.action {
-            act::AVAILABILITY => Ok(BgJob::Availability {
-                token,
-                replies: replies.clone(),
-            }),
-            act::REGISTER if !self.permitted => Err(denied()),
-            act::REGISTER => match &extra {
-                Value::List(items) => {
-                    let source = items.get(1).and_then(Value::as_str).unwrap_or("");
-                    if source.is_empty() {
-                        Err(ServiceError::new(
-                            "E_INVALID",
-                            "background task requires a source name",
-                        ))
-                    } else if let Err(err) = check_no_control_chars("background source", source) {
-                        Err(err)
-                    } else {
-                        Ok(BgJob::Register {
+        let is_cancelled = |tok: Token| {
+            cancelled
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&(tok.opening(), tok.request_id()))
+        };
+        let mut sources = BTreeMap::<String, String>::new();
+        while let Ok(job) = rx.recv() {
+            match job {
+                BgJob::Availability(token, replies) if !is_cancelled(token) => {
+                    let (lt, why) = ops.availability();
+                    if !is_cancelled(token) {
+                        replies.give_service(
                             token,
-                            task_id: req.task_id,
-                            source: source.to_owned(),
-                            earliest_ms: Self::opt_ms(items.get(2)),
-                            req_net: matches!(items.get(3), Some(Value::Bool(true))),
-                            req_power: matches!(items.get(4), Some(Value::Bool(true))),
-                            replies: replies.clone(),
-                        })
+                            ServiceReply::Bg(Ok(BgReply {
+                                value: Value::list(vec![Value::str(lt), Value::str(&why)])
+                                    .to_bytes(),
+                            })),
+                        );
                     }
                 }
-                _ => Err(ServiceError::new("E_INVALID", "invalid register payload")),
-            },
-            act::REQUEST if !self.permitted => Err(denied()),
-            act::REQUEST => match &extra {
-                Value::List(items) => Ok(BgJob::Request {
+                BgJob::Schedule {
                     token,
-                    task_id: req.task_id,
-                    earliest_ms: Self::opt_ms(items.first()),
-                    req_net: matches!(items.get(1), Some(Value::Bool(true))),
-                    req_power: matches!(items.get(2), Some(Value::Bool(true))),
-                    replies: replies.clone(),
-                }),
-                _ => Err(ServiceError::new("E_INVALID", "invalid request payload")),
-            },
-            act::UNREGISTER if !self.permitted => Err(denied()),
-            act::UNREGISTER => Ok(BgJob::Unregister {
-                token,
-                task_id: req.task_id,
-                replies: replies.clone(),
-            }),
-            other => Err(ServiceError::new(
-                "E_INVALID",
-                format!("unknown background action {other}"),
-            )),
-        };
-        let send_res = job.and_then(|j| {
-            self.sender().and_then(|tx| {
-                tx.send(j)
-                    .map_err(|_| ServiceError::new("E_UNAVAILABLE", "background worker exited"))
-            })
-        });
-        if let Err(err) = send_res {
-            replies.give_service(token, ServiceReply::Bg(Err(err)));
+                    task_id,
+                    source,
+                    earliest_ms,
+                    req_net,
+                    req_power,
+                    replies,
+                } if !is_cancelled(token) => {
+                    let (one_shot, src_res) = match source {
+                        Some(s) => {
+                            sources.insert(task_id.clone(), s.clone());
+                            (false, Ok(s))
+                        }
+                        None => (
+                            true,
+                            sources.get(&task_id).cloned().ok_or_else(|| {
+                                ServiceError::new(
+                                    "E_NOT_FOUND",
+                                    format!("background task `{task_id}` is not registered"),
+                                )
+                            }),
+                        ),
+                    };
+                    let res = src_res.and_then(|s| {
+                        ops.schedule(&BgTaskSpec {
+                            task_id: &task_id,
+                            source: &s,
+                            earliest_ms,
+                            one_shot,
+                            req_net,
+                            req_power,
+                        })
+                        .map(|()| BgReply {
+                            value: Value::Unit.to_bytes(),
+                        })
+                    });
+                    if !is_cancelled(token) {
+                        replies.give_service(token, ServiceReply::Bg(res));
+                    }
+                }
+                BgJob::Unregister(token, task_id, replies) => {
+                    sources.remove(&task_id);
+                    let res = ops.remove(&task_id).map(|()| BgReply {
+                        value: Value::Unit.to_bytes(),
+                    });
+                    if !is_cancelled(token) {
+                        replies.give_service(token, ServiceReply::Bg(res));
+                    }
+                }
+                _ => {}
+            }
         }
     }
 
-    fn stop(&mut self, token: exact_library_session::Token) {
-        self.cancelled
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert((token.opening(), token.request_id()));
+    pub struct DesktopBgBackend<O: DesktopBgOps> {
+        permitted: bool,
+        ops: Option<O>,
+        cancelled: Arc<Mutex<BTreeSet<(u64, u64)>>>,
+        worker_tx: Option<mpsc::Sender<BgJob>>,
     }
 
-    fn close_opening(&mut self, _opening: u64) {}
+    impl<O: DesktopBgOps> DesktopBgBackend<O> {
+        pub(in crate::app_code_services) fn from_ops(grants: &str, ops: O) -> Self {
+            let permitted = grants
+                .lines()
+                .any(|l| l.split_whitespace().next() == Some("background.sync"));
+            Self {
+                permitted,
+                ops: Some(ops),
+                cancelled: Arc::default(),
+                worker_tx: None,
+            }
+        }
+
+        fn opt_ms(v: Option<&Value>) -> Option<u64> {
+            match v {
+                Some(Value::Option(Some(inner))) => match inner.as_ref() {
+                    Value::Number(n) if *n >= 0.0 => Some(*n as u64),
+                    _ => None,
+                },
+                _ => None,
+            }
+        }
+
+        fn sender(&mut self) -> Result<&mpsc::Sender<BgJob>, ServiceError> {
+            if self.worker_tx.is_none() {
+                let ops = self.ops.take().ok_or_else(|| {
+                    ServiceError::new("E_UNAVAILABLE", "background worker exited")
+                })?;
+                let (tx, rx) = mpsc::channel();
+                let cancelled = self.cancelled.clone();
+                std::thread::Builder::new()
+                    .name(ops.thread_name().into())
+                    .spawn(move || run_bg_worker(ops, cancelled, rx))
+                    .map_err(|e| {
+                        ServiceError::new("E_IO", format!("spawn background worker: {e}"))
+                    })?;
+                self.worker_tx = Some(tx);
+            }
+            Ok(self.worker_tx.as_ref().unwrap())
+        }
+    }
+
+    impl<O: DesktopBgOps> BackgroundBackend for DesktopBgBackend<O> {
+        fn handle(&mut self, token: Token, req: BgRequest, replies: &Replies) {
+            let denied =
+                || ServiceError::new("E_DENIED", "Add `background.sync` to grants in app.json");
+            let extra = Value::from_bytes(&req.extra).unwrap_or(Value::Unit);
+            let job = match req.action {
+                act::AVAILABILITY => Ok(BgJob::Availability(token, replies.clone())),
+                act::REGISTER | act::REQUEST | act::UNREGISTER if !self.permitted => Err(denied()),
+                act::REGISTER => match &extra {
+                    Value::List(it) => {
+                        let src = it.get(1).and_then(Value::as_str).unwrap_or("");
+                        if src.is_empty() {
+                            Err(ServiceError::new(
+                                "E_INVALID",
+                                "background task requires a source name",
+                            ))
+                        } else {
+                            check_no_control_chars("background source", src).map(|()| {
+                                BgJob::Schedule {
+                                    token,
+                                    task_id: req.task_id,
+                                    source: Some(src.to_owned()),
+                                    earliest_ms: Self::opt_ms(it.get(2)),
+                                    req_net: matches!(it.get(3), Some(Value::Bool(true))),
+                                    req_power: matches!(it.get(4), Some(Value::Bool(true))),
+                                    replies: replies.clone(),
+                                }
+                            })
+                        }
+                    }
+                    _ => Err(ServiceError::new("E_INVALID", "invalid register payload")),
+                },
+                act::REQUEST => match &extra {
+                    Value::List(it) => Ok(BgJob::Schedule {
+                        token,
+                        task_id: req.task_id,
+                        source: None,
+                        earliest_ms: Self::opt_ms(it.first()),
+                        req_net: matches!(it.get(1), Some(Value::Bool(true))),
+                        req_power: matches!(it.get(2), Some(Value::Bool(true))),
+                        replies: replies.clone(),
+                    }),
+                    _ => Err(ServiceError::new("E_INVALID", "invalid request payload")),
+                },
+                act::UNREGISTER => Ok(BgJob::Unregister(token, req.task_id, replies.clone())),
+                other => Err(ServiceError::new(
+                    "E_INVALID",
+                    format!("unknown background action {other}"),
+                )),
+            };
+            if let Err(err) = job.and_then(|j| {
+                self.sender()?
+                    .send(j)
+                    .map_err(|_| ServiceError::new("E_UNAVAILABLE", "background worker exited"))
+            }) {
+                replies.give_service(token, ServiceReply::Bg(Err(err)));
+            }
+        }
+
+        fn stop(&mut self, token: Token) {
+            self.cancelled
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert((token.opening(), token.request_id()));
+        }
+
+        fn close_opening(&mut self, _: u64) {}
+    }
 }
+
+#[cfg(all(any(target_os = "linux", windows), feature = "app-code-background"))]
+pub use bg_worker::DesktopBgBackend;
+#[cfg(all(any(target_os = "linux", windows), feature = "app-code-background"))]
+pub(super) use bg_worker::{check_no_control_chars, BgTaskSpec, DesktopBgOps};
 
 #[cfg(test)]
 mod desktop_service_tests {
@@ -770,12 +672,18 @@ mod desktop_service_tests {
     };
     use exact_library_session::AppLibraries;
     use exact_plan::Value;
-    use std::ffi::c_void;
-    use std::sync::{Arc, Mutex};
-    use std::time::Duration;
+    use std::{
+        ffi::c_void,
+        sync::{Arc, Mutex},
+        time::Duration,
+    };
 
     unsafe extern "C" fn noop_rel(_: *mut c_void) {}
     unsafe extern "C" fn noop_drop(_: *mut c_void) {}
+    fn vn(n: u8) -> Value {
+        Value::Number(f64::from(n))
+    }
+
     fn make_stub_lib(
         exports: &std::sync::OnceLock<Vec<u8>>,
         lib: &std::sync::OnceLock<abi::Library>,
@@ -786,7 +694,7 @@ mod desktop_service_tests {
     ) -> *const abi::Library {
         let ex = exports.get_or_init(|| {
             Value::list(vec![Value::list(vec![
-                Value::Number(f64::from(abi::export::SOURCE)),
+                vn(abi::export::SOURCE),
                 Value::str(source),
                 Value::str(""),
             ])])
@@ -848,22 +756,22 @@ mod desktop_service_tests {
             if let Ok(Value::List(list)) = Value::from_bytes(bytes) {
                 for item in list.iter() {
                     let Value::List(f) = item else { continue };
-                    let Some(Value::Number(kind)) = f.first() else {
+                    let Some(Value::Number(k)) = f.first() else {
                         continue;
                     };
-                    match *kind as u8 {
+                    match *k as u8 {
                         k if k == abi::event::CALL => {
                             if let Some(Value::Number(n)) = f.get(1) {
                                 st.call = *n as u64;
                                 out.push(Value::list(vec![
-                                    Value::Number(f64::from(abi::work::TIMER_SET)),
+                                    vn(abi::work::TIMER_SET),
                                     Value::Number(*n),
                                     Value::Number(10.0),
                                     Value::Number(0.0),
-                                    Value::Number(1_000_000.0),
+                                    Value::Number(1e6),
                                 ]));
                                 out.push(Value::list(vec![
-                                    Value::Number(f64::from(abi::work::PACKAGE_CALL)),
+                                    vn(abi::work::PACKAGE_CALL),
                                     Value::Number(*n),
                                     Value::Number(11.0),
                                     Value::str("@exact/probe"),
@@ -889,7 +797,7 @@ mod desktop_service_tests {
                                     },
                                 });
                                 out.push(Value::list(vec![
-                                    Value::Number(f64::from(abi::work::PLATFORM_MAIN)),
+                                    vn(abi::work::PLATFORM_MAIN),
                                     Value::Number(*n),
                                     Value::Number(12.0),
                                     Value::Number(0.0),
@@ -911,7 +819,7 @@ mod desktop_service_tests {
                     }
                     if st.mask == 7 && st.call != 0 {
                         out.push(Value::list(vec![
-                            Value::Number(f64::from(abi::work::ANSWER)),
+                            vn(abi::work::ANSWER),
                             Value::Number(st.call as f64),
                             Value::str("all-three-ok"),
                         ]));
@@ -938,9 +846,9 @@ mod desktop_service_tests {
         }
         struct StubPkg;
         impl DesktopPackageHost for StubPkg {
-            fn call(&self, token: Token, _: PackageCallRequest, replies: &Replies) {
-                replies.give_service(
-                    token,
+            fn call(&self, t: Token, _: PackageCallRequest, r: &Replies) {
+                r.give_service(
+                    t,
                     ServiceReply::Package(Ok(PackageReply {
                         value: Value::str("pong").to_bytes(),
                         views: Vec::new(),
@@ -981,16 +889,13 @@ mod desktop_service_tests {
         for dev in [false, true] {
             let id = AppIdentity::new("com.example.identity", dev);
             let expected = exact_linux_api::desktop_app_dir("com.example.identity", dev);
-            assert_eq!(crate::app_code_services::app_data_dir(&id), expected);
+            assert_eq!(super::app_data_dir(&id), expected);
             #[cfg(feature = "app-code-http")]
             assert_eq!(crate::library_http::app_state_dir(&id), expected);
         }
         assert_ne!(
-            crate::app_code_services::app_data_dir(&AppIdentity::new(
-                "com.example.identity",
-                false
-            )),
-            crate::app_code_services::app_data_dir(&AppIdentity::new("com.example.identity", true))
+            super::app_data_dir(&AppIdentity::new("com.example.identity", false)),
+            super::app_data_dir(&AppIdentity::new("com.example.identity", true))
         );
     }
 
@@ -1026,7 +931,7 @@ mod desktop_service_tests {
                         }
                     } else if *k as u8 == abi::event::CALL {
                         out.push(Value::list(vec![
-                            Value::Number(f64::from(abi::work::ANSWER)),
+                            vn(abi::work::ANSWER),
                             f.get(1).cloned().unwrap_or(Value::Number(1.0)),
                             Value::Unit,
                         ]));
