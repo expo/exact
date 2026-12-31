@@ -517,7 +517,7 @@ The screen need not have the named control. If it does, the web view takes Back 
 - The control is enabled and its action is only `nav = back(nav)`.
 - Neither the screen nor the control is in a sheet or an inspector.
 
-A Back control in an open inspector also takes precedence over a web view in the detail screen.
+A Back control in an open inspector also takes precedence over a web view in the detail screen. An active `-exact-confirm-leave` on the screen takes precedence over its web view.
 
 On iOS the bar shows a chevron for that control. Write `navigationBackDisplay="text"` beside a pushed screen's `navigationKey`, or on the root for every pushed screen, to show the control's own title instead, such as Cancel in an editor. The edge swipe works as it does with the chevron: it goes back when the control's action is only `nav = back(nav)`, and is off when the action does more. `"automatic"` on a screen brings its chevron back. The other hosts refuse the word, so put it in an arm for iOS if the app has other targets.
 
