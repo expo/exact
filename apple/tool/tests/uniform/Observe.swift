@@ -163,6 +163,7 @@ final class UniformTests: XCTestCase {
     XCTAssertTrue(app.navigationBars.staticTexts["Title"].waitForExistence(timeout: 10))
     try expect("Under", "ff0000", "under a navigation bar")
     try spins()
+    try expect("Over 0", "ffffff", "in a list of many groups")
     app.buttons["untitle"].tap()
     try expect("Green", "00ff00", "after a page with a bar")
     XCUIDevice.shared.press(.home)

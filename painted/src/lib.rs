@@ -802,11 +802,17 @@ fn native_effect(s: &Snapshot, part: Part, node: u32) -> Option<&'static str> {
     .find_map(|(shown, what)| shown.then_some(what))
 }
 
+/// Whether the row of a box that stays in its place says only how its corners curve.
+#[cfg(exact_native)]
+pub fn stays(row: &exact_scene::Transform) -> bool {
+    row.continuous != 0 && row.touch_action == 0 && row.transitions == 0 && !moved(row)
+}
+
 /// Whether a box is elsewhere than the layout puts it. The row of one that is not says how it goes there.
 #[cfg(exact_native)]
 fn moved(row: &exact_scene::Transform) -> bool {
     let by = [row.tx, row.ty, row.tx_pct, row.ty_pct, row.tz, row.angle];
-    let moved = by != [0.; 6] || [row.scale, row.scale_y] != [1.; 2] || row.continuous != 0;
+    let moved = by != [0.; 6] || [row.scale, row.scale_y] != [1.; 2];
     #[cfg(exact_box_transforms)]
     let moved = moved || row.has_list != 0;
     moved
