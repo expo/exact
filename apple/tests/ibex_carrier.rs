@@ -234,9 +234,15 @@ void *exact_ibex_carrier_create(const uint8_t *plan, size_t plan_len, const uint
 bool exact_ibex_carrier_call(void *handle, const uint8_t *source, size_t source_len, const uint8_t *args, size_t args_len, const uint8_t **out_ptr, size_t *out_len);\n\
 const uint8_t *exact_ibex_carrier_error(void *handle, size_t *out_len);\n\
 void exact_ibex_carrier_free(void *handle);\n\
-void *exact_mac_calls_start(const uint8_t *, size_t, const uint8_t *, size_t, const char *, void *, void (*)(void *, bool), void (*)(void *));\n\
-bool exact_mac_calls_pump(void *, void *);\n\
-void exact_mac_calls_close(void *);\n",
+static inline void *exact_mac_calls_start_in_app(void *app, const uint8_t *p, size_t n, const uint8_t *code, size_t len, const char *lib, void *ctx, void (*wake)(void *, bool), void (*release)(void *)) {
+  release(ctx);
+  // A staged plan must never reach startup when the window has its own plan.
+  if (n && *p == 'E') return NULL;
+  return app ? app : n ? (void *)(uintptr_t)*p : NULL;
+}
+bool exact_mac_calls_pump(void *, void *);
+static inline void exact_mac_calls_close(void *worker) {}
+",
     )
     .unwrap();
     let harness = dir.join("Harness.swift");
@@ -244,20 +250,7 @@ void exact_mac_calls_close(void *);\n",
         &harness,
         concat!(
             "import Foundation\n\
-func installIbexHTTP(_ worker: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? { worker }\n\
-func installLibraryHTTP(_ worker: UnsafeMutableRawPointer) -> Bool { true }\n\
-func installLibraryServices(_ worker: UnsafeMutableRawPointer, _ presenter: AnyObject?) -> AnyObject? { NSNull() }\n\
-func closeLibraryServices(_ services: AnyObject?) {}\n\
-func installIbexSockets(_ worker: UnsafeMutableRawPointer) {}\n\
-let hasAppCode = false\n\
-func installAppCode(_: UnsafeMutableRawPointer) -> Bool { true }\n\
-final class SessionView: NSObject {\n\
-  func transferIbexImports(_: UnsafeMutableRawPointer?) -> Bool { false }\n\
-  func dispatchIbexImports() {}\n\
-  func refuse(_: String) {}\n\
-  func take() {}\n\
-}\n\
-@_cdecl(\"exact_swift_verify_ibex_carrier\")\n\
+@MainActor @_cdecl(\"exact_swift_verify_ibex_carrier\")\n\
 public func exactSwiftVerifyIbexCarrier(\n\
   _ planPtr: UnsafePointer<UInt8>, _ planLen: Int,\n\
   _ ibcPtr: UnsafePointer<UInt8>, _ ibcLen: Int,\n\
@@ -267,6 +260,8 @@ public func exactSwiftVerifyIbexCarrier(\n\
   let plan = Data(bytes: planPtr, count: planLen)\n\
   let ibc = Data(bytes: ibcPtr, count: ibcLen)\n\
   if let reason = deliveryScriptRefusal(plan, { ibc }) { return reason.contains(\"broken module\") ? -8 : -9 }\n\
+  let status = verifyWorkerPlans()
+  if status != 0 { return status }
   let host = IbexCarrierHost(plan: plan, ibc: ibc)\n\
   let args = Data(bytes: argsPtr, count: argsLen)\n\
   guard let first = try? host.callSync(\"formatNote\", args: args),\n\
@@ -287,6 +282,7 @@ public func exactSwiftVerifyIbexCarrier(\n\
   first.copyBytes(to: outPtr, count: first.count)\n\
   return first.count\n\
 }\n",
+            include_str!("swift/WorkerPlans.swift"),
             include_str!("../delivery/swift/ScriptCheck.swift")
         ),
     )
@@ -313,6 +309,7 @@ public func exactSwiftVerifyIbexCarrier(\n\
         .args(["-import-objc-header", &s(&header)])
         .args(["-module-cache-path", &s(&cache), "-o", &s(&library)])
         .args([s(&worker), s(&swift_host), s(&harness)])
+        .arg(manifest.join("../host/macos/swift/Calls.swift"))
         .output()
         .expect("xcrun swiftc runs");
     assert!(

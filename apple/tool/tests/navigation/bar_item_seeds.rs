@@ -241,12 +241,22 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "stale bar priority",
         ),
         (
+            "projectedTitleCommands(bar).contains(item)",
+            "false",
+            "lost title menu owner",
+        ),
+        (
+            "installTitleCommands(controller, placed)",
+            "",
+            "missing title commands",
+        ),
+        (
             "applyHeaderStyle(bar, hasHeader ? chrome?.title_mode ?? 0 : 0)",
             "",
             "lost navigation style",
         ),
         (
-            "installCenterActions(bar, placed(3))",
+            "installCenterActions(bar, placed(3 << 23))",
             "",
             "resize dropped a center action",
         ),
@@ -256,7 +266,7 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "lost center actions",
         ),
         (
-            "installBarPlacements(bar, placed(1), placed(2))",
+            "installBarPlacements(bar, placed(1 << 23), placed(2 << 23))",
             "",
             "lost reserved navigation commands",
         ),
@@ -277,7 +287,7 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
         ),
         (
             "a.flags, a.search)\n      == (b.group, b.id, b.generation, b.flags, b.search)",
-            "a.flags & ~(3 << 23), a.search)\n      == (b.group, b.id, b.generation, b.flags & ~(3 << 23), b.search)",
+            "a.flags & ~barPlacementMask, a.search)\n      == (b.group, b.id, b.generation, b.flags & ~barPlacementMask, b.search)",
             "retired commands still occupy the navigation bar",
         ),
         (

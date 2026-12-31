@@ -266,6 +266,8 @@ pub(super) fn region_subject(plan: &Plan, scope: &Scope, depth: u64) -> Option<V
     if let Some(value) = cache.borrow().get(&id) {
         return value.clone();
     }
+    #[cfg(test)]
+    crate::census::record_visit(&plan.facts.publication_work.row_subject_proofs);
     let mut outer = scope.clone();
     outer.shift += depth as u32 + 1;
     // Cache dynamic subjects too, but let a later guard retry an exhausted probe.
