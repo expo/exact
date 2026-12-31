@@ -45,6 +45,10 @@ mod solid;
 mod toggles;
 #[cfg(feature = "desktop-video")]
 mod video;
+#[cfg(feature = "video-feed")]
+pub use video::video_key;
+#[cfg(feature = "video-feed")]
+pub(crate) use video::video_keys;
 #[cfg(feature = "desktop-video")]
 pub use video::VideoBox;
 mod words;
@@ -804,6 +808,25 @@ fn node<'scene, const HARDWARE: bool>(
         }
     }
     let source = meta.and_then(|m| m.image_source.as_deref());
+    #[cfg(feature = "video-feed")]
+    let key = (kind == Kind::Video)
+        .then(|| view.companion.audio.get(&id).map(video_key))
+        .flatten();
+    #[cfg(feature = "video-feed")]
+    let source = if let Some(key) = key.as_deref() {
+        let poster = view
+            .companion
+            .videos
+            .get(&id)
+            .and_then(|v| v.poster.as_deref());
+        Some(
+            poster
+                .filter(|_| !view.pictures.contains_key(key))
+                .unwrap_or(key),
+        )
+    } else {
+        source
+    };
     #[cfg(feature = "app-surfaces")]
     let canvas = (kind == Kind::Canvas).then(|| canvas_source(id, record.generation));
     #[cfg(feature = "app-surfaces")]

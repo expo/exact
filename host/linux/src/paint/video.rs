@@ -33,3 +33,27 @@ impl VideoBox {
         super::destination(self.rect, self.fit, w.into(), h.into())
     }
 }
+
+/// Two players can show different frames of the same URL. A recycled row or
+/// a change of source must start with its own poster.
+#[cfg(feature = "video-feed")]
+pub fn video_key(track: &crate::AudioTrack) -> String {
+    format!(
+        "\0video/{}/{}/{}",
+        track.node, track.generation, track.source
+    )
+}
+
+#[cfg(feature = "video-feed")]
+pub(crate) fn video_keys(companion: &super::TerminalCompanion) -> Vec<String> {
+    companion
+        .audio
+        .values()
+        .filter(|t| {
+            companion
+                .node(t.node)
+                .is_some_and(|m| m.semantic_tag.as_deref() != Some("audio"))
+        })
+        .map(video_key)
+        .collect()
+}

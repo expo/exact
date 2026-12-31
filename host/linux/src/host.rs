@@ -1328,8 +1328,22 @@ impl<
         let Some(pictures) = self.pictures.as_mut() else {
             return;
         };
-        let nodes = self.companion.nodes.values();
-        let mut held: Vec<&str> = nodes.filter_map(|m| m.image_source.as_deref()).collect();
+        let mut held: Vec<&str> = self
+            .companion
+            .nodes
+            .iter()
+            .filter_map(|(_id, m)| {
+                #[cfg(feature = "video-feed")]
+                if let Some(video) = self.companion.videos.get(_id) {
+                    return video.poster.as_deref();
+                }
+                m.image_source.as_deref()
+            })
+            .collect();
+        #[cfg(feature = "video-feed")]
+        let frames = crate::paint::video_keys(&self.companion);
+        #[cfg(feature = "video-feed")]
+        held.extend(frames.iter().map(String::as_str));
         #[cfg(feature = "app-surfaces")]
         let canvas = |source: &str| source.starts_with("\0canvas/");
         #[cfg(not(feature = "app-surfaces"))]
@@ -1355,7 +1369,11 @@ impl<
             }) {
                 return true;
             }
-            #[cfg(feature = "desktop-video")]
+            #[cfg(feature = "video-feed")]
+            if source.starts_with("\0video/") {
+                return true;
+            }
+            #[cfg(all(feature = "desktop-video", not(feature = "video-feed")))]
             if self
                 .companion
                 .audio

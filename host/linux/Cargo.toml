@@ -211,6 +211,7 @@ tray = ["desktop", "status-item", "kept-window", "exact-linux-api/tray"]
 orientation = ["desktop", "dep:x11rb"]
 desktop-audio = ["exact-core-engine/desktop-audio"]
 desktop-video = ["desktop-audio"]
+video-feed = ["desktop-video", "artwork", "exact-core-engine/gtk-video"]
 slider = ["exact-core-engine/painted-range"]
 # One Tab stop, arrow keys and focus recovery in toolbars and grids, for a window that paints itself
 # (LLP 1271.002 D9).

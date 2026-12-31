@@ -861,7 +861,7 @@ fn packaged_video_refreshes_beside_a_picture_and_an_icon() {
     let mut app = launch(root.path(), Default::default(), plan, None, || {});
     let next = std::rc::Rc::new(std::cell::Cell::new(Some(0x0000ffff)));
     let frame = next.clone();
-    let movie = |key: &str| key == "assets/clip.mp4";
+    let movie = |key: &str| key.starts_with("\0video/") && key.ends_with("/assets/clip.mp4");
     app.host.video_pictures_with(
         movie,
         Box::new(move |key| {
@@ -897,7 +897,7 @@ fn packaged_video_refreshes_beside_a_picture_and_an_icon() {
     let idle = std::rc::Rc::new(std::cell::Cell::new(false));
     let checking = idle.clone();
     app.host.pictures_with(Box::new(move |key| {
-        assert!(!checking.get() || key != "assets/clip.mp4");
+        assert!(!checking.get() || !movie(key));
         None
     }));
     idle.set(true);

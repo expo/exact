@@ -209,6 +209,8 @@ pub struct State {
     pub minimized: bool,
     /// The size of the video's box in pixels.
     pub room: (u32, u32),
+    #[cfg(feature = "video-feed")]
+    pub best: Option<bool>,
     picture: Option<display::Picture>,
     pub target: Target,
     pub clear_picture: bool,
@@ -510,7 +512,12 @@ impl State {
     }
 
     pub fn take_frame(&mut self, key: &str) -> Option<display::Picture> {
-        if self.track.as_ref()?.source != key {
+        let track = self.track.as_ref()?;
+        #[cfg(feature = "video-feed")]
+        if key.starts_with("\0video/") && display::paint::video_key(track) == key {
+            return self.picture.take();
+        }
+        if track.source != key {
             return None;
         }
         self.picture.take()
@@ -678,7 +685,7 @@ impl State {
 
     /// The clip has ended or failed. Returns whether the worker has to finish it.
     pub fn stop(&mut self, load: u64, event: AudioEvent) -> bool {
-        if self.load != load || self.finished {
+        if self.load != load || self.finished || self.stopped.is_some() {
             return false;
         }
         // Bounds can arrive after MediaOpened. The timeline owns the end

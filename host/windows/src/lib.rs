@@ -435,11 +435,16 @@ mod stream;
 #[cfg(all(windows, feature = "player"))]
 pub use stream::LocalTrack;
 
-/// A window grants either immutable snapshots or selected local handles.
+/// The player can open only the snapshots, handles or network addresses the window grants.
 #[cfg(feature = "player")]
 #[derive(Clone)]
 pub enum MediaFiles {
     Snapshots(AudioFiles),
+    #[cfg(all(windows, feature = "video-feed"))]
+    Online(
+        AudioFiles,
+        Arc<dyn Fn(&str) -> bool + Send + Sync + std::panic::RefUnwindSafe>,
+    ),
     #[cfg(windows)]
     Selected(Arc<HashMap<String, LocalTrack>>),
 }
@@ -712,7 +717,7 @@ impl Program {
                 }
                 #[cfg(feature = "player")]
                 Some(Video) if video && !exact_core_plan::native_tables::is_audio(&plan, &node) => {
-                    video = false;
+                    video = C::DATA && cfg!(feature = "video-feed");
                 }
                 #[cfg(feature = "fields")]
                 Some(TextInput) if C::INPUTS != 0 => (),
@@ -1073,6 +1078,19 @@ impl Display {
 }
 
 impl<C: Sources> Display<C> {
+    /// Each of the first four visible videos gets its own decoder.
+    #[cfg(feature = "video-feed")]
+    pub fn active_videos(&self) -> Vec<u32> {
+        self.host
+            .companion()
+            .audio
+            .keys()
+            .copied()
+            .filter(|&node| self.host.visible_video(node))
+            .take(4)
+            .collect()
+    }
+
     /// How many pixels of the last frame the box of `node` covers.
     #[cfg(feature = "player")]
     pub fn box_size(&self, node: u32) -> (u32, u32) {

@@ -62,10 +62,11 @@ fn split<K: Ord>(index: Vec<(K, usize)>, body: &mut &[u8]) -> Option<BTreeMap<K,
 
 impl Art {
     #[cfg(feature = "video")]
-    pub(crate) fn check_video(&self, runner: crate::Runner) -> Result<(), String> {
-        let valid = match runner {
-            crate::Runner::Video => (1..=VIDEO_LIMIT).contains(&self.video.len()),
-            _ => self.video.is_empty(),
+    pub(crate) fn check_video(&self, plan: &Plan) -> Result<(), String> {
+        let valid = if !exact_linux_api::videos::files(plan).is_empty() {
+            (1..=VIDEO_LIMIT).contains(&self.video.len())
+        } else {
+            self.video.is_empty()
         };
         if !valid {
             return Err("The packaged video does not match the plan. Build the app again.".into());
@@ -121,7 +122,12 @@ impl Art {
         for (index, node) in plan.nodes.iter().enumerate() {
             for id in node.bindings.iter() {
                 let binding = plan.binding(id);
-                if binding.kind != BindingKind::Prop || binding.id != PropId::ImageSource as u16 {
+                if binding.kind != BindingKind::Prop
+                    || !matches!(
+                        PropId::from_wire(binding.id),
+                        Some(PropId::ImageSource | PropId::Poster)
+                    )
+                {
                     continue;
                 }
                 let domain = exact_linux_api::image_sources(plan, &node, &binding);
@@ -214,7 +220,7 @@ impl Art {
             Err(message) => refusals.push(message.into()),
         }
         #[cfg(feature = "video")]
-        if let Ok(Some(path)) = crate::video_source(plan) {
+        if let Some(path) = exact_linux_api::videos::files(plan).first() {
             match video(root, path) {
                 Ok(bytes) => art.video = bytes,
                 Err(message) => refusals.push(format!("`{path}`: {message}").into()),
@@ -370,6 +376,9 @@ fn picture_file(root: &Path, source: &str, remaining: usize) -> Result<Option<Ve
 #[cfg(feature = "video")]
 // Player keeps at most 64 MiB of media as a snapshot.
 fn video(root: &Path, path: &str) -> Result<Vec<u8>, String> {
+    if !exact_plan::is_portable_asset_path(path) || !path.to_ascii_lowercase().ends_with(".mp4") {
+        return Err("Use a portable MP4 path under assets/.".into());
+    }
     let failed = |e| format!("cannot read this video: {e}");
     let root = root.canonicalize().map_err(failed)?;
     let file = root.join(path);

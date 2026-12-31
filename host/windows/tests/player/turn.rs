@@ -1016,3 +1016,36 @@ fn time_only_video_does_not_report_seeked() {
         Some(AudioEvent::TimeUpdate(1.))
     ));
 }
+
+#[test]
+fn replacing_a_stream_retires_its_reader_and_first_terminal_event_wins() {
+    let mut state = State::default();
+    state.video = true;
+    let mut track = AudioTrack {
+        node: 3,
+        generation: 1,
+        source: "https://example.com/a.m3u8".into(),
+        paused: false,
+    };
+    state.update(Some(&track));
+    let first = state.load;
+    let opening = state.reader(first);
+    assert!(opening.upgrade().is_some());
+    track.source = "https://example.com/b.mp4".into();
+    state.update(Some(&track));
+    assert!(opening.upgrade().is_none());
+    assert!(!state.validated(first));
+    assert!(!state.stop(first, AudioEvent::Ended));
+    let second = state.load;
+    assert!(state.stop(second, AudioEvent::Error));
+    assert!(!state.stop(second, AudioEvent::Ended));
+    assert!(state.end(second, None));
+    assert!(matches!(state.take_event(true), Some(AudioEvent::Error)));
+    track.source = "https://example.com/a.m3u8".into();
+    state.update(Some(&track));
+    assert!(!state.stop(first, AudioEvent::Error));
+    assert!(state.stop(state.load, AudioEvent::Ended));
+    assert!(state.end(state.load, None));
+    assert!(matches!(state.take_event(true), Some(AudioEvent::Ended)));
+    assert!(state.take_event(true).is_none());
+}

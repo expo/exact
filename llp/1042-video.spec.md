@@ -33,6 +33,8 @@ A GTK window also plays `https` addresses, through `playbin3`. Its HLS demuxer t
 
 On Linux, `-exact-video-start="best"` sets the demuxer's `start-bitrate`. The host reads a master playlist of at most 128 KiB on its way into the demuxer, so the server gets one request and the demuxer keeps every tag, key and audio group. The choice is the largest rendition that fits the box in screen pixels, by the rule that Android has, or the smallest if none fits. A metered connection keeps the ordinary start. A local server that lists 360p before 1080p must see 1080p first at 1920 × 1080 and 360p first without the preference, and 360p after 1080p when delivery falls behind playback.
 
+On Windows, a packaged app plays a remote MP4 by URI and an HLS playlist through `AdaptiveMediaSource`. On an unrestricted connection, `-exact-video-start="best"` uses the Linux size rule and master limit. Pass the original master and its final URI to [CreateFromStreamAsync](https://learn.microsoft.com/en-us/uwp/api/windows.media.streaming.adaptive.adaptivemediasource.createfromstreamasync). Set [InitialBitrate](https://learn.microsoft.com/en-us/uwp/api/windows.media.streaming.adaptive.adaptivemediasource.initialbitrate) when the selected rate is available. Windows controls later switches. The [local playback test](../host/windows/tests/player/network.rs) checks the first segment in two box sizes and waits for a picture and the end of playback.
+
 A browser that plays HLS chooses the rendition itself. `HTMLMediaElement` has no member that sets it, so the web refuses the preference.
 
 On Android an empty part or a start at or past the file end selects the whole file. A development build warns once per video. Removing both bounds restores the player's own loop.
