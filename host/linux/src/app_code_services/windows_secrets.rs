@@ -211,8 +211,9 @@ fn live_windows_hello(
             .filter(|p| !p.trim().is_empty())
             .unwrap_or("Verify your identity to access this secret"),
     );
-    let pe =
-        |label: &str| move |e: windows::core::Error| serr("E_PRESENCE", format!("{label}: {e}"));
+    let pe = |label: &'static str| {
+        move |e: windows::core::Error| serr("E_PRESENCE", format!("{label}: {e}"))
+    };
     let op: IAsyncOperation<UserConsentVerificationResult> = match hwnd {
         Some(win_hwnd) => {
             let interop = factory::<UserConsentVerifier, IUserConsentVerifierInterop>()
