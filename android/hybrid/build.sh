@@ -346,6 +346,11 @@ if [ -f "$app_dir/app.rs" ] || [ -f "$app_dir/app.c" ] || [ -f "$app_dir/app.swi
     app_code_background=$(awk -F= '$1=="has_background"{print $2}' "$stage/app-code.meta")
 fi
 
+dex_kotlin_stdlib="$kotlin_stdlib"
+if [ "$app_code_kotlin" = 1 ] && [ -n "${EXACT_KOTLIN_HOME:-}" ] && [ -f "$EXACT_KOTLIN_HOME/lib/kotlin-stdlib.jar" ]; then
+    dex_kotlin_stdlib="$EXACT_KOTLIN_HOME/lib/kotlin-stdlib.jar"
+fi
+
 nv_stage=$(mktemp -d "${TMPDIR:-/tmp}/.exact-nv-stage.XXXXXX")
 nv_stage=$(CDPATH= cd -P -- "$nv_stage" && pwd)
 . "$root/android/hybrid/icons.sh"
@@ -356,7 +361,7 @@ if [ "$allow_cleartext" = 0 ] && [ -s "$stage/assets/app.ibc" ]; then set -- "$@
 if [ "$offline" = 1 ]; then set -- "$@" --offline; fi
 if [ "$allow_cleartext" = 1 ]; then set -- "$@" --allow-cleartext; fi
 EXACT_AAPT2="$build_tools/aapt2" EXACT_ANDROID_JAR="$android_jar" EXACT_ANDROID_PACKAGE="$pkg" \
-    R8_JAR="$r8_jar" KOTLIN_STDLIB="$kotlin_stdlib" host_tool exact-android-tool \
+    R8_JAR="$r8_jar" KOTLIN_STDLIB="$dex_kotlin_stdlib" host_tool exact-android-tool \
     stage-native-views "$@" > "$stage/providers.meta"
 . "$root/android/hybrid/provider-flags.sh"
 check_compilers
@@ -1112,7 +1117,7 @@ for abi in $(printf '%s' "$abis" | tr ',' ' '); do
         host_tool exact-android-tool build-app-code \
             "$app_dir" "$app_code_work" "$rust_target" "$api_level" "$app_code_mode" \
             "$stage/lib/$abi/libexact_app_code.so"
-        if [ "$app_code_kotlin" = 1 ] && [ -d "$app_code_work/kotlin/jni/$abi" ]; then
+        if [ "$app_code_kotlin" = 1 ] && [ ! -f "$app_code_work/kotlin/kotlin-deps.json" ] && [ -d "$app_code_work/kotlin/jni/$abi" ]; then
             for kso in "$app_code_work/kotlin/jni/$abi"/*.so; do
                 [ ! -f "$kso" ] || cp "$kso" "$stage/lib/$abi/"
             done
@@ -1152,6 +1157,18 @@ for abi in $(printf '%s' "$abis" | tr ',' ' '); do
         mv "$stage/unstripped/"*.so "$stage/unstripped/$abi/"
     fi
 done
+
+if [ "$app_code_kotlin" = 1 ] && [ -f "$app_code_work/kotlin/kotlin-deps.json" ]; then
+    kotlin_base_manifest="$root/android/hybrid/app/src/main/AndroidManifest.xml"
+    if [ -f "$nv_stage/src/AndroidManifest.xml" ]; then
+        kotlin_base_manifest="$nv_stage/src/AndroidManifest.xml"
+    fi
+    EXACT_AAPT2="$build_tools/aapt2" EXACT_ANDROID_JAR="$android_jar" \
+        host_tool exact-android-tool merge-kotlin-aars \
+        "$app_code_work/kotlin" "$nv_stage/src" "$stage" "$kotlin_base_manifest" \
+        "$pkg" "$api_level" "$abis" "${app_code_secrets:-0}" "${app_code_background:-0}" \
+        "$dex_kotlin_stdlib"
+fi
 
 echo "[3/6] Compiling Kotlin/Java sources..." >&3
 widget_painters
@@ -1385,9 +1402,15 @@ else
 
     set -- "$stage/app-classes.jar"
     if [ "$app_code_kotlin" = 1 ]; then
-        for kjar in "$app_code_work/kotlin"/*.jar; do
-            [ ! -f "$kjar" ] || set -- "$@" "$kjar"
-        done
+        if [ -f "$stage/kotlin-aars/r8-jars.list" ]; then
+            while IFS= read -r kjar; do
+                [ -z "$kjar" ] || [ ! -f "$kjar" ] || set -- "$@" "$kjar"
+            done < "$stage/kotlin-aars/r8-jars.list"
+        else
+            for kjar in "$app_code_work/kotlin"/*.jar; do
+                [ ! -f "$kjar" ] || set -- "$@" "$kjar"
+            done
+        fi
     fi
     if [ -d "$stage/app-module-classes" ]; then
         (cd "$stage/app-module-classes" && zip -q -r "$stage/app-modules.jar" .)
@@ -1396,12 +1419,13 @@ else
         fi
         set -- "$@" "$stage/app-modules.jar"
         for lib in "$nv_stage"/src/*.jar; do
-            [ ! -f "$lib" ] || set -- "$@" "$lib"
+            [ ! -f "$lib" ] || {
+                if [ -f "$stage/kotlin-aars/drop-nv-jars.list" ] && grep -Fxq "$lib" "$stage/kotlin-aars/drop-nv-jars.list"; then
+                    continue
+                fi
+                set -- "$@" "$lib"
+            }
         done
-    fi
-    dex_kotlin_stdlib="$kotlin_stdlib"
-    if [ "$app_code_kotlin" = 1 ] && [ -n "${EXACT_KOTLIN_HOME:-}" ] && [ -f "$EXACT_KOTLIN_HOME/lib/kotlin-stdlib.jar" ]; then
-        dex_kotlin_stdlib="$EXACT_KOTLIN_HOME/lib/kotlin-stdlib.jar"
     fi
     app_code_kotlin_dev=0
     if [ "$app_code_kotlin" = 1 ] && [ "$app_code_dev" = 1 ]; then app_code_kotlin_dev=1; fi
@@ -1413,7 +1437,11 @@ else
                 set -- "$@" --pg-conf "$root/android/hybrid/app/proguard-${option#*:}.pro"
             fi
         done
-        if [ "$app_code_kotlin" = 1 ] && [ -d "$app_code_work/kotlin/proguard" ]; then
+        if [ "$app_code_kotlin" = 1 ] && [ -f "$stage/kotlin-aars/proguard.list" ]; then
+            while IFS= read -r kpro; do
+                [ -z "$kpro" ] || [ ! -f "$kpro" ] || set -- "$@" --pg-conf "$kpro"
+            done < "$stage/kotlin-aars/proguard.list"
+        elif [ "$app_code_kotlin" = 1 ] && [ -d "$app_code_work/kotlin/proguard" ]; then
             for kpro in "$app_code_work/kotlin/proguard"/*.pro; do
                 [ ! -f "$kpro" ] || set -- "$@" --pg-conf "$kpro"
             done

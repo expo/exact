@@ -33,6 +33,8 @@ mod kotlin;
 mod kotlin_android_tests;
 mod kotlin_maven;
 mod laser;
+#[cfg(test)]
+mod random_tests;
 pub mod rust_naming;
 mod services;
 mod swift;
@@ -47,8 +49,6 @@ mod typed_blood_tests;
 mod typed_c_tests;
 #[cfg(test)]
 mod typed_cpp_tests;
-#[cfg(test)]
-mod random_tests;
 #[cfg(test)]
 mod typed_kotlin_tests;
 #[cfg(test)]
@@ -73,6 +73,7 @@ pub use host_test::{build_host_libraries, BuiltHostLibrary};
 pub use kotlin::{
     check_kotlin_tools, check_kotlin_wasm_tools, kotlin_types_source, KotlinDevCompiler,
 };
+pub use kotlin_maven::cmp_maven_version;
 pub use laser::{find_laser, laser_types_source, REQUIRED_LASER_COMMIT, REQUIRED_LASER_SHORT};
 pub use services::{check_service_grants, services_need, ServicesNeed};
 pub use swift::swift_types_source;

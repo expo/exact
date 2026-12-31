@@ -41,7 +41,21 @@ pub(super) fn check(
     receipt: Option<&[u8]>,
     needed: impl Fn(&str, &[u8]) -> Result<String>,
 ) -> Result<()> {
+    check_with_extra(found, receipt, None, needed)
+}
+
+pub(super) fn check_with_extra(
+    found: &BTreeMap<&str, &[u8]>,
+    receipt: Option<&[u8]>,
+    extra: Option<&BTreeMap<String, String>>,
+    needed: impl Fn(&str, &[u8]) -> Result<String>,
+) -> Result<()> {
     let mut approved = native_views::packaged(receipt, false)?;
+    if let Some(more) = extra {
+        for (k, v) in more {
+            approved.insert(k.clone(), v.clone());
+        }
+    }
     for (name, data) in found {
         let digest = approved.remove(*name);
         reject_if!(digest != Some(format!("{:x}", Sha256::digest(data))) =>

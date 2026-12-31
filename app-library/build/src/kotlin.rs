@@ -428,6 +428,7 @@ struct PreparedJvmInputs {
     runtime_jars: Vec<PathBuf>,
     proguard_files: Vec<PathBuf>,
     jni_libs: std::collections::BTreeMap<String, Vec<PathBuf>>,
+    artifacts: Vec<kotlin_maven::StagedArtifact>,
     watch_files: Vec<PathBuf>,
 }
 
@@ -445,7 +446,8 @@ fn prepare_kotlin_jvm_inputs(
 ) -> Result<PreparedJvmInputs, String> {
     let cfg = kotlin_maven::load_kotlin_config(app, target)?;
     let all_sources = collect_kotlin_sources(app, main_source, &cfg)?;
-    let mut deps = kotlin_maven::resolve_dependencies(app, work, &tools.jar, &cfg, release)?;
+    let mut deps =
+        kotlin_maven::resolve_dependencies(app, work, &tools.jar, &cfg, target, release)?;
     let (mut extra_flags, plugin_rt_jars) =
         kotlin_maven::resolve_kotlin_plugins(app, &tools.kotlin_home, &cfg.plugins)?;
     extra_flags.extend(cfg.flags.clone());
@@ -481,6 +483,7 @@ fn prepare_kotlin_jvm_inputs(
                 &mut coro_dep,
             )?;
             deps.proguard_files.extend(coro_dep.proguard_files);
+            deps.artifacts.extend(coro_dep.artifacts);
             runtime_jars.push(tools.coroutines_jar.clone());
             tools.coroutines_jar.clone()
         };
@@ -524,6 +527,7 @@ fn prepare_kotlin_jvm_inputs(
         runtime_jars,
         proguard_files: deps.proguard_files,
         jni_libs: deps.jni_libs,
+        artifacts: deps.artifacts,
         watch_files: watch_set.into_iter().collect(),
     })
 }
@@ -708,8 +712,10 @@ impl Package<'_> {
         }
         let pg_dir = stage_dir.join("proguard");
         let jni_dir = stage_dir.join("jni");
+        let deps_manifest = stage_dir.join("kotlin-deps.json");
         let _ = fs::remove_dir_all(&pg_dir);
         let _ = fs::remove_dir_all(&jni_dir);
+        let _ = fs::remove_file(&deps_manifest);
 
         let staged_sdk = stage_dir.join("exact-app.jar");
         let staged_types = stage_dir.join("exact-types.jar");
@@ -718,6 +724,8 @@ impl Package<'_> {
         fs::copy(&types_jar, &staged_types).map_err(|e| format!("copy exact-types.jar: {e}"))?;
         fs::copy(&app_jar, &staged_app).map_err(|e| format!("copy app.jar: {e}"))?;
         let mut staged_jars = vec![staged_sdk, staged_types, staged_app];
+        let mut src_to_staged: std::collections::BTreeMap<PathBuf, PathBuf> =
+            std::collections::BTreeMap::new();
         for (i, rjar) in prepared.runtime_jars.iter().enumerate() {
             let name = rjar
                 .file_name()
@@ -725,6 +733,7 @@ impl Package<'_> {
                 .unwrap_or("dep.jar");
             let dest = stage_dir.join(format!("dep-{i:02}-{name}"));
             fs::copy(rjar, &dest).map_err(|e| format!("copy {}: {e}", rjar.display()))?;
+            src_to_staged.insert(rjar.clone(), dest.clone());
             staged_jars.push(dest);
         }
         if !prepared.proguard_files.is_empty() {
@@ -743,6 +752,58 @@ impl Package<'_> {
                     fs::copy(so, &dest).map_err(|e| format!("copy {}: {e}", so.display()))?;
                 }
             }
+        }
+        if !prepared.artifacts.is_empty() {
+            let entries: Vec<serde_json::Value> = prepared
+                .artifacts
+                .iter()
+                .map(|a| {
+                    let jars: Vec<String> = a
+                        .jars
+                        .iter()
+                        .map(|j| {
+                            src_to_staged
+                                .get(j)
+                                .unwrap_or(j)
+                                .display()
+                                .to_string()
+                        })
+                        .collect();
+                    let jni_obj: serde_json::Map<String, serde_json::Value> = a
+                        .jni_libs
+                        .iter()
+                        .map(|(abi, list)| {
+                            (
+                                abi.clone(),
+                                serde_json::Value::Array(
+                                    list.iter()
+                                        .map(|p| serde_json::Value::String(p.display().to_string()))
+                                        .collect(),
+                                ),
+                            )
+                        })
+                        .collect();
+                    serde_json::json!({
+                        "coordinate": a.coordinate,
+                        "group": a.group,
+                        "artifact": a.artifact,
+                        "version": a.version,
+                        "packaging": a.packaging,
+                        "jars": jars,
+                        "manifest": a.manifest.as_ref().map(|p| p.display().to_string()),
+                        "res_dir": a.res_dir.as_ref().map(|p| p.display().to_string()),
+                        "assets_dir": a.assets_dir.as_ref().map(|p| p.display().to_string()),
+                        "services_dir": a.services_dir.as_ref().map(|p| p.display().to_string()),
+                        "proguard_files": a.proguard_files.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+                        "jni_libs": jni_obj,
+                    })
+                })
+                .collect();
+            let doc = serde_json::json!({ "version": 1, "artifacts": entries });
+            let text = serde_json::to_string_pretty(&doc)
+                .map_err(|e| format!("serialize kotlin-deps.json: {e}"))?
+                + "\n";
+            write_changed(&deps_manifest, &text)?;
         }
 
         let is_hostless_cdylib =

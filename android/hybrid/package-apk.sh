@@ -5,6 +5,9 @@ manifest="$root/android/hybrid/app/src/main/AndroidManifest.xml"
 if [ -f "$nv_stage/src/AndroidManifest.xml" ]; then
     manifest="$nv_stage/src/AndroidManifest.xml"
 fi
+if [ -f "$stage/kotlin-aars/AndroidManifest.xml" ]; then
+    manifest="$stage/kotlin-aars/AndroidManifest.xml"
+fi
 
 python3 - "$manifest" "$stage/AndroidManifest.xml" "$pkg" "$app_name" "$drawn" "$allow_cleartext" "$api_level" "${EXACT_ANDROID_ICON:-}" "$has_background_playback" "$vulkan_optional" "${app_code_secrets:-0}" "${app_code_background:-0}" <<'PYEOF'
 from pathlib import Path
@@ -112,6 +115,10 @@ delivery_assets
 if [ -d "$nv_stage/src/META-INF/services" ]; then
     cp -R "$nv_stage/src/META-INF" "$stage/"
 fi
+if [ -d "$stage/kotlin-aars/META-INF/services" ]; then
+    mkdir -p "$stage/META-INF/services"
+    cp "$stage/kotlin-aars/META-INF/services/"* "$stage/META-INF/services/"
+fi
 if [ -d "$nv_stage/src/jni" ]; then
     cp "$nv_stage/src/jni/"*.so "$stage/lib/arm64-v8a/"
 fi
@@ -124,7 +131,13 @@ fi
 
 # Reuse the IDs compiled into the selected libraries' R classes.
 set --
-if [ -f "$nv_stage/src/resources.zip" ]; then
+if [ -f "$stage/kotlin-aars/resources.zip" ]; then
+    if [ -f "$nv_stage/src/resources.zip" ]; then
+        set -- --auto-add-overlay --stable-ids "$stage/kotlin-aars/resource-ids.txt" "$nv_stage/src/resources.zip" "$stage/kotlin-aars/resources.zip"
+    else
+        set -- --auto-add-overlay --stable-ids "$stage/kotlin-aars/resource-ids.txt" "$stage/kotlin-aars/resources.zip"
+    fi
+elif [ -f "$nv_stage/src/resources.zip" ]; then
     set -- --stable-ids "$nv_stage/src/resource-ids.txt" "$nv_stage/src/resources.zip"
 elif [ -n "${EXACT_ANDROID_ICON:-}" ]; then
     "$build_tools/aapt2" compile --dir "$icon_res" -o "$stage/icon.zip"
@@ -166,6 +179,7 @@ if [ "$app_code_dev" = 1 ]; then set -- "$@" --debug-mode; fi
     -0 .otf \
     -0 .TTF \
     -0 .OTF \
+    -0 .tflite \
     -o "$stage/unsigned.apk" "$@"
 
 (

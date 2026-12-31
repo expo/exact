@@ -2,6 +2,8 @@
 # The JNI shim (`exact_kotlin_app.c`) looks up these classes and methods by name across JNI.
 -keep class exact.app.JniBridge {
     private static native void nativeWake(long, long, long);
+    private static native void nativeCloseFd(int);
+    public static void setAndroidContext(java.lang.Object);
     private static exact.app.JniSession openWithLoader(java.lang.String, java.lang.ClassLoader, long, long, long);
 }
 -keep class exact.app.JniSession {

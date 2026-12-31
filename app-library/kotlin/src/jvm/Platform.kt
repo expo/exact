@@ -870,8 +870,25 @@ internal class JniSession internal constructor(private val session: OpenSession)
     }
 }
 
-/** Static JNI entry points called by `exact_kotlin_jni.c`. Holds no mutable state (P12). */
+/** Returns the Android application `Context` on Android, or `null` on desktop JVM. */
+fun androidContextOrNull(): Any? = JniBridge.androidContext()
+
+/** Returns the Android application `Context` typed as [T] (for example `val ctx: Context = androidContext()`). */
+inline fun <reified T> androidContext(): T =
+    androidContextOrNull() as? T
+        ?: throw ExactError.code("E_UNSUPPORTED", "androidContext() is only available on Android")
+
+/** Static JNI entry points called by `exact_kotlin_jni.c`. */
 internal object JniBridge {
+    private val appContext = java.util.concurrent.atomic.AtomicReference<Any?>(null)
+
+    @JvmStatic
+    fun setAndroidContext(context: Any?) {
+        if (context != null) appContext.compareAndSet(null, context)
+    }
+
+    internal fun androidContext(): Any? = appContext.get()
+
     @JvmStatic
     private external fun nativeWake(wakeFnPtr: Long, hostContextPtr: Long, opening: Long)
 

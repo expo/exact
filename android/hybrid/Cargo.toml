@@ -429,6 +429,10 @@ name = "orientation_requests"
 path = "tests/orientation_requests.rs"
 
 [[test]]
+name = "kotlin_packages_emulator"
+path = "tests/kotlin_packages_emulator.rs"
+
+[[test]]
 name = "phone_check_emulator"
 path = "tests/phone_check_emulator.rs"
 
