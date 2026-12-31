@@ -23,15 +23,21 @@ __attribute__((weak)) extern void __wasm_call_ctors(void);
 void *exact_wasm_ext_alloc_(size_t size, size_t align) { return blood_alloc(size, align); }
 void exact_wasm_ext_free_(void *ptr, size_t size) { blood_free(ptr, size); }
 #else
-#if defined(_WIN32)
-#define EXACT_BLD_TLS_ __declspec(thread)
-#else
-#define EXACT_BLD_TLS_ _Thread_local
-#endif
 #include <stddef.h>
 #include <stdint.h>
+#if defined(_WIN32)
+#define EXACT_BLD_TLS_ __declspec(thread)
+/* On PE/COFF Windows, `--rt-prefix` aliases exports at link time while the internal
+ * runtime symbols keep their `blood_*` names. */
+extern int32_t blood_thread_enter(void);
+extern int32_t blood_last_trap_code(void);
+#define exact_blood_thread_enter blood_thread_enter
+#define exact_blood_last_trap_code blood_last_trap_code
+#else
+#define EXACT_BLD_TLS_ _Thread_local
 extern int32_t exact_blood_thread_enter(void);
 extern int32_t exact_blood_last_trap_code(void);
+#endif
 #endif
 
 #include "exact_app.h"
@@ -176,7 +182,7 @@ static exact_bld_builder_slot_ *exact_bld_scope_get_builder_(exact_bld_scope_ *s
     return b;
 }
 
-static void exact_bld_scope_destroy_(exact_bld_scope_ *sc) {
+static inline void exact_bld_scope_destroy_(exact_bld_scope_ *sc) {
     if (!sc) return;
     for (size_t i = 0; i < sc->builders_cap; i++) {
         if (sc->builders[i].in_use) {
@@ -202,7 +208,7 @@ static void exact_bld_scope_destroy_(exact_bld_scope_ *sc) {
     sc->tables_cap = 0u;
 }
 
-static int32_t exact_bld_table_take_direct_view_(
+static inline int32_t exact_bld_table_take_direct_view_(
     exact_bld_scope_ *sc, uint64_t h,
     uint64_t schema_id, uint32_t stride, bool has_null_mask, exact_view *out
 ) {
