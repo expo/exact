@@ -9,7 +9,7 @@ use exact_kernel_style::style::{
 };
 use exact_kernel_style::{StyleId, StyleMask, StyleProps};
 
-/// Removing the grip alone leaves a right-to-left strip that cannot be windowed.
+/// Removing the grip alone can leave a right-to-left strip that Android and Linux do not window.
 pub fn strip_reorder_refusal(target: &str, span: Span) -> LowerError {
     LowerError {
         id: "lower-collection-reorder",
@@ -17,7 +17,7 @@ pub fn strip_reorder_refusal(target: &str, span: Span) -> LowerError {
         message: format!(
             "{target} cannot reorder a horizontal strip. Target iOS or macOS, or remove `reorderdrop` and `reorderFor`. \
              To keep every clip mounted, also remove `virtualized` and options such as `estimated-item-width`. \
-             Where virtualized strips are supported, use `direction=\"ltr\"` to keep virtualization."
+             On Android and Linux, a strip that stays virtualized needs `direction=\"ltr\"` if the app can run from right to left."
         ),
     }
 }
@@ -1231,7 +1231,6 @@ impl Lowerer<'_> {
             let refusal = match a.name.as_str() {
                 "flex-wrap" if string(a) != Some("nowrap") => Some("a wrapping virtualized list is a grid, which is not windowed"),
                 "justify-content" if !matches!(string(a), Some("flex-start" | "normal")) => Some("main-axis alignment would move the items' starts; space items with a margin on the row root"),
-                "direction" if !strip_drop && string(a) == Some("rtl") => Some("a right-to-left virtualized row list is not windowed yet; its `scrollLeft` counts from the right edge"),
                 _ => None,
             };
             if let Some(reason) = refusal {

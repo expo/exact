@@ -62,6 +62,8 @@ pub(crate) struct Boot {
     pub address: usize,
     pub links: usize,
     pub startup: Option<usize>,
+    /// The script can leave its first turn to a later task.
+    pub paused: bool,
 }
 
 impl Boot {

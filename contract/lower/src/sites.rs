@@ -220,6 +220,8 @@ pub struct Sites {
     pub page_task: Option<Span>,
     /// First use of the choice to hide a split's pane, and its spelling.
     pub pane_choice: Option<(String, Span)>,
+    /// First width or bound on an inspector column.
+    pub inspector_width: Option<Span>,
     /// First preferred width requested by a form sheet.
     pub form_width: Option<Span>,
     /// First explicit placement on a sheet route.
@@ -365,6 +367,8 @@ pub struct Sites {
     pub interest: Option<Span>,
     /// First `aria-actions`, for host admission.
     pub access_actions: Option<Span>,
+    /// First one on an element that has a press or a link of its own.
+    pub pressed_access_actions: Option<Span>,
     /// First `lang`, for host admission.
     pub text_language: Option<Span>,
     /// First bottom bar that reserves room on a sibling scroller.

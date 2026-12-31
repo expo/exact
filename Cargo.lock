@@ -1545,6 +1545,7 @@ dependencies = [
  "getrandom 0.4.4",
  "libc",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
 ]
 
@@ -5107,11 +5108,13 @@ dependencies = [
  "exact-core-layout",
  "exact-core-link",
  "exact-core-plan",
+ "exact-engine-api",
  "exact-fs",
  "exact-gpu-surface",
  "exact-grants",
  "exact-js-ibex-compile",
  "exact-js-ts-build",
+ "exact-layout",
  "exact-library-build",
  "exact-linux",
  "exact-linux-api",

@@ -52,6 +52,7 @@ impl Page {
                 Image {
                     key,
                     enlarged: None,
+                    tint: None,
                     shape: Shape {
                         edges: [left, top, right, bottom].map(|edge| edge as f32),
                         corners: Corners::default(),
@@ -219,6 +220,8 @@ pub struct RasterKey {
     /// first pixel, in device pixels, as the bits of an `f32`.
     shape: [u32; 4],
     whole: [u32; 4],
+    /// Whether the raster is only how clear the picture is.
+    mask: bool,
 }
 
 impl RasterKey {
@@ -230,7 +233,23 @@ impl RasterKey {
             size,
             shape: edges,
             whole: edges,
+            mask: false,
         }
+    }
+
+    /// The same for a picture that a colour is drawn in: its raster has one byte a pixel, which is 0
+    /// where the picture is opaque and 255 where it is clear.
+    pub(crate) fn mask(self) -> Self {
+        Self { mask: true, ..self }
+    }
+
+    pub fn is_mask(&self) -> bool {
+        self.mask
+    }
+
+    /// How many bytes a pixel of its raster has.
+    pub(crate) fn depth(&self) -> usize {
+        if self.mask { 1 } else { 4 }
     }
 
     pub(crate) fn pixels(&self) -> i64 {
@@ -278,6 +297,7 @@ impl RasterKey {
             size: [edges[2].ceil() as u32, edges[3].ceil() as u32],
             shape: edges.map(f32::to_bits),
             whole: whole.map(f32::to_bits),
+            mask: false,
         }
     }
 
@@ -293,6 +313,7 @@ impl RasterKey {
             size: pixels,
             shape: edges,
             whole: edges,
+            mask: false,
         };
         let one = f64::from(1 << PLACE);
         let step = [0, 1].map(|axis| {
@@ -315,11 +336,21 @@ impl RasterKey {
     /// Rows of red, green, blue and alpha, premultiplied, clear where the picture does not
     /// reach. Each pixel is a mean of the picture, weighted by a triangle that reaches one
     /// pixel of the picture or of the raster to each side, whichever is wider. The weights are
-    /// whole parts of [`ONE`], so every machine gives the same bytes.
+    /// whole parts of [`ONE`], so every machine gives the same bytes. [`Self::is_mask`] says whether only
+    /// how clear each pixel is is kept.
     ///
     /// # Panics
     /// When `picture` does not have four bytes for each pixel.
     pub fn resample(&self, picture: &Picture) -> Bytes {
+        if self.mask {
+            let pixels = Self {
+                mask: false,
+                ..*self
+            }
+            .resample(picture);
+            let pixels = pixels.as_chunks::<4>().0.iter();
+            return pixels.map(|pixel| 255 - pixel[3]).collect();
+        }
         if self.is_as_it_is(picture) {
             return picture.pixels.clone();
         }
@@ -330,7 +361,7 @@ impl RasterKey {
 
     /// As [`Self::resample`], of a picture that nothing else needs.
     pub(crate) fn take(&self, picture: Picture) -> Bytes {
-        match self.is_as_it_is(&picture) {
+        match !self.mask && self.is_as_it_is(&picture) {
             true => picture.pixels,
             false => self.resample(&picture),
         }
@@ -343,7 +374,7 @@ impl RasterKey {
         self.size == picture.size && [self.whole, self.shape] == [edges; 2] && picture.is_opaque()
     }
 
-    /// The same into `out`, whose rows have `pitch` bytes. Gives whether every pixel is opaque.
+    /// All four bytes of each pixel into `out`, whose rows have `pitch` bytes. Gives whether every pixel is opaque.
     ///
     /// # Panics
     /// When `picture` does not have four bytes for each pixel, or `out` too few.

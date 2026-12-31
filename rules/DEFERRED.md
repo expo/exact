@@ -258,7 +258,8 @@ than the beta still needs that reason answered.
   pending owner ratification, for the session client port. It covers one
   actor in ordinary standalone iOS and macOS development apps. The owner
   waiver of 2026-12-23 lets 1 to 32 sources share that actor, and
-  `exact test` runs it.
+  `exact test` runs it. The owner also released the Android session worker
+  for development. APK builds still refuse `dataActor`.
   In single-window iOS and macOS account development apps, the owner
   released shared in-memory state, grant-scoped requests with `exact:http`
   and incremental reads with `exact:fetch`, timers,
@@ -409,6 +410,7 @@ than the beta still needs that reason answered.
   released the pointer record and its fields for `hover`, the four touch
   handlers and `contextmenu` on iOS.
   On Android the owner released the ordinary pointer record for mouse and pen crossings.
+  On Windows the owner released `PointerEvent` and `HoverEvent` after the boolean on `hover`.
 
 - **Recording one process on macOS** (LLP 1172.008.003). The owner waiver
   of 2026-12-23 releases a private process tap and aggregate device for the

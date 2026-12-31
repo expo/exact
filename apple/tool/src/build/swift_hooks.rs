@@ -584,6 +584,7 @@ pub(super) struct SwiftHooks {
     pub refresh: bool,
     pub motion: bool,
     pub shared_press: bool,
+    pub animation_start: bool,
     pub scroll_timelines: bool,
     pub view_timelines: bool,
     pub drag_timelines: bool,
@@ -727,6 +728,7 @@ pub(super) struct SwiftHooks {
     pub modal_sheets: bool,
     /// A page of a stack can continue its fill behind the bar and the safe areas.
     pub page_grounds: bool,
+    pub inspector_widths: String,
     pub route_splits: Vec<(u32, u32, u32, u32)>,
     pub route_sheet_sizes: Vec<(exact_plan::RoutesId, bool, Option<f64>)>,
     pub route_detents: Vec<(u32, Vec<String>)>,
