@@ -34,7 +34,7 @@ import UIKit
   var fills = Set<UInt32>()
   var cards = Set<UInt32>()
   private var disclosures: [UInt32: UIView] = [:]
-  private var highlight: UIView?
+  private(set) var highlight: UIView?
   private var count = SidebarCount()
   private var addedTrait = false
 
@@ -132,6 +132,11 @@ import UIKit
     next?.isOpaque = false
   }
 
+  func applySelectionTrait(_ row: UIView) {
+    addedTrait = !row.accessibilityTraits.contains(.selected)
+    if addedTrait { row.accessibilityTraits.insert(.selected) }
+  }
+
   func select(_ row: UIView?) {
     if let highlight, let row, highlight.superview === row {
       if addedTrait { row.accessibilityTraits.insert(.selected) }
@@ -141,8 +146,7 @@ import UIKit
     highlight?.removeFromSuperview()
     highlight = nil
     guard #available(iOS 26.0, *), let row else { return }
-    addedTrait = !row.accessibilityTraits.contains(.selected)
-    row.accessibilityTraits.insert(.selected)
+    applySelectionTrait(row)
     let config = UIBackgroundConfiguration.listCell().updated(for: sidebarSelectionState(row))
     let plate = UIView(frame: row.bounds)
     plate.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -210,6 +214,14 @@ import UIKit
     // A fold changes ownership even if every scene paint row stayed identical.
     for id in oldFills.symmetricDifference(fills) { host.style(id) }
     host.groupedLines.draw(host, scene, oldCards.symmetricDifference(cards))
+  }
+}
+
+// A sheet changes the input gates and rebuilds the scene traits without moving the highlight.
+@MainActor func applySidebarSelection(_ host: SessionView, _ view: UIView) {
+  for column in host.groupedLines.sidebars.columns.values where column.highlight?.superview === view
+  {
+    column.applySelectionTrait(view)
   }
 }
 
