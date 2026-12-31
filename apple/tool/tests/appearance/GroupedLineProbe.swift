@@ -4,7 +4,7 @@ let groupedSeparatorEnd: CGFloat = 20
 
 func suppressLayerActions(_ layer: CALayer) {}
 
-enum SceneTable: UInt32 { case site, imagesource, href, entry, routesource }
+enum SceneTable: UInt32 { case site, imagesource, href, entry, routesource, paint }
 struct ExactSceneRouteSource {
   var node: UInt32 = 20
   var source: UInt32
@@ -98,12 +98,14 @@ final class Snapshot {
     }
   }
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
+  var filledCount = false
   var arrow = false
   var disclosure = "chevron.forward+fill"
   var boxed = false
   var sourceKind: UInt32 = 2
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     switch table {
+    case .paint: return id == 18 && filledCount ? ExactScenePaint() as? T : nil
     case .entry: return nil
     case .routesource:
       return id == 20 ? source.map { ExactSceneRouteSource(source: $0) } as? T : nil
@@ -469,6 +471,34 @@ final class List: UIScrollView {
           }
         }
       }
+      scene.filledCount = true
+      count.textColor = .white
+      count.backgroundColor = .systemRed
+      count.textAlignment = .center
+      count.frame = CGRect(x: 0, y: 0, width: 42, height: 22)
+      count.layer.cornerRadius = 11
+      count.clipsToBounds = true
+      let renderer = UIGraphicsImageRenderer(size: count.bounds.size)
+      for style in [UIUserInterfaceStyle.light, .dark] {
+        for contrast in [UIAccessibilityContrast.normal, .high] {
+          count.overrideUserInterfaceStyle = style
+          count.traitOverrides.accessibilityContrast = contrast
+          count.traitCollection.performAsCurrent {
+            func pixels() -> Data {
+              renderer.pngData { count.layer.render(in: $0.cgContext) }
+            }
+            refreshSidebar(host, primary, nil, force: true)
+            let plain = pixels()
+            refreshSidebar(host, primary, detail, force: true)
+            precondition(first.accessibilityTraits.contains(.selected))
+            precondition(!count.isHighlighted && pixels() == plain, "selected badge changed")
+          }
+        }
+      }
+      count.backgroundColor = nil
+      scene.filledCount = false
+      refreshSidebar(host, primary, detail, force: true)
+      precondition(count.isHighlighted)
       resetInspectorCard(host, 18, count)
       precondition(!count.isHighlighted && count.highlightedTextColor == nil, "recycled count")
       refreshSidebar(host, primary, detail, force: true)

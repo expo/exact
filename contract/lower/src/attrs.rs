@@ -321,19 +321,20 @@ impl Lowerer<'_> {
     ) -> Result<(), LowerError> {
         use exact_kernel_style::PropId::*;
         const GUIDE: &str =
-            "use DataTransfer(text=...) with optional html, pictures for html and paired type and data, DataTransfer(type=..., data=...) for an item that stays in the app, or DataTransfer(files=..., names=...)";
+            "use DataTransfer(text=...) with optional html, pictures for html and paired type and data, DataTransfer(type=..., data=...) for an item that stays in the app, or DataTransfer(files=..., names=...) with optional url or text";
         let Expr::Call(name, fields, _) = &a.value else {
             return err("lower-attr-value", GUIDE, a.span);
         };
         if name != "DataTransfer" {
             return err("lower-attr-value", GUIDE, a.span);
         }
+        let (mut file_list, mut public) = (None, None);
         let (mut seen, mut local_type, mut moves) = (Vec::new(), false, None);
         for field in fields {
             let Expr::NamedArg(key, value, span) = field else {
                 return err("lower-attr-value", GUIDE, field.span());
             };
-            let Some((_, prop)) = crate::vocab::TRANSFER_FIELDS
+            let Some((field_name, prop)) = crate::vocab::TRANSFER_FIELDS
                 .into_iter()
                 .find(|(name, _)| *name == key)
             else {
@@ -343,6 +344,16 @@ impl Lowerer<'_> {
                     *span,
                 );
             };
+            if prop == TransferText {
+                if public.is_some_and(|name| name != field_name) {
+                    return err(
+                        "lower-attr-value",
+                        "Choose either `url` or `text` for a file drag.",
+                        *span,
+                    );
+                }
+                public = Some(field_name);
+            }
             if seen.contains(&prop) {
                 return err(
                     "lower-attr-value",
@@ -361,7 +372,7 @@ impl Lowerer<'_> {
                 _ => {}
             }
             if let (TransferFiles, Some(sites)) = (prop, &mut self.sites) {
-                sites.drag_files.push(value.span());
+                file_list = Some(value.span());
                 drag_paths(value, &mut sites.drag_paths);
             }
             let code = if matches!(prop, TransferPictures | TransferFiles | TransferNames) {
@@ -395,9 +406,14 @@ impl Lowerer<'_> {
         }
         let files = seen.contains(&TransferFiles) || seen.contains(&TransferNames);
         let valid = if files {
-            seen.len() == 2 && seen.contains(&TransferFiles) && seen.contains(&TransferNames)
+            if let (Some(span), Some(sites)) = (file_list, &mut self.sites) {
+                sites.drag_files.push((span, public));
+            }
+            seen.contains(&TransferFiles)
+                && seen.contains(&TransferNames)
+                && seen.len() == 2 + usize::from(public.is_some())
         } else {
-            seen.contains(&TransferText)
+            public == Some("text")
                 && (!seen.contains(&TransferPictures) || seen.contains(&TransferHtml))
                 && seen.contains(&TransferType) == seen.contains(&TransferData)
         };

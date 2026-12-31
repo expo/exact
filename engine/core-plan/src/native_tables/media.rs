@@ -81,6 +81,7 @@ pub(crate) fn desktop_media(plan: &Plan, n: &NodesRow, tables: &NativeTables) ->
         })
         && n.handlers.iter().all(|id| match plan.handler(id).event {
             Error => true,
+            Play | Playing | Pause | Seeked if is_audio(plan, n) => false,
             event => tables.media_target_error(event).is_some(),
         })
 }

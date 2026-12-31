@@ -157,6 +157,19 @@ pub enum WindowIntent {
     Close { force: bool, issued_epoch: u64 },
 }
 
+/// An authored reply to a pending captureScreenshot command.
+#[cfg(not(any(exact_core_no_std, exact_core_product)))]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CaptureReply {
+    pub id: String,
+    pub path: String,
+    pub clip: Option<[f64; 4]>,
+    pub width: u32,
+    pub height: u32,
+    pub error: String,
+    pub message: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Event {
     #[cfg(exact_native)]
@@ -272,6 +285,8 @@ pub enum Event {
     },
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
     Touch(Touch),
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    Capture(Box<CaptureReply>),
     /// An event that an authored test sends as a native view.
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
     View(ViewEvent),
