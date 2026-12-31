@@ -1161,6 +1161,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | Hyphens
                         | OverflowWrap
                         | PositionArea
+                        | ViewThatFits
                 ) {
                     let name = style.name().replace('_', "-");
                     return Err(format!(

@@ -33,8 +33,12 @@ suspend fun monoNs(): Long {
     return rt.monoSecs * 1_000_000_000L + rt.monoNanos
 }
 
-/** Draws `count` random bytes seeded from Exact's turn entropy (`EXACT_CLOCK`). */
-suspend fun randomBytes(count: Int): ByteArray = currentCall().runtime.randomBytes(count)
+/** Draws `count` cryptographically secure random bytes, which follow the test's seed in `exact test`. */
+suspend fun randomBytes(count: Int): ByteArray {
+    val random = currentCall().runtime.random
+    if (!random.seeded) throw ExactError("E_RANDOM", "Exact gave this app no random seed")
+    return random.bytes(count)
+}
 
 object Life {
     suspend fun state(): LifeState = currentCall().runtime.lifeState

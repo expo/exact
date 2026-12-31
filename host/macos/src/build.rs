@@ -740,6 +740,7 @@ fn build_compiled(
     let identity = package::identity(options.signing_identity.as_deref());
     let hardened_runtime = signed && identity.is_some();
     let capture = plan::app_store(options)
+        || !config.swift_entitlements.is_empty()
         || hardened_runtime
             && (!options.provisioning_profiles.is_empty()
                 || !packages.entitlements.is_empty()
@@ -747,11 +748,12 @@ fn build_compiled(
     if capture || external {
         fs::write(
             &entitlements,
-            crate::plist::module_entitlements(
+            crate::plist::module_entitlements_with_extra(
                 packages,
                 &config.bundle_id,
                 !options.release,
                 &groups,
+                &config.swift_entitlements,
             ),
         )
         .map_err(|e| e.to_string())?;

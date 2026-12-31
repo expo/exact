@@ -30,14 +30,12 @@ component App:
       button "a" press=start
 "#,
     );
-    assert_eq!(admit(&page, &App::default()).unwrap(), Runner::Standard);
-    let uniform = App {
-        uniform: true,
-        ..App::default()
-    };
-    let why = admit(&page, &uniform).unwrap_err();
-    for part in ["no `transition`", "no `animation`", "then=end"] {
-        assert!(why.iter().any(|r| r.message.contains(part)), "{part}");
+    for uniform in [false, true] {
+        let app = App {
+            uniform,
+            ..App::default()
+        };
+        assert_eq!(admit(&page, &app).unwrap(), Runner::Standard);
     }
 }
 

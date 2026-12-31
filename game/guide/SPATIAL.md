@@ -911,7 +911,16 @@ For example, to preview a converted Fox file on the worker, open it with `let fi
 
 Call `exact_world_model_finish(request, true, context, answer)` on the worker to submit the file or report the size error. It waits for the result and calls `answer` once. To unload, begin a fresh request and finish with `false`. To discard a download before submission, stop reading and call `exact_world_model_cancel(request)` instead of finishing. Both operations consume the request.
 
-Run the [Apple mount example](../../apple/world/tests/models.rs) to see two places share one texture layer.
+The [preview game](../fixtures/model-preview/src/hosted.rs) exports `exact_game_model_preview::apple_world` for an Apple world table. It reserves the same `stage` as the web preview. The example draws static models. For a skinned model such as Fox, use an animated producer and reserve space for its joints.
+
+On macOS, bake the preview’s shaders and check that the worker can fill the place. The [Metal check](../../apple/world/tests/metal_hosted.rs) waits for the first picture, loads a triangle with an embedded red PNG and checks the pixels in the picture that answers the load.
+
+```sh
+cargo run --manifest-path game/Cargo.toml -p exact-game-model-preview --example bake_shaders -- --contract macos preview.metal
+cargo test --manifest-path game/Cargo.toml -p exact-apple-world --test metal_hosted preview_draws
+```
+
+Run the [Apple mount example](../../apple/world/tests/models.rs) to try the C worker and see two places share one texture layer.
 
 ```sh
 cargo test --manifest-path game/Cargo.toml -p exact-apple-world --test models
