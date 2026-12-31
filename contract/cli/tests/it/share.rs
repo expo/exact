@@ -80,7 +80,7 @@ fn a_host_that_cannot_say_how_a_share_ended_refuses_the_send() {
     let (plan, map) = contract::compile_path_source_mapped(path, APP).unwrap();
     let mut session = contract::CompileSession::new();
     session.set_contract_overlay(path, APP);
-    for host in ["ios", "macos", "web"] {
+    for host in ["ios", "macos", "web", "windows"] {
         session
             .check_target(path, Some(host), &mut Default::default())
             .unwrap();
@@ -88,11 +88,7 @@ fn a_host_that_cannot_say_how_a_share_ended_refuses_the_send() {
             contract::check_plan_target(&plan, host, sites, path).unwrap();
         }
     }
-    for (host, instead) in [
-        ("android", "without `send`"),
-        ("linux", "`copyText`"),
-        ("windows", "`copyText`"),
-    ] {
+    for (host, instead) in [("android", "without `send`"), ("linux", "`copyText`")] {
         let checked = session.check_target(path, Some(host), &mut Default::default());
         let built = contract::check_plan_target(&plan, host, Some(&map), path);
         let saved = contract::check_plan_target(&plan, host, None, path);
@@ -102,7 +98,11 @@ fn a_host_that_cannot_say_how_a_share_ended_refuses_the_send() {
         };
         assert_eq!(error.id, "share-outcome-target");
         assert_eq!(error.span.line, 4);
-        for word in [&format!("`{host}`"), "iOS, macOS and the web", instead] {
+        for word in [
+            &format!("`{host}`"),
+            "iOS, macOS, Windows and the web",
+            instead,
+        ] {
             assert!(error.message.contains(word), "{error}");
         }
         for errors in [built, saved] {
@@ -111,13 +111,13 @@ fn a_host_that_cannot_say_how_a_share_ended_refuses_the_send() {
     }
     let file = APP.replace(SHARE, r#"share(files=["app:/word.png"])"#);
     let (sent, sites) = contract::compile_path_source_mapped(path, &file).unwrap();
-    for host in ["ios", "macos"] {
+    for host in ["ios", "macos", "windows"] {
         let errors = contract::check_plan_target(&sent, host, Some(&sites), path).unwrap_err();
         assert_eq!(errors[0].id, "share-file-target");
     }
     let statement = APP.replace("send outcome = share", "share");
     let (plan, map) = contract::compile_path_source_mapped(path, &statement).unwrap();
-    for host in ["ios", "macos", "android"] {
+    for host in ["ios", "macos", "android", "windows"] {
         contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
     }
 }

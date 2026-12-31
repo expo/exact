@@ -14,6 +14,8 @@ pub use art::Art;
 pub use exact_linux_api::app_code::AppCode;
 #[cfg(feature = "script")]
 pub use package::sends;
+#[cfg(feature = "modules")]
+pub use package::SHARES;
 pub use package::{decode, describe, encode, is_package, keeps, writes, App, Window, WindowKind};
 
 /// The standard runner handles the package's plain text command itself.

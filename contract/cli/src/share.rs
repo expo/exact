@@ -97,7 +97,7 @@ pub(crate) fn refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Ve
         op.op == Opcode::Send && plan.str(StrId(op.args[1] as u32)) == SHARE_SEND
     };
     let code = plan.code_bytes();
-    if matches!(target, "web" | "ios" | "macos")
+    if matches!(target, "web" | "ios" | "macos" | "windows")
         || !exact_plan::bytecode::instructions(&code)
             .flatten()
             .any(|op| sends(&op))
@@ -111,7 +111,7 @@ pub(crate) fn refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Ve
         _ => "Copy the text or the link with `copyText` there",
     };
     let message = format!(
-        "`{target}` cannot answer `send … = share(…)` yet. iOS, macOS and the web report the outcome. {instead}."
+        "`{target}` cannot answer `send … = share(…)` yet. iOS, macOS, Windows and the web report the outcome. {instead}."
     );
     let sites = map.map_or_else(Default::default, |map| {
         let actions = (0..plan.actions.len() as u32).map(exact_plan::ActionsId);

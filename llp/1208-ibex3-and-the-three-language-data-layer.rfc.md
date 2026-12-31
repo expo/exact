@@ -103,9 +103,17 @@ The same selection covers [`String.prototype.normalize`](https://tc39.es/ecma262
 
 The native realm exposes `btoa` and `atob` as functions with one required argument. Both convert their input to a string. `btoa` encodes one byte per code unit and raises `InvalidCharacterError` for a value above 255. `atob` uses [forgiving-base64 decode](https://infra.spec.whatwg.org/#forgiving-base64-decode) and returns one code unit per byte. Invalid input raises `InvalidCharacterError`.
 
-Before admission, compare the native bundle with the compiler’s source byte limit. Allow for the whitespace removed from the export list. Check the final source again because rewriting a dependency read into a trap can increase its size. A refusal reports the byte count, the limit and the three largest contributing modules by emitted bytes. For a refused read in a mapped dependency, name the package and the source location (LLP 1192 D3).
+Stage a linked TypeScript source when its canonical path falls within a
+declared `typescript.sources` folder. A package link may also select a
+member listed in the `workspaces` of a `package.json` above the app and
+package. In either case, a file reached through a package link must stay
+inside that package's canonical root. For a mount of a subdirectory,
+stage the package's own manifest so the bundler can enforce `exports`.
+Keep the import path in the snapshot.
 
-For hostless app calls, the CLI supplies a build function to the test file. The session and device libraries have no dependency on the build driver. Ibex resolves the entry in memory. A static dependency request after type erasure selects the same application build as native development. Use the plan’s declarations and expected sources, the application package search, grant checks, type checker and admitted bundle. Only the app build reads the imported files. For a standalone or type-only entry, `exact test` checks the source with the app grant parser and admission rules. It needs no external tools. A parse error or forbidden global remains a diagnostic. See LLP 1172.025.000 §1.2 for test isolation.
+Before admission, compare the native bundle with the compiler’s source byte limit. Allow for the whitespace removed from the export list. Check the final source again because rewriting a browser or dependency read into a trap can increase its size. A refusal reports the byte count, the limit and the three largest contributing modules by emitted bytes. For a refused read in a mapped dependency, name the package and the source location (LLP 1192 D3).
+
+For hostless app calls, the CLI supplies a build function to the test file. The session and device libraries have no dependency on the build driver. Ibex resolves the entry in memory. A static dependency request after type erasure selects the same application build as native development. Use the plan’s declarations and expected sources, the application package search, grant checks, type checker and admitted bundle. Only the app build reads the imported files. For a standalone or type-only entry, `exact test` checks the source with the app grant parser and admission rules. If that check succeeds, it needs no external tools. Otherwise use the full app build, which can bundle a lazy import, rewrite a browser read or require confined bytecode (LLP 1192.001 D2). If the tools are missing, report the standalone error. See LLP 1172.025.000 §1.2 for test isolation.
 
 Named sources receive only their declared arguments. No app links SQLite (LLP 1207 D4), so native and hostless builds refuse a `sqlite.open` grant in `app.ts` before running the source. Mobile and strict preview checks use the same parser to locate the grant declaration without invoking the TypeScript tools.
 
