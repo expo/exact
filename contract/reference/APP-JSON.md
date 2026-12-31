@@ -185,7 +185,7 @@ The app's log names each of these after `The uniform renderer leaves this out:`.
 - **On Android:** what `:hover` sets.
 - **On Linux:** a `scale` that `:hover`, `:focus-visible` or `:active` sets.
 - **On iOS, macOS and Linux:** the course of a `transition` of a colour or an opacity that they set. These change at once.
-- **On iOS and Android:** the shadow of a `text-shadow`, and on iOS that of a `drop-shadow()`. The text or the box itself is drawn.
+- **On iOS:** what scrolls, in the shadow of a `drop-shadow()` on an element around it.
 - **On Android:** a checkbox, a switch, a slider, a progress bar or spinner, a `select`, and `date`, `time` and `datetime-local` inputs.
 - **On Linux:** an `image`'s `placeholder` stand-in.
 

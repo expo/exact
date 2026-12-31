@@ -231,7 +231,7 @@ impl Page {
                                 *tint = to;
                             }
                         }
-                        Item::Shadow(_) | Item::Gradient(_) | Item::Border(_) => {}
+                        Item::Shadow(_) | Item::Shade(_) | Item::Gradient(_) | Item::Border(_) => {}
                     }
                 }
             }

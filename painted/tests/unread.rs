@@ -2,7 +2,7 @@
 mod support;
 #[cfg(exact_vectors)]
 use exact_painted::Figure;
-use exact_painted::{read, read_part, Drawing, Part, Read, APART, POSED};
+use exact_painted::{read, read_part, Cast, Drawing, Part, Read, APART, POSED};
 
 fn unread(element: &str) -> Vec<&'static str> {
     let page = support::source(&format!(
@@ -84,6 +84,73 @@ fn a_drawing_knows_the_translucent_boxes_around_it() {
     assert_eq!(opacities("One"), [0.5]);
     assert_eq!(opacities("Two"), [0.25, 0.5]);
     assert_eq!(opacities("Three"), [0.; 0]);
+}
+
+/// The shadow of a text is beside its box's own, and that of a box's content is with all that is in it.
+#[cfg(exact_native)]
+#[test]
+fn a_drawing_holds_the_shadows_of_its_text_and_of_what_is_around_it() {
+    use exact_scene::shadow::{encode_base64_wire, ShadowLayer};
+    use exact_scene::{BoxShadow, Producer};
+    let page = support::source(
+        "component Page:\n  view:\n    column width=200 height=200:\n      column opacity=0.5:\n        row testId=\"row\":\n          text \"In\" testId=\"in\"\n      text \"Out\"\n",
+    );
+    let layer = |offset_x, offset_y, blur, colour| ShadowLayer {
+        offset_x,
+        offset_y,
+        blur,
+        light_rgba: colour,
+        dark_rgba: colour,
+        ..ShadowLayer::default()
+    };
+    let glyph = ShadowLayer {
+        drop: true,
+        glyph: true,
+        ..layer(1., 0., 3., 0x0000_ffff)
+    };
+    let drop = ShadowLayer {
+        drop: true,
+        ..layer(0., 2., 4., 0xff00_00ff)
+    };
+    let around = layer(0., 1., 6., 0x00ff_00ff);
+    let mut tables = page.snapshot().tables();
+    for (name, layers) in [("in", vec![glyph]), ("row", vec![around, drop])] {
+        let node = page.find(name);
+        let row = BoxShadow {
+            node,
+            ..BoxShadow::default()
+        };
+        let wire = encode_base64_wire(&layers).unwrap();
+        tables.sides.shadows.insert(node.into(), (row, wire));
+    }
+    let mut scene = exact_scene::Snapshot::default();
+    let whole = Producer::new(1, 1).unwrap().walked(tables);
+    scene.apply(&whole.unwrap().unwrap()).unwrap();
+    let read = read(&scene).unwrap();
+    assert!(read.display.iter().all(|it| it.unread.is_none()));
+    let of = |text: &str| {
+        let mut drawings = read.display.iter();
+        drawings
+            .position(|d| d.text.as_deref() == Some(text))
+            .unwrap()
+    };
+    let (text, row) = (&read.display[of("In")], &read.display[of("In") - 1]);
+    let cast = |offset, deviation, colour| Cast {
+        offset,
+        deviation,
+        colours: [colour; 2],
+    };
+    let decor = text.decor.as_deref().unwrap();
+    assert_eq!(decor.text, Some(cast([1., 0.], 3., 0x0000_ffff)));
+    let box_shadows = &row.decor.as_deref().unwrap().shadows;
+    assert_eq!(box_shadows.len(), 1);
+    for drawing in [text, row] {
+        let faded = drawing.faded.as_deref().unwrap();
+        assert_eq!((faded.node, faded.opacity), (row.node, 1.));
+        assert_eq!(faded.casts, [cast([0., 2.], 4., 0xff00_00ff)]);
+        assert_eq!(faded.around.as_deref().unwrap().opacity, 0.5);
+    }
+    assert_eq!(read.display[of("Out")].faded, None);
 }
 
 /// An alert that a button opens. `style` can give the page an order of its own to paint in.
