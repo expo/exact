@@ -113,6 +113,7 @@ final class UniformTests: XCTestCase {
     try expect("Dark", "008080", "in a part of the other scheme")
     try expect("Tinted", "008000", "in a picture")
     try expect("Cast", "ff8000", "in the shadow of a picture")
+    try expect("Soft", "ff00ff", "in a blurred picture")
     try expect("Purple", "800080", "over a pushed page")
     app.buttons["back"].tap()
     try expect("Green", "00ff00", "after going back")

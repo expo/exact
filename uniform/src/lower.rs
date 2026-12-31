@@ -842,11 +842,20 @@ pub(crate) fn lower_some(
         let before = (out.lengths(), lacks.len(), changes.len(), fades.len());
         let look = (pictures, vectors, manner);
         let to = (&mut out, &mut lacks, &mut changes, &mut fades);
-        let drawn = match manner.colours.shown(drawing) {
+        let mut drawn = match manner.colours.shown(drawing) {
             Ok(None) => draw(drawing, look, group as u32, to),
             Ok(Some(drawing)) => draw(&drawing, look, group as u32, to),
             Err(what) => Err(what.into()),
         };
+        let deviation = drawing.decor.as_deref().map_or(0., |decor| decor.blur) * scale;
+        if deviation > 0. && drawn.is_ok() {
+            // Its colours are those at rest.
+            changes.truncate(before.2);
+            drawn = match fades.len() == before.3 {
+                true => crate::shade::soften(&mut out, before.0[0], deviation.into()),
+                false => Err("a blur of an svg".into()),
+            };
+        }
         if let Err(what) = drawn {
             out.shorten(before.0);
             lacks.truncate(before.1);

@@ -67,4 +67,7 @@ component Detail(visitId: string):
       row:
         text "Cast"
         image "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR42mP4z/AfiBggFAA31gf5htMR8gAAAABJRU5ErkJggg==" alt="" margin-left=60 width=20 height=20 filter="drop-shadow(-52px 0 0 #ff8000)"
+      row:
+        text "Soft"
+        image "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR42mP4z/AfiBggFAA31gf5htMR8gAAAABJRU5ErkJggg==" alt="" width=40 height=20 filter="blur(1px)"
       button "Back" id="back" press=goBack testId="back"

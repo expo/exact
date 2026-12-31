@@ -156,7 +156,7 @@ pub struct Ink {
     pub colour: [u32; 2],
 }
 
-/// What a box has around and over its background colour, and under its text. Few boxes do.
+/// What a box has beside its colours, its border and its text. Few boxes do.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Decor {
     pub gradient: Option<Gradient>,
@@ -164,6 +164,8 @@ pub struct Decor {
     pub shadows: Vec<Shadow>,
     /// That of its text.
     pub text: Option<Cast>,
+    /// The standard deviation of a blur of all that the node shows, which has nothing in it.
+    pub blur: f32,
 }
 
 /// One node in paint order, including structural nodes with no drawing facts.
@@ -189,7 +191,7 @@ pub struct Drawing {
     pub inks: Vec<Ink>,
     pub figure: Option<Box<Figure>>,
     pub drawn_by_role: Option<RoleDrawing>,
-    /// Something the node shows that no field here holds, such as a blur. A painter that
+    /// Something the node shows that no field here holds, such as a transform. A painter that
     /// draws from this list refuses the node by it.
     pub unread: Option<&'static str>,
     pub clip: Clip,
@@ -658,7 +660,11 @@ fn effect(s: &Snapshot, part: Part, node: u32) -> Option<&'static str> {
     // The view that shows a part moves it.
     let own = part.top == Some(node);
     [
-        (s.row::<ForegroundBlur>(node).is_some(), "a blur"),
+        (
+            s.row::<ForegroundBlur>(node).is_some()
+                && s.item(node).is_some_and(|item| !item.children.is_empty()),
+            "a blur of what is in a box",
+        ),
         (
             !own && s.row::<KeyframeAnim>(node).is_some(),
             "an animation",
@@ -687,6 +693,9 @@ fn gradient(s: &Snapshot, node: u32) -> Option<Gradient> {
 fn decor(s: &Snapshot, node: u32) -> (Option<Decor>, Vec<Cast>) {
     let mut decor = Decor {
         gradient: gradient(s, node),
+        blur: s
+            .row::<exact_scene::ForegroundBlur>(node)
+            .map_or(0., |(row, _)| row.radius),
         ..Decor::default()
     };
     let mut casts = vec![];

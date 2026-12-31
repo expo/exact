@@ -176,7 +176,6 @@ Leave the key out, or write `"platform"`, for an app that is refused because of 
 
 - **On every platform:** the background, border and corners of a `text` inside another `text`. Its words are drawn.
 - **On iOS, macOS and Android:** a box with a `backgroundMaterial`, a radial gradient, or more than one gradient (and on iOS and macOS, a conic or repeating linear gradient). An `image` with `-exact-safe-area-extend` is left out too.
-- **On iOS and Android:** anything with a `filter` blur. Android accepts one only on an `image`, and macOS refuses `filter`.
 - **On macOS and Android:** a symbol.
 - **On Android 10 and 11:** text in a font that the app brings.
 - **On Linux:** a box with a `backgroundMaterial`.

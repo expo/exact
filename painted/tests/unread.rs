@@ -153,6 +153,31 @@ fn a_drawing_holds_the_shadows_of_its_text_and_of_what_is_around_it() {
     assert_eq!(read.display[of("Out")].faded, None);
 }
 
+/// A blur is with what a node shows by itself, and one of what is in it is named.
+#[cfg(exact_native)]
+#[test]
+fn a_drawing_holds_the_blur_of_a_node_with_nothing_in_it() {
+    use exact_scene::{ForegroundBlur, Producer};
+    let page = support::source(
+        "component Page:\n  view:\n    column width=200 height=200:\n      text \"One\" testId=\"one\"\n      row testId=\"row\":\n        text \"Two\"\n",
+    );
+    let nodes = ["one", "row"].map(|name| page.find(name));
+    let mut tables = page.snapshot().tables();
+    for node in nodes {
+        let row = (ForegroundBlur::new(node, 4.), String::new());
+        tables.sides.foreground_blurs.insert(node.into(), row);
+    }
+    let mut scene = exact_scene::Snapshot::default();
+    let whole = Producer::new(1, 1).unwrap().walked(tables);
+    scene.apply(&whole.unwrap().unwrap()).unwrap();
+    let read = read(&scene).unwrap();
+    let of = |node| read.display.iter().find(|it| it.node == node).unwrap();
+    let blur = |node| of(node).decor.as_deref().unwrap().blur;
+    assert_eq!(nodes.map(blur), [4.; 2]);
+    let named = nodes.map(|node| of(node).unread);
+    assert_eq!(named, [None, Some("a blur of what is in a box")]);
+}
+
 /// An alert that a button opens. `style` can give the page an order of its own to paint in.
 #[cfg(exact_native)]
 #[test]
