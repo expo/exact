@@ -249,10 +249,11 @@ identity so a scheduled end can address exactly that voice.
 
 A GTK window plays declared sounds if its presenter has the `sounds`
 feature. The presenter's protocol then ends with `+sounds`, and the build
-asks for it only for an app with a sound. No other app loads GStreamer for
-one. The build copies the files beside the program. An update carries no
-files, so an app with signed updates refuses sounds, as does a window with
-a game or a drawing of its own Rust.
+asks for it only for an app with a sound. Another app loads GStreamer only
+through presenters that were installed with the feature. The build copies
+the files beside the program. An update carries no files, so an app with
+signed updates refuses sounds, as does a window with a game or a drawing of
+its own Rust.
 
 The worker of the window takes the operations in the turn that made them
 and sends them to a thread of the session. The thread reads the files with
@@ -263,7 +264,8 @@ hands each period to the loudspeaker with its time. The pipeline runs on
 time plus the
 [latency](https://gstreamer.freedesktop.org/documentation/additional/design/latency.html)
 that the pipeline reports, so the mixer places `at` on the frame that is
-heard then. The loudspeaker holds 40 ms.
+heard then. The loudspeaker holds 40 ms. When it reports a changed latency,
+the thread plays on with the known one until it can read the new one.
 
 The output opens with the first hit and closes 5 s after the last voice.
 Hits wait until it runs. The rule for a late one is that of Android. If the
