@@ -28,7 +28,10 @@ struct Pair {
 
 impl Pair {
     fn new(source: &str, tier: contract::ComponentTier) -> Self {
-        let plan = contract::compile_at_tier(source, tier).unwrap_or_else(|e| panic!("{e:?}"));
+        Self::of(contract::compile_at_tier(source, tier).unwrap_or_else(|e| panic!("{e:?}")))
+    }
+
+    fn of(plan: Plan) -> Self {
         let mut links = crate::DYNAMIC;
         links.property_mask |= crate::COMPONENTS;
         let sessions = [links.body.lower, unshared].map(|lower| {
@@ -257,6 +260,44 @@ fn a_kept_value_spends_the_steps_of_its_body() {
         pair.action("more");
         assert_eq!(texts(&pair), ["2", "", ""], "{tier:?}");
     }
+}
+
+/// `low` calls 33 functions inside one another. A reader 34 derives above it has
+/// no room to count its levels again, so it runs the body.
+#[test]
+fn a_kept_value_counts_the_levels_of_its_function_calls() {
+    use exact_plan::{asm::Asm, builder::PlanBuilder, FunctionForm, FunctionsId};
+    let mut derives = "  derive low = max(n, 0)\n  derive d0 = low\n".to_owned();
+    for i in 1..35 {
+        derives += &format!("  derive d{i} = d{} + 1\n", i - 1);
+    }
+    let source = child(
+        &format!("component Child(n: number):\n{derives}  view:\n    column:\n      for i in range(1) key=i:\n        text `${{low}}` testId=\"near\"\n        text `${{d34}}` testId=\"far\"\n"),
+        "      Child(n=n)",
+    );
+    let plan = contract::compile_at_tier(&source, contract::ComponentTier::Inline).unwrap();
+    let low = (plan.derives.iter())
+        .position(|d| plan.str(d.name).starts_with("low"))
+        .unwrap();
+    let mut b = PlanBuilder::from_plan(plan);
+    for row in 0..33 {
+        let mut code = Asm::new();
+        code.load_local(0);
+        if row > 0 {
+            code.call_fn(FunctionsId(row - 1));
+        }
+        let code = b.code(code);
+        b.function(FunctionForm::Number, 1, code);
+    }
+    let mut code = Asm::new();
+    code.load_slot(SlotsId(0)).call_fn(FunctionsId(32));
+    let body = b.code(code);
+    let mut plan = b.finish().unwrap();
+    plan.derives[low].body = body;
+    let mut pair = Pair::of(plan);
+    assert_eq!([pair.text("near"), pair.text("far")], ["3", "37"]);
+    assert_eq!(pair.action("more"), [36, 36]);
+    assert_eq!([pair.text("near"), pair.text("far")], ["4", "38"]);
 }
 
 #[test]
