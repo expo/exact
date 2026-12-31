@@ -141,6 +141,7 @@ If your apps also play videos, name both `sounds` and `videos`. For an app with 
 - To hear an app from `exact dev linux` or `exact build linux`, install `gstreamer1.0-plugins-base` and `gstreamer1.0-plugins-good`. The `.deb` of the app installs them. `exact build linux` copies the sounds beside `app`, so keep them together.
 - The output holds 40 ms of sound, so a press is heard a little more than 40 ms after it. To play on a beat, set `at` further ahead than that.
 - The first sound opens the output, which closes 5 seconds after the last one. Without an output the sound is lost, and the next press looks for one again.
+- In an app with an account, signing in, signing out and locking end every sound.
 - An app with [signed updates](#signed-updates), a game or a drawing of its own Rust plays no declared sounds, and `exact check linux` refuses them there.
 
 ## Play a video

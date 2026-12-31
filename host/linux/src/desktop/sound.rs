@@ -13,7 +13,7 @@ use gstreamer_app::{AppSrc, AppStreamType};
 use std::{
     path::PathBuf,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicU32, Ordering},
         mpsc::{channel, Receiver, RecvTimeoutError, Sender},
         Arc,
     },
@@ -51,11 +51,14 @@ impl Default for Speaker {
     }
 }
 
+/// The records of a turn, and how many outputs were lost before it.
+type Asked = (u32, Vec<u8>);
+
 /// The player of one session, whose thread starts with the first sound.
 pub(super) struct Player {
     speaker: Speaker,
     origin: Instant,
-    records: Option<Sender<Vec<u8>>>,
+    records: Option<Sender<Asked>>,
 }
 
 impl Player {
@@ -68,8 +71,9 @@ impl Player {
         }
     }
 
-    /// Does what a turn asked for. The thread sets `lost` when the output is gone.
-    pub fn play(&mut self, turn: Turn, plan: &Plan, lost: &Arc<AtomicBool>) {
+    /// Does what a turn asked for that knew of `known` lost outputs. The thread counts them in
+    /// `lost`.
+    pub fn play(&mut self, turn: Turn, known: u32, plan: &Plan, lost: &Arc<AtomicU32>) {
         for why in turn.dropped {
             eprintln!("exact: a sound was dropped: {why}");
         }
@@ -85,7 +89,7 @@ impl Player {
             thread.spawn(run).expect("a thread for sounds");
             send
         });
-        let _ = records.send(turn.records);
+        let _ = records.send((known, turn.records));
     }
 }
 
@@ -94,8 +98,8 @@ fn run(
     speaker: &Speaker,
     files: &[String],
     origin: Instant,
-    records: &Receiver<Vec<u8>>,
-    lost: &AtomicBool,
+    records: &Receiver<Asked>,
+    lost: &AtomicU32,
 ) {
     let clips = files.iter().map(|name| {
         let bytes = std::fs::read(speaker.folder.join(name)).ok();
@@ -107,9 +111,10 @@ fn run(
             })
     });
     let (mut remote, mut mixer) = mixer(clips.collect());
-    while let Ok(first) = records.recv() {
-        // Without an output no voice is left to change or to end.
-        if !starts(&first) {
+    while let Ok((known, first)) = records.recv() {
+        // Without an output no voice is left to change or to end. The session has ended the voices
+        // of a turn that came before it knew of a lost output, so nothing could stop them.
+        if known != lost.load(Ordering::Relaxed) || !starts(&first) {
             continue;
         }
         send(&mut remote, &first);
@@ -117,7 +122,7 @@ fn run(
             .and_then(|mut output| output.play(&mut remote, &mut mixer, origin, records));
         if let Err(why) = played {
             eprintln!("exact: no sound: {why}");
-            lost.store(true, Ordering::Release);
+            lost.fetch_add(1, Ordering::Release);
             mixer.clear();
         }
     }
@@ -235,15 +240,16 @@ impl Output {
         remote: &mut Remote,
         mixer: &mut Mixer,
         origin: Instant,
-        records: &Receiver<Vec<u8>>,
+        records: &Receiver<Asked>,
     ) -> Result<(), String> {
         let zero = motion::zero(origin) as f64 / 1e3;
         let (opened, mut used) = (Instant::now(), Instant::now());
         let mut at = self.time();
         loop {
-            while let Some(wait) = at.checked_sub(self.time()).filter(|w| !w.is_zero()) {
-                match records.recv_timeout(wait.into()) {
-                    Ok(more) => send(remote, &more),
+            loop {
+                // A period that is due still takes what waits.
+                match records.recv_timeout(at.saturating_sub(self.time()).into()) {
+                    Ok((_, more)) => send(remote, &more),
                     Err(RecvTimeoutError::Timeout) => break,
                     Err(RecvTimeoutError::Disconnected) => return Ok(()),
                 }
@@ -282,4 +288,4 @@ impl Output {
 
 #[cfg(test)]
 #[path = "sound_tests.rs"]
-mod tests;
+pub(super) mod tests;

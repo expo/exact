@@ -426,6 +426,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 if screen.expired() {
                     #[cfg(feature = "tray")]
                     icons.retire();
+                    // Ends what plays. The next screen numbers its voices from one again.
+                    #[cfg(feature = "sounds")]
+                    {
+                        player = sound::Player::new(speaker.clone(), origin);
+                    }
                     // A retired screen may never paint. Its receipts and input cannot
                     // advance another engine, even if the scene starts at the same ids.
                     pending = None;
@@ -582,8 +587,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             }
             #[cfg(feature = "sounds")]
             if let Some(turn) = host.sounds().take() {
-                let lost = host.sounds().lost.clone();
-                player.play(turn, host.surface().engine.plan(), &lost);
+                let (known, lost) = (host.sounds().known, host.sounds().lost.clone());
+                player.play(turn, known, host.surface().engine.plan(), &lost);
             }
             #[cfg(feature = "videos")]
             {

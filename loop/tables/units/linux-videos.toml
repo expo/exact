@@ -11,7 +11,7 @@ exclusive = ["build-directory"]
 gate = false
 platform = "linux"
 package = "exact-linux"
-paths = ["engine/sounds", "host/linux/api/src/sounds.rs", "host/linux/src/desktop/sound.rs", "host/linux/src/desktop/sound_tests.rs", "host/linux/src/sounds.rs", "host/linux/src/desktop/native/ink", "host/linux/src/desktop/video", "host/linux/api/src/videos.rs", "host/linux/tests/desktop/live_videos.rs", "host/linux/tests/desktop/presenters.rs", "host/linux/trials/gtk/departure", "apps/sdui-demo/app.contract", "apple/tool/tests/video/1080.ts.gz", "apple/tool/tests/video/360.ts.gz", "web/tests/fixtures/video-part/assets/numbers.mp4"]
+paths = ["engine/sounds", "host/linux/src/desktop/account_tests/sound.rs", "host/linux/api/src/sounds.rs", "host/linux/src/desktop/sound.rs", "host/linux/src/desktop/sound_tests.rs", "host/linux/src/sounds.rs", "host/linux/src/desktop/native/ink", "host/linux/src/desktop/video", "host/linux/api/src/videos.rs", "host/linux/tests/desktop/live_videos.rs", "host/linux/tests/desktop/presenters.rs", "host/linux/trials/gtk/departure", "apps/sdui-demo/app.contract", "apple/tool/tests/video/1080.ts.gz", "apple/tool/tests/video/360.ts.gz", "web/tests/fixtures/video-part/assets/numbers.mp4"]
 requires = [
     "command -v xvfb-run",
     "command -v xauth",

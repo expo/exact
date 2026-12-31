@@ -4,7 +4,7 @@ use exact_core_engine::sounds::{Op, Voices};
 use exact_plan::Plan;
 pub(crate) use exact_sounds::Turn;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicU32, Ordering},
     Arc,
 };
 
@@ -13,15 +13,20 @@ use std::sync::{
 pub(crate) struct Sounds {
     voices: Voices,
     turn: Turn,
-    /// The player sets it when the output is gone, which ends every voice.
-    pub lost: Arc<AtomicBool>,
+    /// How many outputs the player has lost. Each took every voice with it.
+    pub lost: Arc<AtomicU32>,
+    /// The lost outputs that `voices` knows of.
+    pub known: u32,
 }
 
 impl Sounds {
     /// The voices at `now`, for the engine to change.
     pub fn voices(&mut self, now: f64) -> &mut Voices {
-        if self.lost.swap(false, Ordering::AcqRel) {
+        let lost = self.lost.load(Ordering::Acquire);
+        if self.known != lost {
+            self.known = lost;
             self.voices.end(now);
+            self.turn.records.clear();
         }
         &mut self.voices
     }

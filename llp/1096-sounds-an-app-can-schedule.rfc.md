@@ -267,8 +267,10 @@ heard then. The loudspeaker holds 40 ms.
 
 The output opens with the first hit and closes 5 s after the last voice.
 Hits wait until it runs. The rule for a late one is that of Android. If the
-output fails or takes longer than 5 s to start, every voice ends, and only
-a new hit opens it again.
+output fails or takes longer than 5 s to start, every voice ends, also one
+asked for before the session knew of it, and only a new hit opens it again.
+When an account window signs in, signs out or locks, the player ends with
+the screen, because the next screen counts its voices anew.
 
 ## D14. Continuous control
 
@@ -308,7 +310,9 @@ and speaker option.
 presses a button in a window whose loudspeaker is a sink that plays by the
 clock. Two sounds start 100 ms apart to the sample and overlap, and the
 first plays within one period of its time. A press after an output that did
-not open is heard in full.
+not open is heard in full. Later presses change, replace and stop a loop while
+the output is open. With `account` and `signed-updates`, it also checks that a
+loop ends with its account and that an update with a sound is refused.
 
 `cargo test -p exact-android-sound` runs the same three starts, rate
 change and stop from the app's actions to the samples of the Android
