@@ -264,6 +264,33 @@ fn entry(js: String, scalar: bool) -> Entry {
     }
 }
 
+/// A store or the second of two literal suffixes can consume a checked join
+/// directly. Keep a computed pair available to share across choice arms.
+fn consumes_concat(
+    next: &[exact_plan::bytecode::Instruction],
+    args: &[Entry],
+    scope: &Scope,
+    call: Option<usize>,
+    join: Option<usize>,
+    callback: Option<usize>,
+) -> bool {
+    match next {
+        [store, ..] if store.op == Opcode::StoreSlot => true,
+        [suffix, outer, ..] if suffix.op == Opcode::Str && outer.op == Opcode::Concat => {
+            !scope.page
+                && scope.budget.is_none()
+                && !scope.string_choices
+                && args[1].const_literal
+                && !args[0].js.starts_with("$concat(")
+                && [call, join, callback]
+                    .into_iter()
+                    .flatten()
+                    .all(|end| outer.pc < end)
+        }
+        _ => false,
+    }
+}
+
 /// Maximum UTF-8 byte length for folding two literal strings at compile time.
 const FOLD_CONCAT_MAX: usize = 256;
 

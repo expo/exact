@@ -305,12 +305,17 @@ pub fn record_signing_plan(
     if missing_profile {
         blockers.push(STORE_SIGNING.into());
     }
-    if app_store(options) || packages.needs_profile() || !groups.is_empty() {
-        result["entitlements"] = crate::plist::module_entitlements(
+    if app_store(options)
+        || packages.needs_profile()
+        || !groups.is_empty()
+        || !config.swift_entitlements.is_empty()
+    {
+        result["entitlements"] = crate::plist::module_entitlements_with_extra(
             &packages,
             &config.bundle_id,
             !options.release,
             &groups,
+            &config.swift_entitlements,
         )
         .into();
     }
