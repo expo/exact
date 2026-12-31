@@ -388,37 +388,7 @@ fn account_call_events_use_the_login() -> crate::Result<()> {
         "{launch}"
     );
 
-    let windows = signed
-        .replace("Entry", "CallEntry")
-        .replace(
-            "component App:",
-            "routes nav:\n  home \"/\":\n    detail \"/detail\"\ncomponent App:",
-        )
-        .replace(
-            "  action signOut:",
-            "  action signOut:\n    openWindow(\"/detail\")",
-        );
-    fs::write(&entry, windows)?;
-    let app = compile();
-    let why = "Account callEvents requires one iOS window";
-    let errors =
-        crate::admit::check_ios_product(app.plan.plan(), dir.path(), true, true, true, false)
-            .unwrap_err();
-    assert!(
-        errors.iter().any(|e| e.message.contains(why)
-            && e.guidance
-                .as_deref()
-                .is_some_and(|g| g.contains("openWindow"))),
-        "{errors:?}"
-    );
-    let error = crate::build::origin::admit_ios_collection(&entry, app)
-        .err()
-        .unwrap()
-        .to_string();
-    assert!(
-        error.contains(why) && error.contains("openWindow"),
-        "{error}"
-    );
+    refuse_call_windows(&entry, "signOut", true)?;
 
     fs::write(&entry, history)?;
     let errors = contract::compile_path_ported_for_target(&entry, "ios")
@@ -429,6 +399,58 @@ fn account_call_events_use_the_login() -> crate::Result<()> {
             .iter()
             .any(|e| e.id == "type-account-partition" && e.message.contains("exactAccount()")),
         "{errors:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn local_call_events_require_one_window() -> crate::Result<()> {
+    let dir = history_app()?;
+    let entry = dir.path().join("app.contract");
+    refuse_call_windows(&entry, "forward", false)
+}
+
+fn refuse_call_windows(entry: &std::path::Path, action: &str, account: bool) -> crate::Result<()> {
+    let windows = fs::read_to_string(entry)?
+        .replace("Entry", "CallEntry")
+        .replace(
+            "component App:",
+            "routes nav:\n  home \"/\":\n    detail \"/detail\"\ncomponent App:",
+        )
+        .replace(
+            &format!("  action {action}:"),
+            &format!("  action {action}:\n    openWindow(\"/detail\")"),
+        );
+    fs::write(entry, windows)?;
+    let contract::PortCompiled::Collection(app) =
+        contract::compile_path_ported_for_target(entry, "ios").unwrap()
+    else {
+        panic!()
+    };
+    let why = "callEvents requires one iOS window";
+    let errors = crate::admit::check_ios_product(
+        app.plan.plan(),
+        entry.parent().unwrap(),
+        true,
+        account,
+        true,
+        false,
+    )
+    .unwrap_err();
+    assert!(
+        errors.iter().any(|e| e.message.contains(why)
+            && e.guidance
+                .as_deref()
+                .is_some_and(|g| g.contains("openWindow"))),
+        "{errors:?}"
+    );
+    let error = crate::build::origin::admit_ios_collection(entry, app)
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        error.contains(why) && error.contains("openWindow"),
+        "{error}"
     );
     Ok(())
 }

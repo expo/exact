@@ -1011,8 +1011,12 @@ fn slot_chains_follow_export_maps_and_type_token_leading() {
 }
 
 #[test]
-fn a_slot_can_turn_about_y_until_it_is_edge_on() {
+fn a_slot_transform_must_leave_visible_area() {
     for (turn, hidden) in [
+        ("scale(0)", true),
+        ("translateX(30%) scale(0)", true),
+        ("translateX(30%) scale(50%)", false),
+        ("matrix(1, 2, 2, 4, 0, 0)", true),
         ("perspective(800px) rotateY(6deg)", false),
         ("perspective(0px) rotateY(6deg)", false),
         ("rotateY(89.99deg)", false),
@@ -1041,7 +1045,7 @@ fn a_slot_can_turn_about_y_until_it_is_edge_on() {
 }
 
 #[test]
-fn slot_turns_are_checked_after_prop_substitution() {
+fn slot_transforms_are_checked_after_prop_substitution() {
     let source = r#"component Card
   props
     turn: TYPE
@@ -1050,10 +1054,18 @@ fn slot_turns_are_checked_after_prop_substitution() {
     column transform=turn
       children
 "#;
-    for ty in [r#"enum<"rotateY(90deg)", "rotateY(6deg)">"#, "string"] {
+    for ty in [
+        r#"enum<"rotateY(90deg)", "rotateY(6deg)", "scale(0)", "scale(2)">"#,
+        "string",
+    ] {
         let card = source.replace("TYPE", ty);
-        for (angle, hidden) in [(90, true), (6, false)] {
-            let call = format!(r#"Card(turn="rotateY({angle}deg)")"#);
+        for (value, hidden) in [
+            ("rotateY(90deg)", true),
+            ("rotateY(6deg)", false),
+            ("scale(0)", true),
+            ("scale(2)", false),
+        ] {
+            let call = format!(r#"Card(turn="{value}")"#);
             let errors = build_call(&card, true, true, &call);
             assert_eq!(!errors.is_empty(), hidden, "{ty} {call} {errors:?}");
             if hidden {
@@ -1064,6 +1076,38 @@ fn slot_turns_are_checked_after_prop_substitution() {
                     "{errors:?}"
                 );
             }
+        }
+    }
+}
+
+#[test]
+fn a_slot_transform_can_choose_between_a_prop_and_a_literal() {
+    for (prop, literal, hidden) in [
+        ("scale(2)", "none", false),
+        ("scale(0)", "none", true),
+        ("scale(2)", "scale(0)", true),
+    ] {
+        let card = format!(
+            r#"component Card
+  props
+    enabled: bool
+    turn: string
+  slot
+  view
+    column transform=(enabled ? turn : "{literal}")
+      children
+"#
+        );
+        let call = format!(r#"Card(enabled=true, turn="{prop}")"#);
+        let errors = build_call(&card, true, true, &call);
+        assert_eq!(!errors.is_empty(), hidden, "{errors:?}");
+        if hidden {
+            assert!(
+                with(&errors, "lower-anatomy-slot")
+                    .iter()
+                    .any(|e| e.message.contains("scale(0)")),
+                "{errors:?}"
+            );
         }
     }
 }
