@@ -12,6 +12,12 @@ use crate::links_router::emit_router_and_href_links;
 use exact_apple_tool::swift_sources;
 use std::fmt::Write;
 
+impl SelectedPlan {
+    pub(crate) fn local_collection_back(&self) -> bool {
+        self.origin && self.router && self.account.is_none()
+    }
+}
+
 pub(crate) fn emit_wheel_links(selected: &SelectedPlan, swift: &mut String) {
     swift_sources!(swift;
         selected.scroll || selected.wheel || selected.history_swipe || selected.surfaces => [include_str!("../swift/WheelDelta.swift")];
@@ -56,6 +62,11 @@ extension SceneTextView {
         else r#"struct MacHistoryInput {
   @inline(__always) func cancel() {}
   @inline(__always) func begin(_ event: NSEvent, _ send: @escaping (String) -> Void) -> Bool { false }
+}
+"#);
+    swift_sources!(swift; selected.local_collection_back() && selected.history_swipe => [include_str!("../swift/CollectionSwipe.swift")]
+        else r#"extension MacHistoryInput {
+  @inline(__always) func beginBack(_ event: NSEvent, _ host: SessionView) -> Bool { false }
 }
 "#);
 }

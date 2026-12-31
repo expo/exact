@@ -328,8 +328,8 @@ pub(super) fn emit_hooks(
         };
         let call_expr = if library_http {
             "      var httpHooks = ExactAppleHttpHooks(\n\
-             \x20       open: openLibraryHTTP, start: startLibraryHTTP, cancel: cancelLibraryHTTP,\n\
-             \x20       close: closeLibraryHTTP)\n\
+             \x20       open: openLibraryHTTP, start: startLibraryHTTP, read_next: readNextLibraryHTTP,\n\
+             \x20       push_body: pushBodyLibraryHTTP, cancel: cancelLibraryHTTP, close: closeLibraryHTTP)\n\
              \x20     return exactWithAppleFolders(appGroupId: exactLibraryAppGroupId()) { folders in\n\
              \x20       withUnsafePointer(to: &httpHooks) { httpPtr in\n\
              \x20         exact_library_background_run(\n\

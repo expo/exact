@@ -512,7 +512,7 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
 
   func windowShouldClose(_ sender: NSWindow) -> Bool {
     guard let window = sender as? ExactWindow else { return true }
-    return !hideMacWindowIfKept(window) && canCloseMacWorkspace(window)
+    return allowsMacClose(window) && !hideMacWindowIfKept(window) && canCloseMacWorkspace(window)
   }
 
   func windowWillClose(_ notification: Notification) {
