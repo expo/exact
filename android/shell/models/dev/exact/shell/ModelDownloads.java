@@ -6,6 +6,8 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -24,16 +26,28 @@ public final class ModelDownloads implements AutoCloseable {
     // Keep only one bundle in flight, including while JNI waits for a frame.
     private final ScheduledThreadPoolExecutor worker = new ScheduledThreadPoolExecutor(1);
     private final ScheduledThreadPoolExecutor timer = new ScheduledThreadPoolExecutor(1);
+    private final ExecutorService disconnects = Executors.newSingleThreadExecutor();
+    private final ExecutorService expirations = Executors.newFixedThreadPool(2);
+    private final int limit;
+    private final int timeoutMillis;
     private boolean closed;
 
     public ModelDownloads(ExactWorldSurface surface) {
+        this(surface, LIMIT, 30000);
+    }
+
+    ModelDownloads(ExactWorldSurface surface, int limit, int timeoutMillis) {
+        if (surface == null) throw new IllegalArgumentException("Supply the mounted world surface.");
         this.surface = surface;
+        this.limit = limit;
+        this.timeoutMillis = timeoutMillis;
         worker.setRemoveOnCancelPolicy(true);
         timer.setRemoveOnCancelPolicy(true);
     }
 
     /** Supply a direct HTTPS URL or null to clear. Replies may run on any calling or worker thread. */
     public void send(String place, URL url, Reply reply) {
+        if (reply == null) throw new IllegalArgumentException("Supply a model reply.");
         Request previous = null;
         String refusal = null;
         synchronized (active) {
@@ -41,8 +55,11 @@ public final class ModelDownloads implements AutoCloseable {
                 refusal = CLOSED;
             } else if (place == null || place.isEmpty()) {
                 refusal = "Name a model place reserved by the game.";
-            } else if (url != null && !"https".equals(url.getProtocol())) {
+            } else if (url != null && (!"https".equals(url.getProtocol())
+                    || url.getHost() == null || url.getHost().isEmpty())) {
                 refusal = "Supply an HTTPS model URL.";
+            } else if (!ready()) {
+                refusal = "Wait for a world with model places to be ready.";
             } else if (active.size() == 2 && !active.containsKey(place)) {
                 refusal = "Wait for one of the two model places to finish.";
             } else {
@@ -56,6 +73,12 @@ public final class ModelDownloads implements AutoCloseable {
         if (refusal != null) reply.finish(false, refusal);
     }
 
+    private boolean ready() {
+        synchronized (surface.handleLock) {
+            return surface.ready && !surface.destroyed && surface.handle != 0;
+        }
+    }
+
     @Override public void close() {
         ArrayList<Request> pending;
         synchronized (active) {
@@ -65,6 +88,8 @@ public final class ModelDownloads implements AutoCloseable {
             active.clear();
             for (Request request : pending) request.cancel();
             timer.shutdown();
+            disconnects.shutdown();
+            expirations.shutdown();
             worker.shutdown();
         }
         for (Request request : pending) request.reply.finish(false, CLOSED);
@@ -88,7 +113,7 @@ public final class ModelDownloads implements AutoCloseable {
         void cancel() {
             job.cancel(false);
             if (deadline != null) deadline.cancel(false);
-            if (connection != null) timer.execute(connection::disconnect);
+            if (connection != null) disconnects.execute(connection::disconnect);
         }
 
         void expire() {
@@ -96,8 +121,8 @@ public final class ModelDownloads implements AutoCloseable {
                 if (active.get(place) != this || deadline == null) return;
                 active.remove(place);
                 cancel();
+                expirations.execute(() -> reply.finish(false, "Model download exceeded 30 seconds."));
             }
-            reply.finish(false, "Model download exceeded 30 seconds.");
         }
 
         @Override public void run() {
@@ -111,7 +136,7 @@ public final class ModelDownloads implements AutoCloseable {
                     deadline = null;
                 }
                 shown = WorldModels.send(surface, place, bytes);
-            } catch (IOException | RuntimeException failure) {
+            } catch (Throwable failure) {
                 error = failure.getMessage();
                 if (error == null) error = "Could not load the model.";
             }
@@ -127,18 +152,18 @@ public final class ModelDownloads implements AutoCloseable {
             HttpURLConnection source = (HttpURLConnection) url.openConnection();
             try {
                 source.setInstanceFollowRedirects(false);
-                source.setConnectTimeout(30000);
-                source.setReadTimeout(30000);
+                source.setConnectTimeout(timeoutMillis);
+                source.setReadTimeout(timeoutMillis);
                 source.setRequestProperty("Accept-Encoding", "identity");
                 synchronized (active) {
                     if (active.get(place) != this) throw new IOException(CLOSED);
                     connection = source;
-                    deadline = timer.schedule(this::expire, 30, TimeUnit.SECONDS);
+                    deadline = timer.schedule(this::expire, timeoutMillis, TimeUnit.MILLISECONDS);
                 }
                 int status = source.getResponseCode();
                 if (status != 200) throw new IOException("Expected HTTP 200, received " + status + ".");
                 long length = source.getContentLengthLong();
-                if (length > LIMIT) throw tooLarge();
+                if (length > limit) throw tooLarge();
                 try (InputStream input = source.getInputStream()) {
                     return read(input, (int) length);
                 }
@@ -149,34 +174,48 @@ public final class ModelDownloads implements AutoCloseable {
         }
 
         byte[] read(InputStream input, int length) throws IOException {
-            // A growing contiguous buffer can double past the limit before JNI copies it.
+            if (length >= 0) {
+                byte[] bytes = new byte[length];
+                int at = 0;
+                while (at < length) {
+                    checkActive();
+                    int count = input.read(bytes, at, Math.min(CHUNK, length - at));
+                    if (count < 0) throw new IOException("Incomplete model bundle.");
+                    at += count;
+                }
+                checkActive();
+                if (input.read() != -1) throw new IOException("Incorrect model length.");
+                return bytes;
+            }
+
             ArrayList<byte[]> chunks = new ArrayList<>();
             int size = 0;
-            while (true) {
-                synchronized (active) {
-                    if (active.get(place) != this) throw new IOException(CLOSED);
-                }
-                if (size == LIMIT) {
-                    if (input.read() != -1) throw tooLarge();
-                    break;
-                }
+            while (size < limit) {
+                checkActive();
                 int offset = size % CHUNK;
-                if (offset == 0) chunks.add(new byte[CHUNK]);
+                if (offset == 0) chunks.add(new byte[Math.min(CHUNK, limit - size)]);
                 byte[] chunk = chunks.get(chunks.size() - 1);
                 int count = input.read(chunk, offset, chunk.length - offset);
                 if (count < 0) break;
                 size += count;
-                if (length >= 0 && size > length) throw new IOException("Incorrect model length.");
             }
-            if (length >= 0 && length != size) throw new IOException("Incomplete model bundle.");
+            checkActive();
+            if (size == limit && input.read() != -1) throw tooLarge();
             byte[] bytes = new byte[size];
             int at = 0;
-            for (byte[] chunk : chunks) {
+            for (int i = 0; i < chunks.size(); i++) {
+                byte[] chunk = chunks.set(i, null);
                 int count = Math.min(chunk.length, size - at);
                 System.arraycopy(chunk, 0, bytes, at, count);
                 at += count;
             }
             return bytes;
+        }
+
+        void checkActive() throws IOException {
+            synchronized (active) {
+                if (active.get(place) != this) throw new IOException(CLOSED);
+            }
         }
 
         IOException tooLarge() {

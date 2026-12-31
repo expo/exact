@@ -5,10 +5,11 @@ import java.net.*;
 import java.util.concurrent.*;
 
 final class ModelDownloadsTest {
-    static final class Transfer extends HttpURLConnection {
+    static class Transfer extends HttpURLConnection {
         final CountDownLatch started = new CountDownLatch(1);
         final CountDownLatch stopped = new CountDownLatch(1);
         final byte[] body;
+        Thread reader;
         long length = -1;
         int status = 200;
         public long getContentLengthLong() { return length; }
@@ -26,6 +27,7 @@ final class ModelDownloadsTest {
         public void disconnect() { stopped.countDown(); }
         public int getResponseCode() { return getInstanceFollowRedirects() ? 302 : status; }
         public InputStream getInputStream() {
+            reader = Thread.currentThread();
             started.countDown();
             if (body == null) await(stopped);
             return new ByteArrayInputStream(body == null ? new byte[]{9} : body);
@@ -38,7 +40,117 @@ final class ModelDownloadsTest {
         } catch (InterruptedException e) { throw new AssertionError(e); }
     }
 
+    static void admission(ExactWorldSurface surface) throws Exception {
+        try (ModelDownloads ignored = new ModelDownloads(null)) {
+            throw new AssertionError("accepted null surface");
+        } catch (IllegalArgumentException expected) {}
+        BlockingQueue<String> errors = new LinkedBlockingQueue<>();
+        ModelDownloads.Reply reply = (shown, error) -> errors.add(String.valueOf(error));
+        try (ModelDownloads requests = new ModelDownloads(surface)) {
+            try {
+                requests.send("stage", null, null);
+                throw new AssertionError("accepted null reply");
+            } catch (IllegalArgumentException expected) {}
+            requests.send("", null, reply);
+            expect(errors, "Name a model place reserved by the game.");
+            for (String address : new String[]{"http://localhost/model", "https:///model"}) {
+                requests.send("stage", new URL(address), reply);
+                if (!"Supply an HTTPS model URL.".equals(errors.poll())) throw new AssertionError(address);
+            }
+            Transfer blocked = new Transfer(null);
+            surface.ready = false;
+            requests.send("stage", blocked.address(), reply);
+            surface.ready = true;
+            surface.destroyed = true;
+            requests.send("stage", blocked.address(), reply);
+            surface.destroyed = false;
+            for (int i = 0; i < 2; i++) {
+                expect(errors, "Wait for a world with model places to be ready.");
+            }
+            requests.send("one", blocked.address(), reply);
+            await(blocked.started);
+            requests.send("two", null, reply);
+            requests.send("three", null, reply);
+            expect(errors, "Wait for one of the two model places to finish.");
+        }
+        expect(errors, "Model preview closed.");
+        expect(errors, "Model preview closed.");
+    }
+
+    static void bounds(ExactWorldSurface surface) throws Exception {
+        BlockingQueue<String> errors = new LinkedBlockingQueue<>();
+        ModelDownloads.Reply reply = (shown, error) -> errors.add(String.valueOf(error));
+        try (ModelDownloads requests = new ModelDownloads(surface, 4, 30000)) {
+            Transfer exact = new Transfer(new byte[]{0, -1, 1}) {
+                public InputStream getInputStream() {
+                    return new ByteArrayInputStream(body) {
+                        public int read(byte[] bytes, int offset, int length) {
+                            if (bytes.length != body.length) throw new AssertionError("extra buffer");
+                            return super.read(bytes, offset, length);
+                        }
+                    };
+                }
+            };
+            exact.length = exact.body.length;
+            requests.send("stage", exact.address(), (shown, error) -> errors.add(shown + " " + error));
+            expect(errors, "true null");
+            Transfer longFile = new Transfer(new byte[3]);
+            longFile.length = 2;
+            requests.send("stage", longFile.address(), reply);
+            expect(errors, "Incorrect model length.");
+            requests.send("stage", new Transfer(new byte[5]).address(), reply);
+            expect(errors, "Load a model bundle of at most 96 MiB.");
+            Transfer failed = new Transfer(null) {
+                public InputStream getInputStream() { throw new OutOfMemoryError("allocation failed"); }
+            };
+            requests.send("stage", failed.address(), reply);
+            expect(errors, "allocation failed");
+        }
+    }
+
+    static void deadline(ExactWorldSurface surface) throws Exception {
+        Transfer stalled = new Transfer(null);
+        CountDownLatch release = new CountDownLatch(1);
+        BlockingQueue<String> errors = new LinkedBlockingQueue<>();
+        try (ModelDownloads requests = new ModelDownloads(surface, 4, 100)) {
+            requests.send("stage", stalled.address(), (shown, error) -> {
+                errors.add(error);
+                await(release);
+            });
+            expect(errors, "Model download exceeded 30 seconds.");
+            await(stalled.stopped);
+        } finally {
+            release.countDown();
+        }
+    }
+
+    static void stalledDisconnect(ExactWorldSurface surface) throws Exception {
+        CountDownLatch release = new CountDownLatch(1);
+        Transfer first = new Transfer(null) {
+            public void disconnect() {
+                super.disconnect();
+                if (Thread.currentThread() != reader) await(release);
+            }
+        };
+        Transfer next = new Transfer(null);
+        BlockingQueue<String> errors = new LinkedBlockingQueue<>();
+        ModelDownloads.Reply reply = (shown, error) -> errors.add(String.valueOf(error));
+        try (ModelDownloads requests = new ModelDownloads(surface, 4, 100)) {
+            requests.send("one", first.address(), reply);
+            requests.send("two", next.address(), reply);
+            expect(errors, "Model download exceeded 30 seconds.");
+            await(next.started);
+            expect(errors, "Model download exceeded 30 seconds.");
+        } finally {
+            release.countDown();
+        }
+    }
+
     static void exercise(ExactWorldSurface surface) throws Exception {
+        admission(surface);
+        bounds(surface);
+        deadline(surface);
+        stalledDisconnect(surface);
         BlockingQueue<String> replies = new LinkedBlockingQueue<>();
         BlockingQueue<String> replaced = new LinkedBlockingQueue<>();
         Transfer first = new Transfer(null);
@@ -74,10 +186,13 @@ final class ModelDownloadsTest {
             requests.close();
         }
         await(last.stopped);
+        last.reader.join(10000);
+        if (last.reader.isAlive()) throw new AssertionError("worker still running");
         expect(replies, "last Model preview closed.");
         requests.close();
         requests.send("stage", null, (shown, error) -> replies.add("late " + error));
         expect(replies, "late Model preview closed.");
+        if (!replies.isEmpty()) throw new AssertionError("duplicate close reply");
     }
 
     static void expect(BlockingQueue<String> replies, String expected) throws Exception {

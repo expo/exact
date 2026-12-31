@@ -77,7 +77,7 @@ public class ExactWorldSurface {
         .arg("-d")
         .arg(&classes.0)
         .arg(surface)
-        .arg("tests/jvm/ModelDownloadsTest.java")
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/jvm/ModelDownloadsTest.java"))
         .arg(java.with_file_name("ModelDownloads.java"))
         .arg(java)
         .status()
@@ -135,6 +135,7 @@ public class ExactWorldSurface {
     assert_eq!(
         rx.into_iter().collect::<Vec<_>>(),
         [
+            ("stage".into(), file.clone()),
             ("stage".into(), file.clone()),
             ("stage".into(), None),
             ("stage".into(), file.clone()),
