@@ -2,9 +2,7 @@
 use super::*;
 pub(super) use crate::providers::notifications::Tap;
 use crate::providers::notifications::{self, DESKTOP, INTERFACE, PATH};
-use exact_engine_api::Verdict;
-use exact_module_schema::local::{NOTIFICATIONS, NOTIFICATION_CLICK};
-use exact_plan::{TypesId, Value};
+pub(super) use crate::providers::reminders::run;
 use gtk4::gio;
 use std::path::PathBuf;
 
@@ -14,21 +12,6 @@ const FOCUS: std::time::Duration = std::time::Duration::from_secs(1);
 pub(super) fn open(engine: &mut impl exact_engine_api::Engine, url: &str) {
     if let Err(refusal) = engine.open(url) {
         eprintln!("Could not open the reminder. {}", refusal.fix);
-    }
-}
-
-/// Run the root's `notificationclick` as an action of the person.
-pub(super) fn run(
-    event: &serde_json::Value,
-    activate: impl FnOnce(&str, &str, &dyn Fn(&exact_plan::Plan, TypesId) -> Option<Value>) -> Verdict,
-) {
-    let decode = |plan: &exact_plan::Plan, ty| {
-        let shape = exact_js_value::Shape::from_plan(plan, ty).ok()?;
-        exact_js_value::from_json(event, &shape).ok()
-    };
-    let verdict = activate(NOTIFICATIONS, NOTIFICATION_CLICK, &decode);
-    if verdict != Verdict::Accepted {
-        eprintln!("Could not run notificationclick: {verdict:?}");
     }
 }
 

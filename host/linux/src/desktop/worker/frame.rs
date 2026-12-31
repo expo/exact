@@ -82,6 +82,8 @@ pub(in super::super) struct Frame {
     pub edit: u64,
     pub receipt: Receipt,
     pub parts: HashMap<u32, exact_core_engine::ReorderPart>,
+    /// The order in which Tab visits a page with `parts`.
+    pub order: Vec<u32>,
     /// The nodes in closed disclosures, each with the button that opens it.
     pub folded: HashMap<u32, u32>,
     /// The elements around a box with an exit that have left the scene.

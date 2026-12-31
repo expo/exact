@@ -53,7 +53,7 @@ While a person has the app open from `exact dev ios`, `show`, `inspect`, `style`
 
 Other commands that name `ios`, such as `open`, `clock`, `answer` and `record`, are refused even with input on. [Look inside the app you have open](testing.md#look-inside-the-app-you-have-open) shows how to open a copy for them. `exact close` also lets go of the person's app and leaves it open. The person presses `i` in that terminal to share it again.
 
-From `exact dev macos`, name `macos`. `show`, `inspect` and `requests` read the Mac app, and `press` and `type` need the same permission.
+From `exact dev macos`, name `macos`. `show`, `inspect` and `requests` read the Mac app, and `press` and `type` need the same permission. [Look inside the Mac app](testing.md#look-inside-the-mac-app) lists what these commands refuse.
 
 To drive the files of one platform without its host, open with `--target`, as in `exact open / --target macos`. [Run the tests as another platform](testing.md#run-the-tests-as-another-platform) lists the platforms and what the option decides.
 

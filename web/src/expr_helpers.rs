@@ -279,6 +279,7 @@ helpers! {
     ),
     Day => include_str!("format-day.js"),
     SelectIds => include_str!("select-ids.js"),
+    ResourceField => "function $rf(i,j){return resources[i].value?.[j]}",
 }
 
 impl Helper {
