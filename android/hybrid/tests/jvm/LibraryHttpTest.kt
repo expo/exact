@@ -16,7 +16,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
-/** Stands in for `Settings.kt`, which needs the whole host. */
+/** Stands in for `SettingsStub.kt`, whose class the build of an app without settings removes. */
+internal const val ROOT_SETTINGS = false
+
 internal fun android.content.Context.flushSettings() = Unit
 
 object LibraryHttpTest {

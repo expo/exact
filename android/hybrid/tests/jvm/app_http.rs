@@ -107,7 +107,7 @@ fn app_http_sends_a_body_once_and_refuses_each_seed() {
         fs::write(&staged, copy).unwrap();
         compile.arg(staged);
     }
-    let jar = stage.0.join("app-http.jar");
+    let classes = stage.0.join("classes");
     run_checked(
         compile
             .arg(host.join("HttpTransport.kt"))
@@ -116,14 +116,15 @@ fn app_http_sends_a_body_once_and_refuses_each_seed() {
             .arg(host.join("ibex/AppDownloadStub.kt"))
             .arg(root.join("tests/jvm/AppHttpTest.kt"))
             .arg("-d")
-            .arg(&jar),
+            .arg(&classes),
         "kotlinc AppHttp",
     );
+    names_no_settings_stub(&classes, "AppHttpTest");
     let stdout = run_checked(
         jdk.command("java")
             .arg(SEND_HOST)
             .arg("-cp")
-            .arg(std::env::join_paths([&jar, &stdlib, &android_jar]).unwrap())
+            .arg(std::env::join_paths([&classes, &stdlib, &android_jar]).unwrap())
             .arg("exact.android.AppHttpTest")
             .args(seeds[1..].iter().flat_map(|(name, case, ..)| [name, case])),
         "java AppHttpTest",
