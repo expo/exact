@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Item, Page, Pictures, Scheme, lower, lower_rest};
+use crate::{Colours, Item, Page, Pictures, Scheme, lower, lower_rest};
 use exact_painted::{Figure, Vector};
 use exact_vector::record::{Cap, Geometry, Join, Node, Row, Seg, try_encode};
 
@@ -90,7 +90,10 @@ fn given(
         scale: 2.,
         by: [0.; 2],
         looks: &[],
-        role: &|role| (role == 7).then_some([0x0a84ffff, 0x0040ddff]),
+        colours: Colours {
+            of: &|_, _, role, _| (role == 7).then_some([0x0a84ffff, 0x0040ddff]),
+            all: false,
+        },
     };
     let none = Pictures::default();
     let (page, refused) = lower_rest(&[drawing], &[], &none, &vectors, manner);

@@ -5,7 +5,8 @@ use exact_uniform_linux as uniform;
 use gtk4::{gdk::prelude::*, ScrolledWindow};
 use std::{sync::Arc, time::Duration};
 use uniform::{
-    hovered, Layer, LayerMemory, Lines, Look, Memory, Picture, Scheme, Shows, Size, State,
+    hovered, Colours, Layer, LayerMemory, Lines, Look, Memory, Picture, Scheme, Shows, Size, State,
+    Use,
 };
 
 mod fonts;
@@ -113,12 +114,16 @@ impl Painter {
             let bytes = text::links(c).iter().map(|(bytes, _)| bytes.clone());
             (c.target.node, bytes.collect(), c.palette.dark)
         });
+        let colours = Colours {
+            of: &colours(scene, companion, palette),
+            all: companion.has_colour_scopes(),
+        };
         let known = uniform::Known {
             layers: &layers,
             links: &links.collect::<Vec<_>>(),
             faded: &[],
-            looks: &looks(scene, companion, palette),
-            role: &roles(palette),
+            looks: &looks(scene, companion, colours),
+            colours,
             posed: &[],
         };
         let pops = |c: &&Control| {
@@ -140,11 +145,17 @@ impl Painter {
     }
 }
 
-/// The light and the dark form of a colour of the platform's, which this palette has for one of them.
-fn roles(palette: crate::paint::Palette) -> impl Fn(u32) -> Option<[u32; 2]> + Copy {
-    move |role| {
-        let role = exact_scene::ColourRole::of(role)?;
-        palette.role(role).map(|colour| [colour; 2])
+/// Each node's colours, as the host has them for the controls.
+fn colours<'a>(
+    scene: &'a exact_scene::Snapshot,
+    companion: &'a exact_core_engine::TerminalCompanion,
+    palette: crate::paint::Palette,
+) -> impl Fn(u32, Use, u32, [u32; 2]) -> Option<[u32; 2]> + 'a {
+    let palettes = palette.each(scene, companion);
+    move |node, _, role, own| {
+        let palette = palettes(node);
+        let role = palette.role(exact_scene::ColourRole::of(role)?);
+        Some([role.unwrap_or_else(|| palette.pick(own)); 2])
     }
 }
 
@@ -152,7 +163,7 @@ fn roles(palette: crate::paint::Palette) -> impl Fn(u32) -> Option<[u32; 2]> + C
 fn looks(
     scene: &exact_scene::Snapshot,
     companion: &exact_core_engine::TerminalCompanion,
-    palette: crate::paint::Palette,
+    colours: Colours,
 ) -> Vec<Look> {
     let held = companion.nodes.iter();
     let held = held.filter_map(|(node, meta)| Some((*node, meta.held.as_deref()?)));
@@ -162,13 +173,8 @@ fn looks(
             (State::Held, node, held.press),
         ]
     });
-    let role = roles(palette);
-    let mut looks = hovered(scene, role);
-    looks.extend(held.flat_map(|(state, node, row)| Look::of(scene, state, node, &row, role)));
-    if palette.contrast().is_some() {
-        // The system's colours replace the app's in each state too.
-        looks.retain(|look| look.fades().is_some());
-    }
+    let mut looks = hovered(scene, colours);
+    looks.extend(held.flat_map(|(state, node, row)| Look::of(scene, state, node, &row, colours)));
     looks.sort_by_key(|look| look.node);
     looks
 }
