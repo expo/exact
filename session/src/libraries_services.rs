@@ -32,6 +32,7 @@ const TEST_WALL_EPOCH_MS: f64 = 1_700_000_000_000.0;
 const TEST_RANDOM_SEED: u64 = 0x5EED_E8AC_7000_0001;
 
 struct TimerEntry {
+    owner: usize,
     opening: u64,
     call: u64,
     timer_id: u64,
@@ -48,9 +49,9 @@ struct TestClockHub {
     clock: DrivenClock,
     queue: TimerQueue,
     slots: BTreeMap<u64, TimerEntry>,
-    by_opening: BTreeMap<(u64, u64), u64>,
+    by_opening: BTreeMap<(usize, u64, u64), u64>,
     next_slot: u64,
-    replies: Option<Replies>,
+    replies: BTreeMap<usize, Replies>,
     bg_tasks: BTreeMap<String, ScheduledBgTask>,
 }
 
@@ -62,22 +63,27 @@ impl TestClockHub {
             slots: BTreeMap::new(),
             by_opening: BTreeMap::new(),
             next_slot: 0,
-            replies: None,
+            replies: BTreeMap::new(),
             bg_tasks: BTreeMap::new(),
         }
     }
 
-    fn take_due(&mut self, now_ms: f64) -> Vec<(u64, u64)> {
+    fn take_due(&mut self, now_ms: f64) -> Vec<(usize, u64, u64)> {
         self.clock.set_now_ms(now_ms);
         let now_ns = self.clock.mono_ns();
         let slots = self.queue.take_all_due(now_ns);
         let mut fired = Vec::with_capacity(slots.len());
         for slot in slots {
             if let Some(entry) = self.slots.remove(&slot) {
-                if self.by_opening.get(&(entry.opening, entry.timer_id)) == Some(&slot) {
-                    self.by_opening.remove(&(entry.opening, entry.timer_id));
+                if self
+                    .by_opening
+                    .get(&(entry.owner, entry.opening, entry.timer_id))
+                    == Some(&slot)
+                {
+                    self.by_opening
+                        .remove(&(entry.owner, entry.opening, entry.timer_id));
                 }
-                fired.push((entry.opening, entry.timer_id));
+                fired.push((entry.owner, entry.opening, entry.timer_id));
             }
         }
         fired
@@ -90,7 +96,7 @@ pub(crate) struct TestServices {
     hub: Arc<Mutex<TestClockHub>>,
     wake: Arc<dyn Fn() + Send + Sync>,
     grants: String,
-    entry: DynamicEntry,
+    entries: Vec<DynamicEntry>,
     faults: Option<Faults>,
     keys: Arc<MemoryHardwareKeys>,
     folders: AppFolders,
@@ -102,7 +108,7 @@ pub(crate) struct TestServices {
 impl TestServices {
     pub fn new(
         app_root: &Path,
-        entry: DynamicEntry,
+        entries: Vec<DynamicEntry>,
         grants: String,
         faults: Option<Faults>,
         wake: Arc<dyn Fn() + Send + Sync>,
@@ -141,7 +147,7 @@ impl TestServices {
             hub: Arc::new(Mutex::new(TestClockHub::new())),
             wake,
             grants,
-            entry,
+            entries,
             faults,
             keys: Arc::new(MemoryHardwareKeys::new()),
             folders,
@@ -151,16 +157,22 @@ impl TestServices {
         })
     }
 
-    /// Attaches Step 5a test services around `http` for the main compiled library carrier.
-    pub fn wrap<H: Services>(&self, http: H, replies: Replies) -> Result<ServiceBundle<H>, String> {
+    /// Attaches Step 5a test services around `http` for library `owner`.
+    pub fn wrap<H: Services>(
+        &self,
+        owner: usize,
+        http: H,
+        replies: Replies,
+    ) -> Result<ServiceBundle<H>, String> {
         {
             let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
-            hub.replies = Some(replies.clone());
+            hub.replies.insert(owner, replies.clone());
         }
         let granted = self.make_granted_secrets()?;
         let assets = Arc::new(DirAssetBackend::new(self.assets_dir.clone()));
         Ok(ServiceBundle::new(http, replies.clone())
             .with_timers(TestTimerBackend {
+                owner,
                 hub: self.hub.clone(),
                 wake: self.wake.clone(),
             })
@@ -216,9 +228,9 @@ impl TestServices {
         };
 
         let mut moved = false;
-        if let Some(replies) = replies {
-            for (opening, timer_id) in due_timers {
-                replies.fire_timer(opening, timer_id);
+        for (owner, opening, timer_id) in due_timers {
+            if let Some(target) = replies.get(&owner) {
+                target.fire_timer(opening, timer_id);
                 moved = true;
             }
         }
@@ -230,7 +242,11 @@ impl TestServices {
     }
 
     fn run_headless_background(&self, source: &str) {
-        let Ok(library) = self.entry.open() else {
+        let Some(library) = self.entries.iter().find_map(|entry| {
+            let lib = entry.open().ok()?;
+            let owns = lib.sources().any(|name| name == source);
+            owns.then_some(lib)
+        }) else {
             return;
         };
         let Ok(granted) = self.make_granted_secrets() else {
@@ -258,14 +274,14 @@ impl TestServices {
         );
     }
 
-    /// Carrier call ids currently waiting on a future test-clock timer (`due_ns > now_ns`).
-    pub fn timer_parked_call_ids(&self) -> Vec<u64> {
+    /// `(owner, call_id)` pairs currently waiting on a future test-clock timer (`due_ns > now_ns`).
+    pub fn timer_parked_call_ids(&self) -> Vec<(usize, u64)> {
         let hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
         let now_ns = hub.clock.mono_ns();
         hub.slots
             .values()
             .filter(|e| e.due_ns > now_ns && e.call != abi::SESSION)
-            .map(|e| e.call)
+            .map(|e| (e.owner, e.call))
             .collect()
     }
 
@@ -291,6 +307,7 @@ impl TestServices {
 }
 
 struct TestTimerBackend {
+    owner: usize,
     hub: Arc<Mutex<TestClockHub>>,
     wake: Arc<dyn Fn() + Send + Sync>,
 }
@@ -306,12 +323,12 @@ impl TimerBackend for TestTimerBackend {
             let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
             let now_ns = hub.clock.mono_ns();
             let due_ns = now_ns.saturating_add(delay.as_nanos());
-            if let Some(old_slot) = hub.by_opening.remove(&(opening, timer_id)) {
+            if let Some(old_slot) = hub.by_opening.remove(&(self.owner, opening, timer_id)) {
                 hub.queue.clear(old_slot);
                 hub.slots.remove(&old_slot);
             }
             if delay.is_zero() {
-                hub.replies.clone()
+                hub.replies.get(&self.owner).cloned()
             } else {
                 hub.next_slot = hub.next_slot.wrapping_add(1).max(1);
                 let slot = hub.next_slot;
@@ -319,13 +336,14 @@ impl TimerBackend for TestTimerBackend {
                 hub.slots.insert(
                     slot,
                     TimerEntry {
+                        owner: self.owner,
                         opening,
                         call,
                         timer_id,
                         due_ns,
                     },
                 );
-                hub.by_opening.insert((opening, timer_id), slot);
+                hub.by_opening.insert((self.owner, opening, timer_id), slot);
                 None
             }
         };
@@ -337,7 +355,7 @@ impl TimerBackend for TestTimerBackend {
 
     fn clear(&mut self, opening: u64, timer_id: u64) {
         let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(slot) = hub.by_opening.remove(&(opening, timer_id)) {
+        if let Some(slot) = hub.by_opening.remove(&(self.owner, opening, timer_id)) {
             hub.queue.clear(slot);
             hub.slots.remove(&slot);
         }
@@ -345,9 +363,10 @@ impl TimerBackend for TestTimerBackend {
 
     fn close_opening(&mut self, opening: u64) {
         let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+        let owner = self.owner;
         let slots: Vec<u64> = hub
             .by_opening
-            .extract_if(.., |&(op, _), _| op == opening)
+            .extract_if(.., |&(lib, op, _), _| lib == owner && op == opening)
             .map(|(_, slot)| slot)
             .collect();
         for slot in slots {
@@ -600,6 +619,7 @@ mod tests {
     fn test_clock_hub_cleans_up_fired_and_replaced_timers() {
         let hub = Arc::new(Mutex::new(TestClockHub::new()));
         let mut backend = TestTimerBackend {
+            owner: 0,
             hub: hub.clone(),
             wake: Arc::new(|| {}),
         };

@@ -1,7 +1,8 @@
 //! Service usage detection and pre-build grant/setting checks for compiled app code
-//! (`app.rs`, `app.c`, `app.swift`, `app.kt`) (`LLP 1279 step 5`, `P9`).
+//! (`app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`, `app.swift`, `app.kt`)
+//! (`LLP 1279 step 5`, `P9`).
 
-use crate::{capabilities, detect, keeps_secrets, sends, sources, Host, Language};
+use crate::{capabilities, detect_all, keeps_secrets, sends, sources, Host, Language};
 use std::{fs, path::Path};
 
 /// Which Step 5a host services compiled app code uses, so apps without them link zero bytes (P9).
@@ -132,7 +133,8 @@ fn has_code_pattern(haystack: &str, needle: &str) -> bool {
         return false;
     }
     let check_start = is_ident_byte(n[0]);
-    let check_end = is_ident_byte(n[n.len() - 1]);
+    // A trailing `_` denotes an identifier prefix (such as `exact_secret_` or `EXACT_FILE_`).
+    let check_end = is_ident_byte(n[n.len() - 1]) && n[n.len() - 1] != b'_';
     let mut start = 0;
     while let Some(rel) = haystack[start..].find(needle) {
         let pos = start + rel;
@@ -183,14 +185,28 @@ fn collect_rust_sources(dir: &Path, root: &Path, out: &mut String) {
     }
 }
 
-fn compiled_code_text(app: &Path) -> Option<(Language, String)> {
-    let (lang, entry) = detect(app).ok().flatten()?;
-    let raw = fs::read_to_string(&entry).ok()?;
-    let mut code = strip_comments_and_strings(&raw);
-    if lang == Language::Rust {
+fn compiled_code_text(app: &Path) -> Option<String> {
+    let entries = detect_all(app).ok()?;
+    if entries.is_empty() {
+        return None;
+    }
+    let mut code = String::new();
+    let mut has_rust = false;
+    for (lang, entry) in entries {
+        if let Ok(raw) = fs::read_to_string(&entry) {
+            if !code.is_empty() {
+                code.push('\n');
+            }
+            code.push_str(&strip_comments_and_strings(&raw));
+        }
+        if lang == Language::Rust {
+            has_rust = true;
+        }
+    }
+    if has_rust {
         collect_rust_sources(app, app, &mut code);
     }
-    Some((lang, code))
+    Some(code)
 }
 
 fn uses_http_code(code: &str) -> bool {
@@ -244,6 +260,8 @@ fn uses_timers_code(code: &str) -> bool {
             "randomBytes(",
             "EXACT_TIMER_SET",
             "EXACT_TIMER_CLEAR",
+            "exact_timer_",
+            "exact_clock(",
             "TIMER_SET",
             "TIMER_CLEAR",
         ],
@@ -263,6 +281,8 @@ fn uses_life_code(code: &str) -> bool {
             "endBackgroundTask(",
             "Life.",
             "EXACT_LIFE",
+            "EXACT_LIFE_",
+            "exact_life_",
             "LIFE_BEGIN_TASK",
             "LIFE_END_TASK",
         ],
@@ -277,6 +297,8 @@ fn uses_secrets_code(code: &str) -> bool {
             "secrets::",
             "Secrets.",
             "EXACT_SECRET",
+            "EXACT_SECRET_",
+            "exact_secret_",
             "SECRET_READ",
             "SECRET_WRITE",
             "SECRET_DELETE",
@@ -295,6 +317,8 @@ fn uses_files_code(code: &str) -> bool {
             "blocking(",
             "Files.",
             "EXACT_FILE",
+            "EXACT_FILE_",
+            "exact_file_",
             "FILE_DIRS",
             "FILE_ASSET",
             "FILE_PRIVATE",
@@ -312,6 +336,8 @@ fn uses_background_api(code: &str) -> bool {
             "background::",
             "Background.",
             "EXACT_BG",
+            "EXACT_BG_",
+            "exact_bg_",
             "BG_REGISTER",
             "BG_REQUEST",
             "BG_UNREGISTER",
@@ -330,6 +356,7 @@ fn schedules_background_tasks(code: &str) -> bool {
             "Background.request(",
             "EXACT_BG_REGISTER",
             "EXACT_BG_REQUEST",
+            "exact_bg_send(",
             "BG_REGISTER",
             "BG_REQUEST",
         ],
@@ -402,7 +429,7 @@ fn has_non_empty_string(manifest: &serde_json::Value, pointer: &str) -> bool {
 /// Detects Step 5a host services needed by compiled app code in `app` with `manifest`.
 /// Returns all `false` when no compiled app code exists or when it uses no host services (P9).
 pub fn services_need(app: &Path, manifest: &serde_json::Value) -> ServicesNeed {
-    let Some((_, code)) = compiled_code_text(app) else {
+    let Some(code) = compiled_code_text(app) else {
         return ServicesNeed::default();
     };
     let background =
@@ -423,7 +450,7 @@ pub fn check_service_grants(
     manifest: &serde_json::Value,
     host: Option<Host>,
 ) -> Result<(), String> {
-    let Some((_, code)) = compiled_code_text(app) else {
+    let Some(code) = compiled_code_text(app) else {
         return Ok(());
     };
 
@@ -504,3 +531,7 @@ pub fn check_service_grants(
 
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "services_tests.rs"]
+mod tests;

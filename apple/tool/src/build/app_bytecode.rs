@@ -47,11 +47,7 @@ pub(super) fn admit_origin(plan: &Plan, map: &SourceMap) -> super::Result<()> {
 /// select the store. A precompiled module can be older than the names that `app.json` and the
 /// plan reserve now, and `app.ts` can import a file that the check of the Contract does not read.
 /// `host` names the platform in a refusal of a presence policy.
-pub fn admit_kept(
-    host: &str,
-    bytes: &[u8],
-    reserved: &Reservations,
-) -> Result<(), String> {
+pub fn admit_kept(host: &str, bytes: &[u8], reserved: &Reservations) -> Result<(), String> {
     let kept = &exact_js_ibex::secret_grants(bytes).unwrap_or_default();
     return_if!(kept.is_empty() => Ok(()));
     let names = kept

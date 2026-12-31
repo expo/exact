@@ -58,7 +58,11 @@ impl SwiftSource for String {
 }
 
 pub(super) fn swift<'a>(selected: bool, enabled: &'a str, disabled: &'a str) -> &'a str {
-    if selected { enabled } else { disabled }
+    if selected {
+        enabled
+    } else {
+        disabled
+    }
 }
 
 #[path = "background.rs"]
@@ -66,10 +70,10 @@ pub(super) mod background;
 #[path = "control_hooks.rs"]
 mod control_hooks;
 pub use control_hooks::{
-    HEADER_SELECTION, emit_slider_limits, length_override, standalone_search_hooks,
-    text_input_hints,
+    emit_slider_limits, length_override, standalone_search_hooks, text_input_hints,
+    HEADER_SELECTION,
 };
-pub(super) use control_hooks::{NO_SELECTION, link_markdown, markdown_source};
+pub(super) use control_hooks::{link_markdown, markdown_source, NO_SELECTION};
 #[path = "field_hooks.rs"]
 mod field_hooks;
 pub(super) use field_hooks::FieldScope;
@@ -525,6 +529,7 @@ pub(super) struct SwiftHooks {
     pub image_edges: bool,
     pub symbol_paint: bool,
     pub symbol_replace: bool,
+    pub symbol_modes: bool,
     pub symbol_scale: bool,
     pub symbol_value: bool,
     pub reader: Option<super::reader::Reader>,
@@ -1229,7 +1234,7 @@ struct HistoryPop {
             self.visual_effects, "applyNativeAppearances(_ touched: Set<UInt32>, _ gates: Set<UInt32>)";
             self.shortcuts || self.icon_rows || self.keyboard_actions, "updateShortcutMenu(_ revision: Revision, _ whole: Bool, _ generations: [UInt32], _ rootsChanged: Bool, _ reordered: [UInt32])" =>
                 &[swift(self.menu_commands, "updatePlacedCommands(self, revision, whole || rootsChanged || !reordered.isEmpty || !generations.isEmpty)",
-                    swift(self.shortcuts, "if whole || !generations.isEmpty || revision.tableMask & (1 << SceneTable.shortcut.rawValue) != 0, usesShortcutMenu { UIMenuSystem.main.setNeedsRebuild() }", "")),
+                    swift(self.shortcuts, "if whole || !generations.isEmpty || revision.tableMask & (1 << SceneTable.shortcut.rawValue) != 0 || ShortcutOwners.changed(self), usesShortcutMenu { UIMenuSystem.main.setNeedsRebuild() }", "")),
                   swift(self.keyboard_actions, "\n    refreshKeyboardActions()\n ", ""),
                   swift(self.icon_rows, "\n    updateIconMenu(self, revision, whole)\n ", "")].concat();
             self.document_head, "presentDocumentTitle()";

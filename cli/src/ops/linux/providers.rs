@@ -1002,8 +1002,8 @@ pub(super) fn camera(root: &Path, plan: &Plan, app: &api::App) -> Result<bool, S
 
 /// The features of the presenter's services, and the lockfile that fits them.
 fn services(app: &api::App, plan: &Plan, script: bool) -> (String, String) {
-    use api::providers::Transport;
-    let (extra, lock) = match api::providers::transport(app, plan) {
+    use api::Transport;
+    let (extra, lock) = match api::transport(app, plan) {
         Transport::Offline => ("desktop", "Provider.lock"),
         Transport::Reads => ("reads", "reads.lock"),
         Transport::Sends => ("sends", "sends.lock"),

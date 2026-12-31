@@ -2,10 +2,10 @@
 //! sources, cancels dropped calls, maps failures and checks grants identically (P11).
 use exact_engine_api::{Call, CallFailure, CallFailureKind, Reply as EngineReply, SharedBytes};
 pub use exact_library_carrier::{
-    Answer, AnswerValue, BgReply, BgRequest, Carrier, ClockSample, Failure, FileChangeEvent,
-    FileReply, FileRequest, Library, LifeEvent, LifeTaskReply, Replies, Reply, Request,
-    SecretOptionsWire, SecretReply, SecretRequest, ServiceError, ServiceOp, ServiceReply, Services,
-    Table, Timeout, Token, abi, refuse_unsupported_service,
+    abi, refuse_unsupported_service, Answer, AnswerValue, BgReply, BgRequest, Carrier, ClockSample,
+    Failure, FileChangeEvent, FileReply, FileRequest, Library, LifeEvent, LifeTaskReply, Replies,
+    Reply, Request, SecretOptionsWire, SecretReply, SecretRequest, ServiceError, ServiceOp,
+    ServiceReply, Services, Table, Timeout, Token,
 };
 use std::{
     any::Any,
@@ -119,7 +119,7 @@ impl AppLibraries {
 }
 
 #[cfg(feature = "host-load")]
-/// Handle to a dynamically loaded `exact_library_app` entry point whose library image stays mapped
+/// Handle to a dynamically loaded `exact_library_<lang>` entry point whose library image stays mapped
 /// for the lifetime of the process so its static ABI table remains valid (LLP 1279 D2).
 #[derive(Clone, Copy)]
 pub struct DynamicEntry(abi::Entry);
@@ -128,23 +128,30 @@ pub struct DynamicEntry(abi::Entry);
 impl DynamicEntry {
     /// Opens this dynamically loaded entry point into a [`Library`].
     pub fn open(self) -> Result<Library, String> {
-        // SAFETY: `self.0` was loaded by `load_dynamic_entry` and stays mapped for process lifetime.
+        // SAFETY: `self.0` was loaded by `load_dynamic_entry_named` and stays mapped for process lifetime.
         unsafe { Library::new((self.0)(&abi::Platform::NONE)) }
     }
 }
 
 #[cfg(feature = "host-load")]
-/// Loads `exact_library_app` from a freshly built host shared library (`dylib`/`so`/`dll`).
-pub fn load_dynamic_entry(path: &std::path::Path) -> Result<DynamicEntry, String> {
-    // SAFETY: `path` was built by `exact-library-build` for this host and exports
-    // `exact_library_app` matching `abi::Entry`. Forgetting `lib` keeps the image mapped until
-    // process exit so `&'static abi::Library` remains sound.
+/// Loads `symbol` (e.g. `exact_library_rust`, `exact_library_c`) from a freshly built host shared
+/// library (`dylib`/`so`/`dll`).
+pub fn load_dynamic_entry_named(
+    path: &std::path::Path,
+    symbol: &str,
+) -> Result<DynamicEntry, String> {
+    // SAFETY: `path` was built by `exact-library-build` for this host and exports `symbol`
+    // matching `abi::Entry`. Forgetting `lib` keeps the image mapped until process exit so
+    // `&'static abi::Library` remains sound.
+    let mut name = Vec::with_capacity(symbol.len() + 1);
+    name.extend_from_slice(symbol.as_bytes());
+    name.push(0);
     unsafe {
         let lib =
             libloading::Library::new(path).map_err(|e| format!("load {}: {e}", path.display()))?;
         let sym = lib
-            .get::<abi::Entry>(b"exact_library_app\0")
-            .map_err(|e| format!("exact_library_app in {}: {e}", path.display()))?;
+            .get::<abi::Entry>(&name)
+            .map_err(|e| format!("{symbol} in {}: {e}", path.display()))?;
         let entry = *sym;
         std::mem::forget(lib);
         Ok(DynamicEntry(entry))
@@ -315,12 +322,12 @@ impl<Cap> Libraries<Cap> {
         Ok(())
     }
 
-    /// Opens a dynamically loaded library returned by [`load_dynamic_entry`] with `grants` and
-    /// `expected_sources` (newline-separated, empty when unchecked).
+    /// Opens dynamically loaded libraries returned by [`load_dynamic_entry_named`] with `grants`
+    /// and `expected_sources` (newline-separated, empty when unchecked).
     #[cfg(feature = "host-load")]
-    pub fn install_loaded<S, F, C>(
+    pub fn install_loaded_all<S, F, C>(
         &mut self,
-        entry: DynamicEntry,
+        entries: &[DynamicEntry],
         grants: &str,
         expected_sources: &str,
         services: impl FnMut(&str) -> Result<(F, C), String>,
@@ -330,10 +337,10 @@ impl<Cap> Libraries<Cap> {
         F: FnOnce(Replies) -> S,
         C: Any + Send,
     {
-        let entries = [entry.0];
+        let raw: Vec<abi::Entry> = entries.iter().map(|e| e.0).collect();
         let app = AppLibraries {
-            entries: entries.as_ptr(),
-            count: entries.len(),
+            entries: raw.as_ptr(),
+            count: raw.len(),
             grants: abi::Bytes {
                 data: grants.as_ptr(),
                 length: grants.len(),
@@ -343,7 +350,7 @@ impl<Cap> Libraries<Cap> {
                 length: expected_sources.len(),
             },
         };
-        // SAFETY: `entry` came from `load_dynamic_entry`, `entries`/`grants`/`expected_sources`
+        // SAFETY: `entries` came from `load_dynamic_entry_named`, `raw`/`grants`/`expected_sources`
         // live across `install`, and `Platform::NONE` is valid on non-Android hosts.
         unsafe { self.install(&app, &abi::Platform::NONE, services) }
     }
@@ -466,11 +473,11 @@ impl<Cap> Libraries<Cap> {
         }
     }
 
-    /// Looks up the capability of an active call by its carrier call id.
-    pub fn cap_for_call(&self, call_id: u64) -> Option<&Cap> {
+    /// Looks up the capability of an active call by its owning library index and carrier call id.
+    pub fn cap_for_call(&self, owner: usize, call_id: u64) -> Option<&Cap> {
         self.asked
             .values()
-            .find_map(|(_, id, cap)| (*id == call_id).then_some(cap))
+            .find_map(|(lib, id, cap)| (*lib == owner && *id == call_id).then_some(cap))
     }
 
     pub fn idle(&self) -> bool {

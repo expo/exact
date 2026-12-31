@@ -675,11 +675,10 @@ mod tests {
         );
         let (hop1, done1) = wait_hop(&pool, "https://a.example.test/start");
         assert_eq!(hop1.tag, redirect_call);
-        assert!(
-            hop1.headers
-                .iter()
-                .any(|(k, _)| k.eq_ignore_ascii_case("authorization"))
-        );
+        assert!(hop1
+            .headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("authorization")));
         done1(Ok(HopReply {
             status: 302,
             headers: vec![("location".into(), "https://b.example.test/final".into())],
@@ -687,17 +686,14 @@ mod tests {
         }));
         let (hop2, done2) = wait_hop(&pool, "https://b.example.test/final");
         assert_eq!(hop2.tag, redirect_call);
-        assert!(
-            !hop2
-                .headers
-                .iter()
-                .any(|(k, _)| k.eq_ignore_ascii_case("authorization"))
-        );
-        assert!(
-            hop2.headers
-                .iter()
-                .any(|(k, v)| k == "x-keep" && v == "yes")
-        );
+        assert!(!hop2
+            .headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("authorization")));
+        assert!(hop2
+            .headers
+            .iter()
+            .any(|(k, v)| k == "x-keep" && v == "yes"));
         done2(Ok(HopReply {
             status: 200,
             headers: Vec::new(),

@@ -321,19 +321,20 @@ impl Lowerer<'_> {
     ) -> Result<(), LowerError> {
         use exact_kernel_style::PropId::*;
         const GUIDE: &str =
-            "use DataTransfer(text=...) with optional html, pictures for html and paired type and data, DataTransfer(type=..., data=...) for an item that stays in the app, or DataTransfer(files=..., names=...)";
+            "use DataTransfer(text=...) with optional html, pictures for html and paired type and data, DataTransfer(type=..., data=...) for an item that stays in the app, or DataTransfer(files=..., names=...) with optional url or text";
         let Expr::Call(name, fields, _) = &a.value else {
             return err("lower-attr-value", GUIDE, a.span);
         };
         if name != "DataTransfer" {
             return err("lower-attr-value", GUIDE, a.span);
         }
+        let (mut file_list, mut public) = (None, None);
         let (mut seen, mut local_type, mut moves) = (Vec::new(), false, None);
         for field in fields {
             let Expr::NamedArg(key, value, span) = field else {
                 return err("lower-attr-value", GUIDE, field.span());
             };
-            let Some((_, prop)) = crate::vocab::TRANSFER_FIELDS
+            let Some((field_name, prop)) = crate::vocab::TRANSFER_FIELDS
                 .into_iter()
                 .find(|(name, _)| *name == key)
             else {
@@ -343,6 +344,16 @@ impl Lowerer<'_> {
                     *span,
                 );
             };
+            if prop == TransferText {
+                if public.is_some_and(|name| name != field_name) {
+                    return err(
+                        "lower-attr-value",
+                        "Choose either `url` or `text` for a file drag.",
+                        *span,
+                    );
+                }
+                public = Some(field_name);
+            }
             if seen.contains(&prop) {
                 return err(
                     "lower-attr-value",
@@ -361,7 +372,7 @@ impl Lowerer<'_> {
                 _ => {}
             }
             if let (TransferFiles, Some(sites)) = (prop, &mut self.sites) {
-                sites.drag_files.push(value.span());
+                file_list = Some(value.span());
                 drag_paths(value, &mut sites.drag_paths);
             }
             let code = if matches!(prop, TransferPictures | TransferFiles | TransferNames) {
@@ -395,9 +406,14 @@ impl Lowerer<'_> {
         }
         let files = seen.contains(&TransferFiles) || seen.contains(&TransferNames);
         let valid = if files {
-            seen.len() == 2 && seen.contains(&TransferFiles) && seen.contains(&TransferNames)
+            if let (Some(span), Some(sites)) = (file_list, &mut self.sites) {
+                sites.drag_files.push((span, public));
+            }
+            seen.contains(&TransferFiles)
+                && seen.contains(&TransferNames)
+                && seen.len() == 2 + usize::from(public.is_some())
         } else {
-            seen.contains(&TransferText)
+            public == Some("text")
                 && (!seen.contains(&TransferPictures) || seen.contains(&TransferHtml))
                 && seen.contains(&TransferType) == seen.contains(&TransferData)
         };
@@ -438,6 +454,16 @@ impl Lowerer<'_> {
             "atomFaces" => return self.bind_atom_faces(a, scope, locals, bindings),
             "bind" if tag == "list" => {
                 handlers.push((EventKind::Change, self.bind_selection(a)?, vec![]));
+                return Ok(());
+            }
+            "bind" if crate::menus::literal(siblings, "role") == Some("menu") => {
+                if !self
+                    .list_actions
+                    .targets
+                    .contains_key(&(a.span, self.list_actions.instance))
+                {
+                    return err("lower-attr-tag", "Menu `bind` needs a list with `bind` and `contextPopover` naming this menu. Give a button in it a `ListActionEvent` handler.", a.span);
+                }
                 return Ok(());
             }
             "delete" if tag == "list" => {
@@ -684,7 +710,22 @@ impl Lowerer<'_> {
                 inset_value, MARGIN_PROPERTIES, SCROLL_PROPERTIES,
             };
             let scroll = SCROLL_PROPERTIES.contains(&prop);
-            if scroll
+            if prop == exact_kernel_style::PropId::ScrollContentInset
+                && matches!(tag, "column" | "row" | "view")
+            {
+                let valid = matches!(&a.value, Expr::Str(word, _)
+                    if exact_kernel_style::safe_area::bottom_bar(word).is_some());
+                if !valid {
+                    return err(
+                        "lower-attr-value",
+                        r##"On a bottom bar, use `-exact-scroll-content-inset="bottom #books 8px"` with the sibling list or scroll ID and an optional nonnegative px gap."##,
+                        a.span,
+                    );
+                }
+                if let Some(sites) = &mut self.sites {
+                    sites.bottom_bar.get_or_insert(a.span);
+                }
+            } else if scroll
                 || MARGIN_PROPERTIES.contains(&prop)
                 || prop == exact_kernel_style::PropId::RespectsSystemMinimumLayoutMargins
             {

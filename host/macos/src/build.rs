@@ -22,26 +22,25 @@ pub(crate) mod symbols;
 use publish::{copy_dir_recursive, directory_bytes};
 
 pub use crate::links::emit_links;
-use crate::package::{self, MacosPackage, ReleaseOptions, run_tool};
+use crate::package::{self, run_tool, MacosPackage, ReleaseOptions};
 pub use crate::select::{
-    SelectedPlan, macos_target_triple, select_for_plan, swift_defines, swift_target_triple,
+    macos_target_triple, select_for_plan, swift_defines, swift_target_triple, SelectedPlan,
 };
-use crate::{MacosAppConfig, MacosBuildOptions, MacosProduct, plist::render_plan_plist, select};
+use crate::{plist::render_plan_plist, select, MacosAppConfig, MacosBuildOptions, MacosProduct};
 use exact_apple_tool::{
     build::{
-        EmbeddedSwift,
-        account_origin::{ACCOUNT_SIGNING_REMEDY, Account},
+        account_origin::{Account, ACCOUNT_SIGNING_REMEDY},
         app_code, build_target_core_archive,
         build_target_origin_archive_with_options as build_origin,
         build_target_world_archive_with_options as build_world, clipboard, compile_macos_release,
         core_archive_recipe, delivery, draws_with_gpu, link_swift_product,
         native_views::{local, reuse},
         prebuilt::compile_clock_object,
-        uniform_archive,
+        uniform_archive, EmbeddedSwift,
     },
     reject_if, root, run_swift, sdk_tool, strings,
 };
-use exact_diag::{Diagnostic, Range, ids};
+use exact_diag::{ids, Diagnostic, Range};
 use exact_plan::Plan;
 use sha2::{Digest, Sha256};
 use std::{
@@ -152,9 +151,8 @@ macro_rules! apple_tool {
 mod dev;
 use dev::preview_links;
 pub use dev::{
-    Preview, build_dev_generation_observing, build_dev_launch, build_dev_selection,
-    build_or_stamp_dev_host, build_or_stamp_dev_host_generation, dev_host_cache_key,
-    preview_recipe_args,
+    build_dev_generation_observing, build_dev_launch, build_dev_selection, build_or_stamp_dev_host,
+    build_or_stamp_dev_host_generation, dev_host_cache_key, preview_recipe_args, Preview,
 };
 
 pub(super) fn resolve(path: &Path) -> Result<PathBuf, String> {
@@ -981,7 +979,9 @@ fn build_compiled(
     swift_args.extend(package_links);
     swift_args.extend(path_args([clock_o, archive]));
     if let Some(code) = code.as_ref().filter(|_| options.release) {
-        swift_args.extend(path_args(code.objects(true)?));
+        let (objs, flags) = code.objects_with_flags(true)?;
+        swift_args.extend(path_args(objs));
+        swift_args.extend(flags);
     }
     let archives = update_archive.into_iter().chain(world_archive);
     swift_args.extend(path_args(archives.chain(uniform_archive)));

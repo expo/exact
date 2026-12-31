@@ -69,7 +69,7 @@ thread_local! {
     static NEXT: RefCell<Option<(Vec<u8>, Box<dyn Service>)>> = const { RefCell::new(None) };
 }
 
-fn open(service: Box<dyn Service>, start: &str) -> Page {
+fn open(service: Box<dyn Service>, start: &str, source: &str) -> Page {
     let app = tempfile::tempdir().unwrap();
     let root = app.path();
     let package = exact_pkg_notifications::PACKAGE_ID;
@@ -77,7 +77,11 @@ fn open(service: Box<dyn Service>, start: &str) -> Page {
         r#"{{"app":{{"id":"org.exact.notes","name":"Notes"}},"start_url":"{start}","packages":["{package}"],"grants":["notifications.deliver"]}}"#
     );
     fs::write(root.join("app.json"), manifest).unwrap();
-    fs::write(root.join("app.contract"), APP.replace("PACKAGE", package)).unwrap();
+    fs::write(
+        root.join("app.contract"),
+        source.replace("PACKAGE", package),
+    )
+    .unwrap();
     let compiled = contract::CompileSession::new()
         .compile_path_ported_for_target(&root.join("app.contract"), "windows")
         .unwrap_or_else(|errors| panic!("{}", contract::format_compile_errors(&errors)));
@@ -111,12 +115,16 @@ struct Reminded {
 
 impl Reminded {
     fn open() -> Self {
+        Self::with(APP)
+    }
+
+    fn with(source: &str) -> Self {
         let (send, changed) = mpsc::channel();
         let screen = Screen {
             toasts: Arc::default(),
             changed: send,
         };
-        let mut page = open(Box::new(Reminders(screen.clone())), "/");
+        let mut page = open(Box::new(Reminders(screen.clone())), "/", source);
         page.says("Start page");
         Self {
             page,
@@ -136,10 +144,16 @@ impl Reminded {
 
     /// Click a toast on a thread of the system, while the window is hidden.
     fn click(&mut self, tag: &str) {
+        self.activate(tag, "", "");
+    }
+
+    fn activate(&mut self, tag: &str, argument: &'static str, reply: &'static str) {
         let toast = self.screen.toasts.lock().unwrap().remove(tag);
         let (_, click) = toast.unwrap();
         self.page.display.host.take_window();
-        std::thread::spawn(click).join().unwrap();
+        std::thread::spawn(move || click(argument, reply))
+            .join()
+            .unwrap();
     }
 }
 
@@ -187,6 +201,72 @@ fn seeded_a_click_without_a_page_only_shows_the_window() {
     assert_eq!(app.page.display.host.take_window(), Some(true));
 }
 
+const BUTTONS: &str = r#"use scheduleLocal, ReminderAction, notificationclick, NotificationEvent from "PACKAGE"
+routes nav:
+  home "/":
+    note "/notes/:id"
+component App:
+  state heard = "Start page"
+  action receive(e: NotificationEvent):
+    heard = `${e.id}|${e.title}|${e.body}|${e.action}|${e.reply}|${e.data}`
+  action remind:
+    scheduleLocal(id="42", title="Note", body="Due", actions=[ReminderAction(action="read&keep", title="Read & \"keep\"", placeholder=none, textInputButtonTitle=none), ReminderAction(action="reply", title="Reply", placeholder=some("Say <hi>"), textInputButtonTitle=some("Send"))])
+  action route:
+    scheduleLocal(id="42", title="Open", tapUrl="/notes/42")
+  action plain:
+    scheduleLocal(id="42", title="Plain")
+  view:
+    column notificationclick=receive:
+      text heard
+      if top(nav).name == "note":
+        text `Note ${top(nav).params.id}`
+      button "Remind" id="remind" press=remind
+      button "Route" id="route" press=route
+      button "Plain" id="plain" press=plain
+"#;
+
+#[test]
+fn seeded_buttons_and_replies_reach_the_root_but_a_path_skips_it() {
+    let mut app = Reminded::with(BUTTONS);
+    let shown = app.press("remind");
+    let xml = &shown[0];
+    assert!(
+        xml.contains(r#"<action content="Read &amp; &quot;keep&quot;" arguments="0""#),
+        "{xml}"
+    );
+    assert!(
+        xml.contains(
+            r#"<input id="reply-1" type="text" title="Reply" placeHolderContent="Say &lt;hi&gt;""#
+        ),
+        "{xml}"
+    );
+    assert!(
+        xml.contains(r#"<action content="Send" arguments="reply-1" hint-inputId="reply-1""#),
+        "{xml}"
+    );
+    app.activate("42", "0", "unrelated");
+    app.page.says("42|Note|Due|read&keep||{}");
+    app.press("remind");
+    app.activate("42", "reply-1", "Café");
+    app.page.says("42|Note|Due|reply|Café|{}");
+    app.press("remind");
+    app.activate("42", "reply", "forged");
+    send(&mut app.page.display, exact_windows::Input::Tick);
+    app.page.says("42|Note|Due|reply|Café|{}");
+    assert_eq!(app.page.display.host.take_window(), None);
+    app.press("remind");
+    app.click("42");
+    app.page.says("42|Note|Due|||{}");
+    assert_eq!(app.page.display.host.take_window(), Some(true));
+    app.press("plain");
+    app.click("42");
+    app.page.says("42|Plain||||{}");
+    app.press("route");
+    app.click("42");
+    app.page.says("Note 42");
+    app.page.says("42|Plain||||{}");
+}
+
 /// Answers a post with the click of a toast that an earlier version of the app posted.
 struct Earlier;
 
@@ -203,7 +283,7 @@ impl Service for Earlier {
 
 #[test]
 fn seeded_a_click_for_a_removed_page_opens_the_apps_start_url() {
-    let mut page = open(Box::new(Earlier), "/inbox");
+    let mut page = open(Box::new(Earlier), "/inbox", APP);
     page.says("Inbox");
     click(&mut page.display, "remind");
     page.says("Note 42");

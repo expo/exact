@@ -313,6 +313,8 @@ pub(super) fn style_entries<const EMIT: bool>(
                         (F::SymbolEffect, V::Fit(i)) => format!("symbol_replace({i})"),
                         (F::SymbolRendering, V::Fit(i)) => format!("symbol_rendering({i})"),
                         (F::SymbolScale, V::Fit(i)) => format!("symbol_scale({i})"),
+                        (F::SymbolColorRenderingMode, V::Fit(i)) => format!("symbol_color_rendering_mode({i})"),
+                        (F::SymbolVariableValueMode, V::Fit(i)) => format!("symbol_variable_value_mode({i})"),
                         (F::ObjectFit, V::Fit(i)) => format!("fit({i})"),
                         (F::Corner(i), V::Em(n)) => format!("em({i}, {n})"),
                         (F::Corner(i), V::Rem(n)) => {

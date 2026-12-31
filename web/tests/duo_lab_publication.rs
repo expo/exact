@@ -276,8 +276,14 @@ fn duo_lab_app_rs_matches_reference_digests() {
     let root = app.parent().unwrap().parent().unwrap();
     let plan = contract::compile_path(&app.join("app.contract")).unwrap();
     let plans = contract::app_code_plans(&app, Some(&plan), None).unwrap();
-    let built = exact_library_build::build_host_library(&app, root, Some(&plans)).unwrap();
-    let entry = exact_library_session::load_dynamic_entry(&built.library).unwrap();
+    let built = exact_library_build::build_host_libraries(&app, root, Some(&plans))
+        .unwrap()
+        .remove(0);
+    let entry = exact_library_session::load_dynamic_entry_named(
+        &built.library,
+        built.language.entry_symbol(),
+    )
+    .unwrap();
     let mut evaluator = exact_library_session::bake::Evaluator::new(entry, &plan).unwrap();
 
     fn canonical(value: &Value, orders: &[&[&str]]) -> Json {

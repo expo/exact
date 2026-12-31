@@ -199,6 +199,18 @@ impl Scroll {
             .unwrap_or_default()
     }
 
+    /// The button of a row that has the focus, or gets it for a press.
+    pub(in crate::desktop) fn focused_row(&self) -> Option<Target> {
+        let layer = self.content.downcast_ref::<Layer>()?;
+        let s = layer.imp().surface.get()?;
+        if let Some((target, _)) = s.pending.borrow().as_ref() {
+            return Some(*target);
+        }
+        let (current, live) = (s.current.borrow(), s.live.borrow());
+        let mut shown = current.iter().map(|c| &c.button).chain(live.iter());
+        Some(shown.find(|(_, n)| n.widget.is_focus())?.0)
+    }
+
     pub(in crate::desktop) fn project_rows(
         &self,
         owner: Target,

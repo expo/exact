@@ -10,41 +10,43 @@ use crate::state::{Seen, State};
 use crate::test_faults::Faults;
 use exact_engine_api::{Call as EngineCall, CapabilityInfo, Kind, Reply, Ticket, Work};
 use exact_engine_carrier::{Answered, Asked, Heard};
-use exact_library_build::{build_host_library, Host, Language};
+use exact_library_build::{build_host_libraries, Host, Language};
 use exact_library_session::abi;
 use exact_library_session::network::{MakeClient, Network};
-use exact_library_session::{load_dynamic_entry, DynamicEntry, Libraries};
+use exact_library_session::{load_dynamic_entry_named, DynamicEntry, Libraries};
 use exact_service_http::{AsyncHttpClient, HopReply, HopRequest, HopTimeout, OnHopDone};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
-/// Built host library shared across tests in one `SuiteBuild`.
+/// Built host libraries shared across tests in one `SuiteBuild`.
 #[derive(Clone)]
 pub(crate) struct BuiltLibrary {
     pub app_root: std::path::PathBuf,
-    pub entry: DynamicEntry,
+    pub entries: Vec<DynamicEntry>,
     pub grants: String,
     pub sources: Vec<String>,
 }
 
-/// Builds (or reuses from the shared `exact check` work directory) the native shared library for
-/// `app` on this machine and loads its `exact_library_app` entry point.
+/// Builds (or reuses from the shared `exact check` work directory) the native shared libraries for
+/// every compiled language in `app` on this machine and loads each language's entry point.
 pub(crate) fn build_library(
     app: &Path,
     plan: &exact_plan::Plan,
-    lang: Language,
+    langs: &[Language],
     exported_sources: &[String],
 ) -> Result<BuiltLibrary, String> {
-    lang.check_host(Host::Hostless)?;
+    for &lang in langs {
+        lang.check_host(Host::Hostless)?;
+    }
     let grants = if app.join("app.json").is_file() {
         let manifest = contract::Manifest::read(app)?;
         exact_library_build::grants(&manifest.json)?
     } else {
         String::new()
     };
-    let plans = if lang == Language::Rust {
+    let plans = if langs.iter().any(|lang| lang.needs_plans()) {
         Some(contract::app_code_plans(app, Some(plan), None)?)
     } else {
         None
@@ -55,17 +57,24 @@ pub(crate) fn build_library(
     } else {
         contract::root::checkout()
     };
-    let built = build_host_library(app, &root, plans.as_ref())?;
-    let entry = load_dynamic_entry(&built.library)?;
+    let built = build_host_libraries(app, &root, plans.as_ref())?;
+    let mut entries = Vec::with_capacity(built.len());
+    for item in built {
+        entries.push(load_dynamic_entry_named(
+            &item.library,
+            item.language.entry_symbol(),
+        )?);
+    }
     Ok(BuiltLibrary {
         app_root: app.to_path_buf(),
-        entry,
+        entries,
         grants,
         sources: exported_sources.to_vec(),
     })
 }
 
 struct PendingHop {
+    owner: usize,
     hop_id: u64,
     req: HopRequest,
 }
@@ -82,6 +91,7 @@ struct ClientInbox {
 /// Asynchronous test HTTP client: `start` parks the hop with its `done` callback and wakes the
 /// session; `cancel` drops it. No thread waits on any request.
 struct TestClient {
+    owner: usize,
     inbox: Arc<Mutex<ClientInbox>>,
     owned: Mutex<BTreeSet<u64>>,
     wake: Arc<dyn Fn() + Send + Sync>,
@@ -92,7 +102,11 @@ impl AsyncHttpClient for TestClient {
         {
             let mut inbox = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
             inbox.live.insert(id, done);
-            inbox.incoming.push_back(PendingHop { hop_id: id, req });
+            inbox.incoming.push_back(PendingHop {
+                owner: self.owner,
+                hop_id: id,
+                req,
+            });
         }
         self.owned
             .lock()
@@ -211,32 +225,36 @@ impl HostlessLibraries {
 
         let services = Arc::new(TestServices::new(
             &built.app_root,
-            built.entry,
+            built.entries.clone(),
             built.grants.clone(),
             faults.cloned(),
             wake.clone(),
         )?);
 
         let expected = built.sources.join("\n");
-        let make_client: Arc<MakeClient> = {
-            let inbox = inbox.clone();
-            let wake = wake.clone();
-            Arc::new(move || {
-                Ok(Arc::new(TestClient {
-                    inbox: inbox.clone(),
-                    owned: Mutex::default(),
-                    wake: wake.clone(),
-                }))
-            })
-        };
         let services_c = services.clone();
-        libraries.install_loaded(built.entry, &built.grants, &expected, |grants| {
-            let (make_net, closes) = Network::new(grants, make_client.clone())?;
+        let mut next_owner = 0usize;
+        libraries.install_loaded_all(&built.entries, &built.grants, &expected, |grants| {
+            let owner = next_owner;
+            next_owner += 1;
+            let make_client: Arc<MakeClient> = {
+                let inbox = inbox.clone();
+                let wake = wake.clone();
+                Arc::new(move || {
+                    Ok(Arc::new(TestClient {
+                        owner,
+                        inbox: inbox.clone(),
+                        owned: Mutex::default(),
+                        wake: wake.clone(),
+                    }))
+                })
+            };
+            let (make_net, closes) = Network::new(grants, make_client)?;
             let services = services_c.clone();
             let make = move |replies: exact_library_session::Replies| {
                 let net = make_net(replies.clone());
                 services
-                    .wrap(net, replies)
+                    .wrap(owner, net, replies)
                     .expect("valid test service grants")
             };
             Ok((make, closes))
@@ -380,14 +398,14 @@ impl HostlessLibraries {
 
     fn drain_requests(&mut self, door: &mut dyn Door, faults: Option<&Faults>) -> bool {
         let mut moved = false;
-        while let Some(PendingHop { hop_id, req }) = self.pop_incoming() {
+        while let Some(PendingHop { owner, hop_id, req }) = self.pop_incoming() {
             if !self.is_hop_live(hop_id) {
                 continue;
             }
             let (ticket, capability, target) = if req.tag == abi::SESSION {
                 (None, session_capability(), String::new())
             } else {
-                let Some(call) = self.libraries.cap_for_call(req.tag).cloned() else {
+                let Some(call) = self.libraries.cap_for_call(owner, req.tag).cloned() else {
                     drop(self.take_done(hop_id));
                     continue;
                 };
@@ -465,8 +483,8 @@ impl HostlessLibraries {
             .values()
             .filter_map(|held| held.ticket)
             .collect();
-        for call_id in self.services.timer_parked_call_ids() {
-            if let Some(call) = self.libraries.cap_for_call(call_id) {
+        for (owner, call_id) in self.services.timer_parked_call_ids() {
+            if let Some(call) = self.libraries.cap_for_call(owner, call_id) {
                 parked.insert(call.issued.capability.ticket);
             }
         }

@@ -75,10 +75,6 @@ impl Handler {
             slots.extend(&guards[*id].reads);
         }
     }
-
-    fn input(&self) -> bool {
-        self.event == EventKind::Input
-    }
 }
 
 #[derive(Default)]
@@ -570,10 +566,11 @@ impl Active {
                 crate::projection::props::idref::field::mount(plan),
             ));
         }
+        const TEXT_WRITER: &str = "function text(n,v){if(n.data!==v)n.data=v}";
         let mut attribute_writer = "";
         let mut text_writer = "";
         for ((node, id), handler) in &self.handlers {
-            let input = handler.input();
+            let input = handler.event == EventKind::Input;
             let writes = &handler.writes;
             let control_node = written_control(node, handler.event);
             let extended = !control_node && events::extended(handler.event);
@@ -802,8 +799,9 @@ impl Active {
                     } else {
                         js.push_str(&format!("attr(n{node},'{name}',{value});"));
                     }
-                } else if compact_form {
-                    text_writer = "function text(n,v){if(n.data!==v)n.data=v}";
+                } else if compact_form || input && value.len() >= TEXT_WRITER.len() {
+                    // One omitted copy of the expression pays for the writer.
+                    text_writer = TEXT_WRITER;
                     js.push_str(&format!("text(n{node}.firstChild,{value});"));
                 } else {
                     if input {
@@ -961,7 +959,7 @@ pub(crate) fn walks_through(plan: &Plan, root: Code, code: Code) -> bool {
 }
 
 pub(crate) fn access(plan: &Plan, code: Code, wanted: Opcode) -> BTreeSet<u32> {
-    let key = (code.offset, code.len);
+    let mut key = (code.offset, code.len);
     let cache = &plan.facts.slot_reads;
     if wanted == Opcode::LoadSlot {
         if let Some(slots) = cache.borrow().get(&key) {
@@ -971,10 +969,19 @@ pub(crate) fn access(plan: &Plan, code: Code, wanted: Opcode) -> BTreeSet<u32> {
     let mut ids = BTreeSet::new();
     let mut indirect = false;
     visit(plan, vec![code], |ops, work| {
-        indirect |= !work.is_empty();
         for i in ops.iter().filter(|i| i.op == wanted) {
             ids.insert(i.args[0] as u32);
         }
+        // A reader of a single input with no slot reads of its own can
+        // share its answer with every other reader of that input.
+        if !indirect && wanted == Opcode::LoadSlot && ids.is_empty() && work.len() == 1 {
+            key = (work[0].offset, work[0].len);
+            if let Some(slots) = cache.borrow().get(&key) {
+                ids = slots.clone();
+                work.clear();
+            }
+        }
+        indirect |= !work.is_empty();
     });
     if wanted == Opcode::LoadSlot && indirect {
         cache.borrow_mut().insert(key, ids.clone());
@@ -1377,3 +1384,33 @@ pub(crate) fn reads_changing_state(plan: &Plan, code: Code) -> bool {
 #[cfg(test)]
 #[path = "../tests/support/standalone-generated.rs"]
 mod generated;
+
+#[test]
+fn a_reader_shares_the_slots_of_its_only_input() {
+    let raw = contract::compile(
+        r#"component App:
+  state price = 2
+  state tax = 1
+  derive cost = price + 1
+  derive doubled = cost * 2
+  derive total = doubled + tax
+  derive rate = tax * 3
+  derive both = cost + rate
+  view:
+    text `${total} ${both}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&raw);
+    let [cost, doubled, total, both] = [0, 1, 2, 4].map(|i| plan.derives[i].body);
+    let reads = |code| access(&plan, code, Opcode::LoadSlot);
+    assert_eq!(reads(doubled), BTreeSet::from([0]));
+    let key = (cost.offset, cost.len);
+    assert!(plan.facts.slot_reads.borrow().contains_key(&key));
+    assert_eq!(reads(doubled), BTreeSet::from([0]));
+    // A slot of its own or a second input must not count for the first input.
+    assert_eq!(reads(total), BTreeSet::from([0, 1]));
+    assert_eq!(reads(both), BTreeSet::from([0, 1]));
+    assert_eq!(reads(doubled), BTreeSet::from([0]));
+    assert_eq!(reads(cost), BTreeSet::from([0]));
+}

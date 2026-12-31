@@ -525,7 +525,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     let held = snapshot
                         .slot(SlotsId((-1. - n) as u32), 0)
                         .map_err(|_| stale())?;
-                    args[1] = self.menu_arm(&held).ok_or_else(stale)?;
+                    let (event, arm) = self.menu_press(&held).ok_or_else(stale)?;
+                    args[0] = event;
+                    args[1] = arm;
                 }
             }
             args

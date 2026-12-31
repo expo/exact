@@ -5,6 +5,7 @@
 //! verifies an `exact new` app with each starter pattern (LLP 1116.001 D3).
 
 use crate::folder::Folder;
+use crate::vocab::hosts;
 use contract_syntax::fmt::format_canonical;
 use std::path::{Path, PathBuf};
 
@@ -995,4 +996,33 @@ fn readout_examples_pass_native_admission_without_width_warnings() {
             assert!(missing.is_empty(), "{recipe} on {host}: {missing:?}");
         }
     }
+}
+
+/// The guide's table names the hosts that have each command.
+#[test]
+fn no_host_refuses_a_command_that_the_guide_gives_it() {
+    let guide = std::fs::read_to_string(site_page("contract-grammar.md")).unwrap();
+    let table = guide.split("### Text and the clipboard").nth(1).unwrap();
+    let mut read = 0;
+    for name in hosts::json(&[])["commands"].as_array().unwrap() {
+        let name = name.as_str().unwrap();
+        let call = format!("`{name}(");
+        let row = table
+            .lines()
+            .find(|line| line.starts_with('|') && line.contains(&call));
+        let Some(given) = row.and_then(|row| row.trim_end_matches(" |").rsplit(" | ").next())
+        else {
+            continue;
+        };
+        read += 1;
+        // What follows the first sentence is about what the hosts lack.
+        let has = given.split(". ").next().unwrap();
+        for host in hosts::refused_by(&hosts::json(&[name])) {
+            assert!(
+                !has.contains(host),
+                "`{name}` is refused by {host}, and the guide says: {given}"
+            );
+        }
+    }
+    assert!(read > 40, "only {read} commands were read");
 }

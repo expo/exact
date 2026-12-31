@@ -2,7 +2,7 @@
 use super::{
     catalogue, catalogue_flags, core_product, push_rustflags, rust_archive_in, swift_hooks,
 };
-use crate::{Result, root};
+use crate::{root, Result};
 use exact_core_plan::host_facts::PRODUCTION;
 use std::path::{Path, PathBuf};
 

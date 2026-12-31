@@ -41,6 +41,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Works | Works | Works | Refused | Works | Works | Works | Works |
 | Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C++ (`app.cpp`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
 | Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
@@ -51,6 +55,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Works | Works | Works | Refused | Works | Works | Works | Works |
 | Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C++ (`app.cpp`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
 | Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
@@ -61,6 +69,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C++ (`app.cpp`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
 | Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
@@ -81,6 +93,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C++ (`app.cpp`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
 | Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
@@ -100,7 +116,11 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | TypeScript (`app.ts`) | Refused | Refused | Refused | Refused | Refused | Refused | Refused | Refused |
 | Rust (`app.rs`) | Works | Works | Works | Refused | Works | Works | Works | Works |
-| C (`app.c`) | Refused | Refused | Refused | Refused | Refused | Refused | Refused | Refused |
+| C (`app.c`) | Works | Works | Works | Refused | Works | Works | Works | Works |
+| C++ (`app.cpp`) | Works | Works | Works | Refused | Works | Works | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Refused | Works | Works | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Refused | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Refused | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Refused | Refused | Refused | Refused | Refused | Refused | Refused | Refused |
 | Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Refused | Refused | Refused | Refused |
 
@@ -111,6 +131,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Works | Works | Works | Refused | Works | Works | Works | Works |
 | Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C++ (`app.cpp`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
 | Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
@@ -121,6 +145,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C++ (`app.cpp`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
 | Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
@@ -142,6 +170,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | Rust (`app.rs`) | Works | Works | Works | Works | Works | Refused | Works | Works |
 | C (`app.c`) | Works | Works | Works | Works | Works | Refused | Works | Works |
+| C++ (`app.cpp`) | Works | Works | Works | Works | Works | Refused | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Works | Works | Refused | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Refused | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Works | Refused | Refused | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
 | Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Refused | Refused | Refused |
 
@@ -152,6 +184,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
 | C (`app.c`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
+| C++ (`app.cpp`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused |
+| Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
 | Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
@@ -170,6 +206,36 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.c` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 - `app.c` on Linux (2026-12-30): Linux desktop host services for compiled app code are not wired yet.
 - `app.c` on Windows (2026-12-30): Windows desktop host services for compiled app code are not wired yet.
+- `app.cpp` on exact test (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on macOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on iOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on watchOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Android (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Web (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Linux (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Windows (2026-12-30): C++ host services SDK is not written yet.
+- `app.zig` on exact test (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on macOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on iOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on watchOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Android (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Web (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Linux (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Windows (2026-12-30): Zig host services SDK is not written yet.
+- `app.lsr` on exact test (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on macOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on iOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on watchOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on Android (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on Web (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on Linux (2026-12-30): Laser S host services SDK is not written yet.
+- `app.blood` on exact test (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on macOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on iOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on watchOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on Web (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on Linux (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on Windows (2026-12-30): Blood host services SDK is not written yet.
 - `app.swift` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 
 ### App life
@@ -179,6 +245,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
 | C (`app.c`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
+| C++ (`app.cpp`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused |
+| Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
 | Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
@@ -197,6 +267,36 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.c` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 - `app.c` on Linux (2026-12-30): Linux desktop host services for compiled app code are not wired yet.
 - `app.c` on Windows (2026-12-30): Windows desktop host services for compiled app code are not wired yet.
+- `app.cpp` on exact test (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on macOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on iOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on watchOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Android (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Web (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Linux (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Windows (2026-12-30): C++ host services SDK is not written yet.
+- `app.zig` on exact test (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on macOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on iOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on watchOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Android (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Web (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Linux (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Windows (2026-12-30): Zig host services SDK is not written yet.
+- `app.lsr` on exact test (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on macOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on iOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on watchOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on Android (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on Web (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on Linux (2026-12-30): Laser S host services SDK is not written yet.
+- `app.blood` on exact test (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on macOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on iOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on watchOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on Web (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on Linux (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on Windows (2026-12-30): Blood host services SDK is not written yet.
 - `app.swift` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 
 ### Secrets and hardware keys
@@ -206,6 +306,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
 | Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
 | C (`app.c`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| C++ (`app.cpp`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused |
+| Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
 | Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Refused | Refused | Refused |
 
@@ -223,6 +327,32 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.c` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 - `app.c` on Linux (2026-12-30): Linux desktop host services for compiled app code are not wired yet.
 - `app.c` on Windows (2026-12-30): Windows desktop host services and TPM hardware keys are not wired yet.
+- `app.cpp` on exact test (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on macOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on iOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on watchOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Android (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Linux (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Windows (2026-12-30): C++ host services SDK is not written yet.
+- `app.zig` on exact test (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on macOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on iOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on watchOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Android (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Linux (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Windows (2026-12-30): Zig host services SDK is not written yet.
+- `app.lsr` on exact test (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on macOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on iOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on watchOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on Android (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on Linux (2026-12-30): Laser S host services SDK is not written yet.
+- `app.blood` on exact test (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on macOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on iOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on watchOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on Linux (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on Windows (2026-12-30): Blood host services SDK is not written yet.
 - `app.swift` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 
 ### App folders, picked files, assets, and watch
@@ -232,6 +362,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
 | C (`app.c`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
+| C++ (`app.cpp`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused |
+| Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
 | Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
@@ -250,6 +384,36 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.c` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 - `app.c` on Linux (2026-12-30): Linux desktop host services for compiled app code are not wired yet.
 - `app.c` on Windows (2026-12-30): Windows desktop host services for compiled app code are not wired yet.
+- `app.cpp` on exact test (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on macOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on iOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on watchOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Android (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Web (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Linux (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Windows (2026-12-30): C++ host services SDK is not written yet.
+- `app.zig` on exact test (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on macOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on iOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on watchOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Android (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Web (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Linux (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Windows (2026-12-30): Zig host services SDK is not written yet.
+- `app.lsr` on exact test (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on macOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on iOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on watchOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on Android (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on Web (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on Linux (2026-12-30): Laser S host services SDK is not written yet.
+- `app.blood` on exact test (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on macOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on iOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on watchOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on Web (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on Linux (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on Windows (2026-12-30): Blood host services SDK is not written yet.
 - `app.swift` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 
 ### Background work
@@ -259,6 +423,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
 | Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
 | C (`app.c`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| C++ (`app.cpp`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused |
+| Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
 | Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Refused | Refused | Refused |
 
@@ -276,6 +444,32 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.c` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 - `app.c` on Linux (2026-12-30): Linux desktop host services and closed-app background relaunch are not wired yet.
 - `app.c` on Windows (2026-12-30): Windows desktop host services and closed-app background relaunch are not wired yet.
+- `app.cpp` on exact test (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on macOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on iOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on watchOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Android (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Linux (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Windows (2026-12-30): C++ host services SDK is not written yet.
+- `app.zig` on exact test (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on macOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on iOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on watchOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Android (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Linux (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Windows (2026-12-30): Zig host services SDK is not written yet.
+- `app.lsr` on exact test (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on macOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on iOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on watchOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on Android (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on Linux (2026-12-30): Laser S host services SDK is not written yet.
+- `app.blood` on exact test (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on macOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on iOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on watchOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on Linux (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on Windows (2026-12-30): Blood host services SDK is not written yet.
 - `app.swift` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 
 ## Minimum OS requirements

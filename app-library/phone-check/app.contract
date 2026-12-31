@@ -3,7 +3,13 @@ type ProbeResult = {
   detail: string,
 }
 
+type ProbeLine = {
+  id: string,
+  line: string,
+}
+
 component App:
+  resource auto = runAuto() as shape ProbeLine[] else empty()
   mutation output as shape ProbeResult
   mutation bgRefreshOut as shape string
   mutation bgProcessOut as shape string
@@ -18,6 +24,10 @@ component App:
     scroll width="100%" height="100%":
       column gap=10 padding=16:
         text "Exact Step 5a Phone Check"
+        if auto.length == 0:
+          text "RUNNING AUTO PROBES..." testId="auto-running"
+        for row in auto key=row.id:
+          text row.line
         text match output { case some(v) => v.status, case none => "IDLE" } testId="status"
         text match output { case some(v) => v.detail, case none => "Tap any probe below" } testId="detail"
         if problem != "":

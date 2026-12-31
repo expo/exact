@@ -10,7 +10,7 @@
 use super::super::Result;
 use super::{DeliveryHooks, SwiftHooks};
 use exact_apple_stamp::plist::{
-    BackgroundTaskSpec, background_tasks_from_manifest, physical_slot_suffix,
+    background_tasks_from_manifest, physical_slot_suffix, BackgroundTaskSpec,
 };
 use exact_plan::TypeKind;
 use std::collections::BTreeSet;

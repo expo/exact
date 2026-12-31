@@ -1,11 +1,15 @@
 import AppKit
 
+// The list itself uses the row bit to enable Delete.
+@MainActor func macSelectionRow(_ scene: Snapshot, _ id: UInt32) -> Bool {
+  selectionState(scene, id) & (macBoundListMask | macBoundRowMask) == macBoundRowMask
+}
+
 /// Linked only with a list that has `bind=` or is a sidebar. A click on a row gives its list the
 /// keys, as in AppKit's table, unless the row leaves the focus where it is.
 @MainActor func focusMacList(_ row: SceneControlView) {
   guard let host = row.enclosingSessionView(), let scene = host.snapshot, let window = row.window,
-    selectionState(scene, row.nodeId) & macBoundRowMask != 0
-      || host.sidebarLists.holds(row.nodeId),
+    macSelectionRow(scene, row.nodeId) || host.sidebarLists.holds(row.nodeId),
     !macRetainsFocus(scene, row.nodeId)
   else { return }
   let owners = sequence(first: row as NSView, next: \.superview)
@@ -74,7 +78,7 @@ extension FlippedDocumentView {
     else { return false }
     return scene.children(scroll.nodeId).contains { child in
       ([child] + scene.children(child)).contains {
-        selectionState(scene, $0) & macBoundRowMask != 0
+        macSelectionRow(scene, $0)
       }
     }
   }
@@ -137,14 +141,7 @@ extension FlippedDocumentView {
       let flags = event.modifierFlags
       if let sidebar {
         guard let row = sidebar.move(host, event: event, text: text) else { return }
-        let frame = row.convert(row.bounds, to: clip)
-        let top = clip.bounds.minY + clip.contentInsets.top
-        let bottom = clip.bounds.maxY - clip.contentInsets.bottom
-        if frame.minY < top {
-          show(at.y + frame.minY - top)
-        } else if frame.maxY > bottom {
-          show(at.y + frame.maxY - bottom)
-        }
+        if let target = scroll.sidebarTarget(row) { show(target.y) }
         return
       }
       move(
@@ -165,5 +162,18 @@ extension FlippedDocumentView {
     if postAppNativeEvent(session, target, kind, String(key), scene) || !macCoreOffMain {
       host.take()
     }
+  }
+}
+
+extension SceneScrollView {
+  func sidebarTarget(_ row: NSView) -> CGPoint? {
+    let clip = contentView
+    let frame = row.convert(row.bounds, to: clip)
+    let top = clip.bounds.minY + clip.contentInsets.top
+    let bottom = clip.bounds.maxY - clip.contentInsets.bottom
+    let delta = frame.minY < top ? frame.minY - top : max(0, frame.maxY - bottom)
+    let at = clip.scrollPosition
+    let target = min(clip.scrollRange.height, max(0, at.y + delta))
+    return target == at.y ? nil : CGPoint(x: at.x, y: target)
   }
 }

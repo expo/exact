@@ -107,6 +107,7 @@ mod media;
 mod media_rows;
 mod menu_rows;
 mod menus;
+pub use menus::opposite as opposite_shortcut;
 mod metrics;
 mod module_sources;
 pub mod motion;
@@ -404,6 +405,8 @@ pub(crate) struct Lowerer<'a> {
     pub(crate) in_header: bool,
     /// A row that iOS shows as its bottom toolbar does.
     pub(crate) in_bottom_toolbar: bool,
+    /// The parent is a bottom toolbar row on iOS.
+    bottom_toolbar_parent: bool,
     /// The parent is a window toolbar on macOS.
     in_window_toolbar: bool,
     /// The element whose attributes are lowered has element children, which
@@ -424,6 +427,7 @@ pub(crate) struct Lowerer<'a> {
     /// while lowering a `component_use_frames.slot_arm` fill.
     site_slot_hosts: Vec<u32>,
     parents: scroll_bounds::Parents,
+    shortcut_direction: Option<std::rc::Rc<(Expr, Scope)>>,
     parent_horizontal_flex: Option<bool>,
     /// Where a native button may not be, from the nearest ancestor that says.
     pub(crate) button_context: Option<&'static str>,
@@ -464,6 +468,7 @@ struct Inside {
     menu_parent: Option<menu_rows::Parent>,
     parents: scroll_bounds::Parents,
     nav_place: routes::NavPlace,
+    shortcut_direction: Option<std::rc::Rc<(Expr, Scope)>>,
     horizontal_flex: Option<bool>,
     row_depth: u8,
     site_parent: Option<u32>,
@@ -471,6 +476,7 @@ struct Inside {
     in_radio_row: bool,
     in_header: bool,
     in_bottom_toolbar: bool,
+    bottom_toolbar_parent: bool,
     in_window_toolbar: bool,
     route_entry_var: Option<String>,
 }
@@ -611,6 +617,7 @@ fn lower_with_sites(
         in_radio_row: false,
         in_header: false,
         in_bottom_toolbar: false,
+        bottom_toolbar_parent: false,
         in_window_toolbar: false,
         element_children: false,
         row_depth: 0,
@@ -623,6 +630,7 @@ fn lower_with_sites(
         parent_horizontal_flex: Some(false),
         button_context: None,
         labels: false,
+        shortcut_direction: None,
         sizing_titles: None,
         menu_parent: None,
         nav_place: Default::default(),
@@ -1141,6 +1149,7 @@ fn lower_body<'a>(
             }
         }
     }
+    l.own_menu_captures()?;
     l.unsettle_late_properties();
     for (i, m) in root.mutations.iter().enumerate() {
         if let Some(&(Owner::Arm { tag, arm }, _)) = ex.requests.get(&m.name) {
@@ -1409,6 +1418,7 @@ impl<'a> Lowerer<'a> {
         locals: u16,
         parent_tag: Option<&str>,
     ) -> Result<(nodes::ElementStep<'n>, Inside), LowerError> {
+        let shortcut_direction = self.shortcut_direction.clone();
         let sizing_titles = self.sizing_titles.clone();
         let mut step = self
             .prepare_element(n, parent, arm, order, scope, locals, parent_tag)
@@ -1418,6 +1428,7 @@ impl<'a> Lowerer<'a> {
         {
             *known = buttons::known_face(attrs, &step.children);
         }
+        let bottom = button_spinner::toolbar(n, "bottom");
         let inside = Inside {
             svg_depth: self.svg_depth + step.enters as u32,
             positioned: step.positioned,
@@ -1429,6 +1440,7 @@ impl<'a> Lowerer<'a> {
             menu_parent: step.menu_parent,
             parents: step.parents,
             nav_place: std::mem::take(&mut step.nav_place),
+            shortcut_direction: std::mem::replace(&mut self.shortcut_direction, shortcut_direction),
             horizontal_flex: step.horizontal_flex,
             row_depth: match step.rows {
                 0 if self.row_depth == 2 && step.tag != "column" => 0,
@@ -1439,7 +1451,10 @@ impl<'a> Lowerer<'a> {
             in_radio_row: step.radio_group && step.horizontal_flex == Some(true),
             in_dl_group: parent_tag == Some("dl") && tables::is_div(step.tag),
             in_header: self.in_header || step.tag == "header",
-            in_bottom_toolbar: self.in_bottom_toolbar || button_spinner::toolbar(n, "bottom"),
+            in_bottom_toolbar: self.in_bottom_toolbar || bottom,
+            bottom_toolbar_parent: bottom
+                && step.tag == "row"
+                && matches!(n, Node::Element { attrs, .. } if menu_rows::literal(attrs, "role") == Some("toolbar")),
             in_window_toolbar: step.tag == "row" && button_spinner::toolbar(n, "window"),
             route_entry_var: None,
         };
@@ -1453,6 +1468,7 @@ impl<'a> Lowerer<'a> {
         swap(&mut self.svg_depth, &mut inside.svg_depth);
         swap(&mut self.parent_positioned, &mut inside.positioned);
         swap(&mut self.button_context, &mut inside.button_context);
+        swap(&mut self.shortcut_direction, &mut inside.shortcut_direction);
         swap(&mut self.sizing_titles, &mut inside.sizing_titles);
         swap(&mut self.labels, &mut inside.labels);
         swap(&mut self.menu_parent, &mut inside.menu_parent);
@@ -1468,6 +1484,10 @@ impl<'a> Lowerer<'a> {
         swap(&mut self.in_dl_group, &mut inside.in_dl_group);
         swap(&mut self.in_header, &mut inside.in_header);
         swap(&mut self.in_bottom_toolbar, &mut inside.in_bottom_toolbar);
+        swap(
+            &mut self.bottom_toolbar_parent,
+            &mut inside.bottom_toolbar_parent,
+        );
         swap(&mut self.in_window_toolbar, &mut inside.in_window_toolbar);
         swap(&mut self.route_entry_var, &mut inside.route_entry_var);
     }

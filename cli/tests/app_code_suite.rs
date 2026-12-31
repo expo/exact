@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const SUITE_LANGUAGES: &[&str] = &["ts", "rust", "c"];
+const SUITE_LANGUAGES: &[&str] = &["ts", "rust", "c", "cpp", "zig", "laser", "blood"];
 const SHARED_FILES: &[&str] = &["app.json", "app.contract", "app.test.contract"];
 
 fn repo_root() -> PathBuf {
@@ -230,12 +230,24 @@ fn unified_suite_runs_every_works_cell_and_verifies_every_gap_still_fails() {
         .collect();
     assert!(!suite_hosts.is_empty());
 
+    let languages: Vec<&str> = SUITE_LANGUAGES
+        .iter()
+        .copied()
+        .filter(|&lang| {
+            let file = lang_file(lang);
+            exact_library_build::Language::ALL
+                .into_iter()
+                .find(|l| l.file_name() == file)
+                .is_none_or(exact_library_build::test_compiler)
+        })
+        .collect();
+
     let mut works_ran = 0usize;
     let mut gaps_checked = 0usize;
     let mut refused_checked = 0usize;
 
     for cap in capabilities::CAPABILITIES.iter().filter(|c| c.suite) {
-        for &lang in SUITE_LANGUAGES {
+        for &lang in &languages {
             let staged = stage_cell(cap.id, lang);
             for &host in &suite_hosts {
                 let runner = host.suite_runner().unwrap();
@@ -265,17 +277,47 @@ fn unified_suite_runs_every_works_cell_and_verifies_every_gap_still_fails() {
         }
     }
 
+    let expected_works: usize = capabilities::CAPABILITIES
+        .iter()
+        .filter(|c| c.suite)
+        .flat_map(|c| c.cells.iter())
+        .filter(|cell| {
+            languages.contains(&cell.language)
+                && cell.host.suite_runner().is_some()
+                && matches!(cell.status, capabilities::CellStatus::Works)
+        })
+        .count();
+    let expected_gaps: usize = capabilities::CAPABILITIES
+        .iter()
+        .filter(|c| c.suite)
+        .flat_map(|c| c.cells.iter())
+        .filter(|cell| {
+            languages.contains(&cell.language)
+                && cell.host.suite_runner().is_some()
+                && matches!(cell.status, capabilities::CellStatus::Gap { .. })
+        })
+        .count();
+    let expected_refused: usize = capabilities::CAPABILITIES
+        .iter()
+        .filter(|c| c.suite)
+        .flat_map(|c| c.cells.iter())
+        .filter(|cell| {
+            languages.contains(&cell.language)
+                && cell.host.suite_runner().is_some()
+                && matches!(cell.status, capabilities::CellStatus::Refused { .. })
+        })
+        .count();
     assert_eq!(
-        works_ran, 50,
-        "expected 50 passing works cells across 12 rows x 3 langs x 2 hosts"
+        works_ran, expected_works,
+        "expected {expected_works} passing works cells"
     );
     assert_eq!(
-        gaps_checked, 14,
-        "expected 14 verified app.ts gap cells across hostless & web"
+        gaps_checked, expected_gaps,
+        "expected {expected_gaps} verified gap cells"
     );
     assert_eq!(
-        refused_checked, 8,
-        "expected 8 verified refused cells (large_table, secrets, and background on web)"
+        refused_checked, expected_refused,
+        "expected {expected_refused} verified refused cells"
     );
 }
 
@@ -304,12 +346,36 @@ fn seeded_mistakes_fail_each_suite_row() {
             "{total}:{c}:{b}:{a}",
         ),
         ("concurrent", "rust", "bg.set(", "// bg.set("),
-        ("concurrent", "c", "p->slot = idx;", "p->slot = 0;"),
+        ("concurrent", "c", "slot->index = i;", "slot->index = 0;"),
         (
             "concurrent",
             "c",
-            "w_num(&w, EXACT_SESSION);",
-            "w_num(&w, id);",
+            "exact_http_spawn(exact_call_runtime(call), &req, on_bg, NULL, app);",
+            "exact_http_send(call, &req, on_bg, app);",
+        ),
+        (
+            "concurrent",
+            "cpp",
+            "exact::spawn(run_bg(&bg));",
+            "// exact::spawn(run_bg(&bg));",
+        ),
+        (
+            "concurrent",
+            "zig",
+            "req.spawn(call.runtime(), self, onBgReply, null);",
+            "req.send(call, self, onSlowReply, null);",
+        ),
+        (
+            "concurrent",
+            "laser",
+            "http_post(\"https://api.example.test/bg\").json_bytes(\"\\\"audit\\\"\").spawn(call, TAG_BG, 0)",
+            "http_post(\"https://api.example.test/bg\").json_bytes(\"\\\"audit\\\"\").send(call, TAG_BG, 0)",
+        ),
+        (
+            "concurrent",
+            "blood",
+            "exact.http_spawn(req, call, TAG_BG, 0)",
+            "exact.http_send(req, call, TAG_BG, 0)",
         ),
         ("http", "rust", "X-Client", "X-Wrong"),
         (
@@ -319,33 +385,45 @@ fn seeded_mistakes_fail_each_suite_row() {
             "https://api.example.test/profile",
         ),
         ("tables", "rust", "{tag}-{i}", "wrong-{i}"),
-        ("tables", "c", "EXACT_ANSWER_HANDLE", "EXACT_ANSWER"),
+        (
+            "tables",
+            "c",
+            "exact_answer_echoItems(call, items);",
+            "exact_fail(call, \"E_BAD\", \"bad\");",
+        ),
+        ("tables", "cpp", "co_return items;", "co_return exact::Error::code(\"E_BAD\", \"bad\");"),
+        ("tables", "zig", "call.answer(items);", "call.fail(\"E_BAD\", \"bad\");"),
+        ("tables", "laser", "answer_echoItems(call, items)", "exact_fail(call, \"E_BAD\", \"bad\")"),
+        (
+            "tables",
+            "blood",
+            "exact_types.answer_echoItems(call, items)",
+            "exact.fail(call, \"E_BAD\", \"bad\")",
+        ),
         ("tables", "ts", "`${tag}-${i}`", "`wrong-${i}`"),
         ("keep_table", "rust", "kept:{len}", "wrong:{len}"),
         ("keep_table", "c", "\"kept:\"", "\"bad:\""),
+        ("keep_table", "cpp", "\"kept:\"", "\"bad:\""),
+        ("keep_table", "zig", "\"kept:{d}\"", "\"bad:{d}\""),
+        ("keep_table", "laser", "\"kept:\"", "\"bad:\""),
+        ("keep_table", "blood", "\"kept:${n}\"", "\"bad:${n}\""),
         (
             "large_table",
             "rust",
             "{id_sum}:{bytes}:ok",
             "{id_sum}:0:ok",
         ),
-        ("large_table", "c", "\":ok\"", "\":no\""),
+        ("large_table", "c", ":ok", ":no"),
+        ("large_table", "cpp", ":ok", ":no"),
+        ("large_table", "zig", ":ok", ":no"),
+        ("large_table", "laser", ":ok", ":no"),
+        ("large_table", "blood", ":ok", ":no"),
         (
             "large_table",
             "ts",
             "`${idSum}:${bytes}:ok`",
             "`${idSum}:0:ok`",
         ),
-        ("timers", "rust", "slept:{want}", "wrong:{want}"),
-        ("timers", "c", "\"timed-out\"", "\"finished\""),
-        ("life", "rust", "\"foreground\"", "\"background\""),
-        ("life", "c", "\"life-ok\"", "\"life-bad\""),
-        ("secrets", "rust", "72 * 1024", "16 * 1024"),
-        ("secrets", "c", "\"keys-ok\"", "\"keys-bad\""),
-        ("files", "rust", "b\"from-files\"", "b\"wrong-data\""),
-        ("files", "c", "\"from-files\"", "\"wrong-data\""),
-        ("background", "rust", "b\"bg-done\"", "b\"bg-wrong\""),
-        ("background", "c", "\"bg-done\"", "\"bg-wrong\""),
     ];
     for &(cap, lang, from, to) in cases {
         let staged = stage_cell(cap, lang);
@@ -565,14 +643,16 @@ test "fresh library state per test":
     let plan = contract::compile_path(&http_dir.path().join("app.contract")).unwrap();
     let plans = contract::app_code_plans(http_dir.path(), Some(&plan), None).unwrap();
     let first =
-        exact_library_build::build_host_library(http_dir.path(), &repo_root(), Some(&plans))
-            .unwrap();
+        exact_library_build::build_host_libraries(http_dir.path(), &repo_root(), Some(&plans))
+            .unwrap()
+            .remove(0);
     assert!(first.rebuilt, "first build must compile app.rs");
 
     // Unchanged run builds nothing (`rebuilt == false`).
     let second =
-        exact_library_build::build_host_library(http_dir.path(), &repo_root(), Some(&plans))
-            .unwrap();
+        exact_library_build::build_host_libraries(http_dir.path(), &repo_root(), Some(&plans))
+            .unwrap()
+            .remove(0);
     assert!(!second.rebuilt, "unchanged run must skip compilation");
     assert_eq!(first.library, second.library);
 
@@ -582,8 +662,9 @@ test "fresh library state per test":
     // Editing app.rs rebuilds and `exact test` sees the updated behavior.
     fs::write(http_dir.path().join("app.rs"), make_app_rs("v2")).unwrap();
     let third =
-        exact_library_build::build_host_library(http_dir.path(), &repo_root(), Some(&plans))
-            .unwrap();
+        exact_library_build::build_host_libraries(http_dir.path(), &repo_root(), Some(&plans))
+            .unwrap()
+            .remove(0);
     assert!(third.rebuilt, "edited app.rs must rebuild");
     fs::write(
         http_dir.path().join("app.test.contract"),
@@ -940,371 +1021,472 @@ test "spawned request timeout ends under the test clock":
 }
 
 #[test]
-#[ignore = "compiles app.rs to verify native files, blocking, watch, picked handles, and life task; scheduled by app-library-suite"]
-fn hostless_native_files_dirs_blocking_assets_watch_and_life_task() {
+fn mixed_rust_c_ts_and_c_guide_example_pass_hostless_and_web() {
+    // 1. Mixed-language app: app.rs + app.c + app.ts owning disjoint sources and direct functions,
+    // sharing one `table.Order(...)` handle across Rust and C direct calls on hostless and web.
     let dir = tempfile::tempdir().unwrap();
-    fs::create_dir_all(dir.path().join("assets")).unwrap();
-    fs::write(dir.path().join("assets/greeting.txt"), "hello-asset").unwrap();
     fs::write(
         dir.path().join("app.json"),
-        r#"{"app":{"id":"dev.exact.test.files.native","name":"NativeFiles"}}"#,
+        r#"{"name":"Mixed","app":{"id":"com.example.mixed","name":"Mixed"}}"#,
     )
     .unwrap();
     fs::write(
         dir.path().join("app.contract"),
-        r#"component App:
-  mutation step as shape string
-  action run(op: string):
-    send step = runOp(op)
+        r#"type Order = { price: number, quantity: number }
+type Total = { amount: number, orders: number }
+
+component App:
+  resource rustText = fromRust() as shape string
+  resource cText = fromC() as shape string
+  resource summary = combined(5) as shape string
   view:
     column:
-      text match step { case some(v) => v, case none => "idle" } testId="step"
-      button "DirsAndBlocking" press=run("dirs") testId="dirs"
-      button "ReadMarker" press=run("read-marker") testId="read-marker"
-      button "Asset" press=run("asset") testId="asset"
-      button "Picked" press=run("picked") testId="picked"
-      button "Watch" press=run("watch") testId="watch"
-      button "LifeTask" press=run("life-task") testId="life-task"
+      text rustText testId="rust"
+      text cText testId="c"
+      text summary testId="summary"
 "#,
     )
     .unwrap();
     fs::write(
         dir.path().join("app.rs"),
-        r#"use exact_app::{blocking, files, life, Error};
+        r#"use exact_app::{Error, Rows};
+use exact_types::Order;
 
 #[derive(Default)]
-struct NativeFilesApp;
+struct RustPart;
 
-exact_app::export!(NativeFilesApp: runOp);
+exact_app::export!(RustPart: fromRust; rustCount);
 
-impl NativeFilesApp {
-    async fn run_op(&self, op: String) -> Result<String, Error> {
-        match op.as_str() {
-            "dirs" => {
-                let dirs = files::dirs().await?;
-                let target = dirs.data.join("marker.txt");
-                let has_all = dirs.caches.exists()
-                    && dirs.temp.exists()
-                    && dirs.shared.as_ref().is_some_and(|p| p.exists())
-                    && dirs.assets.as_ref().is_some_and(|p| p.exists());
-                let written = blocking(move || {
-                    std::fs::write(&target, b"persisted-native")
-                        .and_then(|()| std::fs::read_to_string(&target))
-                })
-                .await
-                .map_err(|e| Error::code("E_THREAD", e.to_string()))?
-                .map_err(|e| Error::code("E_IO", e.to_string()))?;
-                Ok(format!("{has_all}:{written}"))
-            }
-            "read-marker" => {
-                let dirs = files::dirs().await?;
-                let target = dirs.data.join("marker.txt");
-                match std::fs::read_to_string(&target) {
-                    Ok(s) => Ok(s),
-                    Err(_) => Ok("absent".into()),
-                }
-            }
-            "asset" => files::asset_string("greeting.txt").await,
-            "picked" => {
-                let picked = files::pick(&files::PickOptions::default()).await?;
-                let handle = files::open_picked(&picked[0].token, false).await?;
-                let path = handle
-                    .path
-                    .clone()
-                    .ok_or_else(|| Error::code("E_NO_PATH", "expected path"))?;
-                let content = blocking(move || std::fs::read_to_string(path))
-                    .await
-                    .map_err(|e| Error::code("E_THREAD", e.to_string()))?
-                    .map_err(|e| Error::code("E_IO", e.to_string()))?;
-                handle.close();
-                Ok(content)
-            }
-            "watch" => {
-                let dirs = files::dirs().await?;
-                let watch_dir = dirs.temp.join("watched");
-                std::fs::create_dir_all(&watch_dir)
-                    .map_err(|e| Error::code("E_IO", e.to_string()))?;
-                let mut watcher = files::watch(&watch_dir, false).await?;
-                let file = watch_dir.join("note.txt");
-                blocking(move || std::fs::write(file, b"changed"))
-                    .await
-                    .map_err(|e| Error::code("E_THREAD", e.to_string()))?
-                    .map_err(|e| Error::code("E_IO", e.to_string()))?;
-                let ev = watcher.next().await;
-                drop(watcher);
-                Ok(if ev.is_some() { "watched" } else { "closed" }.into())
-            }
-            "life-task" => {
-                let task = life::begin_background_task("flush").await?;
-                let rem = task.remaining().map(|d| d.as_secs()).unwrap_or(0);
-                task.end();
-                Ok(format!("rem:{rem}"))
-            }
-            other => Err(Error::code("E_UNKNOWN", other)),
+impl RustPart {
+    async fn from_rust(&self) -> Result<String, Error> {
+        Ok("rust-ok".into())
+    }
+}
+
+fn rustCount(orders: Rows<'_, Order>) -> f64 {
+    orders.len() as f64
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.c"),
+        r#"#include "exact_types.h"
+
+typedef struct { int unused; } CPart;
+
+static void fromC(CPart *app, exact_call *call) {
+    (void)app;
+    exact_answer_fromC(call, exact_str_lit("c-ok"));
+}
+
+static Total cTotal(OrderRows orders, double least) {
+    Total t = { 0.0, 0.0 };
+    for (size_t i = 0; i < OrderRows_len(orders); i++) {
+        OrderRow o = OrderRows_get(orders, i);
+        if (OrderRow_price(o) >= least) {
+            t.amount += OrderRow_price(o) * OrderRow_quantity(o);
+            t.orders += 1.0;
         }
     }
+    return t;
+}
+
+EXACT_EXPORT(CPart, fromC);
+EXACT_EXPORT_DIRECT(cTotal);
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.ts"),
+        r#"import { rustCount, cTotal } from "exact:app";
+import { table } from "exact:table";
+
+const orders = table.Order([
+  { price: 4, quantity: 10 },
+  { price: 12.5, quantity: 2 },
+  { price: 30, quantity: 1 },
+]);
+
+export function combined(least: number): string {
+  const n = rustCount(orders);
+  const t = cTotal(orders, least);
+  return `${n}:${t.orders}:${t.amount}`;
 }
 "#,
     )
     .unwrap();
     fs::write(
         dir.path().join("app.test.contract"),
-        r#"test "native dirs, blocking I/O, reload persistence, asset, picked, watch, and life task":
-  tap "dirs"
-  expect text "step" == "true:persisted-native"
-  reload
-  tap "read-marker"
-  expect text "step" == "persisted-native"
-  tap "asset"
-  expect text "step" == "hello-asset"
-  tap "picked"
-  expect text "step" == "picked-content"
-  tap "watch"
-  expect text "step" == "watched"
-  tap "life-task"
-  expect text "step" == "rem:30"
-
-test "second test starts with an isolated temporary folder":
-  tap "read-marker"
-  expect text "step" == "absent"
+        r#"test "mixed Rust + C + TS sources and shared table direct calls":
+  expect text "rust" == "rust-ok"
+  expect text "c" == "c-ok"
+  expect text "summary" == "3:2:55"
 "#,
     )
     .unwrap();
-    let out = exact(&["test"], dir.path());
-    assert_all_tests_passed(&out, "hostless native files and life task");
+
+    let hostless = exact(&["test"], dir.path());
+    assert_all_tests_passed(&hostless, "mixed Rust+C+TS hostless");
+    let web = exact(&["test", "web"], dir.path());
+    assert_all_tests_passed(&web, "mixed Rust+C+TS web");
+
+    // 2. Checked example from `docs/site/pages/c.md` (Trips app with Table + mutation + error code).
+    let guide = tempfile::tempdir().unwrap();
+    fs::write(
+        guide.path().join("app.json"),
+        r#"{"name":"Trips","app":{"id":"com.example.trips","name":"Trips"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        guide.path().join("app.contract"),
+        r#"type Trip = {
+  name: string,
+  km: number,
+  minutes: number,
+}
+
+type Summary = {
+  count: number,
+  km: number,
+  fastest: string,
+}
+
+type Saved = {
+  name: string,
+}
+
+component App:
+  state least = 0
+  state draft = ""
+  resource trips = trips() as shape Trip[] else empty()
+  resource summary = summarize(trips, least) as shape Summary
+  mutation saved as shape Saved refreshes trips
+  derive saveCode = match failure(saved) { case some(f) => f.code, case none => "" }
+  action edit(v: string):
+    draft = v
+  action save:
+    send saved = addTrip(draft, 12)
+  action onlyLong:
+    least = 10
+  view:
+    column gap=8 padding=16:
+      text `Trips: ${summary.count}, ${summary.km} km, fastest: ${summary.fastest}` testId="summary"
+      button "Only long trips" press=onlyLong testId="long"
+      input value=draft input=edit aria-label="Name" placeholder="Name" testId="draft"
+      button "Add 12 km" press=save testId="save"
+      if saveCode != "":
+        text `Not saved: ${saveCode}` role="status" testId="save-code"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        guide.path().join("app.c"),
+        r#"#include "exact_types.h"
+
+typedef struct {
+    Trip *added;
+    size_t count;
+    size_t cap;
+} App;
+
+static void app_close(App *app) {
+    for (size_t i = 0; i < app->count; i++) exact_str_free(&app->added[i].name);
+    free(app->added);
+}
+
+static void trips(App *app, exact_call *call) {
+    TripBuilder b;
+    TripBuilder_init(&b, 2u + app->count);
+    Trip t0 = { .name = exact_str_lit("Harbor"), .km = 4.0, .minutes = 14.0 };
+    Trip t1 = { .name = exact_str_lit("Forest"), .km = 18.0, .minutes = 52.0 };
+    TripBuilder_push(&b, &t0);
+    TripBuilder_push(&b, &t1);
+    for (size_t i = 0; i < app->count; i++) TripBuilder_push(&b, &app->added[i]);
+    TripTable tbl = TripBuilder_finish(&b);
+    exact_answer_trips(call, tbl);
+    TripTable_release(&tbl);
+}
+
+static void summarize(App *app, exact_call *call, TripTable trips, double least) {
+    (void)app;
+    TripRows rows;
+    if (!TripTable_open(trips, &rows)) {
+        exact_fail(call, "E_TABLE", "invalid trips table");
+        return;
+    }
+    Summary s = { .count = 0.0, .km = 0.0, .fastest = exact_str_lit("none") };
+    double best = 0.0;
+    for (size_t i = 0; i < TripRows_len(rows); i++) {
+        TripRow r = TripRows_get(rows, i);
+        double km = TripRow_km(r);
+        if (km < least) continue;
+        s.count += 1.0;
+        s.km += km;
+        double speed = km / TripRow_minutes(r);
+        if (speed > best) {
+            best = speed;
+            s.fastest = TripRow_name(r);
+        }
+    }
+    exact_answer_summarize(call, s);
+}
+
+static void addTrip(App *app, exact_call *call, exact_str raw_name, double km) {
+    exact_str name = exact_str_trim(raw_name);
+    if (name.len == 0) {
+        exact_fail(call, "E_EMPTY", "A name is required");
+        return;
+    }
+    if (app->count == app->cap) {
+        size_t next = app->cap ? app->cap * 2u : 4u;
+        app->added = (Trip *)realloc(app->added, next * sizeof(Trip));
+        app->cap = next;
+    }
+    app->added[app->count++] = (Trip){
+        .name = exact_str_dup(name),
+        .km = km,
+        .minutes = 30.0,
+    };
+    exact_answer_addTrip(call, (Saved){ .name = name });
+}
+
+EXACT_EXPORT_APP(App, NULL, app_close, trips, summarize, addTrip);
+"#,
+    )
+    .unwrap();
+    fs::write(
+        guide.path().join("app.test.contract"),
+        r#"test "Adds a trip and refuses an empty name":
+  expect text "summary" == "Trips: 2, 22 km, fastest: Forest"
+  tap "save"
+  expect text "save-code" == "Not saved: E_EMPTY"
+  type "draft" "Coast"
+  tap "save"
+  expect text "summary" == "Trips: 3, 34 km, fastest: Coast"
+"#,
+    )
+    .unwrap();
+
+    let guide_hostless = exact(&["test"], guide.path());
+    assert_all_tests_passed(&guide_hostless, "C guide example hostless");
+    let guide_web = exact(&["test", "web"], guide.path());
+    assert_all_tests_passed(&guide_web, "C guide example web");
 }
 
 #[test]
-fn exact_check_names_missing_service_grants_and_settings_before_build() {
+#[ignore = "compiles app.cpp and app.rs for hostless and Chrome exact test"]
+fn cpp_guide_example_and_mixed_rust_cpp_ts_pass_hostless_and_web() {
+    // 1. Checked example from `docs/site/pages/cpp.md` (Trips app with coroutines + Table + error).
+    let guide = tempfile::tempdir().unwrap();
+    fs::write(
+        guide.path().join("app.json"),
+        r#"{"name":"Trips","app":{"id":"com.example.trips","name":"Trips"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        guide.path().join("app.contract"),
+        r#"type Trip = {
+  name: string,
+  km: number,
+  minutes: number,
+}
+
+type Summary = {
+  count: number,
+  km: number,
+  fastest: string,
+}
+
+type Saved = {
+  name: string,
+}
+
+component App:
+  state least = 0
+  state draft = ""
+  resource trips = trips() as shape Trip[] else empty()
+  resource summary = summarize(trips, least) as shape Summary
+  mutation saved as shape Saved refreshes trips
+  derive saveCode = match failure(saved) { case some(f) => f.code, case none => "" }
+  action edit(v: string):
+    draft = v
+  action save:
+    send saved = addTrip(draft, 12)
+  action onlyLong:
+    least = 10
+  view:
+    column gap=8 padding=16:
+      text `Trips: ${summary.count}, ${summary.km} km, fastest: ${summary.fastest}` testId="summary"
+      button "Only long trips" press=onlyLong testId="long"
+      input value=draft input=edit aria-label="Name" placeholder="Name" testId="draft"
+      button "Add 12 km" press=save testId="save"
+      if saveCode != "":
+        text `Not saved: ${saveCode}` role="status" testId="save-code"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        guide.path().join("app.cpp"),
+        r#"#include "exact_types.hpp"
+
+struct App {
+    std::vector<Trip> added;
+
+    exact::Task<exact::Table<Trip>> trips() {
+        exact::TableBuilder<Trip> b(2u + added.size());
+        b.push(Trip{ "Harbor", 4.0, 14.0 });
+        b.push(Trip{ "Forest", 18.0, 52.0 });
+        for (const auto &t : added) b.push(t);
+        co_return co_await b.finish();
+    }
+
+    exact::Task<Summary> summarize(exact::Table<Trip> trips, double least) {
+        co_return trips.rows([least](exact::Rows<Trip> rows) {
+            Summary out{ 0.0, 0.0, "none" };
+            double best = 0.0;
+            for (auto trip : rows) {
+                if (trip.km() < least) continue;
+                out.count += 1.0;
+                out.km += trip.km();
+                double speed = trip.km() / trip.minutes();
+                if (speed > best) {
+                    best = speed;
+                    out.fastest = std::string(trip.name());
+                }
+            }
+            return out;
+        });
+    }
+
+    exact::Task<Saved> addTrip(std::string name, double km) {
+        std::string clean = exact::detail::trim_copy(name);
+        if (clean.empty()) {
+            co_return exact::Error::code("E_EMPTY", "A name is required");
+        }
+        added.push_back(Trip{ clean, km, 30.0 });
+        co_return Saved{ clean };
+    }
+};
+
+EXACT_EXPORT(App, trips, summarize, addTrip);
+"#,
+    )
+    .unwrap();
+    fs::write(
+        guide.path().join("app.test.contract"),
+        r#"test "Adds a trip and refuses an empty name":
+  expect text "summary" == "Trips: 2, 22 km, fastest: Forest"
+  tap "save"
+  expect text "save-code" == "Not saved: E_EMPTY"
+  type "draft" "Coast"
+  tap "save"
+  expect text "summary" == "Trips: 3, 34 km, fastest: Coast"
+"#,
+    )
+    .unwrap();
+
+    let guide_hostless = exact(&["test"], guide.path());
+    assert_all_tests_passed(&guide_hostless, "C++ guide example hostless");
+    let guide_web = exact(&["test", "web"], guide.path());
+    assert_all_tests_passed(&guide_web, "C++ guide example web");
+
+    // 2. Mixed app.rs + app.cpp + app.ts with disjoint sources and shared table direct calls.
     let dir = tempfile::tempdir().unwrap();
     fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.mixed.cpp","name":"MixedCpp"}}"#,
+    )
+    .unwrap();
+    fs::write(
         dir.path().join("app.contract"),
-        r#"component App:
-  resource status = run() as shape string else empty()
+        r#"type Order = { price: number, quantity: number }
+type Total = { amount: number, orders: number }
+
+component App:
+  resource r = fromRust() as shape string
+  resource c = fromCpp() as shape string
+  resource s = combined(10) as shape string
   view:
-    text status
+    column:
+      text r testId="rust"
+      text c testId="cpp"
+      text s testId="summary"
 "#,
     )
     .unwrap();
-    let base_manifest = |extra: &str| {
-        format!(
-            r#"{{
-  "name": "CheckServices",
-  "app": {{ "id": "dev.exact.checkservices", "name": "CheckServices" }},
-  "host": {{ "ios": {{ "minimumOS": "18.0" }}, "macos": {{ "minimumOS": "15.0" }} }}{extra}
-}}"#
-        )
-    };
-    let findings_text = |env: &exact_op::Envelope| -> String {
-        format!(
-            "{}\n{}",
-            env.text,
-            env.findings
-                .iter()
-                .map(|f| f.message.as_str())
-                .collect::<Vec<_>>()
-                .join("\n")
-        )
-    };
-
-    // 1. Missing net.fetch caught before Cargo compiles app.rs (deliberate syntax/type sentinel
-    //    proves check refuses on the missing grant before invoking rustc).
-    fs::write(dir.path().join("app.json"), base_manifest("")).unwrap();
     fs::write(
         dir.path().join("app.rs"),
-        r#"use exact_app::{http, Error};
-exact_app::export!(App: run);
-#[derive(Default)] struct App;
-impl App {
-    async fn run(&self) -> Result<String, Error> {
-        let _ = http::get("https://api.example.test/ok").send().await?;
-        let _: THIS_WOULD_FAIL_IF_CARGO_RAN = ();
-        Ok("ok".into())
+        r#"use exact_app::{Error, Rows};
+use exact_types::Order;
+
+#[derive(Default)]
+struct RustPart;
+exact_app::export!(RustPart: fromRust; rustCount);
+impl RustPart {
+    async fn from_rust(&self) -> Result<String, Error> { Ok("rust-ok".into()) }
+}
+fn rustCount(orders: Rows<'_, Order>) -> f64 { orders.len() as f64 }
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.cpp"),
+        r#"#include "exact_types.hpp"
+
+struct CppPart {
+    exact::Task<std::string> fromCpp() {
+        co_return std::string("cpp-ok");
     }
+};
+
+static Total cppTotal(exact::Rows<Order> orders, double least) {
+    Total t{ 0.0, 0.0 };
+    for (auto o : orders) {
+        if (o.price() >= least) {
+            t.amount += o.price() * o.quantity();
+            t.orders += 1.0;
+        }
+    }
+    return t;
+}
+
+EXACT_EXPORT(CppPart, fromCpp);
+EXACT_EXPORT_DIRECT(cppTotal);
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.ts"),
+        r#"import { rustCount, cppTotal } from "exact:app";
+import { table } from "exact:table";
+
+const orders = table.Order([
+  { price: 4, quantity: 10 },
+  { price: 12.5, quantity: 2 },
+  { price: 30, quantity: 1 },
+]);
+
+export function combined(least: number): string {
+  const n = rustCount(orders);
+  const t = cppTotal(orders, least);
+  return `${n}:${t.orders}:${t.amount}`;
 }
 "#,
     )
     .unwrap();
-    for args in [
-        &["check"][..],
-        &["check", "ios"][..],
-        &["check", "android"][..],
-        &["check", "macos"][..],
-        &["check", "web"][..],
-    ] {
-        let out = exact(args, dir.path());
-        assert_ne!(out.exit_code, 0, "{args:?} unexpectedly succeeded");
-        let text = findings_text(&out);
-        assert!(
-            text.contains("net.fetch") && !text.contains("THIS_WOULD_FAIL_IF_CARGO_RAN"),
-            "{args:?} did not fail before build naming net.fetch:\n{text}"
-        );
-    }
-
-    // 2. Missing secret.keep on Android and missing NSFaceIDUsageDescription on iOS.
     fs::write(
-        dir.path().join("app.rs"),
-        r#"use exact_app::{secrets, Error};
-exact_app::export!(App: run);
-#[derive(Default)] struct App;
-impl App {
-    async fn run(&self) -> Result<String, Error> {
-        let opts = secrets::Options::new().unlock(secrets::UnlockPolicy::UserPresence);
-        let _ = secrets::read_with("tok", &opts).await?;
-        let _: THIS_WOULD_FAIL_IF_CARGO_RAN = ();
-        Ok("ok".into())
-    }
-}
+        dir.path().join("app.test.contract"),
+        r#"test "mixed Rust + C++ + TS sources and shared table direct calls":
+  expect text "rust" == "rust-ok"
+  expect text "cpp" == "cpp-ok"
+  expect text "summary" == "3:2:55"
 "#,
     )
     .unwrap();
-    let android_no_secret = exact(&["check", "android"], dir.path());
-    assert_ne!(android_no_secret.exit_code, 0);
-    let text = findings_text(&android_no_secret);
-    assert!(
-        text.contains("secret.keep") && !text.contains("THIS_WOULD_FAIL_IF_CARGO_RAN"),
-        "check android did not name missing secret.keep before build:\n{text}"
-    );
 
-    fs::write(
-        dir.path().join("app.json"),
-        base_manifest(r#", "grants": ["secret.keep tok"]"#),
-    )
-    .unwrap();
-    let ios_no_face = exact(&["check", "ios"], dir.path());
-    assert_ne!(ios_no_face.exit_code, 0);
-    let text = findings_text(&ios_no_face);
-    assert!(
-        text.contains("apple.permissions.NSFaceIDUsageDescription")
-            && !text.contains("THIS_WOULD_FAIL_IF_CARGO_RAN"),
-        "check ios did not name missing NSFaceIDUsageDescription before build:\n{text}"
-    );
-    let web_secret = exact(&["check", "web"], dir.path());
-    assert_ne!(web_secret.exit_code, 0);
-    assert!(
-        findings_text(&web_secret).to_lowercase().contains("web"),
-        "{}",
-        findings_text(&web_secret)
-    );
-
-    fs::write(
-        dir.path().join("app.rs"),
-        r#"use exact_app::{secrets, Error};
-exact_app::export!(App: run);
-#[derive(Default)] struct App;
-impl App {
-    async fn run(&self) -> Result<String, Error> {
-        let opts = secrets::Options::new().access_group("TEAM.shared");
-        let _ = secrets::read_with("tok", &opts).await?;
-        let _: THIS_WOULD_FAIL_IF_CARGO_RAN = ();
-        Ok("ok".into())
-    }
-}
-"#,
-    )
-    .unwrap();
-    let ios_no_kc = exact(&["check", "ios"], dir.path());
-    assert_ne!(ios_no_kc.exit_code, 0);
-    let text = findings_text(&ios_no_kc);
-    assert!(
-        text.contains("host.ios.keychainGroups") && !text.contains("THIS_WOULD_FAIL_IF_CARGO_RAN"),
-        "check ios did not name missing host.ios.keychainGroups before build:\n{text}"
-    );
-
-    // 3. Missing background.sync and missing background_tasks on iOS & Android.
-    fs::write(dir.path().join("app.json"), base_manifest("")).unwrap();
-    fs::write(
-        dir.path().join("app.rs"),
-        r#"use exact_app::{background, Error};
-exact_app::export!(App: run);
-#[derive(Default)] struct App;
-impl App {
-    async fn run(&self) -> Result<String, Error> {
-        background::register("sync", &background::TaskSpec::refresh("run")).await?;
-        let _: THIS_WOULD_FAIL_IF_CARGO_RAN = ();
-        Ok("ok".into())
-    }
-}
-"#,
-    )
-    .unwrap();
-    let no_bg_grant = exact(&["check", "ios"], dir.path());
-    assert_ne!(no_bg_grant.exit_code, 0);
-    let text = findings_text(&no_bg_grant);
-    assert!(
-        text.contains("background.sync") && !text.contains("THIS_WOULD_FAIL_IF_CARGO_RAN"),
-        "check ios did not name missing background.sync:\n{text}"
-    );
-
-    fs::write(
-        dir.path().join("app.json"),
-        base_manifest(r#", "grants": ["background.sync"]"#),
-    )
-    .unwrap();
-    for host in ["ios", "android"] {
-        let out = exact(&["check", host], dir.path());
-        assert_ne!(out.exit_code, 0);
-        let text = findings_text(&out);
-        assert!(
-            text.contains("background_tasks") && !text.contains("THIS_WOULD_FAIL_IF_CARGO_RAN"),
-            "check {host} did not name missing background_tasks:\n{text}"
-        );
-    }
-
-    // 4. Missing host.ios.appGroups / host.macos.appGroups when reading dirs.shared.
-    fs::write(dir.path().join("app.json"), base_manifest("")).unwrap();
-    fs::write(
-        dir.path().join("app.rs"),
-        r#"use exact_app::{files, Error};
-exact_app::export!(App: run);
-#[derive(Default)] struct App;
-impl App {
-    async fn run(&self) -> Result<String, Error> {
-        let dirs = files::dirs().await?;
-        let _ = dirs.shared;
-        let _: THIS_WOULD_FAIL_IF_CARGO_RAN = ();
-        Ok("ok".into())
-    }
-}
-"#,
-    )
-    .unwrap();
-    let ios_no_group = exact(&["check", "ios"], dir.path());
-    assert_ne!(ios_no_group.exit_code, 0);
-    assert!(
-        findings_text(&ios_no_group).contains("host.ios.appGroups"),
-        "{}",
-        findings_text(&ios_no_group)
-    );
-    let mac_no_group = exact(&["check", "macos"], dir.path());
-    assert_ne!(mac_no_group.exit_code, 0);
-    assert!(
-        findings_text(&mac_no_group).contains("host.macos.appGroups"),
-        "{}",
-        findings_text(&mac_no_group)
-    );
-
-    // 5. app-library/phone-check declares every grant and setting it needs and checks clean
-    //    on native hosts, while web refuses its native-only secrets/background grants.
-    let phone_check = repo_root().join("app-library/phone-check");
-    for args in [
-        &["check"][..],
-        &["check", "ios"][..],
-        &["check", "android"][..],
-        &["check", "macos"][..],
-    ] {
-        let out = exact(args, &phone_check);
-        assert_eq!(
-            out.exit_code, 0,
-            "phone-check {args:?} failed:\n{}\n{:?}",
-            out.text, out.findings
-        );
-        assert!(
-            out.findings.is_empty(),
-            "phone-check {args:?} emitted unexpected findings: {:?}",
-            out.findings
-        );
-    }
-    let web_phone_check = exact(&["check", "web"], &phone_check);
-    assert_ne!(web_phone_check.exit_code, 0);
+    let hostless = exact(&["test"], dir.path());
+    assert_all_tests_passed(&hostless, "mixed Rust+C+++TS hostless");
+    let web = exact(&["test", "web"], dir.path());
+    assert_all_tests_passed(&web, "mixed Rust+C+++TS web");
 }

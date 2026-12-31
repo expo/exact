@@ -12,9 +12,8 @@ use exact_game_session::{Origin, Session};
 use std::sync::Arc;
 use std::time::Duration;
 
-#[test]
-fn mounted_preview_answers_after_encoding_and_returns_the_place() {
-    let row = WorldRow {
+fn preview_row() -> WorldRow {
+    WorldRow {
         surface: "preview",
         saves: false,
         make: |_, kept, at, sides| {
@@ -55,7 +54,12 @@ fn mounted_preview_answers_after_encoding_and_returns_the_place() {
             sides.install_models(&mut world, uploads)?;
             RenderedWorld::from_hosted(world, sides, kept, at)
         },
-    };
+    }
+}
+
+#[test]
+fn mounted_preview_answers_after_encoding_and_returns_the_place() {
+    let row = preview_row();
     let (wake, events) = std::sync::mpsc::channel();
     let sides = Sides::new(Arc::new(move || {
         let _ = wake.send(());
@@ -164,4 +168,86 @@ fn bundle(twice: bool) -> Vec<u8> {
         .unwrap()
         .bundle()
         .unwrap()
+}
+
+#[test]
+fn canvas_worker_owns_each_stream_and_answer() {
+    use exact_apple_world::ffi::{models::*, *};
+    use std::sync::mpsc::Sender;
+    extern "C" fn wake(context: usize) {
+        let events = unsafe { &*(context as *const Sender<()>) };
+        let _ = events.send(());
+    }
+    extern "C" fn release(context: usize) {
+        drop(unsafe { Box::from_raw(context as *mut Sender<()>) });
+    }
+    extern "C" fn answer(context: usize, shown: bool, error: *const u8, len: usize) {
+        let results = unsafe { &mut *(context as *mut Vec<Result<bool, String>>) };
+        results.push(if error.is_null() {
+            Ok(shown)
+        } else {
+            let bytes = unsafe { std::slice::from_raw_parts(error, len) };
+            Err(String::from_utf8(bytes.to_vec()).unwrap())
+        });
+    }
+    let (signal, events) = std::sync::mpsc::channel::<()>();
+    let triangle = bundle(false);
+    // The mount owns signal until release. Each finish borrows results synchronously.
+    unsafe {
+        let canvas = mount_in(
+            &[preview_row()],
+            Some("preview"),
+            None,
+            std::ptr::null_mut(),
+            [96, 64],
+            1.,
+            Box::into_raw(Box::new(signal)) as usize,
+            Some(wake),
+            Some(release),
+        );
+        let begin = |limit| exact_world_model_begin(canvas, b"stage".as_ptr(), 5, limit);
+        let first = loop {
+            let request = begin(triangle.len());
+            if !request.is_null() {
+                break request;
+            }
+            assert!(!exact_world_ended(canvas));
+            events.recv_timeout(Duration::from_secs(10)).unwrap();
+        };
+        let begin = |limit| {
+            let request = begin(limit);
+            assert!(!request.is_null());
+            request
+        };
+        let mut results: Vec<Result<bool, String>> = vec![];
+        let context = &mut results as *mut _ as usize;
+        assert!(exact_world_model_append(first, triangle.as_ptr(), 8));
+        let second = begin(triangle.len());
+        exact_world_model_cancel(first);
+        for chunk in triangle.chunks(4096) {
+            assert!(exact_world_model_append(
+                second,
+                chunk.as_ptr(),
+                chunk.len()
+            ));
+        }
+        exact_world_model_finish(second, true, context, answer);
+        let bad = begin(8);
+        assert!(exact_world_model_append(bad, triangle.as_ptr(), 8));
+        exact_world_model_finish(bad, true, context, answer);
+        let over = begin(8);
+        assert!(exact_world_model_append(over, triangle.as_ptr(), 8));
+        assert!(!exact_world_model_append(over, triangle.as_ptr(), 1));
+        exact_world_model_finish(over, true, context, answer);
+        exact_world_model_finish(begin(0), false, context, answer);
+        let stale = begin(0);
+        exact_world_close(canvas);
+        exact_world_model_finish(stale, false, context, answer);
+        assert_eq!(results.len(), 5);
+        assert_eq!(results[0], Ok(true));
+        assert!(results[1].as_ref().unwrap_err().starts_with("E0533:"));
+        assert!(results[2].as_ref().unwrap_err().contains("8 bytes"));
+        assert_eq!(results[3], Ok(false));
+        assert!(results[4].as_ref().unwrap_err().contains("closed"));
+    }
 }

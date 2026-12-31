@@ -388,12 +388,23 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             Action::RequestClose => self.request_desktop_close(),
             Action::Key(_, focus, key, answer) => {
                 let node = focus.map(|(node, _)| node);
-                let secure = node
-                    .and_then(|id| self.companion().node(id))
-                    .is_some_and(|m| m.secure);
-                let prevented = !secure
-                    && self.dispatch_key(node, &key.name, key.held, key.repeat, key.locks)?;
+                let prevented =
+                    self.dispatch_key(node, &key.name, key.held, key.repeat, key.locks)?;
                 let _ = answer.send(prevented);
+                Ok(())
+            }
+            Action::Release(key) => {
+                let stroke = key.stroke;
+                let heard = self.engine.dispatch_display_release(
+                    key.focus,
+                    key.dialog,
+                    &stroke.name,
+                    stroke.held.modifiers(),
+                    stroke.locks,
+                )?;
+                if heard {
+                    self.settle()?;
+                }
                 Ok(())
             }
             #[cfg(feature = "activities")]

@@ -40,6 +40,8 @@ signed-live = ["facts", "exact-core-plan/gtk-live"]
 queries = ["facts"]
 wall-clock = ["facts", "dep:exact-origin-state"]
 query-clock = ["queries", "wall-clock"]
+# Admit transitions, animations, transforms and gestures in a window with Rust queries.
+query-motion = ["query-clock"]
 documents = []
 script = ["dep:exact-js-ibex", "documents"]
 app-code = []

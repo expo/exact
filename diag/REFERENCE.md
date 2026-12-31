@@ -521,7 +521,7 @@ Failing input:
 
 Its record:
   error[analyze-read-after-assign] finding: An action reads a state after it assigns that state
-    [analyze-read-after-assign] `count` is read here after action `go` assigns it at line 5. Every read sees the value from before the action. For the new value, write `let next = …` and `count = next` in `go`, and read `next` here. For the old value, write `let was = count` at the start of `go` and read `was` here.
+    [analyze-read-after-assign] `count` is read here after action `go` assigns it at line 5. Every read sees the value from before the action. For the new value, write `let next = …` and `count = next` in `go`, and read `next` here. For the old value, move line 5 below the lines that read `count`, or write `let was = count` at the start of `go` and read `was` here.
     at        app.contract:6:18 (bytes 102..107)
     expected  An explicit binding for the intended old or new value.
     actual    The action reads count after assigning it.
