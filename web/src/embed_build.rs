@@ -359,6 +359,7 @@ r.exactDestroy=()=>{routeEmbedAc.abort();};"
     }
     for script in [
         crate::scroll_start::SCRIPT,
+        crate::animation_start::SCRIPT,
         crate::scroll_zoom::SCRIPT,
         crate::image_fade::SCRIPT,
         crate::orientation_lock::SCRIPT,

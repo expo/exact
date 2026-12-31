@@ -384,9 +384,27 @@ pub fn runs_across(p: &Plan, id: NodesId) -> bool {
     word(StyleId::Display, "flex") == Some(true)
         && word(StyleId::FlexDirection, "row") != Some(false)
         && word(StyleId::FlexWrap, "nowrap") != Some(false)
-        && (!scrolls_left(p) || crate::handles(p, &p.node(id), EventKind::Reorderdrop))
         && !has_style(p, id)
         && !(ACROSS && orders_rows(p, id))
+}
+
+/// Whether a strip can start at the right edge: its own direction or the nearest one around it
+/// can be other than `ltr`, or none is written and the app has a right-to-left strings table.
+pub fn can_run_left(p: &Plan, id: NodesId) -> bool {
+    let turns = |b: &BindingsRow| !every_value(p, b, |v| v.as_str() == Some("ltr"));
+    let written = |id| bindings(p, id).filter(|b| b.is_style(StyleId::Direction));
+    if let Some(own) = written(id).map(|b| turns(&b)).reduce(|a, b| a || b) {
+        return own;
+    }
+    // The elements around a component's content are those of its callers and of its slots.
+    if !p.component_uses.is_empty()
+        && (p.bindings.iter()).any(|b| b.is_style(StyleId::Direction) && turns(&b))
+    {
+        return true;
+    }
+    let around =
+        ancestors(p, id).find_map(|id| written(id).map(|b| turns(&b)).reduce(|a, b| a || b));
+    around.unwrap_or_else(|| p.locales.iter().any(|table| table.rtl))
 }
 
 /// Whether a flex row places an item apart from its neighbours in the collection.
@@ -411,7 +429,11 @@ fn window_gap<'a>(
     };
     let end = end || desktop;
     let windows_across = ACROSS && (presents || links.regions.is_some_and(|r| r.hostless_lists()));
-    let unsupported = across && !windows_across;
+    // The other hosts take only a strip that always starts at the left (LLP 1070 H6).
+    let mirrors = links.regions.is_some_and(|r| r.hostless_lists())
+        || host == AdmissionHost::Portable
+        || crate::handles(p, &p.node(id), EventKind::Reorderdrop);
+    let unsupported = across && !(windows_across && (mirrors || !can_run_left(p, id)));
     let padding = places_vertical_padding(host, links);
     move |b| {
         if unsupported {
@@ -1209,7 +1231,7 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         ("list.root-inset", "Place the list inside a positioned container and move that container"),
         ("list.root-direction", "Put the right-to-left list inside a full-width container"),
         ("list.percentage-box", "Give the list fixed lengths for percentage flex basis, horizontal flex padding and rounded corners"),
-        ("list.window-axis", "Use a vertical block list, or omit `virtualized=true` and `estimated-item-width` to build every item. A virtualized strip needs one unwrapped row in key order from left to right. Only a reorderable strip on standalone iOS or macOS can run from right to left"),
+        ("list.window-axis", "Use a vertical block list, or omit `virtualized=true` and `estimated-item-width` to build every item. A virtualized strip needs one unwrapped row in key order. If the app can run from right to left, the strip also needs `direction=\"ltr\"` on iOS, macOS, Android and Linux, unless it has `reorderdrop` on iOS or macOS"),
         ("list.window-insets", "Put padding and spacing inside each row"),
         ("list.keep-mounted", "Omit `keep-mounted` on this host. For a bounded collection, use a keyed loop in a `scroll` to keep every row mounted."),
         ("list.window-policy", "Use `scroll-start=\"start\"`, or `\"end\"` on iOS, Linux and Windows or in standalone macOS and Android apps, and omit `scroll-restoration` and `estimated-item-width`. `scrollFollowEnd` controls later updates separately."),

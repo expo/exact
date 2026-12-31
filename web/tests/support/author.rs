@@ -126,6 +126,7 @@ fn admission() -> String {
                 }
                 _ if *id == StyleId::PressHaptic => "Requests vibration on primary pointer-down on an enabled control when the browser supports it".into(),
                 _ if *id == StyleId::DragTimeline => "Names the drag of an element, for the animations that follow it".into(),
+                styles::Disposition::AnimationStart => "Starts the element’s animations at a time of `performanceNow()`".into(),
                 _ if *id == StyleId::Mode => "Forma mode selection".into(),
                 styles::Disposition::Behaviour(why) if !nodes::keep_style("div", *id as u16, true) => {
                     format!("Accepted without effect ({why})")

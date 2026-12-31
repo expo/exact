@@ -151,6 +151,8 @@ struct World {
     /// Keep the client's request to close, as a lost network does.
     holds_closes: bool,
     session_ended: bool,
+    /// Leave a sign-out without an answer.
+    holds_sign_out: bool,
     rows: Vec<&'static str>,
     list: pages::List,
     /// The values that the app received, as text.
@@ -255,6 +257,7 @@ impl World {
             ignores_tokens: false,
             holds_closes: false,
             session_ended: false,
+            holds_sign_out: false,
             rows: vec!["one"],
             list: Default::default(),
             seen: Vec::new(),
@@ -404,6 +407,7 @@ impl World {
                     }
                     "auth:refreshSession" if self.session_ended => json!({"kind":"noSession"}),
                     "auth:refreshSession" => json!({"kind":"rotated","tokens":self.issue()}),
+                    "auth:signOut" if self.holds_sign_out => return,
                     "auth:signOut" => {
                         self.session_ended = true;
                         Json::Null
@@ -676,6 +680,35 @@ fn a_convex_sign_in_wins_over_a_sign_out_that_still_waits() {
         }
         w.start("messages", &["general"]);
         assert!(w.saw("one"));
+        assert_eq!(w.actor.take_diagnostics(), []);
+    }
+}
+
+#[test]
+#[ignore = "needs the guide's app at CONVEX_ACCOUNT"]
+fn a_convex_sign_in_during_a_sign_out_stays() {
+    // The new sign-in is complete when the wait of the sign-out ends, or still waits for its token.
+    for slow in [false, true] {
+        let mut w = World::new();
+        w.start("account", &[]);
+        w.sign_in();
+        w.seen.clear();
+        w.holds_sign_out = true;
+        w.start("signOut", &[]);
+        w.ignores_tokens = slow;
+        w.start("signIn", &["robin", "a long password"]);
+        w.advance(3000.);
+        if slow {
+            w.ignores_tokens = false;
+            let [id] = w.live().try_into().unwrap();
+            w.close(id, 1006, "");
+            w.advance(5000.);
+        }
+        assert_eq!(w.live().len(), 1, "{slow}");
+        assert_eq!(w.kept(), Some("REFRESH1".into()), "{slow}");
+        let answers = w.seen.join(" ").matches("Ok(Bool(true))").count();
+        assert_eq!(answers, 2, "{slow}");
+        assert!(w.saw(SIGNED_IN), "{slow}");
         assert_eq!(w.actor.take_diagnostics(), []);
     }
 }

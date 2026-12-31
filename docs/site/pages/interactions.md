@@ -1564,7 +1564,7 @@ component App:
 
 Press **Wider** partway along the strip. The first visible card stays in place as the cards grow from 100 to 150 points wide and the list grows from 130 to 195 points high. The 14-point gap goes between cards. Like `height` and `estimated-item-width`, `gap` can be a computed number.
 
-`scrollIntoView("shelf", 40, inline="start")` brings the card with key 40 to the left edge. `scrollBy("shelf", 456, 0)` moves the strip by a distance. `reachstart`, `reachend` and `scroll-start="end"` work as in a vertical list on the same platform. On hosts that support `keep-mounted`, use it to keep a field in a card alive while it scrolls out of view.
+`scrollIntoView("shelf", 40, inline="start")` brings the card with key 40 to the edge where the strip starts. `scrollBy("shelf", 456, 0)` moves the strip by a distance. `reachstart`, `reachend` and `scroll-start="end"` work as in a vertical list on the same platform. On hosts that support `keep-mounted`, use it to keep a field in a card alive while it scrolls out of view.
 
 On the web, `scroll-snap-type` works too, and `width="100%"` on the items makes a pager. For a list that snaps, give every item the same width: a number, `100%`, or a computed number that `estimated-item-width` repeats. Put `scroll-snap-align` on the item itself, and use `gap` instead of a margin. An item with horizontal padding or a border also needs `box-sizing="border-box"`, which counts them in its width.
 
@@ -1585,15 +1585,7 @@ To snap to cards outside the window on iOS, Android and Linux, use `scroll-snap-
 
 On macOS, build a standalone app without an origin. Linux and Windows refuse a virtualized strip with `reorderdrop`.
 
-[Reorderable strips](#drag-and-drop) on iOS and macOS can run in either direction. For other strips, iOS, macOS, Android, Linux and Windows report `list.window-axis` if anything in the app can run from right to left or wrap backwards. On the web and in `exact test`, the list then builds every item. Any of these is enough, even outside the list:
-
-- A [strings table](contract.md#translated-text) for a language that reads right to left, such as Arabic.
-- A `direction` on any element that can be something other than `"ltr"`.
-- A `flex-wrap` on any element that can be `"wrap-reverse"`.
-
-On the list itself, use `direction="rtl"` only with `reorderdrop` on iOS or macOS. Every virtualized strip requires `flex-wrap="nowrap"`, the default.
-
-To build such an app with an ordinary strip for iOS, macOS, Android, Linux or Windows, omit `virtualized=true` from the sideways list. Also remove what only a virtualized list accepts, such as `estimated-item-width`, `keep-mounted`, `reachend`, `scroll-start` and `scrollIntoView` calls with a key. The list then builds every item, so keep it short.
+A strip can also [run from right to left](#run-a-strip-from-right-to-left).
 
 On iOS and macOS, bind a virtualized list to the keys you want to use in a batch action. Keep the keys in an optional list to switch between opening a row and selecting it. With `none`, tapping a card opens it. Assign `some([])` to start selecting and `none` to finish.
 
@@ -1818,6 +1810,43 @@ component Groceries:
 - The web measures the list, so its `height` or `max-height` can be computed, as in `height=max(180, screen.height - 200)`, or a percentage of a parent that has a height. If the parent has no height, a percentage sets no limit and every row stays mounted.
 - The web keeps every row mounted if the list snaps or the row starts with a field, a video or an absolutely positioned element. A negative or computed `margin-block` also keeps every row mounted.
 - To window rows with `min-height` or `max-height`, use literal pixel values. For a height cap, set `overflow="hidden"` if clipping is acceptable. Images can use a cap on their own. If you set `height`, use literal pixels too. A plain view or text row can also vary in height when it has no vertical margins or height limits and the list has no vertical border. Avoid percentage heights because a windowed row cannot size itself against the list.
+
+### Run a strip from right to left
+
+On the web, in Windows apps and in `exact test`, a strip follows the direction of the layout. In an app with a [strings table](contract.md#translated-text) for a language such as Arabic, the first card stands at the right edge, and the next ones follow to its left.
+
+```contract
+component App:
+  state title = t("shelf")
+  action more:
+    title = t("end")
+  view:
+    column width=390:
+      text title
+      list id="shelf" virtualized=true display="flex" height=130 gap=14 estimated-item-width=100 overflow-x="scroll" overflow-y="hidden" reachend=more:
+        for i in range(1000) key=i:
+          view width=100 flex-shrink=0:
+            text `${t("card")} ${i + 1}`
+```
+
+```json strings/en.json
+{ "shelf": "Shelf", "card": "Card", "end": "The end" }
+```
+
+```json strings/ar.json
+{ "shelf": "الرف", "card": "بطاقة", "end": "النهاية" }
+```
+
+`start` and `end` mean the edges where the strip starts and ends, in `scrollIntoView`, `scroll-start`, `reachstart` and `reachend`. If the direction changes while the app runs, the first visible card stays first. As in CSS, `scrollLeft` is 0 at the right edge and counts down to the left, and `scrollBy("shelf", -456, 0)` moves towards the end.
+
+To keep a strip running from left to right in every language, such as a timeline, write `direction="ltr"` on the list.
+
+Standalone iOS, macOS and Android apps and Linux apps window a strip only if it always runs from left to right. If the app has a strings table for a language that reads from right to left, or the nearest `direction` around the strip can be `"rtl"`, `exact check` reports `list.window-axis`. In an app with components, a `direction` anywhere counts if the list has none of its own. There, do one of these:
+
+- Write `direction="ltr"` on the list.
+- Omit `virtualized=true`, `estimated-item-width` and whatever else only a virtualized list accepts, such as `reachend` and `scroll-start`. The list then builds every item, so keep it short.
+
+A [strip that people reorder](#drag-and-drop) runs in either direction on iOS and macOS. Every virtualized strip needs `flex-wrap="nowrap"`, the default.
 
 ### Know which rows show
 

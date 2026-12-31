@@ -5574,6 +5574,14 @@
     },
     {
       "bit": 271,
+      "field": "animation_start_time",
+      "codec": "f32",
+      "default": 0,
+      "cold": true,
+      "_comment": "@ref LLP 1055.003: not CSS. The `startTime` of the node's animations (Web Animations 1 §4.4.2) on the clock of `performanceNow()`, in milliseconds. A box without it starts them when it first shows them."
+    },
+    {
+      "bit": 272,
       "field": "view_that_fits",
       "codec": "enum:ViewThatFits",
       "layout": true,

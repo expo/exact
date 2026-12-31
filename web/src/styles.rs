@@ -556,6 +556,8 @@ pub(crate) enum Disposition {
     RemovalOrLayout,
     /// An attribute of the element that a script of the page reads.
     Attribute,
+    /// Written as an attribute that the script of [`crate::animation_start`] reads.
+    AnimationStart,
     /// Part of the declaration printed by another row.
     MergedInto(StyleId),
     /// Not printed yet; the reason says what printing it waits on.
@@ -602,6 +604,7 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         S::PositionTryFallbacks => Print(Text),
         S::Transition | S::Animation => Print(Text),
         S::ExitAnimation | S::LayoutTransition => RemovalOrLayout,
+        S::AnimationStartTime => AnimationStart,
         S::DragTimeline => Print(Text),
         S::ViewThatFits => Attribute,
         S::TranslateVelocity => Behaviour(MOTION),
@@ -778,8 +781,11 @@ pub(crate) fn own_declaration(
     id: StyleId,
     plan: &crate::plan::Plan,
 ) -> Result<String, String> {
-    use Disposition::{Attribute, MergedInto, RemovalOrLayout};
-    if matches!(disposition(id), Attribute | MergedInto(_) | RemovalOrLayout) {
+    use Disposition::{AnimationStart, Attribute, MergedInto, RemovalOrLayout};
+    if matches!(
+        disposition(id),
+        MergedInto(_) | RemovalOrLayout | AnimationStart | Attribute
+    ) {
         return Ok(String::new());
     }
     let Disposition::Print(printer) = disposition(id) else {

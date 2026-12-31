@@ -730,7 +730,7 @@ fn styles_cases_for_the_browser() {
             Disposition::Behaviour(why) => Some(json!({"style": id.name(), "behaviour": why})),
             Disposition::NotYet(why) => Some(json!({"style": id.name(), "not_yet": why})),
             Disposition::Attribute => Some(json!({"style": id.name(), "behaviour": "an attribute that a script of the page reads"})),
-            Disposition::RemovalOrLayout => Some(json!({"style": id.name(), "behaviour": "checked outside the CSS printer"})),
+            Disposition::RemovalOrLayout | Disposition::AnimationStart => Some(json!({"style": id.name(), "behaviour": "checked outside the CSS printer"})),
             Disposition::MergedInto(owner) => Some(json!({"style": id.name(), "behaviour": format!("printed with {}", super::styles::css_name(owner))})),
             Disposition::Print(..) => None,
         })

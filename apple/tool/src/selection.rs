@@ -1217,6 +1217,11 @@ pub fn symbol_value(plan: &Plan) -> bool {
         .any(|b| b.is_style(StyleId::SymbolValue))
 }
 
+pub fn animation_start(plan: &Plan) -> bool {
+    selects_style(plan, |style| style == StyleId::AnimationStartTime)
+        && exact_core_link::plan_uses_entry_keyframes(plan)
+}
+
 pub fn symbol_modes(plan: &Plan) -> bool {
     selects_style(plan, |style| {
         matches!(

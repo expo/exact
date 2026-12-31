@@ -5114,6 +5114,7 @@ dependencies = [
  "exact-grants",
  "exact-js-ibex-compile",
  "exact-js-ts-build",
+ "exact-layout",
  "exact-library-build",
  "exact-linux",
  "exact-linux-api",
