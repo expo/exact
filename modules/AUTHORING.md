@@ -3544,6 +3544,13 @@ host builds it when the module has no provider of its own for that host:
 - Linux: no `linux/lib.rs`.
 - Windows: no `windows/lib.rs`.
 
+On Windows and Linux, a Rust provider can set `IMAGE_DECODER` in
+`impl Operations` to decode pictures on a worker. Check the file signature
+and return `None` for a format you do not read. The
+[Windows photo viewer](https://exact.expo.dev/docs/platforms/windows#use-a-rust-crate)
+shows how to return upright sRGB pixels for an `image` from a URL,
+the app's package, a file input or the provider's own folder.
+
 On the web, [a script in `web/` imports it](#run-a-provider-in-rust-on-the-web).
 
 Delete the files that `exact module new` put there, or keep one to use a
