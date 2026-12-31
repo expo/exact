@@ -1296,3 +1296,57 @@ fn a_toolbar_whose_controls_were_all_off_starts_again_on_wayland() {
     window.key("shift+Tab");
     assert_eq!(window.host.focused, window.find("Bold"));
 }
+
+#[test]
+fn tab_follows_the_page_and_goes_on_from_a_control_that_went_on_wayland() {
+    let source = r#"component App:
+  state gone = ""
+  action drop(name: string):
+    gone = name
+  view:
+    column:
+      row:
+        column z-index=2 position="relative" width=100:
+          if gone != "Left 1":
+            button "Left 1" press=drop("Left 1")
+          button "Left 2" press=drop("Left 2") disabled=(gone == "Left 2")
+          button "Left 3" press=drop("Left 3") visibility=(gone == "Left 3" ? "hidden" : "visible")
+        column width=100:
+          button "Right 1"
+          button "Right 2" press=drop("")
+      button "After"
+"#;
+    let mut window = Window::open(source, 1);
+    window.host.window_focus(true);
+    let stops = [
+        "Left 1", "Left 2", "Left 3", "Right 1", "Right 2", "After", "Left 1",
+    ];
+    for name in stops {
+        window.key("Tab");
+        assert_eq!(window.host.focused, window.find(name), "{name}");
+    }
+    for (gone, key, next) in [
+        ("Left 1", "Tab", "Left 2"),
+        ("Left 1", "shift+Tab", "After"),
+        ("Left 2", "Tab", "Left 3"),
+        ("Left 2", "shift+Tab", "Left 1"),
+        ("Left 3", "Tab", "Right 1"),
+        ("Left 3", "shift+Tab", "Left 2"),
+    ] {
+        window.host.focus(window.find(gone));
+        window.key("space");
+        window.next();
+        assert_eq!(window.host.focused, None, "{gone} keeps the focus");
+        window.key(key);
+        assert_eq!(window.host.focused, window.find(next), "{key} from {gone}");
+        // A press on the page forgets the place.
+        window.host.focus(window.find("Right 2"));
+        window.host.focus(None);
+        window.key("Tab");
+        let first = window.find("Left 1").or(window.find("Left 2"));
+        assert_eq!(window.host.focused, first, "{gone}");
+        window.host.focus(window.find("Right 2"));
+        window.key("space");
+        window.next();
+    }
+}
