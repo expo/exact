@@ -276,6 +276,7 @@ impl Tiles {
                 self.renderer.wanted_in(screen, &placed)
             }
         };
+        self.renderer.make_shown(screen, &placed);
         self.renderer.prepare(&mut whole.frame);
         self.renderer.upload(&mut whole.frame);
         let pulled = whole.pull.and_then(|pull| self.scroller(pull.node));
