@@ -1,4 +1,15 @@
 //! GTK owns native editing and the display clock. The worker owns the session.
+#[cfg(feature = "app-code-background")]
+pub fn try_headless_background() -> Result<bool, String> {
+    entry::try_headless_background()
+}
+
+#[cfg(not(feature = "app-code-background"))]
+#[inline(always)]
+pub fn try_headless_background() -> Result<bool, String> {
+    Ok(false)
+}
+
 #[cfg(feature = "account")]
 pub mod account;
 #[cfg(any(

@@ -2,28 +2,7 @@
 //! and background-schedule cleanup (`systemd --user` timers on Linux, Task Scheduler on Windows)
 //! (`LLP 1279 step 5d`).
 
-#[cfg(target_os = "linux")]
-use std::fs;
-#[cfg(target_os = "linux")]
-use std::path::PathBuf;
 use std::{path::Path, process::Command};
-
-/// Sanitizes an app id into a safe systemd unit / Windows Task Scheduler path component.
-#[cfg(any(target_os = "linux", target_os = "windows", test))]
-pub(crate) fn sanitize_app_id(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    for ch in raw.chars() {
-        if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-') {
-            out.push(ch);
-        } else {
-            out.push('_');
-        }
-    }
-    if out.is_empty() {
-        out.push_str("app");
-    }
-    out
-}
 
 /// Checks Linux runtime prerequisites for Step 5d services and returns one sentence per missing
 /// component (`org.freedesktop.secrets`, TPM `/dev/tpmrm0` + `tss2`, `systemd --user`,
@@ -304,10 +283,10 @@ pub(crate) fn app_machine_service_warnings(
     out
 }
 
-/// Removes persisted OS background schedules (systemd user units on Linux, Windows Task Scheduler
-/// tasks under `\Exact\<app_id>\` on Windows) for the app in `app_dir`, returning
+/// Removes persisted development-build OS background schedules (`dev = true`) for the app in
+/// `app_dir`, leaving installed-app schedules (`dev = false`) untouched. Returns
 /// `Ok(Some((app_id, removed_count)))` when `app.json` exists.
-pub(crate) fn clean_app_background_schedules(
+pub(crate) fn clean_dev_background_schedules(
     app_dir: &Path,
 ) -> Result<Option<(String, usize)>, String> {
     let manifest = match contract::Manifest::read(app_dir) {
@@ -322,161 +301,76 @@ pub(crate) fn clean_app_background_schedules(
     else {
         return Ok(None);
     };
-    let removed = clean_schedules_for_id(app_id)?;
+    let removed = exact_linux_api::bg_names::clean_app_schedules(app_id, true)?;
     Ok(Some((app_id.to_owned(), removed)))
-}
-
-#[cfg(target_os = "linux")]
-pub(crate) fn clean_schedules_for_id(app_id: &str) -> Result<usize, String> {
-    let (dir, test_override) = if let Ok(custom) = std::env::var("EXACT_SYSTEMD_USER_DIR") {
-        if !custom.is_empty() {
-            (PathBuf::from(custom), true)
-        } else {
-            (default_systemd_user_dir()?, false)
-        }
-    } else {
-        (default_systemd_user_dir()?, false)
-    };
-    if !dir.is_dir() {
-        return Ok(0);
-    }
-    let prefix = format!("exact-{}-", sanitize_app_id(app_id));
-    let live_systemd = !test_override
-        && Command::new("systemctl")
-            .args(["--user", "show-environment"])
-            .output()
-            .is_ok_and(|o| o.status.success());
-    let mut removed = 0usize;
-    let mut timers = Vec::new();
-    let mut files = Vec::new();
-    for entry in fs::read_dir(&dir).map_err(|e| format!("read {}: {e}", dir.display()))? {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-            continue;
-        };
-        if !name.starts_with(&prefix) {
-            continue;
-        }
-        if name.ends_with(".timer") {
-            timers.push(name);
-            files.push(entry.path());
-        } else if name.ends_with(".service") {
-            files.push(entry.path());
-        }
-    }
-    if live_systemd {
-        for timer in &timers {
-            let _ = Command::new("systemctl")
-                .args(["--user", "disable", "--now", timer])
-                .output();
-        }
-    }
-    for path in &files {
-        if fs::remove_file(path).is_ok() {
-            removed += 1;
-        }
-    }
-    if live_systemd && removed > 0 {
-        let _ = Command::new("systemctl")
-            .args(["--user", "daemon-reload"])
-            .output();
-    }
-    Ok(removed)
-}
-
-#[cfg(target_os = "linux")]
-fn default_systemd_user_dir() -> Result<PathBuf, String> {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .filter(|p| p.is_absolute())
-                .map(|h| h.join(".config"))
-        })
-        .ok_or_else(|| "HOME or XDG_CONFIG_HOME is not set".to_owned())?;
-    Ok(base.join("systemd").join("user"))
-}
-
-#[cfg(windows)]
-pub(crate) fn clean_schedules_for_id(app_id: &str) -> Result<usize, String> {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let prefix = format!("\\Exact\\{}\\", sanitize_app_id(app_id));
-    let Ok(out) = Command::new("schtasks.exe")
-        .args(["/Query", "/FO", "CSV", "/NH"])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-    else {
-        return Ok(0);
-    };
-    if !out.status.success() {
-        return Ok(0);
-    }
-    let mut removed = 0usize;
-    let mut seen = std::collections::BTreeSet::new();
-    for line in String::from_utf8_lossy(&out.stdout).lines() {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix('"') {
-            if let Some(end) = rest.find('"') {
-                let tn = &rest[..end];
-                if tn.starts_with(&prefix) && seen.insert(tn.to_owned()) {
-                    if Command::new("schtasks.exe")
-                        .args(["/Delete", "/TN", tn, "/F"])
-                        .creation_flags(CREATE_NO_WINDOW)
-                        .output()
-                        .is_ok_and(|o| o.status.success())
-                    {
-                        removed += 1;
-                    }
-                }
-            }
-        }
-    }
-    Ok(removed)
-}
-
-#[cfg(not(any(target_os = "linux", windows)))]
-pub(crate) fn clean_schedules_for_id(_app_id: &str) -> Result<usize, String> {
-    Ok(0)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use exact_linux_api::bg_names::{
+        clean_systemd_units_in_dir, encode_component, systemd_unit_base, systemd_unit_prefix,
+        windows_task_folder, windows_task_name,
+    };
+    use std::fs;
 
     #[test]
-    fn sanitize_app_id_replaces_unsafe_characters() {
-        assert_eq!(sanitize_app_id("org.example/app:1"), "org.example_app_1");
-        assert_eq!(sanitize_app_id(""), "app");
-    }
+    fn b2_b3_background_names_are_injective_prefix_safe_and_dev_isolated() {
+        // B.2: distinct task/app ids must never collide (`a/b` vs `a_b`, `com.foo` vs `com.foo-bar`).
+        assert_ne!(encode_component("a/b"), encode_component("a_b"));
+        let foo_prefix = systemd_unit_prefix("com.foo", false);
+        let foobar_unit = format!(
+            "{}.timer",
+            systemd_unit_base("com.foo-bar", false, "sync", false)
+        );
+        assert!(
+            !foobar_unit.starts_with(&foo_prefix),
+            "com.foo prefix `{foo_prefix}` must not match `{foobar_unit}`"
+        );
+        assert_ne!(
+            windows_task_name("com.foo", false, "a/b", false),
+            windows_task_name("com.foo", false, "a_b", false)
+        );
 
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn clean_schedules_removes_matching_systemd_units_only() {
-        let root = std::env::temp_dir().join(format!("exact-clean-sched-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-        let a_timer = root.join("exact-org.example.demo-sync.timer");
-        let a_svc = root.join("exact-org.example.demo-sync.service");
-        let other = root.join("exact-org.other.app-sync.timer");
-        fs::write(&a_timer, "[Timer]\n").unwrap();
-        fs::write(&a_svc, "[Service]\n").unwrap();
-        fs::write(&other, "[Timer]\n").unwrap();
-        let prev = std::env::var_os("EXACT_SYSTEMD_USER_DIR");
-        unsafe {
-            std::env::set_var("EXACT_SYSTEMD_USER_DIR", &root);
+        // B.3: dev and installed schedules use disjoint names; cleaning dev leaves installed intact.
+        assert_ne!(
+            systemd_unit_prefix("com.foo", true),
+            systemd_unit_prefix("com.foo", false)
+        );
+        assert_ne!(
+            windows_task_folder("com.foo", true),
+            windows_task_folder("com.foo", false)
+        );
+        let root = tempfile::tempdir().unwrap();
+        let dev_timer = root.path().join(format!(
+            "{}.timer",
+            systemd_unit_base("com.foo", true, "sync", false)
+        ));
+        let dev_svc = root.path().join(format!(
+            "{}.service",
+            systemd_unit_base("com.foo", true, "sync", false)
+        ));
+        let prod_timer = root.path().join(format!(
+            "{}.timer",
+            systemd_unit_base("com.foo", false, "sync", false)
+        ));
+        let other_dev = root.path().join(format!(
+            "{}.timer",
+            systemd_unit_base("com.foo-bar", true, "sync", false)
+        ));
+        for p in [&dev_timer, &dev_svc, &prod_timer, &other_dev] {
+            fs::write(p, "[Unit]\n").unwrap();
         }
-        let removed = clean_schedules_for_id("org.example.demo").unwrap();
-        match prev {
-            Some(v) => unsafe { std::env::set_var("EXACT_SYSTEMD_USER_DIR", v) },
-            None => unsafe { std::env::remove_var("EXACT_SYSTEMD_USER_DIR") },
-        }
+        let removed = clean_systemd_units_in_dir(root.path(), "com.foo", true, false).unwrap();
         assert_eq!(removed, 2);
-        assert!(!a_timer.exists());
-        assert!(!a_svc.exists());
-        assert!(other.exists());
-        let _ = fs::remove_dir_all(&root);
+        assert!(!dev_timer.exists());
+        assert!(!dev_svc.exists());
+        assert!(
+            prod_timer.exists(),
+            "dev prune must never remove installed schedules"
+        );
+        assert!(
+            other_dev.exists(),
+            "com.foo prune must never remove com.foo-bar schedules"
+        );
     }
 }

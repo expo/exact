@@ -284,47 +284,30 @@ pub(super) fn link_app_code_host(
     Ok(read)
 }
 
-/// Removes per-user `exact-<app_id>-*.{timer,service}` systemd units when uninstalling a `.deb`
-/// package that registered compiled app-code background timers (LLP 1279 step 5d).
+/// Cleans per-user background timers when removing (not upgrading) a `.deb` package that
+/// registered compiled app-code background schedules (LLP 1279 step 5d).
+///
+/// Never touches user home folders as root: units carry `ConditionFileIsExecutable=<exe>` so they
+/// become inert once the package is gone, and `prerm remove` invokes `<exe> --clean-background` as
+/// each user who has a running `systemd --user` manager.
 pub(super) fn systemd_timer_cleanup_scripts(root: &Path, app_id: &str) -> std::io::Result<()> {
-    let sanitized: String = app_id
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let prefix = format!("exact-{sanitized}-");
+    let exe = format!("/usr/lib/{app_id}/app");
     let script = format!(
         "#!/bin/sh\n\
          set -e\n\
-         if [ \"$1\" = remove ] || [ \"$1\" = purge ]; then\n\
-           for home in /root /home/*; do\n\
-             dir=\"$home/.config/systemd/user\"\n\
-             [ -d \"$dir\" ] || continue\n\
-             for unit in \"$dir\"/{prefix}*.timer; do\n\
-               [ -e \"$unit\" ] || continue\n\
-               name=$(basename \"$unit\")\n\
-               user=$(stat -c '%U' \"$home\" 2>/dev/null || true)\n\
-               uid=$(id -u \"$user\" 2>/dev/null || true)\n\
-               if [ -n \"$user\" ] && [ -n \"$uid\" ] && [ -S \"/run/user/$uid/bus\" ]; then\n\
-                 su -s /bin/sh \"$user\" -c \"XDG_RUNTIME_DIR=/run/user/$uid systemctl --user disable --now '$name'\" 2>/dev/null || true\n\
-               fi\n\
-               rm -f \"$unit\" \"${{unit%.timer}}.service\"\n\
-             done\n\
-             for svc in \"$dir\"/{prefix}*.service; do\n\
-               [ -e \"$svc\" ] || continue\n\
-               rm -f \"$svc\"\n\
-             done\n\
+         if [ \"$1\" = remove ] && [ -x \"{exe}\" ]; then\n\
+           for bus in /run/user/*/bus; do\n\
+             [ -S \"$bus\" ] || continue\n\
+             uid=$(basename \"$(dirname \"$bus\")\")\n\
+             user=$(getent passwd \"$uid\" | cut -d: -f1 || true)\n\
+             if [ -n \"$user\" ]; then\n\
+               su -s /bin/sh \"$user\" -c \"XDG_RUNTIME_DIR=/run/user/$uid DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus {exe} --clean-background\" 2>/dev/null || true\n\
+             fi\n\
            done\n\
          fi\n"
     );
     let control = root.join("DEBIAN");
-    fs::write(control.join("prerm"), &script)?;
-    fs::write(control.join("postrm"), &script)
+    fs::write(control.join("prerm"), &script)
 }
 
 #[cfg(test)]
@@ -360,6 +343,34 @@ mod tests {
             key_id(&root_k),
             hex(sig.as_ref())
         )
+    }
+
+    #[test]
+    fn b5_deb_prerm_runs_clean_background_per_active_user_without_touching_home_as_root() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("DEBIAN")).unwrap();
+        super::systemd_timer_cleanup_scripts(dir.path(), "org.example.demo").unwrap();
+        let prerm = std::fs::read_to_string(dir.path().join("DEBIAN/prerm")).unwrap();
+        assert!(
+            !dir.path().join("DEBIAN/postrm").exists(),
+            "deb must not ship a postrm deleting user home files"
+        );
+        assert!(
+            !prerm.contains("/home") && !prerm.contains("rm -f"),
+            "prerm must not touch /home or delete user files as root:\n{prerm}"
+        );
+        assert!(
+            prerm.contains(r#"[ "$1" = remove ]"#) && !prerm.contains("purge"),
+            "prerm must run only on remove (not upgrade):\n{prerm}"
+        );
+        assert!(
+            prerm.contains("/usr/lib/org.example.demo/app --clean-background"),
+            "prerm must invoke the installed app with --clean-background:\n{prerm}"
+        );
+        assert!(
+            prerm.contains("/run/user/"),
+            "prerm must run only for users with a running systemd user manager:\n{prerm}"
+        );
     }
 
     #[test]

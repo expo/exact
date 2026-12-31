@@ -209,6 +209,9 @@ pub fn run_providers(
     packages: Vec<crate::providers::Package>,
     factories: &[views::Bindings],
 ) -> Result<(), String> {
+    if super::try_headless_background()? {
+        return Ok(());
+    }
     let linked = Linked {
         release,
         packages,

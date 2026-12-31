@@ -312,6 +312,7 @@ impl PreparedDesktopServices {
             bundle = bundle.with_background(linux_background::LinuxSystemdBackgroundBackend::new(
                 &self.grants,
                 self.config.identity.id.clone(),
+                self.config.identity.dev,
                 self.config.exe_path.clone(),
             ));
         }
@@ -320,6 +321,7 @@ impl PreparedDesktopServices {
             bundle = bundle.with_background(windows_background::WindowsTaskSchedulerBackend::new(
                 &self.grants,
                 self.config.identity.id.clone(),
+                self.config.identity.dev,
                 self.config.exe_path.clone(),
             ));
         }
@@ -330,22 +332,7 @@ impl PreparedDesktopServices {
 }
 
 /// Removes all persisted background schedules (systemd user units on Linux, scheduled tasks on
-/// Windows) owned by `app_id`.
-pub fn clean_background_schedules(app_id: &str) -> Result<usize, String> {
-    #[cfg(all(target_os = "linux", feature = "app-code-background"))]
-    {
-        linux_background::clean_app_systemd_units(app_id)
-    }
-    #[cfg(all(windows, feature = "app-code-background"))]
-    {
-        windows_background::clean_app_scheduled_tasks(app_id)
-    }
-    #[cfg(not(any(
-        all(target_os = "linux", feature = "app-code-background"),
-        all(windows, feature = "app-code-background")
-    )))]
-    {
-        let _ = app_id;
-        Ok(0)
-    }
+/// Windows) owned by `(app_id, dev)`.
+pub fn clean_background_schedules(app_id: &str, dev: bool) -> Result<usize, String> {
+    exact_linux_api::bg_names::clean_app_schedules(app_id, dev)
 }

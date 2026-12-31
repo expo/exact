@@ -1118,7 +1118,6 @@ fn debian(
             lib.join(api::live::FILE),
             control.join("postinst"),
             control.join("prerm"),
-            control.join("postrm"),
         ],
     )?;
     let dest = dir.join(format!("{id}_{version}_amd64.deb"));

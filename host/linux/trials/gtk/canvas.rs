@@ -554,6 +554,9 @@ fn installed_with_app_code<D: DrawingSource + Send + 'static, P: Into<Motion> + 
     decode: fn(&api::activity::Drawing, &[u8], &[u8; 32]) -> Result<api::activity::Local, String>,
     painter: impl Fn() -> Result<Factory, String> + Send + Copy + 'static,
 ) -> Result<(), String> {
+    if super::try_headless_background()? {
+        return Ok(());
+    }
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let (entry, args) = LaunchUrl::split(&args)?;
     let (verify, dev) = match args {

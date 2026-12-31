@@ -561,7 +561,7 @@ fn bench_windows_background(bg_built: &BuiltSuiteApp) {
         assert_eq!(call_text(&mut app, "cancelWork", vec![]), "cancelled");
         exact_us.push(t0.elapsed().as_secs_f64() * 1e6);
     }
-    let _ = clean_background_schedules("dev.exact.suite.background");
+    let _ = clean_background_schedules("dev.exact.suite.background", false);
     let d_med = median_us(&mut direct_us);
     let e_med = median_us(&mut exact_us);
     println!(
@@ -576,7 +576,7 @@ fn windows_five_services_rust_c_and_benchmarks() {
     let mode = if release { "release" } else { "debug" };
     println!("[WIN_SERVICES] mode={mode}");
 
-    let _ = clean_background_schedules("dev.exact.suite.background");
+    let _ = clean_background_schedules("dev.exact.suite.background", false);
 
     let tpm_probe = windows_secrets::probe_windows_tpm();
     let hello_probe = windows_secrets::probe_windows_hello();
@@ -744,8 +744,9 @@ fn windows_five_services_rust_c_and_benchmarks() {
                 "unexpected schedule reply: {sched}"
             );
 
-            let listed = windows_background::list_app_scheduled_tasks("dev.exact.suite.background")
-                .expect("query Task Scheduler");
+            let listed =
+                windows_background::list_app_scheduled_tasks("dev.exact.suite.background", false)
+                    .expect("query Task Scheduler");
             assert!(
                 listed.iter().any(|t| t.contains("sync")),
                 "expected registered Task Scheduler entry, got: {listed:?}"
@@ -757,7 +758,7 @@ fn windows_five_services_rust_c_and_benchmarks() {
 
             assert_eq!(call_text(&mut app, "cancelWork", vec![]), "cancelled");
             let after_cancel =
-                windows_background::list_app_scheduled_tasks("dev.exact.suite.background")
+                windows_background::list_app_scheduled_tasks("dev.exact.suite.background", false)
                     .unwrap_or_default();
             assert!(
                 after_cancel.is_empty(),
@@ -765,10 +766,10 @@ fn windows_five_services_rust_c_and_benchmarks() {
             );
 
             let _ = call_text(&mut app, "scheduleWork", vec![]);
-            let removed = clean_background_schedules("dev.exact.suite.background").unwrap();
+            let removed = clean_background_schedules("dev.exact.suite.background", false).unwrap();
             assert!(removed >= 1);
             let after_clean =
-                windows_background::list_app_scheduled_tasks("dev.exact.suite.background")
+                windows_background::list_app_scheduled_tasks("dev.exact.suite.background", false)
                     .unwrap_or_default();
             assert!(
                 after_clean.is_empty(),
@@ -846,7 +847,8 @@ fn windows_five_services_rust_c_and_benchmarks() {
 
     // 3. Direct TPM 2.0 PCP test (ECDSA + ECDH round-trip) when hardware TPM is present.
     if tpm_probe.is_ok() {
-        let tpm = windows_secrets::WindowsTpmKeyStore::new("dev.exact.win.tpm.direct".into(), false);
+        let tpm =
+            windows_secrets::WindowsTpmKeyStore::new("dev.exact.win.tpm.direct".into(), false);
         let opts = KeyOptions::default();
         let _ = tpm.delete("k1", &opts);
         let _ = tpm.delete("k2", &opts);

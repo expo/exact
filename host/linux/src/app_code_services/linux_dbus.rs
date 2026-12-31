@@ -46,6 +46,7 @@ unsafe extern "C" {
 pub(super) struct GioDbusApi {
     // GLib
     pub g_main_context_new: unsafe extern "C" fn() -> *mut c_void,
+    pub g_main_context_ref: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
     pub g_main_context_unref: unsafe extern "C" fn(*mut c_void),
     pub g_main_context_push_thread_default: unsafe extern "C" fn(*mut c_void),
     pub g_main_context_pop_thread_default: unsafe extern "C" fn(*mut c_void),
@@ -57,6 +58,7 @@ pub(super) struct GioDbusApi {
         Option<GDestroyNotify>,
     ),
     pub g_main_loop_new: unsafe extern "C" fn(*mut c_void, c_int) -> *mut c_void,
+    pub g_main_loop_ref: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
     pub g_main_loop_run: unsafe extern "C" fn(*mut c_void),
     pub g_main_loop_quit: unsafe extern "C" fn(*mut c_void),
     pub g_main_loop_unref: unsafe extern "C" fn(*mut c_void),
@@ -87,8 +89,11 @@ pub(super) struct GioDbusApi {
     pub g_variant_lookup_value:
         unsafe extern "C" fn(*mut c_void, *const c_char, *const c_void) -> *mut c_void,
     // GObject
+    pub g_object_ref: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
     pub g_object_unref: unsafe extern "C" fn(*mut c_void),
-    // GIO D-Bus
+    // GIO Cancellable + D-Bus
+    pub g_cancellable_new: unsafe extern "C" fn() -> *mut c_void,
+    pub g_cancellable_cancel: unsafe extern "C" fn(*mut c_void),
     pub g_bus_get_sync: unsafe extern "C" fn(c_int, *mut c_void, *mut *mut GError) -> *mut c_void,
     pub g_dbus_connection_new_for_address_sync: unsafe extern "C" fn(
         *const c_char,
@@ -193,6 +198,7 @@ impl GioDbusApi {
         unsafe {
             Ok(Self {
                 g_main_context_new: load_sym(glib, c"g_main_context_new")?,
+                g_main_context_ref: load_sym(glib, c"g_main_context_ref")?,
                 g_main_context_unref: load_sym(glib, c"g_main_context_unref")?,
                 g_main_context_push_thread_default: load_sym(
                     glib,
@@ -204,6 +210,7 @@ impl GioDbusApi {
                 )?,
                 g_main_context_invoke_full: load_sym(glib, c"g_main_context_invoke_full")?,
                 g_main_loop_new: load_sym(glib, c"g_main_loop_new")?,
+                g_main_loop_ref: load_sym(glib, c"g_main_loop_ref")?,
                 g_main_loop_run: load_sym(glib, c"g_main_loop_run")?,
                 g_main_loop_quit: load_sym(glib, c"g_main_loop_quit")?,
                 g_main_loop_unref: load_sym(glib, c"g_main_loop_unref")?,
@@ -230,7 +237,10 @@ impl GioDbusApi {
                 g_variant_get_handle: load_sym(glib, c"g_variant_get_handle")?,
                 g_variant_get_string: load_sym(glib, c"g_variant_get_string")?,
                 g_variant_lookup_value: load_sym(glib, c"g_variant_lookup_value")?,
+                g_object_ref: load_sym(gobj, c"g_object_ref")?,
                 g_object_unref: load_sym(gobj, c"g_object_unref")?,
+                g_cancellable_new: load_sym(gio, c"g_cancellable_new")?,
+                g_cancellable_cancel: load_sym(gio, c"g_cancellable_cancel")?,
                 g_bus_get_sync: load_sym(gio, c"g_bus_get_sync")?,
                 g_dbus_connection_new_for_address_sync: load_sym(
                     gio,
@@ -282,6 +292,16 @@ pub(super) fn connect_bus(
     bus_type: c_int,
     address_override: Option<&str>,
 ) -> Result<(*mut c_void, bool), String> {
+    connect_bus_cancellable(api, bus_type, address_override, ptr::null_mut())
+}
+
+/// Opens a D-Bus connection like [`connect_bus`], cancelling promptly when `cancellable` fires.
+pub(super) fn connect_bus_cancellable(
+    api: GioDbusApi,
+    bus_type: c_int,
+    address_override: Option<&str>,
+    cancellable: *mut c_void,
+) -> Result<(*mut c_void, bool), String> {
     let mut err: *mut GError = ptr::null_mut();
     if let Some(addr) = address_override.filter(|s| !s.is_empty()) {
         let c_addr = CString::new(addr).map_err(|e| e.to_string())?;
@@ -291,7 +311,7 @@ pub(super) fn connect_bus(
                 G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT
                     | G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
                 ptr::null_mut(),
-                ptr::null_mut(),
+                cancellable,
                 &mut err,
             )
         };
@@ -300,7 +320,7 @@ pub(super) fn connect_bus(
         }
         return Ok((conn, true));
     }
-    let conn = unsafe { (api.g_bus_get_sync)(bus_type, ptr::null_mut(), &mut err) };
+    let conn = unsafe { (api.g_bus_get_sync)(bus_type, cancellable, &mut err) };
     if conn.is_null() {
         return Err(take_gerror(api, err));
     }

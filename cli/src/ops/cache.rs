@@ -13,14 +13,14 @@ pub fn run(request: &Request) -> Outcome {
         Ok((mut result, mut text)) => {
             if mode == "prune" {
                 if let Ok(Some((app_id, removed))) =
-                    crate::ops::release::service_probes::clean_app_background_schedules(
+                    crate::ops::release::service_probes::clean_dev_background_schedules(
                         &request.cwd,
                     )
                 {
                     result["background_schedules_removed"] = serde_json::json!(removed);
                     if removed > 0 {
                         text.push_str(&format!(
-                            "\nremoved {removed} background schedule(s) for {app_id}"
+                            "\nremoved {removed} development background schedule(s) for {app_id}"
                         ));
                     }
                 }

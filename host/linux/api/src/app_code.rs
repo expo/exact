@@ -287,3 +287,247 @@ pub fn decode_script_window<const MOTION: bool>(
     header.app.payload = Some(Payload::Script(module.to_owned()));
     Ok((validate_header::<MOTION, true>(header, &plan)?, plan))
 }
+
+/// Verifies `app.exact` integrity and extracts `(app.id, app.dev)` for `--clean-background`
+/// without decoding any presenter-specific payload or initializing GTK (LLP 1279 step 5d).
+pub fn decode_background_identity(bytes: &[u8]) -> Result<(String, bool), String> {
+    let (header, _) = unpack(bytes)?;
+    Ok((header.app.id, header.app.dev))
+}
+
+fn split_len_prefixed(payload: &[u8]) -> Result<(&[u8], &[u8]), String> {
+    let (length, body) = payload
+        .split_first_chunk::<8>()
+        .ok_or("Missing app call plan")?;
+    let length =
+        usize::try_from(u64::from_le_bytes(*length)).map_err(|_| "Invalid app call length")?;
+    body.split_at_checked(length)
+        .ok_or_else(|| "Truncated app call plan".into())
+}
+
+fn skip_json_line(payload: &[u8]) -> Result<(&[u8], &[u8]), String> {
+    let end = payload
+        .iter()
+        .position(|&b| b == b'\n')
+        .ok_or("Missing package metadata line")?;
+    Ok((&payload[..end], &payload[end + 1..]))
+}
+
+fn decode_activity_owner_plan(payload: &[u8]) -> Result<Plan, String> {
+    let (desc_line, rest) = skip_json_line(payload)?;
+    let desc: serde_json::Value =
+        serde_json::from_slice(desc_line).map_err(|e| format!("Invalid activity header: {e}"))?;
+    let skip: usize = match desc {
+        serde_json::Value::Array(items) => items
+            .iter()
+            .map(|item| item.get("bytes").and_then(|v| v.as_u64()).unwrap_or(0) as usize)
+            .sum(),
+        serde_json::Value::Object(map) => {
+            map.get("bytes").and_then(|v| v.as_u64()).unwrap_or(0) as usize
+        }
+        _ => return Err("Invalid activity header".into()),
+    };
+    let owner = rest
+        .get(skip..)
+        .ok_or("Truncated activity placement plans")?;
+    Plan::decode(owner).map_err(|e| format!("{e:?}"))
+}
+
+fn decode_collection_plan(bytes: &[u8]) -> Result<Plan, String> {
+    exact_plan::collection::CollectionPlan::decode_with_account(
+        bytes,
+        exact_plan::collection::Admission::Open,
+        exact_plan::collection::CollectionPlan::decode,
+    )
+    .or_else(|_| {
+        exact_plan::collection::CollectionPlan::decode_with_account(
+            bytes,
+            exact_plan::collection::Admission::Open,
+            exact_plan::collection::CollectionPlan::decode_extended,
+        )
+    })
+    .map(|cp| cp.plan().clone())
+    .map_err(|e| format!("{e:?}"))
+}
+
+/// Verifies `app.exact` integrity and extracts `(App, Plan)` for headless `--background <source>`
+/// runs across every Linux presenter package format (standalone, script, origin collection,
+/// documents, queries, activities, providers, account, and signed updates).
+pub fn decode_background(bytes: &[u8]) -> Result<(App, Plan), String> {
+    let (header, payload) = unpack(bytes)?;
+    if header.app.app_code.is_none() {
+        return Err("This app has no compiled app code for --background".into());
+    }
+    let after_slash = header
+        .protocol
+        .rsplit_once('/')
+        .map_or(header.protocol.as_str(), |(_, rest)| rest);
+    let flavor = after_slash
+        .split_once('+')
+        .map_or(after_slash, |(base, _)| base);
+
+    let plan = if flavor.starts_with("app-code-") {
+        Plan::decode(payload).map_err(|e| format!("{e:?}"))?
+    } else if flavor.starts_with("script-app-code-") || flavor.starts_with("script-") {
+        let (plan_bytes, _) = split_len_prefixed(payload)?;
+        Plan::decode(plan_bytes).map_err(|e| format!("{e:?}"))?
+    } else if flavor.starts_with("documents-") {
+        let (_, after_binding) = skip_json_line(payload)?;
+        let (plan_bytes, _) = split_len_prefixed(after_binding)?;
+        Plan::decode(plan_bytes).map_err(|e| format!("{e:?}"))?
+    } else if flavor.starts_with("origin-script-") {
+        let (env_bytes, _) = split_len_prefixed(payload)?;
+        decode_collection_plan(env_bytes)?
+    } else if flavor.starts_with("origin-") {
+        decode_collection_plan(payload)?
+    } else if flavor.starts_with("rust-queries-")
+        || flavor.starts_with("timed-rust-queries-")
+        || flavor.starts_with("query-commands-")
+    {
+        let (_, plan_bytes) = skip_json_line(payload)?;
+        Plan::decode(plan_bytes).map_err(|e| format!("{e:?}"))?
+    } else if flavor.starts_with("local-activities-") {
+        decode_activity_owner_plan(payload)?
+    } else if flavor.starts_with("activity-queries-") || flavor.starts_with("drawing-activities-") {
+        let (_, after_receipt) = skip_json_line(payload)?;
+        decode_activity_owner_plan(after_receipt)?
+    } else if flavor.starts_with("rust-module-") {
+        // Layout: 32-byte input hash | 1-byte kind (0=plan, 1=collection, 2=queries)
+        // | 8-byte LE module len | module bytes | body.
+        let (_, rest) = payload
+            .split_at_checked(32)
+            .ok_or("Truncated providers package")?;
+        let (&kind, rest) = rest.split_first().ok_or("Truncated providers package")?;
+        let (_, body) = split_len_prefixed(rest)?;
+        match kind {
+            0 => Plan::decode(body).map_err(|e| format!("{e:?}"))?,
+            1 => decode_collection_plan(body)?,
+            2 => {
+                let (_, plan_bytes) = skip_json_line(body)?;
+                Plan::decode(plan_bytes).map_err(|e| format!("{e:?}"))?
+            }
+            _ => return Err("Unknown providers package payload kind".into()),
+        }
+    } else if flavor.starts_with("account-script-") {
+        let (_, rest) = skip_json_line(payload)?;
+        let (env_bytes, _) = split_len_prefixed(rest)?;
+        decode_collection_plan(env_bytes)?
+    } else if flavor.starts_with("account-") {
+        let (_, env_bytes) = skip_json_line(payload)?;
+        decode_collection_plan(env_bytes)?
+    } else if flavor.starts_with("embedded-facts-")
+        || flavor.starts_with("timed-facts-")
+        || flavor.starts_with("timed-commands-")
+        || flavor.starts_with("signed-live-")
+    {
+        let (_, plan_bytes) = skip_json_line(payload)?;
+        Plan::decode(plan_bytes).map_err(|e| format!("{e:?}"))?
+    } else {
+        Plan::decode(payload).map_err(|e| format!("{e:?}"))?
+    };
+    Ok((header.app, plan))
+}
+
+#[cfg(test)]
+mod background_decode_tests {
+    use super::*;
+
+    fn sample_plan() -> Plan {
+        contract::compile(
+            "component App:\n  resource g = bgTask() as shape string\n  view:\n    text g\n",
+        )
+        .unwrap()
+    }
+
+    fn base_app(id: &str, dev: bool) -> App {
+        let mut code = AppCode::new(false, vec!["bgTask".into()]);
+        code.sha256 = "a".repeat(64);
+        App {
+            id: id.into(),
+            name: "BgTest".into(),
+            dev,
+            world: None,
+            surfaces: None,
+            app_code: Some(code),
+            streams: String::new(),
+            #[cfg(feature = "data-actor")]
+            data_actor: Vec::new(),
+            drag_reads: String::new(),
+            regions: None,
+            workspace: None,
+            binding: None,
+            payload: None,
+            images: Images::default(),
+            vectors: Default::default(),
+            hint_delays: Default::default(),
+            uniform: false,
+            updated_ranges: false,
+        }
+    }
+
+    #[test]
+    fn decode_background_supports_every_linux_presenter_package_format() {
+        let plan = sample_plan();
+        // 1. Standalone AppCode (prod and dev).
+        for dev in [false, true] {
+            let app = base_app("org.example.standalone", dev);
+            let bytes = encode(&app, &plan).unwrap();
+            assert_eq!(
+                decode_background_identity(&bytes).unwrap(),
+                ("org.example.standalone".into(), dev)
+            );
+            let (dec_app, dec_plan) = decode_background(&bytes).unwrap();
+            assert_eq!(dec_app.id, "org.example.standalone");
+            assert_eq!(dec_app.dev, dev);
+            assert_eq!(dec_plan.sources.len(), plan.sources.len());
+        }
+
+        // 2. Origin collection (`Payload::Device`).
+        {
+            let tmp = tempfile::tempdir().unwrap();
+            let col_contract = "type Item = { id: string, title: string }\n\
+                collection items: Item key id origin:\n  order (id)\n\
+                component App:\n  resource g = bgTask() as shape string\n  view:\n    column:\n      text g\n      list virtualized=true height=160 estimated-item-height=40:\n        for item in items:\n          text item.title height=40\n";
+            fs::write(tmp.path().join("app.contract"), col_contract).unwrap();
+            let compiled = contract::CompileSession::new()
+                .compile_path_ported_for_target(&tmp.path().join("app.contract"), "linux")
+                .unwrap();
+            let contract::PortCompiled::Collection(c) = compiled else {
+                panic!("expected collection");
+            };
+            let mut app = base_app("org.example.origin", false);
+            app.payload = Some(Payload::Device(c.envelope));
+            let bytes = encode(&app, c.plan.plan()).unwrap();
+            let (dec_app, dec_plan) = decode_background(&bytes).unwrap();
+            assert_eq!(dec_app.id, "org.example.origin");
+            assert_eq!(dec_plan.sources.len(), c.plan.plan().sources.len());
+        }
+
+        // 3. Facts / signed updates (`Payload::Facts`).
+        #[cfg(feature = "facts")]
+        {
+            let mut app = base_app("org.example.facts", false);
+            app.payload = Some(Payload::Facts(None));
+            let bytes = encode(&app, &plan).unwrap();
+            let (dec_app, dec_plan) = decode_background(&bytes).unwrap();
+            assert_eq!(dec_app.id, "org.example.facts");
+            assert_eq!(dec_plan.sources.len(), plan.sources.len());
+        }
+
+        // 4. Queries (`Payload::Queries`).
+        #[cfg(feature = "queries")]
+        {
+            let tmp = tempfile::tempdir().unwrap();
+            let worker = tmp.path().join(live::FILE);
+            fs::write(&worker, b"dummy-worker").unwrap();
+            let mut app = base_app("org.example.queries", true);
+            app.payload = Some(Payload::Queries(live::Receipt::new("demo_pkg", None)));
+            live::seal(&mut app, &plan, &worker).unwrap();
+            let bytes = encode(&app, &plan).unwrap();
+            let (dec_app, dec_plan) = decode_background(&bytes).unwrap();
+            assert_eq!(dec_app.id, "org.example.queries");
+            assert!(dec_app.dev);
+            assert_eq!(dec_plan.sources.len(), plan.sources.len());
+        }
+    }
+}

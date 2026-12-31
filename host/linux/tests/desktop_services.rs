@@ -822,16 +822,29 @@ fn linux_five_services_rust_c_and_benchmarks() {
                 "unexpected schedule reply: {sched}"
             );
 
-            let svc_unit = systemd_dir.join("exact-dev.exact.suite.background-sync.service");
-            let tmr_unit = systemd_dir.join("exact-dev.exact.suite.background-sync.timer");
+            let base = linux_background::systemd_unit_base(
+                "dev.exact.suite.background",
+                false,
+                "sync",
+                false,
+            );
+            let svc_unit = systemd_dir.join(format!("{base}.service"));
+            let tmr_unit = systemd_dir.join(format!("{base}.timer"));
             assert!(svc_unit.is_file(), "missing systemd .service unit");
             assert!(tmr_unit.is_file(), "missing systemd .timer unit");
             let svc_text = fs::read_to_string(&svc_unit).unwrap();
+            let tmr_text = fs::read_to_string(&tmr_unit).unwrap();
             assert!(svc_text.contains("--background \"bgTick\""), "{svc_text}");
             assert!(
-                svc_text.contains("After=network-online.target"),
+                svc_text.contains("ConditionFileIsExecutable=/usr/local/bin/exact-suite-bg"),
                 "{svc_text}"
             );
+            assert!(svc_text.contains("--require-network"), "{svc_text}");
+            assert!(
+                !svc_text.contains("After=network-online.target"),
+                "{svc_text}"
+            );
+            assert!(!tmr_text.contains("Persistent=true"), "{tmr_text}");
 
             let mut headless =
                 open_suite_app(&bg, Some(PathBuf::from("/usr/local/bin/exact-suite-bg")));
@@ -846,7 +859,7 @@ fn linux_five_services_rust_c_and_benchmarks() {
 
             let _ = call_text(&mut app, "scheduleWork", vec![]);
             assert!(svc_unit.is_file() && tmr_unit.is_file());
-            let removed = clean_background_schedules("dev.exact.suite.background").unwrap();
+            let removed = clean_background_schedules("dev.exact.suite.background", false).unwrap();
             assert_eq!(removed, 2);
             assert!(!svc_unit.exists() && !tmr_unit.exists());
         }

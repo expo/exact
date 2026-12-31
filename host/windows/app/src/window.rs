@@ -87,7 +87,7 @@ fn run(
         (Request::Verify, _) => Ok(()),
         #[cfg(feature = "app-code-background")]
         (Request::CleanBackground, _) => {
-            let _ = exact_windows::app_code_services::clean_background_schedules(&app.id)?;
+            let _ = exact_windows::app_code_services::clean_background_schedules(&app.id, app.dev)?;
             Ok(())
         }
         #[cfg(feature = "app-code-background")]

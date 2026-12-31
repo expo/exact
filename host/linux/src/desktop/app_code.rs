@@ -23,33 +23,6 @@ fn verify_and_digest(app: &api::App) -> Result<([u8; 32], std::path::PathBuf), S
     Ok((code.digest_bytes()?, path))
 }
 
-#[cfg(feature = "app-code-background")]
-fn maybe_run_headless_background(app: &api::App, plan: &Plan, http: bool) -> Result<bool, String> {
-    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
-    if args.len() == 1 && args[0] == "--clean-background" {
-        let _ = crate::app_code_services::clean_background_schedules(&app.id)?;
-        return Ok(true);
-    }
-    if args.len() == 2 && args[0] == "--background" {
-        let source = args[1]
-            .to_str()
-            .ok_or("invalid UTF-8 background source name")?;
-        let (digest, path) = verify_and_digest(app)?;
-        let code_http = http && app.app_code.as_ref().is_some_and(|c| c.http);
-        let mut app_code = AppCode::open_file(
-            &path,
-            Some(digest),
-            plan,
-            code_http,
-            AppIdentity::new(&app.id, app.dev),
-        )?;
-        let empty_args = exact_plan::Value::list(Vec::new()).to_bytes();
-        app_code.run_source_blocking(source, &empty_args, std::time::Duration::from_secs(600))?;
-        return Ok(true);
-    }
-    Ok(false)
-}
-
 #[cfg(feature = "desktop-app-code")]
 pub fn run<const HTTP: bool>() -> Result<(), String> {
     let provider = match HTTP {
@@ -66,10 +39,6 @@ pub fn run<const HTTP: bool>() -> Result<(), String> {
     {
         verify_and_digest(&app)?;
         return entry::check_surfaces(&app);
-    }
-    #[cfg(feature = "app-code-background")]
-    if maybe_run_headless_background(&app, &plan, HTTP)? {
-        return Ok(());
     }
     if dev && !app.dev {
         return Err("Use a development build for --dev".into());
@@ -108,10 +77,6 @@ pub fn run_script<const HTTP: bool, S: Requests + Default>() -> Result<(), Strin
         verify_and_digest(&app)?;
         return entry::check_surfaces(&app);
     }
-    #[cfg(feature = "app-code-background")]
-    if maybe_run_headless_background(&app, &plan, HTTP)? {
-        return Ok(());
-    }
     if dev && !app.dev {
         return Err("Use a development build for --dev".into());
     }
@@ -130,9 +95,14 @@ pub fn run_script<const HTTP: bool, S: Requests + Default>() -> Result<(), Strin
         .flatten();
     let identity = AppIdentity::new(&app.id, app.dev);
     let open = move |plan: &Plan| {
-        let app_code =
-            AppCode::open_file(&path, Some(digest), plan, HTTP && code_http, identity.clone())?
-                .with_dev_nav(dev_nav.clone());
+        let app_code = AppCode::open_file(
+            &path,
+            Some(digest),
+            plan,
+            HTTP && code_http,
+            identity.clone(),
+        )?
+        .with_dev_nav(dev_nav.clone());
         let files = S::default();
         files.keep(folder.clone());
         ScriptWithAppCode::open(app_code, plan.clone(), module.clone(), files)
@@ -235,13 +205,8 @@ pub fn run_queries<const HTTP: bool>(provider: api::Provider) -> Result<(), Stri
         let result = windows::run::<false, _>(app, plan, entry, dev, move |plan| {
             let needs = start::query_needs(&asks)?;
             let (queries, supervisor) = crate::live::Queries::start(file.clone(), needs)?;
-            let app_code = AppCode::open_file(
-                &lib_path,
-                Some(digest),
-                plan,
-                code_http,
-                identity.clone(),
-            )?;
+            let app_code =
+                AppCode::open_file(&lib_path, Some(digest), plan, code_http, identity.clone())?;
             let mut started = started.lock().unwrap();
             started.retain(|s: &std::thread::JoinHandle<()>| !s.is_finished());
             started.push(supervisor);

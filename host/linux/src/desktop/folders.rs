@@ -3,7 +3,11 @@ use super::api;
 
 #[cfg(all(feature = "reads", feature = "picture-cache"))]
 pub fn cached_reads(app: &api::App) -> Result<crate::reads::Reads, String> {
-    let root = api::app_dir(&api::xdg_root("XDG_CACHE_HOME", ".cache")?, &app.id, app.dev);
+    let root = api::app_dir(
+        &api::xdg_root("XDG_CACHE_HOME", ".cache")?,
+        &app.id,
+        app.dev,
+    );
     let cache = app.images.cache.as_deref().ok_or("missing pictureCache")?;
     crate::reads::Reads::cached(root.join("pictures"), cache.clone())
 }
@@ -23,7 +27,11 @@ pub(super) fn query_files(
     app: &api::App,
     other: crate::live::Needs,
 ) -> Result<crate::live::Needs, String> {
-    let cache = api::app_dir(&api::xdg_root("XDG_CACHE_HOME", ".cache")?, &app.id, app.dev);
+    let cache = api::app_dir(
+        &api::xdg_root("XDG_CACHE_HOME", ".cache")?,
+        &app.id,
+        app.dev,
+    );
     let (grants, data) = (api::live::grants(app).to_owned(), data_dir(app)?);
     let open = move || {
         Ok(exact_engine_carrier::Folders {
