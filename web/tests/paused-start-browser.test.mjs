@@ -8,7 +8,7 @@ import {webPublisher} from './support/browser.mjs';
 
 // The document shows about two elements for each of `rows`, from a loop with one `text` in the plan.
 // The queue of early presses does not take `Fit` or the icon, whose actions read the viewport.
-const app = ({rows = 300, routes = '', state = '', view = ''} = {}) => `routes nav:
+const app = ({rows = 300, routes = '', state = '', view = '', root = ''} = {}) => `routes nav:
   home "/"
 ${routes}type Viewport = {width: number}
 component App:
@@ -24,6 +24,8 @@ ${state}  state log = ""
   action type(value: string):
     log = log + "type:" + value + " "
     draft = value
+  action note(value: string):
+    log = log + "note:" + value + " "
   action turn(value: bool):
     log = log + (value ? "on " : "off ")
     on = value
@@ -31,12 +33,14 @@ ${state}  state log = ""
     log = log + "pick:" + value + " "
     size = value
   view:
-    column:
+    column${root}:
       button "Add" press=add
       button "Fit" press=fit
       button aria-label="Icon" press=fit:
         image "symbol:star" width=24 height=24
       input aria-label="Draft" value=draft input=type
+      input aria-label="Name" value=draft change=type
+      input aria-label="Note" value=draft change=note
       input type="checkbox" aria-label="Bold" checked=on change=turn
       select aria-label="Size" value=size change=pick:
         option "None" value=""
@@ -59,6 +63,13 @@ const sources = {
     state: '  state allowed = false\n  action allow:\n    allowed = true\n',
     view: '      button "Allow" press=allow\n      text top(nav).name testId="page"\n',
   }),
+  keys: app({
+    root: ' keycapture=record',
+    state: '  action record(key: string, event: KeyboardEvent):\n    log = log + key\n',
+  }),
+  tooltip: app({
+    view: '      button "Help" aria-describedby="hint"\n      text "Tip" id="hint" role="tooltip" popover="manual"\n',
+  }),
   hovered: app({
     state: '  action over(value: bool):\n    log = log + (value ? "over " : "out ")\n',
     view: '      button "Hover" press=add hover=over\n',
@@ -70,6 +81,7 @@ const sites = {};
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), 'exact-paused-start-'));
   cli = webPublisher(process.env.EXACT_WEB_PUBLISHER);
+  sites.modules = dataSite();
   for (const [name, source] of Object.entries(sources)) {
     sites[name] = publishLiteral(dir, name, source, cli);
     expect(sites[name].ok, JSON.stringify(sites[name].findings)).toBe(true);
@@ -85,18 +97,18 @@ test('only a large document can pause in its start', () => {
   expect(pauses(sites.small.out)).toBe(false);
 });
 
-test('a large document can pause in an app whose modules supply no view', () => {
+function dataSite() {
   const source = join(dir, 'modules'), out = join(source, 'site');
   mkdirSync(source);
-  writeFileSync(join(source, 'app.json'), JSON.stringify({name: 'Data', app: {id: 'dev.exact.data', name: 'Data'}}));
+  writeFileSync(join(source, 'app.json'), JSON.stringify({modules: ['app-sources'], name: 'Data', app: {id: 'dev.exact.data', name: 'Data'}}));
   writeFileSync(join(source, 'app.ts'), 'export async function load() { return "Loaded"; }');
   writeFileSync(join(source, 'app.contract'), app({
     state: '  resource label = load() as shape string\n', view: '      text label\n',
   }));
   const built = Bun.spawnSync([cli, '--static-web', 'build', source, '--out', out]);
   expect(built.exitCode, built.stdout.toString() + built.stderr.toString()).toBe(0);
-  expect(pauses(out)).toBe(true);
-});
+  return {out};
+}
 
 // The document was published for this width. At another one its first-paint guard hides it.
 const width = 390;
@@ -120,7 +132,9 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
     const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch(request) {
       const {pathname} = new URL(request.url), headers = {'content-type': 'text/html; charset=utf-8'};
       if (pathname === '/favicon.ico') return new Response(null, {status: 204});
-      const html = documentOf(sites[site].out, pathname);
+      const {out} = sites[site];
+      if (pathname.endsWith('.js') || pathname.endsWith('.mjs')) return new Response(Bun.file(join(out, pathname)));
+      const html = documentOf(out, pathname);
       if (!parts) return new Response(html, {headers});
       const [first, ...rest] = parts(html).map(part => new TextEncoder().encode(part));
       return new Response(new ReadableStream({start(stream) {
@@ -158,6 +172,30 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
     expect(await log(page)).toBe('fit: ');
   }), 60000);
 
+  const fill = (field, value) => field.evaluate((n, value) => {
+    n.value = value;
+    for (const type of ['input', 'change']) n.dispatchEvent(new Event(type, {bubbles: true}));
+  }, value);
+
+  test(`${engine} a page with a data module and no module view pauses and loads its data`, () => visit('modules', async page => {
+    expect(await waiting(page)).toBe(1);
+    await fill(page.getByLabel('Name'), 'Ada');
+    await button(page, 'Fit').click();
+    expect(await log(page)).toBe('type:Ada fit:Ada ');
+    await page.getByText('Loaded').waitFor();
+  }), 60000);
+
+  test(`${engine} root key capture receives the key that ends a pause`, () => visit('keys', async page => {
+    expect(await waiting(page)).toBe(1);
+    await page.keyboard.press('k');
+    expect(await log(page)).toBe('k');
+  }), 60000);
+
+  test(`${engine} a page already hidden starts at once`, () => visit('large', async page => {
+    expect(await waiting(page)).toBe(0);
+    expect(await started(page)).toBe(true);
+  }, {init: `(${holdTasks})();Object.defineProperty(document, 'hidden', {value:true});`}), 60000);
+
   for (const pause of [1, 2]) {
     const paused = (check, options) => visit('large', async (page, tools) => {
       if (pause === 2) await resume(page);
@@ -179,7 +217,8 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
         await page.getByLabel('Draft').click();
         await page.keyboard.press('a');
         await button(page, 'Fit').click();
-        await page.getByLabel('Draft').press('End');
+        await page.getByLabel('Draft').focus();
+        await page.getByLabel('Draft').evaluate(n => n.setSelectionRange(n.value.length, n.value.length));
         await page.keyboard.press('b');
         await page.getByLabel('Bold').click();
         expect(await log(page)).toBe('type:a fit:a type:ab on ');
@@ -193,13 +232,15 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
 
     // The browser can fill in a field, and a script can press a control, with no key or pointer.
     test(`${engine} a change with no press before it ends pause ${pause} and counts once`, async () => {
-      for (const [label, value, heard] of [['Draft', 'a', 'type:a '], ['Size', 'l', 'pick:l ']]) await paused(async page => {
-        await page.getByLabel(label).evaluate((field, value) => {
-          field.value = value;
-          for (const type of ['input', 'change']) field.dispatchEvent(new Event(type, {bubbles: true}));
-        }, value);
+      for (const [label, value, heard, shown = value] of [
+        ['Draft', 'a', 'type:a '],
+        ['Name', 'b', 'type:b '],
+        ['Note', 'c', 'note:c ', ''],
+        ['Size', 'l', 'pick:l '],
+      ]) await paused(async page => {
+        await fill(page.getByLabel(label), value);
         expect(await log(page)).toBe(heard);
-        expect(await page.getByLabel(label).inputValue()).toBe(value);
+        expect(await page.getByLabel(label).inputValue()).toBe(shown);
       });
       await paused(async page => {
         await page.getByLabel('Bold').evaluate(box => box.click());
@@ -229,6 +270,17 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
   }, {init: `self.requestAnimationFrame = () => 0;${scheduler ? '' : "Object.defineProperty(self, 'scheduler', {value: undefined});"}`}), 60000);
 
   const beforeScript = html => { const at = html.lastIndexOf('<script>'); return [html.slice(0, at), html.slice(at)]; };
+  test(`${engine} a blurred field with no recorder is delivered before a pause`, () => visit('keys', async (page, {send}) => {
+    const name = page.getByLabel('Name');
+    await name.fill('Ada');
+    await name.blur();
+    expect(await page.evaluate(() => !!document.body._picks)).toBe(false);
+    send();
+    await page.waitForFunction(() => document.readyState === 'complete');
+    expect(await waiting(page)).toBe(0);
+    expect(await log(page)).toBe('type:Ada ');
+  }, {parts: beforeScript}), 60000);
+
   for (const [what, act, heard] of [
     ['a press', page => button(page, 'Add').click(), 'add '],
     ['a choice', page => page.getByLabel('Bold').click(), 'on '],
@@ -300,6 +352,11 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
       expect(await waiting(page)).toBe(0);
       await button(page, 'Hover').hover();
       await page.waitForFunction(() => document.querySelector('[data-testid=log]').textContent === 'over ');
+    }, {init: hovers(true)});
+    await visit('tooltip', async page => {
+      expect(await waiting(page)).toBe(0);
+      await button(page, 'Help').hover();
+      await page.getByRole('tooltip').waitFor();
     }, {init: hovers(true)});
     await visit('hovered', async page => expect(await waiting(page)).toBe(1), {init: hovers(false)});
   }, 60000);

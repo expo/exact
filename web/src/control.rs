@@ -397,7 +397,7 @@ pub(crate) struct Hooks {
     pub(crate) presses: bool,
     /// The document keeps early choices, which a text field's early edit takes its turn among.
     pub(crate) picks: bool,
-    /// An edit can start the page's script (`tx_lazy::can_start_late`).
+    /// An edit can start a lazy script or end a pause during activation.
     starts_late: bool,
     pub(crate) text_node: Option<u32>,
     textarea: bool,
@@ -449,7 +449,8 @@ pub(crate) struct Hooks {
 }
 
 pub(crate) fn activate(plan: &Plan, page: &mut crate::projection::Page) -> Result<(), String> {
-    if let Some(hooks) = &page.control_hooks {
+    if let Some(hooks) = &mut page.control_hooks {
+        hooks.starts_late |= page.boot.paused;
         let activation = hooks.activation()?;
         let continuing = if page.rebind_controls
             || hooks.continuation && hooks.ordinary && hooks.activates_early()

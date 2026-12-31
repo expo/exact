@@ -14,40 +14,47 @@ pub(super) struct Boot {
 /// address, the history or a saved state asks for something else than the document shows, when a
 /// guard refuses it, or when a person has used it.
 ///
-/// Input ends the pause: the page starts inside the first event, above every listener of the app,
-/// so that event and those after it meet a page that listens. Nothing is held for later. A field can
-/// change with no press or key before it, as when the browser fills it in, and it has changed by
-/// the first event. If the start put the field back, that event goes on with the person's value. If
-/// the start kept it, it has delivered it too, and the event stops.
-///
-/// The layout of a pause can put the pointer over an element, which hears so only once. So a page
-/// that hears `hovers` does not pause where a pointer can hover.
-fn paused(guards: bool, hovers: bool, forget: &str, draw: &str) -> String {
-    // The recorder ends with the start, also with one that failed.
-    let (open, close) = match forget {
-        "" => ("", String::new()),
-        forget => ("try{", format!("}}finally{{{forget}}}")),
+/// Capture on the window so the document's key listener sees the first key. A browser fill can
+/// send input and change with no key or press. As in a lazy script, `r._ed` leaves the edit to
+/// its own event. Otherwise adoption could deliver the change before the field hears it.
+fn paused(
+    guards: bool,
+    hovers: bool,
+    controls: &crate::control::Hooks,
+    forget: &str,
+    draw: &str,
+) -> String {
+    let text = controls.ordinary && controls.activates_early();
+    let clear = pick(text, "delete r._ed;");
+    let (open, close) = if forget.is_empty() && !text {
+        ("", String::new())
+    } else {
+        ("try{", format!("}}finally{{{clear}{forget}}}"))
     };
     format!(
         concat!(
-            "if(coldMatch&&!document.querySelector('style[data-exact-viewport-pending]'){allowed}",
-            "&&!r._log?.length&&!r._picks?.size&&!r.querySelector(':focus'){still}){{",
+            "if(coldMatch&&!document.hidden&&!document.querySelector('style[data-exact-viewport-pending]'){allowed}",
+            "&&!r._log?.length&&!r._picks?.size&&!r.querySelector(':focus'){still}{clean}){{",
             "{late}let rows;const ears=new AbortController(),signal=ears.signal,",
             "later=run=>globalThis.scheduler?.postTask?scheduler.postTask(run):setTimeout(run),",
             "start=e=>{{if(signal.aborted)return;ears.abort();const n=e?.target,value=n?.value,checked=n?.checked,edit=/^(input|change)$/.test(e?.type);",
-            "{open}activate(rows??{draw});{close}",
+            "{mark}{open}activate(rows??{draw});{close}",
             "if((edit||e?.type==='click')&&n.checked!==checked)n.checked=checked;",
-            "else if(edit&&value!==undefined)if(n.value!==value)n.value=value;else e.stopPropagation();}};",
+            "else if(edit&&value!==undefined)if(n.value!==value)n.value=value;else {stop}e.stopPropagation();}};",
             "for(const type of ['pointerdown','mousedown','touchstart','keydown','beforeinput','input','change','submit','click','focusin','visibilitychange'])",
-            "document.addEventListener(type,start,{{capture:true,signal}});",
+            "addEventListener(type,start,{{capture:true,signal}});",
             "addEventListener('pagehide',start,{{signal}});",
             "later(()=>{{if(signal.aborted)return;rows={draw};later(start);}});",
             "}}else activate({draw});",
         ),
         allowed = pick(guards, "&&!r._refused"),
         late = pick(!forget.is_empty(), "r._late=1;"),
+        // Even without a recorder, adoption can find a draft left by a field that lost focus.
+        clean = pick(controls.activates_early(), "&&![...r.querySelectorAll('input:not([type=checkbox],[type=range]),textarea')].some(n=>n.value!==n.defaultValue)"),
         open = open,
         close = close,
+        mark = pick(text, "if(edit)r._ed=e;"),
+        stop = pick(text, "if(n._control!==2)"),
         still = pick(hovers, "&&!matchMedia('(any-hover:hover)').matches"),
         draw = draw,
     )
@@ -253,11 +260,14 @@ pub(super) fn activate(
                         "if(document.currentScript)resume();else return [coldMatch,resume];",
                     );
                 } else {
+                    // Live pages record their popovers after this script is built.
                     let hovers = crate::events::hover(plan)
-                        || page.tooltip
-                        || crate::tooltip::has_interest(plan);
+                        || crate::tooltip::has_interest(plan)
+                        || plan
+                            .view_nodes()
+                            .any(|(site, _)| crate::projection::styles::manual_tooltip(plan, site));
                     let forget = crate::control::large_presses::forget(page.cold);
-                    js.push_str(&paused(guards, hovers, forget, &draw));
+                    js.push_str(&paused(guards, hovers, controls, forget, &draw));
                     page.boot.paused = true;
                 }
             }

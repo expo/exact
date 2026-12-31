@@ -191,7 +191,7 @@ pub(crate) fn dialog(plan: &crate::plan::Plan, site: usize) -> bool {
     super::props::direct(plan, site, exact_kernel_style::PropId::SemanticTag) == Some("dialog")
 }
 
-fn manual_tooltip(plan: &crate::plan::Plan, site: usize) -> bool {
+pub(crate) fn manual_tooltip(plan: &crate::plan::Plan, site: usize) -> bool {
     use exact_kernel_style::PropId::{AccessibilityRole, Popover};
     super::props::literal(plan, site, Popover).as_deref() == Some("manual")
         && super::props::literal(plan, site, AccessibilityRole).as_deref() == Some("tooltip")
