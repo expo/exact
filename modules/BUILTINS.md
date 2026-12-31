@@ -1382,7 +1382,9 @@ The same enter and leave events tell you when the window opens and closes.
 
 On iOS, include `"host": { "ios": { "backgroundModes": ["audio"] } }` in
 `app.json`. The viewer can turn off automatic entry in system settings.
-On macOS and the web, omit the attribute and
+On the web, the attribute works in
+[Chrome on desktop](../web/INTERACTIONS.md#float-a-video-when-the-viewer-leaves-the-page).
+On macOS, omit it and
 [float the video from a press](../web/INTERACTIONS.md#float-a-video).
 
 ```contract
