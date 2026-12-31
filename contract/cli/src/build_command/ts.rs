@@ -93,6 +93,30 @@ fn encode_hex(bytes: &[u8]) -> String {
     out
 }
 
+/// What `exact-ts-build` prints when it holds another declaration of a package.
+const OTHER_DECLARATION: &str = "another declaration of";
+
+/// A hash of the declaration of each package in the app that has calls. `exact-ts-build` checks
+/// `app.ts` against the declarations it was built with, so it must hold the same ones.
+fn package_hashes(manifest: &crate::Manifest) -> Option<Value> {
+    use sha2::{Digest, Sha256};
+    let declarations = std::fs::read_dir(crate::resolve::pinned_declarations()).ok()?;
+    let hashes: serde_json::Map<String, Value> = declarations
+        .filter_map(|entry| {
+            let path = entry.ok()?.path();
+            let id = format!("@exact/{}", path.file_stem()?.to_str()?);
+            if !manifest.lists_package(&id) {
+                return None;
+            }
+            let bytes = std::fs::read(path).ok()?;
+            let declaration: Value = serde_json::from_slice(&bytes).ok()?;
+            let calls = !declaration["operations"].as_array()?.is_empty();
+            calls.then(|| (id, format!("{:x}", Sha256::digest(&bytes)).into()))
+        })
+        .collect();
+    (!hashes.is_empty()).then(|| hashes.into())
+}
+
 pub(super) fn build(
     options: &Options<'_>,
     plan: &exact_plan::Plan,
@@ -175,6 +199,7 @@ pub(super) fn build(
         "source_map": options.map.is_some(),
         "reserved": reserved,
         "direct_hex": direct_hex,
+        "packages": manifest.and_then(package_hashes),
     });
     // The program refuses a field that it does not know, so it gets only those that this app needs.
     request
@@ -195,7 +220,8 @@ pub(super) fn build(
         .map_err(|e| io_error(e.to_string()))?;
     if !response.status.success() {
         let message = String::from_utf8_lossy(&response.stderr);
-        return Err(io_error(if message.contains("unknown field") {
+        let mismatch = message.contains("unknown field") || message.contains(OTHER_DECLARATION);
+        return Err(io_error(if mismatch {
             crate::ts_driver::outdated()
         } else {
             message.into()

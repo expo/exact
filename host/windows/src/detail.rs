@@ -179,6 +179,7 @@ impl Detail {
             let source = row.source.as_str();
             art.pictures.contains_key(source)
                 || exact_linux_api::read_url(source)
+                || source.starts_with(exact_linux_api::SOURCE_PICTURE)
                 || crate::own_pictures::picked(source)
                 || Saved::owner(source).is_some_and(|name| decoders.0.contains_key(name))
         });

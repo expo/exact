@@ -4,6 +4,8 @@ package exact.notes
 import exact.app.ExactError
 import exact.app.Http
 import exact.app.Kept
+import exact.app.Platform
+import exact.app.PlatformKind
 import exact.app.RawTable
 import exact.app.Value
 import exact.app.byteLength
@@ -120,6 +122,27 @@ internal suspend fun carelessPlatformCall(
         "thread exact error" -> {
             thread<Int> { throw ExactError.code("E_CUSTOM", "from thread") }
             Value.Unit
+        }
+
+        "platform main" -> {
+            val caller = Thread.currentThread()
+            val (onUi, isAndroid, hasLoader, hasAct) = Platform.mainThread { handles ->
+                val isOther = Thread.currentThread() !== caller
+                arrayOf(
+                    isOther,
+                    handles.kind == PlatformKind.ANDROID,
+                    handles.classLoader != null,
+                    handles.rawActivity != null,
+                )
+            }
+            Value.Record(
+                listOf(
+                    Value.Bool(onUi),
+                    Value.Bool(isAndroid),
+                    Value.Bool(hasLoader),
+                    Value.Bool(hasAct),
+                )
+            )
         }
 
         "thread checks" -> {

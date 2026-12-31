@@ -156,6 +156,18 @@ impl Lowerer<'_> {
         shorthands::check_text_box(tag, parent_tag, expanded, vertical.is_some())?;
         // @ref LLP 1011.002 D3 — the one box `vertical-align` moves.
         let inline_image = tag == "image" && parent_tag.is_some_and(tags::paragraph);
+        if let Some(a) = expanded.iter().find(|a| a.name == "-exact-navigation") {
+            if tag != "iframe" || !matches!(self.cx.shortcut_platform, None | Some("android")) {
+                return err("lower-attr-tag", "Remove `-exact-navigation`. Only an Android iframe can report automatic navigation attempts.", a.span);
+            }
+            if !matches!(&a.value, Expr::Str(word, _) if word == "all") {
+                return err(
+                    "lower-attr-value",
+                    r#"Write `-exact-navigation="all"` or omit it to report only presses in a message."#,
+                    a.span,
+                );
+            }
+        }
         if let Some(a) = expanded.iter().find(|a| a.name == "-exact-video-start") {
             if tag != "video"
                 || !matches!(

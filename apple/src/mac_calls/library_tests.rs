@@ -63,6 +63,16 @@ impl App for Probe {
                         other => Err(Error::code("E_STATUS", other.to_string())),
                     }
                 }
+                ("latestStream", []) => {
+                    let out = exact_app::Stream::<f64>::open_for_current_call();
+                    std::thread::spawn(move || {
+                        let _ = out.try_send(42.0);
+                        std::thread::sleep(Duration::from_millis(250));
+                        let _ = out.try_send(99.0);
+                        out.close();
+                    });
+                    Ok(Answer::StreamDone)
+                }
                 ("boom", []) => panic!("boom"),
                 ("spin", []) => {
                     let _ = exact_app::thread(spin_wait).await;
@@ -148,6 +158,7 @@ extern "C" fn exact_library_app(_: *const abi::Platform) -> *const abi::Library 
             "boom",
             "spin",
             "sumOrders",
+            "latestStream",
         ]),
         &[],
     )))
@@ -1185,4 +1196,30 @@ component App:
         }
         assert_eq!(REFUSED_HITS.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
+}
+
+#[cfg(exact_app_streams)]
+#[test]
+fn apple_ordinary_pump_holds_latest_stream_until_frame_flush() {
+    let app = r#"component App:
+  resource live = latestStream() as shape number else empty()
+  view:
+    text `${live}`
+"#;
+    let mut window = Window::open(app);
+    window.pump();
+    let _ = window.wakes.recv_timeout(Duration::from_secs(2));
+    std::thread::sleep(Duration::from_millis(30));
+    // Ordinary wake pump MUST deliver StreamOpened, NOT flush latest-value samples.
+    window.pump();
+    assert_ne!(
+        window.value("live"),
+        Some(exact_plan::Value::Number(42.0)),
+        "ordinary exact_mac_calls_pump must hold latest-value stream samples until the display frame"
+    );
+    assert!(unsafe { exact_mac_calls_has_pending_latest(window.worker) });
+    // Display-frame flush delivers the coalesced newest sample once.
+    assert!(unsafe { exact_mac_calls_pump_frame(window.worker, (&raw mut window.session).cast()) });
+    assert_eq!(window.value("live"), Some(exact_plan::Value::Number(42.0)));
+    assert!(!unsafe { exact_mac_calls_has_pending_latest(window.worker) });
 }

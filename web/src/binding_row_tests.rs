@@ -481,6 +481,16 @@ const retry=new RowEdit(0,0,sibling);
 if(same(row,retry,first))throw Error('reused a refused version');
 "#
     ));
+    // The hint of a long list names the edit that one row could not skip.
+    let runtime = crate::tests::form(RUNTIME, &["shaped", "row-edits", "cuts"]);
+    crate::tests::run_js(&format!(
+        r#"{EQUALITY}{runtime}
+const routeDepth=[1], row='[[0,"a"]]', other='[[0,"b"]]', first=new RowEdit(0,0,row);
+const inputs=edit=>Array(64).fill(0).with(20,edit);
+if(shapeSameInputs(inputs(first),inputs(0),row)||$cuts[0]!==20)throw Error('no hint');
+if(!shapeSameInputs(inputs(first),inputs(0),other))throw Error('the hint hid an unrelated edit');
+"#
+    ));
 }
 
 #[test]
@@ -633,4 +643,198 @@ add.onclick(ev());
 assert.deepEqual([shown(), same()], [['1', '0', '0'], [false, false]]);
 "#,
     );
+}
+
+#[test]
+fn a_nested_local_edit_keeps_other_rows() {
+    use crate::component_factories::component_dom;
+
+    let page = crate::expr_tests::build(
+        r#"component App:
+  state count = 2
+  action more:
+    count = count + 1
+  view:
+    column:
+      button "More" press=more
+      for n in range(count) key=n:
+        column:
+          Product(number=n)
+
+component Product(number: number):
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Units" press=toggle
+      if open:
+        Quantity(start=number)
+
+component Quantity(start: number):
+  state units = start
+  action add:
+    units = units + 1
+  view:
+    button press=add:
+      text units.toString()
+"#,
+    )
+    .unwrap();
+    component_dom::run(
+        &component_dom::extract_scripts(&page),
+        r#"
+const assert = require('node:assert/strict');
+const [more, first, second] = buttons(root);
+const other = first.parentElement.parentElement;
+const before = other._row;
+assert.ok(before);
+const kept = first._row;
+second.onclick(ev());
+assert.deepEqual(walk(root), ['More', 'Units', 'Units', '1']);
+buttons(root)[3].onclick(ev());
+assert.deepEqual(walk(root), ['More', 'Units', 'Units', '2']);
+assert.equal(other._row, before);
+second.onclick(ev());
+assert.deepEqual(walk(root), ['More', 'Units', 'Units']);
+second.onclick(ev());
+assert.deepEqual(walk(root), ['More', 'Units', 'Units', '1']);
+more.onclick(ev());
+assert.deepEqual(walk(root), ['More', 'Units', 'Units', '1', 'Units']);
+assert.equal(first._row, kept);
+"#,
+    );
+}
+
+/// Runs a catalog whose products keep state of their own. `rows()` returns how many row
+/// descriptions the page made since the last call.
+fn product_catalog(size: usize, edit: impl Fn(String) -> String, checks: &str) -> String {
+    use crate::component_factories::component_dom;
+    let page = crate::expr_tests::build(&format!(
+        r#"component App:
+  state descending = false
+  state limit = {size}
+  action flip:
+    descending = !descending
+  action resize:
+    limit = limit == {size} ? {size} - 1 : {size}
+  view:
+    column:
+      button "Flip" press=flip
+      button "Resize" press=resize
+      for i in range(limit) key=descending ? limit - 1 - i : i:
+        column:
+          Product(number=descending ? limit - 1 - i : i)
+
+component Product(number: number):
+  state over = false
+  state open = false
+  action enter(value: bool):
+    over = value
+  action toggle:
+    open = !open
+  view:
+    column:
+      button press=toggle hover=enter:
+        text `Item ${{number}} ${{over ? "here" : "away"}}`
+      if open:
+        Quantity(start=number)
+
+component Quantity(start: number):
+  state units = start
+  state share = 1
+  action add:
+    units = units + 1
+  action split:
+    units = units + 1
+    share = 1 / (start - start)
+  view:
+    column:
+      button press=add:
+        text `Units ${{units}}`
+      button "Split" press=split
+      text `Share ${{share}}`
+"#
+    ))
+    .unwrap();
+    let script = component_dom::extract_scripts(&page);
+    let miss = "bindingCache.set(identity,{inputs";
+    assert_eq!(script.matches(miss).count(), 1);
+    let counted = script.replace(
+        miss,
+        "if(String(id).startsWith('n'))globalThis.made=(globalThis.made||0)+1;bindingCache.set(identity,{inputs",
+    );
+    let setup = r#"
+const assert = require('node:assert/strict');
+const [flip, resize] = buttons(root);
+const list = flip.parentElement;
+const rows = () => { const n = globalThis.made || 0; globalThis.made = 0; return n; };
+const item = n => buttons(list).find(b => walk(b)[0]?.startsWith(`Item ${n} `));
+const part = (n, name) => buttons(item(n).parentElement).find(b => walk(b)[0]?.startsWith(name));
+let at = 0;
+const hover = (n, on) => { item(n).emit(on ? 'pointerenter' : 'pointerleave'); frame(at += 16); };
+const press = n => n.onclick ? n.onclick(ev()) : n.emit('click');
+"#;
+    component_dom::run(&edit(counted), &format!("{setup}{checks}"))
+}
+
+#[test]
+fn an_edit_in_one_product_makes_only_its_rows() {
+    let work = |size| {
+        product_catalog(
+            size,
+            |script| script,
+            r#"
+const work = {}, count = (name, act) => { rows(); act(); work[name] = rows(); };
+count('hover', () => { for (let i = 0; i < 6; i++) { hover(i % 2, true); hover(i % 2, false); } });
+count('open', () => press(item(1)));
+count('add', () => press(part(1, 'Units')));
+assert.equal(walk(part(1, 'Units'))[0], 'Units 2');
+count('close', () => press(item(1)));
+press(item(1));
+assert.equal(walk(part(1, 'Units'))[0], 'Units 1');
+console.log(JSON.stringify(work));
+"#,
+        )
+    };
+    let small = work(48);
+    assert_eq!(small, work(192), "a larger catalog makes more rows");
+    assert!(small.contains("\"hover\":"), "{small}");
+}
+
+/// The page with its row checks must show what the page shows when each edit rechecks all rows.
+#[test]
+fn products_match_a_full_check_after_moves_refusals_and_reopening() {
+    let checks = r#"
+let seed = 7;
+const pick = n => (seed = (seed * 48271) % 2147483647) % n;
+const seen = [];
+for (let step = 0; step < 400; step++) {
+  const n = pick(4), act = pick(9);
+  if (act === 0) press(flip);
+  else if (act === 1) press(resize);
+  else if (act < 4) hover(n, pick(2) === 1);
+  else if (act < 6) press(item(n));
+  else { const b = part(n, act === 8 ? 'Split' : 'Units'); if (b) press(b); }
+  seen.push(walk(list).join());
+}
+assert.ok(new Set(seen).size > 100);
+console.log(require('node:crypto').createHash('sha256').update(seen.join('|')).digest('hex'));
+"#;
+    let outside = |result: &'static str| {
+        product_catalog(
+            48,
+            move |script| {
+                let method = "outside(key,previous){";
+                assert_eq!(script.matches(method).count(), 1);
+                script.replace(method, &format!("{method}{result}"))
+            },
+            checks,
+        )
+    };
+    let full = outside("return false;");
+    assert_eq!(outside(""), full);
+    // Seed: skip every edit, whichever row it was in.
+    let seeded = std::panic::catch_unwind(|| outside("return true;"));
+    assert!(seeded.map_or(true, |shown| shown != full));
 }
