@@ -71,16 +71,61 @@ pub(crate) fn package(
         let exports = sdk.dynamic_exports(&dir.join("payload").join(HYBRID_LIB), "read exports")?;
         crate::windows_host::check_host_api(entries, &exports, expected.min_sdk, from_host_jars)?;
     }
-    let key = dir.join("development.p12");
-    development_key(sdk, &key, "365")?;
     opts.from_host_jars = from_host_jars;
-    opts.apk = sign_aligned(sdk, dir, &key)?;
+    #[cfg(not(test))]
+    let local = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    #[cfg(test)]
+    let local = parent.join("Local AppData");
+    opts.apk = sign_test_apk(sdk, dir, &local)?;
     let sizes = verify_hybrid_apk(&opts)?;
     if let (None, Some(export)) = (stage, std::env::var_os("EXACT_ANDROID_EXPORT")) {
         export_host(dir, Path::new(&export))?;
     }
     io(fs::rename(opts.apk, output), "publish verified APK")?;
     Ok(sizes)
+}
+
+const TEST_ALIAS: &str = "exact-android-test";
+
+fn sign_test_apk(sdk: &Sdk, dir: &Path, local: &Path) -> Result<PathBuf> {
+    if !local.is_absolute() {
+        bail!("Set LOCALAPPDATA to your absolute local application data directory for the Android test key.");
+    }
+    #[cfg(windows)]
+    let local = dunce::simplified(local);
+    let cache = local.join("exact").join("android");
+    let key = cache.join("debug.keystore");
+    let sign = || {
+        match key.symlink_metadata() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                io(fs::create_dir_all(&cache), "create Android key directory")?;
+                crate::build::keep_key(&key, |path| {
+                    development_key(sdk, &tool_path(path)?, "10000", TEST_ALIAS)
+                })?;
+            }
+            Err(e) => return Err(e.to_string()),
+            Ok(_) => {}
+        }
+        #[cfg(windows)]
+        let _guard = crate::build::key_access::open(&key)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let meta = io(key.symlink_metadata(), "inspect Android key")?;
+            if !meta.is_file() || meta.mode() & 0o077 != 0 {
+                bail!("Expected a private regular file.");
+            }
+        }
+        sign_aligned(sdk, dir, &tool_path(&key)?, Some(TEST_ALIAS))
+    };
+    sign().map_err(|e| {
+        format!(
+            "Cannot sign with Android test key {}. Check the path or restore the original key. {e}",
+            key.display()
+        )
+    })
 }
 
 /// Copies the unstripped libraries, as `package-apk.sh` does.

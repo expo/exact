@@ -936,14 +936,19 @@ thread_local! {
     static SIGNING: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
 }
 
-pub(super) fn development_key(sdk: &Sdk, key: &Path, days: &str) -> Result<()> {
+pub(super) fn development_key(sdk: &Sdk, key: &Path, days: &str, alias: &str) -> Result<()> {
     SIGNING.with_borrow_mut(|calls| calls.push("keytool"));
-    crate::build::development_key(sdk, key, days)
+    crate::build::development_key(sdk, key, days, alias)
 }
 
-pub(super) fn sign_aligned(sdk: &Sdk, dir: &Path, key: &Path) -> Result<PathBuf> {
+pub(super) fn sign_aligned(
+    sdk: &Sdk,
+    dir: &Path,
+    key: &Path,
+    alias: Option<&str>,
+) -> Result<PathBuf> {
     SIGNING.with_borrow_mut(|calls| calls.push("apksigner"));
-    crate::build::sign_aligned(sdk, dir, key)
+    crate::build::sign_aligned(sdk, dir, key, alias)
 }
 
 /// Build a development host pack for the app from this checkout.
@@ -1039,7 +1044,12 @@ fn relinking_hello_requires_restage_when_the_minimum_changes() {
             package_hybrid_to(Some(&pack), &app, &output, Some(&plan), Some(&assets))
         };
         build(api).unwrap();
-        assert_eq!(SIGNING.take(), ["keytool", "apksigner"]);
+        let expected: &[_] = if api == 29 {
+            &["keytool", "apksigner"]
+        } else {
+            &["apksigner"]
+        };
+        assert_eq!(SIGNING.take(), expected);
         let original = fs::read(&output).unwrap();
         let changed = if api == 29 { 30 } else { 29 };
         let error = build(changed).unwrap_err();
@@ -1117,4 +1127,78 @@ fn relink_writes_the_arabic_layout_flag() {
         scratch: tempfile::tempdir().unwrap(),
     };
     manifest::check_languages(&plan, &tree, true, &tools).unwrap();
+}
+
+#[test]
+#[ignore = "requires ANDROID_HOME, JAVA_HOME and Android build tools"]
+fn align_hybrid_keeps_one_private_test_key_across_build_folders() {
+    let sdk = Sdk::for_verification(None).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let local = root.path().join("Local AppData");
+    let key = local.join("exact").join("android").join("debug.keystore");
+    let build = |name: &str| {
+        let dir = root.path().join(name);
+        fs::create_dir(&dir).unwrap();
+        let plan = hello_plan(&dir, r#"text "Hello""#);
+        let opts = HybridVerifyOptions {
+            app_dir: Some(dir.clone()),
+            ..Default::default()
+        };
+        link(
+            &sdk,
+            &dir,
+            &resolve_expectations(&opts).unwrap(),
+            &opts,
+            &plan,
+        )
+        .unwrap();
+        align(&sdk, &dir).unwrap();
+        let apk = sign_test_apk(&sdk, &dir, &local)?;
+        let certs = run(
+            sdk.command(&sdk.apksigner)
+                .args(["verify", "--print-certs"])
+                .arg(apk),
+            "verify test APK",
+        )?;
+        game::signer(&certs)
+    };
+    let first = build("first checkout").unwrap();
+    assert_eq!(first, build("second checkout").unwrap());
+    let original = fs::read(&key).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        assert_eq!(fs::metadata(&key).unwrap().mode() & 0o777, 0o600);
+    }
+    let foreign = root.path().join("foreign.p12");
+    crate::build::development_key(&sdk, &foreign, "365", "foreign").unwrap();
+    for (name, bytes) in [
+        ("damaged", vec![0; 16]),
+        ("foreign", fs::read(foreign).unwrap()),
+    ] {
+        fs::write(&key, &bytes).unwrap();
+        let error = build(name).unwrap_err();
+        assert!(error.contains(&key.display().to_string()), "{error}");
+        assert_eq!(fs::read(&key).unwrap(), bytes);
+    }
+
+    // Refuse a readable but shared key before starting either signing tool.
+    fs::write(&key, &original).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&key, fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    #[cfg(windows)]
+    assert!(Command::new("icacls.exe")
+        .arg(&key)
+        .args(["/grant", "*S-1-1-0:R"])
+        .status()
+        .unwrap()
+        .success());
+    SIGNING.take();
+    let error = build("shared").unwrap_err();
+    assert!(error.contains(&key.display().to_string()), "{error}");
+    assert!(SIGNING.take().is_empty());
+    assert_eq!(fs::read(&key).unwrap(), original);
 }
