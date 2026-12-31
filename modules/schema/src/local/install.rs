@@ -46,6 +46,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         ],
         "face-tracking" => {
             let mut files = apple!("face-tracking", "ios");
+            files.push(("macos/Provider.swift".into(), include_str!("install/face-tracking/Mac.swift").into()));
             macro_rules! adapter {
                 ($path:literal) => {
                     (concat!("android/", $path).into(), include_str!(concat!("../../../examples/face-tracking/", $path)).into())
@@ -164,8 +165,8 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
                 include_str!("install/documents/module.contract").into(),
             ),
             (
-                TEXT_DOCUMENTS.into(),
-                include_str!("install/documents/TextDocuments.swift").into(),
+                APPLE_DOCUMENTS[0].0.into(),
+                include_str!("install/documents/AppleDocuments.swift").into(),
             ),
             (
                 "android/Documents.kt".into(),
@@ -458,15 +459,35 @@ fn speech_stream(package: &str) -> Option<(&'static str, crate::Target, &'static
     }
 }
 
-const TEXT_DOCUMENTS: &str = "apple/TextDocuments.swift";
-const TEXT_CALLS: [&str; 3] = ["openDocuments", "readText", "writeText"];
+/// The calls that an installed Apple adapter implements, by its file. The second is an
+/// earlier one, which an app can still have.
+const APPLE_DOCUMENTS: [(&str, &[&str]); 2] = [
+    (
+        "apple/AppleDocuments.swift",
+        &[
+            "openDocuments",
+            "createDocument",
+            "readText",
+            "writeText",
+            "exportDocument",
+        ],
+    ),
+    (
+        "apple/TextDocuments.swift",
+        &["openDocuments", "readText", "writeText"],
+    ),
+];
 
-/// Keeping apple/TextDocuments.swift selects the three text calls, even after local edits.
-fn text_only(schema: &crate::ModuleSchema, target: crate::Target) -> bool {
-    schema.package_id == "local/documents"
-        && schema.slices[0]
-            .adapter_sources(target)
-            .is_some_and(|files| files.iter().any(|path| path == TEXT_DOCUMENTS))
+/// Keeping an installed file selects its calls, even after local edits.
+fn apple_calls(
+    schema: &crate::ModuleSchema,
+    target: crate::Target,
+) -> Option<&'static [&'static str]> {
+    let files = (schema.package_id == "local/documents")
+        .then(|| schema.slices[0].adapter_sources(target))??;
+    let mut kept = APPLE_DOCUMENTS.iter();
+    let (_, calls) = kept.find(|(file, _)| files.iter().any(|path| path == file))?;
+    Some(calls)
 }
 
 /// The adapter and the release record must agree on which calls the provider implements.
@@ -476,10 +497,10 @@ pub(super) fn select_provider(schema: &mut crate::ModuleSchema, target: crate::T
             schema.streams.retain(|s| s.name != name);
         }
     }
-    if text_only(schema, target) {
+    if let Some(calls) = apple_calls(schema, target) {
         schema
             .operations
-            .retain(|op| TEXT_CALLS.contains(&op.name.as_str()));
+            .retain(|op| calls.contains(&op.name.as_str()));
         schema.streams.clear();
     }
 }
@@ -519,11 +540,11 @@ pub(super) fn restrict_declaration(schema: &mut crate::ModuleSchema) {
     if schema.package_id != "local/documents" {
         return;
     }
-    let mut restricted = false;
+    let mut installed = None;
     for host in [Target::Ios, Target::Macos] {
-        if !text_only(schema, host) {
+        let Some(calls) = apple_calls(schema, host) else {
             continue;
-        }
+        };
         let row = schema.providers[0]
             .targets
             .iter_mut()
@@ -532,16 +553,16 @@ pub(super) fn restrict_declaration(schema: &mut crate::ModuleSchema) {
         restrict_to_core(
             row,
             format!(
-                "Use {} for text files. The other document calls require Android.",
-                TEXT_CALLS.join(", ")
+                "Use {}. The other document calls require Android.",
+                calls.join(", ")
             ),
         );
-        restricted = true;
+        installed = Some(calls);
     }
-    if restricted {
+    if let Some(calls) = installed {
         add_slice(schema, "android");
         for op in &mut schema.operations {
-            if !TEXT_CALLS.contains(&op.name.as_str()) {
+            if !calls.contains(&op.name.as_str()) {
                 op.slice = "android".into();
             }
         }

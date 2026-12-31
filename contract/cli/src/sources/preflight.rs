@@ -943,14 +943,22 @@ impl Loader<'_, '_> {
                 continue;
             }
             let component = &self.units[unit].file.components[index];
-            pending.extend(Node::walk(&component.view).filter_map(|node| {
-                let Node::Use { name, .. } = node else {
-                    return None;
-                };
-                components
-                    .get(scoped(imports, unit, super::Kind::Component, name))
-                    .copied()
-            }));
+            let named = |unit, name: &str| {
+                let key = scoped(imports, unit, super::Kind::Component, name);
+                components.get(key).copied()
+            };
+            for node in Node::walk(&component.view) {
+                match node {
+                    Node::Use { name, .. } => pending.extend(named(unit, name)),
+                    // An outlet draws the pages of the entry's routes.
+                    Node::Element { tag, .. } if tag == "outlet" => pending.extend(
+                        (self.units[0].file.routes.iter())
+                            .flat_map(|routes| routes.components())
+                            .filter_map(|(name, _)| named(0, name)),
+                    ),
+                    _ => {}
+                }
+            }
         }
         (roots, reached)
     }

@@ -414,6 +414,9 @@ impl Package<'_> {
         } else {
             base_flags.push("-fPIC".into());
         }
+        if !is_wasm {
+            base_flags.push("-g1".into());
+        }
         if self.crate_type == CrateType::StaticLib && !is_wasm {
             base_flags.push("-fvisibility=hidden".into());
         }

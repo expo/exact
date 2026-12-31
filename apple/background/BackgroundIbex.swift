@@ -1,33 +1,6 @@
 import ExactBackgroundAdapter
 import Foundation
 
-/// Strictly decodes a canonical `exact_plan::Value` reply (`unit`, `bool`, or `string`)
-/// returned by a bundled JS background handler. Fails closed to `.retry` for empty,
-/// truncated, trailing-byte, unknown-tag, or non-matching replies.
-func exactDecodeBackgroundReply(_ data: Data) -> ExactBackgroundHandlerOutcome {
-  let bytes = [UInt8](data)
-  guard !bytes.isEmpty else { return .retry }
-  switch bytes[0] {
-  case 3:
-    return bytes.count == 1 ? .done : .retry
-  case 1:
-    guard bytes.count == 2 else { return .retry }
-    return bytes[1] == 1 ? .done : .retry
-  case 2:
-    guard bytes.count >= 5 else { return .retry }
-    let len =
-      Int(bytes[1])
-      | (Int(bytes[2]) << 8)
-      | (Int(bytes[3]) << 16)
-      | (Int(bytes[4]) << 24)
-    guard len >= 0, bytes.count == 5 + len else { return .retry }
-    guard let text = String(bytes: bytes[5..<(5 + len)], encoding: .utf8) else { return .retry }
-    return text == "done" ? .done : .retry
-  default:
-    return .retry
-  }
-}
-
 /// Runs a bundled JS background handler on a fresh Ibex carrier, logging errors and
 /// decoding canonical `exact_plan::Value` replies fail-closed to `.retry`.
 func exactRunBundledCarrier(

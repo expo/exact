@@ -673,11 +673,12 @@ routes nav:
 `newNote` could never open, so `exact check` refuses it. Keep the same route
 for links you have already published.
 
-You can include static pages if no two patterns with captures overlap. For
-example, `/shop/bookmarks` before `/shop/:category` can coexist with
-`/guide/:slug` and its list of pages.
+A route with `pages=` claims only the URLs its list produces. For example,
+`/en/docs/:slug` with `pages=["auctions", "payments-fees"]` builds two pages
+even when `/studio/:id` and `/:username/art` both match `/studio/art`.
+If another pattern matches a listed URL, put the page list before that pattern.
 
-For two patterns with captures to share URLs, omit static pages and use only
+For two open patterns with captures to share URLs, use only
 ASCII letters, digits and `-._~` in every literal segment in the table. The path
 parameters of both patterns must have type `string`. Find
 the first position where one pattern has a literal and the other has a capture.

@@ -122,6 +122,7 @@ pub(crate) struct Atlas {
     most: usize,
     /// Every mask drawn.
     pub masks: QuickMap<MaskKey, Held>,
+    letters: QuickMap<GlyphKey, Held>,
 }
 
 impl Atlas {
@@ -131,6 +132,7 @@ impl Atlas {
             shelves: vec![vec![]],
             most: 1,
             masks: QuickMap::default(),
+            letters: QuickMap::default(),
         }
     }
 
@@ -154,6 +156,17 @@ impl Atlas {
     /// How many textures it has.
     pub fn textures(&self) -> usize {
         self.shelves.len()
+    }
+
+    /// As [`Self::hold`].
+    #[inline(always)]
+    pub fn letter(&mut self, key: &GlyphKey, new: &mut Vec<(Place, Mask)>) -> Option<Held> {
+        if let Some(held) = self.letters.get(key) {
+            return Some(*held);
+        }
+        let held = self.hold(MaskKey::Glyph(*key), new)?;
+        self.letters.insert(*key, held);
+        Some(held)
     }
 
     /// Has a mask, and gives `new` one that was not here yet. None when it does not fit, and the atlas is

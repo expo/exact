@@ -242,6 +242,14 @@ class PackHost(unittest.TestCase):
                          "android/hybrid/compile/ExactProtocol.kt",
                          "android/hybrid/compile/ImageResultsStub.kt"):
                 self.assertEqual((core / name).read_bytes(), (pack.ROOT / name).read_bytes())
+            for name in ("app-library/abi/Cargo.toml", "app-library/abi/src/lib.rs",
+                         "app-library/slab/Cargo.toml", "app-library/slab/src/lib.rs",
+                         "app-library/sdk/Cargo.toml", "app-library/sdk/src/lib.rs",
+                         "app-library/kotlin/src/common/Abi.kt"):
+                self.assertTrue((core / name).is_file(), name)
+            sdk_toml = (core / "app-library/sdk/Cargo.toml").read_text(encoding="utf-8")
+            self.assertNotIn(".workspace = true", sdk_toml)
+            self.assertNotIn("exact-plan", sdk_toml)
             self.assertFalse(list(core.rglob("debug.keystore")))
 
     @unittest.skipUnless(os.name == "nt", "Windows byte-range lock")

@@ -371,6 +371,21 @@ impl CoreLayoutDriver {
             aspect_ratio,
             ..Default::default()
         };
+        if matches!(display, Display::Flex | Display::Grid) && self.shows_every_text(kind, style) {
+            // The words are the one item of such a text. A block keeps their lines, and puts them
+            // where the item would stand.
+            out.display = Display::Block;
+            out.align_content = match out.align_items {
+                _ if display == Display::Flex && out.flex_direction.is_column() => {
+                    pick(&CONTENT, split_overflow(style.justify).0)?.1
+                }
+                AlignItems::Center => AlignContent::Center.allow_overflow(),
+                AlignItems::End | AlignItems::FlexEnd => AlignContent::End.allow_overflow(),
+                AlignItems::SafeCenter => AlignContent::Center,
+                AlignItems::SafeEnd | AlignItems::SafeFlexEnd => AlignContent::End,
+                _ => AlignContent::Normal,
+            };
+        }
         if kind == LayoutKind::VirtualRow {
             out.part = Some(BoxPart::VirtualRow);
             // Keep the port height in the cache key even though the wrapper sizes to content.
