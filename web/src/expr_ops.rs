@@ -218,6 +218,8 @@ pub(super) fn lower_ops(
                             };
                             let mut result = entry(js, yes.scalar && no.scalar);
                             result.style_type = yes.join_type(&no);
+                            result.text_bound =
+                                yes.text_bound.zip(no.text_bound).map(|(a, b)| a.max(b));
                             if scope.string_choices && (yes.empty || no.empty) {
                                 let empty = test.arm(yes.empty);
                                 result.empty = yes.empty && no.empty

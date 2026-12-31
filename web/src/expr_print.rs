@@ -1003,7 +1003,14 @@ pub(super) fn call(
                 e.scalar = true;
                 Ok(e)
             } else {
-                Ok(entry(crate::routes::call(plan, f, &args)?, false))
+                let mut route = entry(crate::routes::call(plan, f, &args)?, false);
+                if f == Stdlib::EncodeRouteSegment {
+                    // Even a short segment can contain a forbidden separator.
+                    *traps |= ordered;
+                    // Each UTF-8 byte needs at most one percent triplet.
+                    route.text_bound = args[0].text_bound.and_then(|n| n.checked_mul(3));
+                }
+                Ok(route)
             }
         }
         _ => Err(format!("resource standard function:{f:?}")),
