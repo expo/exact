@@ -74,6 +74,7 @@ mod external_exact;
 mod first;
 mod first_page;
 mod fixed_beside;
+mod fixed_height;
 mod fixed_text;
 mod flex_on_block;
 mod fmt;

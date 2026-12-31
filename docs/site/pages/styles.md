@@ -947,6 +947,8 @@ On iOS these labels measure 20 and 21 points at Large and 29 and 32 points at th
 
 `exact check` for the web, iOS or Android warns once when most of an app's text sizes, and at least 10, are plain numbers (`lower-fixed-text`). It names the first one. A size that has to stay, as in a badge of a fixed width, can say so with `font-size="14px"`.
 
+It also warns once about buttons with a `height` that is a plain number from 20 to 63 around a title that grows with the reader's text (`lower-fixed-height`). Write `min-height=46` in place of `height=46`, and the button grows with its title. A button with only an icon and a square one are not named. A height that has to stay can say so with `height="46px"`.
+
 To scale a word with its split column, write `text "東京駅" font-size="clamp(28px, 15cqw, 96px)"`. At 400 points wide the column gives the word a size of 60 points. At 600 it gives 90. Use `vw` when the window should set the size. Without a fixed pane width, `cqw` falls back to the viewport.
 
 ## Font smoothing on a Mac
