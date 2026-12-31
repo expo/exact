@@ -554,6 +554,10 @@ selection_flags! {
         symbol_paint: true from has_style(plan, StyleId::SymbolRendering),
         symbol_value: true from selection::symbol_value(plan),
         symbol_modes: true from selection::symbol_modes(plan),
+        preferred_symbol: true from plan.bindings.iter().any(|b| {
+            b.is_style(StyleId::SymbolColorRenderingMode)
+                && selection::literal_string(plan, b.expr).is_none_or(|mode| mode == "preferred")
+        }),
         symbol_scale: true from selection::symbol_scale(plan),
         symbol_replace: true from selection::symbol_replace(plan),
         face_options: true from selection::face_options(plan),

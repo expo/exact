@@ -746,6 +746,7 @@ fn image_extension_links_only_for_authored_edges() {
         " -exact-safe-area-extend=\"top start\"",
         " -exact-symbol-variable-value-mode=\"draw\"",
         " -exact-symbol-color-rendering-mode=\"gradient\"",
+        " -exact-symbol-color-rendering-mode=\"preferred\"",
         " -exact-symbol-scale=\"small\"",
     ] {
         let plan = contract::compile(&format!(
@@ -762,6 +763,10 @@ fn image_extension_links_only_for_authored_edges() {
         assert_eq!(
             swift.contains("SymbolConfig(variableValueMode:"),
             attribute.contains("-mode")
+        );
+        assert_eq!(
+            swift.contains("NSTintConfiguration(preferredColor:"),
+            attribute.contains("preferred")
         );
         assert_eq!(
             swift.contains("func scaledSymbol("),
