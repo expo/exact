@@ -164,6 +164,23 @@ extension ExactMacAppDelegate {
     until("the last included frame") { preview.resumeAt == nil && frames.last == 104 }
     show(false)
     until("replay from the first cut") { frames.last.map { (30...59).contains($0) } == true }
+
+    // An unchanged currentTime sets the opening position only once.
+    func edit(_ list: String) {
+      frames = []
+      preview.configure(
+        source: source + "\0" + list, flags: 8192 | 16 | 4, fit: 0, label: "", position: 2.75)
+    }
+    edit("0:1,2:3.5,3.6:4")
+    until("three seconds of the file") { (frames.last ?? 0) >= 90 }
+    let here = frames.last!
+    edit("0:0.5,2:3.5,3.6:4")
+    until("play after trimming") { (frames.last ?? 0) >= here + 2 }
+    precondition((here...here + 2).contains(frames[0]), "trim at \(here): \(frames)")
+    edit("0:0.5,3.6:4")
+    until("play after removing the current cut") { (frames.last ?? 0) >= 110 }
+    precondition(frames[0] == 108, "removed cut: \(frames)")
+
     preview.configure(
       source: source + "\0" + "1:2,1.5:3", flags: 8192 | 16 | 4, fit: 0, label: "")
     until("an error for overlapping cuts") { failed }
