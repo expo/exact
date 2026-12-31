@@ -568,25 +568,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Verdict::Dropped;
         };
         // An earlier event of this rest can have removed the element.
-        let snapped = [block, inline].map(|(node, generation)| {
-            let (_, slot) = self.shown_node(node, generation)?;
-            self.snap_target(slot)
-        });
-        let event = Value::record(snapped.map(|t| t.map_or(Value::NONE, Value::some)).into());
+        let snapped =
+            [block, inline].map(|(node, generation)| Some(self.shown_node(node, generation)?.1));
+        let event = self.snap_event(snapped);
         self.deliver_action(id, EventKind::Scrollsnapchange, Some(event), writes)
-    }
-
-    /// The element's authored `id` and the key of the innermost loop row around it.
-    #[cfg(all(exact_native, exact_snap_changes))]
-    fn snap_target(&self, slot: exact_core::SlotId) -> Option<Value> {
-        let core = self.session.as_ref()?.core();
-        let row = core.reader().get(slot)?;
-        let id = row.properties.owned(StringProperty::Id).ok()?;
-        let key = exact_core_plan::paint::loop_key(core, slot);
-        Some(Value::record(vec![
-            Value::str(id.as_deref().unwrap_or("")),
-            key.map_or(Value::NONE, |key| Value::some(Value::str(key))),
-        ]))
     }
 
     /// A release can follow a movement which covered or disabled its own target

@@ -1112,6 +1112,7 @@ dependencies = [
 name = "exact-uniform-apple"
 version = "0.1.0"
 dependencies = [
+ "dispatch2",
  "exact-gpu-bake",
  "exact-gpu-device",
  "exact-gpu-manifest",

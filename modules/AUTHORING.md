@@ -274,12 +274,29 @@ call fails or the user declines.
   For example, use `values[2]` to raise the inner ends of both brows,
   `values[24]` for jaw opening and `values[8]` for left blink. The two stretch
   slots share one mouth width measurement.
-  Other weights stay at zero and both eye rotations stay at identity.
-  These estimates use landmark proportions and can vary by face and angle.
-  The provider requests up to 60 frames a second where the camera allows it
-  and drops late frames.
-  If you already installed the module, copy the `macos` directory from a fresh
-  install to preserve your renderer edits.
+  Other weights stay at zero.
+
+  In your Swift renderer, read the eye joints from the unwrapped sample.
+
+  ```swift
+  let leftEye = simd_quatf(vector: SIMD4(values[56], values[57], values[58], values[59]))
+  let rightEye = simd_quatf(vector: SIMD4(values[60], values[61], values[62], values[63]))
+  ```
+
+  Apply each rotation to the corresponding eye of the person, relative to
+  the head. Positive x turns the eyes down. Positive y turns them toward the
+  right of the unmirrored picture. Each eye holds its last direction during
+  a blink. The provider compares the largest face in consecutive frames.
+  If Vision loses the face or the two boxes overlap by less than half of
+  either box, each eye starts at identity until its pupil is visible.
+  This can happen when a different face becomes the largest or when the
+  person moves quickly.
+
+  The Mac estimates direction from the pupils, lids and visible whites of
+  the eyes. Lighting and camera angle can affect the result. The provider
+  requests up to 60 frames a second where the camera allows it and drops
+  late frames. To update an installed module, bring over `macos/Provider.swift`
+  from a fresh install and reapply your renderer edits.
 - On Android, approve `android.permission.CAMERA` in `android.permissions`.
   The installer supplies the Kotlin files and locked Gradle project.
   Follow the [model and manifest steps](https://github.com/expo/exact/blob/main/modules/examples/face-tracking/README.md#bundle-the-model)
@@ -2945,6 +2962,9 @@ must be listed. An import used only for its type brings in no provider.
   iOS and macOS refuse it from a timer, a `focus`, a `blur` or the `input`
   of a `range` during a drag. A development build logs the refused call and
   the name of its action.
+  Android also refuses it from an event of a module's own view. There, use a
+  Contract button, or `async` for work that opens no screen, such as reading
+  the clipboard.
   Exact also refuses the call with `busy` while its window is hidden, the app
   is not active, or a sheet or another call's screen is in the way. The app's
   log says which.
@@ -3232,10 +3252,11 @@ fun appFile(app: Context, path: String): File? {
 }
 ```
 
-Pass `context.androidContext` as `app`. The file may not exist yet, so handle a
-failed read. On iOS and macOS, the path of a
-[picked file](#read-a-picked-file-in-place) starts with `app:/tmp/picked/` and
-needs `withFile` instead.
+Pass `checkNotNull(context.androidContext)` as `app`. The value becomes `null`
+when the call or the screen ends, so read it before the function first suspends.
+The file may not exist yet, so handle a failed read. On iOS and macOS, the path
+of a [picked file](#read-a-picked-file-in-place) starts with `app:/tmp/picked/`
+and needs `withFile` instead.
 
 ### Read a picked file in place
 
@@ -4251,7 +4272,7 @@ component App:
 - **Pictures that come back.** The page keeps up to 32 MiB of pictures that no
   image shows any more, or the newest one alone if it is larger. An image that
   returns to such an address needs no second decode.
-- **Embedded apps.** An app built with [`--embed`](../web/REFERENCE.md) loads the
+- **Embedded apps.** An app built with `exact build web --embed` loads the
   decoder from beside its `index.js`, also on a page in another folder or on
   another origin. That origin has to send `Access-Control-Allow-Origin` with the
   app's files. If the page has a `Content-Security-Policy`, allow `blob:` in its
@@ -4583,8 +4604,54 @@ On Linux and Windows one array can have at most 48 MiB and must fit in the
 names the limit and closes the stream. On the web, a `latest-value` stream
 gives the loop the latest sample for a frame, just as it does for a resource.
 
-iOS, macOS and Android refuse to build an `app.ts` that
-imports a stream.
+iOS, macOS and Android refuse a stream import in `app.ts`. If each
+notification means “refresh this workspace”, subscribe in Contract and
+pass the revision to `app.ts`. It can ask the same provider for a binary
+snapshot. Use this when a newer snapshot can replace an older one.
+For ordered logs, keep a `lossless` stream of text or records in Contract.
+
+In `modules/workspace/module.contract`, declare both operations.
+
+```text
+module:
+  stream revisions(workspace: string): number latest-value
+  async snapshot(revision: number) -> bytes
+```
+
+In `app.ts`, read the revision from the second byte of this example frame.
+
+```ts
+import { snapshot } from "local/workspace";
+export async function readFrame(revision: number): Promise<number> {
+  const frame = await snapshot({ revision });
+  return frame[1];
+}
+```
+
+In `app.contract`, wait for the first revision before asking for a snapshot.
+
+```contract
+use revisions from "local/workspace"
+component App:
+  resource revision = revisions(workspace="notes") as shape number else empty()
+  resource latest = readFrame(revision) when current(revision) as shape number else empty()
+  view:
+    text `Revision ${latest}` testId="revision"
+```
+
+In `app.test.contract`, name the resource in `answer events` and the
+operation in `answer call`. The two snapshots contain the bytes
+`a1 29` and `a1 2a` in hexadecimal.
+
+```contract-test
+test "Read the frame for each revision":
+  answer events "revision" with [at 0 41, at 100 42]
+  answer call "snapshot" with "oSk="
+  expect text "revision" == "Revision 41"
+  answer call "snapshot" with "oSo="
+  clock +100
+  expect text "revision" == "Revision 42"
+```
 
 ### Show each value while the loop runs
 

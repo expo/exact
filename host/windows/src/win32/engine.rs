@@ -163,6 +163,8 @@ pub(super) fn engine<C: crate::Sources>(
     let start = display.host.origin().unwrap_or(start);
     let now = move || start.elapsed().as_secs_f64() * 1000.0;
     display.host.lend_clock(Box::new(now))?;
+    #[cfg(feature = "motion")]
+    display.motion_clock(now);
 
     #[cfg(feature = "warp")]
     let premultiplied = cfg!(feature = "quads")
@@ -554,6 +556,12 @@ pub(super) fn engine<C: crate::Sources>(
             let sample = sample.into_iter().chain(motion.map(|wait| clock + wait));
             #[cfg(feature = "hints")]
             let sample = sample.into_iter().chain(display.hint_due());
+            #[cfg(feature = "shell")]
+            let sample = {
+                let rest = display.host.rest_due();
+                let wait = rest.map(|at| at.saturating_duration_since(Instant::now()));
+                sample.into_iter().chain(wait.map(|wait| clock + wait))
+            };
             #[cfg(feature = "app-code")]
             let sample = sample.into_iter().chain(stream_due);
             input = if let Some(event) = pending.take() {

@@ -17,6 +17,10 @@ impl View {
         scheme: Scheme,
         whole: bool,
     ) -> Option<LayerMemory> {
+        // Another element can have its number.
+        if self.gone.contains(&top) {
+            return None;
+        }
         let (x, y, ..) = self.scene.window_frame(top)?;
         let apart = self.surfaces.keys();
         let apart = apart.filter(|other| !whole && **other != top);
@@ -108,7 +112,7 @@ fn an_element_by_itself_has_the_picture_in_it() {
     let mut view = View::open(CALayer::new()).unwrap();
     let scene = Producer::new(1, 1).unwrap().next(scene).unwrap().unwrap();
     view.apply(&scene).unwrap();
-    view.picture("photo", white(10));
+    view.picture("photo", tests::white(10));
     let (width, height) = (120, 60);
     let size = Size { width, height };
     let still = |view: &mut View| view.still(1, size, 3., Scheme::Light, false).unwrap();

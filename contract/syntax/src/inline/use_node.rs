@@ -1147,6 +1147,7 @@ fn prepare_use<'a>(
             nodes: default_nodes,
             named,
             subst: subst.map().clone(),
+            // A screen reads a value by visit, but status calls still name the lifted resource.
             resources: subst.resources.cloned().unwrap_or_default(),
             value_only: subst.value_only.clone(),
             provider_depth: ctx.provides.len(),
