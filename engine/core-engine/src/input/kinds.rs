@@ -3,18 +3,30 @@ use exact_plan::EventKind;
 /// The local reader hides its private base URL (LLP 1253.002 D2). Links and
 /// forms count from one. Request zero says that the document's process ended.
 #[cfg(any(exact_reader_links, exact_reader_lost))]
-pub(super) fn reader_navigation(request: u64, value: &str) -> (EventKind, exact_plan::Value) {
+pub(super) fn reader_navigation(
+    request: u64,
+    value: &str,
+) -> Option<(EventKind, exact_plan::Value)> {
     use super::frames;
     #[cfg(exact_reader_lost)]
     if request == 0 {
         let texts = ["about:blank", "", "", value, "the document's process ended"];
         let record = frames::navigation(0, "", [false; 3], texts);
-        return (EventKind::Navigateerror, record);
+        return Some((EventKind::Navigateerror, record));
     }
-    let (kind, destination) = frames::followed(value);
-    let texts = ["about:blank", destination, "", "", ""];
-    let record = frames::navigation(request, kind, [false; 3], texts);
-    (EventKind::Navigate, record)
+    // A waiting page sends the kind, committed URL and destination on separate lines.
+    // Only the low word is the page's navigation number.
+    let (number, kind, url, destination) = if request >> 63 != 0 {
+        let (kind, rest) = value.split_once('\n')?;
+        let (url, destination) = rest.split_once('\n')?;
+        (request & 0xffff_ffff, kind, url, destination)
+    } else {
+        let (kind, destination) = frames::followed(value);
+        (request, kind, "about:blank", destination)
+    };
+    let texts = [url, destination, "", "", ""];
+    let record = frames::navigation(number, kind, [false; 3], texts);
+    Some((EventKind::Navigate, record))
 }
 
 /// Intrinsic measurements update layout without invoking a handler.

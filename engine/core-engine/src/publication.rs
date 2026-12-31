@@ -20,7 +20,7 @@ mod structure;
 mod typeset;
 mod update;
 pub(crate) mod visibility;
-pub(super) use sites::Sites;
+pub(super) use sites::{binds_href, Sites};
 
 impl<const SELECT: u32> Sites<SELECT> {
     fn row_with_site(
@@ -723,6 +723,15 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
             _ => crate::carried::separator_role(kind, row, core),
         };
+        #[cfg(exact_native)]
+        let unset_href = row.properties.string(StringProperty::Href).is_none()
+            && (kind == Kind::Pressable
+                || row.properties.role() == Some(exact_scene::Role::Link as u32))
+            && binds_href(&self.plan, site.declaration);
+        #[cfg(exact_native)]
+        if unset_href && !site.press {
+            flags &= !(exact_scene::flag::PRESSABLE | exact_scene::flag::FOCUSABLE);
+        }
         #[cfg(exact_canvas_images)]
         let loading = if kind == Kind::Image {
             crate::carried::ImageLoading::read(carried_ref)
@@ -1155,6 +1164,9 @@ impl<const SELECT: u32> Sites<SELECT> {
                 {
                     fields.text = Some(text.try_string().map_err(fault)?);
                 }
+            }
+            if unset_href && fields.role == Some(exact_scene::Role::Link as u32) {
+                fields.role = (!site.press).then_some(exact_scene::Role::None as u32);
             }
             fields.role = fields.role.or(implicit_role);
             #[cfg(exact_access_sets)]

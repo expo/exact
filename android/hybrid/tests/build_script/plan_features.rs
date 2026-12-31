@@ -34,6 +34,7 @@ printf '%s' "$rustflags""#
         String::from_utf8(out.stdout).unwrap()
     };
     let built = [
+        "--has-video-cuts",
         "--has-frame-forms",
         "--has-field-commands",
         "--has-set-range-text",
@@ -76,6 +77,7 @@ printf '%s' "$rustflags""#
     assert_eq!(
         built,
         [
+            "--cfg exact_video_cuts ",
             "--cfg exact_android_frame_forms ",
             "--cfg exact_field_commands ",
             "--cfg exact_set_range_text ",
