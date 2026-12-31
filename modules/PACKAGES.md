@@ -98,6 +98,8 @@ with `writeImage`, a button press can [paste one](#paste-a-picture) with `readIm
 and apps can [open at login](#exactlogin-item) with `@exact/login-item`.
 `appIcon()` reports that the app keeps its original icon. A call to
 `setAppIcon` fails because Windows keeps the icon fixed.
+`scheduleLocal` and `cancelLocal` [show and remove a reminder](../docs/site/pages/platforms/windows.md#show-a-reminder)
+while the app runs.
 
 For other device features, check the [built-ins](BUILTINS.md) or supply
 an [app-owned module](AUTHORING.md) for each target. The built-ins table
@@ -198,8 +200,8 @@ one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
 `contract-ts-press`. Use a Contract resource for streams and reads such as
 `getSupportedFormats`, `exitReasons` and `hasDefinition`. Importing one in
 `app.ts` reports `contract-module-kind`. Views also stay in Contract. On iOS,
-Android, macOS and Linux, call `writeText` in Contract. On Linux, send and
-dismiss reminders and set the number on the icon there too. On iOS and macOS, start an audio recording
+Android, macOS and Linux, call `writeText` in Contract. On Linux and Windows,
+send and dismiss reminders there too, and on Linux set the number on the icon. On iOS and macOS, start an audio recording
 there. Ask for permission to notify in Contract too: `scheduleLocal` with
 `requestPermission: true` needs a press. `tapUrl`, `at`, `daily`,
 `sensitive`, `expiresIn` and `localOnly` are Contract options.
@@ -1231,18 +1233,30 @@ component App:
     button (failed(copied) ? "Retry" : "Copy") press=copy
 ```
 
-On Windows, call `writeImage` from a Contract action. On the other hosts, you
-can also `await` it in `app.ts` to learn whether the copy failed. A picture
-that the host cannot read or decode, or that is over a limit, leaves the
-clipboard unchanged.
+On Windows, call `writeImage` from a Contract action. On iOS, macOS,
+Android, Linux and the web, you can also call it from `app.ts`. If the host
+cannot read or decode the picture or the picture exceeds a limit, the
+clipboard stays unchanged. Use the error's `code` to suggest what to try
+next. Other failures can have no code.
 
-The error's `code` for such a picture depends on the host:
+```ts
+import { writeImage } from "@exact/clipboard";
 
-- On Android, Linux and the web, it is one of the values below.
-- On iOS and macOS, it is `PAYLOAD_TOO_LARGE` for a picture over a limit. It
-  is `undefined` for an unreadable or damaged picture.
+export const grants = `clipboard.write`;
 
-Other failures can have no `code`. Show a general message for them.
+export async function copyPicture(source: string): Promise<string> {
+  try {
+    await writeImage({ source });
+    return "Copied";
+  } catch (error) {
+    const code = (error as { code?: string }).code;
+    if (code === "UNREADABLE_SOURCE") return "Check the file location";
+    if (code === "INVALID_IMAGE") return "Choose another picture";
+    if (code === "PAYLOAD_TOO_LARGE") return "Choose a smaller picture";
+    return "Could not copy the picture";
+  }
+}
+```
 
 | Code | Reason |
 |---|---|
@@ -3131,11 +3145,14 @@ images and other native modules or views. They can use the
 Standalone iOS apps without
 collections or Canvas drawers in `data/` support `scheduleLocal`, `cancelLocal`,
 `notificationSettings` and registration with Apple Push Notification service (APNs).
+Windows apps support `scheduleLocal` and `cancelLocal`, called from Contract. See
+[Show a reminder](../docs/site/pages/platforms/windows.md#show-a-reminder) for
+what Windows needs and what a click does after the app ends.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
 | `scheduleLocal` | `id: string`, `title: string`, optional `body: string`, `requestPermission: bool`, `at: number` or `daily: string` (iOS, macOS and Android), `actions: ReminderAction[]` (iOS and macOS), `tapUrl: string`, and `channelId: string`, `group: string` and `groupSummary: bool` (Android) | none | `notifications.deliver` |
-| `cancelLocal` | `id: string` (iOS, macOS, Android and Linux) | none | `notifications.deliver` |
+| `cancelLocal` | `id: string` (iOS, macOS, Android, Linux and Windows) | none | `notifications.deliver` |
 | `notificationStatus` | none (iOS, macOS, Android and web) | `NotificationStatus` | `notifications.deliver` |
 | `requestNotificationPermission` | none (iOS, macOS, Android and web) | `NotificationStatus` | `notifications.deliver` |
 | `pushSubscription` | none (iOS, Android and web) | `PushSubscription?` | `notifications.push` |
@@ -3148,8 +3165,8 @@ collections or Canvas drawers in `data/` support `scheduleLocal`, `cancelLocal`,
 Read `notificationStatus()` without a prompt. Its `state` is `"prompt"` before a
 decision, `"granted"` when the app may notify and `"denied"` when it may not.
 Hide the control when `available` is false, for example in a browser without
-the Notifications API. Linux lets the desktop decide what appears and has
-no equivalent permission call.
+the Notifications API. Linux and Windows have no equivalent permission call:
+the desktop decides what appears.
 
 The [status example](packages/notifications/tests/status/app.contract) checks
 again on return from Settings. Only a press asks for permission. It posts
@@ -3292,8 +3309,8 @@ also shows while the app is in front.
   shows no request. After a person force-stops the app in Settings, its
   reminders wait until the app next calls `scheduleLocal` or `cancelLocal`.
 
-`exact check` refuses `at` and `daily` for Linux and the web, where a reminder
-shows when the call runs. Windows has no `scheduleLocal`. An app that also ships
+`exact check` refuses `at` and `daily` for Linux, Windows and the web, where a
+reminder shows when the call runs. An app that also ships
 for one of them makes the call under
 `if page.platform == "ios" || page.platform == "macos" || page.platform == "android":`,
 as [Call a package on some platforms only](#call-a-package-on-some-platforms-only)
@@ -3344,7 +3361,7 @@ On iOS, macOS and Android, pass `tapUrl=path("note", note.id)` to open a declare
 person taps the reminder. The path reaches the running app as an external
 navigation, or starts the app there. If the installed version no longer has
 the route, the app starts at its start page. Without `tapUrl`, a tap opens the app and can
-[run an action](#hear-a-reminder-tap) on iOS, macOS and Android. On iOS, macOS, Android and Linux the path can end in a section of
+[run an action](#hear-a-reminder-tap). On iOS, macOS, Android and Linux the path can end in a section of
 the page, as in `tapUrl="/notes/1#tasks"`.
 
 On iOS and macOS the [Imports example](packages/notifications/tests/route/app.contract)
@@ -3422,8 +3439,10 @@ open the app directly at the path. This requires xdg-desktop-portal
 1.20 or later. Each click target works once and expires after seven days
 or when the desktop clears the user runtime directory. The installed app
 keeps up to 128 of the newest targets across exits. If an upgrade removed the
-destination, the app launches at its start page. On exit, the app withdraws
-reminders without a destination and all reminders from uninstalled builds.
+destination, the app launches at its start page. Without `tapUrl`, a click
+[runs an action](#hear-a-reminder-tap) under the same rules. On exit, the app
+withdraws reminders whose click does neither and all reminders from
+uninstalled builds.
 
 To dismiss a reminder on iOS, macOS, Android or Linux, import `cancelLocal`
 from the same package and call `cancelLocal(id="review")`. It uses the same
@@ -3456,12 +3475,12 @@ and on an ordinary tap.
 | Root attribute | Host | When the handler runs |
 |---|---|---|
 | [`notificationshow`](#hear-that-a-reminder-appeared) | Standalone iOS, macOS, web and `exact test` | A local reminder appears while the page is visible |
-| [`notificationclick`](#hear-a-reminder-tap) | Standalone iOS, macOS, Android and web | The person activates a local reminder without a destination |
+| [`notificationclick`](#hear-a-reminder-tap) | Standalone iOS, macOS, Android, Linux and web | The person activates a local reminder without a destination |
 | [`pushmessage`](#register-for-push) | Standalone iOS with one window | iOS delivers a silent push, even before a window opens |
 
 #### Hear a reminder tap
 
-On iOS, macOS, Android and the web, import `notificationclick` and [`NotificationEvent`](#notificationevent)
+On iOS, macOS, Android, Linux and the web, import `notificationclick` and [`NotificationEvent`](#notificationevent)
 alongside `scheduleLocal`. Write `column notificationclick=receive` on the
 root component's outermost node. The [clicks example](packages/notifications/tests/clicks/app.contract)
 reads all six fields in `action receive(e: NotificationEvent)`.
@@ -3470,13 +3489,21 @@ does not run the action.
 
 The app must call `scheduleLocal` and have the `notifications.deliver` grant.
 On the web the page must still be open. The prebuilt iOS hosts cannot run
-the action. On Linux use `tapUrl` to open a page. Windows refuses the package.
+the action. On Windows, use `tapUrl` to open a page instead.
 
 On Android a reminder with a handler stays available after the activity
 finishes. A tap starts the app if needed and runs the action once the root
 is ready. It counts as a user action. For the example above, tapping Visitor
 gives `e.id` of `"gate"`, `e.title` of `"Visitor"` and `e.data` of `"{}"`.
 The body defaults to an empty string, as do `action` and `reply` on Android.
+
+On Linux a click presents the window, even a hidden one, and gives the
+handler the same values. It counts as a user action, so the handler can
+call `copyText`. The copy needs the focus. The handler waits up to one
+second for the desktop to give it, then runs without copying. Install the Debian
+package, with xdg-desktop-portal 1.20 or later, for a click to start the app
+after exit. The action runs once the first page is up. A second click on
+the same reminder, or one after seven days, runs nothing and logs one line.
 
 In standalone iOS and macOS apps, import `ReminderAction` from
 `@exact/notifications` to add up to four buttons with distinct action IDs.
@@ -3539,7 +3566,7 @@ press anything, so the action cannot do what a browser
 such as asking for permission.
 
 `exact check` refuses `notificationshow` for Android, Linux and Windows.
-On Android and Linux, to open a page when the person taps the reminder, pass
+There, to open a page when the person taps the reminder, pass
 `tapUrl` to `scheduleLocal`.
 
 `exact test` without a target also accepts `at`, and shows the reminder when

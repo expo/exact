@@ -382,9 +382,9 @@ pub unsafe extern "C" fn exact_snapshot_name(
         return exact_snapshot_text(raw, node, len);
     }
     let h = &mut *raw.cast::<Held>();
-    h.name = h.scene.name(node).unwrap_or_default();
-    *len = h.name.len();
-    h.name.as_ptr()
+    let name = h.scene.name_with(node, &mut h.name).unwrap_or_default();
+    *len = name.len();
+    name.as_ptr()
 }
 /// # Safety
 /// Consumer is live. Returns the generated role discriminant.

@@ -111,6 +111,7 @@ surfaces = ["modules", "exact-windows/surfaces", "exact-windows-api/surfaces"]
 # Link an app's native modules into a program of its own (LLP 1271.008).
 login-item = ["modules", "exact-windows/login-item"]
 provider-images = ["modules", "exact-windows/provider-images"]
+reminders = ["modules", "exact-windows/reminders"]
 modules = ["standard", "exact-windows/modules", "exact-windows/own-pictures", "exact-windows-api/modules", "dep:windows-sys"]
 # Draw the page with the uniform renderer (LLP 1172.023.007 D19).
 uniform = ["standard", "exact-windows/uniform"]
@@ -130,7 +131,7 @@ streams = ["script", "streams-only"]
 sockets = ["script", "sockets-only"]
 # Play a bundled video on the window’s media worker (LLP 1042).
 video = ["sockets", "exact-windows-api/video", "exact-windows/player"]
-standard = ["exact-windows/dialog-blur", "exact-windows-api/preview", "exact-windows/artwork", "exact-windows/controls", "exact-windows/forms", "exact-windows/hints", "exact-windows/outside", "exact-windows/place", "exact-windows/pointers", "exact-windows/motion", "exact-windows/storage", "exact-windows/tray", "dep:exact-core-plan", "dep:exact-plan-observe", "dep:serde_json", "dep:sha2"]
+standard = ["exact-windows/dialog-blur", "exact-windows-api/preview", "exact-windows/artwork", "exact-windows/controls", "exact-windows/forms", "exact-windows/hints", "exact-windows/list-seek", "exact-windows/outside", "exact-windows/place", "exact-windows/pointers", "exact-windows/motion", "exact-windows/storage", "exact-windows/tray", "dep:exact-core-plan", "dep:exact-plan-observe", "dep:serde_json", "dep:sha2"]
 
 [dependencies]
 exact-engine-carrier = { path = "../../../engine/carrier", optional = true }
@@ -162,6 +163,7 @@ exact-js-ibex-compile = { path = "../../../js/ibex-compile" }
 exact-service-authority = { path = "../../../services/authority" }
 exact-service-http = { path = "../../../services/http" }
 exact-module-schema = { path = "../../../modules/schema" }
+exact-pkg-notifications = { path = "../../../modules/packages/notifications" }
 exact-scene = { path = "../../../scene" }
 exact-windows-editor = { path = "../editor" }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "webp"] }

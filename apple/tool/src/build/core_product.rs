@@ -853,12 +853,7 @@ func initialPublication(_: SessionView.Type) -> FixedTextPublication { .init() }
                 || self.is_dynamic_core()
                 || archive.is_some_and(|a| a.localized)
                 || canvas.is_some_and(|c| c.localized);
-            *registry += "@MainActor private var wallClockNotifications: [Notification.Name] { [UIApplication.significantTimeChangeNotification, .NSSystemTimeZoneDidChange";
-            if localized {
-                *registry += ", NSLocale.currentLocaleDidChangeNotification";
-            }
-            *registry += "] }\n";
-            *registry += include_str!("../../../swift/WallClock.swift");
+            wall_clock::ios(registry, localized);
         }
     }
 
@@ -985,7 +980,9 @@ pub fn link_wall_clock(header: &mut String, swift: &mut String, worker: bool, or
     };
     let entry = format!("exact_{owner}_refresh_wall_clock");
     *header += &format!("bool {entry}(void *);\n");
-    *swift += &format!("let refreshSessionWallClock = {entry}\n");
+    *swift += &format!(
+        "func refreshSessionWallClock(_ session: UnsafeMutableRawPointer, _: Bool) -> Int32 {{ {entry}(session) ? 1 : -1 }}\n"
+    );
 }
 
 #[cfg(test)]

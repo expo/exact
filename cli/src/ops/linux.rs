@@ -826,7 +826,7 @@ fn copy_videos(from: &Path, plan: &exact_plan::Plan, to: &Path) -> Result<(), St
 fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) -> String {
     use exact_plan::{BindingKind, Opcode, StrId};
     let mut packages = vec!["libgtk-4-1 (>= 4.14)", "libc6 (>= 2.39)"];
-    if exact_module_schema::local::routed_reminders(plan) {
+    if exact_module_schema::local::answers_reminders(plan) {
         packages.push("xdg-desktop-portal (>= 1.20)");
     } else if camera || api::providers::reminders(plan) {
         packages.push("xdg-desktop-portal");
@@ -921,7 +921,7 @@ fn debian(
     dependencies: &str,
     plan: &exact_plan::Plan,
 ) -> std::io::Result<PathBuf> {
-    let routed = exact_module_schema::local::routed_reminders(plan);
+    let activated = exact_module_schema::local::answers_reminders(plan);
     let temp = tempfile::tempdir_in(dir)?;
     let root = temp.path();
     let id = &app.id;
@@ -969,7 +969,7 @@ fn debian(
     };
     let recommended = recommends(&app.images, plan);
     fs::write(control.join("control"),format!("Package: {id}\nVersion: {version}\nArchitecture: amd64\nMaintainer: Exact Linux\nDepends: {dependencies}\n{recommended}Description: {name}{details}\n"))?;
-    let handler = if routed {
+    let handler = if activated {
         let services = root.join("usr/share/dbus-1/services");
         fs::create_dir_all(&services)?;
         fs::write(
