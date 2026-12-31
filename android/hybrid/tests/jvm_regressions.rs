@@ -68,7 +68,7 @@ mod pan;
 mod quiet;
 #[path = "jvm/steps.rs"]
 mod steps;
-use steps::{TempDir, collect_files, native_event_tags, repo_root, run_checked};
+use steps::{collect_files, native_event_tags, repo_root, run_checked, TempDir};
 #[cfg(exact_window_requests)]
 #[path = "jvm/window_requests.rs"]
 mod window_requests;
@@ -256,11 +256,9 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     );
     let host = root.join("android/hybrid/app/src/main/java/exact/android");
     let surface_classes = stage.0.join("surface-classes");
-    assert!(
-        !full_classes
-            .join("exact/android/QueryFolders.class")
-            .exists()
-    );
+    assert!(!full_classes
+        .join("exact/android/QueryFolders.class")
+        .exists());
     let mut surfaces = full_kt
         .iter()
         .filter(|file| {
@@ -668,11 +666,9 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     );
     let controller =
         fs::read(controller_classes.join("exact/android/GestureController.class")).unwrap();
-    assert!(
-        !controller
-            .windows(b"motionTracks".len())
-            .any(|w| w == b"motionTracks")
-    );
+    assert!(!controller
+        .windows(b"motionTracks".len())
+        .any(|w| w == b"motionTracks"));
     // The length before the name tells a class reference from the source map of an inlined call.
     let stub = b"\0\x1fexact/android/TileReorderStubKt";
     assert!(!controller.windows(stub.len()).any(|w| w == stub));
