@@ -667,13 +667,9 @@ fn law(rows: usize, scroll: bool, tabs: bool) -> String {
         1,
     );
     if !scroll {
-        assert_eq!(
-            source
-                .matches("scroll height=170 overflow=\"auto\"")
-                .count(),
-            2
-        );
-        source = source.replace("scroll height=170 overflow=\"auto\"", "column height=170");
+        let scroller = r#"scroll height=170 overflow="auto""#;
+        assert_eq!(source.matches(scroller).count(), 2);
+        source = source.replace(scroller, "column height=170");
     }
     if tabs {
         source = source.replacen(
@@ -786,13 +782,6 @@ component App
           text "Missing"
 "#;
 
-fn has_published_split(html: &str) -> (bool, bool) {
-    (
-        html.contains("data-route-list"),
-        html.contains("@media (min-width:900px)"),
-    )
-}
-
 #[test]
 fn published_pushing_list_requires_a_declared_split() {
     let temp = tempfile::tempdir().unwrap();
@@ -803,7 +792,8 @@ fn published_pushing_list_requires_a_declared_split() {
         let source = PUSHING_LIST.replacen(anchor, &format!("{declaration}{anchor}"), 1);
         for html in pages(&app, &source, "detail/index.html") {
             let split = !declaration.is_empty();
-            assert_eq!(has_published_split(&html), (split, split), "{name}");
+            assert_eq!(html.contains("data-route-list"), split, "{name}");
+            assert_eq!(html.contains("@media (min-width:900px)"), split, "{name}");
         }
     }
 }

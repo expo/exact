@@ -132,7 +132,10 @@ else if(changed)routeBlur.restore=null;
   }
   routeRestore(/*continuation{*//*route-scroll{*/previous===routeTop(),/*}else{*//*}route-scroll*//*}else{*//*}continuation*//*native-pop{*/request/*}else{*//*}native-pop*/);
   /*native-pop{*//*pending-panes{*/
-  if(active&&request?.panes?.has(routeTop()))movedPanes=request.panes;
+  if(active&&request){
+    backFrame=routeScrollEpoch;
+    if(request.panes?.has(routeTop()))movedPanes=request.panes;
+  }
   /*}else{*//*}pending-panes*//*}else{*//*}native-pop*/
 });
 addEventListener('pageshow',({persisted})=>{

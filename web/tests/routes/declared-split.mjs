@@ -186,7 +186,10 @@ export function declaredSplitTests({ test, afterAll }) {
     assert.equal(await separator.getAttribute('aria-valuenow'), '300', 'hover after capture loss leaves the split in place');
     await check(true);
     assert.equal((await page.locator('[data-route-split-empty]').boundingBox()).x, 300);
-    assert.equal(await list.evaluate(node => getComputedStyle(node).getPropertyValue('--exact-detail-offset')), '');
+    const contents = page.locator('[data-exact-visit] > *, [data-route-split-empty] > *');
+    const inherited = await contents.evaluateAll(nodes => nodes.map(node =>
+      ['--exact-col-offset', '--exact-col-width', '--exact-detail-offset'].map(name => getComputedStyle(node).getPropertyValue(name))));
+    assert.deepEqual(inherited, [['', '', ''], ['', '', '']], 'divider changes stop at the list and empty pane');
     await resizeAndPaint(page, 699);
     await check(false);
     await list.click();

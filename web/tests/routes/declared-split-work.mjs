@@ -6,7 +6,7 @@ import { once } from '../support/differential.mjs';
 const profiles = ['dev', 'release'];
 
 export function declaredSplitWorkTests({ test, fixtures, serve, site, frames, resizeAndPaint, homeTest }) {
-  for (const action of ['button', 'wheel', 'twice', 'waiting']) homeTest('', 980, `restores the window after Back (${action})`, async page => {
+  for (const action of ['button', 'wheel', 'twice', 'waiting', 'continuous', 'arrival']) homeTest('', 980, `restores the window after Back (${action})`, async page => {
     const pane = page.getByTestId('pane-first').getByTestId('detail-scroll');
     const extent = height => page.locator('main').evaluate((n, h) => { n.style.minHeight = h; }, height);
     await page.getByTestId('first-link').click();
@@ -39,11 +39,17 @@ export function declaredSplitWorkTests({ test, fixtures, serve, site, frames, re
     if (action !== 'waiting') await back.click({ noWaitAfter: true });
     if (action === 'twice') await back.click({ noWaitAfter: true });
     if (action === 'button') await page.getByTestId('rename').click({ noWaitAfter: true });
-    else await pane.evaluate((node, waiting) => {
-      if (waiting) document.querySelector('[data-route-top=true] [data-testid=back]').click();
-      node.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
-      node.scrollTop = 330;
-    }, action === 'waiting');
+    else await pane.evaluate((node, action) => {
+      if (action === 'waiting') document.querySelector('[data-route-top=true] [data-testid=back]').click();
+      const wheel = () => {
+        node.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+        node.scrollTop = 330;
+      };
+      if (action !== 'arrival') wheel();
+      if (action === 'continuous' || action === 'arrival') navigation.addEventListener('currententrychange', event => {
+        if (event.navigationType === 'traverse') wheel();
+      });
+    }, action);
     await page.waitForFunction(() => navigation.transition?.navigationType === 'traverse');
     await frames(page);
     await resume.evaluate(commit => commit());

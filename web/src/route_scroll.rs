@@ -146,23 +146,17 @@ pub(crate) fn entry_depth(plan: &Plan, code: Code) -> Option<u64> {
     .then_some(entry.args[0])
 }
 
-// Select shown scrollers before returning candidates to script.
-// A zoom change can round either saved offset. After placement, a difference
-// of less than one CSS pixel must not keep retrying on every mutation.
-// Task placement leaves the frame epoch and retry state alone. Each pass captures
-// the covered pane before it places or queues the reset. The frame pass
-// keeps the pane selected by the accepted turn.
-// If a task fails midway, undo its writes immediately, even on smooth scrollers.
-// CSS can see a resize before the published media-query object does.
-// A fresh visit uses bound offsets to avoid a spurious scrollend at zero.
-// Only the in-memory capture can distinguish a private row's position
-// from an omitted dialog or popover at the origin (LLP 1172.007.000 D5).
-// `routeMove` can run before this part of the script does, so the names it uses are hoisted.
-// `routePagesSeen` holds the visits that have shown their page uncovered. The last one in the
-// stack owns the place of a page that is inert now: under an overlay, the visit below it.
-// The first move of a document can leave it before anything is `published`; `nav` stands in.
+// Zoom can round either offset. Retry only for a difference of at least one CSS pixel.
+// Task placement leaves the frame epoch and retry state alone. Both passes keep
+// the covered pane chosen at commit. Undo failed tasks instantly even on smooth scrollers.
+// CSS can see a resize before the media query does. Bound offsets prevent a spurious
+// scrollend at zero. Only the live capture distinguishes a private row from an omitted
+// dialog or popover at the origin (LLP 1172.007.000 D5).
+// Hoist what routeMove needs before publication, when nav stands in for published.
+// Under an overlay the last uncovered visit in routePagesSeen owns the page's position.
+// backFrame lets a pane yield before the first placement without starting retries.
 pub(crate) const SCROLL_RUNTIME: &str = r#"
-/*scroll-peers{*/let movedPanes;/*}else{*//*}scroll-peers*/let routeScrollEpoch=0,routeScrollWaiting=null;/*split-top{*/let routeScrollPreserved,scrollOutside/*split-placement{*/,routeScrollKeep/*}else{*//*}split-placement*/;/*}else{*//*}split-top*/const routeScrollObserver=new MutationObserver(retryScroll);
+/*scroll-peers{*/let movedPanes/*pending-panes{*/,backFrame/*}else{*//*}pending-panes*/;/*}else{*//*}scroll-peers*/let routeScrollEpoch=0,routeScrollWaiting=null;/*split-top{*/let routeScrollPreserved,scrollOutside/*split-placement{*/,routeScrollKeep/*}else{*//*}split-placement*/;/*}else{*//*}split-top*/const routeScrollObserver=new MutationObserver(retryScroll);
 const scrollWait=()=>routeScrollWaiting&&routeScrollWaiting===historyEntry().key;
 function retryScroll(){if(scrollWait())routeScrollRestore(true);}
 /*document-scroll{*/var routePagesLeft,routePagesSeen,routePageVisit;
@@ -238,18 +232,20 @@ if(saved||!restore&&!still)place(window,page?._offsets?.scrollLeft??left,page?._
   const node=document.getElementById(part);
   if(r.contains(node)&&routeVisible(node))node.scrollIntoView({behavior:'instant'});
 }/*}no-parts*//*}embed*//*}stack-hash*//*document-scroll{*/routePagesLeft=null;
-/*}else{*//*}document-scroll*/if(saved&&/*scroll-peers{*/!movedPanes/*pending-panes{*/?.has(window)/*}else{*//*}pending-panes*/&&/*}else{*//*}scroll-peers*/(Math.abs(scrollX-left)>=1||Math.abs(scrollY-top)>=1))/*split-top{*/waiting=outside=true/*}else{*/waiting=true/*}split-top*/;/*split-top{*/scrollOutside=outside;routeScrollPreserved=waiting?skip:undefined;/*}else{*//*}split-top*/routeScrollWaiting=waiting?/*native-pop{*/entry.key/*}else{*/key/*}native-pop*/:null;if(waiting){routeScrollObserver.observe(r,{subtree:true,childList:true,attributes:true,characterData:true});routeScrollObserver.observe(document.head,{childList:true});}});}
+/*}else{*//*}document-scroll*/if(saved&&/*scroll-peers{*//*pending-panes{*//*}else{*/!movedPanes&&/*}pending-panes*//*}else{*//*}scroll-peers*/(Math.abs(scrollX-left)>=1||Math.abs(scrollY-top)>=1))/*split-top{*/waiting=outside=true/*}else{*/waiting=true/*}split-top*/;/*split-top{*/scrollOutside=outside;routeScrollPreserved=waiting?skip:undefined;/*}else{*//*}split-top*//*pending-panes{*/backFrame=0;/*}else{*//*}pending-panes*/routeScrollWaiting=waiting?/*native-pop{*/entry.key/*}else{*/key/*}native-pop*/:null;if(waiting){routeScrollObserver.observe(r,{subtree:true,childList:true,attributes:true,characterData:true});routeScrollObserver.observe(document.head,{childList:true});}});}
 function /*scroll-task{*/scrollCancel/*}else{*/routeScrollCancel/*}scroll-task*/(/*scroll-peers{*/event/*}else{*//*}scroll-peers*/){
- /*scroll-peers{*/if(event&&(/*pending-panes{*/pending||/*}else{*//*}pending-panes*/scrollWait())){
+ /*scroll-peers{*/if(event&&(/*pending-panes{*/pending||backFrame===routeScrollEpoch||/*}else{*//*}pending-panes*/scrollWait())){
    const pane=event.target.closest?.(/*split-top{*/scrollers/*}else{*//*retained-scroll{*/scrollers/*}else{*/routeScrollQuery/*}retained-scroll*//*}split-top*//*own-boxes*/);
    if(pane){
      /*pending-panes{*/if(pending&&!pending.panes?.has(routeTop()))pending.panes=new WeakSet([routeTop()]);
      /*}else{*//*}pending-panes*/const panes=/*pending-panes{*/pending?.panes??/*}else{*//*}pending-panes*/(movedPanes??=new WeakSet());
      if(panes.has(pane))return;
      for(let n=pane;n;n=n.parentElement)panes.add(n);
-     /*pending-panes{*/if(!pending){/*}else{*//*}pending-panes*/panes.add(window);
-       return routeScrollRestore(true);
-     /*pending-panes{*/}/*}else{*//*}pending-panes*/
+     /*pending-panes{*/if(!pending){
+       if(scrollWait())routeScrollRestore(true);
+       return;
+     }/*}else{*/panes.add(window);
+     return routeScrollRestore(true);/*}pending-panes*/
    }
  }
 /*}else{*//*}scroll-peers*/routeScrollWaiting=null;/*split-top{*/routeScrollPreserved=undefined;scrollOutside=false;/*}else{*//*}split-top*/routeScrollEpoch++;routeScrollObserver.disconnect();}
@@ -375,19 +371,15 @@ pub(crate) fn capture_nodes(
     }
     let query =
         query.unwrap_or_else(|| choose(inert, "routeScrollers(null,true)", "routeScrollers()"));
-    let nodes = if overlay || inert {
-        let visible = "n.checkVisibility({visibilityProperty:true})";
-        let outside = "n.scrollLeft||n.scrollTop||!n.closest('dialog,[popover]')";
-        let filter = match (inert, overlay) {
-            (true, true) => format!("{visible}&&({outside})"),
-            (_, true) => outside.into(),
-            _ => visible.into(),
-        };
-        format!("Array.from({query}).filter(n=>{filter}).map(n=>{node})")
-    } else if direct {
-        format!("{query}.map(n=>{node})")
-    } else {
-        format!("Array.from({query},n=>{node})")
+    let visible = "n.checkVisibility({visibilityProperty:true})";
+    let outside = "n.scrollLeft||n.scrollTop||!n.closest('dialog,[popover]')";
+    let filtered = |test: &str| format!("Array.from({query}).filter(n=>{test}).map(n=>{node})");
+    let nodes = match (inert, overlay) {
+        (true, true) => filtered(&format!("{visible}&&({outside})")),
+        (true, false) => filtered(visible),
+        (false, true) => filtered(outside),
+        _ if direct => format!("{query}.map(n=>{node})"),
+        _ => format!("Array.from({query},n=>{node})"),
     };
     (nodes, inert)
 }
@@ -499,17 +491,16 @@ pub(crate) fn scroll_session(
     // A second pass corrects the placement made in the traversal task.
     // Resetting the saved owner first would publish a second scroll event.
     let direct = single && task && !keep_rows && !document_window;
-    let node = if keep_rows {
-        format!(
-            "{{const s=windowLists.get(n),a=s?.leading;if(a!==void 0)s.heights.leading=a&&[key,...a];return {SCROLL_NODE};}}"
-        )
-    } else {
-        SCROLL_NODE.into()
-    };
-    let (nodes, inert) = capture_nodes(plan, kinds, None, &node, direct);
+    let leading =
+        "const s=windowLists.get(n),a=s?.leading;if(a!==void 0)s.heights.leading=a&&[key,...a];";
+    let record = keep_rows.then(|| format!("{{{leading}return {SCROLL_NODE};}}"));
+    let node = record.as_deref().unwrap_or(SCROLL_NODE);
+    let (nodes, inert) = capture_nodes(plan, kinds, None, node, direct);
     let scroll = format!(
         "(fields??={{}}).scroll={{visit:routeTop()[0],window:[scrollX,scrollY],nodes:{nodes}}};"
     );
+    let key = pick(keep_rows, "const key=historyEntry().key;");
+    let ready = choose(keep_rows, "routeScrollWaiting!==key", "!scrollWait()");
     let places = places(plan);
     let (runtime, capture, restore, commit) = if !places {
         (
@@ -527,13 +518,7 @@ pub(crate) fn scroll_session(
                 let runtime = format!("const {name}='{selector}';{SCROLL_RUNTIME}");
                 crate::list_window::route_restore(&runtime, keep_rows, document_window, split)?
             },
-            if keep_rows {
-                format!(
-                    "let fields=focus.length?{FOCUS}:null;const key=historyEntry().key;if(/*scroll-peers{{*/movedPanes||/*}}else{{*//*}}scroll-peers*/routeScrollWaiting!==key){{{scroll}}}if(fields){SAVE}(fields);"
-                )
-            } else {
-                format!("let fields=focus.length?{FOCUS}:null;if(/*scroll-peers{{*/movedPanes||/*}}else{{*//*}}scroll-peers*/!scrollWait()){scroll}if(fields){SAVE}(fields);")
-            },
+            format!("let fields=focus.length?{FOCUS}:null;{key}if(/*scroll-peers{{*/movedPanes||/*}}else{{*//*}}scroll-peers*/{ready}){scroll}if(fields){SAVE}(fields);"),
             "routeScrollRestore(/*continuation{*/sameVisit?'same':/*}else{*//*}continuation*/true);",
             if task {
                 // A first link installs the continuation before later panes can mount.
