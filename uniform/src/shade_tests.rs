@@ -293,6 +293,42 @@ fn a_shadow_is_of_what_shows() {
     );
 }
 
+/// A gradient that is drawn as a picture casts the shadow of its box, as one along a line does.
+#[test]
+fn a_gradient_casts_the_shadow_of_its_box() {
+    let gradient = |form| exact_painted::Gradient {
+        form,
+        line: [0.5, 0.5, 1.5, 1.5],
+        stops: [(); 2].map(|()| vec![(0., 0xff00_0080), (1., 0x0000_ff80)]),
+    };
+    let radial = gradient(exact_painted::Form::Radial);
+    for (gradients, part) in [
+        (vec![gradient(exact_painted::Form::Linear)], 128),
+        (vec![radial.clone()], 128),
+        (vec![radial.clone(), radial], 192),
+    ] {
+        let card = Drawing {
+            decor: Some(Box::new(Decor {
+                gradients,
+                ..Decor::default()
+            })),
+            ..boxed(Paint::default())
+        };
+        let card = Drawing {
+            rectangle: (10., 10., 40., 40.),
+            ..card
+        };
+        let page = plain(&casting(cast([4.; 2], 0.), &[card]));
+        assert_eq!(page.shades[0].images, []);
+        let covers = covered(page.shades[0].masks(), 64);
+        let at = |x: usize, y: usize| (covers[y * 64 + x] * 255.).round() as u8;
+        assert_eq!(
+            [at(13, 30), at(14, 14), at(53, 53), at(54, 30)],
+            [0, part, part, 0]
+        );
+    }
+}
+
 /// The clear parts of a picture cast nothing, and neither does what its corners cut away.
 #[test]
 fn a_picture_casts_the_shadow_of_its_pixels() {
@@ -388,15 +424,9 @@ fn a_picture_larger_than_a_texture_casts_one_shadow() {
     );
 }
 
-fn soft(blur: f32, drawing: Drawing) -> Drawing {
-    let decor = Decor {
-        blur,
-        ..Decor::default()
-    };
-    Drawing {
-        decor: Some(Box::new(decor)),
-        ..drawing
-    }
+fn soft(blur: f32, mut drawing: Drawing) -> Drawing {
+    drawing.decor.get_or_insert_default().blur = blur;
+    drawing
 }
 
 /// How far two pictures are from each other, in steps.
@@ -623,6 +653,11 @@ fn what_a_blur_does_not_hold_is_named() {
         size: [5000, 4],
         pixels: vec![255; 5000 * 4 * 4].into(),
     };
+    let radial = exact_painted::Gradient {
+        form: exact_painted::Form::Radial,
+        line: [0.5, 0.5, 1.5, 1.5],
+        stops: [(); 2].map(|()| vec![(0., 0xff00_0080), (1., 0x0000_ff80)]),
+    };
     let wide = |deviation| soft(deviation, image((10., 10., 5000., 4.), 1));
     let manner = Manner {
         scheme: Scheme::Light,
@@ -637,11 +672,25 @@ fn what_a_blur_does_not_hold_is_named() {
         // The parts that the picture is drawn in, together.
         wide(4.),
         wide(9.),
+        soft(
+            4.,
+            Drawing {
+                decor: Some(Box::new(Decor {
+                    gradients: vec![radial],
+                    ..Decor::default()
+                })),
+                ..boxed(Paint::default())
+            },
+        ),
     ];
     let vectors = Vectors::default();
     let (page, refused) = lower_rest(&list, &[], &having(&photo), &vectors, manner);
     assert!(matches!(page.items[..], [Item::Image(_)]));
-    let named = ["a blur of a border yet", "a blur of so large a picture yet"];
+    let named = [
+        "a blur of a border yet",
+        "a blur of so large a picture yet",
+        "a blur of a gradient yet",
+    ];
     assert_eq!(refused.len(), named.len());
     for (refused, named) in refused.iter().zip(named) {
         assert!(refused.contains(named), "{refused}");

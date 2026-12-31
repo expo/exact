@@ -906,7 +906,7 @@ pub(crate) fn visit(
     pending: Vec<Code>,
     mut emit: impl FnMut(&[Instruction], &mut Vec<Code>),
 ) {
-    visit_bodies(plan, pending, |ops, inputs, pending| {
+    visit_bodies(plan, pending, |_, ops, inputs, pending| {
         pending.extend_from_slice(inputs);
         emit(ops, pending);
     })
@@ -914,10 +914,10 @@ pub(crate) fn visit(
 
 // Keep decoded bodies and direct edges. A walk owns the cache until it
 // returns, so even a nested walk sees its own marks.
-fn visit_bodies(
+pub(crate) fn visit_bodies(
     plan: &Plan,
     mut pending: Vec<Code>,
-    mut emit: impl FnMut(&[Instruction], &[Code], &mut Vec<Code>),
+    mut emit: impl FnMut(Code, &[Instruction], &[Code], &mut Vec<Code>),
 ) {
     let mut bodies = plan.facts.bodies.take();
     bodies.walk += 1;
@@ -943,7 +943,7 @@ fn visit_bodies(
             continue;
         }
         *seen = bodies.walk;
-        emit(ops, inputs, &mut pending);
+        emit(code, ops, inputs, &mut pending);
     }
     plan.facts.bodies.set(bodies);
 }
@@ -951,7 +951,7 @@ fn visit_bodies(
 /// Whether the evaluation of `root` can run `code`.
 pub(crate) fn walks_through(plan: &Plan, root: Code, code: Code) -> bool {
     let mut found = false;
-    visit_bodies(plan, vec![root], |_, inputs, pending| {
+    visit_bodies(plan, vec![root], |_, _, inputs, pending| {
         found |= inputs.contains(&code);
         pending.extend_from_slice(inputs);
     });
@@ -1215,7 +1215,7 @@ fn changes_regions(plan: &Plan) -> bool {
         .map(|(code, _)| code)
         .collect();
     let mut changes = false;
-    visit_bodies(plan, roots, |ops, _, pending| {
+    visit_bodies(plan, roots, |_, ops, _, pending| {
         changes = ops.iter().any(|op| {
             let id = op.args[0] as u32;
             if op.op == Opcode::LoadDerive {

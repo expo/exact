@@ -402,12 +402,13 @@ if(removed.length!==2||removed[0]!==stale||removed[1]!==duplicate)throw Error('w
 fn navigation_lists_compare_a_shared_version_only_at_the_outer_list() {
     let changed_key = r#"(shown ? t.name : "alternate")"#;
     let single = "[t.stack.at(0) ?? top(nav)]";
+    let selected = "(shown ? t.stack : [top(nav)])";
     for (key, visits, extra) in [
         ("t.name", "t.stack", false),
         (changed_key, "t.stack", true),
         ("t.name", single, false),
         (changed_key, single, true),
-        ("t.name", "(shown ? t.stack : [top(nav)])", false),
+        ("t.name", selected, false),
     ] {
         let source = r#"type Screen = { width: number }
 type Group = { rows: number[] }
@@ -432,6 +433,9 @@ component App:
         for visit in VISITS key=visit.id:
           column navigationKey=visit.url:
             text `${visit.id} ${screen.width}`
+        if screen.width > 0:
+          for other in t.stack key=other.id:
+            text `${top(nav).url} ${other.id} ${screen.width}`
       for i in range(48) key=INDEX:
         button press=toggle:
           text `${i} of ${screen.width}`
@@ -472,13 +476,19 @@ component App:
         assert_eq!(scripts.contains("viewport-list:1"), visits != single);
         assert!(scripts.contains("viewportList(0,"));
         assert_eq!(scripts.contains("viewportList(1,"), extra);
+        assert!(scripts.contains("viewport-list:3"));
+        // Only the first inner list reads the selection flag.
+        assert_eq!(
+            scripts.contains("viewportList(3,"),
+            extra || visits == selected
+        );
         // A change to the key alone can leave each button unchanged.
-        assert!(scripts.contains("viewportList(2,"));
-        assert_eq!(scripts.contains("kept('n7',"), extra);
+        assert!(scripts.contains("viewportList(4,"));
+        assert_eq!(scripts.contains("kept('n8',"), extra);
         // A group can change size while a surviving button keeps the same inputs.
-        assert!(scripts.contains("kept('n11',"));
-        assert!(scripts.contains("viewport-list:6"));
-        assert_eq!(scripts.contains("viewportList(6,"), extra);
+        assert!(scripts.contains("kept('n12',"));
+        assert!(scripts.contains("viewport-list:8"));
+        assert_eq!(scripts.contains("viewportList(8,"), extra);
     }
 }
 

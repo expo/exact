@@ -763,7 +763,7 @@ impl<'a> NodeContext<'a> {
             editor_rows.map(|v| format!("(({v})>=1?'--exact-rows:'+Math.trunc({v})+';':'')")),
         );
         if let Some(number) = census.control_number(id) {
-            attrs.push(format!("'data-exact-control':'{number}'"));
+            attrs.push(format!("'data-exact-control-{number}':''"));
         }
         let layout = census.layout_marker(plan, node_id, tag, is_heading, pressable, declared);
         if let Some(marker) = layout.filter(|_| !editable_button) {

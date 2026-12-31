@@ -16,7 +16,9 @@ const GROUPED: u8 = 3;
 pub(super) struct ElementStep<'n> {
     pub(super) id: NodesId,
     pub(super) radio_group: bool,
-    pub(super) control_size: Option<Box<Attr>>,
+    /// The rows that its children take where they have none: a group's control size, or how the
+    /// caption of a button that Exact draws fits.
+    pub(super) carried: Vec<Attr>,
     pub(super) group: Option<Box<fieldset::Group>>,
     pub(super) children: std::borrow::Cow<'n, [Node]>,
     pub(super) tag: &'n str,
@@ -272,9 +274,8 @@ impl Lowerer<'_> {
         crate::attrs::check_control_appearance(tag, class, attrs)?;
         let mut button =
             self.button_appearance(tag, class, attrs, children, button_context, *span)?;
-        // The platform presents an alert, so its buttons are the platform's.
-        let alert = self.menu_parent == Some(menu_rows::Parent::Alert);
-        let ours = |b: &&mut ButtonSite| b.native && self.cx.drawn_controls && !alert;
+        let ours =
+            |b: &&mut ButtonSite| b.native && self.cx.drawn_controls && !self.platform_presents();
         let drawn = button
             .as_mut()
             .filter(ours)
@@ -297,9 +298,14 @@ impl Lowerer<'_> {
             grouped::native_rows(&mut sheet, margins);
         }
         let undrawn;
+        let mut carried = Vec::new();
         let attrs = if drawn {
             let said: Vec<_> = class.iter().chain(attrs).collect();
-            sheet.splice(0..0, crate::drawn::button(&said, *span));
+            carried = crate::drawn::caption(&said, *span);
+            sheet.splice(
+                0..0,
+                crate::drawn::button(&said, self.row_depth == 1, *span),
+            );
             let face = |a: &Attr| crate::drawn::FACE.contains(&&*a.name);
             expanded
                 .iter_mut()
@@ -491,7 +497,7 @@ impl Lowerer<'_> {
         } else {
             controls::check_rel_and_tab_role(tag, in_text, expanded)?;
         }
-        let control = controls::control(tag, expanded, button.as_ref().is_some_and(|b| b.native))?;
+        let control = controls::control(tag, expanded, native_button, drawn)?;
         let wheel = options::wheel(tag, expanded, children)?;
         let expanded = wheel.as_ref().map_or(expanded, |(rest, _)| rest);
         let stepper = controls::stepper_attrs(control, expanded)?;
@@ -513,7 +519,7 @@ impl Lowerer<'_> {
             self.menu_indicator(
                 a,
                 expanded,
-                native_button,
+                native_button || drawn,
                 face.as_deref().unwrap_or(children),
                 *instance,
             )?
@@ -1338,10 +1344,12 @@ impl Lowerer<'_> {
         let is_button = native_button || t.node_type == NodeType::Pressable;
         let (menu_parent, button_context) =
             menu_rows::Parent::step(self.menu_parent, tag, control, is_button, expanded);
+        let radio_group = self.radio_picker(expanded, &children, control_size.as_deref());
+        carried.extend(control_size.map(|size| *size));
         Ok(ElementStep {
             id,
-            radio_group: self.radio_picker(expanded, &children, control_size.as_deref()),
-            control_size,
+            radio_group,
+            carried,
             group,
             children,
             tag,

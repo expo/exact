@@ -436,3 +436,35 @@ fn a_fixed_boolean_outcome_still_evaluates_its_guard() {
     let js = read(3);
     assert!(js.contains("open") && js.contains("closed"), "{js}");
 }
+
+thread_local! {
+    pub(super) static PRINTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn inline_reads_share_printing_and_keep_every_use() {
+    let compiled = contract::compile(
+        r#"component App:
+  state n = 1
+  derive base = n > 3
+  derive left = base ? 1 : 0
+  derive right = base ? 4 : 3
+  derive total = left < right
+  derive visible = !total
+  view:
+    text (visible ? "Current" : "Past")
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let code = plan.derives[4].body;
+    PRINTS.set(0);
+    let js = crate::expr::expr(&plan, code).unwrap();
+    assert_eq!(PRINTS.get(), 4);
+    assert_eq!(js.matches("s0").count(), 2, "{js}");
+    PRINTS.set(0);
+    let (expanded, errors) = crate::expr::collect(&plan, code, &Scope::default());
+    assert_eq!(PRINTS.get(), 5);
+    assert!(errors.is_empty());
+    assert_eq!(expanded, js);
+}

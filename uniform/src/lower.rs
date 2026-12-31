@@ -1,11 +1,12 @@
 use crate::{
     Border, Change, Colours, Gradient, LetterKey, Look, Manner, Other, Outline, Pictures, QuickMap,
-    Shade, Shadow, To, Use, Vectors,
+    Shade, Shadow, To, Use, Vectors, Wash,
     border::Pattern,
     picture::{Enlarged, Fit, RasterKey},
     rules::{LINE_THROUGH, Place, UNDERLINE, rules},
+    wash::wash,
 };
-use exact_painted::{APART, Clip, Clipper, Drawing, Faded, Figure, LineInk, POSED};
+use exact_painted::{APART, Clip, Clipper, Drawing, Faded, Figure, Form, LineInk, POSED};
 use exact_scene::{
     Paint,
     exgl::{ExglDocument, ExglRun},
@@ -152,6 +153,8 @@ pub struct Page {
     pub shadows: Vec<Shadow>,
     pub borders: Vec<Border>,
     pub shades: Vec<Shade>,
+    /// What the pictures show that the renderer makes by itself.
+    pub washes: Vec<Wash>,
     /// The page's own group, then each group after the one it is within.
     pub groups: Vec<Group>,
     /// Each after the one it is in, and otherwise in paint order.
@@ -281,7 +284,7 @@ impl Page {
     }
 
     /// How long `items` and each table are.
-    fn lengths(&self) -> [usize; 7] {
+    fn lengths(&self) -> [usize; 8] {
         [
             self.items.len(),
             self.quads.len(),
@@ -290,11 +293,24 @@ impl Page {
             self.shadows.len(),
             self.borders.len(),
             self.shades.len(),
+            self.washes.len(),
         ]
     }
 
     /// Takes out what was added since they were so long.
-    fn shorten(&mut self, [items, quads, images, gradients, shadows, borders, shades]: [usize; 7]) {
+    fn shorten(
+        &mut self,
+        [
+            items,
+            quads,
+            images,
+            gradients,
+            shadows,
+            borders,
+            shades,
+            washes,
+        ]: [usize; 8],
+    ) {
         self.items.truncate(items);
         self.quads.truncate(quads);
         self.images.truncate(images);
@@ -302,6 +318,7 @@ impl Page {
         self.shadows.truncate(shadows);
         self.borders.truncate(borders);
         self.shades.truncate(shades);
+        self.washes.truncate(washes);
     }
 }
 
@@ -1190,10 +1207,13 @@ fn fills<'a>(
         Other::Background(colours) => Some(colours),
         _ => None,
     });
-    if let Some(gradient) = decor.and_then(|decor| decor.gradient.as_ref()) {
+    for gradient in decor.iter().flat_map(|decor| &decor.gradients) {
+        let (form, line) = (gradient.form, gradient.line);
         let stops = &gradient.stops[scheme as usize];
-        let gradient = Gradient::new(outer, gradient.line, stops, group);
-        out.push_gradient(gradient);
+        match form {
+            Form::Linear => out.push_gradient(Gradient::new(outer, line, stops, group)),
+            _ => wash(outer, (form, line, stops), group, out),
+        }
     }
     shadows(out, true, inner);
     let widths = [paint.top, paint.right, paint.bottom, paint.left];
