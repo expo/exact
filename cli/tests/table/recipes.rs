@@ -478,6 +478,33 @@ fn the_guide_reads_an_amount_of_money_as_one_sum_or_refuses_it() {
 }
 
 #[test]
+fn the_guide_splits_a_mail_app() {
+    for (guide, heading, hosts) in [
+        (
+            include_str!("../../../docs/site/pages/navigation.md"),
+            "### Three panes that become two, then one\n",
+            &["web", "ios", "android", "macos", "linux", "windows"][..],
+        ),
+    ] {
+        let (_, section) = guide.split_once(heading).expect(heading);
+        let app = Scratch::new(&[
+            (
+                "app.json",
+                br#"{"name":"Letters","app":{"name":"Letters","id":"org.example.letters"}}"#,
+            ),
+            ("app.contract", block(section, "contract")),
+            ("app.test.contract", block(section, "contract-test")),
+        ]);
+        let checks = hosts.iter().map(|host| vec!["check", host, "--strict"]);
+        for args in checks.chain([vec!["test"]]) {
+            let args: Vec<_> = args.iter().map(|a| (*a).into()).collect();
+            let out = exact_cli::run(&args, &app.0);
+            assert_eq!(out.exit_code, 0, "{args:?}: {:?}", out.findings);
+        }
+    }
+}
+
+#[test]
 fn the_guide_formats_a_markdown_draft_with_a_toolbar() {
     let guide = include_str!("../../../docs/site/pages/controls.md");
     let (_, section) = guide
