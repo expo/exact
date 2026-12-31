@@ -787,6 +787,18 @@ component App:
         rest.split_once("?undefined:v)")?.0.parse::<usize>().ok()
     };
     assert_eq!(omitted(source), Some(0));
+    let batches = source
+        .replace(
+            "group in groups key=group.id",
+            "group, batch in [range(n), range(n + 1)] key=batch",
+        )
+        .replace("group.id", "batch")
+        .replace("group.rows", "group")
+        .replace("change(i)", "change(i + batch)");
+    assert_eq!(omitted(&batches), Some(0));
+    for read in ["change(group.length)", "change(group.at(0) ?? 0)"] {
+        assert_eq!(omitted(&batches.replace("change(i + batch)", read)), None);
+    }
     let independent = source.replace("group.rows", "range(n)");
     assert_eq!(omitted(&independent), Some(0));
     let two_lists = independent

@@ -80,7 +80,7 @@ fn unused_tab(plan: &Plan, scope: &Scope, visit: RegionsId) -> bool {
         && !plan.derives.iter().any(|derive| inherited(derive.owner))
 }
 
-fn group_field(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<(u64, u64)> {
+fn group_field(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<(u64, Option<u64>)> {
     use exact_plan::{Opcode, TypeKind};
     let subject = plan.region(row).subject;
     let (base, offset) = match crate::plan::direct(plan, subject) {
@@ -93,11 +93,17 @@ fn group_field(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<(u64, u64)>
     // The full group is still available to the list expression, including any filter or slice.
     let mut ops = exact_plan::bytecode::instructions(plan.code(base));
     let load = ops.next()?.ok()?;
-    let field = ops.next()?.ok()?;
-    if load.op != Opcode::LoadItem || field.op != Opcode::Field {
+    if load.op != Opcode::LoadItem {
         return None;
     }
     let depth = load.args[0] + u64::from(offset);
+    let field = ops.next()?.ok()?;
+    if field.op == Opcode::Return {
+        return Some((depth, None));
+    }
+    if field.op != Opcode::Field {
+        return None;
+    }
     // A longer expression can also start with a scalar field, such as the count of a range.
     if ops.next()?.ok()?.op != Opcode::Return {
         let item = plan.item_type(scope.frame_region(depth)?)?;
@@ -106,7 +112,7 @@ fn group_field(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<(u64, u64)>
             return None;
         }
     }
-    Some((depth, field.args[0]))
+    Some((depth, Some(field.args[0])))
 }
 
 fn group_depth(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<u64> {
@@ -115,7 +121,7 @@ fn group_depth(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<u64> {
     let used = |group, field| {
         reads
             .get(&(group, row))
-            .is_some_and(|fields| fields.contains(&Some(field)))
+            .is_some_and(|fields| fields.contains(&field))
     };
     if let Some((depth, field)) = group_field(plan, scope, row) {
         return (!used(scope.frame_region(depth)?, field)).then_some(depth);
@@ -143,7 +149,7 @@ fn group_depth(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<u64> {
     let mut has_list = false;
     for (i, field) in item.fields.iter().enumerate() {
         if plan.type_(plan.field(field).ty).kind == TypeKind::List {
-            if used(group, i as u64) {
+            if used(group, Some(i as u64)) {
                 return None;
             }
             has_list = true;
