@@ -53,6 +53,27 @@ fn insertion_owns_the_fields_of_both_recycled_and_appended_boxes() {
     assert_eq!(extra, 0, "field records for the two insertions");
 }
 
+/// An undone turn takes back what it noted for `assert_not_forgotten`, and nothing from before it.
+#[cfg(debug_assertions)]
+#[test]
+fn an_undone_turn_keeps_the_notes_from_before_it() {
+    let mut tree = SimpleTree::default();
+    let root = tree.insert(None, BoxStyle::default());
+    let solvers = SolverRegistry::new(|_, _| unreachable!("rollback needs no solver"));
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, solvers);
+    let note = |job: &mut LayoutSession| {
+        let first = job.state.arena.next_id();
+        let edits = job.state.edited.len();
+        job.state.forgotten.push((root, first, edits));
+        job.state.edited.push(root);
+    };
+    note(&mut job);
+    job.begin_txn();
+    note(&mut job);
+    while job.rollback_txn(&mut Budget::new(1)).is_none() {}
+    assert_eq!([job.state.forgotten.len(), job.state.edited.len()], [1, 1]);
+}
+
 /// A removed box comes back with what its child counted for when the box went, so an edit of the
 /// child since then is undone first, also where the turn has inserted the child.
 #[test]

@@ -96,7 +96,7 @@ fn styled_radios_keep_their_group() {
           text label
 "#,
     );
-    assert_eq!(admit(&palette, &App::default()).unwrap(), Runner::Plain);
+    assert_eq!(admit(&palette, &App::default()).unwrap(), Runner::Standard);
 
     for row in [
         r#"row role="group" appearance="none""#,

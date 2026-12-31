@@ -1398,3 +1398,6 @@ fn a_local_collection_explains_why_it_cannot_open_a_second_window() {
     let error = crate::admit::admit_collection(&compiled).unwrap_err();
     assert!(error.contains("target=\"_blank\""), "{error}");
 }
+
+#[path = "../tests/account/controls.rs"]
+mod controls;

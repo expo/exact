@@ -1919,6 +1919,7 @@ dependencies = [
  "exact-schema",
  "exact-service-authority",
  "exact-service-http",
+ "exact-slab",
  "exact-text",
  "exact-text-coretext",
  "exact-text-typeset",

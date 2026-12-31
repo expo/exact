@@ -18,8 +18,18 @@ fn plan(view: &str) -> Plan {
             line => lines += &format!("{pad}{line}\n"),
         }
     }
+    let routes = match view.contains("stack(nav)") {
+        true => "routes nav:\n  home \"/\"\n  page \"/page\"\n  notfound\n\n",
+        false => "",
+    };
+    let moves = match routes {
+        "" => "",
+        _ => {
+            "  action open:\n    nav = push(nav, \"/page\")\n  action close:\n    nav = back(nav)\n"
+        }
+    };
     contract::compile(&format!(
-        r#"component App:
+        r#"{routes}component App:
   state error = false
   state title = "a"
   state chosen = -1
@@ -41,7 +51,7 @@ fn plan(view: &str) -> Plan {
   action fail(next: string):
     title = next
     divisor = 0
-  view:
+{moves}  view:
     column:
 {lines}component Row:
   props:
@@ -164,6 +174,26 @@ const KEPT: [(&str, &str); 9] = [
     ),
 ];
 
+/// `view` as the content of each page of a stack, which is all the root holds.
+fn paged(view: &str) -> String {
+    let mut out = String::from("for e in stack(nav) key=e.id:\n  column:");
+    for line in view.lines() {
+        out += &format!("\n    {line}");
+    }
+    out
+}
+
+/// The views whose lists the root keeps, in the root and in a page.
+fn kept() -> impl Iterator<Item = (String, String)> {
+    let root = KEPT
+        .iter()
+        .map(|(name, view)| (name.to_string(), view.to_string()));
+    let pages = KEPT
+        .iter()
+        .map(|(name, view)| (format!("{name} in a page"), paged(view)));
+    root.chain(pages)
+}
+
 /// Every kind of turn over a list that is empty, short and long, with its neighbours.
 fn script(sessions: &mut [Session; 2], name: &str) {
     let ids: Vec<usize> = (0..LONG).collect();
@@ -209,8 +239,9 @@ fn script(sessions: &mut [Session; 2], name: &str) {
 
 #[test]
 fn a_root_list_and_its_neighbours_change_as_in_a_whole_render() {
-    for (name, view) in KEPT {
-        let mut sessions = sessions(&plan(view));
+    for (name, view) in kept() {
+        let name = name.as_str();
+        let mut sessions = sessions(&plan(&view));
         assert_eq!(
             sessions[0].keeps_rows(),
             Some(false),
@@ -224,8 +255,9 @@ fn a_root_list_and_its_neighbours_change_as_in_a_whole_render() {
 
 #[test]
 fn a_turn_renders_what_it_reaches_of_a_root_with_a_long_list() {
-    for (name, view) in KEPT {
-        let mut sessions = sessions(&plan(view));
+    for (name, view) in kept() {
+        let name = name.as_str();
+        let mut sessions = sessions(&plan(&view));
         let set = list(0..LONG);
         step(&mut sessions, name, |s| {
             s.action(ActionsId(3), core::slice::from_ref(&set)).unwrap()
@@ -241,7 +273,9 @@ fn a_turn_renders_what_it_reaches_of_a_root_with_a_long_list() {
                 "{name}: a whole render makes {full} nodes"
             );
         }
-        if name == "in a condition" || name.contains("content in") {
+        if name.starts_with("in a condition") && !name.contains("length")
+            || name.contains("content in")
+        {
             // The list goes with its condition, and is kept again when it returns.
             for _ in 0..2 {
                 step(&mut sessions, name, |s| {
@@ -266,6 +300,41 @@ fn a_turn_renders_what_it_reaches_of_a_root_with_a_long_list() {
         let [fast, _] = step(&mut sessions, name, |s| press(s, "row-60"));
         assert_eq!(fast, 2, "{name}: a press after an insertion");
     }
+}
+
+/// Two pages show the same list. Each keeps its own rows, a page that leaves takes only its
+/// own, and one covered by another turns as the one on top does.
+#[test]
+fn each_page_keeps_its_own_list() {
+    let view = "if error:\n  text title\nview:\n  LIST\ntext `${e.id} ${title}`";
+    let mut sessions = sessions(&plan(&paged(view)));
+    let set = list(0..LONG);
+    let what = "pages";
+    let act = |sessions: &mut [Session; 2], action, value: Option<Value>| {
+        step(sessions, what, |s| {
+            s.action(ActionsId(action), value.as_slice()).unwrap()
+        })
+    };
+    act(&mut sessions, 3, Some(set.clone()));
+    let [opened, _] = act(&mut sessions, 7, None);
+    assert!(opened < 2 * LONG + 8, "a push renders its page: {opened}");
+    for title in ["b", "c"] {
+        let [fast, _] = act(&mut sessions, 1, Some(Value::str(title)));
+        assert!(fast < 8, "the text of two pages: {fast}");
+        let [fast, _] = step(&mut sessions, what, |s| press(s, "row-60"));
+        assert_eq!(fast, 2);
+        act(&mut sessions, 0, None);
+    }
+    for items in [list([900].into_iter().chain(0..LONG)), list(0..LONG + 9)] {
+        let [fast, _] = act(&mut sessions, 3, Some(items));
+        assert!(fast < 40, "the rows added to two pages: {fast}");
+    }
+    let [closed, _] = act(&mut sessions, 8, None);
+    assert!(closed < 8, "Back renders no row: {closed}");
+    let [fast, _] = step(&mut sessions, what, |s| press(s, "row-60"));
+    assert_eq!(fast, 2);
+    #[cfg(debug_assertions)]
+    assert_eq!(sessions[0].retained(), sessions[1].retained());
 }
 
 /// Rows of two shapes: a row that takes the other one is not the row it replaces, so the
@@ -372,4 +441,25 @@ fn a_root_list_charges_every_key_after_the_content_before_it() {
             "{size}"
         );
     }
+}
+
+#[test]
+fn a_router_without_a_list_uses_only_sites() {
+    let p = plan(&paged("text title"));
+    let [s, _] = sessions(&p);
+    let region = s.state.as_ref().unwrap().region.as_ref().unwrap();
+    assert!(region.rows.is_none());
+    assert!(!crate::rows_beside(&p));
+}
+
+#[test]
+fn classifying_lists_without_a_router_reads_no_bytecode() {
+    let mut p = plan("LIST");
+    assert!(p.router.is_none());
+    p.code_mut().resize(80 * 1024, 0);
+    let cold = Plan::decode_admitted::<{ exact_plan::table_id::ALL_MASK }>(&p.encode()).unwrap();
+    assert!(cold.is_code_paged());
+    assert!(!crate::rows_beside(&cold));
+    assert!(!rows::beside::pages(&cold, 0));
+    assert_eq!(cold.code_cache_pages(), 0);
 }
