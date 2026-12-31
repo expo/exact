@@ -1122,7 +1122,7 @@ pub fn file_drop_filter(list: &str) -> bool {
 /// Only an explicit file filter registers a native destination for files from another app.
 pub fn needs_file_drops(p: &Plan) -> bool {
     p.bindings
-        .iter()
+        .unique_iter()
         .any(|b| b.is_prop(PropId::DropAccept) && b.direct_text(p).is_some_and(file_drop_filter))
 }
 
@@ -1218,7 +1218,7 @@ pub fn needs_slider_text(p: &Plan) -> bool {
 /// Whether a button names other titles that its width holds (`-exact-sizing-titles`).
 pub fn sizing_titles(p: &Plan) -> bool {
     p.bindings
-        .iter()
+        .unique_iter()
         .any(|b| b.is_prop(PropId::TextReservation))
 }
 
@@ -1244,7 +1244,7 @@ pub fn keyboard_dismissal(p: &Plan) -> bool {
         .iter()
         .any(|n| n.node_type == NodeType::TextInput as u8)
         && p.bindings
-            .iter()
+            .unique_iter()
             .any(|b| b.is_prop(PropId::KeyboardDismissMode))
 }
 

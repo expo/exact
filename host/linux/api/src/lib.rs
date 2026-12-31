@@ -123,6 +123,10 @@ pub struct App {
     /// Whether the app chose the uniform renderer, which is in a program linked for it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub uniform: bool,
+    /// Set in an app with updates at the next launch that has `decorations`. Its window draws them
+    /// without the commands of other windows. Only the decoder of updates takes a package with it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub updated_ranges: bool,
 }
 #[derive(Clone, Debug)]
 pub enum Payload {
@@ -235,8 +239,9 @@ use window::{command_control, interactions, key_routes, Interactions};
 pub use presenter::{
     clock, context_menus, context_part, field_groups, menus, module_commands, reads_formats,
     sidebar, unsupported, DataWindow, MotionWindow, CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR,
-    DROP_REPAIR, HIDE_REPAIR, LINKS, LINKS_REPAIR, OPEN_REPAIR, ORIENTATION, ORIENTATION_REPAIR,
-    READER, READER_REPAIR, SIDEBAR, SIDEBAR_REPAIR, TRAY, TRAY_REPAIR,
+    DECORATIONS, DECORATIONS_REPAIR, DROP_REPAIR, HIDE_REPAIR, LINKS, LINKS_REPAIR, OPEN_REPAIR,
+    ORIENTATION, ORIENTATION_REPAIR, READER, READER_REPAIR, SIDEBAR, SIDEBAR_REPAIR, TRAY,
+    TRAY_REPAIR,
 };
 use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;
@@ -278,7 +283,7 @@ fn describe_inner(
     #[cfg(feature = "app-code")]
     return describe_with_app_code(root, plan, dev, payload, None);
     #[cfg(not(feature = "app-code"))]
-    describe_build(root, plan, dev, payload)
+    describe_build(root, plan, dev, payload, false)
 }
 
 #[cfg(feature = "app-code")]
@@ -289,7 +294,7 @@ fn describe_with_app_code(
     payload: Option<Payload>,
     app_code: Option<app_code::AppCode>,
 ) -> Result<App, Refusals> {
-    describe_build(root, plan, dev, payload, app_code)
+    describe_build(root, plan, dev, payload, false, app_code)
 }
 
 fn describe_build(
@@ -297,6 +302,7 @@ fn describe_build(
     plan: &Plan,
     dev: bool,
     payload: Option<Payload>,
+    updated_ranges: bool,
     #[cfg(feature = "app-code")] app_code: Option<app_code::AppCode>,
 ) -> Result<App, Refusals> {
     let mut documents = std::collections::BTreeMap::new();
@@ -361,6 +367,7 @@ fn describe_build(
         vectors,
         hint_delays: hints::delays(&json, plan)?,
         uniform,
+        updated_ranges,
         id,
         name,
         workspace: workspace::Workspace::read(&json)?,
@@ -431,21 +438,6 @@ mod gestures;
 use gestures::gesture_kind;
 use gestures::sheet_transitions;
 pub use gestures::*;
-
-/// A window without commands has already refused an app with `decorations`.
-#[cfg(feature = "commands")]
-fn decorations(p: &Plan) -> Result<(), Refusals> {
-    use exact_core_plan::AdmissionHost::Gtk;
-    if !exact_core_plan::field_decorations(p) {
-        return Ok(());
-    }
-    let mut refusals = Refusals::default();
-    for (i, n) in p.nodes.iter().enumerate() {
-        let site = AdmissionSite::Node(exact_plan::NodesId(i as u32));
-        refusals.check(site, exact_core_link::check_node_decorations(p, &n, Gtk));
-    }
-    refusals.finish()
-}
 
 fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Result<(), Refusals> {
     if exact_core_plan::host_facts::navigation_reader(p).is_some() {
@@ -523,12 +515,19 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     let drawing = presenter.has_drawing();
     #[cfg(not(feature = "drawing-activities"))]
     let drawing = false;
+    let ranges = app.draws_ranges(p);
+    if cfg!(not(feature = "field-decorations")) && ranges {
+        return Err(presenter::DECORATIONS_REPAIR.into());
+    }
     let Interactions {
         motion,
         drags,
         collection_commands,
         other_commands,
-    } = interactions(p, drawing);
+    } = match ranges {
+        true => window::beside_decorations(p, drawing),
+        false => interactions(p, drawing),
+    };
     #[cfg(feature = "query-clock")]
     if cfg!(not(feature = "query-motion")) && motion && presenter.query_window() {
         return Err(live::MOTION_REPAIR.into());
@@ -601,7 +600,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             Provider::AppCode => {}
             #[cfg(all(feature = "script", feature = "app-code"))]
             Provider::ScriptAppCode => {}
-            _ if exact_core_plan::field_decorations(p) => {
+            _ if !ranges && exact_core_plan::field_decorations(p) => {
                 return Err(presenter::DECORATIONS_REFUSAL.into())
             }
             _ => return Err("Linux commands require a command or TypeScript presenter".into()),
@@ -673,8 +672,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     if !missing.is_empty() {
         return Err(unsupported(&missing).into());
     }
-    #[cfg(feature = "commands")]
-    decorations(p)?;
+    #[cfg(feature = "field-decorations")]
+    presenter::decorations(p)?;
     videos::admit(app, p)?;
     #[cfg(feature = "transfers")]
     if uses_transfers {

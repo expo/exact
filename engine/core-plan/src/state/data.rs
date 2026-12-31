@@ -1021,35 +1021,6 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         )
     }
 
-    #[cfg(feature = "app-modules")]
-    pub fn retry_actor_read(&mut self, index: usize) -> bool {
-        self.settle_intents(super::turns::refresh_rows(&[index]))
-            .is_ok()
-    }
-
-    #[cfg(feature = "app-modules")]
-    pub fn open_actor_read(&mut self, cap: Capability) -> bool {
-        self.data_mut().is_some_and(|d| d.open_actor_read(cap))
-    }
-
-    /// A nonempty iterator already committed its last value and its settled flags.
-    #[cfg(feature = "app-modules")]
-    pub fn finish_actor_read(&mut self, cap: Capability) -> Result<(), ActionError> {
-        use exact_core::door::{CapabilityClass, Completion};
-        if self.next_sample(cap).is_none_or(|n| n <= 1) {
-            return Err(ActionError::MissingRouter);
-        }
-        let completion = Completion {
-            class: CapabilityClass::Resource,
-            seq: None,
-        };
-        self.core
-            .deliver(cap.record(), completion, |_| Ok(()))
-            .map_err(ActionError::Core)?;
-        self.data_mut().unwrap().spent(cap, None, Ok(()));
-        Ok(())
-    }
-
     /// The number of the next value for the resource or the member that `cap` belongs to.
     #[cfg(feature = "app-modules")]
     pub fn next_sample(&self, cap: Capability) -> Option<u64> {

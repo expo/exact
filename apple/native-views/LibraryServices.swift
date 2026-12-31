@@ -112,6 +112,123 @@ private final class MainResultBox<T>: @unchecked Sendable {
   var value: T?
 }
 
+/// Drop-once, reply-once owner for a `exact_app::platform::main_thread` closure queued on the
+/// Apple main thread (LLP 1279 step 5c, P12).
+final class MainClosureBox: @unchecked Sendable {
+  typealias Invoke =
+    @convention(c) (
+      UnsafeMutableRawPointer?, UInt8, UnsafeRawPointer?, UnsafeRawPointer?, UnsafeRawPointer?,
+      UnsafeRawPointer?
+    ) -> Void
+  typealias DropFn = @convention(c) (UnsafeMutableRawPointer?) -> Void
+  typealias Done =
+    @convention(c) (UnsafeMutableRawPointer?, Bool, UnsafePointer<UInt8>?, Int) -> Void
+
+  private let lock = NSLock()
+  private var closureCtx: UnsafeMutableRawPointer?
+  private var replyCtx: UnsafeMutableRawPointer?
+  private let invoke: Invoke
+  private let dropFn: DropFn
+  private let done: Done
+
+  init(
+    closureCtx: UnsafeMutableRawPointer?,
+    invoke: @escaping Invoke,
+    dropFn: @escaping DropFn,
+    replyCtx: UnsafeMutableRawPointer?,
+    done: @escaping Done
+  ) {
+    self.closureCtx = closureCtx
+    self.invoke = invoke
+    self.dropFn = dropFn
+    self.replyCtx = replyCtx
+    self.done = done
+  }
+
+  private func take() -> (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?)? {
+    lock.withLock {
+      guard closureCtx != nil || replyCtx != nil else { return nil }
+      defer {
+        closureCtx = nil
+        replyCtx = nil
+      }
+      return (closureCtx, replyCtx)
+    }
+  }
+
+  func run(
+    kind: UInt8,
+    _ h0: UnsafeRawPointer?,
+    _ h1: UnsafeRawPointer?,
+    _ h2: UnsafeRawPointer?,
+    _ h3: UnsafeRawPointer?
+  ) {
+    guard let (c, r) = take() else { return }
+    invoke(c, kind, h0, h1, h2, h3)
+    done(r, true, nil, 0)
+  }
+
+  func cancel(_ reason: String) {
+    guard let (c, r) = take() else { return }
+    dropFn(c)
+    let bytes = Array(reason.utf8)
+    bytes.withUnsafeBufferPointer { done(r, false, $0.baseAddress, $0.count) }
+  }
+
+  deinit {
+    cancel("E_CANCELLED:session closed")
+  }
+}
+
+#if canImport(UIKit)
+  @MainActor
+  private func nearestViewController(from view: UIView) -> UIViewController? {
+    var responder: UIResponder? = view
+    while let current = responder {
+      if let vc = current as? UIViewController { return vc }
+      responder = current.next
+    }
+    return view.window?.rootViewController
+  }
+
+  @MainActor
+  private func resolveIosHandles(presenter: AnyObject?) -> (
+    UIWindowScene?, UIWindow?, UIViewController?
+  ) {
+    var window: UIWindow?
+    var vc: UIViewController?
+    if let view = presenter as? UIView {
+      window = view.window
+      vc = nearestViewController(from: view)
+    } else if let controller = presenter as? UIViewController {
+      vc = controller
+      window = controller.viewIfLoaded?.window
+    }
+    var scene = window?.windowScene
+    if scene == nil {
+      scene =
+        UIApplication.shared.connectedScenes
+        .compactMap { $0 as? UIWindowScene }
+        .first { $0.activationState == .foregroundActive }
+        ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+    }
+    if window == nil {
+      window = scene?.windows.first(where: \.isKeyWindow) ?? scene?.windows.first
+    }
+    if vc == nil {
+      vc = window?.rootViewController
+    }
+    return (scene, window, vc)
+  }
+#elseif canImport(AppKit)
+  @MainActor
+  private func resolveMacWindow(presenter: AnyObject?) -> NSWindow? {
+    if let view = presenter as? NSView, let win = view.window { return win }
+    if let win = presenter as? NSWindow { return win }
+    return NSApp?.keyWindow ?? NSApp?.mainWindow
+  }
+#endif
+
 /// Per-session Apple services owner for compiled app code (P12).
 public final class ExactLibraryServicesHost: @unchecked Sendable {
   private let lock = NSLock()
@@ -224,6 +341,41 @@ public final class ExactLibraryServicesHost: @unchecked Sendable {
     let out = box.done ? box.value : nil
     mainCond.unlock()
     return out
+  }
+
+  /// Dispatches a compiled-code closure onto the Apple main thread, lending borrowed platform
+  /// handles valid strictly for the duration of the closure (`withExtendedLifetime`). Never
+  /// blocks the caller thread; guarantees drop-once and reply-once even if `stop()` races.
+  func runPlatformMain(_ box: MainClosureBox) {
+    guard lock.withLock({ !closed }) else {
+      box.cancel("E_CANCELLED:session closed")
+      return
+    }
+    DispatchQueue.main.async { [weak self] in
+      guard let self, self.lock.withLock({ !self.closed }) else {
+        box.cancel("E_CANCELLED:session closed")
+        return
+      }
+      MainActor.assumeIsolated {
+        #if canImport(UIKit)
+          let (scene, window, vc) = resolveIosHandles(presenter: self.presenter)
+          withExtendedLifetime((scene, window, vc)) {
+            let h0 = scene.map { UnsafeRawPointer(Unmanaged.passUnretained($0).toOpaque()) }
+            let h1 = window.map { UnsafeRawPointer(Unmanaged.passUnretained($0).toOpaque()) }
+            let h2 = vc.map { UnsafeRawPointer(Unmanaged.passUnretained($0).toOpaque()) }
+            box.run(kind: 1, h0, h1, h2, nil)
+          }
+        #elseif canImport(AppKit)
+          let window = resolveMacWindow(presenter: self.presenter)
+          withExtendedLifetime(window) {
+            let h0 = window.map { UnsafeRawPointer(Unmanaged.passUnretained($0).toOpaque()) }
+            box.run(kind: 2, h0, nil, nil, nil)
+          }
+        #else
+          box.run(kind: 0, nil, nil, nil, nil)
+        #endif
+      }
+    }
   }
 
   /// Longest safe wait inside UIKit's background-task expiration handler.
@@ -946,6 +1098,16 @@ func installLibraryServices(_ worker: UnsafeMutableRawPointer, _ presenter: AnyO
       }
       done?(ctx, true, nil, 0)
       return true
+    },
+    platform_main: { ptr, closureCtx, invoke, dropFn, replyCtx, done in
+      guard let invoke, let dropFn, let done else { return }
+      let box = MainClosureBox(
+        closureCtx: closureCtx, invoke: invoke, dropFn: dropFn, replyCtx: replyCtx, done: done)
+      guard let host = hostFrom(ptr) else {
+        box.cancel("E_CANCELLED:missing host")
+        return
+      }
+      host.runPlatformMain(box)
     }
   )
   let pusher: UnsafeMutableRawPointer? = exactWithAppleFolders(appGroupId: exactLibraryAppGroupId())

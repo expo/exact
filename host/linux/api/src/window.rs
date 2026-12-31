@@ -55,6 +55,13 @@ pub(super) fn command_control(name: &str) -> bool {
 }
 
 pub(super) fn interactions(plan: &Plan, drawing: bool) -> Interactions {
+    let mut used = beside_decorations(plan, drawing);
+    used.collection_commands |= exact_core_plan::field_decorations(plan);
+    used
+}
+
+/// What an app uses apart from `decorations`, for a window that draws those without the commands.
+pub(super) fn beside_decorations(plan: &Plan, drawing: bool) -> Interactions {
     use exact_core_plan::{native_tables::binding_uses_menu_placement, BindingKey};
     use PropId::*;
     let mut drags = false;
@@ -71,9 +78,7 @@ pub(super) fn interactions(plan: &Plan, drawing: bool) -> Interactions {
             Some(ReorderFor | ReorderGroup | HeightDragFor) => drags = true,
             Some(AccessibilityKeyShortcuts) => collection_commands |= !drawing,
             Some(MenuPlacement | MenuRemove | Title) if cfg!(feature = "tray") => placed = true,
-            Some(MenuPlacement | MenuRemove | MenuKeys | Title | Decorations) => {
-                collection_commands = true
-            }
+            Some(MenuPlacement | MenuRemove | MenuKeys | Title) => collection_commands = true,
             Some(SemanticTag) => collection_commands |= b.direct_text(plan) == Some("label"),
             Some(Type) => {
                 collection_commands |= b

@@ -585,8 +585,8 @@ mod fading;
 mod fields;
 mod hints;
 mod hollow;
-#[cfg_attr(not(feature = "commands"), path = "native/no_ink.rs")]
-mod ink;
+#[cfg_attr(not(feature = "field-decorations"), path = "native/no_ink.rs")]
+pub(super) mod ink;
 mod lined;
 mod pressable;
 #[cfg(feature = "commands")]

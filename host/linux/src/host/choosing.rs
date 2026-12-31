@@ -58,7 +58,7 @@ impl<C: Calls, H: Http> Host<C, H> {
 
     fn live_picker(&self, node: u32, kind: Kind) -> Option<Picker> {
         let picker = self.engine.picker(node)?;
-        (picker.kind == kind && !picker.read_only && self.enabled(node) && !self.inert(node))
+        (picker.kind == kind && !picker.read_only && self.enabled(node) && !self.picker_inert(node))
             .then_some(picker)
     }
 

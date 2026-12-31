@@ -20,6 +20,7 @@ fn main() -> Result<(), String> {
         vectors: Default::default(),
         hint_delays: Default::default(),
         uniform: false,
+        updated_ranges: false,
     };
     exact_linux::desktop::present(app, plan, false, move |_| Ok(()))
 }

@@ -71,6 +71,9 @@ private object ProbeNative {
     @JvmStatic external fun bgUafCount(): Int
     @JvmStatic external fun bgDoubleFreeCount(): Int
     @JvmStatic external fun bgLiveCount(): Int
+    @JvmStatic external fun pmInvokedCount(): Int
+    @JvmStatic external fun pmDroppedCount(): Int
+    @JvmStatic external fun pmHandlesMask(): Int
     @JvmStatic external fun bgRunHttpCount(): Int
     @JvmStatic external fun bgRunStartedCount(): Int
     @JvmStatic external fun bgTriggerCount(): Int
@@ -355,6 +358,7 @@ object LibraryServicesTest {
         runNew("hardwareKeyAgreeBiometryCryptoObject") { testHardwareKeyAgreeBiometryCryptoObject(root) }
         runNew("promptUsesLocalizedSystemStrings") { testPromptUsesLocalizedSystemStrings(root) }
         runNew("backgroundServiceRejectedStartCleansCancel") { testBackgroundServiceRejectedStartCleansCancel(root) }
+        runNew("platformMainDispatchesAndDropsOnceOnClose") { testPlatformMainDispatchesAndDropsOnceOnClose(root) }
         runNew("backgroundServicePassesHttpFactoryAndCancelsOnStopJob") { testBackgroundServicePassesHttpFactoryAndCancelsOnStopJob(root) }
         if (failures.isNotEmpty()) {
             throw AssertionError("Failed checks:\n" + failures.joinToString("\n"))
@@ -751,6 +755,45 @@ object LibraryServicesTest {
         check(!started, "rejected onStartJob must return false")
         check(svc.finishedCount == 1 && svc.lastWantsReschedule, "rejected onStartJob must call jobFinished(params, true)")
         check(ProbeNative.bgLiveCount() == beforeLive, "rejected onStartJob leaked native BgCancelHandle")
+    }
+
+    private fun testPlatformMainDispatchesAndDropsOnceOnClose(root: File) {
+        val beforeInvoked = ProbeNative.pmInvokedCount()
+        val beforeDropped = ProbeNative.pmDroppedCount()
+        val act = FakeActivity(File(root, "pm").apply { mkdirs() })
+        val host = LibraryServicesHost(act.applicationContext, act)
+
+        // 1. Queued closure runs on main handler and passes non-null Application, Activity, ClassLoader.
+        host.call(18, 1001L, 0L, ByteArray(0))
+        Handler.runNext()
+        check(
+            ProbeNative.pmInvokedCount() == beforeInvoked + 1,
+            "expected invokeMainClosure count +1, got ${ProbeNative.pmInvokedCount()}",
+        )
+        check(
+            ProbeNative.pmHandlesMask() == 7,
+            "expected Application + Activity + ClassLoader non-null (mask 7), got ${ProbeNative.pmHandlesMask()}",
+        )
+
+        // 2. Queued closure when host.close() runs before main handler executes -> dropped strictly once.
+        host.call(18, 1002L, 0L, ByteArray(0))
+        host.close()
+        Handler.runNext() // queued runnable runs after close: must be a no-op
+        check(
+            ProbeNative.pmDroppedCount() == beforeDropped + 1,
+            "expected dropMainClosure count +1 on close, got ${ProbeNative.pmDroppedCount()}",
+        )
+        check(
+            ProbeNative.pmInvokedCount() == beforeInvoked + 1,
+            "cancelled platform closure must never run after close",
+        )
+
+        // 3. Closure submitted to already-closed host drops immediately once.
+        host.call(18, 1003L, 0L, ByteArray(0))
+        check(
+            ProbeNative.pmDroppedCount() == beforeDropped + 2,
+            "expected immediate dropMainClosure on closed host",
+        )
     }
 
     private fun testBackgroundServicePassesHttpFactoryAndCancelsOnStopJob(root: File) {
