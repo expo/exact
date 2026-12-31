@@ -3,21 +3,16 @@
 use crate::{err, LowerError};
 use contract_syntax::{Attr, Expr};
 
-/// UIKit places only the search field of a header.
-pub(crate) fn check_placement(
-    tag: &str,
-    in_header: bool,
-    attrs: &[Attr],
-) -> Result<(), LowerError> {
+pub(crate) fn check_placement(tag: &str, in_bar: bool, attrs: &[Attr]) -> Result<(), LowerError> {
     let Some(a) = attrs.iter().find(|a| a.name == "searchBarPlacement") else {
         return Ok(());
     };
-    if in_header && is_search(tag, attrs) {
+    if in_bar && is_search(tag, attrs) {
         return Ok(());
     }
     err(
         "lower-attr-tag",
-        "use searchBarPlacement on an input type=\"search\" in a route’s header",
+        "use searchBarPlacement on an input type=\"search\" in a route’s header or bottom toolbar row",
         a.span,
     )
 }
