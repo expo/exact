@@ -66,6 +66,8 @@ mod orientation;
 mod pan;
 #[path = "jvm/quiet.rs"]
 mod quiet;
+#[path = "jvm/share_target.rs"]
+mod share_target;
 #[path = "jvm/steps.rs"]
 mod steps;
 use steps::{
