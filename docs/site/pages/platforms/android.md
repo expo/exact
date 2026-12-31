@@ -99,15 +99,17 @@ If you already set these variables for Play, the same upload key signs your dire
 
 ## Keep a secret
 
-An `app.ts` that imports [`exact:secrets`](../typescript.md#keep-a-secret) builds with `exact build android`. The app keeps each value in its own file under `noBackupFilesDir`, encrypted with an AES-GCM key that the Android Keystore holds and never gives out. Android leaves the folder out of Auto Backup and device transfer, and the key stays on the device, so a copy of the folder on another device cannot be read.
+An `app.ts` that imports [`exact:secrets`](../typescript.md#keep-a-secret) builds with `exact build android`. In an app without `app.ts`, so does a [Rust data crate](../rust-data.md#keep-a-secret) with a `secret.keep` grant, from a checkout on macOS or Linux.
 
-- Set `app.id` in `app.json`. Android also accepts `host.android.applicationId` or a top-level `id`. Without an identity, apps would share a default package name, so `exact check android` refuses the app.
+In both cases the app keeps each value in its own file under `noBackupFilesDir`, encrypted with an AES-GCM key that the Android Keystore holds and never gives out. Android leaves the folder out of Auto Backup and device transfer, and the key stays on the device, so a copy of the folder on another device cannot be read.
+
+- Set `app.id` in `app.json`. Without it, `exact check android` refuses the app. The Android package comes from `app.id`, unless you also set `host.android.applicationId`.
 - Android refuses grants that require a presence policy or StrongBox. For example, use `secret.keep totp.entries` only if the app can read the value without a prompt.
-- A store failure is an error with the code `SecretUnavailable`, such as when the Keystore refuses to open a value.
+- In `app.ts`, a store failure is an error with the code `SecretUnavailable`, such as when the Keystore refuses to open a value. In a Rust data crate, the query fails.
 
 ## Test the app on a device
 
-Test what the app does with [`exact test --target android`](../testing.md#run-the-tests-as-another-platform), which needs no device. Of the commands that drive a running app, only `exact press` works on Android. For the rest, use `adb`. `exact press` and the element list below need a development build, which `exact dev android` and `exact build android` make.
+Test what the app does with [`exact test --target android`](../testing.md#run-the-tests-as-another-platform), which needs no device. Of the commands that drive a running app, only `exact press` works on Android. For the rest, use `adb`. `exact press` and the [list of elements](#list-the-elements-on-the-screen) need a development build, which `exact dev android` and `exact build android` make.
 
 ### Press by testId
 
@@ -242,6 +244,8 @@ Give a `role="menu"` popover an `aria-label`. Android exposes the menu as a list
 A native view, such as a module's widget or a map, erases text, images and borders that come before it and lie inside its box, even where the view is transparent. `exact check android` accepts this. Put the native view first and give what goes above it `position="relative"`. For a transparent view that belongs above the whole page, such as confetti, [draw it above the canvas](../../../@main/modules/AUTHORING.md#cover-the-page-with-a-transparent-android-view).
 
 An APK holds bundled videos of up to 10 MiB each and 32 MiB together. `exact check android` names one that exceeds this. The limits do not apply to files that `assets` in `app.json` lists. Play a longer video from a web address. A bundled sound for `audio` can be any size.
+
+A video plays on under an opaque box, so you can show the box until `playing`. A paused video under the box has no player: it sends `durationchange` when the box goes or the video plays.
 
 `exact check android` refuses these, which other platforms accept:
 

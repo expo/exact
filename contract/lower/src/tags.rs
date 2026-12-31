@@ -773,6 +773,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "autocapitalize" => Prop(Autocapitalize),
         "autocorrect" => Prop(Autocorrect),
         "spellcheck" => Prop(Spellcheck),
+        "-exact-writing-tools" => Prop(WritingTools),
         "writingsuggestions" => Prop(WritingSuggestions),
         "-exact-smart-quotes" => Prop(SmartQuotes),
         "-exact-text-axis" => Prop(TextAxis),

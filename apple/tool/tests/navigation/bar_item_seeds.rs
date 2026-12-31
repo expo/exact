@@ -206,6 +206,21 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "stale bar priority",
         ),
         (
+            "applyHeaderStyle(bar, hasHeader ? chrome?.title_mode ?? 0 : 0)",
+            "",
+            "lost navigation style",
+        ),
+        (
+            "installCenterActions(bar, placed(3))",
+            "",
+            "resize dropped a center action",
+        ),
+        (
+            "centerItemGroups.contains(where: { $0.barButtonItems.contains(item) })",
+            "false",
+            "lost center actions",
+        ),
+        (
             "installBarPlacements(bar, placed(1), placed(2))",
             "",
             "lost reserved navigation commands",

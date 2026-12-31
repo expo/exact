@@ -137,6 +137,9 @@ struct BarGroup: Equatable {
 @MainActor private func preserveBarGroups<T>(_: T) -> (() -> Void)? { nil }
 @MainActor private func barGroups<T>(_: T, _: [UIBarButtonItem]) -> [UIBarButtonItemGroup] { [] }
 
+@MainActor private func applyHeaderStyle<T>(_: T, _: UInt32) {}
+@MainActor private func installCenterActions<T>(_: T, _: [UIBarButtonItem]) {}
+
 extension UINavigationItem {
   // Read either representation in outside-edge order. Assign only for flat presentation.
   fileprivate(set) var leadingButtons: [UIBarButtonItem]? {
@@ -158,6 +161,10 @@ extension UINavigationItem {
   }
 
   func anchor(for item: UIBarButtonItem) -> UIBarButtonItem? {
+    if barPlacementMask != 0, centerItemGroups.contains(where: { $0.barButtonItems.contains(item) })
+    {
+      return item
+    }
     for group in leadingItemGroups + trailingItemGroups {
       if group.barButtonItems.contains(item) {
         return group.isDisplayingRepresentativeItem ? group.representativeItem : item
@@ -756,6 +763,7 @@ extension SessionView {
       }
     #endif
     let hasHeader = chrome.map { $0.bar != 2 && $0.header != 0 } ?? false
+    applyHeaderStyle(bar, hasHeader ? chrome?.title_mode ?? 0 : 0)
     let toolbar = bottomToolbar(routeNode, chrome, in: s)
     let projecting = hasHeader || backKey != nil || toolbar != nil
     var rows: [(UInt32, ChromeBarItemKey)] = []
@@ -921,6 +929,7 @@ extension SessionView {
         commands.compactMap { $0.flags & barPlacementMask == value << 23 ? makeBarItem($0) : nil }
       }
       installBarPlacements(bar, placed(1), placed(2))
+      installCenterActions(bar, placed(3))
     }
     func ordinary(_ key: ChromeBarItemKey) -> UIBarButtonItem? {
       key.flags & barPlacementMask == 0 ? makeBarItem(key) : nil

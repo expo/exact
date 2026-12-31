@@ -5063,7 +5063,7 @@ component App:
   view:
     column:
       text "お茶を飲む"
-      button "Open card" press=checkPair
+      button "Translate" press=checkPair
       if status == "supported":
         button "Set up" press=prepare
       text translation
@@ -5077,13 +5077,14 @@ is unavailable for the pair or the OS is too old.
 Call `prepareTranslation` from a press. Only this operation can request
 a download. It returns the current status, which can still be `supported`
 during a download. If setup fails or the reader declines, keep Set up
-available. Check again when the card opens.
+available. Check `translationStatus` again when you show the text.
 
 `translate` uses only installed languages. If a language disappears,
 the mutation fails without a prompt. `TranslatedText` contains the
-supplied `id` and the translated `text`. For a list of cards, use a
-fresh ID per visit, clear the previous translation when switching cards
-and display a reply only if its ID matches the current visit.
+supplied `id` and the translated `text`. The example uses `"tea"` because
+it always translates the same sentence. If the text or language pair can
+change, clear the previous translation and use a fresh ID for each request.
+Display a reply only if its ID matches the current request.
 
 ### `@exact/webview`
 

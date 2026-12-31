@@ -555,6 +555,14 @@ impl<
     /// focus, and from everything for a press on none. A disabled control leaves the
     /// focus where it is. A focus a pointer placed is not shown, but on a field.
     fn aim(&mut self, target: Option<u32>) {
+        #[cfg(feature = "native-fields")]
+        if self.engine.windows_forms()
+            && target.is_some_and(|n| {
+                !self.editable(n) && self.companion.retains_focus(&self.snapshot, n)
+            })
+        {
+            return;
+        }
         #[cfg(feature = "focus-groups")]
         self.leave_stop();
         let flags = |node: u32| self.snapshot.item(node).map_or(0, |item| item.node.flags);

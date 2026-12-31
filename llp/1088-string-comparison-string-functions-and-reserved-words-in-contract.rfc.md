@@ -13,6 +13,8 @@ Native `slice` counts UTF-16 units directly in UTF-8. A nonnegative range needs 
 
 `foldAccents(text)` gives a key to match on: canonical decomposition with every nonspacing mark (`Mn`) removed and Hangul syllables as written. It has no locale and changes no case. Letters without a decomposition (`ß`, `ø`, `ł`) and compatibility forms stay. It is a function, because JavaScript's strings have no such method. It folds `が` to `か`, so an app names it only for the fields where that is wanted.
 
+`foldLatinAccents(text)` removes each run of nonspacing marks immediately after a character whose Unicode Script is Latin in NFD. It returns NFC so a search for `か` cannot match the first scalar of a decomposed `が`. The caller folds both operands and chooses whether to change case.
+
 `graphemes(text)` lists the extended grapheme clusters of [UAX #29](https://www.unicode.org/reports/tr29/) as records `Grapheme { segment, index }`, the names of `Intl.Segmenter`'s segment data; `index` counts UTF-16 units, as `slice` does. Each cluster is a list step, so a long text needs a bound, as with `split`. `isIdeographic(text)` is true when a scalar of the text has Unicode's `Ideographic` property.
 
 Its public text has not been written. Cite it by number, and do not rely on content it does not yet have.

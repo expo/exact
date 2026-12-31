@@ -1204,6 +1204,7 @@ fn adjacent_styles_share_their_cache_only_for_matching_inputs() {
   state n = 0
   state mark = 0
   derive wide = n > 0
+  derive narrow = n == 0
   derive dark = mark > 0
   action grow:
     n = 1
@@ -1213,11 +1214,19 @@ fn adjacent_styles_share_their_cache_only_for_matching_inputs() {
     column:
       button "Grow" press=grow
       button "Paint" press=paint
-      row height=(wide ? 36 : 28) width=(wide ? 88 : 70) color=(dark ? "#000000" : "#ff0000")
+      row(
+        height=(wide ? 36 : 28), width=(narrow ? 70 : 88),
+        min-width=(wide ? 5 : 9), color=(dark ? "#000000" : "#ff0000")
+      )
 "##,
     );
     let html = crate::tests::publish(&request.app, &request.out);
     let js = component_dom::extract_scripts(&html);
+    assert_eq!(
+        js.matches("d0('')?").count(),
+        1,
+        "read the shared condition once"
+    );
     let bindings = js
         .split("kept(")
         .skip(1)
@@ -1227,8 +1236,13 @@ fn adjacent_styles_share_their_cache_only_for_matching_inputs() {
         &js,
         r#"
 const css=()=>root.firstElementChild.children[2].getAttribute('style');
+const check=(w,h,m)=>{
+  for(const rule of [`width:${w}px;`,`height:${h}px;`,`min-width:${m}px;`])
+    if(!css().includes(rule))throw Error(css());
+};
+check(70,28,9);
 buttons(root)[0].onclick(ev());
-if(!css().includes('width:88px;') || !css().includes('height:36px;'))throw Error(css());
+check(88,36,5);
 const before=css();
 buttons(root)[1].onclick(ev());
 if(css()===before || !css().includes('width:88px;'))throw Error(css());
@@ -1279,7 +1293,7 @@ component App:
         let active = picked == station.channel.id
         let upcoming = station.id == next || station.id == another
         let channel = station.channel
-        let later = visible != channel.id
+        let later = visible != channel.id && another + 1 == station.id
         let passed = picked >= station.id
         let waiting = station.id > next
         text (upcoming ? "Next" : "")
@@ -1310,7 +1324,7 @@ component App:
     let (upcoming, _) = plan.nodes_at(None, arm).next().unwrap();
     assert_eq!(
         row_plan(&plan, upcoming, &scope).unwrap().deps,
-        ["s1", "v[0]===d0('')"]
+        ["v[0]===d0('')", "v[0]===s1"]
     );
     let (mut all, _) = codes(&plan, None, arm);
     let (passed, _) = plan.nodes_at(None, arm).nth(2).unwrap();
@@ -1348,13 +1362,14 @@ component App:
 
 component Player(start: number):
   state picked = start
+  state other = 2
   action play(id: number):
     picked = id
   view:
     column:
       for track in {tracks} key={id}:
         let trackId = {id}
-        let idle = picked != {name}
+        let idle = other != {name} && picked != {name}
         button press=play({id}):
           text (idle ? "Play" : "Playing")
 "#
@@ -1368,7 +1383,7 @@ const tracks = buttons(root);
 const before = tracks.map(n => n._row);
 assert.ok(before.every(Boolean));
 tracks[1].onclick(ev());
-assert.deepEqual(walk(root), ['Play', 'Playing', 'Play', 'Play', 'Play', 'Playing']);
+assert.deepEqual(walk(root), ['Play', 'Playing', 'Playing', 'Play', 'Play', 'Playing']);
 assert.deepEqual(buttons(root).map((n,i) => n._row === before[i]), [false,false,true,true,true,true]);
 "#,
         );
