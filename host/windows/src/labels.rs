@@ -508,17 +508,25 @@ impl Labels {
         // The same layout may still be in a displayed text layer. Set its
         // alignments only on a miss. Every paint recomputes origin and clip.
         let plain = nested.as_ref().is_none_or(Runs::plain);
-        // Typing changes a long text at every key, so each such field keeps one layout.
-        let place = match several {
-            true => label.id.into(),
-            false => hash(label.text, &key),
-        };
         #[cfg(feature = "field-decorations")]
         let decorations = self.fields.get(&label.id).and_then(|paint| {
             let runs = paint.runs.as_deref()?;
             let start = scrolled.as_ref().map_or(0, |part| part.start);
-            crate::forms::decorations::visible(runs, start, label.text)
+            let disabled = snapshot
+                .item(id)
+                .is_some_and(|item| item.node.flags & flag::DISABLED != 0);
+            crate::forms::decorations::visible(runs, start, label.text, label.ink & 255, disabled)
         });
+        // Keep a separate slot for each decorated input, even for equal strings.
+        #[cfg(feature = "field-decorations")]
+        let per_field = several || decorations.is_some();
+        #[cfg(not(feature = "field-decorations"))]
+        let per_field = several;
+        let place = if per_field {
+            label.id.into()
+        } else {
+            hash(label.text, &key)
+        };
         let now = self.frame;
         let cached = self
             .layouts
@@ -527,7 +535,12 @@ impl Labels {
         #[cfg(exact_markdown_labels)]
         let cached = cached.filter(|_| wire.is_none());
         #[cfg(feature = "field-decorations")]
-        let cached = cached.filter(|laid| laid.decorations == decorations);
+        let cached = cached.filter(|laid| {
+            crate::forms::decorations::reusable(
+                laid.decorations.as_deref().unwrap_or_default(),
+                decorations.as_deref().unwrap_or_default(),
+            )
+        });
         let mut inks = Vec::new();
         #[cfg(feature = "field-decorations")]
         for run in decorations.iter().flatten().filter(|r| r.rgba as u8 != 0) {
@@ -585,6 +598,8 @@ impl Labels {
             for run in decorations.iter().flatten() {
                 run.apply_style(&layout)?;
             }
+            // Drawing effects hold brushes owned by a single render target.
+            let cacheable = cacheable && inks.is_empty();
             if cacheable {
                 let laid = Laid {
                     text: label.text.into(),

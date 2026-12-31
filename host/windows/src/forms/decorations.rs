@@ -11,10 +11,46 @@ pub(super) fn field<C: Sources>(
     let spans = meta.preferences.as_ref()?.decorations.as_deref()?;
     let palette = host.palette_at(node);
     let value = host.given_value(node)?;
-    if value != text {
-        return None;
-    }
+    let adjusted;
+    let spans = if value == text {
+        spans
+    } else {
+        adjusted = reconcile(value, text, multiline(host, node), spans);
+        &adjusted
+    };
     Some(runs(text, spans, palette.dark, palette.contrast().is_some()).into_boxed_slice())
+}
+
+/// Remove the same code units as fit before mapping a pending local edit.
+/// Each CRLF collapses separately, even across several decorated lines.
+fn reconcile(
+    value: &str,
+    text: &str,
+    several: bool,
+    spans: &[FieldDecoration],
+) -> Vec<FieldDecoration> {
+    let normalized = fit(value, several);
+    let mut removed = Vec::new();
+    if normalized.len() != value.len() {
+        let mut cr = false;
+        for (at, unit) in value.encode_utf16().enumerate() {
+            if unit == 0 || unit == 13 && !several || unit == 10 && (!several || cr) {
+                removed.push(at as u32);
+            }
+            cr = unit == 13;
+        }
+    }
+    let edit = exact_schema::decorations::Edit::between(&normalized, text);
+    spans
+        .iter()
+        .copied()
+        .filter_map(|mut span| {
+            span.range = span
+                .range
+                .map(|at| edit.boundary(at - removed.partition_point(|&pos| pos < at) as u32));
+            (span.range[0] < span.range[1]).then_some(span)
+        })
+        .collect()
 }
 
 /// Sweep the endpoints in UTF-16 order. As on Linux, round a split surrogate
@@ -105,7 +141,20 @@ fn combine(
 
 /// DirectWrite counts from the first paragraph retained for this frame.
 #[cfg(any(windows, test))]
-pub(crate) fn visible(runs: &[Decoration], start: usize, text: &str) -> Option<Box<[Decoration]>> {
+pub(crate) fn visible(
+    runs: &[Decoration],
+    start: usize,
+    text: &str,
+    alpha: u32,
+    disabled: bool,
+) -> Option<Box<[Decoration]>> {
+    let ink = |rgba| {
+        if disabled {
+            0
+        } else {
+            display::frame::faded(rgba, alpha)
+        }
+    };
     let first = runs.partition_point(|r| r.range.end <= start);
     if first == runs.len() {
         return None;
@@ -116,6 +165,11 @@ pub(crate) fn visible(runs: &[Decoration], start: usize, text: &str) -> Option<B
         .take_while(|r| r.range.start < end)
         .map(|r| Decoration {
             range: r.range.start.max(start) - start..r.range.end.min(end) - start,
+            rgba: ink(r.rgba),
+            source: r.source.clone().map(|mut style| {
+                style.background = ink(style.background);
+                style
+            }),
             ..r.clone()
         })
         .collect();
@@ -142,12 +196,12 @@ fn same_overlaps_as_the_linux_field() {
     );
     let show = |dark, contrast| runs("😀abcéf", &spans, dark, contrast);
     let light = show(false, false);
-    let clipped = visible(&light, 3, "bcé").unwrap();
+    let clipped = visible(&light, 3, "bcé", 255, false).unwrap();
     assert_eq!(
         clipped.iter().map(|r| r.range.clone()).collect::<Vec<_>>(),
         [0..1, 1..2, 2..3]
     );
-    assert!(visible(&light, 7, "next").is_none());
+    assert!(visible(&light, 7, "next", 255, false).is_none());
     let ink = |r: &Decoration| {
         let style = r.source.as_ref().unwrap();
         (
@@ -176,4 +230,44 @@ fn same_overlaps_as_the_linux_field() {
         ink(&show(false, true)[2]),
         (5..6, 0, true, 0, Some(700), true)
     );
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn reusable(old: &[Decoration], current: &[Decoration]) -> bool {
+    old == current && current.iter().all(|run| run.rgba as u8 == 0)
+}
+
+#[test]
+fn field_ink_follows_opacity_and_disabled_state() {
+    let run = Decoration {
+        range: 0..1,
+        rgba: 0xff0000ff,
+        italic: true,
+        source: Some(SourceStyle {
+            background: 0xffcc0080,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    for (disabled, ink, paper) in [(false, 0xff000080, 0xffcc0040), (true, 0, 0)] {
+        let shown = visible(std::slice::from_ref(&run), 0, "a", 128, disabled).unwrap();
+        assert_eq!(shown[0].rgba, ink);
+        assert_eq!(shown[0].source.as_ref().unwrap().background, paper);
+        assert!(shown[0].italic);
+    }
+}
+
+#[test]
+fn cached_layout_requires_matching_styles_and_no_target_brush() {
+    let mut run = Decoration {
+        range: 0..1,
+        italic: true,
+        ..Default::default()
+    };
+    assert!(reusable(&[run.clone()], &[run.clone()]));
+    let italic = run.clone();
+    run.italic = false;
+    assert!(!reusable(&[italic], &[run.clone()]));
+    run.rgba = 0x15803dff;
+    assert!(!reusable(&[run.clone()], &[run]));
 }

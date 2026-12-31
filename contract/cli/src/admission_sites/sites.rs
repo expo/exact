@@ -333,7 +333,7 @@ impl SourceMap {
             errors.push(refusal(
                 "lower-decoration-style",
                 *span,
-                format!("`{target}` cannot draw the `{font}` of `decoration {name}` in a field. Remove `decorations` to keep the plain field, or target web, iOS, macOS, Android or Linux."),
+                format!("`{target}` cannot draw the `{font}` of `decoration {name}` in a field. Remove `decorations` to keep the plain field, or target web, iOS, macOS, Android, Linux or Windows."),
             ));
         }
         for (tag, uses) in &sites.svg_filters {

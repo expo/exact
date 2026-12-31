@@ -675,6 +675,18 @@ mod painted {
     }
 
     #[test]
+    fn unfocused_textarea_refreshes_its_face_on_unchanged_text() {
+        let mut w = open(TOGGLE);
+        w.click("note");
+        w.click("toggle");
+        let styled = pixels(&w);
+        w.click("toggle");
+        assert!(pixels(&w) != styled);
+        w.click("toggle");
+        assert!(pixels(&w) == styled);
+    }
+
+    #[test]
     fn decorations_keep_their_colour_across_focus_and_scroll() {
         let prefix = "row\\n".repeat(40);
         let source = SOURCE
@@ -1039,4 +1051,66 @@ fn decorations_follow_the_published_text() {
     let edit = w.append("!");
     w.give(edit);
     assert_eq!(w.active().decorations.unwrap()[2].range, 15..19);
+}
+
+#[test]
+fn decoration_offsets_follow_normalized_line_endings() {
+    for (kind, start) in [("textarea", 5), ("input", 3)] {
+        let source = SOURCE
+            .replace("textarea", kind)
+            .replace(r#" font-style="italic""#, "")
+            .replace(r"let x = 1;\n", r"a\u000d\nb\u000dc")
+            .replace("start=11", "start=6");
+        let mut w = Window::open(&source);
+        w.click("note");
+        let runs = w.active().decorations.unwrap();
+        assert_eq!(runs[0].range, start..start + 7);
+    }
+}
+
+#[test]
+fn decoration_offsets_follow_an_unacknowledged_draft() {
+    let source = SOURCE
+        .replace("draft = value", "other = value")
+        .replace("  derive marks", "  state other = \"\"\n  derive marks");
+    let mut w = Window::open(&source);
+    w.click("note");
+    let sent = w.draft().edit(0..0, "😀");
+    w.give(sent);
+    let current = w.active();
+    assert!(current.published.text.starts_with('😀'));
+    assert_eq!(current.decorations.unwrap()[0].range, 13..15);
+}
+
+const TOGGLE: &str = r#"decoration regular font-style="normal"
+decoration emphasis font-style="italic" font-weight=700
+component App:
+  state heavy = false
+  state draft = "Sample"
+  derive marks = TextDecorations(value=draft, spans=heavy ? [TextDecorationSpan(name="emphasis", start=0, end=6)] : [TextDecorationSpan(name="regular", start=0, end=6)])
+  action toggle:
+    heavy = !heavy
+  action edit(value: string)
+    draft = value
+  view:
+    column:
+      textarea id="note" value=draft input=edit decorations=marks aria-label="Source" width=250 height=40
+      button "Toggle" press=toggle testId="toggle"
+"#;
+
+#[test]
+fn a_textarea_changes_its_face_without_an_edit() {
+    let mut w = Window::open(TOGGLE);
+    for heavy in [false, true, false] {
+        w.click("note");
+        let current = w.active();
+        assert_eq!(current.published.text, "Sample");
+        let runs = current.decorations.unwrap();
+        assert_eq!(runs[0].italic, heavy);
+        assert_eq!(
+            runs[0].source.as_ref().unwrap().weight,
+            heavy.then_some(700)
+        );
+        w.click("toggle");
+    }
 }
