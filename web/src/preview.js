@@ -1,5 +1,6 @@
 const origins = new Set(document.querySelector('script[data-preview-origins]').dataset.previewOrigins.split(' '));
-const frames = new Map();
+/*preview.paths{*/const paths = document.querySelector('script[data-preview-paths]').dataset.previewPaths;
+/*}else{*//*}preview.paths*/const frames = new Map();
 const selector = 'exact-preview[data-exact-preview]';
 
 /*preview.document{*/// `local_document` in `preview.rs` says what this repairs.
@@ -30,7 +31,7 @@ function update(host) {
   /*preview.relative{*/const relative = raw.startsWith('/') && !raw.startsWith('//') && !/[\\\t\r\n]/.test(raw);
   /*}else{*//*}preview.relative*/let source;
   try {
-    source = /*preview.relative{*/relative ? new URL(raw, location.origin) :
+    source = /*preview.relative{*/relative ? new URL(raw, /*preview.paths{*/paths/*}else{*/location.origin/*}preview.paths*/) :
       /*}else{*//*}preview.relative*//*preview.document{*/previewURL/*}else{*/new URL/*}preview.document*/(raw);
   } catch {}
   const sandbox = host.getAttribute('sandbox');
@@ -41,7 +42,7 @@ function update(host) {
   const sharedOrigin = source?.origin === location.origin ||
     (source?.protocol === 'http:' && location.protocol !== 'http:');
   if (!source || source.username || source.password ||
-      /*preview.relative{*/(relative ? source.origin !== location.origin :
+      /*preview.relative{*/(relative ? source.origin !== /*preview.paths{*/paths || !isolated/*}else{*/location.origin/*}preview.paths*/ :
       /*}else{*//*}preview.relative*//*preview.document{*/!(source.protocol === 'data:' ?
       !tokens?.length && (origins.has('data:') || host.dataset.exactPreview === 'data:') : origins.has(source.origin))/*}else{*/!origins.has(source.origin)/*}preview.document*//*preview.relative{*/)/*}else{*//*}preview.relative*/ ||
       !valid || (isolated && sharedOrigin)) {
