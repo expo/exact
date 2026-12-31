@@ -12,8 +12,8 @@ use contract_types::strings::Strings;
 use exact_grants::Grant;
 use std::path::Path;
 
-/// Read authority for the Apple share sheet comes only from app.json.
-pub(crate) fn share(manifest: &crate::Manifest) -> exact_grants::GrantSet {
+/// Read authority for the share sheet of `host` comes only from app.json.
+pub(crate) fn share(manifest: &crate::Manifest, host: &str) -> exact_grants::GrantSet {
     use exact_grants::GrantSet;
     let mut reads = GrantSet::none();
     let lines = manifest.json["grants"].as_array().into_iter().flatten();
@@ -28,7 +28,10 @@ pub(crate) fn share(manifest: &crate::Manifest) -> exact_grants::GrantSet {
             let Grant::FsRead(prefix) = grant else {
                 continue;
             };
-            if in_app_folders(prefix) {
+            // Windows shares no file outside `app:/data`.
+            let root = prefix.components().get(1);
+            let shares = host != "windows" || root.is_none_or(|root| root == "data");
+            if shares && in_app_folders(prefix) {
                 reads = reads.with(grant.clone());
             }
         }

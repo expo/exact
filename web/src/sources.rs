@@ -11,9 +11,15 @@ use crate::plan::Plan;
 use crate::routes::select_template;
 use exact_plan::{Code, MutationMode, ResourcesId, TypeKind, TypesId};
 
+#[path = "sources_app.rs"]
+mod app_replies;
+pub(crate) use app_replies::{app_fields, app_records, app_reply, decode_app, sends_app};
 #[path = "sources_failures.rs"]
 mod failure_reads;
+#[path = "sources_skipped.rs"]
+mod skipped;
 pub(crate) use failure_reads::{engine_words, failures, has_messages, misfit, Failures};
+pub(crate) use skipped::Marks;
 #[path = "sources_pages.rs"]
 mod pages;
 #[path = "sources_reset.rs"]
@@ -102,6 +108,7 @@ pub(crate) fn extended(plan: &Plan) -> bool {
         || plan.mutations.iter().any(|m| rich(plan, m.ty))
         || has_pointers(plan)
         || plan.has_pictures()
+        || plan.has_skipped_lists()
 }
 fn holds_record(plan: &Plan, mut ty: TypesId) -> bool {
     for _ in 0..=64 {
@@ -121,62 +128,18 @@ pub(crate) fn has_record(plan: &Plan) -> bool {
         || plan.mutations.iter().any(|m| holds_record(plan, m.ty))
 }
 pub(crate) fn decode(plan: &Plan, ty: TypesId, value: &str, path: Option<&str>) -> Checked<String> {
-    decode_reply(plan, ty, value, path, false, None)
+    decode_reply(plan, ty, value, path, false, None, Marks::Strict)
 }
-/// Decode a reply that can hold objects of app.ts. `app` is the script's test for one.
-pub(crate) fn decode_app(
+
+/// Decode a declared source's reply.
+pub(crate) fn decode_answer(
     plan: &Plan,
-    ty: TypesId,
-    path: &str,
-    app: Option<&str>,
+    row: &exact_plan::ResourcesRow,
+    value: &str,
+    path: Option<&str>,
 ) -> Checked<String> {
-    if app.is_none() {
-        return decode(plan, ty, "v", Some(path));
-    }
-    decode_reply(plan, ty, "v", Some(path), false, app)
-}
-/// `$fields` reads the records of app.ts as a native app does, in the order of their type. Only a
-/// field with a default must be the record's own. JSON has no other fields: a name that every
-/// object inherits, such as `constructor`, is missing from it.
-pub(crate) const APP_FIELDS: &str = "function $fields(value,names,app,reads,kinds,scalar){if(!value||typeof value!=='object'||Array.isArray(value))throw Error('expected an object, got '+(Array.isArray(value)?'an array':value===null?'null':typeof value));return names.map((n,i)=>{const decode=reads[i],kind=kinds[i],v=app&&kind<2||Object.hasOwn(value,n)?value[n]:undefined;if(!app&&v===undefined&&!kind)throw Error('field `'+n+'` is missing');try{return typeof decode==='string'?scalar(v,decode):decode(v)}catch(error){throw Error('field `'+n+'`: '+error.message)}})}";
-
-/// The test for a resource that app.ts answers. A package operation answers with JSON.
-pub(crate) fn app_reply(plan: &Plan, row: &exact_plan::ResourcesRow) -> Option<&'static str> {
-    (crate::app_data::esm::resource(plan, row) && plan.module_named(plan.str(row.source)).is_none())
-        .then_some("1")
-}
-
-/// Whether a mutation sends to a function of app.ts.
-pub(crate) fn sends_app(plan: &Plan, mutation: usize) -> bool {
-    let module = &plan.facts.app_module;
-    if module.exports.is_empty() {
-        return false;
-    }
-    let mutations = plan.facts.app_mutations.get_or_init(|| {
-        let mut found = std::collections::BTreeSet::new();
-        for op in exact_plan::bytecode::instructions(&plan.code_bytes()).flatten() {
-            if op.op == exact_plan::Opcode::Send && (op.args[0] as usize) < plan.mutations.len() {
-                let name = plan.str(exact_plan::StrId(op.args[1] as u32));
-                if module.has_source(name) && plan.module_named(name).is_none() {
-                    found.insert(op.args[0] as usize);
-                    if found.len() == plan.mutations.len() {
-                        break;
-                    }
-                }
-            }
-        }
-        found
-    });
-    mutations.contains(&mutation)
-}
-
-/// Whether app.ts can answer a resource or a mutation with a record.
-pub(crate) fn app_records(plan: &Plan) -> bool {
-    plan.resources
-        .iter()
-        .any(|r| app_reply(plan, r).is_some() && holds_record(plan, r.ty))
-        || (plan.mutations.iter().enumerate())
-            .any(|(i, m)| holds_record(plan, m.ty) && sends_app(plan, i))
+    let marks = Marks::of(plan, plan.str(row.source));
+    decode_reply(plan, row.ty, value, path, false, None, marks)
 }
 fn decode_reply(
     plan: &Plan,
@@ -185,9 +148,11 @@ fn decode_reply(
     path: Option<&str>,
     page: bool,
     app: Option<&str>,
+    marks: Marks<'_>,
 ) -> Checked<String> {
     struct Reply<'a> {
         strict: bool,
+        marks: bool,
         page: bool,
         app: Option<&'a str>,
         tables: std::collections::BTreeMap<String, usize>,
@@ -200,11 +165,16 @@ fn decode_reply(
         path: Option<&str>,
         depth: usize,
         repeated: bool,
+        mark: Option<String>,
         reply: &mut Reply<'_>,
     ) -> Checked<String> {
         reject_if(depth > 64, "a shape nests deeper than 64")?;
         let Reply {
-            strict, page, app, ..
+            strict,
+            marks,
+            page,
+            app,
+            ..
         } = *reply;
         let row = plan.type_(ty);
         // Every nested list reader takes v. A list bound can put the field path
@@ -221,8 +191,9 @@ fn decode_reply(
             }
         }
         let many = repeated || row.kind == TypeKind::List;
-        let mut child =
-            |ty, v: &str, path: Option<&str>| at(plan, ty, v, path, depth + 1, many, reply);
+        let mut child = |ty, v: &str, path: Option<&str>, mark| {
+            at(plan, ty, v, path, depth + 1, many, mark, reply)
+        };
         let decoded = match form(row.kind) {
             Form::Scalar("string") if !row.fields.is_empty() => {
                 let words = crate::resource::comma(
@@ -246,17 +217,23 @@ fn decode_reply(
                 if plan.type_(elem).kind == TypeKind::Option {
                     return Err("resource nested option needs a tagged representation".into());
                 }
-                format!("({value}==null?null:{})", child(elem, value, path)?)
+                format!("({value}==null?null:{})", child(elem, value, path, mark)?)
             }
             Form::List => {
                 let items = path.map(|path| format!("{path}[]"));
-                let item = child(row.elem.ok_or("list element")?, "v", items.as_deref())?;
+                let item = child(row.elem.ok_or("list element")?, "v", items.as_deref(), None)?;
                 if page {
                     let bound = plan
                         .list_maximum(ty)
                         .map(|max| format!(",{max},{}", quote(path.unwrap_or("reply"))))
                         .unwrap_or_default();
-                    format!("pageList($array({value}),v=>{item},charge{bound})")
+                    match mark {
+                        None => format!("pageList($array({value}),v=>{item},charge{bound})"),
+                        Some(name) => format!(
+                            "$skip(pageList($array({value}),v=>v,charge{bound}),v=>{item},{})",
+                            quote(&name)
+                        ),
+                    }
                 } else {
                     let array = if strict {
                         "$array"
@@ -266,7 +243,11 @@ fn decode_reply(
                     };
                     let list =
                         crate::list_maximum::limit(plan, ty, &format!("{array}({value})"), path);
-                    format!("{list}.map(v=>{item})")
+                    match mark {
+                        None if marks && app.is_some() => format!("$items({list},v=>{item})"),
+                        None => format!("{list}.map(v=>{item})"),
+                        Some(name) => format!("$skip({list},v=>{item},{})", quote(&name)),
+                    }
                 }
             }
             Form::Record => {
@@ -297,7 +278,9 @@ fn decode_reply(
                         let f = &plan.fields[id.0 as usize];
                         let field = path.map(|path| format!("{path}.{}", plan.str(f.name)));
                         let name = quote(plan.str(f.name));
-                        let decode = child(f.ty, "v", field.as_deref())?;
+                        let mark = (marks && plan.skips_field(id))
+                            .then(|| format!("{}.{}", plan.str(row.name), plan.str(f.name)));
+                        let decode = child(f.ty, "v", field.as_deref(), mark)?;
                         let default = plan.default_for(id);
                         let param = if let Some(row) = default {
                             let literal = plan.default_value(row).ok_or("invalid field default")?;
@@ -386,14 +369,24 @@ fn decode_reply(
     }
     let mut reply = Reply {
         strict: extended(plan),
+        marks: matches!(marks, Marks::Of(_)),
         page,
         app,
         tables: Default::default(),
         readers: Default::default(),
     };
     let path = (!plan.list_maxima.is_empty()).then_some(path).flatten();
-    let decoded = at(plan, ty, value, path, 0, false, &mut reply)?;
-    Ok(if reply.tables.is_empty() {
+    let decoded = at(
+        plan,
+        ty,
+        value,
+        path,
+        0,
+        false,
+        marks.answer(plan),
+        &mut reply,
+    )?;
+    let decoded = if reply.tables.is_empty() {
         decoded
     } else {
         let mut tables = vec![String::new(); reply.tables.len()];
@@ -401,6 +394,11 @@ fn decode_reply(
             tables[index] = format!("$f{index}=[{fields}]");
         }
         format!("{{const {};return {decoded}}}", tables.join(","))
+    };
+    Ok(if decoded.contains("$skip(") {
+        format!("$told(()=>{decoded})")
+    } else {
+        decoded
     })
 }
 pub(crate) fn selected(plan: &Plan, pointer: exact_plan::StrId, value: &str) -> String {
@@ -419,7 +417,8 @@ pub(crate) fn helpers(plan: &Plan) -> String {
     let pointer = pick(has_pointers(plan), POINTER);
     let requests = pick(request_helpers(plan), REQUEST_HELPERS);
     let record = pick(has_record(plan), RECORD);
-    format!("{HELPERS}{record}{pointer}{requests}")
+    let skip = pick(plan.has_skipped_lists(), skipped::HELPER);
+    format!("{HELPERS}{record}{skip}{pointer}{requests}")
 }
 
 const APPLY_FAILURE: &str = "apply({failure:['error',turn.error.message,'']})();";
@@ -820,6 +819,7 @@ pub(crate) fn wire(
         )?;
         if app {
             runtime.patch("/*misfit*/", misfit(plan))?;
+            skipped::page_lists(plan, &mut runtime)?;
         }
     } else if context {
         runtime.push_str(pages::SCALAR);
@@ -1317,11 +1317,14 @@ pub(crate) fn scalar_row(
         "{{value:{},pending:false,failed:false,failure:null,active:null,gate:{},{context}{request},decode:v=>{},source:{},origin:{}}}",
         initial,
         crate::mutation::resource_gate(&gates, &initial),
-        decode(
+        decode_reply(
             plan,
             event_type(plan, row, source),
             &selected(plan, plan.fetches[source].pointer, "v"),
             Some(plan.str(row.name)),
+            false,
+            None,
+            Marks::of(plan, plan.str(row.source)),
         )?,
         quote(plan.str(row.source)),
         quote(plan.str(plan.fetches[source].origin))
@@ -1389,6 +1392,7 @@ pub(crate) fn keyed_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<
             Some(plan.str(row.name)),
             false,
             app_reply(plan, row),
+            Marks::of(plan, plan.str(row.source)),
         )?,
         quote(plan.str(row.source))
     ))

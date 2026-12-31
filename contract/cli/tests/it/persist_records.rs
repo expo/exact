@@ -1,4 +1,4 @@
-//! A kept record is read back only under the fields it was kept with.
+//! Saved records keep readable fields across an update and its rollback.
 use exact_plan::{SlotsId, Value};
 use exact_plan_observe::{restore, restore_state, save};
 
@@ -23,7 +23,7 @@ fn read(source: &str, text: &str) -> Option<Value> {
 }
 
 #[test]
-fn a_kept_list_of_records_returns_only_under_the_same_fields() {
+fn a_kept_list_of_records_keeps_readable_fields() {
     let cell = |by| Value::Record(vec![Value::str("\"é"), Value::Option(by)].into());
     let cells = vec![cell(Some(Value::str("a").into())), cell(None)];
     let game = Value::Record(vec![Value::str("g1"), Value::List(cells.into())].into());
@@ -41,7 +41,6 @@ fn a_kept_list_of_records_returns_only_under_the_same_fields() {
             "  title: string,\n",
             "  title: string,\n  seconds: number,\n",
         ),
-        ("  by: option<string>,\n", ""),
         // Both fields take the other's value, so only their names tell.
         (
             "  letter: string,\n  by: option<string>,",
@@ -77,4 +76,35 @@ fn a_host_hears_which_state_did_not_take_its_kept_text_and_nothing_of_the_text()
     for (source, text) in [(&other[..], &text[..]), (APP, "Private"), (APP, &long)] {
         assert_eq!(read(source, text), (None, vec![why.to_owned()]));
     }
+}
+
+#[test]
+fn a_cart_keeps_its_items_through_an_added_default_and_rollback() {
+    let before = "type Item = { id: number, title: string }\ncomponent App:\n  state cart: Item[5] = [] persist\n  view:\n    text cart.length.toString()\n";
+    let after = before.replace("title: string", "title: string, rating: number = 4");
+    let compile = |text: &str| {
+        let plan = contract::compile(text).unwrap();
+        exact_plan::Plan::decode(&plan.encode()).unwrap()
+    };
+    let old = compile(before);
+    let new = compile(&after);
+    let old_ty = old.slot(SlotsId(0)).ty;
+    let new_ty = new.slot(SlotsId(0)).ty;
+    let cart = Value::list(vec![Value::record(vec![
+        Value::Number(7.0),
+        Value::str("Tea"),
+    ])]);
+    let kept = save(&old, old_ty, &cart).unwrap();
+    let updated = restore(&new, new_ty, kept.as_bytes()).unwrap();
+    assert_eq!(
+        updated,
+        Value::list(vec![Value::record(vec![
+            Value::Number(7.0),
+            Value::str("Tea"),
+            Value::Number(4.0)
+        ])])
+    );
+    let kept = save(&new, new_ty, &updated).unwrap();
+    assert_eq!(restore(&old, old_ty, kept.as_bytes()), Some(cart));
+    exact_plan_observe::check_persisted_pair(&old, &new).unwrap();
 }

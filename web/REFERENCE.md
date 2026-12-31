@@ -211,13 +211,14 @@ returns `{ destroy, navigate, url }`. It accepts these options:
   opens the page's own address and ignores this option.
 - `shadow` is `true` by default and mounts in an open ShadowRoot. With `false`,
   the app mounts in the page's own DOM, with styles under `@scope` and a prefix
-  on each ID.
+  on each ID. There, `keyframes` of one name in two apps, or in two versions of an
+  app, are one animation for both: that of the app that mounted last.
 - `storageKey` separates the saved column widths of a `split` from those of
   other mounts of the same app.
 - `signal` is an `AbortSignal` that ends the mount.
 
 The app loads its own files from the folder of `index.js`: the pictures, videos,
-sounds and icons of `assets/`, its app code, and its modules with their
+sounds, icons and fonts of `assets/`, its app code, and its modules with their
 WebAssembly, workers and
 [picture decoders](../modules/AUTHORING.md#decode-pictures-on-the-web). That can be
 another folder than the page's, such as one for each version, or another origin:
@@ -235,13 +236,32 @@ In this example, `image "assets/hero.png"` loads from
 as `https://photos.example/hero.png`, stays as it is, and a path such as
 `/photos/hero.png` starts at the root of the page's origin. Copy the whole output
 folder, and keep `index.js` in it. If a bundler puts `index.js` into a script in
-another folder, copy the other files there. The build refuses an app that declares
-fonts of its own. A game in `worlds` loads from the root of the page's origin, or
-from below its [`url_prefix`](AUTHORING.md).
+another folder, copy the other files there. A game in `worlds` loads from the root
+of the page's origin, or from below its [`url_prefix`](AUTHORING.md).
 
 Another origin has to send `Access-Control-Allow-Origin` with these files. A
 module that starts a worker with `new Worker` needs one that the page's own origin
 serves, because browsers refuse a worker script from another origin.
+
+An embedded app declares its [fonts](../docs/site/pages/styles.md#bundled-fonts) as any
+other app does:
+
+```contract
+font "Brand" = "assets/fonts/Brand.ttf"
+
+component App:
+  view:
+    text "Our shop" font-family="Brand, system-ui"
+```
+
+`mount()` puts the `@font-face` rules into the `<head>` of the document that holds
+`host`, because browsers ignore them in a ShadowRoot, and removes them when the last
+mount of that `index.js` there ends. The family's name in the page has a digest of
+the rules and the folder of `index.js` after it, such as
+`Brand f8638cb4 https://cdn.example/shop/v2/`. Two versions of an app thus each draw
+with their own `Brand`, and so does a page that has a font of that name. The page
+itself cannot use the app's font as `Brand`. The name of an installed font, such as
+`Georgia`, stays as it is.
 
 A click on a link to a path of the app first dispatches `exact-navigate` on
 `host`, with the path in `detail.url`. Call `preventDefault()` on that event to

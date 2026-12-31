@@ -94,21 +94,23 @@ pub(super) fn stage(
     let uniform = uniform(root)?;
     let queries = queries(root, plan, app)?;
     let custom_sidebar = exact_core_link::plan_uses_custom_sidebar(plan);
+    let share = exact_core_plan::share_required(plan);
     let modules = api::needs_modules(plan);
     let app_code_host = app.app_code.is_some()
         && (portable || exact_core_link::reader::selected(plan) || !app.streams.is_empty());
-    if !uniform
-        && !custom_sidebar
-        && !testing
-        && !modules
-        && plan.surfaces.is_empty()
-        && queries.is_none()
-        && !app_code_host
-    {
+    let more = uniform
+        || custom_sidebar
+        || testing
+        || modules
+        || !plan.surfaces.is_empty()
+        || queries.is_some()
+        || app_code_host;
+    if !more && !share {
         return Ok(None);
     }
     let mut stage = Stage::default();
     stage.custom_sidebar = custom_sidebar;
+    stage.share = share;
     if modules {
         for id in local::provider_ids(plan) {
             if local::provider_interface(id) == local::app_icon::PACKAGE_ID {
@@ -270,6 +272,9 @@ pub(super) fn stage(
     let mut stamp = exact_delivery::encode_hex(digest);
     if stage.queries.is_some() {
         stamp.insert_str(0, "queries:");
+    }
+    if !more {
+        stamp.insert_str(0, api::SHARES);
     }
     app.providers = Some(stamp);
     Ok(Some(stage))
@@ -456,7 +461,7 @@ fn needs_clang(runner: api::Runner, script: bool) -> bool {
 
 fn missing_tools(missing: &[&str]) -> String {
     format!(
-            "Windows tests and apps with native modules, Rust queries, surfaces or the uniform renderer compile on this computer. Install {}, then open a new terminal.",
+            "Windows tests and apps with native modules, Rust queries, surfaces, `share` or the uniform renderer compile on this computer. Install {}, then open a new terminal.",
             missing.join(" and ")
         )
 }
@@ -498,7 +503,7 @@ fn source() -> Result<PathBuf, String> {
 
 fn missing_source(installed: &Path) -> String {
     format!(
-        "Windows tests and apps with native modules, Rust queries, surfaces or the uniform renderer need the Windows host source. Put the Exact source of this version in {}.",
+        "Windows tests and apps with native modules, Rust queries, surfaces, `share` or the uniform renderer need the Windows host source. Put the Exact source of this version in {}.",
         installed.display()
     )
 }
@@ -756,6 +761,9 @@ fn program_for(
     let mut feature = format!("{feature:?}");
     if stage.custom_sidebar {
         feature.push_str(r#", "custom-sidebar""#);
+    }
+    if stage.share {
+        feature.push_str(r#", "share""#);
     }
     if let Some((script, http)) = app_code {
         if !matches!(

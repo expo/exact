@@ -865,9 +865,9 @@ fn check_tilts(plan: &Plan, target: &str, map: Option<&SourceMap>, errors: &mut 
             } else {
                 continue;
             };
-            format!("On iOS, `{owner}` controls this box’s transform. Put `rotateY()` on a box inside it or use `pan` for the drag.")
+            format!("On iOS, `{owner}` controls this box’s transform. Put `rotateX()` or `rotateY()` on a box inside it or use `pan` for the drag.")
         } else {
-            format!("The web, iOS and macOS draw `rotateY()` with or without `perspective()` in `transform`. For `{target}`, omit the tilt and keep `translate` and `rotate`.")
+            format!("The web, iOS and macOS draw `rotateX()` and `rotateY()` with or without `perspective()` in `transform`. For `{target}`, omit the tilt and keep `translate` and `rotate`.")
         };
         let source = map.and_then(|m| {
             m.binding_source(index, value.kind, value.id)

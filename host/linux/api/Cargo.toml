@@ -38,7 +38,7 @@ saved-pictures = []
 providers = ["saved-pictures", "dep:exact-module-schema"]
 facts = []
 signed-updates = ["facts", "dep:exact-delivery"]
-signed-live = ["facts", "exact-core-plan/gtk-live"]
+signed-live = ["facts", "exact-core-plan/gtk-live", "dep:exact-plan-observe"]
 queries = ["facts"]
 wall-clock = ["facts", "dep:exact-origin-state"]
 query-clock = ["queries", "wall-clock"]
@@ -55,6 +55,7 @@ script-app-code = ["script", "app-code", "exact-js-ibex/direct"]
 account = ["dep:exact-auth-oauth", "dep:url"]
 
 [dependencies]
+exact-plan-observe = { path = "../../../plan/observe", optional = true }
 exact-grants = { path = "../../../grants", optional = true }
 exact-delivery = { path = "../../../delivery", optional = true }
 contract = { path = "../../../contract/cli", optional = true }

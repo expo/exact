@@ -25,6 +25,20 @@ pub fn listed(
     held: Option<&Value>,
     asks: fn(&Plan, u32) -> bool,
 ) -> Option<Value> {
+    mended::read(plan, row, ty, body, |body| {
+        landing(plan, row, ty, body, held, asks).ok_or(())
+    })
+    .ok()
+}
+
+fn landing(
+    plan: &Plan,
+    row: &FetchesRow,
+    ty: TypesId,
+    body: &[u8],
+    held: Option<&Value>,
+    asks: fn(&Plan, u32) -> bool,
+) -> Option<Value> {
     let (held, resource) = match held {
         Some(Value::Record(ask)) if plan.type_(ty).kind == exact_plan::TypeKind::List => {
             (ask.first(), ask.get(1).and_then(Value::as_number))
