@@ -773,7 +773,7 @@ pub fn run_app_ts_and_package_with_services(build_host: BuildHost, contract_targ
         "export function tsGreeting(): string { return \"ts-beside-rs\"; }\n",
     )
     .unwrap();
-    let rs_src = r#"use exact_app::{files, time, Error};
+    let rs_src = r#"use exact_app::{files, sleep, Error};
 use std::time::Duration;
 
 #[derive(Default)]
@@ -783,7 +783,7 @@ exact_app::export!(ComboApp: rsPkgAndSvc);
 
 impl ComboApp {
     async fn rs_pkg_and_svc(&self) -> Result<String, Error> {
-        time::sleep(Duration::from_millis(5)).await;
+        sleep(Duration::from_millis(5)).await;
         files::private::write("combo.txt", b"svc-files-ok").await?;
         let file = files::private::read_string("combo.txt")
             .await?
