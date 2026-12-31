@@ -449,7 +449,7 @@ component App:
       box width=80 height=40 border-color="gray" border-width=ring(score, 70, 120)
 ```
 
-The first border starts at 2 and the second at 1. After two presses they are 4 and 2. The same holds for long actions, derives and component arguments. An app with a `collection` keeps every copy.
+The first border starts at 2 and the second at 1. After two presses they are 4 and 2. The same holds for long actions, derives, component arguments and the rows that an action writes to a `collection`.
 
 To check a function each time the app compiles, add an [assertion](testing.md#check-values-when-the-app-compiles).
 

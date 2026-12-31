@@ -321,10 +321,18 @@ pub(crate) fn compile_publication_in(
     }
     let mut published = refused.join(compiled)?;
     // A web build turns the bodies into script, where this storage saves nothing.
-    if let LoweredPlan::Ordinary(plan) = &mut published.0 {
-        if target.is_some_and(|target| target != "web") {
-            plan.share_code_shapes();
-        }
+    if target.is_some_and(|target| target != "web") {
+        published.0 = match published.0 {
+            LoweredPlan::Ordinary(mut plan) => {
+                plan.share_code_shapes();
+                LoweredPlan::Ordinary(plan)
+            }
+            LoweredPlan::Collection(plan, envelope) => {
+                let shared = plan.share_code_shapes(envelope);
+                let (plan, envelope) = shared.map_err(|e| vec![loaded::envelope_error(path, e)])?;
+                LoweredPlan::Collection(plan, envelope)
+            }
+        };
     }
     Ok(published)
 }

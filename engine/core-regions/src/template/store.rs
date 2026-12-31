@@ -72,7 +72,18 @@ impl super::Forest {
     pub(super) fn validate_bodies(&self, p: &Plan, group: Group) -> Result<(), String> {
         let mut seen = exact_plan::code_pool::CodeInterner::new(p);
         let lower = self.bodies.borrow().lower;
+        let mut shapes = Vec::new();
         self.check_group(p, group, 0, None, &mut |code, _| {
+            // A body that repeats a valid one is checked by the instructions it changes. If one
+            // is refused, read the whole body for the first refusal.
+            if let Some((shape, changed)) = p.code_changes(code) {
+                if !shapes.contains(&shape.offset) && lower(&p.code_at(shape)).is_ok() {
+                    shapes.push(shape.offset);
+                }
+                if shapes.contains(&shape.offset) && lower(&changed).is_ok() {
+                    return Ok(());
+                }
+            }
             seen.get_or_try_insert(code, |bytes| {
                 let steps = lower(bytes)?;
                 if matches!(literal(bytes), Some((Opcode::Str, _))) && steps.len() != 2 {
