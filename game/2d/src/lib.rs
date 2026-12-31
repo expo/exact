@@ -15,9 +15,10 @@
 //! positive layer never carries a look past the near plane, so a look on or just
 //! inside it is drawn there, tied with the layers above, and every layer of a look on
 //! the far plane draws at depth zero. The 255 layers span a fraction 254 / 2^22 of a
-//! depth. In an orthographic view that is under an eighth of a world unit of `z`
+//! depth. At the default orthographic half-depth that is under an eighth of a unit
 //! anywhere (0.121 at the near end of its range, 0.061 at the camera's plane), so
 //! looks an eighth of a unit apart in `z` keep their `z` order whatever their layers.
+//! This separation scales in proportion to the chosen half-depth.
 //! In a perspective view it is 1/16,500 of the distance, so looks keep their `z`
 //! order when they are farther apart than 1/16,500 of their distance from the camera:
 //! an eighth of a unit only up to about 2,060 units away. A coarser step would lose

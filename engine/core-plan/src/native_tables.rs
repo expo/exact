@@ -771,6 +771,10 @@ impl NativeTables {
             | "handlers.event.pointermove"
             | "handlers.event.pointerup"
             | "handlers.event.pointercancel" => self.pointer_events,
+            #[cfg(feature = "pointer-events")]
+            "handlers.event.pan" | "handlers.event.pancancel" => {
+                self.pointer_events && self.windows_display == Some(true)
+            }
             #[cfg(feature = "intersections")]
             "handlers.event.intersect" | "handlers.event.resize" => self.intersections,
             #[cfg(feature = "intersections")]

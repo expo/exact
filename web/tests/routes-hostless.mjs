@@ -167,7 +167,7 @@ export async function compareRoute(p,path,skip=()=>false){
   root=document.body=new RouteNode('body',document);document.currentScript=null;
   // A browser rejects an aborted fetch with AbortError; the reply itself is scheduled by the history.
   // Nothing has a size here, so every page is outside the flow and none is measured.
-  context=vm.createContext({document,location,history,navigation,Element:RouteNode,CSS:routeCSS,matchMedia:routeMedia,
+  context=vm.createContext({document,navigator:{onLine:true},location,history,navigation,Element:RouteNode,CSS:routeCSS,matchMedia:routeMedia,
     MutationObserver,scrollX:0,scrollY:0,requestAnimationFrame(){},scrollTo(){},getComputedStyle:()=>({visibility:'visible',position:'fixed'}),console,crypto:lanCrypto,URL,URLSearchParams,AbortController,DOMException,structuredClone,performance,setTimeout,clearTimeout,queueMicrotask,
     addEventListener(name,f){if(!events.has(name))events.set(name,[]);events.get(name).push(f)},
     removeEventListener(name,f){events.set(name,(events.get(name)||[]).filter(g=>g!==f));},

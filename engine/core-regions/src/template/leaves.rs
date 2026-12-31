@@ -155,7 +155,7 @@ impl Forest {
                 if !delivered::own(&p.code_at(p.binding(fe.binding).expr)) {
                     return None;
                 }
-                if !fe.field.unsets_on_refusal() {
+                if !fe.field.in_row_header() {
                     fields.push(fe.field);
                 }
             }
@@ -412,7 +412,7 @@ impl Forest {
             (Vec::new(), Vec::new(), 0usize, 0usize, None);
         for &fe in raw_fields {
             let expr = p.binding(fe.binding).expr;
-            let is_stored = !fe.field.unsets_on_refusal();
+            let is_stored = !fe.field.in_row_header();
             let reuses_previous = is_stored && last_expr == Some(expr);
             if is_stored && !reuses_previous {
                 last_expr = Some(expr);

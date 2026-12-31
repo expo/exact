@@ -139,16 +139,19 @@ impl<'a> Bundle<'a> {
             .get_or_init(|| locals::analyze(self.src, locals::Scope::Module))
     }
 
-    /// Return the bundle manifest flag and the first use that needs a native formatter.
+    /// Return the manifest flag and the first unsupported use on a host without Intl.
     pub fn intl(&self) -> (bool, Option<&Finding>) {
-        if let Some(locals) = self.locals.get() {
-            return (locals.uses_intl, locals.native_intl.as_ref());
-        }
-        if !locals::might_use_intl(self.src) {
+        self.intl_for_host(false)
+    }
+
+    /// Skip Locale on hosts that supply it and report the first remaining unsupported use.
+    pub fn intl_for_host(&self, locale: bool) -> (bool, Option<&Finding>) {
+        if self.locals.get().is_none() && !locals::might_use_intl(self.src) {
             return (false, None);
         }
         let locals = self.locals();
-        (locals.uses_intl, locals.native_intl.as_ref())
+        let required = if locale { None } else { locals.locale.as_ref() };
+        (locals.uses_intl, required.or(locals.native_intl.as_ref()))
     }
 
     /// Byte offset of a call whose argument failed the proof for this lookup.
@@ -173,6 +176,20 @@ impl<'a> Bundle<'a> {
 
 const INTL_UNAVAILABLE: &str = "Native app.ts calls have no Intl provider. Return the raw value \
     and use formatNumber or formatDate in Contract, or format it with an app helper.";
+
+fn intl_remedy(symbol: &str) -> &'static str {
+    match symbol {
+        "Intl.Locale" => {
+            "This carrier cannot infer likely regions. Use Intl.Locale in a \
+                bundled app on iOS or macOS, or import a direct function from exact:app."
+        }
+        "Intl.DisplayNames" => {
+            "For localized names, import a direct function from exact:app. \
+                On iOS and macOS, see the language picker in the Swift guide."
+        }
+        _ => INTL_UNAVAILABLE,
+    }
+}
 
 /// Standalone app entries have neither a trap rewriter nor an Intl provider.
 pub fn check_standalone(src: &str, grants: GrantedCapabilities) -> Result<(), Finding> {

@@ -22,6 +22,25 @@ pub fn check_module(
     app_bytecode::resolve(map.compiled_app_root(), plan, map, !release, false).map(drop)
 }
 
+/// Android shares the check of an authored module with iOS. It supplies its
+/// own platform capabilities even when the compiler runs on a Mac.
+pub fn check_android_module(
+    plan: &exact_plan::Plan,
+    map: &contract::SourceMap,
+    release: bool,
+) -> Result<(), String> {
+    app_bytecode::resolve_for_host(
+        map.compiled_app_root(),
+        plan,
+        map,
+        !release,
+        false,
+        false,
+        "android",
+    )
+    .map(drop)
+}
+
 /// Check the app's actor with all its declared sources. The sample has its own
 /// root, so none of the resulting bytecode belongs in the preview bundle.
 pub(super) fn check_preview(
