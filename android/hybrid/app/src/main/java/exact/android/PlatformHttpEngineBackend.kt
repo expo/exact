@@ -38,25 +38,29 @@ internal fun isValidHttpRequestUrl(url: String): Boolean {
     return (scheme == "https" || scheme == "http") && !parsed.host.isNullOrEmpty()
 }
 
-internal fun classifyNetworkExceptionErrorCode(errorCode: Int): Pair<Int, String> = when (errorCode) {
+internal fun classifyNetworkExceptionErrorCode(
+    errorCode: Int,
+    unsentAllowed: Boolean,
+): Pair<Int, String> = when (errorCode) {
     NetworkException.ERROR_TIMED_OUT,
     NetworkException.ERROR_CONNECTION_TIMED_OUT,
     -> HTTP_FAIL_TIMEOUT to HTTP_FAIL_CATEGORY_TIMEOUT
     NetworkException.ERROR_QUIC_PROTOCOL_FAILED -> HTTP_FAIL_NETWORK to HTTP_FAIL_CATEGORY_PROTOCOL
     NetworkException.ERROR_HOSTNAME_NOT_RESOLVED,
     NetworkException.ERROR_INTERNET_DISCONNECTED,
+    NetworkException.ERROR_CONNECTION_REFUSED,
+    NetworkException.ERROR_ADDRESS_UNREACHABLE,
+    -> (if (unsentAllowed) HTTP_FAIL_UNSENT else HTTP_FAIL_NETWORK) to HTTP_FAIL_CATEGORY_NETWORK
     NetworkException.ERROR_NETWORK_CHANGED,
     NetworkException.ERROR_CONNECTION_CLOSED,
-    NetworkException.ERROR_CONNECTION_REFUSED,
     NetworkException.ERROR_CONNECTION_RESET,
-    NetworkException.ERROR_ADDRESS_UNREACHABLE,
     -> HTTP_FAIL_NETWORK to HTTP_FAIL_CATEGORY_NETWORK
     else -> HTTP_FAIL_NETWORK to HTTP_FAIL_CATEGORY_UNKNOWN
 }
 
-internal fun classifyHttpEngineError(error: HttpException): Pair<Int, String> {
+internal fun classifyHttpEngineError(error: HttpException, unsentAllowed: Boolean = false): Pair<Int, String> {
     if (error is NetworkException) {
-        return classifyNetworkExceptionErrorCode(error.errorCode)
+        return classifyNetworkExceptionErrorCode(error.errorCode, unsentAllowed)
     }
     val category = classifyHttpFailureCategory(error.cause)
     val kind = if (category == HTTP_FAIL_CATEGORY_TIMEOUT) HTTP_FAIL_TIMEOUT else HTTP_FAIL_NETWORK
@@ -184,6 +188,7 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
         val timedOut = AtomicBoolean(false)
         val reqRef = AtomicReference<UrlRequest?>(null)
         var out = ReplyBody(0)
+        var upload: RequestUploadProvider? = null
         val readBuf = ByteBuffer.allocateDirect(16 * 1024)
 
         var timeoutGuard: RequestTimeoutGuard? = null
@@ -318,7 +323,10 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
                         ),
                     )
                 } else {
-                    val (kind, category) = classifyHttpEngineError(error)
+                    // Linux also reports an unreachable host for a connection in use, so the code
+                    // alone is no proof. `info` is never null here, whatever its documentation says.
+                    val unsentAllowed = writes && upload?.asked == false
+                    val (kind, category) = classifyHttpEngineError(error, unsentAllowed)
                     deliverOnce(
                         HttpReply(
                             0,
@@ -381,7 +389,9 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
                 if (!hasContentType) {
                     builder.addHeader("Content-Type", "application/octet-stream")
                 }
-                builder.setUploadDataProvider(RequestUploadProvider(body, writes), callbackExecutor)
+                val provider = RequestUploadProvider(body, writes)
+                upload = provider
+                builder.setUploadDataProvider(provider, callbackExecutor)
             }
 
             val built = builder.build()
@@ -424,16 +434,24 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
  * for a [rewind] first, so a write that refuses is sent once. It repeats a body of length 0
  * without asking, so an empty write declares no length.
  */
-private class RequestUploadProvider(
+internal class RequestUploadProvider(
     private val bytes: ByteArray,
     private val writes: Boolean,
 ) : UploadDataProvider() {
     private val chunkedEmpty = writes && bytes.isEmpty()
     private var offset = 0
 
+    /**
+     * Whether the engine asked for the body. It asks after it has a connection and has sent the
+     * headers, so no server has the whole of a write that it never asked for.
+     */
+    @Volatile var asked = false
+        private set
+
     override fun getLength(): Long = if (chunkedEmpty) -1L else bytes.size.toLong()
 
     override fun read(uploadDataSink: UploadDataSink, byteBuffer: ByteBuffer) {
+        asked = true
         val count = minOf(byteBuffer.remaining(), bytes.size - offset)
         if (count > 0) {
             byteBuffer.put(bytes, offset, count)
@@ -443,6 +461,7 @@ private class RequestUploadProvider(
     }
 
     override fun rewind(uploadDataSink: UploadDataSink) {
+        asked = true
         if (writes) {
             uploadDataSink.onRewindError(SocketException("the connection closed before the reply to a write"))
         } else {

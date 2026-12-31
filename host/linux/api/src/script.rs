@@ -66,20 +66,34 @@ pub(super) fn validate(
     {
         return Err("Linux app.ts requires a window with supported application calls".into());
     }
-    let actor = keeps_client(app);
-    #[cfg(feature = "data-actor")]
-    if actor {
-        let calls = exact_core_plan::app_sources(p);
-        if let Some(name) = app.data_actor.iter().find(|name| !calls.contains(name)) {
-            return Err(format!("app.json/dataActor names `{name}`, but this Linux app declares no app source with that name."));
-        }
-    }
-    if matches!(app.payload, Some(Payload::Script(_))) && (actor || sends(module)) {
-        // `prepared` and the decoder of the presenter check this module. A check here would link
+    if keeps_client(app) || matches!(app.payload, Some(Payload::Script(_))) && sends(module) {
+        // The caller, or the decoder of the presenter, checks this module. A check here would link
         // the code of `exact:http` into every presenter.
         return Ok(());
     }
     verify(p, module, native)
+}
+
+/// Check that app.ts answers each source of `dataActor`.
+#[cfg(feature = "data-actor")]
+pub(super) fn names_sources(app: &App, p: &Plan) -> Result<(), String> {
+    #[cfg(feature = "app-code")]
+    let code = app.app_code.as_ref();
+    #[cfg(feature = "app-code")]
+    if let Some(name) = code.and_then(|code| {
+        app.data_actor
+            .iter()
+            .find(|name| code.sources.contains(name))
+    }) {
+        return Err(format!(
+            "app.json/dataActor names `{name}`, which compiled app code answers."
+        ));
+    }
+    let calls = exact_core_plan::app_sources(p);
+    match app.data_actor.iter().find(|name| !calls.contains(name)) {
+        Some(name) => Err(format!("app.json/dataActor names `{name}`, but this Linux app declares no app source with that name.")),
+        None => Ok(()),
+    }
 }
 
 pub(super) fn encode(body: &mut Vec<u8>, plan: &Plan, module: &[u8]) {
@@ -148,6 +162,11 @@ pub fn decode_actor(bytes: &[u8]) -> Result<(App, Plan), String> {
     let (app, plan) = decode_window::<true>(bytes, Provider::ScriptActor)?;
     match &app.payload {
         Some(Payload::Script(module)) if !app.data_actor.is_empty() => {
+            // `validate_header` checked this module beside its compiled code.
+            #[cfg(feature = "app-code")]
+            if app.app_code.is_some() {
+                return Ok((app, plan));
+            }
             IbexAppCarrier::verify_sending_and_keeping(&plan, module, &[])?;
         }
         _ => return Err("This Linux package names no source for dataActor".into()),
@@ -156,7 +175,7 @@ pub fn decode_actor(bytes: &[u8]) -> Result<(App, Plan), String> {
 }
 
 /// Whether `dataActor` keeps a client of app.ts for the window.
-fn keeps_client(_app: &App) -> bool {
+pub(super) fn keeps_client(_app: &App) -> bool {
     #[cfg(feature = "data-actor")]
     return !_app.data_actor.is_empty();
     #[cfg(not(feature = "data-actor"))]

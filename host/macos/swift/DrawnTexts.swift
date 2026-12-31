@@ -77,6 +77,21 @@ extension Snapshot {
   }
 }
 
+/// The views in `parent` of the elements in `owner`, in the order of the scene. With this renderer most
+/// elements have none, so this looks at the views and not at every element.
+@MainActor func macChildViews(
+  _ host: SessionView, _ scene: Snapshot, _ owner: UInt32, in parent: NSView
+) -> [(UInt32, NSView)]? {
+  guard uniformIsOpen(host) else { return nil }
+  guard parent.subviews.count > 1 else { return [] }
+  let inside = host.views.compactMap { id, view -> (Int, UInt32, NSView)? in
+    guard view.superview === parent, let place = scene.place(id) else { return nil }
+    let above = scene.pathUp(id).dropFirst().first { $0 == owner || host.views[$0] != nil }
+    return above == owner ? (place, id, view) : nil
+  }
+  return inside.sorted { $0.0 < $1.0 }.map { ($0.1, $0.2) }
+}
+
 /// The tables that say only how a box looks.
 private let plainBoxTables: UInt64 = [
   SceneTable.node, .site, .paint, .borderpattern, .lineargradient,

@@ -1016,6 +1016,29 @@ fn glass_pair_keeps_separate_actions() {
 }
 
 #[test]
+#[ignore = "disables, removes and moves the buttons of one glass union in an AppKit window"]
+fn named_buttons_keep_one_glass() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"GlassUnion","id":"org.example.glass-union"},"host":{"macos":{"workerEngine":false}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        include_str!("../../../../apple/tool/tests/scene_admission/glass-union.contract"),
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-glass-union"),
+        "GlassUnion",
+        include_str!("GlassUnion.swift"),
+        false,
+    );
+}
+
+#[test]
 #[ignore = "shows and removes spinners in an AppKit window"]
 fn a_native_button_shows_a_spinner_and_takes_clicks_in_its_slop() {
     let app = tempfile::tempdir().unwrap();

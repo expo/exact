@@ -985,6 +985,7 @@ struct MacPointerInput {
         && (selected.host_commands
             || selected.dialogs
             || selected.ordered_keys
+            || !selected.reader_pages.is_empty()
             || selected.archive_plan.toolbar_changes)
     {
         header.push_str("void exact_worker_take_window_updates(void *, const ExactSceneAcknowledgement *, void *, void (*)(void *, uint32_t, uint32_t, uint32_t, uint64_t, uint32_t, uint32_t, uint32_t, const double *));\n");
@@ -1000,6 +1001,14 @@ struct MacPointerInput {
             selected.archive_plan.restart_session => [include_str!("../swift/WorkerRestart.swift")];
             !selected.dialogs => ["@inline(__always) func applyWorkerDialog(_ host: SessionView, _ update: AppWindowUpdates.Update) {}\n"];
             true => ["@MainActor func applyWorkerHostCommand(_ host: SessionView, _ update: AppWindowUpdates.Update, _ reveal: inout MacReveal) {\n"];
+            !selected.reader_pages.is_empty() => [r#"  if update.kind == 0 {
+    let reader = host.views[update.arg] as? ExactWebViewReader
+    let gate = reader?.content?.navigationDelegate as? ReaderPageGate
+    let same = host.snapshot?.node(update.arg)?.generation == update.generation
+    gate?.answer(update.request, same && update.value != 0)
+    return
+  }
+"#];
             selected.archive_plan.toolbar_changes => [r#"  if update.kind == 134 {
     let owner = host.toolbarHostStorage as? MacToolbarHost
     (owner?.savedToolbar as? MacSavedToolbar)?.finishReport(update.request, update.arg != 0)

@@ -264,6 +264,7 @@ pub(super) fn describe(
     app_code: Option<&exact_library_build::DesktopAppCode>,
 ) -> Result<api::App, api::Refusals> {
     let root = map.compiled_app_root();
+    let actor = super::actor::sources(root, plan)?;
     if let Some(name) = package {
         if root.join("rust").exists() {
             return Err("A Linux app with native modules or the clipboard answers its Rust queries while it runs. Use live queries in the folders logic and data in place of rust/answers.json.".into());
@@ -281,8 +282,8 @@ pub(super) fn describe(
     if script {
         let omit = if sources.camera {
             "a module that uses the camera"
-        } else if !contract::kept_secret_names(root).is_empty() {
-            "kept secrets"
+        } else if actor.is_empty() && !contract::kept_secret_names(root).is_empty() {
+            "kept secrets, or name the sources that use them in `dataActor` in app.json"
         } else {
             ""
         };
@@ -292,21 +293,9 @@ pub(super) fn describe(
             );
         }
     }
-    let module = if script {
-        let native = app_code.map_or(&[][..], |c| c.owned.as_slice());
-        let direct =
-            crate::ops::stage::direct_surface(root, app_code.is_some_and(|c| c.uses_direct))?;
-        Some(super::compile_script_with_direct(
-            super::calls::compile_with_direct,
-            map,
-            plan,
-            native,
-            direct.as_ref(),
-            release,
-        )?)
-    } else {
-        None
-    };
+    let module = script
+        .then(|| compile_script(map, plan, &actor, app_code, release))
+        .transpose()?;
     let linked = api::providers::Linked {
         input: sources.identity(),
         queries: package.map(|name| api::live::Receipt::new(name, None)),
@@ -364,24 +353,13 @@ pub(super) fn window(
     if root.join("app.ibc").exists() || package.is_some() {
         return Err(format!("To use {uses} on Linux, omit app.ibc and rust.module.package. Use app.ts for application calls.").into());
     }
-    if !contract::kept_secret_names(root).is_empty() {
-        return Err(format!("To use {uses} on Linux, omit kept secrets.").into());
+    let actor = super::actor::sources(root, plan)?;
+    if actor.is_empty() && !contract::kept_secret_names(root).is_empty() {
+        return Err(format!("To use {uses} on Linux, omit kept secrets, or name the sources that use them in `dataActor` in app.json.").into());
     }
-    let module = if script {
-        let native = app_code.map_or(&[][..], |c| c.owned.as_slice());
-        let direct =
-            crate::ops::stage::direct_surface(root, app_code.is_some_and(|c| c.uses_direct))?;
-        Some(super::compile_script_with_direct(
-            super::calls::compile_with_direct,
-            map,
-            plan,
-            native,
-            direct.as_ref(),
-            release,
-        )?)
-    } else {
-        None
-    };
+    let module = script
+        .then(|| compile_script(map, plan, &actor, app_code, release))
+        .transpose()?;
     let linked = api::providers::Linked {
         input: Sources::collect(root, plan)?.identity(),
         collection,
@@ -405,6 +383,31 @@ pub(super) fn window(
         ),
         None => linked.describe(root, plan, dev),
     }
+}
+
+/// app.ts beside packages, whose `actor` sources share a client.
+fn compile_script(
+    map: &contract::SourceMap,
+    plan: &Plan,
+    actor: &[String],
+    app_code: Option<&exact_library_build::DesktopAppCode>,
+    release: bool,
+) -> Result<Vec<u8>, String> {
+    if !actor.is_empty() {
+        return super::actor::compile(map, plan, actor, app_code, release);
+    }
+    let direct = crate::ops::stage::direct_surface(
+        map.compiled_app_root(),
+        app_code.is_some_and(|c| c.uses_direct),
+    )?;
+    super::compile_script_with_direct(
+        super::calls::compile_with_direct,
+        map,
+        plan,
+        app_code.map_or(&[][..], |c| c.owned.as_slice()),
+        direct.as_ref(),
+        release,
+    )
 }
 
 /// What an account's window links beside the sign-in.
@@ -1101,6 +1104,10 @@ fn linked(sources: &Sources, app: &api::App, plan: &Plan) -> (String, String) {
         _ => (true, false),
     };
     let (mut features, mut lock) = services(app, plan, script);
+    if !app.data_actor.is_empty() {
+        features.push_str(r#"", "script-actor"#);
+        lock = format!("actor-{lock}");
+    }
     if sources.stage.files.contains_key(READER) {
         features.push_str(r#"", "clipboard-read"#);
     }
@@ -1157,6 +1164,11 @@ fn linked(sources: &Sources, app: &api::App, plan: &Plan) -> (String, String) {
         }
     }
     (features, lock)
+}
+
+#[cfg(test)]
+pub(super) fn linked_for(root: &Path, app: &api::App, plan: &Plan) -> (String, String) {
+    linked(&Sources::collect(root, plan).unwrap(), app, plan)
 }
 
 pub(super) fn link(

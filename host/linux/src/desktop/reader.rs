@@ -29,12 +29,12 @@ mod webkit;
 
 #[derive(Clone)]
 enum Page {
-    /// HTML of the app. Its scripts run with `allow-scripts`. With `links`, the app takes the
-    /// links that the person presses.
+    /// HTML of the app. With `links` the app hears presses, and with `all` also automatic steps.
     Document {
         html: Arc<str>,
         scripts: bool,
         links: bool,
+        all: bool,
     },
     /// An address on the web with its `sandbox`. It keeps cookies with `allow-same-origin`. The
     /// app can listen to where the page goes. With `asks`, it decides that.
@@ -119,10 +119,12 @@ impl Documents {
 }
 
 fn document(plan: &exact_plan::Plan, site: u32, html: String) -> Page {
+    let node = plan.node(NodesId(site - 1));
     Page::Document {
         html: html.into(),
         scripts: scripts(sandbox(plan, site)),
-        links: handles(plan, &plan.node(NodesId(site - 1)), EventKind::Navigate),
+        links: handles(plan, &node, EventKind::Navigate),
+        all: exact_core_link::reader::reports_all(plan, &node),
     }
 }
 
@@ -640,6 +642,7 @@ async fn start(webkit: Rc<WebKit>, owner: &Weak<Load>, page: Page) -> Option<()>
             html,
             scripts,
             links,
+            ..
         } => {
             let policy = format!(
                 "{POLICY} {}",
@@ -933,19 +936,25 @@ fn navigation(
             return allow(false);
         }
         let web = origin(&step.address).is_some();
-        if step.gesture && !step.link {
-            if let Some(form) = forms.and_then(|f| f.sent(&step.address)) {
-                load.presses(form);
-                return allow(false);
+        if let Some(forms) = forms.filter(|_| web) {
+            let all = kind == webkit::NAVIGATION
+                && matches!(load.page, Some(Page::Document { all: true, .. }));
+            // Only the isolated form observer knows the action without the fields.
+            let to = if step.link || (all && !step.form && !step.history && !step.again) {
+                forms.navigation(step.address, step.gesture, all)
+            } else if step.gesture {
+                forms.sent(&step.address)
+            } else {
+                None
+            };
+            if let Some(to) = to {
+                load.presses(to);
             }
+            return allow(false);
         }
         let asks = load.asks();
         if step.gesture && step.link && web && !asks && !(load.web() && home(&step.address)) {
-            if forms.is_some() {
-                load.presses(step.address);
-            } else {
-                (load.app.browse)(&step.address);
-            }
+            (load.app.browse)(&step.address);
             return allow(false);
         }
         // A place in the document is no other page.

@@ -406,10 +406,12 @@ impl Plan {
 
     /// Whether this handler uses `isPrimary` or forwards the whole record of a pointer event.
     pub fn reads_primary(&self, handler: &super::HandlersRow) -> bool {
-        use super::EventKind::{Pointercancel, Pointerdown, Pointermove, Pointerup};
+        use super::EventKind::{
+            Pointercancel, Pointerdown, Pointerdowncapture, Pointermove, Pointerup,
+        };
         matches!(
             handler.event,
-            Pointerdown | Pointermove | Pointerup | Pointercancel
+            Pointerdown | Pointerdowncapture | Pointermove | Pointerup | Pointercancel
         ) && self.names_primary()
             && self.takes_record(core::iter::once(handler), 0, |id| {
                 self.reads_field(id, |field| field == POINTER_REQUIRED)
@@ -419,7 +421,9 @@ impl Plan {
     /// A hover reader can add fields to every pointer record. Measure a contact only
     /// if a touch or menu action reads those fields or forwards the whole record.
     pub fn reads_touch_facts(&self) -> bool {
-        use super::EventKind::{Contextmenu, Pointercancel, Pointerdown, Pointermove, Pointerup};
+        use super::EventKind::{
+            Contextmenu, Pointercancel, Pointerdown, Pointerdowncapture, Pointermove, Pointerup,
+        };
         let Some(extra) = self
             .optional_fields("PointerEvent")
             .position(|field| !matches!(field, "isPrimary" | "characterRange" | "samples"))
@@ -429,7 +433,12 @@ impl Plan {
         let handlers = self.handlers.iter().filter(|h| {
             matches!(
                 h.event,
-                Contextmenu | Pointerdown | Pointermove | Pointerup | Pointercancel
+                Contextmenu
+                    | Pointerdown
+                    | Pointerdowncapture
+                    | Pointermove
+                    | Pointerup
+                    | Pointercancel
             )
         });
         self.takes_record(handlers, 0, |id| {

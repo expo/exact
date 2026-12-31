@@ -157,6 +157,7 @@ fn presenter_verification_and_handoff_keep_their_scopes() {
         AccountScript,
         OriginScript,
         OriginScriptHttp,
+        OriginScriptActor,
         Account,
         Providers,
         Documents,
@@ -933,6 +934,7 @@ pub(super) fn open(
         Origin | OriginCommands => api::origin::decode(&bytes).map(drop),
         OriginScript => api::origin::decode_script(&bytes).map(drop),
         OriginScriptHttp => api::origin::decode_sending(&bytes).map(drop),
+        OriginScriptActor => api::origin::decode_actor(&bytes).map(drop),
         Account | AccountCommands | AccountScript => api::account::decode(&bytes).map(drop),
         Providers if matches!(app.payload, Some(api::Payload::Account(_))) => {
             api::account::decode(&bytes).map(drop)
@@ -1025,6 +1027,15 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
             )
     };
     let (origin, account) = ("apps/notes/fixtures/local", "apps/notes/release");
+    let asking = read(&format!("{origin}/app.contract"))
+        .replace(
+            "  resource wall",
+            "  mutation reply as shape string\n  resource wall",
+        )
+        .replace(
+            "  action add:",
+            "  action go:\n    send reply = ask()\n  action add:",
+        );
     let rows = [
         ("exact-linux-reads", loads(""), "", ""),
         (
@@ -1116,18 +1127,11 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
         ),
         (
             "exact-linux-origin-script-http",
-            read(&format!("{origin}/app.contract"))
-                .replace(
-                    "  resource wall",
-                    "  mutation reply as shape string\n  resource wall",
-                )
-                .replace(
-                    "  action add:",
-                    "  action go:\n    send reply = ask()\n  action add:",
-                ),
+            asking.clone(),
             origin,
             sends,
         ),
+        ("exact-linux-origin-script-actor", asking, "", keeps),
         (
             "exact-linux-account-script",
             with_script(account),
@@ -1168,7 +1172,7 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
                     "exact-linux-picture-cache" => {
                         r#"{"app":{"id":"org.example.probe","name":"Probe"},"host":{"linux":{"pictureCache":{"account":"userId","sources":["thumb"]}}}}"#
                     }
-                    "exact-linux-script-actor" => {
+                    "exact-linux-script-actor" | "exact-linux-origin-script-actor" => {
                         r#"{"app":{"id":"org.example.probe","name":"Probe"},"dataActor":{"scope":"session-reset","sources":["ask"]}}"#
                     }
                     _ => NAMED,
@@ -1332,6 +1336,7 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
         ("exact-linux-origin-commands", "text command"),
         ("exact-linux-origin-motion", "fade"),
         ("exact-linux-origin-script", "text command"),
+        ("exact-linux-origin-script-actor", "text command"),
         ("exact-linux-origin-script-http", "text command"),
         ("exact-linux-provider", "sidebar"),
         ("exact-linux-provider", "translation"),
