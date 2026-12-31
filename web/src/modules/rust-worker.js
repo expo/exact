@@ -46,20 +46,17 @@ onmessage = async ({data}) => {
     } catch (error) { postMessage({refused: String(error)}); }
     return;
   }
-  /*streams{*/if (!data[0]) {
-    // An empty input clears the last answer, so it is not taken for the reason of a trap.
-    try { core.exact_input(0); core.exact_close(data[1]); } catch (error) { return postMessage({ended: output() || String(error)}); }
-    names.delete(data[1]);
-    postMessage({});
-    return send();
-  }
-  /*}else{*//*}streams*/let answer, fields;
-  try { fields = utf8.encode(JSON.stringify(data[1], encoded)); }
+  let answer, fields;
+  try { /*streams{*/if (data[0]) /*}else{*//*}streams*/fields = utf8.encode(JSON.stringify(data[1], encoded)); }
   catch (error) { return postMessage({error: String(error)}); }
   // The text of a panic is in the module's memory. A stack or memory that ran out leaves none.
-  try { answer = run(data[0], fields/*streams{*/, data[2]/*}else{*//*}streams*/); } catch (error) { answer = {ended: output() || String(error)}; }
-  postMessage(answer);/*streams{*/
-  if (answer.ended === undefined) send();/*}else{*//*}streams*/
+  try { /*streams{*/if (!data[0]) {
+      core.exact_close(data[1]);
+      names.delete(data[1]);
+      answer = {};
+    } else /*}else{*//*}streams*/answer = run(data[0], fields/*streams{*/, data[2]/*}else{*//*}streams*/);/*streams{*/
+    send();/*}else{*//*}streams*/ } catch (error) { answer = {ended: output() || String(error)}; }
+  postMessage(answer);
 };/*streams{*/
 // A call can send values to every stream that is open.
 function send() {

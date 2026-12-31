@@ -24,7 +24,9 @@ fn row(id: f64) -> Row {
 
 impl Operations for Provider {
     fn rows(&mut self, _: &Context, args: RowsArgs, sender: Sender<Row>) -> Result<(), String> {
-        if args.first < 0.0 {
+        if args.first == -2.0 {
+            sender.on_close(|| std::process::abort());
+        } else if args.first < 0.0 {
             // The provider still holds the sender of a stream that it refuses.
             self.rows.push(sender);
             return Err("no such row".into());
@@ -49,6 +51,9 @@ impl Operations for Provider {
     ) -> Result<(), String> {
         if args.first < 0.0 {
             sender.on_close(|| std::process::abort());
+            if args.first < -1.0 {
+                return Err("no recent rows".into());
+            }
         }
         self.recent.push(sender);
         Ok(())

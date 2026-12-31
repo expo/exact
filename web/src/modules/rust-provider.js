@@ -55,7 +55,7 @@ export function implementation() {
     thread.onerror = event => { event.preventDefault(); stop(event.message, "provider panicked"); };
     thread.onmessage = ({data}) => {
       /*streams{*/if (data.stream) return readers.get(data.stream)?.(data);
-      /*}else{*//*}streams*/      if (data.refused) return end("provider cannot start: " + data.refused);
+      /*}else{*//*}streams*/if (data.refused) return end("provider cannot start: " + data.refused);
       if (data.ended !== undefined) return stop(data.ended, "provider panicked");
       const {resolve, reject} = running;
       running = undefined;

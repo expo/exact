@@ -4245,8 +4245,10 @@ impl Operations for Provider {
 }
 ```
 
-`send` never waits on the web. The values of a `lossless` stream wait in the
-module's memory until the call returns, however many there are.
+`send` never waits on the web. A `lossless` stream keeps all its values in the
+module's memory until the call returns. Leave room within the 256 MiB limit
+to encode them. If the module runs out of memory or a close hook panics,
+the call fails with `provider panicked` and open streams end with `provider retired`.
 
 If the values come from the browser, such as from a WebSocket, send them from the
 script and let Rust answer the other calls. For a module that also declares

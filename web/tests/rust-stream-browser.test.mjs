@@ -129,6 +129,19 @@ test('Contract reads a stream of a module in Rust while its calls answer', async
     await left;
     await stops.return();
     out.stopped = await third.readers({}, {signal: signal()}).catch(error => error.message);
+    // Closing a refused stream can trap before the refusal reaches the page.
+    const context = {signal: signal()}, message = error => error.message;
+    out.open = await implementation().recent({first: -2}, context).next().catch(message);
+    // A value that cannot be encoded closes its stream. A trap in that hook ends every reader.
+    const broken = implementation(), totals = broken.total(context);
+    await totals.next();
+    const waiting = totals.next().catch(message);
+    const invalid = broken.rows({first: -2}, context).next().catch(message);
+    await broken.readers({}, context);
+    out.drain = await broken.finish({how: 'infinite'}, context).then(
+      () => 'answered',
+      async error => [error.message, await invalid, await waiting],
+    );
     out.told = told.map(text => /unreachable/i.test(text) ? 'unreachable' : text.split('\n').at(-1));
     // A reader of a module that has ended asks its worker for nothing.
     out.clocks = clocks.size;
@@ -140,7 +153,9 @@ test('Contract reads a stream of a module in Rust while its calls answer', async
     refused: 'no such row', infinite: 'invalid number in the result',
     panic: 'provider panicked', last: ['provider retired', 'provider retired', 'provider retired'],
     fresh: 0, slow: [0, 3, 4], destroyed: 'provider retired', late: 'provider retired',
-    stopped: 'provider retired', told: ["a provider's bug", 'unreachable'], clocks: 0,
+    stopped: 'provider retired', open: 'provider panicked',
+    drain: ['provider panicked', 'provider retired', 'provider retired'],
+    told: ["a provider's bug", 'unreachable', 'unreachable', 'unreachable'], clocks: 0,
   });
   await page.close();
 }, 120_000);

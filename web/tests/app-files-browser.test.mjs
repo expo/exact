@@ -508,8 +508,11 @@ test('an embedded app that ends lets go of the stored files that its images show
     const choose = () => page.getByLabel('Pictures').setInputFiles({ name: 'a.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"/>') });
     await choose();
     await page.waitForFunction(() => live.size === 1);
-    await page.evaluate(() => app.destroy());
-    expect(await page.evaluate(() => live.size)).toBe(0);
+    expect(await page.getByLabel('Pictures').evaluate(input => {
+      const root = input.closest('[data-exact-app]');
+      app.destroy();
+      return [live.size, root._picked?.size ?? 0];
+    })).toEqual([0, 0]);
     // A mount's signal ends the app and leaves its elements, here while the page looks up the file.
     await page.evaluate(async () => {
       const end = new AbortController(), { get } = IDBObjectStore.prototype;

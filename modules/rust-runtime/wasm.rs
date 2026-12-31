@@ -1,7 +1,6 @@
 //! The calls that a worker of the page makes to an app's Rust provider (LLP 1172.008.003 D3). The
 //! build compiles this file into the provider's own crate, so it uses only `std`. The page makes an
 //! instance for each session, so what is static here belongs to one session.
-#![allow(unexpected_cfgs)] // As in `module.rs`.
 use super::{
     json,
     module::{Context, Module, Service},
@@ -10,7 +9,7 @@ use std::{cell::RefCell, panic, path::Path, sync::atomic::AtomicBool};
 
 thread_local! {
     /// The answer of the last call or its error, or the panic that ended the module.
-    static OUTPUT: RefCell<String> = const { RefCell::new(String::new()) };
+    pub(super) static OUTPUT: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
 pub struct Session<P> {
@@ -63,11 +62,6 @@ impl<P: Service + Default> Session<P> {
         OUTPUT.set(answer.unwrap_or_else(|error| error));
         answered
     }
-}
-
-#[cfg(exact_streams)]
-pub(super) fn set_output(text: String) {
-    OUTPUT.set(text);
 }
 
 pub fn output() -> (*const u8, usize) {

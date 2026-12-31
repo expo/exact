@@ -77,13 +77,17 @@ extern "C" fn exact_open(name: usize, id: u32, capacity: u32) -> bool {
 
 #[unsafe(no_mangle)]
 extern "C" fn exact_close(id: u32) {
+    // Keep a refusal only if the close hooks return. A trap has its own reason.
+    let answer = wasm::OUTPUT.take();
     STREAMS.with_borrow_mut(|streams| streams.close(id));
+    wasm::OUTPUT.set(answer);
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn exact_next() -> bool {
+    wasm::OUTPUT.take();
     let next = STREAMS.with_borrow_mut(|streams| streams.next());
-    next.map(wasm::set_output).is_some()
+    next.map(|value| wasm::OUTPUT.set(value)).is_some()
 }
 "#;
 
