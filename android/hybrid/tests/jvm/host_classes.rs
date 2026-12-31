@@ -27,6 +27,8 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
             "SnapChanges.class",
             "PinchesKt.class",
             "PointerHold.class",
+            "PointerFactsKt.class",
+            "PointerTravel.class",
             "PointerCanvas.class",
             "PointerHit.class",
             "FocusGroups.class",

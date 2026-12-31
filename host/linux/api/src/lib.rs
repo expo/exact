@@ -115,6 +115,9 @@ pub struct App {
     /// How long hover and keyboard focus wait before they open a hint.
     #[serde(default, skip_serializing_if = "hints::unset")]
     pub hint_delays: hints::Delays,
+    /// Whether the app chose the uniform renderer, which is in a program linked for it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub uniform: bool,
 }
 #[derive(Clone, Debug)]
 pub enum Payload {
@@ -346,6 +349,7 @@ fn describe_build(
         images: Images::collect(root, plan)?,
         vectors,
         hint_delays: hints::delays(&json, plan)?,
+        uniform: json["renderer"] == "uniform",
         id,
         name,
         workspace: workspace::Workspace::read(&json)?,
@@ -505,7 +509,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     if MOTION {
         motion::owned(app, p, presenter, drags)?;
     }
-    if motion && (!MOTION || !presenter.supports_motion()) {
+    if motion && (!MOTION || !motion::plays(app, presenter)) {
         return Err("wrong Linux host or launch mode".into());
     }
     if !DATA

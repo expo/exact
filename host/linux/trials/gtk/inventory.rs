@@ -306,6 +306,7 @@ mod trial {
             images: Default::default(),
             vectors: Default::default(),
             hint_delays: Default::default(),
+            uniform: false,
         };
         desktop::present(app, plan, false, move |_| {
             let (tx, rx) = mpsc::sync_channel::<Job>(16);
