@@ -601,15 +601,26 @@ extension MultilineLineHeightMain {
                 field.text = text
                 field.setNeedsLayout()
                 field.layoutIfNeeded()
+                check(field.becomeFirstResponder(), "focus before reuse")
+                field.selectedTextRange = field.textRange(
+                  from: field.endOfDocument, to: field.endOfDocument)
+                field.setMarkedText("あ", selectedRange: NSRange(location: 1, length: 0))
+                field.textInputResetRecycled()
                 field.font = font.withSize(16)
                 field.contentInsets = UIEdgeInsets(top: 3, left: 0, bottom: 5, right: 0)
+                field.layoutIfNeeded()
+                check(field.markedTextRange.flatMap(field.text) == "あ", "reuse lost marked text")
+                field.unmarkText()
                 field.layoutIfNeeded()
                 let resized = field.intrinsicContentSize.height
                 field.text = "Hg"
                 field.layoutIfNeeded()
                 check(
-                  field.intrinsicContentSize.height == resized,
+                  field.intrinsicContentSize.height == resized
+                    && (field.defaultTextAttributes[.paragraphStyle] as? NSParagraphStyle)?
+                      .minimumLineHeight == 0,
                   "input reused the old font or padding")
+                field.resignFirstResponder()
               }
             }
             field.removeFromSuperview()

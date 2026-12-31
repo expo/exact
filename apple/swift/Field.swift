@@ -5,6 +5,8 @@ import UIKit
 class LineTextField: UITextField {
   private var rise: CGFloat = 0
   private var overhang: CGFloat = 0
+  private enum ParagraphUpdate { case idle, deferred, writing }
+  private var update = ParagraphUpdate.idle
 
   // UIKit includes the paragraph height and rounds the drawing rectangle separately.
   // Keep the height it measured before either adjustment.
@@ -26,8 +28,15 @@ class LineTextField: UITextField {
   }
 
   func resetLine() {
+    // UIKit can set the font again while installing the paragraph style.
+    guard update != .writing else { return }
+    if rise > 0, markedTextRange != nil {
+      update = .deferred
+      return
+    }
+    update = .idle
     overhang = 0
-    guard rise > 0, markedTextRange == nil else { return }
+    guard rise > 0 else { return }
     rise = 0
     setLineHeight(0)
   }
@@ -35,6 +44,7 @@ class LineTextField: UITextField {
   func fitLine() {
     // Writing the paragraph style during composition would commit the marked text.
     guard markedTextRange == nil, let font else { return }
+    if update == .deferred { resetLine() }
     let empty = !hasText
     let shown = empty ? placeholder : (isSecureTextEntry ? nil : text)
     var height: CGFloat = 0
@@ -61,7 +71,9 @@ class LineTextField: UITextField {
     guard base.minimumLineHeight != height else { return }
     let style = base.mutableCopy() as! NSMutableParagraphStyle
     style.minimumLineHeight = height
-    defaultTextAttributes[.paragraphStyle] = style
+    update = .writing
+    setFieldParagraph(self, style)
+    update = .idle
   }
 
   override func textRect(forBounds bounds: CGRect) -> CGRect {
@@ -79,6 +91,10 @@ class LineTextField: UITextField {
   override func placeholderRect(forBounds bounds: CGRect) -> CGRect {
     super.placeholderRect(forBounds: bounds).insetBy(dx: 0, dy: -overhang)
   }
+}
+
+@MainActor private func setFieldParagraph<T: UITextField>(_ field: T, _ style: NSParagraphStyle) {
+  field.defaultTextAttributes[.paragraphStyle] = style
 }
 
 extension UITextField {

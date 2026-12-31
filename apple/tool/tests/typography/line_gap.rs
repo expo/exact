@@ -412,6 +412,12 @@ fn every_line_has_the_height_that_its_fonts_give() {
         ),
         (
             EDITOR,
+            "if update == .deferred { resetLine() }",
+            "",
+            "FAIL: input reused the old font or padding",
+        ),
+        (
+            EDITOR,
             "var contentInsets = UIEdgeInsets.zero {",
             "var contentInsets = UIEdgeInsets.zero { didSet { clipsToBounds = true }",
             "FAIL: input cuts",
