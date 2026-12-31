@@ -562,6 +562,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 carries(p, &b)
                     && match property {
                         Property::Translate => !pivots.contains(&id) && !percents.contains(&id),
+                        Property::Visibility => false,
                         Property::Rotate => !photos.contains(&id),
                         Property::Scale => true,
                         _ => !gestured.contains(&id) && !photos.contains(&id),

@@ -9,13 +9,21 @@ pub struct CssList(pub Cow<'static, [(u32, TransitionTiming)]>);
 impl Eq for CssList {}
 
 impl CssList {
+    // The scene clock owns visibility. Keep it in the choice key even when
+    // the two lists give the layer exactly the same timings.
+    pub(super) fn layer(&self) -> impl Iterator<Item = &(u32, TransitionTiming)> {
+        self.0
+            .iter()
+            .filter(|(bit, _)| !cfg!(exact_visibility_motion) || *bit != VISIBILITY)
+    }
+
     pub(super) fn compatible(&self, other: &Self) -> bool {
         let delays = |&(bit, timing): &(u32, TransitionTiming)| (bit, timing.delay);
-        self.0.iter().map(delays).eq(other.0.iter().map(delays))
+        self.layer().map(delays).eq(other.layer().map(delays))
     }
 
     pub fn apply(&self, policy: &mut Presentation) {
-        for &(bit, timing) in self.0.iter() {
+        for &(bit, timing) in self.layer() {
             match bit {
                 64 => policy.background = timing,
                 128 | LIST_TRANSITION => policy.rotate = timing,
@@ -35,6 +43,7 @@ pub(crate) fn transitions(text: &str) -> Option<Transitions> {
 
 /// A list owns the whole layer transform, so it can use the rotation clock.
 pub const LIST_TRANSITION: u32 = 256;
+const VISIBILITY: u32 = 512;
 
 pub fn transition_properties(plan: &Plan, binding: &BindingsRow) -> u32 {
     if !binding.is_style(StyleId::Transition) {
@@ -106,7 +115,14 @@ pub fn css_declaration(_: &Plan, _: &BindingsRow, value: &Value) -> Option<Decla
         if immediate && row.property == TransitionProperty::Property(Property::Visibility) {
             continue;
         }
-        timings.insert(box_transition(row.property)?, timing);
+        if row.property == TransitionProperty::Property(Property::Visibility) {
+            if !cfg!(exact_visibility_motion) || timing.curve > 4 {
+                return None;
+            }
+            timings.insert(VISIBILITY, timing);
+        } else {
+            timings.insert(box_transition(row.property)?, timing);
+        }
     }
     Some(Declaration::Transition(CssList(Cow::Owned(
         timings.into_iter().collect(),
@@ -131,6 +147,14 @@ pub fn refused_transitions(plan: &Plan, binding: &BindingsRow) -> Vec<&'static s
         }
         Some(())
     });
+    // Visibility can fail the node check even when the list itself is valid.
+    // If the list fails, report its unsupported properties or timing instead.
+    if cfg!(exact_visibility_motion)
+        && refused.contains(&"visibility")
+        && !uikit_carries(plan, binding)
+    {
+        refused.retain(|name| *name != "visibility");
+    }
     if refused.is_empty() && timed {
         return drawing;
     }

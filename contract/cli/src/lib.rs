@@ -169,11 +169,14 @@ pub use contract_types::strings::Strings;
 /// crate its grants for the compatibility id (`Caltrain.grants()`).
 pub use exact_data_seam::DataSource;
 pub use image_sources::{needs_network_source, uses_image_data};
+#[cfg(feature = "exact-delivery")]
+pub use manifest::delivery_bootstrap;
 pub use manifest::{
-    admit_external_paths, external_paths, separate_routes, shared_urls_refusal, web_auth, Activity,
-    AlternateIcon, AuthManifest, CapturedManifest, CarAppService, Configuration, EntityKind,
-    EventStream, LauncherIcons, LiveUpdate, Manifest, Parameter, ResolvedStream, StreamRefusal,
-    TooltipPlacement, TooltipSettings, WatchEntry, WebAuth, Widget, RELEASED_ICONS, WEB_FIX,
+    admit_external_paths, apply_variant, delivery_file, external_paths, for_variant, macos_name,
+    separate_routes, shared_urls_refusal, variant, web_auth, Activity, AlternateIcon, AuthManifest,
+    CapturedManifest, CarAppService, Configuration, EntityKind, EventStream, LauncherIcons,
+    LiveUpdate, Manifest, Parameter, ResolvedStream, StreamRefusal, TooltipPlacement,
+    TooltipSettings, WatchEntry, WebAuth, Widget, RELEASED_ICONS, VARIANT, WEB_FIX,
     WEB_OUTPUT_DIRECTORIES, WEB_PATHS,
 };
 pub use map::{
