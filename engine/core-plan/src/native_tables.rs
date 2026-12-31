@@ -451,21 +451,23 @@ pub fn editor_find(plan: &Plan) -> bool {
         })
 }
 
-pub(crate) fn handlers(plan: &Plan, selection: bool) -> u8 {
+pub(crate) fn with_handlers(plan: &Plan, selection: bool, mask: u8) -> u8 {
     #[cfg(not(exact_core_no_std))]
     {
-        let presentation = crate::presentation::hears_pan(plan)
+        let presentation = mask & PRESENTATION != 0
+            || crate::presentation::hears_pan(plan)
             || plan
                 .nodes
                 .iter()
                 .any(|n| crate::presentation::template_scale(plan, &n).is_some())
             || (selection && crate::uses_selection_group(plan, false));
-        (u8::from(presentation) * PRESENTATION) | (u8::from(editor_find(plan)) * FIELD)
+        let field = mask & FIELD != 0 || editor_find(plan);
+        mask | (u8::from(presentation) * PRESENTATION) | (u8::from(field) * FIELD)
     }
     #[cfg(exact_core_no_std)]
     {
         let _ = (plan, selection);
-        0
+        mask
     }
 }
 
@@ -522,11 +524,12 @@ pub fn selection(plan: &Plan) -> u8 {
 /// independent of whether the build tool itself was compiled with `--cfg exact_native`.
 pub fn selection_for_native(plan: &Plan, scene_admission: bool) -> u8 {
     let bindings = plan.bindings.unique_iter();
-    bindings.fold(handlers(plan, true), |mask, b| {
+    let mask = bindings.fold(0, |mask, b| {
         mask | binding_for(&b, |id| {
             crate::support::native_reader_for(id, scene_admission)
         })
-    })
+    });
+    with_handlers(plan, true, mask)
 }
 
 #[cfg(exact_native)]
