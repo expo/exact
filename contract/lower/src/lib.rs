@@ -599,7 +599,13 @@ fn lower_with_sites(
             .zip(&shared)
             .map(|(f, body)| (f.name.as_str(), (f, body)))
             .collect(),
-        fn_budget: expr::FnBudget::new(file, root, selective, &types.shapes),
+        fn_budget: expr::FnBudget::new(
+            file,
+            root,
+            selective,
+            &types.shapes,
+            !matches!(cx.shortcut_platform, None | Some("web")),
+        ),
         svg_depth: 0,
         in_dl_group: false,
         in_radio_row: false,
@@ -873,7 +879,7 @@ fn lower_body<'a>(
         }
     }
     for (i, d) in root.derives.iter().enumerate() {
-        let code = l.expr_code(&d.expr, &scope, 0)?;
+        let code = l.sharing_general(|l| l.expr_code(&d.expr, &scope, 0))?;
         l.b.set_derive_body(l.derives[i], code);
     }
     let has_account_partition = file.collections().iter().any(|c| c.partition.is_some());

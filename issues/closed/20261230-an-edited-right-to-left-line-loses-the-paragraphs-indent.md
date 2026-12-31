@@ -1,6 +1,9 @@
 # An edited right-to-left line moves by the paragraph's indent
 
-**Status** Open · 2026-12-30
+**Status** Closed · 2026-12-31
+
+**Resolution** An edit's window that begins after the first line is laid out without an indent.
+`only_the_first_line_of_an_edited_paragraph_has_the_indent` covers both directions.
 
 **Systems** The text engine's edits (`text/engine/src/edit.rs`, `text/engine/src/lines/paint.rs`)
 
@@ -23,8 +26,6 @@ The smallest text, with `DeterministicShaper { em: 10. }`, a width of 30, an ind
 The width of a right-to-left line already leaves room for the indent on its right.
 `PaintJob::aligned_origin` therefore takes the indent off the left again for the paragraph's first line,
 which it knows by `self.start == 0`. An edit prepares only the text around it, so its first line
-starts at 0 too. `LineJob::continuation` knows the difference, and the painter would have to be told.
-`lines/balance.rs` asks the same question of a balanced paragraph.
+starts at 0 too. `lines/balance.rs` asks the same question of a balanced paragraph.
 
-A search over 12,000 random Latin texts with six edits each finds it on 75. In the 22 of them whose
-fields were read, the line was off by the indent.
+A search over 12,000 random Latin texts with six edits each found it on 75, and finds none now.
