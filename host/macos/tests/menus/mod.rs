@@ -1302,3 +1302,65 @@ fn page_menu() {
         "{stderr}"
     );
 }
+
+#[test]
+#[ignore = "opens a live AppKit window and dispatches menu key equivalents"]
+fn directional_shortcuts_follow_the_page() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        r#"component App:
+  state rtl = true
+  state log = ""
+  action move:
+    log = log + "L"
+  action back:
+    log = log + "B"
+    rtl = !rtl
+  view:
+    column direction=(rtl ? "rtl" : "ltr"):
+      button "Move Left" -exact-menu="edit" aria-keyshortcuts="Physical+Mod+[" title=formatShortcut("Physical+Mod+[") press=move
+      button "Go Back" -exact-menu="edit" aria-keyshortcuts="Mod+Alt+[" title=formatShortcut("Mod+Alt+[") press=back
+      text log testId="log"
+"#,
+    ).unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Directions","id":"org.example.directions"}}"#,
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-directions-window"),
+        "Directions",
+        r#"extension ExactMacAppDelegate {
+  @MainActor func exerciseWindow() {
+    applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+    let host = sessionView!
+    let window = self.window!
+    window.becomeKey()
+    let bar = NSApp.mainMenu!
+    let edit = bar.item(withTitle: "Edit")!.submenu!
+    let handler = host.menuHostStorage as! MacMenuHost
+    func key(_ glyph: String, _ flags: NSEvent.ModifierFlags) -> NSEvent {
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+        windowNumber: window.windowNumber, context: nil, characters: glyph,
+        charactersIgnoringModifiers: glyph, isARepeat: false, keyCode: glyph == "[" ? 33 : 30)!
+    }
+    for (glyph, log) in [("]", "LB"), ("[", "LBLB")] {
+      let left = edit.item(withTitle: "Move Left")!
+      let back = edit.item(withTitle: "Go Back")!
+      precondition(left.keyEquivalent == "[" && left.toolTip == "⌘[")
+      precondition(!left.allowsAutomaticKeyEquivalentMirroring && left.allowsAutomaticKeyEquivalentLocalization)
+      precondition(back.keyEquivalent == glyph && back.toolTip == "⌥⌘" + glyph)
+      precondition(bar.performKeyEquivalent(with: key("[", .command)))
+      precondition(handler.dispatchKeyEquivalent(key(glyph, [.command, .option])))
+      precondition(host.snapshot!.text(host.testIds.first { $0.value == "log" }!.key) == log)
+    }
+  }
+}
+"#,
+        false,
+    );
+}

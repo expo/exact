@@ -16,6 +16,7 @@
 mod card;
 mod concepts;
 mod frames;
+mod hosts;
 mod json;
 mod near;
 mod recipes;
@@ -416,6 +417,9 @@ fn one_text(name: &str, shown: &mut Shown) -> bool {
         if let Some(only) = only_on(name) {
             println!("  only on {only}");
         }
+        if let Some(line) = hosts::line(name, &hosts::of_attribute(name, &a)) {
+            println!("  {line}");
+        }
         if name == "src" {
             println!("  an `image`'s source is its argument: `image url` (HTML's `img src`)");
         }
@@ -526,9 +530,15 @@ fn one_text(name: &str, shown: &mut Shown) -> bool {
     }
     if let Some(command) = command {
         println!("{name}: {command}");
+        if let Some(line) = hosts::line(name, &hosts::of_command(name)) {
+            println!("  {line}");
+        }
     }
     if let Some(f) = &function {
         print!("{}", function_text(f));
+        if let Some(line) = hosts::line(name, &hosts::of_function(name)) {
+            println!("  {line}");
+        }
     }
     if let Some(c) = concept {
         if only {
@@ -812,7 +822,7 @@ const TRANSCRIPT_END: &str = "on a `list virtualized=true`, `scroll-start=\"end\
 /// app was on.
 const NAVIGATE: &str = "on the navigation root: a location from outside the running app (a link, a protocol handler's or a notification's URL, the web's Back and Forward), whose action chooses the verb (LLP 1038 D8). `go` pops to the location when the selected stack holds it, selects the tab whose top it is, and otherwise pushes it on the selected tab, whatever tab declares its route. `open(nav, url)` lands in the route's declared tab, that tab's stack its declared chain. A cold launch's location is no event: it opens there, as `open` does";
 
-const TRANSFER: &str = "DataTransfer(text=, html=, type=, data=, pictures=) or DataTransfer(files=, names=). HTML and the local type and data pair are optional. Pictures need HTML. Pictures, files and names take lists of strings. Pictures are JPEG or PNG paths below `assets/`. So are files, and on Linux, macOS and iOS also paths below `app:/data/` that app.ts can read. macOS and iOS also take files below `app:/tmp/`. On iOS, macOS and Linux, DataTransfer(type=, data=, effectAllowed=) keeps the item inside the app, and effectAllowed is \"copy\" (the default) or \"move\"";
+const TRANSFER: &str = "DataTransfer(text=, html=, type=, data=, pictures=) or DataTransfer(files=, names=). HTML and the local type and data pair are optional. With files on macOS and iOS, add url or text to the first item. Pictures need HTML. Pictures, files and names take lists of strings. Pictures are JPEG or PNG paths below `assets/`. So are files, and on Linux, macOS and iOS also paths below `app:/data/` that app.ts can read. macOS and iOS also take files below `app:/tmp/`. On iOS, macOS and Linux, DataTransfer(type=, data=, effectAllowed=) keeps the item inside the app, and effectAllowed is \"copy\" (the default) or \"move\"";
 
 /// What `requires=` checks, on a row of a grouped list or on a route's header.
 const REQUIRES: &str = "on a row of a `list` with a grouped `listStyle`: `requires=\"value-row\"` refuses the row when it no longer has a title and a value, as direct `text` children or as the `dt` and `dd` of one `dl`. An `if` can show the value, and a view without a text can stand before the title. On a route's `header`, `requires=\"navigation-bar\"` refuses the header when iOS would draw it in the page and not as the navigation bar. It adds nothing to the app";

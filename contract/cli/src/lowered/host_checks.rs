@@ -268,11 +268,22 @@ pub(super) fn alternates(file: &File) -> Result<(), contract_lower::LowerError> 
     // The one shortcut of a button on a Mac: Option, its other modifiers and its key.
     let chord = |keys: &str| {
         let mut keys = keys.split_whitespace();
-        let (held, key) = contract_analyze::split_chord(keys.next()?, "Meta").ok()?;
+        let chord = keys.next()?;
+        let bare = chord.strip_prefix("Physical+").unwrap_or(chord);
+        let (held, key) = contract_analyze::split_chord(bare, "Meta").ok()?;
         let key = if key == "+" { "Plus" } else { key };
         let others = ["Meta", "Control", "Shift"].map(|name| held.contains(&name));
         let option = held.contains(&"Alt");
-        (keys.next().is_none()).then(|| (option, others, key.to_lowercase()))
+        (keys.next().is_none()).then(|| {
+            (
+                option,
+                (
+                    others,
+                    bare != chord && contract_lower::opposite_shortcut(bare).is_some(),
+                ),
+                key.to_lowercase(),
+            )
+        })
     };
     let folds = |base: &str, keys: &str| match (chord(base), chord(keys)) {
         (Some((false, base, key)), Some((true, held, same))) => base == held && key == same,
@@ -299,7 +310,7 @@ pub(super) fn alternates(file: &File) -> Result<(), contract_lower::LowerError> 
                 {
                     return Err(contract_lower::LowerError {
                         id: "lower-menu-placement",
-                        message: r#"A command with `alternate` replaces the button directly before it while Option is held. Put both in the same menu, give that button one shortcut, and give this one the same shortcut with Alt, as in `aria-keyshortcuts="Mod+Shift+C"` and `"Mod+Alt+Shift+C"`. To list both commands, remove `alternate`"#.into(),
+                        message: r#"A command with `alternate` replaces the button directly before it while Option is held. Put both in the same menu, give that button one shortcut, and give this one the same shortcut with Alt, as in `aria-keyshortcuts="Mod+Shift+C"` and `"Mod+Alt+Shift+C"`. For directional keys, use `Physical+` on both shortcuts or neither. To list both commands, remove `alternate`"#.into(),
                         span: (attrs.iter().rev())
                             .find(|a| a.name == "-exact-menu")
                             .map_or(node.span(), |a| a.span),

@@ -438,6 +438,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "handlers.event.scrollsnapchange" => "The web, standalone iOS apps, macOS and Android report which element a scroller came to rest on. Here, keep the offset that `scroll` reports and work out the element from the width of a card and the gap in `scrollend`.",
         "handlers.event.pinch" | "handlers.event.pinchrelease" => "The web, Android, iOS and macOS report a pinch. Here, put buttons beside it that run the same action.",
         "stdlib.elementFromPoint" | "stdlib.elementsFromPoint" => "Only the web, Android and Linux answer what is under a point. Put the handler on each element that can be under it, or compare the point with `frame(id)`.",
+        "style.overscroll_behavior_x" | "style.overscroll_behavior_y" => "Leave it out for this host. Only the web takes `overscroll-behavior-x`, and only the web and macOS take `overscroll-behavior-y`. To keep it there, put the style in a file that a `use` line reads `by platform`.",
         "command.format" => FORMAT_REPAIR,
         "command.motion" => exact_core_link::MOTION_REPAIR,
         "command.motion.then" => exact_core_link::MOTION_THEN_REPAIR,
@@ -797,12 +798,12 @@ pub(super) fn push_admission_missing(
                 false => hint,
             };
             let what = match names.as_str() {
-                "" => format!("`{key}` ({uses})"),
+                "" => format!("`{}` ({uses})", contract::written_name(key)),
                 _ if computed => format!("a computed {names} (`{key}`, {uses})"),
                 _ if key.starts_with("value.") => format!("this value of {names} (`{key}`, {uses})"),
                 _ => format!("{names} (`{key}`, {uses})"),
             };
-            let mut msg = format!("{host} host does not admit {what}");
+            let mut msg = format!("The {host} host does not take {what}");
             if let Some(h) = &hint {
                 msg.push_str("; fix: ");
                 msg.push_str(h);

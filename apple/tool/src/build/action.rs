@@ -79,19 +79,22 @@ pub fn embedded_delegate(source: &Path, out: &Path) -> std::result::Result<PathB
 /// and apple/include directories on the header search path.
 #[derive(Debug, Default)]
 pub struct EmbeddedSwift {
+    /// Bundle files keyed by the path the presenter reads.
+    pub resources: BTreeMap<String, Vec<u8>>,
     pub sources: Vec<PathBuf>,
     pub defines: Vec<String>,
+    /// Pass these arguments to rustc for the session that writes this scene.
+    pub rustflags: Vec<&'static str>,
 }
 
 impl EmbeddedSwift {
-    /// Both targets hand off Swift sources without provider archives or bundle data.
+    /// Both targets leave the entry point and native providers to the host.
     pub fn check_inputs(app: &Path, plan: &exact_plan::Plan) -> std::result::Result<(), String> {
         let unsupported = [
-            app_code::file(app).map(|_| "app.rs"),
+            app_code::file(app).map(|_| app_code::file_name_in(app)),
             app.join("delivery.json")
                 .is_file()
                 .then_some("delivery.json"),
-            exact_apple_stamp::vectors::needed(plan).then_some("svg or template images"),
             exact_core_plan::clipboard_writer_required(plan).then_some("copyText or copyImage"),
             exact_module_schema::local::provider_ids(plan).next(),
         ];
@@ -101,6 +104,18 @@ impl EmbeddedSwift {
             ));
         }
         Ok(())
+    }
+
+    /// A supplied module must answer the plan's calls even when the app owns the session.
+    pub fn read_bytecode(
+        path: &Path,
+        plan: &exact_plan::Plan,
+    ) -> std::result::Result<Vec<u8>, String> {
+        let bytes = fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        exact_js_ibex::IbexAppCarrier::verify_sending_and_keeping(plan, &bytes, &[]).map_err(
+            |e| format!("Rebuild app.ibc or remove it to answer calls in the host. {e}"),
+        )?;
+        Ok(bytes)
     }
 
     pub(super) fn finish(
@@ -124,6 +139,7 @@ impl EmbeddedSwift {
         bridge += "#include \"Session.h\"\n#include \"Links.h\"\n#include \"Clock.h\"\n";
         fs::write(out.join("EmbeddedBridge.h"), bridge)?;
         self.sources = sources;
+        self.rustflags = own.config.embedded_rustflags();
         self.defines = selected(
             swift_link::host_defines(hooks, flags)
                 .into_iter()
@@ -136,6 +152,56 @@ impl EmbeddedSwift {
         .map(str::to_owned)
         .collect();
         Ok(())
+    }
+
+    pub fn bundle_resources(
+        plan: &exact_plan::Plan,
+        map: Option<&contract::SourceMap>,
+        documents: Vec<(usize, String)>,
+    ) -> std::result::Result<BTreeMap<String, Vec<u8>>, String> {
+        use exact_apple_stamp::drag_files::{drag_reads, needs_drag_reads};
+        let mut files = BTreeMap::new();
+        for (key, body) in documents {
+            files.insert(format!("WebViews/{key}.html"), body.into_bytes());
+        }
+        if needs_drag_reads(plan) {
+            let map = map.ok_or("Use embedded_swift_mapped to check file drag grants.")?;
+            let reads = drag_reads(plan, map)?;
+            files.insert(
+                "ExactDragReads.json".into(),
+                serde_json::to_vec(&reads).map_err(|e| e.to_string())?,
+            );
+        }
+        Ok(files)
+    }
+
+    /// Publish a new directory only after link generation succeeds. Library
+    /// callers can also supply their own build directory with assets in place.
+    pub fn generate<E: From<String>>(
+        out: &Path,
+        build: impl FnOnce(&Path) -> std::result::Result<Self, E>,
+    ) -> std::result::Result<Self, E> {
+        let io = |e: std::io::Error| format!("generate {}: {e}", out.display());
+        let out = std::path::absolute(out).map_err(io)?;
+        if out.is_dir() {
+            return build(&out);
+        }
+        let parent = out
+            .parent()
+            .ok_or_else(|| "Choose a new output directory".to_string())?;
+        fs::create_dir_all(parent).map_err(io)?;
+        let stage = tempfile::tempdir_in(parent).map_err(io)?;
+        let mut inputs = build(stage.path())?;
+        for path in &mut inputs.sources {
+            if let Ok(relative) = path.strip_prefix(stage.path()) {
+                *path = out.join(relative);
+            }
+        }
+        if out.symlink_metadata().is_ok() {
+            return Err(format!("{} already exists", out.display()).into());
+        }
+        fs::rename(stage.path(), &out).map_err(io)?;
+        Ok(inputs)
     }
 }
 
@@ -152,6 +218,7 @@ pub fn embedded_swift(
 
 /// Select the UIKit presenters for a checked plan and the SDK used to link it.
 /// The caller owns the session, launch, appLinks, transport and final link.
+/// With no app.ts or app.ibc, that session must answer app-source calls.
 pub fn embedded_swift_for_sdk(
     app_dir: &Path,
     compiled: (exact_plan::Plan, contract::SourceMap),
@@ -159,22 +226,27 @@ pub fn embedded_swift_for_sdk(
     sdk: &str,
 ) -> Result<EmbeddedSwift> {
     EmbeddedSwift::check_inputs(app_dir, &compiled.0)?;
-    let mut swift = EmbeddedSwift::default();
-    build_at(
-        Options::release(false),
-        ("embedded", &app_dir.join("app.contract")),
-        false,
-        false,
-        None,
-        BuildAction::Embed {
-            compiled: Some(Box::new(compiled)),
-            sdk,
-            out,
-            swift: &mut swift,
-        },
-        None,
-    )?;
-    Ok(swift)
+    if !sdk.is_empty() {
+        super::paths::sdk_version(sdk)?;
+    }
+    EmbeddedSwift::generate(out, |out| {
+        let mut swift = EmbeddedSwift::default();
+        build_at(
+            Options::release(false),
+            ("embedded", &app_dir.join("app.contract")),
+            false,
+            false,
+            None,
+            BuildAction::Embed {
+                compiled: Some(Box::new(compiled)),
+                sdk,
+                out,
+                swift: &mut swift,
+            },
+            None,
+        )?;
+        Ok(swift)
+    })
 }
 
 #[test]

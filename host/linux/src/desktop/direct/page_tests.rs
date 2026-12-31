@@ -1153,6 +1153,35 @@ fn a_hidden_control_outside_a_group_keeps_the_focus() {
 }
 
 #[test]
+fn radio_arrows_press_once_and_leave_other_buttons_their_keys_on_wayland() {
+    let mut window = Window::open(crate::desktop::groups::RADIOS, 1);
+    window.host.window_focus(true);
+    window.host.focus(window.find("Before"));
+    let pressed = |window: &mut Window, log: &str| {
+        while !window.host.frame.controls.iter().any(|c| c.title == log) {
+            window.next();
+        }
+    };
+    window.key("Tab");
+    assert_eq!(window.host.focused, window.find("B"));
+    window.key("Right");
+    pressed(&mut window, "Picked A");
+    assert_eq!(window.host.focused, window.find("A"));
+    for (key, label) in [
+        ("Tab", "More"),
+        ("shift+Tab", "A"),
+        ("Tab", "More"),
+        ("Down", "C"),
+    ] {
+        window.key(key);
+        assert_eq!(window.host.focused, window.find(label), "{key}");
+    }
+    window.key("Right");
+    pressed(&mut window, "Picked A D");
+    assert_eq!(window.host.focused, window.find("D"));
+}
+
+#[test]
 fn keys_move_in_groups_on_wayland() {
     let mut window = Window::open(crate::desktop::groups::EXAMPLE, 1);
     window.host.window_focus(true);
