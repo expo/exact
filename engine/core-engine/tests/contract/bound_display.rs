@@ -601,3 +601,50 @@ component Repro:
         assert!(engine.deadline().is_none());
     }
 }
+
+#[test]
+fn apple_visibility_keyframes_without_opacity_observe_delay_and_launch_preferences() {
+    let plan = contract::compile(
+        r#"keyframes hide:
+  from visibility="visible"
+  to visibility="hidden"
+component App:
+  view:
+    column:
+      text "x" testId="label" animation="hide 600ms 100ms both"
+"#,
+    )
+    .unwrap();
+    for mac in [false, true] {
+        for reduced in [false, true] {
+            let mut engine =
+                exact_core_engine::CoreEngine::selected(&plan, 1, host(VIEWPORT), apple_scene(mac))
+                    .unwrap();
+            engine.resize_preferences(u32::from(reduced));
+            engine.open("/").unwrap();
+            let mut scene = Snapshot::default();
+            super::present(&mut engine, &mut scene);
+            let label = super::find(&mut engine, "label").unwrap();
+            if !reduced {
+                assert_eq!(engine.deadline().unwrap().at_ms, 700.);
+                for ms in [99., 1., 1., 598., 1.] {
+                    assert!(scene.row::<Text>(label).is_some());
+                    assert_eq!(
+                        engine.post(Event::Clock { by_ms: Some(ms) }),
+                        Verdict::Queued
+                    );
+                    assert_eq!(engine.run(), Verdict::Accepted);
+                    if let Some(revision) = engine.take_revision().unwrap() {
+                        scene.apply(&revision).unwrap();
+                        assert_eq!(
+                            engine.acknowledge(super::receipt(revision.header)),
+                            Verdict::Accepted
+                        );
+                    }
+                }
+            }
+            assert!(scene.row::<Text>(label).is_none());
+            assert!(engine.deadline().is_none());
+        }
+    }
+}

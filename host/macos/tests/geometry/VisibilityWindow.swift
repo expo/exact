@@ -13,6 +13,7 @@ extension ExactMacAppDelegate {
       }
     }
     until { view("settings") != nil }
+    precondition(view("tip")?.isAccessibilityElement() == true)
     let front = view("settings")!
     let frame = front.convert(front.bounds, to: host)
     let neighbour = view("count")!.frame

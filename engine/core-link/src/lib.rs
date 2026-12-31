@@ -366,11 +366,12 @@ fn link_product<const EMIT: bool>(
     }
     native::require_presenters(p, native_target)?;
     let any = matches!(reach, Reach::Expressions | Reach::Development);
-    let visible = matches!(
-        host,
-        AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::AndroidCanvas
-    ) && exact_core_plan::visibility::selected(used)
-        && canvas_visibility(p);
+    let visible = exact_core_plan::visibility::selected(used)
+        && match host {
+            AdmissionHost::UIKit | AdmissionHost::AppKit => apple_visibility(p),
+            AdmissionHost::AndroidCanvas => canvas_visibility(p),
+            _ => false,
+        };
     let session = visible
         || reach == Reach::Expressions
         || exact_core_plan::needs_session(p, used, base_links.opcodes);
@@ -940,11 +941,12 @@ fn link_product<const EMIT: bool>(
     Ok((out, uses_data, property_mask))
 }
 
+pub fn apple_visibility(plan: &Plan) -> bool {
+    exact_core_plan::visibility::fades(plan) || canvas_visibility(plan)
+}
+
 /// Literal measurement boxes already hide through the passive text projection.
 pub fn canvas_visibility(plan: &Plan) -> bool {
-    if exact_core_plan::visibility::fades(plan) {
-        return true;
-    }
     let mut index = Default::default();
     let mounts: exact_core_plan::Mounts<'_> = exact_core_plan::Mounts::new(plan, &mut index);
     let leaf = exact_core_plan::leaf_test(plan);

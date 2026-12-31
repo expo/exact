@@ -536,11 +536,14 @@ component Repro:
                 .replace(" visibility=\"visible\"", ""),
         )
         .unwrap();
-        let links = emit(&plain, false, false, true, false).unwrap();
+        let mut links = emit(&plain, false, false, true, false).unwrap();
         assert!(!links.contains(exact_plan::code_links::VISIBILITY_KEYFRAMES));
+        crate::enable_plan_updates(&mut links);
+        assert!(links.contains(exact_plan::code_links::VISIBILITY_KEYFRAMES));
         for bad in ["both paused", "both infinite", "both steps(2)"] {
             let refused = contract::compile(&source.replace("both", bad)).unwrap();
             assert!(emit(&refused, false, false, true, false).is_err());
         }
     }
+    assert!(!crate::canvas_visibility(&plan));
 }

@@ -53,6 +53,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let filters = links.styles.and_then(|s| s.paint?.filter);
     let uikit = native_tables::uikit_scene(host, links.style_column);
     let apple = uikit || host == AppKit;
+    let desktop_motion = host == AdmissionHost::Gtk || links.windows_display();
     let words = SELECT & PROPERTY_WORDS != 0;
     #[cfg(not(exact_core_no_std))]
     let native = !links.native.is_some_and(|t| t.style_snapshot);
@@ -473,7 +474,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                         && match host {
                             AndroidCanvas => presentation::carries(p, &b),
                             // These hosts read the text that the mounted node has.
-                            _ if host == AdmissionHost::Gtk || links.windows_display() => {
+                            _ if desktop_motion => {
                                 code::binding_closed_values(p, &b, |_| Some(())).is_some()
                             }
                             _ => false,
@@ -536,7 +537,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             && style_selection::percent_block_offset::<SELECT>(p, &b, styles);
         c.reverse_scroll =
             styled && b.is_style(StyleId::FlexDirection) && sites::reverses_scroll(p, &b);
-        c.node_check |= visibility::fade(p, &b).is_some()
+        c.node_check |= (!desktop_motion && visibility::fade(p, &b).is_some())
             || c.reverse_scroll
             || c.check_press_target
             || (apple && cfg!(exact_visibility_motion) && visibility::timed_binding(p, &b))
@@ -1264,7 +1265,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             // The check of drawings above has named a transition inside an SVG.
             #[cfg(not(exact_core_no_std))]
             let apple = apple && !sites::in_svg(&n);
-            if visibility::fade(p, &b).is_some()
+            if !desktop_motion
+                && visibility::fade(p, &b).is_some()
                 && (!apple
                     || !links.columns.is_some_and(ColumnLink::projects_visibility)
                     || !apple_visibility(node_id)
