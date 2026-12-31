@@ -21,6 +21,7 @@ internal class ExactWorldPostQueue {
         worldHost: ExactWorldHost,
         scheduleRetry: () -> Unit,
     ) {
+        worldHost.turned(sessionHandle)
         var backpressured = false
         while (pending.isNotEmpty()) {
             val (target, body) = pending.first()
@@ -36,9 +37,7 @@ internal class ExactWorldPostQueue {
                 }
                 else -> {
                     Log.e("Exact", "world postMessage refused (world closed): target=$target")
-                    pending.clear()
-                    backpressured = true
-                    break
+                    pending.removeFirst()
                 }
             }
         }
@@ -64,7 +63,6 @@ internal class ExactWorldPostQueue {
                     }
                     else -> {
                         Log.e("Exact", "world postMessage refused (world closed): target=${msg[0]}")
-                        backpressured = true
                     }
                 }
             }

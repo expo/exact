@@ -160,6 +160,7 @@ object AndroidHybridRegressionTest {
         ImageEventsTest.run()
         ImageRoomTest.run()
         testWorldHostDistinguishesUnattachedFromClosed()
+        testWorldPostStaysWithItsGeneration()
         testFocusScopeAndCoverDetection()
         testScrollReportAxis()
         testLeftwardScroll()
@@ -842,6 +843,26 @@ object AndroidHybridRegressionTest {
         requireHybridEquals(null, flight.nextUnprocessedOrComplete(processed), "completes once drained")
         val k3 = ImageCacheKey(url, 512, 512, 0)
         requireHybridEquals(false, flight.addDemand(k3, HTTP_PRIORITY_HIGH), "completed flight rejects k3 so caller starts new flight")
+    }
+
+    private fun testWorldPostStaysWithItsGeneration() {
+        val host = ExactWorldHost()
+        fun show(generation: Int) {
+            val rows = ByteBuffer.allocate(50).order(ByteOrder.LITTLE_ENDIAN)
+            fun canvas(node: Int, gen: Int, name: String) {
+                rows.putInt(node).putInt(gen).putInt(name.length).put(name.toByteArray()).putInt(0).putInt(0)
+            }
+            canvas(1, 1, "world")
+            canvas(2, generation, "other")
+            host.show(rows.array())
+        }
+        show(1)
+        requireHybridEquals(ExactWorldHost.POST_FULL, host.postMessage("other", "tap"), "second canvas awaits attach")
+        show(2)
+        requireHybridEquals(ExactWorldHost.POST_CLOSED, host.postMessage("other", "tap"), "replacement cannot take the tap")
+        requireHybridEquals(ExactWorldHost.POST_FULL, host.postMessage("world", "tap"), "first canvas awaits attach")
+        show(3)
+        requireHybridEquals(ExactWorldHost.POST_FULL, host.postMessage("world", "tap"), "first canvas keeps its tap")
     }
 
     private fun testWorldHostDistinguishesUnattachedFromClosed() {

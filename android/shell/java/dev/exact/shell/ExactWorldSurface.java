@@ -33,6 +33,7 @@ public class ExactWorldSurface implements SurfaceHolder.Callback, InputManager.I
         void onReady();
         void onFailure(String message);
         void onRecord(String json);
+        default void onTouch(MotionEvent event) {}
     }
 
     private static native long nativeOpen(
@@ -92,6 +93,18 @@ public class ExactWorldSurface implements SurfaceHolder.Callback, InputManager.I
         open(game);
     }
 
+    /** Keep the original game's saves when a page adds another canvas. */
+    public ExactWorldSurface(Activity activity, String game, String canvas, Listener listener) {
+        this(activity, listener);
+        java.io.File files = activity.getFilesDir();
+        if (!canvas.equals("world")) {
+            String key = java.util.Base64.getUrlEncoder().withoutPadding()
+                    .encodeToString(canvas.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            files = new java.io.File(files, "canvas-" + key);
+        }
+        open(game, files);
+    }
+
     ExactWorldSurface(Activity activity, Listener listener) {
         this.activity = activity;
         this.listener = listener;
@@ -101,9 +114,13 @@ public class ExactWorldSurface implements SurfaceHolder.Callback, InputManager.I
     }
 
     final void open(String game) {
+        open(game, activity.getFilesDir());
+    }
+
+    private void open(String game, java.io.File files) {
         synchronized (handleLock) {
             this.handle = nativeOpen(
-                    this, game, activity.getAssets(), activity.getFilesDir().getAbsolutePath());
+                    this, game, activity.getAssets(), files.getAbsolutePath());
             if (handle != 0) inputs.registerInputDeviceListener(this, null);
         }
     }
@@ -116,8 +133,10 @@ public class ExactWorldSurface implements SurfaceHolder.Callback, InputManager.I
                 return false;
             }
             synchronized (handleLock) {
-                return !destroyed && ready && handle != 0 && nativeTouch(handle, event);
+                if (destroyed || !ready || handle == 0 || !nativeTouch(handle, event)) return false;
             }
+            listener.onTouch(event);
+            return true;
         });
         if (Build.VERSION.SDK_INT >= 30) {
             view.setOnApplyWindowInsetsListener((surface, insets) -> {

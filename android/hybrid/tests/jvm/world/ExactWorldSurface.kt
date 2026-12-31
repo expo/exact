@@ -10,13 +10,14 @@ import android.widget.FrameLayout
 
 /** The JVM has no SurfaceView or sensor service. Only the hardware answer is used. */
 class ExactWorldSurface(private val sensor: Boolean) {
-    constructor(activity: Activity, game: String, listener: Listener) : this(false)
+    constructor(activity: Activity, game: String, canvas: String, listener: Listener) : this(false)
     fun accelerometerAvailable(): Boolean? = sensor
 
     interface Listener {
         fun onReady()
         fun onFailure(message: String)
         fun onRecord(json: String)
+        fun onTouch(event: MotionEvent)
     }
     companion object {
         const val POST_ACCEPTED = 0

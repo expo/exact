@@ -6,9 +6,24 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 internal const val EXACT_NATIVE_VIEWS_ENABLED = false
-class ExactCanvasView { var passThroughUnclaimedTouches = false }
-class SceneState
-class SceneNode
+class ExactCanvasView {
+    var passThroughUnclaimedTouches = false
+    val scene = SceneState()
+    val density = 1f
+    val x = 0f
+    val y = 0f
+    fun gestureTransform(id: Int) = Unit
+}
+class SceneState { val nodes = emptyMap<Int, SceneNode>() }
+class SceneNode(val generation: Int, val shownWidth: Float, val shownHeight: Float)
+class FieldPlacement {
+    val scale = 1f
+    val scaleY = 1f
+    val x = 0f
+    val y = 0f
+    val alpha = 1f
+    fun resolve(scene: SceneState, node: SceneNode, root: Int, d: Float, transform: (Int) -> Unit) = false
+}
 class KeyCanvas
 interface MotionOwner
 
