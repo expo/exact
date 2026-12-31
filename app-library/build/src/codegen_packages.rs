@@ -1310,6 +1310,36 @@ mod tests {
         assert!(all_bld.contains("pub struct BarcodeScanner_DetectedBarcode"));
         assert!(all_bld.contains("pub struct Vision_DetectedBarcode"));
 
+        // Verify the generated C++ header for ALL 31 packages passes clang++ -std=c++20 -Werror.
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap();
+        let cpp_tmp = tempfile::tempdir().unwrap();
+        let all_c = render_packages_c(&all).unwrap();
+        fs::write(cpp_tmp.path().join("exact_packages.h"), &all_c).unwrap();
+        fs::write(cpp_tmp.path().join("exact_packages.hpp"), &all_cpp).unwrap();
+        let cpp_probe = cpp_tmp.path().join("probe.cpp");
+        fs::write(&cpp_probe, "#include \"exact_packages.hpp\"\n").unwrap();
+        let cpp_status = std::process::Command::new("clang++")
+            .args(["-std=c++20", "-Wall", "-Wextra", "-Werror", "-fsyntax-only"])
+            .arg("-I")
+            .arg(cpp_tmp.path())
+            .arg("-I")
+            .arg(root.join("app-library/abi/include"))
+            .arg("-I")
+            .arg(root.join("app-library/c"))
+            .arg("-I")
+            .arg(root.join("app-library/cpp"))
+            .arg(&cpp_probe)
+            .status()
+            .unwrap();
+        assert!(
+            cpp_status.success(),
+            "generated exact_packages.hpp for all 31 packages failed clang++ -std=c++20 -Werror"
+        );
+
         // Verify scanner picks up C++, Zig (including import alias), Laser S, and Blood.
         let tmp = tempfile::tempdir().unwrap();
         fs::write(

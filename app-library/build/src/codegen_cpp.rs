@@ -994,7 +994,18 @@ fn emit_exports(out: &mut String, ir: &AppIr, export: &ExportDecl) {
         .collect();
     for s in &pruned_sources {
         let method = cpp_ident(&s.name);
-        let ret_ty = if let Some(tbl) = &s.ret_table {
+        let item_ty = if let Some(st) = &s.stream {
+            if st.is_bytes {
+                "exact::Bytes".to_owned()
+            } else if let Some(tbl) = &s.ret_table {
+                format!("exact::Table<{}>", cpp_ident(&tbl.name))
+            } else {
+                s.ret
+                    .as_ref()
+                    .map(cpp_type)
+                    .unwrap_or_else(|| "exact::Unit".into())
+            }
+        } else if let Some(tbl) = &s.ret_table {
             format!("exact::Table<{}>", cpp_ident(&tbl.name))
         } else {
             s.ret
@@ -1002,7 +1013,7 @@ fn emit_exports(out: &mut String, ir: &AppIr, export: &ExportDecl) {
                 .map(cpp_type)
                 .unwrap_or_else(|| "exact::Unit".into())
         };
-        let param_tys: Vec<String> = s
+        let mut param_tys: Vec<String> = s
             .params
             .iter()
             .map(|p| match &p.kind {
@@ -1012,6 +1023,16 @@ fn emit_exports(out: &mut String, ir: &AppIr, export: &ExportDecl) {
                 }
             })
             .collect();
+        let ret_ty = if let Some(st) = &s.stream {
+            let wrap = match st.mode {
+                crate::ir::StreamMode::Latest => "exact::Stream",
+                crate::ir::StreamMode::Every => "exact::EveryStream",
+            };
+            param_tys.push(format!("{wrap}<{item_ty}>"));
+            "void".to_owned()
+        } else {
+            item_ty
+        };
         let _ = writeln!(
             out,
             "        if (false) {{ exact::Task<{ret_ty}> (APP_TY::*chk_)({}) = &APP_TY::{method}; (void)chk_; }} \\",
@@ -1103,14 +1124,41 @@ fn emit_source_dispatch_arm(out: &mut String, s: &SourceIr) {
             }
         }
     }
-    let _ = writeln!(
-        out,
-        "            exact::Task<{ret_ty}> task = app->{method}({}); \\\n\
-         \x20           exact::detail::run_call_task<{ret_ty}>(call, std::move(task)); \\\n\
-         \x20           return true; \\\n\
-         \x20       }} \\",
-        call_args.join(", ")
-    );
+    if let Some(st) = &s.stream {
+        let item_ty = if st.is_bytes {
+            "exact::Bytes".to_owned()
+        } else if let Some(tbl) = &s.ret_table {
+            format!("exact::Table<{}>", cpp_ident(&tbl.name))
+        } else {
+            s.ret
+                .as_ref()
+                .map(cpp_type)
+                .unwrap_or_else(|| "exact::Unit".into())
+        };
+        let (mode_const, handle_ty) = match st.mode {
+            crate::ir::StreamMode::Latest => ("EXACT_STREAM_LATEST", "exact::Stream"),
+            crate::ir::StreamMode::Every => ("EXACT_STREAM_EVERY", "exact::EveryStream"),
+        };
+        call_args.push(format!("{handle_ty}<{item_ty}>(st_)"));
+        let _ = writeln!(
+            out,
+            "            auto *st_ = exact::detail::open_stream_state(call, {mode_const}); \\\n\
+             \x20           exact::Task<void> task = app->{method}({}); \\\n\
+             \x20           exact::detail::run_stream_task(call, std::move(task), st_); \\\n\
+             \x20           return true; \\\n\
+             \x20       }} \\",
+            call_args.join(", ")
+        );
+    } else {
+        let _ = writeln!(
+            out,
+            "            exact::Task<{ret_ty}> task = app->{method}({}); \\\n\
+             \x20           exact::detail::run_call_task<{ret_ty}>(call, std::move(task)); \\\n\
+             \x20           return true; \\\n\
+             \x20       }} \\",
+            call_args.join(", ")
+        );
+    }
 }
 
 fn emit_direct_macro(out: &mut String, ir: &AppIr, has_sources: bool) {

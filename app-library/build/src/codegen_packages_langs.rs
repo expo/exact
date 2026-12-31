@@ -61,17 +61,27 @@ fn lower_camel(name: &str) -> String {
 // C++20: exact_packages.hpp
 // ============================================================================
 
-fn cpp_pkg_ty(ty: &WireType) -> String {
+fn cpp_pkg_ty_in(ty: &WireType, qual: Option<&str>) -> String {
     match ty {
         WireType::Unit => "exact::Unit".into(),
         WireType::Bool => "bool".into(),
         WireType::Number => "double".into(),
         WireType::String => "std::string".into(),
         WireType::Bytes => "std::vector<uint8_t>".into(),
-        WireType::Named(name) => cpp_ident(&type_name(name)),
-        WireType::Option(inner) => format!("std::optional<{}>", cpp_pkg_ty(inner)),
-        WireType::List(inner) => format!("std::vector<{}>", cpp_pkg_ty(inner)),
+        WireType::Named(name) => {
+            let id = cpp_ident(&type_name(name));
+            match qual {
+                Some(ns) => format!("{ns}::{id}"),
+                None => id,
+            }
+        }
+        WireType::Option(inner) => format!("std::optional<{}>", cpp_pkg_ty_in(inner, qual)),
+        WireType::List(inner) => format!("std::vector<{}>", cpp_pkg_ty_in(inner, qual)),
     }
+}
+
+fn cpp_pkg_ty(ty: &WireType) -> String {
+    cpp_pkg_ty_in(ty, None)
 }
 
 /// Renders `exact_packages.hpp` for C++20 app code, emitting ONLY used packages (P9).
@@ -177,6 +187,13 @@ fn emit_cpp_package(out: &mut String, pkg: &ParsedPackage) {
         out.push_str("    }\n    return exact_str_make_(\"\", 0u);\n}\n");
         let _ = writeln!(
             out,
+            "inline std::string_view as_str({cname} v) noexcept {{\n\
+             \x20   exact_str s = exact_pkg_enum_str_(v);\n\
+             \x20   return {{ s.data, s.len }};\n\
+             }}"
+        );
+        let _ = writeln!(
+            out,
             "inline bool exact_pkg_enum_parse_(exact_str s, {cname} *out) noexcept {{"
         );
         for (vn, wire) in &pairs {
@@ -218,12 +235,10 @@ fn emit_cpp_package(out: &mut String, pkg: &ParsedPackage) {
              }};"
         );
     }
+    let pkg_ns = format!("exact::packages::{mod_name}");
     for sname_raw in &shape_order {
         let fields = &pkg.shapes[sname_raw];
-        let qn = format!(
-            "exact::packages::{mod_name}::{}",
-            cpp_ident(&type_name(sname_raw))
-        );
+        let qn = format!("{pkg_ns}::{}", cpp_ident(&type_name(sname_raw)));
         let _ = writeln!(
             out,
             "template <> struct PkgCodec<{qn}> {{\n\
@@ -234,7 +249,7 @@ fn emit_cpp_package(out: &mut String, pkg: &ParsedPackage) {
         );
         for f in fields {
             let fn_id = cpp_ident(&field_name(&f.wire_name));
-            let fty = cpp_pkg_ty(&f.ty);
+            let fty = cpp_pkg_ty_in(&f.ty, Some(&pkg_ns));
             let _ = writeln!(
                 out,
                 "        if (!PkgCodec<{fty}>::write(w, views, v.{fn_id})) return false;"
@@ -252,7 +267,7 @@ fn emit_cpp_package(out: &mut String, pkg: &ParsedPackage) {
         );
         for f in fields {
             let fn_id = cpp_ident(&field_name(&f.wire_name));
-            let fty = cpp_pkg_ty(&f.ty);
+            let fty = cpp_pkg_ty_in(&f.ty, Some(&pkg_ns));
             let _ = writeln!(
                 out,
                 "        if (!PkgCodec<{fty}>::read(rt, r, views, &out->{fn_id})) return false;"

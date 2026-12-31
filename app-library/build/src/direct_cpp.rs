@@ -124,12 +124,104 @@ pub(crate) fn parse_cpp_export_header(text: &str) -> Result<ExportDecl, String> 
         );
     }
 
+    let stream_sources = detect_cpp_stream_sources(text, &sources);
     Ok(ExportDecl {
         app_type,
         sources,
         direct,
-        ..Default::default()
+        stream_sources,
     })
+}
+
+/// Scans `app.cpp` for exported source methods whose trailing parameter is `exact::Stream<T>` or
+/// `exact::EveryStream<T>` (same semantics as Rust's `detect_rust_stream_sources`).
+fn detect_cpp_stream_sources(
+    app_cpp: &str,
+    sources: &[String],
+) -> std::collections::BTreeMap<String, crate::ir::StreamSourceIr> {
+    let mut found = std::collections::BTreeMap::new();
+    if sources.is_empty() {
+        return found;
+    }
+    let clean = strip_cpp_comments_and_strings(app_cpp);
+    let bytes = clean.as_bytes();
+    for src in sources {
+        let method = crate::codegen_cpp::cpp_ident(src);
+        let mut i = 0usize;
+        let mut brace_depth = 0usize;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'{' => {
+                    brace_depth += 1;
+                    i += 1;
+                }
+                b'}' => {
+                    brace_depth = brace_depth.saturating_sub(1);
+                    i += 1;
+                }
+                _ if brace_depth == 1 && clean[i..].starts_with(&method) => {
+                    let before_ok = i == 0
+                        || !(bytes[i - 1].is_ascii_alphanumeric()
+                            || bytes[i - 1] == b'_'
+                            || bytes[i - 1] == b':');
+                    let after = i + method.len();
+                    let after_ok = after < bytes.len()
+                        && !(bytes[after].is_ascii_alphanumeric() || bytes[after] == b'_');
+                    if before_ok && after_ok {
+                        let mut j = after;
+                        while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                            j += 1;
+                        }
+                        if j < bytes.len() && bytes[j] == b'(' {
+                            let params_start = j + 1;
+                            let mut depth = 1usize;
+                            j += 1;
+                            while j < bytes.len() && depth > 0 {
+                                if bytes[j] == b'(' {
+                                    depth += 1;
+                                } else if bytes[j] == b')' {
+                                    depth -= 1;
+                                }
+                                j += 1;
+                            }
+                            if depth == 0 {
+                                let params_raw = &clean[params_start..j - 1];
+                                let parts = split_top_level(params_raw, ',');
+                                if let Some(last) = parts.last() {
+                                    let compact = compact_type(&strip_param_name(last));
+                                    if let Some(info) = classify_cpp_stream_param(&compact) {
+                                        found.insert(src.clone(), info);
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    i += 1;
+                }
+                _ => i += 1,
+            }
+        }
+    }
+    found
+}
+
+fn classify_cpp_stream_param(compact: &str) -> Option<crate::ir::StreamSourceIr> {
+    if let Some(inner) = strip_wrapper(compact, &["exact::EveryStream<", "EveryStream<"]) {
+        let is_bytes = inner == "exact::Bytes" || inner == "Bytes";
+        return Some(crate::ir::StreamSourceIr {
+            mode: crate::ir::StreamMode::Every,
+            is_bytes,
+        });
+    }
+    if let Some(inner) = strip_wrapper(compact, &["exact::Stream<", "Stream<"]) {
+        let is_bytes = inner == "exact::Bytes" || inner == "Bytes";
+        return Some(crate::ir::StreamSourceIr {
+            mode: crate::ir::StreamMode::Latest,
+            is_bytes,
+        });
+    }
+    None
 }
 
 /// Parses C++20 direct function definitions named in `export.direct` from `app_cpp`.

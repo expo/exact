@@ -575,7 +575,7 @@ struct PromiseBase {
     uint64_t call_id = EXACT_SESSION;
     std::coroutine_handle<> continuation{};
     PromiseBase *propagate_to = nullptr;
-    void (*on_done)(void *) = nullptr;
+    std::coroutine_handle<> (*on_done)(void *) = nullptr;
     void *done_ctx = nullptr;
     std::optional<Error> error{};
     bool fatal = false;
@@ -589,8 +589,7 @@ struct PromiseBase {
             auto fn = on_done;
             void *ctx = done_ctx;
             on_done = nullptr;
-            fn(ctx);
-            return std::noop_coroutine();
+            return fn(ctx);
         }
         if ((error || fatal) && propagate_to) {
             if (fatal) propagate_to->mark_fatal();
@@ -813,8 +812,19 @@ struct Reply {
     template <class T> Result<T> json() const { return json::decode<T>(text()); }
 };
 
+class Request;
+namespace detail_net {
+struct BodyChannelState;
+struct StreamState;
+uint64_t start_stream(
+    exact_runtime *, uint64_t, const Request &, int, const char *, StreamState *);
+}
+class BodyStream;
 struct SendAwaiter;
 struct TrySendAwaiter;
+struct OpenAwaiter;
+struct SaveToFileAwaiter;
+struct HttpAwaitable;
 
 class Request {
     std::string method_;
@@ -822,14 +832,39 @@ class Request {
     std::vector<Header> headers_;
     std::vector<uint8_t> body_;
     bool has_body_ = false;
+    int body_kind_ = EXACT_HTTP_BODY_NONE;
+    std::string body_file_path_;
+    uint64_t body_file_start_ = 0;
+    bool has_body_file_len_ = false;
+    uint64_t body_file_len_ = 0;
+    detail_net::BodyChannelState *body_stream_ = nullptr;
     bool has_timeout_ = false;
     uint64_t timeout_ms_ = 0;
     std::optional<Error> build_err_;
     friend struct HttpAwaitable;
+    friend struct OpenAwaiter;
+    friend struct SaveToFileAwaiter;
+    friend uint64_t detail_net::start_stream(
+        exact_runtime *, uint64_t, const Request &, int, const char *,
+        detail_net::StreamState *);
 
 public:
     Request(std::string method, std::string url)
         : method_(std::move(method)), url_(std::move(url)) {}
+    Request(const Request &) = delete;
+    Request &operator=(const Request &) = delete;
+    Request(Request &&o) noexcept
+        : method_(std::move(o.method_)), url_(std::move(o.url_)),
+          headers_(std::move(o.headers_)), body_(std::move(o.body_)),
+          has_body_(o.has_body_), body_kind_(o.body_kind_),
+          body_file_path_(std::move(o.body_file_path_)),
+          body_file_start_(o.body_file_start_),
+          has_body_file_len_(o.has_body_file_len_),
+          body_file_len_(o.body_file_len_),
+          body_stream_(std::exchange(o.body_stream_, nullptr)),
+          has_timeout_(o.has_timeout_), timeout_ms_(o.timeout_ms_),
+          build_err_(std::move(o.build_err_)) {}
+    ~Request() noexcept;
 
     Request &&header(std::string_view name, std::string_view value) && {
         headers_.push_back(Header{ std::string(name), std::string(value) });
@@ -846,13 +881,34 @@ public:
             reinterpret_cast<const uint8_t *>(bytes.data()),
             reinterpret_cast<const uint8_t *>(bytes.data()) + bytes.size());
         has_body_ = true;
+        body_kind_ = EXACT_HTTP_BODY_BYTES;
         return std::move(*this);
     }
     Request &&body(const std::vector<uint8_t> &bytes) && {
         body_ = bytes;
         has_body_ = true;
+        body_kind_ = EXACT_HTTP_BODY_BYTES;
         return std::move(*this);
     }
+    Request &&body_file(std::string_view path) && {
+        body_file_path_ = std::string(path);
+        body_file_start_ = 0;
+        has_body_file_len_ = false;
+        body_file_len_ = 0;
+        has_body_ = false;
+        body_kind_ = EXACT_HTTP_BODY_FILE;
+        return std::move(*this);
+    }
+    Request &&body_file_range(std::string_view path, uint64_t start, uint64_t len) && {
+        body_file_path_ = std::string(path);
+        body_file_start_ = start;
+        has_body_file_len_ = true;
+        body_file_len_ = len;
+        has_body_ = false;
+        body_kind_ = EXACT_HTTP_BODY_FILE;
+        return std::move(*this);
+    }
+    Request &&body_stream(BodyStream stream) &&;
     template <class T> Request &&json(const T &v) && {
         auto enc = exact::json::encode(v);
         if (!enc) {
@@ -878,6 +934,7 @@ public:
             reinterpret_cast<const uint8_t *>(s.data()),
             reinterpret_cast<const uint8_t *>(s.data()) + s.size());
         has_body_ = true;
+        body_kind_ = EXACT_HTTP_BODY_BYTES;
         return std::move(*this);
     }
     Request &&timeout_ms(uint64_t ms) && {
@@ -893,83 +950,9 @@ public:
 
     SendAwaiter send() &&;
     TrySendAwaiter try_send() &&;
+    OpenAwaiter open() &&;
+    SaveToFileAwaiter save_to_file(std::string_view path) &&;
 };
-
-struct HttpAwaitable {
-    Request req;
-    bool unwrap_error = true;
-    detail::PromiseBase *parent = nullptr;
-    std::coroutine_handle<> caller{};
-    std::optional<Result<Reply>> outcome{};
-
-    bool await_ready() const noexcept { return false; }
-    std::coroutine_handle<> await_suspend(std::coroutine_handle<> h, detail::PromiseBase *p) {
-        parent = p;
-        caller = h;
-        if (req.build_err_) {
-            outcome = Result<Reply>::err(*req.build_err_);
-            if (unwrap_error) {
-                parent->error = req.build_err_;
-                return parent->complete_or_propagate();
-            }
-            return h;
-        }
-        exact_http_req creq = exact_http_request(req.method_.c_str(), req.url_.c_str());
-        for (const auto &hdr : req.headers_) {
-            exact_http_header_str(
-                &creq, detail::to_exact_str(hdr.name), detail::to_exact_str(hdr.value));
-        }
-        if (req.has_body_) {
-            exact_http_body(&creq, req.body_.data(), req.body_.size());
-        }
-        if (req.has_timeout_) {
-            if (req.timeout_ms_ == 0) exact_http_no_timeout(&creq);
-            else exact_http_timeout_ms(&creq, req.timeout_ms_);
-        }
-        exact_http_send_impl_(p->rt, p->call_id, &creq, &HttpAwaitable::on_reply, nullptr, this);
-        exact_http_req_free(&creq);
-        return std::noop_coroutine();
-    }
-    static void on_reply(exact_call *, const exact_http_reply *r, void *ud) {
-        auto *self = static_cast<HttpAwaitable *>(ud);
-        if (!r->ok) {
-            Error err = Error::code("E_NETWORK", detail::from_exact_str(r->error));
-            if (self->unwrap_error) {
-                self->parent->error = std::move(err);
-                auto next = self->parent->complete_or_propagate();
-                if (next && next != std::noop_coroutine()) next.resume();
-                return;
-            }
-            self->outcome = Result<Reply>::err(std::move(err));
-            self->caller.resume();
-            return;
-        }
-        Reply rep;
-        rep.status = r->status;
-        rep.headers.reserve(r->header_count);
-        for (size_t i = 0; i < r->header_count; i++) {
-            rep.headers.push_back(Header{
-                std::string(r->headers[i].name.data, r->headers[i].name.len),
-                std::string(r->headers[i].value.data, r->headers[i].value.len),
-            });
-        }
-        if (r->body.length > 0 && r->body.data) {
-            rep.body = std::vector<uint8_t>(r->body.data, r->body.data + r->body.length);
-        }
-        self->outcome = Result<Reply>::ok(std::move(rep));
-        self->caller.resume();
-    }
-};
-
-struct SendAwaiter : HttpAwaitable {
-    Reply await_resume() { return outcome->take_value(); }
-};
-struct TrySendAwaiter : HttpAwaitable {
-    Result<Reply> await_resume() { return std::move(*outcome); }
-};
-
-inline SendAwaiter Request::send() && { return SendAwaiter{ { std::move(*this), true } }; }
-inline TrySendAwaiter Request::try_send() && { return TrySendAwaiter{ { std::move(*this), false } }; }
 
 inline Request request(std::string_view method, std::string_view url) {
     return Request(std::string(method), std::string(url));
@@ -1025,13 +1008,13 @@ template <class T> struct JoinAllBase {
         }
         return caller;
     }
-    static void on_child_done(void *ud) {
+    static std::coroutine_handle<> on_child_done(void *ud) {
         auto *self = static_cast<JoinAllBase *>(ud);
         self->remaining--;
         if (self->remaining == 0 && !self->launching) {
-            auto next = self->finish_or_resume_();
-            if (next && next != std::noop_coroutine()) next.resume();
+            return self->finish_or_resume_();
         }
+        return std::noop_coroutine();
     }
 };
 
@@ -1107,13 +1090,13 @@ template <class A, class B> struct JoinPairAwaitable {
         if (pb.error) { parent->error = std::move(*pb.error); return parent->complete_or_propagate(); }
         return caller;
     }
-    static void on_child_done(void *ud) {
+    static std::coroutine_handle<> on_child_done(void *ud) {
         auto *self = static_cast<JoinPairAwaitable *>(ud);
         self->remaining--;
         if (self->remaining == 0 && !self->launching) {
-            auto next = self->finish_or_resume_();
-            if (next && next != std::noop_coroutine()) next.resume();
+            return self->finish_or_resume_();
         }
+        return std::noop_coroutine();
     }
     std::tuple<A, B> await_resume() {
         return std::tuple<A, B>(
@@ -1136,13 +1119,14 @@ inline void spawn(Task<void> task) {
         static void destroy_node(detail::SpawnNode *n) {
             delete reinterpret_cast<Driver *>(n);
         }
-        static void on_done(void *ud) {
+        static std::coroutine_handle<> on_done(void *ud) {
             auto *d = static_cast<Driver *>(ud);
             d->st->unlink_spawn(&d->node);
             auto h = d->node.coro;
             d->node.coro = nullptr;
             if (h) h.destroy();
             delete d;
+            return std::noop_coroutine();
         }
     };
     auto *d = new Driver{ {}, st };
@@ -1169,12 +1153,12 @@ template <class R> struct CallDriver {
     Task<R> task;
     bool finished = false;
 
-    static void on_done(void *ud) {
+    static std::coroutine_handle<> on_done(void *ud) {
         auto *d = static_cast<CallDriver *>(ud);
         auto &p = d->task.raw_handle().promise();
         if (p.fatal) {
             if (auto *st = cpp_state(p.rt)) st->fatal = true;
-            return;
+            return std::noop_coroutine();
         }
         d->finished = true;
         if (p.error) {
@@ -1193,6 +1177,7 @@ template <class R> struct CallDriver {
             exact_buf_free(&b);
         }
         delete d;
+        return std::noop_coroutine();
     }
     static void on_drop(void *ud) {
         auto *d = static_cast<CallDriver *>(ud);
@@ -1300,5 +1285,8 @@ template <class Fn> inline int32_t exact_cpp_try_direct_(Fn &&fn) noexcept {
 
 #define EXACT_EMIT_LIBRARY_CPP_(OPEN_FN, TURN_FN, RELEASE_FN, CLOSE_FN, SRCS, NSRCS, FNNAMES, FNDIGESTS, FNPTRS, NFNS) \
     EXACT_EMIT_LIBRARY_NAMED_(exact_library_cpp, OPEN_FN, TURN_FN, RELEASE_FN, CLOSE_FN, SRCS, NSRCS, FNNAMES, FNDIGESTS, FNPTRS, NFNS)
+
+#include "exact_services.hpp"
+#include "exact_net.hpp"
 
 #endif /* EXACT_APP_HPP */

@@ -237,6 +237,80 @@ EXACT_EXPORT_DIRECT(total);
 
 Uncaught exceptions in a direct function are caught at the boundary and thrown as JavaScript errors in `app.ts`.
 
+## Services, sockets, packages, and streams
+
+`exact_app.hpp` exposes the same host services, streaming HTTP, background transfers, WebSockets, device packages, platform main-thread handles, streams, and resource refresh as [`app.rs`](rust.md), over `exact_services.h`, `exact_net.h`, and generated `exact_packages.hpp` (which emits bindings only for packages your code references):
+
+- **Timers, clock, and randomness:** `co_await exact::sleep(ms)`, `co_await exact::timeout(ms, task)`, `exact::Instant::now()`, `exact::now_ms()`, and `exact::random_bytes(n)` follow `clock +N` in `exact test` and `exact test web`.
+- **App life:** `exact::life::state()` and `co_await exact::life::begin_background_task(name)` (returns an RAII `BackgroundTask` that calls `end()` on destruction).
+- **Secrets and hardware keys:** `exact::secrets::{read, read_string, write, del, read_with, write_with}` and `exact::secrets::keys::{make, public_key, sign, decrypt, agree, del}` require `secret.keep <key>` in `grants` and are refused on the web.
+- **Files and background work:** `exact::files::{dirs, asset, asset_string}`, `exact::files::private_files::{read, read_string, write, remove, list}`, and `exact::background::{availability, register_task, request, unregister}`.
+- **Streaming HTTP, transfers, and WebSockets:** `http::get(url).open()`, `.body_stream(body)` with `http::body_channel()`, `.body_file(path)`, `.body_file_range(path, start, len)`, `.save_to_file(path)`, `exact::http::background_download` / `background_upload` / `transfer_events()`, and `exact::socket::connect(url).protocol(p)`.
+- **Packages, platform handles, streams, and refresh:** include `"exact_packages.hpp"` for typed `exact::packages::<pkg>::*` calls, run synchronous main-thread work with `co_await exact::platform::main_thread([](const exact::platform::Platform &p) { .. })`, push live values with trailing `exact::Stream<T>` / `exact::EveryStream<T>` parameters (and `exact::Bytes`), and wake resources with `exact::refresh(name)` / `exact::refresh_all()` / `exact::refresher()`.
+
+This example writes a private file, reads a secret, wakes a resource after a timer, and streams ticks to Contract:
+
+```json app.json
+{
+  "name": "Vault",
+  "app": { "id": "com.example.vault", "name": "Vault" },
+  "grants": ["secret.keep api.token"]
+}
+```
+
+```contract app.contract
+component App:
+  state run = false
+  resource saved = status() as shape string else empty()
+  resource tick = ticks() when run as shape number
+  mutation wrote as shape string
+  action save:
+    send wrote = store("tok-42")
+    run = true
+  view:
+    column:
+      text saved testId="saved"
+      text `${tick}` testId="tick"
+      button "Save" press=save testId="save"
+```
+
+```cpp app.cpp
+#include "exact_types.hpp"
+
+struct VaultApp {
+    exact::Task<std::string> status() {
+        auto note = co_await exact::files::private_files::read_string("note.txt");
+        auto tok = co_await exact::secrets::read_string("api.token");
+        co_return (note ? *note : "none") + ":" + (tok ? *tok : "none");
+    }
+
+    exact::Task<std::string> store(std::string token) {
+        co_await exact::files::private_files::write("note.txt", "ready");
+        co_await exact::secrets::write("api.token", token);
+        co_await exact::sleep(10u);
+        exact::refresh("status");
+        co_return "ok";
+    }
+
+    exact::Task<void> ticks(exact::EveryStream<double> out) {
+        co_await out.send(1.0);
+        co_await out.send(2.0);
+        out.close();
+    }
+};
+
+EXACT_EXPORT(VaultApp, status, store, ticks);
+```
+
+```contract-test app.test.contract
+test "stores a file and secret, refreshes, and streams":
+  expect text "saved" == "none:none"
+  tap "save"
+  clock +20
+  expect text "saved" == "ready:tok-42"
+  expect text "tick" == "2"
+```
+
 ## Where it runs
 
 | Host | `app.cpp` |

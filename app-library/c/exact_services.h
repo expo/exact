@@ -90,6 +90,7 @@ struct exact_svc_state_ {
     void *file_watch_ud;
     uint64_t next_timer;
     uint64_t next_pkg_sub;
+    uint64_t rng_counter;
     exact_svc_timer_ *timers;
     exact_svc_op_ *ops;
     exact_pkg_sub_ *pkg_subs;
@@ -123,6 +124,40 @@ static inline exact_clock_sample exact_clock(exact_runtime *rt) {
         return empty;
     }
     return rt->svc->clock;
+}
+
+static inline uint64_t exact_now_ms(exact_runtime *rt) {
+    exact_clock_sample c = exact_clock(rt);
+    double ms = c.wall_secs * 1000.0 + c.wall_nanos / 1000000.0;
+    return ms > 0.0 ? (uint64_t)ms : 0u;
+}
+
+static inline uint64_t exact_mono_ns(exact_runtime *rt) {
+    exact_clock_sample c = exact_clock(rt);
+    uint64_t s = c.mono_secs > 0.0 ? (uint64_t)c.mono_secs : 0u;
+    uint64_t ns = c.mono_nanos > 0.0 ? (uint64_t)c.mono_nanos : 0u;
+    return s * 1000000000ULL + ns;
+}
+
+static inline void exact_random_bytes(exact_runtime *rt, uint8_t *out, size_t len) {
+    if (!out || len == 0u) return;
+    struct exact_svc_state_ *svc = exact_svc_ensure_(rt);
+    uint64_t s0 = ((uint64_t)svc->clock.entropy[0] << 32) | svc->clock.entropy[1];
+    uint64_t s1 = ((uint64_t)svc->clock.entropy[2] << 32) | svc->clock.entropy[3];
+    uint64_t s2 = ((uint64_t)svc->clock.entropy[4] << 32) | svc->clock.entropy[5];
+    uint64_t s3 = ((uint64_t)svc->clock.entropy[6] << 32) | svc->clock.entropy[7];
+    uint64_t st = s0 ^ (s1 * 0x9e3779b97f4a7c15ULL) ^ s2 ^ (s3 << 1)
+        ^ (++svc->rng_counter * 0xbf58476d1ce4e5b9ULL);
+    for (size_t i = 0u; i < len; ) {
+        st += 0x9e3779b97f4a7c15ULL;
+        uint64_t z = st;
+        z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+        z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+        z ^= (z >> 31);
+        for (int b = 0; b < 8 && i < len; b++, i++) {
+            out[i] = (uint8_t)((z >> (b * 8)) & 0xffu);
+        }
+    }
 }
 
 static inline int exact_life_state(exact_runtime *rt) {
@@ -377,6 +412,65 @@ static inline void exact_bg_register(
     exact_bg_send(
         call, EXACT_BG_REGISTER, task_id, extra.data, extra.len, on_reply, on_drop, userdata);
     exact_buf_free(&extra);
+}
+
+static inline void exact_bg_request(
+    exact_call *call, const char *task_id,
+    bool has_min_ms, double min_ms, bool requires_network, bool requires_charging,
+    exact_svc_cb on_reply, exact_drop_cb on_drop, void *userdata
+) {
+    exact_buf extra;
+    exact_buf_init(&extra);
+    exact_val_w_list(&extra, 3u);
+    if (has_min_ms) {
+        exact_val_w_some(&extra);
+        exact_val_w_f64(&extra, min_ms);
+    } else {
+        exact_val_w_none(&extra);
+    }
+    exact_val_w_bool(&extra, requires_network);
+    exact_val_w_bool(&extra, requires_charging);
+    exact_bg_send(
+        call, EXACT_BG_REQUEST, task_id, extra.data, extra.len, on_reply, on_drop, userdata);
+    exact_buf_free(&extra);
+}
+
+typedef struct {
+    exact_str lifetime;
+    exact_str reason;
+} exact_bg_availability_info;
+
+static inline bool exact_bg_decode_availability(
+    exact_bytes meta, exact_bg_availability_info *out
+) {
+    exact_val_r r = { meta.data, meta.length, 0u };
+    uint32_t n = 0u;
+    if (!exact_val_r_list(&r, &n) || n != 2u) return false;
+    return exact_val_r_str(&r, &out->lifetime) && exact_val_r_str(&r, &out->reason);
+}
+
+typedef struct {
+    exact_str data;
+    exact_str caches;
+    exact_str temp;
+    bool has_shared;
+    exact_str shared;
+    bool has_assets;
+    exact_str assets;
+} exact_file_dirs_info;
+
+static inline bool exact_file_decode_dirs(exact_bytes meta, exact_file_dirs_info *out) {
+    memset(out, 0, sizeof(*out));
+    exact_val_r r = { meta.data, meta.length, 0u };
+    uint32_t n = 0u;
+    if (!exact_val_r_list(&r, &n) || n != 5u) return false;
+    if (!exact_val_r_str(&r, &out->data) || !exact_val_r_str(&r, &out->caches)
+        || !exact_val_r_str(&r, &out->temp)) return false;
+    if (!exact_val_r_opt_tag(&r, &out->has_shared)) return false;
+    if (out->has_shared && !exact_val_r_str(&r, &out->shared)) return false;
+    if (!exact_val_r_opt_tag(&r, &out->has_assets)) return false;
+    if (out->has_assets && !exact_val_r_str(&r, &out->assets)) return false;
+    return true;
 }
 
 static inline bool exact_svc_meta_bool(exact_bytes meta) {
