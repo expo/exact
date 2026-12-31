@@ -442,3 +442,15 @@ fn a_root_list_charges_every_key_after_the_content_before_it() {
         );
     }
 }
+
+#[test]
+fn classifying_lists_without_a_router_reads_no_bytecode() {
+    let mut p = plan("LIST");
+    assert!(p.router.is_none());
+    p.code_mut().resize(80 * 1024, 0);
+    let cold = Plan::decode_admitted::<{ exact_plan::table_id::ALL_MASK }>(&p.encode()).unwrap();
+    assert!(cold.is_code_paged());
+    assert!(!crate::rows_beside(&cold));
+    assert!(!rows::beside::pages(&cold, 0));
+    assert_eq!(cold.code_cache_pages(), 0);
+}

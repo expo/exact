@@ -1613,15 +1613,20 @@ extending a reply skips the loop over 500 earlier messages. Each press
 runs 22 bindings and makes nine key comparisons
 (`growing_a_reply_skips_the_previous_messages_inside_a_route`).
 
-A loop over the router, `stack(nav)` or `nav.tabs`, repeats pages. The root
-renders it by sites, as it renders other content, even when the loop is all
-the root holds. A change to a page renders the parts that read it, and a
-list in the page is one of the root's lists. A clock above a grouped list
-runs 13 bindings beside 24, 240 or 2,400 rows
-(`one_change_on_a_page_costs_the_same_beside_a_list_of_any_length`). Two
-pages that show the same list each keep their own rows
-(`each_page_keeps_its_own_list`). When a loop loses its last items, each
-row before them stands, so Back does not render the page it uncovers.
+The root renders a loop over `stack(nav)`, `nav.tabs` or a tab's `t.stack`
+by sites even when the loop is its only content. A change to a page
+renders the parts that read it. A clock above a grouped list evaluates
+the same number of bindings at 24 and 240 rows
+(`one_change_on_a_page_costs_the_same_beside_a_list_of_any_length`).
+Each page keeps its own list. In a direct loop over `stack(nav)`, Back
+can reuse the surviving visits without rendering their rows
+(`each_page_keeps_its_own_list`). In a loop over `nav.tabs`, Back changes
+the tab record that holds the stack, so that tab renders again.
+
+A virtualized list that uses the router as its source keeps its window
+(`a_virtualized_list_of_routes_keeps_its_window`). A plan without a router
+classifies its lists without reading their subject code
+(`classifying_lists_without_a_router_reads_no_bytecode`).
 
 A change of item value, position or selected arm discards the saved
 children. A write to a local discards them at the frame that owns the

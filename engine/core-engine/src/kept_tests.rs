@@ -1314,18 +1314,30 @@ fn one_change_on_a_page_costs_the_same_beside_a_list_of_any_length() {
 "#;
     let windowed = " virtualized=true estimated-item-height=40";
     let leaf = GROUPED.replace("Item ${r}", "Item ${g == 1 && r == 2 ? ticks : 0}");
+    let tick: &[&str] = &["Tick 1"];
     let views = [
-        ("a clock above a grouped list", "next", GROUPED.to_owned()),
-        ("one leaf of a section", "next", leaf),
-        ("one row's item", "edit", flat("", "")),
-        ("one row's placeholder", "edit", flat("", placeholder)),
+        (
+            "a clock above a grouped list",
+            "next",
+            GROUPED.to_owned(),
+            tick,
+        ),
+        ("one leaf of a section", "next", leaf, &["Tick 1", "Item 1"]),
+        ("one row's item", "edit", flat("", ""), &["Edit 1"]),
+        (
+            "one row's placeholder",
+            "edit",
+            flat("", placeholder),
+            &["Edit 1", "Loaded"],
+        ),
         (
             "a clock beside a window",
             "next",
             format!("{GROUPED}{}", flat(windowed, "")),
+            tick,
         ),
     ];
-    for (name, press, view) in views {
+    for (name, press, view, expected) in views {
         for tabs in [false, true] {
             let mut source = format!("{PAGE}{view}");
             if tabs {
@@ -1347,13 +1359,13 @@ fn one_change_on_a_page_costs_the_same_beside_a_list_of_any_length() {
                 );
                 let after = host.engine.table_work().unwrap().bindings_run;
                 settle(&mut host).unwrap();
-                let shown = if press == "edit" { "Edit 1" } else { "1" };
                 let scene = host.scene.tables();
-                let changed = |text: &str| text.ends_with(shown);
-                assert!(
-                    scene.sides.texts.values().any(|(_, text)| changed(text)),
-                    "{name}"
-                );
+                for &shown in expected {
+                    assert!(
+                        scene.sides.texts.values().any(|(_, text)| text == shown),
+                        "{name}, tabs {tabs}, {rows} rows: missing {shown}"
+                    );
+                }
                 after - before
             });
             // A long list keeps its rows, which can spare a turn their list.

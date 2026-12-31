@@ -29,6 +29,7 @@ pub(crate) enum RouteLoop {
 
 /// Whether `region` repeats over the router's tabs or over a stack of visits.
 pub(crate) fn route_loop(plan: &Plan, region: u32) -> Option<RouteLoop> {
+    let router = plan.router?;
     let row = &plan.regions[region as usize];
     if row.kind != exact_plan::RegionKind::Each {
         return None;
@@ -43,7 +44,7 @@ pub(crate) fn route_loop(plan: &Plan, region: u32) -> Option<RouteLoop> {
     match (first, second, last) {
         // Each of `nav.tabs` and `t.stack` is field 1 of its record.
         ((Opcode::LoadSlot, slot), Some((Opcode::Field, 1)), None) => {
-            (plan.router.map(|r| u64::from(r.0)) == Some(slot)).then_some(RouteLoop::Tabs)
+            (u64::from(router.0) == slot).then_some(RouteLoop::Tabs)
         }
         ((Opcode::LoadItem, depth), Some((Opcode::Field, 1)), None) => {
             let around = |r: &u32| Some(plan.arm(plan.regions[*r as usize].arm?).region.0);

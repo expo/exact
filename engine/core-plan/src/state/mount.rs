@@ -746,12 +746,12 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             link = list::select(p, parent, link);
         }
         links.regions = Some(link);
-        // A loop over the router renders by its sites, since a page is seldom one small row.
+        // A direct window owns its rows even when it lists routes. Elsewhere a page
+        // renders by sites so a change can reach just one part of it.
         let mut keyed = link
             .kept
             .and_then(|k| (k.rows)(program.as_ref()))
-            .filter(|_| !windowed || direct)
-            .filter(|&region| !rows::beside::pages(p, region));
+            .filter(|&region| direct || (!windowed && !rows::beside::pages(p, region)));
         let regions = if const { SELECT & crate::WINDOWS != 0 } && has_lists && !direct {
             crate::lists::window_regions(p, &links)
                 .map(|(i, _)| i)

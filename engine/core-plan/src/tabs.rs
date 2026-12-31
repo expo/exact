@@ -250,6 +250,8 @@ struct Mounted {
 
 /// The region's program with the plan's panels.
 struct Tabbed {
+    #[cfg(test)]
+    passes: core::cell::Cell<usize>,
     forest: Box<dyn Any>,
     /// The panels' declarations, sorted.
     panels: Vec<u32>,
@@ -397,6 +399,8 @@ fn lower<const ROWS: u32, const WINDOWS: bool>(
                 || (p.node(NodesId(n)).bindings.iter()).any(|id| informs_tabs(p, id))
         });
     Ok(Box::new(Tabbed {
+        #[cfg(test)]
+        passes: Default::default(),
         read,
         forest: program,
         panels,
@@ -519,6 +523,8 @@ fn render(
     let (mut asked, mut seen) = (BTreeSet::new(), BTreeSet::new());
     let mut selects = !previous.made(ALL_MADE);
     loop {
+        #[cfg(test)]
+        tabbed.passes.set(tabbed.passes.get() + 1);
         if let Some(hook) = hook.as_deref_mut() {
             hook.begin();
         }
@@ -1310,7 +1316,6 @@ impl Tree {
     }
 }
 
-/// The boot passes are read from the rows' description, which development builds keep.
 #[cfg(test)]
 #[path = "tabs_tests.rs"]
 mod tests;
