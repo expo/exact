@@ -1,5 +1,5 @@
 import {expect} from 'bun:test';
-import {publishedPages} from './support/published-pages.mjs';
+import {press, publishedPages} from './support/published-pages.mjs';
 
 const {published, holdScripts} = publishedPages();
 
@@ -68,3 +68,61 @@ published('a load tells the size of the file of each source, once', 'image-load'
   await page.getByRole('button', {name: 'Sized'}).click();
   await told('3024x4032 300x150 40x20');
 }, [], {'assets/photo.jpg': photo, 'assets/plain.svg': plain, 'assets/sized.svg': sized});
+
+const retry = `component App:
+  state source = "assets/photo.svg"
+  action show(path: string):
+    source = path
+  view:
+    column:
+      button "Alias" press=show("./assets/photo.svg")
+      button "Retry" press=show("assets/photo.svg")
+      button "Change" press=show("/other.svg")
+      text source
+      image source alt="Photo" loading="eager" width=40 height=20
+      image \`\${source}?lazy\` alt="Later" margin-top=50000 width=40 height=20
+`;
+
+for (const engine of ['chromium', 'firefox', 'webkit']) {
+  published(`${engine} keeps a pending image and retries a failed one`, 'image-retry', retry, null, async (page, mode, html) => {
+    const started = Promise.withResolvers(), release = Promise.withResolvers();
+    const requests = [];
+    let broken = true;
+    const server = Bun.serve({hostname: '127.0.0.1', port: 0, async fetch(request) {
+      const {pathname, search} = new URL(request.url);
+      if (pathname === '/') return new Response(html, {headers: {'content-type': 'text/html'}});
+      if (!pathname.endsWith('.svg')) return new Response(null, {status: 404});
+      requests.push(pathname + search);
+      started.resolve();
+      await release.promise;
+      return new Response(broken ? null : sized, {
+        status: broken ? 404 : 200, headers: {'content-type': 'image/svg+xml', 'cache-control': 'no-store'},
+      });
+    }});
+    try {
+      await page.goto(server.url.href, {waitUntil: 'domcontentloaded'});
+      await started.promise;
+      const [photo] = requests;
+      await press(page, 'Alias');
+      await page.getByText('./assets/photo.svg', {exact: true}).waitFor();
+      // The load event waits for the eager image even if the browser replaced its request.
+      release.resolve();
+      await page.waitForLoadState('load');
+      expect(requests, mode).toEqual([photo]);
+      broken = false;
+      await press(page, 'Retry');
+      await page.waitForFunction(() => document.images[0].naturalWidth === 40);
+      expect(requests, mode).toEqual([photo, photo]);
+      await press(page, 'Alias');
+      await press(page, 'Change');
+      await page.waitForFunction(() => document.images[0].currentSrc.endsWith('/other.svg') && document.images[0].naturalWidth);
+      expect(requests, mode).toEqual([photo, photo, '/other.svg']);
+      await page.getByAltText('Later').evaluate(image => image.style.marginTop = '0');
+      await page.waitForFunction(() => document.images[1].naturalWidth === 40);
+      expect(requests, mode).toEqual([photo, photo, '/other.svg', '/other.svg?lazy']);
+    } finally {
+      release.resolve();
+      server.stop(true);
+    }
+  }, [], {'assets/photo.svg': sized}, engine);
+}

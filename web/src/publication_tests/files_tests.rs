@@ -226,20 +226,27 @@ fn computed_image_spellings_share_the_published_file() {
     crate::tests::run_js(&format!(
         r#"const writes = [], nodes = [];
 const root = {{querySelector() {{
-  const node = {{complete:true, naturalWidth:20,
-    getAttribute: () => '/{file}?v=1#top', setAttribute: (_, url) => writes.push(url)}};
+  const node = {{getAttribute: () => '/{file}?v=1#top',
+    setAttribute: (_, url) => writes.push(url), removeAttribute: () => writes.push('')}};
   nodes.push(node);
   return node;
 }}}};
 const document = {{currentScript:{{parentElement:root, parentNode:root, remove(){{}}}}}};
 {js}
 const button = nodes.find(node => node.onclick);
-button.onclick({{stopPropagation(){{}}}});
-if (writes.length !== 2 || writes.some(url => !url.endsWith('blue.png?v=1#top'))) throw Error(writes);
-writes.length = 0;
-for (const node of nodes) node.naturalWidth = 0;
-button.onclick({{stopPropagation(){{}}}});
-if (!writes.includes('/{file}?v=1#top')) throw Error('Missing retry');"#
+function update(complete, naturalWidth, currentSrc, retry) {{
+  writes.length = 0;
+  for (const node of nodes) Object.assign(node, {{complete, naturalWidth, currentSrc}});
+  button.onclick({{stopPropagation(){{}}}});
+  if (writes.filter(url => url.endsWith('blue.png?v=1#top')).length !== 2 ||
+      writes.includes('/{file}?v=1#top') !== retry || writes.length !== (retry ? 4 : 2))
+    throw Error(JSON.stringify({{complete, naturalWidth, currentSrc, writes}}));
+}}
+const url = '/{file}?v=1#top';
+update(true, 20, url, false);
+update(false, 0, url, false);
+update(true, 0, '', false);
+update(true, 0, url, true);"#
     ));
 }
 

@@ -781,9 +781,7 @@ impl Active {
                             "if(n{node}.getAttribute('src')!=={value})n{node}.setAttribute('src',$image({value}));"
                         ));
                     } else {
-                        // A local path can resolve to the file already on the image.
-                        // Keep the browser's retry if the file has not loaded.
-                        image_writer = "function image(n,v){const s=n.getAttribute('src');if(s===v)return;const u=$image(v);if(s!==u||!n.complete||!n.naturalWidth)n.setAttribute('src',u)}";
+                        image_writer = crate::projection::props::WRITE_IMAGE;
                         js.push_str(&format!("image(n{node},{value});"));
                     }
                 } else if let Some((name, _)) = attribute {

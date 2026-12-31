@@ -706,6 +706,17 @@ fn expression(
         return Ok(routes::link(plan, code, value).0);
     }
     let (name, printer) = row(id, tag, namespace)?;
+    if id == PropId::ImageSource
+        && tag == "img"
+        && !plan.facts.asset_urls.is_empty()
+        && !exact_plan::bytecode::is_literal(plan, plan.code(code))
+        && serde_json::from_str::<String>(value).is_err()
+    {
+        // Keep the authored spelling beside the published URL. Only a change of spelling
+        // can retry the same file. Repainting a row after an error must not retry it again.
+        let url = plan.facts.live_rows.borrow_mut().image("$source");
+        return Ok(format!("...($source=>({{$source,src:{url}}}))({value})"));
+    }
     let value = if matches!(printer, Printer::Presence | Printer::InversePresence) {
         let (yes, no) = if printer == Printer::Presence {
             ("\"\"", "null")
@@ -1335,6 +1346,33 @@ pub(crate) fn attribute_at(
         out = out.replacen(" aria-label=", " alt=", 1);
     }
     Ok(out)
+}
+
+// A deferred image can report complete before the browser selects a source. WebKit
+// needs the failed source removed before it will fetch the same URL again.
+pub(crate) const WRITE_IMAGE: &str = concat!(
+    "function image(n,v,u=$image(v)){const s=n.getAttribute('src');",
+    "if(s!==u||s!==v&&n.complete&&!n.naturalWidth&&n.currentSrc){",
+    "if(s===u)n.removeAttribute('src');n.setAttribute('src',u)}}",
+);
+
+pub(crate) fn image_step(plan: &Plan) -> &'static str {
+    use exact_core_plan::BindingKey;
+    // An opening page also writes the images of the routes it can mount.
+    let aliases = !plan.facts.asset_urls.is_empty()
+        && plan.view_bindings().any(|b| {
+            b.is_prop(PropId::ImageSource)
+                && !exact_plan::bytecode::is_literal(plan, plan.code(b.expr))
+        });
+    pick(
+        aliases,
+        concat!(
+            "if(name==='$source')continue;",
+            "else if(name==='src'&&node._source!==row.attrs.$source){",
+            "node._source=row.attrs.$source;image(node,node._source,value);",
+            "}else ",
+        ),
+    )
 }
 
 pub(crate) fn image_runtime(plan: &Plan) -> String {

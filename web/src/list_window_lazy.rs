@@ -110,6 +110,10 @@ pub(crate) fn wire_recycling(
             "if(row.focus)focusRows.set(node,row.focus);else focusRows.delete(node);",
         )?;
     }
+    let image = crate::projection::props::image_step(plan);
+    if !image.is_empty() {
+        windows.before("if(node.getAttribute(name)!==s)", image)?;
+    }
     if !crate::expr::Helper::Custom.needed(plan) {
         return Ok(());
     }

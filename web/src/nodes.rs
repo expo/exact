@@ -732,7 +732,11 @@ pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), 
             break;
         }
     }
-    if presence || muted {
+    let image = super::props::image_step(plan);
+    if !image.is_empty() {
+        dom.push_str(super::props::WRITE_IMAGE);
+    }
+    if presence || muted || !image.is_empty() {
         let guard = [
             "if(fresh||node.getAttribute(name)!==String(value))",
             "if((fresh&&!row.control)||node.getAttribute(name)!==String(value))",
@@ -767,7 +771,7 @@ pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), 
         hook(
             dom,
             &from,
-            &format!("{remove}{guard}{write}"),
+            &format!("{remove}{image}{guard}{write}"),
             "attribute projection",
         )?;
     }
