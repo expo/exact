@@ -873,6 +873,106 @@ mod values;
 #[path = "present_reads.rs"]
 mod reads;
 
+#[cfg(debug_assertions)]
+#[test]
+fn entity_publication_visits_each_active_scope_once_for_commit() {
+    let mut sim = harness();
+    let draw = |w: &Read, p: &mut Present, _: &Settings| {
+        p.each_always::<Member>(w, |e, _, out| {
+            out.look(Seen(e.index));
+        });
+    };
+    drive(&mut sim, draw);
+    let first = sim.scopes.work().scope_slots;
+    let arrivals = sim
+        .sim
+        .edit(|w| (3..24).map(|_| w.spawn(Member)).collect::<Vec<_>>());
+    sim.scopes.reset();
+    drive(&mut sim, draw);
+    let added = sim.scopes.work().scope_slots;
+    sim.sim.edit(|w| {
+        for entity in arrivals {
+            w.despawn(entity);
+        }
+    });
+    sim.scopes.reset();
+    drive(&mut sim, draw);
+    assert_eq!((first, added, sim.scopes.work().scope_slots), (3, 24, 24));
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn repeated_looks_preserve_the_published_sequence() {
+    for n in [128u32, 1024] {
+        for indexed in [false, true] {
+            let mut sim = harness();
+            let draw = |_: &Read, p: &mut Present, _: &Settings| {
+                p.global(|out| {
+                    for i in 0..=n {
+                        out.instance(&i).look(Seen(i));
+                        if i == 0 || indexed && (i == 83 || i == n) {
+                            out.instance(&i).look(Seen(n + 1));
+                        }
+                    }
+                });
+            };
+            drive(&mut sim, draw);
+            let builds = sim.scopes.staging[0].index_builds;
+            sim.scopes.settings = None;
+            sim.scopes.reset();
+            drive(&mut sim, draw);
+            let run = &sim.scopes.staging[0];
+            assert_eq!(run.used, n as usize + 1);
+            assert_eq!(sim.scopes.work().judgments, 0);
+            assert_eq!(run.index_builds - builds, usize::from(indexed));
+            let replaced = sim
+                .looks
+                .instances::<Seen>()
+                .filter(|(_, v)| v.0 == n + 1)
+                .count();
+            assert_eq!(replaced, if indexed { 3 } else { 1 });
+        }
+    }
+}
+
+fn refuse_duplicate_owner(sim: &mut Harness, draw: impl FnOnce(&mut Present)) {
+    let before = sim.looks.clone();
+    sim.scopes.settings = None;
+    let failure = catch_unwind(AssertUnwindSafe(|| {
+        drive(sim, |_, p, _| draw(p));
+    }))
+    .expect_err("two globals claimed the same instance");
+    assert!(failure
+        .downcast_ref::<String>()
+        .unwrap()
+        .contains("declare it in one scope"));
+    assert!(observable(&sim.looks, &before));
+    assert_eq!(sim.looks.serial(), before.serial());
+}
+
+#[test]
+fn competing_globals_cannot_split_the_looks_of_a_retained_instance() {
+    let mut sim = harness();
+    let draw = |p: &mut Present, remove: bool, claim: bool| {
+        p.global(|out| {
+            out.instance("x").look(Seen(1));
+            if !remove {
+                out.instance("y").look(Seen(2));
+            }
+        });
+        p.global(|out| {
+            if claim {
+                out.instance("x").look(Named("other".into()));
+            }
+        });
+    };
+    drive(&mut sim, |_, p, _| draw(p, false, false));
+    refuse_duplicate_owner(&mut sim, |p| draw(p, true, true));
+    drive(&mut sim, |_, p, _| draw(p, true, false));
+    assert_eq!(sim.looks.len(), 1);
+    assert_eq!(sim.looks.instances::<Seen>().next().unwrap().1, &Seen(1));
+}
+
 #[test]
 fn duplicate_ownership_abandons_the_dense_arrival_before_the_swap() {
     let mut sim = harness();
@@ -889,18 +989,7 @@ fn duplicate_ownership_abandons_the_dense_arrival_before_the_swap() {
         });
     };
     drive(&mut sim, |_, p, _| draw(p, 2, false));
-    let before = sim.looks.clone();
-    sim.scopes.settings = None;
-    let failure = catch_unwind(AssertUnwindSafe(|| {
-        drive(&mut sim, |_, p, _| draw(p, 256, true));
-    }))
-    .expect_err("two owners of the last arriving key must refuse the batch");
-    assert!(failure
-        .downcast_ref::<String>()
-        .unwrap()
-        .contains("declare it in one scope"));
-    assert!(observable(&sim.looks, &before));
-    assert_eq!(sim.looks.serial(), before.serial());
+    refuse_duplicate_owner(&mut sim, |p| draw(p, 256, true));
     drive(&mut sim, |_, p, _| draw(p, 256, false));
     assert_eq!(sim.looks.instances::<Seen>().count(), 256);
 }

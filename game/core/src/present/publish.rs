@@ -86,16 +86,7 @@ impl Present<'_> {
         }
         // Two globals changing membership can transfer an instance or claim
         // different looks of it. Judge both sets together in that case.
-        let single_edit = self
-            .scopes
-            .active
-            .iter()
-            .filter(|&&i| {
-                let run = &self.scopes.staging[i];
-                run.scope.1 == u32::MAX && !run.retains_keys()
-            })
-            .nth(1)
-            .is_none();
+        let single_edit = self.global_edits == 1;
         let (judging, kept) = self.scopes.staging.ordered(
             &self.scopes.active,
             |run| run.used,

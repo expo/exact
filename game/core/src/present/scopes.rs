@@ -307,7 +307,6 @@ impl Run {
             self.used += 1;
             return at;
         }
-        self.aligned = false;
         let threshold = 84;
         #[cfg(all(test, debug_assertions))]
         let threshold = match self.declaration_seed {
@@ -330,14 +329,13 @@ impl Run {
             let index = self.index.0.get_or_insert_with(Default::default);
             #[cfg(debug_assertions)]
             let before = index.comparisons();
+            #[cfg(debug_assertions)]
             if index.is_empty() {
-                #[cfg(debug_assertions)]
-                {
-                    self.index_builds += 1;
-                }
-                for (i, row) in self.rows[..self.used].iter().enumerate() {
-                    index.insert(row.0.clone(), i);
-                }
+                self.index_builds += 1;
+            }
+            // Aligned declarations can extend the prefix between lookups.
+            for i in index.len()..self.used {
+                index.insert(self.rows[i].0.clone(), i);
             }
             let at = index.get(&key).copied().unwrap_or(self.used);
             if at == self.used {
@@ -349,7 +347,11 @@ impl Run {
             }
             at
         };
-        self.used += usize::from(at == self.used);
+        if at < self.used {
+            return at;
+        }
+        self.aligned = false;
+        self.used += 1;
         if let Some(row) = self.rows.get_mut(at) {
             if row.0 != key {
                 row.0 = key;

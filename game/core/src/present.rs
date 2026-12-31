@@ -400,6 +400,7 @@ pub struct Present<'a> {
     proof_breaks: Option<Vec<Entity>>,
     turn: usize,
     fixed: bool,
+    global_edits: u8,
 }
 
 impl Present<'_> {
@@ -615,7 +616,10 @@ impl Present<'_> {
             .set(recorder.aborted.get() || run.interrupted);
         std::mem::swap(&mut *recorder.reads.borrow_mut(), &mut run.reads);
         self.work.add(Count::LookRowsWritten, run.used as u64);
-        self.scopes.drops |= self.scopes.staging[stage].drops;
+        self.scopes.drops |= run.drops;
+        if !run.retains_keys() {
+            self.global_edits = self.global_edits.saturating_add(1);
+        }
         self.work.add(Count::ScopesRerun, 1);
         self.report.scopes_rerun += 1;
     }
