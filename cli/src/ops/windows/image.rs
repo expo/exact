@@ -1,10 +1,8 @@
 //! Inspect the staged Windows release without loading its code (LLP 1197 D6).
 use std::{fs, path::Path};
 
-// Both release formats stage the DLLs beside the program, even when it embeds them.
-pub(super) fn check_release(program: &Path) -> Result<(), String> {
-    check_file(program)?;
-    let folder = program.parent().ok_or("the program needs a folder")?;
+// A portable build embeds the same staged libraries that a folder build ships.
+pub(super) fn check_libraries(folder: &Path) -> Result<(), String> {
     let entries = fs::read_dir(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     for entry in entries {
         let entry = entry.map_err(|e| format!("{}: {e}", folder.display()))?;
@@ -15,7 +13,7 @@ pub(super) fn check_release(program: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn check_file(path: &Path) -> Result<(), String> {
+pub(super) fn check_file(path: &Path) -> Result<(), String> {
     let file = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let invalid = || {
         format!(
@@ -29,7 +27,7 @@ fn check_file(path: &Path) -> Result<(), String> {
     for (index, size, name) in [(1, 20, 12), (13, 32, 4)] {
         if let Some(dll) = image.runtime(index, size, name).map_err(|_| invalid())? {
             return Err(format!(
-                "{} imports {dll}, which the release does not include. Rebuild its native dependencies with the static Visual C++ runtime (/MT or -Ctarget-feature=+crt-static).",
+                "{} imports {dll}, which the release does not include. Rebuild with the static Visual C++ runtime (/MT or -Ctarget-feature=+crt-static).",
                 path.display()
             ));
         }
@@ -40,6 +38,9 @@ fn check_file(path: &Path) -> Result<(), String> {
 fn visual_cpp(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     // Windows supplies ucrtbase.dll, msvcrt.dll and msvcp_win.dll.
+    if lower == "ucrtbased.dll" {
+        return true;
+    }
     let families = [
         "vcruntime",
         "msvcp",
@@ -103,7 +104,7 @@ impl<'a> Image<'a> {
     fn at(&self, rva: usize) -> Option<&'a [u8]> {
         self.sections.chunks_exact(40).find_map(|section| {
             let offset = rva.checked_sub(word(section, 12)?)?;
-            let size = word(section, 16)?;
+            let size = word(section, 16)?.min(word(section, 8)?);
             if offset >= size {
                 return None;
             }
@@ -119,7 +120,9 @@ impl<'a> Image<'a> {
         if (rva, len) == (0, 0) {
             return Ok(None);
         }
-        let table = self.at(rva).and_then(|data| data.get(..len)).ok_or(())?;
+        // Some linkers omit the terminator from the directory size or leave
+        // the size zero. Read to the null descriptor within the section.
+        let table = self.at(rva).ok_or(())?;
         for descriptor in table.chunks_exact(size) {
             if descriptor.iter().all(|&byte| byte == 0) {
                 return Ok(None);
@@ -139,6 +142,7 @@ impl<'a> Image<'a> {
     }
 }
 
+#[cfg(any(windows, test))]
 pub(super) fn signed(file: &[u8]) -> Option<bool> {
     Some(
         Image::parse(file)?
@@ -196,23 +200,99 @@ mod tests {
         let program = dir.path().join("Meter.exe");
         fs::write(&program, image("msvcrt.dll", false)).unwrap();
         fs::write(dir.path().join("surface.dll"), image("ucrtbase.dll", true)).unwrap();
-        check_release(&program).unwrap();
+        let check = || check_file(&program).and_then(|()| check_libraries(dir.path()));
+        check().unwrap();
 
         for (file, name, delayed) in [
             ("surface.dll", "VCRUNTIME140.dll", false),
             ("exact_module_meter.dll", "Msvcp140_1.DLL", true),
             ("exact_app_code.dll", "vcruntime140_1.dll", false),
             ("Meter.exe", "CONCRT140.dll", true),
+            ("exact_app_code.dll", "UCRTBASED.dll", false),
         ] {
             let path = dir.path().join(file);
             fs::write(&path, image(name, delayed)).unwrap();
-            let error = check_release(&program).unwrap_err();
+            let error = check().unwrap_err();
             assert!(
                 error.contains(file) && error.contains(name) && error.contains("/MT"),
                 "{error}"
             );
             fs::write(path, image("msvcp_win.dll", false)).unwrap();
         }
+    }
+
+    #[test]
+    fn import_tables_end_at_the_null_descriptor() {
+        for (index, size, field) in [(1, 20, 12), (13, 32, 4)] {
+            for length in [0, 2 * size] {
+                let runtime = "VCRUNTIME140.dll";
+                for (name, expected) in [("ucrtbase.dll", None), (runtime, Some(runtime))] {
+                    let mut file = image(name, index == 13);
+                    file[0x108 + index * 8 + 4] = length as u8;
+                    let parsed = Image::parse(&file).unwrap();
+                    assert_eq!(parsed.runtime(index, size, field), Ok(expected));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_release_names_the_installed_runner_and_its_static_rebuild_command() {
+        use super::super::{api, verify_runner};
+        let dir = tempfile::tempdir().unwrap();
+        let runner = api::Runner::Script;
+        let path = dir.path().join("exact-windows-script.exe");
+        fs::write(&path, image("VCRUNTIME140.dll", false)).unwrap();
+        let verify =
+            |release| verify_runner(runner, release, path.clone(), Some(api::protocol(runner)));
+        verify(false).unwrap();
+        let error = verify(true).unwrap_err();
+        assert_eq!(
+            verify_runner(runner, true, path.clone(), None),
+            Err(error.clone())
+        );
+        for part in [
+            "exact-windows-script.exe",
+            "VCRUNTIME140.dll",
+            "CARGO_ENCODED_RUSTFLAGS",
+            "-Ctarget-feature=+crt-static",
+            "--bin exact-windows-script --features script",
+        ] {
+            assert!(error.contains(part), "{error}");
+        }
+        fs::write(&path, image("ucrtbase.dll", false)).unwrap();
+        verify(true).unwrap();
+    }
+
+    #[test]
+    fn portable_build_refuses_a_bad_library_before_linking() {
+        use super::super::{api, compile_with, providers};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let app = contract::root::checkout().join("apps/surface-meter");
+        let package = compile_with(&app, false, false, true).unwrap();
+        let (stage, plan) = package.modules.unwrap();
+        let dll = root.join(api::APP_CODE_FILE);
+        fs::write(&dll, image("VCRUNTIME140.dll", false)).unwrap();
+        let embedded = Some((package.bytes.as_slice(), Some(dll.as_path())));
+        let error = providers::link(
+            root,
+            (&stage, &plan, None),
+            (&package.app, package.runner, false, embedded),
+            true,
+            &root.join("missing-cargo"),
+            &root.join("Meter.exe"),
+        )
+        .err()
+        .unwrap();
+        assert!(error.contains("VCRUNTIME140.dll"), "{error}");
+    }
+
+    #[test]
+    fn a_missing_terminator_cannot_use_section_padding() {
+        let mut file = image("ucrtbase.dll", false);
+        file[0x188 + 8] = 40;
+        assert!(Image::parse(&file).unwrap().runtime(1, 20, 12).is_err());
     }
 
     #[test]

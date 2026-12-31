@@ -16,7 +16,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[cfg(any(windows, test))]
 mod image;
 pub(super) mod providers;
 #[cfg(any(windows, test))]
@@ -87,8 +86,17 @@ fn verify_runner(
             api::Runner::Sockets => " --features sockets",
             api::Runner::Video => " --features video",
         };
-        format!("In the Exact source, run `cargo build --release -p exact-windows-app --bin {program}{features}` and copy the program to {}.", path.display())
+        format!(
+            "In a new PowerShell window at the root of the Exact source, set \
+             `$env:CARGO_ENCODED_RUSTFLAGS = '-Ctarget-feature=+crt-static'`, run \
+             `cargo build --release -p exact-windows-app --bin {program}{features}` \
+             and copy `target/release/{program}.exe` to {}.",
+            path.display()
+        )
     };
+    if release && (answer.is_some() || path.is_file()) {
+        image::check_file(&path).map_err(|why| format!("{why} {}", fix()))?;
+    }
     match answer
         .as_deref()
         .map(|a| a.strip_suffix(" debug").unwrap_or(a))
@@ -300,6 +308,9 @@ impl Package {
             &tool,
             &output,
         )?;
+        if release {
+            image::check_file(&output)?;
+        }
         Ok((output, surface))
     }
 
@@ -425,6 +436,9 @@ fn pack(
             release,
             &dll,
         )?;
+        if release {
+            image::check_file(&dll)?;
+        }
         let mut sealed = package.app.clone();
         let digest = if let Some(code) = &mut sealed.app_code {
             code.seal(&dll)?;
@@ -800,7 +814,6 @@ fn build_inner(request: &Request) -> Result<Outcome, String> {
     };
     #[cfg(windows)]
     if release {
-        image::check_release(&program)?;
         let (version, icon) = package.resources;
         resources::write(&program, version.as_deref(), icon)?;
     }
