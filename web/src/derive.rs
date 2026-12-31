@@ -969,10 +969,22 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
             }) && none_test(&mut ops)
                 && ops.map(|i| i.op).eq([Opcode::Return])
         };
+        // A plain reply already holds the value a second cache would compare.
+        let reply = d.owner.is_none()
+            && !declared.page
+            && !thunk
+            && crate::routes::joined(plan)
+            && crate::plan::direct(plan, d.body).is_some_and(|op| {
+                op.op == Opcode::LoadResource
+                    && plan
+                        .resource(exact_plan::ResourcesId(op.args[0] as u32))
+                        .each
+                        .is_empty()
+            });
         let checked = !uncached
             && !plan.facts.development
             && !plan.facts.test_hooks
-            && (root_field || direct_row || presence);
+            && (root_field || direct_row || presence || reply);
         // A scalar still owns its slots even when it needs no cache entry.
         // A direct projection reads them through its source.
         // Record `routeLocal` declarations in exact emission order (reusing `callee_cap.route_slots`).

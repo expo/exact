@@ -337,3 +337,45 @@ if(first[0][1]!==0||next[0][1]!==1||next[1][0][1]!==1)throw Error('stale group')
         prelude(&plan),
     ));
 }
+
+#[test]
+fn joined_resource_reads_track_the_reply_without_a_second_cache() {
+    let compiled = contract::compile(
+        r#"type Shelf = { books: string[] }
+source library() -> Shelf:
+  url "https://example.org/books"
+component App:
+  resource answer = library() as shape Shelf else empty()
+  derive shelf = answer
+  derive busy = pending(answer)
+  derive offline = failed(answer)
+  view:
+    text (busy ? "Loading" : (offline ? "Offline" : shelf.books.at(0) ?? ""))
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.derive_cache.set(true);
+    for id in 0..3 {
+        define(&plan, id).unwrap();
+    }
+    crate::tests::run_js(&format!(
+        r#"{}{}
+const answer={{value:[[]],pending:true,failed:false}},resources=[answer];
+function check(title,pending,failed){{
+  if(d0('')[0][0]!==title||d1('')!==pending||d2('')!==failed)throw Error("stale reply");
+}}
+check(undefined,true,false);
+answer.pending=false;
+answer.value=[["Poems"]];
+check("Poems",false,false);
+answer.value=[["Poems"]];
+answer.failed=true;
+check("Poems",false,true);
+if(deriveCache.size)throw Error("extra resource cache");
+"#,
+        runtime(false, false, false),
+        prelude(&plan),
+    ));
+}
