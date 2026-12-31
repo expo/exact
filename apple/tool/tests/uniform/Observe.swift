@@ -94,6 +94,7 @@ final class UniformTests: XCTestCase {
     app.launch()
     try expect("Red", "ff0000", "at first")
     try expect("Yellow", "ffff00", "over the list")
+    try expect("Inner", "00ffff", "in a list over the list")
     try expect("Purple", "800080", "over the pages")
     let list = app.staticTexts["Red"]
     let from = list.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0)).withOffset(
@@ -114,6 +115,9 @@ final class UniformTests: XCTestCase {
     try expect("Tinted", "008000", "in a picture")
     try expect("Cast", "ff8000", "in the shadow of a picture")
     try expect("Soft", "ff00ff", "in a blurred picture")
+    try expect("Frosted", "004080", "over a material")
+    try expect("Glass", "408000", "over glass")
+    try expect("Grouped", "800040", "over glass in a group")
     try expect("Purple", "800080", "over a pushed page")
     app.buttons["back"].tap()
     try expect("Green", "00ff00", "after going back")

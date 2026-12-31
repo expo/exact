@@ -42,7 +42,7 @@ struct MacWritingSettings: Equatable {
     set(\.smartInsertDeleteEnabled, spacing, old?.spacing)
     set(\.isAutomaticSpellingCorrectionEnabled, correction, old?.correction)
     set(\.isContinuousSpellCheckingEnabled, spelling, old?.spelling)
-    if old?.suggestions != suggestions { suggestions.apply(to: view) }
+    suggestions.apply(to: view, replacing: old?.suggestions)
   }
 }
 
