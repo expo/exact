@@ -44,4 +44,6 @@ component App:
         button "Open" press=unlock width=120 height=50 -exact-pan-start=(locked ? "none" : "auto")
         button "Under" press=reveal width=120 height=50
         box position="absolute" top=50 left=0 width=120 height=50 transition="opacity 1s" -exact-pan-start=(locked ? "none" : "auto")
+        button "Disabled" position="absolute" top=0 left=140 width=120 height=50 press=reveal disabled=true -exact-pan-start="none"
+        box position="absolute" top=50 left=140 width=120 height=50 disabled=true -exact-pan-start="none"
         text status testId="status"

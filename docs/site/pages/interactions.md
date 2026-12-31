@@ -3020,7 +3020,7 @@ Changing the band during a drag affects the next contact. On iOS, a swipe from t
 
 ### Keep a pan off a button
 
-A drag that starts on a button moves the `pan` around it, and the button gets no press. A click still presses it. To keep the pan from starting on an element, give that element `-exact-pan-start="none"`. In this panel, a drag from the card or the blank area moves the panel. A drag from the toolbar does not:
+A drag that starts on a button moves the `pan` around it, and the button gets no press. A click still presses it. To keep the pan from starting on an element, give that element `-exact-pan-start="none"`. In this panel, a drag from the card or the blank area moves the panel. The toolbar stays out of the pan.
 
 ```contract
 component App:
@@ -3045,7 +3045,7 @@ component App:
       text status
 ```
 
-On iOS, macOS, Android and the web, put `none` on a layout box (such as a `box`, `row` or `column`) or a pressable element (such as a button or link). For text, a `scroll` or a `list`, put it on a `box` around the element. It stops each enclosing `pan` for contacts anywhere inside the box or control. A `pan` inside it still works. The value can be a choice, such as `(locked ? "none" : "auto")`, and the host reads it when the finger or mouse lands. `touch-action` still decides how the page scrolls. To turn off the pan of the element itself, use a condition in `pan`.
+On iOS, macOS, Android and the web, put `none` on a layout box (such as a `box`, `row` or `column`) or a pressable element (such as a button or link). For text, a `scroll` or a `list`, put it on a `box` around the element. It stops each enclosing `pan` for contacts anywhere inside the box or control, even when the element is disabled. A `pan` inside it still works. The value can be a choice, such as `(locked ? "none" : "auto")`, and the host reads it when the finger or mouse lands. `touch-action` still decides how the page scrolls. To turn off the pan of the element itself, use a condition in `pan`.
 
 ### Turn a pan off
 

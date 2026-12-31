@@ -35,7 +35,7 @@
     guard let scene = host.snapshot, let box = hit as? SceneBoxView else { return known }
     // The innermost box that takes a drag gets it.
     let path = Array(sequence(first: box, next: \.enclosingBox))
-    let pan = panBox(path, scene, event)
+    let pan = dragTargets(path, scene, event).pan
     let card = path.first {
       guard !$0.isDisabled, !$0.pointerEventsNone, !scene.inert($0.nodeId) else { return false }
       return $0.pointerTarget.swipes || $0 === pan || grip($0.nodeId)

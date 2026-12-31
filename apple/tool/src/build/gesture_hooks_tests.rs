@@ -60,6 +60,7 @@ fn a_text_seed_links_the_gesture_readers_each_host_can_use_later() {
             ("LayoutPan.swift", pan),
             ("AxisLayoutPan.swift", pan),
             ("PanSelection.swift", pan),
+            ("DisabledPan.swift", pan),
             ("GestureBridge.swift", bridge),
             ("AppleReorder.swift", bridge),
         ] {

@@ -238,6 +238,7 @@ pub(super) fn emit_row_raster_hooks(out: &mut String, hooks: &SwiftHooks) {
 impl super::LayoutPan {
     pub(in crate::build) fn companions(self, sources: &mut Vec<PathBuf>) {
         sources.swift(self.axis, "transform/AxisLayoutPan");
+        sources.swift(self.disabled_boundary, "transform/DisabledPan");
         sources.swift(self.selection, "transform/PanSelection");
     }
 }

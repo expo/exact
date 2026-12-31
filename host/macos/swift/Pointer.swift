@@ -156,18 +156,26 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     return distance <= policy.panStartLength
   }
 
-  /// The innermost box on `path` whose pan takes a drag from here. A button lets the pan around it
-  /// start, and a box with `-exact-pan-start="none"` does not.
-  fileprivate func panBox(_ path: [SceneBoxView], _ scene: Snapshot, _ event: NSEvent)
-    -> SceneBoxView?
+  /// A button inside a panel can start a drag. A closer pointer handler keeps that drag
+  /// even when the button excludes the panel's pan. Outside a pan the button keeps its click.
+  fileprivate func dragTargets(_ path: [SceneBoxView], _ scene: Snapshot, _ event: NSEvent)
+    -> (pan: SceneBoxView?, drag: SceneBoxView?)
   {
+    var stopped = false
+    var pastButton = false
+    var handler: SceneBoxView?
     for box in path {
-      if box.pointerTarget.stopsPan { return nil }
-      if !box.isDisabled, !box.pointerEventsNone, !scene.inert(box.nodeId), startsPan(box, event) {
-        return box
+      if box.pointerTarget.stopsPan { stopped = true }
+      if !box.isDisabled, !box.pointerEventsNone, !scene.inert(box.nodeId) {
+        if handler == nil, box.pointerTarget.dragListener || grip(box.nodeId) { handler = box }
+        if startsPan(box, event) {
+          let pan = stopped ? nil : box
+          return (pan, handler ?? pan)
+        }
       }
+      if handler == nil, box.isPressable { pastButton = true }
     }
-    return nil
+    return (nil, pastButton ? nil : handler)
   }
 
   private func listeners(_ host: SessionView, _ hit: NSView?, up: Bool = false) -> [Listener] {
@@ -188,16 +196,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       let eligible = path.lazy.filter {
         !$0.isDisabled && !$0.pointerEventsNone && !snapshot.inert($0.nodeId)
       }
-      let pan = panBox(path, snapshot, event)
-      // A listener around a button observes the click. If a pan can take the drag,
-      // a closer pointer handler gets the same priority it has beside the button.
-      func takesDrag(_ box: SceneBoxView) -> Bool {
-        box === pan || box.pointerTarget.dragListener || grip(box.nodeId)
-      }
-      let drag =
-        pan == nil
-        ? macPointerBox(hit) { !snapshot.inert($0.nodeId) && takesDrag($0) }
-        : eligible.first(where: takesDrag)
+      let (pan, drag) = dragTargets(path, snapshot, event)
       let box =
         drag
         ?? eligible.first {

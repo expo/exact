@@ -43,7 +43,7 @@ extension ExactMacAppDelegate {
       while !ready() {
         if Date() > deadline {
           fatalError(
-            "waiting for \(label), observed \(text("observed")), log \(text("log")), got \(text("sample")) and \(text("counts")) and \(text("edges")), pan \(text("pan-state")), press \(text("detail")), local \(text("local"))"
+            "waiting for \(label), observed \(text("observed")), pointer \(text("pointer")), log \(text("log")), got \(text("sample")) and \(text("counts")) and \(text("edges")), pan \(text("pan-state")), press \(text("detail")), local \(text("local"))"
           )
         }
         RunLoop.main.run(until: Date().addingTimeInterval(0.01))
@@ -442,10 +442,12 @@ extension ExactMacAppDelegate {
 
     let onMode = host.convert(buttonPoint, from: nil)
     send(.leftMouseDown, onMode.x, y: onMode.y)
-    send(.leftMouseDragged, onMode.x, y: onMode.y - 50)
+    precondition((mode as! SceneControlView).pressed)
+    precondition(host.contentHit(at: point(onMode.x, onMode.y + 6)) === mode)
+    send(.leftMouseDragged, onMode.x, y: onMode.y + 6)
     precondition(
-      !(mode as! SceneControlView).pressed, "leaving on the scroll axis kept the button pressed")
-    send(.leftMouseUp, onMode.x, y: onMode.y - 50)
+      !(mode as! SceneControlView).pressed, "dragging on the scroll axis kept the button pressed")
+    send(.leftMouseUp, onMode.x, y: onMode.y + 6)
     send(.leftMouseDown, onMode.x, y: onMode.y)
     precondition((mode as! SceneControlView).pressed)
     send(.leftMouseDragged, onMode.x + 12, y: onMode.y)
@@ -470,6 +472,21 @@ extension ExactMacAppDelegate {
     click("edit", drift: 12)
     until("the inner pointer listener gets the drag before the outer pan") {
       text("pointer") == "MMUDMU" && text("log") == "MKBBBMKOBBBMKBOOB"
+    }
+
+    opened.removeAll()
+    let guide = host.views[find("guide")!]!
+    precondition(host.contentHit(at: host.convert(midpoint(guide), to: nil)) === guide)
+    click("guide", drift: 12)
+    until("a link inside a pan drags the panel") { text("log") == "MKBBBMKOBBBMKBOOBO" }
+    precondition(opened.isEmpty)
+    click("guide")
+    until("a click on the link still opens it") { opened == ["https://example.org/guide"] }
+    toggle("MKBBBMKOBBBMKBOOBOB")
+    click("edit", drift: 12)
+    click("edit")
+    until("a pan boundary leaves the pointer drag and the next click intact") {
+      text("pointer") == "MMUDMUDMUDUC" && text("log") == "MKBBBMKOBBBMKBOOBOB"
     }
 
     host.updatePointerTarget(windowPoint: point(283))
