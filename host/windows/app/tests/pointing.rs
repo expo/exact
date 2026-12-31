@@ -225,6 +225,25 @@ fn a_swipe_stays_in_the_pane_whose_last_card_stopped_it() {
 }
 
 #[test]
+fn a_small_step_aside_or_back_does_not_free_a_swipe_from_its_stop() {
+    use exact_linux::bars::Axis;
+    use std::time::{Duration, Instant};
+    let rests = [(Axis::Down, -9.), (Axis::Across, 9.), (Axis::Across, -9.)].map(|(axis, by)| {
+        let mut display = pager("y", "always");
+        let mut now = Instant::now();
+        let on = [(Axis::Down, 9.); 10];
+        for (axis, by) in on.into_iter().chain([(axis, by)]).chain(on) {
+            now += Duration::from_millis(16);
+            let turned = display.host.wheel_turn_at(100., 100., axis, by, now);
+            turned.unwrap();
+        }
+        let node = display.host.find("pages").unwrap();
+        display.host.extent(node, Axis::Down).unwrap().0
+    });
+    assert_eq!(rests, [200.; 3]);
+}
+
+#[test]
 fn a_swipe_goes_on_inside_a_card_longer_than_the_pane() {
     use exact_linux::bars::Axis;
     use std::time::{Duration, Instant};

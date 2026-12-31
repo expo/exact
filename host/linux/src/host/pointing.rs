@@ -478,7 +478,10 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         at: Instant,
     ) -> Result<(), String> {
         let (px, py) = (x.floor() as i32, y.floor() as i32);
-        let last = self.pointing.held.take();
+        // A small step aside or back does not end the swipe. The pause does.
+        let recent = |swipe: &Swipe| at.saturating_duration_since(swipe.at) < QUIET;
+        let last = self.pointing.held.filter(recent);
+        self.pointing.held = last;
         let mut hits = self.ports_at(px, py).rev().map(|s| s.node);
         let Some(top) = hits.next() else {
             return Ok(());
@@ -486,11 +489,11 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         // At its last stop a pane has no room, and still keeps the swipe from the one around it.
         if let Some(swipe) = last.filter(|swipe| {
             (swipe.axis, swipe.forward) == (axis, by > 0.)
-                && at.saturating_duration_since(swipe.at) < QUIET
                 && (swipe.node == top || self.inside(top, swipe.node))
         }) {
             drop(hits);
             self.pointing.held = Some(Swipe { at, ..swipe });
+            self.pointing.turned = None;
             return Ok(());
         }
         let room = |n: u32| {
@@ -521,6 +524,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             });
             return self.settle();
         }
+        self.pointing.held = last.filter(|swipe| swipe.axis != axis);
         self.place(node, axis, wanted);
         self.settle()
     }
