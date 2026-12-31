@@ -972,11 +972,9 @@ impl Links {
             }
             if host == AdmissionHost::Portable
                 && self.windows_display()
-                && key == "style.scroll_snap_stop"
+                && matches!(key, "style.scroll_snap_stop" | "style.animation_start_time")
             {
-                return Some(Lower::Style(
-                    exact_core::style_ir::StylePropId::SCROLL_SNAP_STOP,
-                ));
+                return support::lookup(key);
             }
             let windows_fields = host == AdmissionHost::Portable && self.windows_forms();
             if host == AdmissionHost::Portable

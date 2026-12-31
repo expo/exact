@@ -456,10 +456,6 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
             "Remove `-exact-symbol-scale`",
         ),
         (
-            "box -exact-animation-start-time=500",
-            "Remove `-exact-animation-start-time`",
-        ),
-        (
             r#"image "symbol:star" -exact-symbol-variable-value-mode="draw""#,
             "Remove `-exact-symbol-variable-value-mode`",
         ),

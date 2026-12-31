@@ -561,7 +561,7 @@ reading on the solvers of the capture.
 | Sizing | 500 / 0 / 0 / 0 / 0 | 500 / 0 / 0 / 0 / 0 / 0 | 500 / 127 / 88 |
 | Replaced | 500 / 0 / 0 / 0 / 0 | 500 / 0 / 0 / 0 / 0 / 0 | 500 / 445 / 87 |
 | Deeper trees | 497 / 3 / 0 / 0 / 0 | 499 / 1 / 0 / 0 / 0 / 0 | 500 / 500 / 500 |
-| Columns | 354 / 20 / 126 / 0 / 0 | 359 / 29 / 112 / 0 / 0 / 0 | 500 / 308 / 276 |
+| Columns | 354 / 19 / 127 / 0 / 0 | 360 / 28 / 112 / 0 / 0 / 0 | 500 / 308 / 276 |
 
 The five threshold strata of the scroll family put their decided axis at
 these offsets from the scrollport, development / held out: 64 under 62 /
@@ -617,5 +617,9 @@ bidirectional text. By family:
 - A line's text is otherwise read from glyphs: a preserved tab that starts
   a box's text has no glyph, so the engine's rectangle begins at the next
   glyph where the browser's includes the tab.
+- In columns, a box that a break moves past a float's column still makes room
+  for the float, as it did in the unbroken flow (seeds 14058, 14178 and
+  14194). A block of paragraphs can take one column more than in the browser
+  (seed 14309).
 - The two capture files are written one after the other; a pair a crash
   leaves mixed is refused by its generation identity, not prevented.

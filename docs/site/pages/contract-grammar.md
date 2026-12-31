@@ -781,7 +781,7 @@ Write the type of a state when its first value does not say it, as in `state ite
 
 `persist` asks the host to [keep a value across launches](data.md). Only the root's state takes it (`type-persist-child`). It accepts a number, string, bool, string enum or ID, a record of accepted types, or an option or list of those (`type-persist-type`).
 
-`restore` keeps a value [with its window or browser tab](data.md#keep-a-value-with-its-window) instead, as in `state selection = "" restore`. Only the root's state takes it (`type-persist-child`). A state takes `persist` or `restore`, not both (`syntax-state-storage`).
+`restore` keeps a value [with its window or browser tab](data.md#keep-a-value-with-its-window) instead, as in `state selection = "" restore`, until a `reset` of the router. Only the root's state takes it (`type-persist-child`). A state takes `persist` or `restore`, not both (`syntax-state-storage`).
 
 `restore` accepts a number, string, bool, string enum or ID, or one option or list of those. It refuses a record, a list of lists and an optional list (`type-persist-type`).
 

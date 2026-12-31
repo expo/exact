@@ -557,7 +557,7 @@ pub(crate) struct Staged {
     #[cfg(exact_native)]
     pub(crate) nav_updates: Vec<(u32, crate::native::NavUpdate)>,
     #[cfg(exact_native)]
-    pub(super) dialog_updates: Vec<(u32, crate::native::DialogEntry)>,
+    pub(crate) dialog_updates: Vec<(u32, crate::native::DialogEntry)>,
     pub(crate) stacking_updates: Vec<(SlotId, crate::stacking::Inputs)>,
     /// The records that changed, in preorder, with their children.
     pub items: Vec<(usize, Item)>,

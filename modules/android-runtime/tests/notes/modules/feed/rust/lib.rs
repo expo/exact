@@ -1,6 +1,6 @@
 use super::api::{
-    Context, GoArgs, Message, MessagesArgs, NewestArgs, Operations, RecentArgs, Sender, Sent,
-    SentArgs,
+    Context, Frame, FramesArgs, GoArgs, Message, MessagesArgs, NewestArgs, Operations, RecentArgs,
+    Sender, Sent, SentArgs,
 };
 use std::{
     any::Any,
@@ -121,6 +121,18 @@ impl Provider {
 }
 
 impl Operations for Provider {
+    fn frames(
+        &mut self,
+        context: &Context,
+        args: FramesArgs,
+        sender: Sender<Frame>,
+    ) -> Result<(), String> {
+        self.play(context, args.count, args.how, sender, |number| Frame {
+            cbor: vec![0xff, 0, number as u8],
+            workspace: "notes".into(),
+        })
+    }
+
     fn messages(
         &mut self,
         context: &Context,
