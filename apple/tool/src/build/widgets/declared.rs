@@ -333,6 +333,17 @@ fn module(
     if !activities.is_empty() && !presses {
         bundle += "func activityButtons(_: [WidgetItem], _: String, _: String) -> some View { EmptyView() }\n";
     }
+    let progress = entries
+        .values()
+        .any(|entry| exact_core_link::plan_uses_android_progress(&entry.plan));
+    if !progress {
+        bundle += r#"struct WidgetProgress: Sendable {
+  var accent: WidgetColour? { nil }
+  init(_ session: UnsafeMutableRawPointer, _ node: UInt32, _ value: UInt32) {}
+  func draw(_ item: WidgetItem) -> EmptyView { EmptyView() }
+}
+"#;
+    }
     fs::write(work.join("Declared.swift"), bundle)?;
 
     let mut args = strings(&["--sdk", sdk_name]);
@@ -360,6 +371,9 @@ fn module(
         args.push(file.display().to_string());
     }
     let mut optional = Vec::new();
+    if progress {
+        optional.push("widget/WidgetProgress");
+    }
     if let RefreshLink::Library { http } | RefreshLink::Mixed { http } = refresh {
         optional.push("widget/WidgetLibraryRefresh");
         if matches!(refresh, RefreshLink::Mixed { .. }) {

@@ -252,7 +252,7 @@ fn seeded_linux_reminder_presenters_match_the_sdk() {
                 .err()
                 .expect("unsupported reminder combination");
             assert!(
-                reason.contains("scheduleLocal")
+                reason.contains("@exact/notifications")
                     && reason.contains(part)
                     && reason.contains("omit"),
                 "{lock} with {part} gave {reason:?}"

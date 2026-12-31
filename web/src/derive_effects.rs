@@ -4,6 +4,7 @@ use super::{arithmetic, literal_op, Code, Instruction, Opcode, Plan, Stdlib};
 #[derive(Default, Copy, Clone, PartialEq)]
 pub(crate) struct Effects {
     pub(super) frames: bool,
+    pub(super) needs_array: bool,
     pub(super) instance: bool,
     pub nonliteral: bool,
     // A reference disqualifies a literal body, but can still name a settled literal.
@@ -24,6 +25,7 @@ impl Effects {
         let before = *self;
         *self = Self {
             frames: before.frames || other.frames,
+            needs_array: before.needs_array || other.needs_array,
             instance: before.instance || other.instance,
             nonliteral: before.nonliteral || other.nonliteral,
             computed: before.computed || other.computed,
@@ -93,7 +95,14 @@ fn direct(plan: &Plan, ops: &[Instruction]) -> Effects {
         match i.op {
             Opcode::Unwrap => e.refuses = true,
             // LoadParam in a request reads the request item, never the view row.
-            Opcode::LoadItem | Opcode::LoadIndex | Opcode::LoadBound => e.frames = true,
+            Opcode::LoadItem | Opcode::LoadIndex | Opcode::LoadBound => {
+                e.frames = true;
+                e.needs_array |= i.op == Opcode::LoadIndex || i.args[0] != 0;
+            }
+            // A local callee can refer to a different row even at depth zero.
+            Opcode::LoadDerive => {
+                e.needs_array |= plan.derives[i.args[0] as usize].owner.is_some();
+            }
             Opcode::NativeProps => {
                 e.frames = true;
                 e.instance = true;
@@ -125,4 +134,19 @@ fn direct(plan: &Plan, ops: &[Instruction]) -> Effects {
         }
     }
     e
+}
+
+// Lists and records can serve all the children of one row. For a scalar
+// called in its own row, passing items[0] at each call can cost more bytes.
+pub(crate) fn takes_item(plan: &Plan, d: &exact_plan::DerivesRow) -> bool {
+    use exact_plan::TypeKind::{List, Record};
+    let e = effects(plan, d.body);
+    plan.facts.release_single_session
+        && !plan.facts.tx_split
+        && !plan.facts.development
+        && !plan.facts.test_hooks
+        && matches!(plan.type_(d.ty).kind, List | Record)
+        && e.frames
+        && !e.needs_array
+        && !e.instance
 }

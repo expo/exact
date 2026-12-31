@@ -466,7 +466,7 @@ impl Lowerer<'_> {
         };
         let expanded = boxed.as_deref().unwrap_or(expanded);
         if let Some(a) = (boxed.iter().flatten()).find(|a| a.name == "transform") {
-            self.note_transform(&a.value, a.span);
+            self.note_transform(&a.value, a.span, *span);
         }
         self.check_svg(tag, parent_tag, expanded)?;
         let vertical =

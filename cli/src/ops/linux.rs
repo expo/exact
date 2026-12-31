@@ -174,7 +174,7 @@ fn collection(
     }
     let account = plan.account_partition().is_some();
     if reminders && account {
-        return Err("Use scheduleLocal, cancelLocal or setAppBadge with a device-local collection on Linux. Omit the account partition.".into());
+        return Err("Use @exact/notifications with a device-local collection on Linux. Omit the account partition.".into());
     }
     let packages =
         api::providers::clipboard(plan.plan()) || api::providers::login_item(plan.plan());
