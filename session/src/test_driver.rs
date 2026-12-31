@@ -916,6 +916,24 @@ fn drive(
             let node = require(target, "view")?;
             Event::View(emit::mounted(client, node, target, event, payload)??)
         }
+        Step::Capture {
+            id,
+            path,
+            clip,
+            width,
+            height,
+            error,
+            message,
+            ..
+        } => Event::Capture(Box::new(exact_engine_api::CaptureReply {
+            id: id.clone(),
+            path: path.clone(),
+            clip: *clip,
+            width: *width,
+            height: *height,
+            error: error.clone(),
+            message: message.clone(),
+        })),
         Step::Back { .. } => Event::Back,
         Step::Clock { arg, .. } if arg == "data" => return settle(client),
         Step::Clock { arg, span } if arg == "settle" => {
