@@ -74,7 +74,7 @@ pub(super) fn refusals(
                 message: format!("On `linux` a `contextmenu` action gets no `PointerEvent`. Omit `{name}` there and bind what the action needs, as in `contextmenu=open(\"title\")`."),
                 span: read.first,
             });
-        } else if target != "macos"
+        } else if !matches!(target, "macos" | "windows")
             && record == "MouseEvent"
             && !matches!(field, "target" | "defaultPrevented")
         {

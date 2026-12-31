@@ -966,3 +966,32 @@ fn movement_starts_again_on_entry_and_a_new_press() {
         "a:0,0;a:4,-5;b:0,0;b:0,0;a:7,-3;a:0,0;"
     );
 }
+
+#[test]
+fn targets_follow_horizontal_scroll_without_a_scroll_handler() {
+    let mut targets = Vec::new();
+    for (listener, record) in [("pointerdown", "PointerEvent"), ("press", "MouseEvent")] {
+        let mut display = open(&format!(
+            r##"component App:
+  state log = ""
+  action hit(e: {record}):
+    log = `${{log}}${{e.target}};`
+  view:
+    column:
+      button aria-label="Strip" width=120 height=80 padding=0 border-width=0 {listener}=hit:
+        scroll width=120 height=80 overflow-x="scroll" overflow-y="hidden":
+          row width=240 height=60:
+            box id="first" width=120 height=60
+            box id="second" width=120 height=60 background-color="#ff0000"
+      text log testId="log"
+"##
+        ));
+        let click = [MouseDown(20, 20, NONE), MouseUp(20, 20, NONE)];
+        send(&mut display, click);
+        send(&mut display, [Pan(20, 20, 120.)]);
+        assert_eq!(support::pixel(&display, 20, 20), 0xff0000);
+        send(&mut display, click);
+        targets.push(display.host.text("log").unwrap_or_default());
+    }
+    assert_eq!(targets, ["first;second;", "first;second;"]);
+}

@@ -236,11 +236,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     pub fn reads_points(&self) -> bool {
         let used = self.admitted.used();
         let mut keys = exact_core_plan::POINT_KEYS.iter();
-        let targets = || {
-            let mut fields = self.plan.optional_fields("PointerEvent");
-            cfg!(feature = "contact-input") && fields.any(|field| field == "target")
+        let target = |record| {
+            self.plan
+                .optional_fields(record)
+                .any(|field| field == "target")
         };
-        exact_core_plan::POINT_READS && (keys.any(|key| used.contains_key(*key)) || targets())
+        exact_core_plan::POINT_READS
+            && (keys.any(|key| used.contains_key(*key))
+                || cfg!(feature = "pointer-events") && target("PointerEvent")
+                || cfg!(not(any(exact_native, exact_core_product))) && target("MouseEvent"))
     }
 
     /// `scrollMetrics` can name any scroller when an action runs, so the host reports the

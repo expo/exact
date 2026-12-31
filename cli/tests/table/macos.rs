@@ -688,7 +688,7 @@ fn a_field_of_an_event_requires_a_host_that_sends_it() {
     let alert = r#"component App
   state seen = ""
   action hear(e: MouseEvent)
-    seen = e.pointerType
+    seen = `${e.pointerType} ${e.getModifierState("CapsLock")} ${e.getModifierState("NumLock")}`
   view
     column
       dialog id="prompt" role="alertdialog" aria-label="Prompt"
@@ -701,6 +701,8 @@ fn a_field_of_an_event_requires_a_host_that_sends_it() {
         let error = finding(&out, "[event-field-target]").unwrap();
         assert!(error.message.contains("native"), "{}", error.message);
     }
+    let out = check_focus("windows", alert);
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
 }
 
 #[test]
