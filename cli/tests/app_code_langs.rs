@@ -995,3 +995,149 @@ component App:
         );
     }
 }
+
+#[test]
+fn direct_unit_and_string_returns_work_for_cpp_zig_laser_blood() {
+    let app_json = r#"{"app":{"id":"dev.exact.direct.unitstr4","name":"DirectUnitStr4"}}"#;
+    let contract = r#"component App:
+  resource report = report() as shape string else empty()
+  view:
+    text report testId="report"
+"#;
+    let app_ts = r#"import { ping, greet, checkErr, greetErr } from "exact:app";
+
+export function report(): string {
+  const u = ping(3);
+  checkErr(1);
+  const g1 = greet("héllo");
+  const g2 = greet("");
+  const g3 = greetErr("wörld");
+  let c1 = false;
+  try { checkErr(-1); } catch { c1 = true; }
+  let c2 = false;
+  try { greetErr(""); } catch { c2 = true; }
+  return `${typeof u}|${g1}|${g2.length}|${g3}|${c1}|${c2}`;
+}
+"#;
+    let test_contract = r#"test "direct void and string returns":
+  expect text "report" == "undefined|hi:héllo|0|ok:wörld|true|true"
+"#;
+
+    let cpp_src = r#"#include "exact_types.hpp"
+#include <string>
+#include <string_view>
+
+void ping(double n) { (void)n; }
+
+std::string greet(std::string_view name) {
+    return name.empty() ? std::string() : "hi:" + std::string(name);
+}
+
+exact::Result<void> checkErr(double x) {
+    if (x < 0.0) return exact::Error::code("E_NEG", "neg");
+    return exact::Result<void>::ok();
+}
+
+exact::Result<std::string> greetErr(std::string_view name) {
+    if (name.empty()) return exact::Error::code("E_EMPTY", "empty");
+    return "ok:" + std::string(name);
+}
+
+EXACT_EXPORT_DIRECT(ping, greet, checkErr, greetErr);
+"#;
+
+    let zig_src = r#"const std = @import("std");
+pub const exact_direct = .{ "ping", "greet", "checkErr", "greetErr" };
+
+var g_buf: [128]u8 = undefined;
+
+pub fn ping(n: f64) void {
+    _ = n;
+}
+
+pub fn greet(name: []const u8) []const u8 {
+    if (name.len == 0) return "";
+    return std.fmt.bufPrint(&g_buf, "hi:{s}", .{name}) catch "";
+}
+
+pub fn checkErr(x: f64) !void {
+    if (x < 0.0) return error.Negative;
+}
+
+pub fn greetErr(name: []const u8) ![]const u8 {
+    if (name.len == 0) return error.Empty;
+    return std.fmt.bufPrint(&g_buf, "ok:{s}", .{name}) catch return error.TooLong;
+}
+"#;
+
+    let lsr_src = r#"use exact_app
+
+const EXACT_DIRECT = "ping, greet, checkErr, greetErr"
+
+fn ping(n: f64):
+	let _ = n
+
+fn greet(name: u8[]) -> u8[+]:
+	var out: u8[+]
+	if name.len > 0:
+		out.add_all("hi:")
+		out.add_all(name)
+	return out
+
+fn checkErr(x: f64) or ExactErr:
+	if x < 0.0: return ExactErr.Failed
+
+fn greetErr(name: u8[]) -> u8[+] or ExactErr:
+	if name.len == 0: return ExactErr.Failed
+	var out: u8[+]
+	out.add_all("ok:")
+	out.add_all(name)
+	return out
+"#;
+
+    let bld_src = r#"namespace app
+
+pub const EXACT_DIRECT: str = "ping, greet, checkErr, greetErr"
+
+pub fn ping(n: f64) {
+    let _ = n
+}
+
+pub fn greet(name: str) -> str {
+    if name == "" { "" } else { "hi:${name}" }
+}
+
+pub fn checkErr(x: f64) fails { exact.Error } {
+    if x < 0.0 { fail exact.error("E_NEG", "neg") }
+}
+
+pub fn greetErr(name: str) -> str fails { exact.Error } {
+    if name == "" { fail exact.error("E_EMPTY", "empty") }
+    "ok:${name}"
+}
+"#;
+
+    use exact_library_build::Language;
+    for &(label, lang, src) in &[
+        ("cpp", Language::Cpp, cpp_src),
+        ("zig", Language::Zig, zig_src),
+        ("laser", Language::Laser, lsr_src),
+        ("blood", Language::Blood, bld_src),
+    ] {
+        if !exact_library_build::test_compiler(lang) {
+            continue;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("app.json"), app_json).unwrap();
+        fs::write(dir.path().join("app.contract"), contract).unwrap();
+        fs::write(dir.path().join("app.ts"), app_ts).unwrap();
+        fs::write(dir.path().join("app.test.contract"), test_contract).unwrap();
+        fs::write(dir.path().join(lang.file_name()), src).unwrap();
+
+        let hostless = exact(&["test", dir.path().to_str().unwrap()], dir.path());
+        assert_all_tests_passed(&hostless, &format!("direct unit/string {label} (hostless)"));
+
+        let web = exact(&["test", "web", dir.path().to_str().unwrap()], dir.path());
+        assert_all_tests_passed(&web, &format!("direct unit/string {label} (web)"));
+    }
+}

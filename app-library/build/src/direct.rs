@@ -1346,6 +1346,121 @@ fun greetQual(): kotlin.String = "ok"
     }
 
     #[test]
+    fn direct_returns_unit_and_string_for_cpp_zig_laser_blood() {
+        let shapes = ContractShapes::default();
+
+        let cpp_src = r#"
+EXACT_EXPORT_DIRECT(ping, pingErr, greet, greetView, greetErr);
+void ping(double n) { (void)n; }
+exact::Result<void> pingErr(double n) { return exact::Result<void>::ok(); }
+std::string greet(std::string_view name) { return std::string(name); }
+std::string_view greetView(std::string_view name) { return name; }
+exact::Result<std::string> greetErr(std::string_view name) { return std::string(name); }
+"#;
+        let cpp_decl = crate::direct_cpp::parse_cpp_export_header(cpp_src).unwrap();
+        let cpp_surf = crate::direct_cpp::inspect_cpp_direct(cpp_src, &cpp_decl, &shapes).unwrap();
+        assert_eq!(
+            cpp_surf
+                .functions
+                .iter()
+                .map(|f| f.ret.clone())
+                .collect::<Vec<_>>(),
+            vec![
+                DirectReturn::Unit,
+                DirectReturn::Unit,
+                DirectReturn::String,
+                DirectReturn::String,
+                DirectReturn::String,
+            ]
+        );
+        assert_eq!(cpp_surf.fallible, vec![false, true, false, false, true]);
+
+        let zig_src = r#"
+pub const exact_direct = .{ "ping", "pingErr", "greet", "greetErr" };
+pub fn ping(n: f64) void { _ = n; }
+pub fn pingErr(n: f64) !void { _ = n; }
+pub fn greet(name: []const u8) []const u8 { return name; }
+pub fn greetErr(name: []const u8) ![]const u8 { return name; }
+"#;
+        let zig_decl = crate::direct_zig::parse_zig_export_header(zig_src).unwrap();
+        let zig_surf = crate::direct_zig::inspect_zig_direct(zig_src, &zig_decl, &shapes).unwrap();
+        assert_eq!(
+            zig_surf
+                .functions
+                .iter()
+                .map(|f| f.ret.clone())
+                .collect::<Vec<_>>(),
+            vec![
+                DirectReturn::Unit,
+                DirectReturn::Unit,
+                DirectReturn::String,
+                DirectReturn::String,
+            ]
+        );
+        assert_eq!(zig_surf.fallible, vec![false, true, false, true]);
+
+        let lsr_src = r#"
+const EXACT_DIRECT = "ping, pingErr, greet, greetSlice, greetErr"
+fn ping(n: f64):
+	let _ = n
+fn pingErr(n: f64) or ExactErr:
+	let _ = n
+fn greet(name: u8[]) -> u8[+]:
+	return str(name)
+fn greetSlice(name: u8[]) -> u8[]:
+	return name
+fn greetErr(name: u8[]) -> u8[+] or ExactErr:
+	return str(name)
+"#;
+        let lsr_decl = crate::direct_laser::parse_laser_export_header(lsr_src).unwrap();
+        let lsr_surf =
+            crate::direct_laser::inspect_laser_direct(lsr_src, &lsr_decl, &shapes).unwrap();
+        assert_eq!(
+            lsr_surf
+                .functions
+                .iter()
+                .map(|f| f.ret.clone())
+                .collect::<Vec<_>>(),
+            vec![
+                DirectReturn::Unit,
+                DirectReturn::Unit,
+                DirectReturn::String,
+                DirectReturn::String,
+                DirectReturn::String,
+            ]
+        );
+        assert_eq!(lsr_surf.fallible, vec![false, true, false, false, true]);
+
+        let bld_src = r#"
+namespace app
+pub const EXACT_DIRECT: str = "ping, pingUnit, pingErr, greet, greetErr"
+pub fn ping(n: f64) { let _ = n }
+pub fn pingUnit(n: f64) -> () { let _ = n }
+pub fn pingErr(n: f64) fails { exact.Error } { let _ = n }
+pub fn greet(name: str) -> str { name }
+pub fn greetErr(name: str) -> str fails { exact.Error } { name }
+"#;
+        let bld_decl = crate::direct_blood::parse_blood_export_header(bld_src).unwrap();
+        let bld_surf =
+            crate::direct_blood::inspect_blood_direct(bld_src, &bld_decl, &shapes).unwrap();
+        assert_eq!(
+            bld_surf
+                .functions
+                .iter()
+                .map(|f| f.ret.clone())
+                .collect::<Vec<_>>(),
+            vec![
+                DirectReturn::Unit,
+                DirectReturn::Unit,
+                DirectReturn::Unit,
+                DirectReturn::String,
+                DirectReturn::String,
+            ]
+        );
+        assert_eq!(bld_surf.fallible, vec![false, false, true, false, true]);
+    }
+
+    #[test]
     fn names_in_any_script_do_not_stop_the_search_for_a_function() {
         let one = |sources: &[&str], direct: &[&str]| ExportDecl {
             app_type: Some("App".into()),

@@ -748,11 +748,16 @@ fn emit_source_dispatch(out: &mut String, s: &SourceIr) {
 
 fn emit_direct_wrapper(out: &mut String, f: &DirectFnIr) {
     let zfn = zig_ident(&f.name);
+    let is_unit = matches!(f.ret, DirectReturnIr::Unit);
     let _ = writeln!(
         out,
-        "fn exact_zig_direct_{zfn}(args_ptr: ?[*]const exact.DirectArg, out_ptr: ?*anyopaque) callconv(.c) i32 {{\n\
-         \x20   const out_raw = out_ptr orelse return exact.slab.ERR_INVALID;"
+        "fn exact_zig_direct_{zfn}(args_ptr: ?[*]const exact.DirectArg, out_ptr: ?*anyopaque) callconv(.c) i32 {{"
     );
+    if is_unit {
+        out.push_str("    _ = out_ptr;\n");
+    } else {
+        out.push_str("    const out_raw = out_ptr orelse return exact.slab.ERR_INVALID;\n");
+    }
     if f.params.is_empty() {
         out.push_str("    _ = args_ptr;\n");
     } else {
@@ -805,6 +810,11 @@ fn emit_direct_wrapper(out: &mut String, f: &DirectFnIr) {
     } else {
         format!("app.{zfn}({})", call_args.join(", "))
     };
+    if is_unit {
+        let _ = writeln!(out, "    {call_expr};");
+        out.push_str("    return 0;\n}\n\n");
+        return;
+    }
     let res_binding = if matches!(f.ret, DirectReturnIr::Table { .. }) {
         "var"
     } else {
@@ -812,6 +822,13 @@ fn emit_direct_wrapper(out: &mut String, f: &DirectFnIr) {
     };
     let _ = writeln!(out, "    {res_binding} res = {call_expr};");
     match &f.ret {
+        DirectReturnIr::Unit => unreachable!(),
+        DirectReturnIr::String => {
+            out.push_str(
+                "    const dst: *exact.View = @ptrCast(@alignCast(out_raw));\n\
+                 \x20   dst.* = exact.strIntoDirectView(res) catch return exact.slab.ERR_UTF8;\n",
+            );
+        }
         DirectReturnIr::Number => {
             out.push_str(
                 "    if (!std.math.isFinite(res)) return exact.slab.ERR_INVALID;\n\
@@ -852,9 +869,6 @@ fn emit_direct_wrapper(out: &mut String, f: &DirectFnIr) {
                 "    const dst: *exact.View = @ptrCast(@alignCast(out_raw));\n\
                  \x20   dst.* = res.intoDirectView() catch return exact.slab.ERR_TABLE;\n",
             );
-        }
-        DirectReturnIr::Unit | DirectReturnIr::String => {
-            unreachable!("direct unit/string return not yet enabled for Zig")
         }
     }
     out.push_str("    return 0;\n}\n\n");

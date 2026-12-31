@@ -433,14 +433,14 @@ fn emit_bridge_direct_c(out: &mut String, f: &DirectFnIr) {
         } => Some((*schema_id, *stride, *has_null_mask)),
         _ => None,
     };
+    let is_unit = matches!(f.ret, DirectReturnIr::Unit);
+    let is_string = matches!(f.ret, DirectReturnIr::String);
     let out_size: usize = match &f.ret {
+        DirectReturnIr::Unit | DirectReturnIr::String => 1,
         DirectReturnIr::Number => 8,
         DirectReturnIr::Bool => 1,
         DirectReturnIr::Record { layout, .. } => layout.size,
         DirectReturnIr::Table { .. } => 8,
-        DirectReturnIr::Unit | DirectReturnIr::String => {
-            unreachable!("direct unit/string return not yet enabled for Blood")
-        }
     };
 
     let mut extern_params = Vec::new();
@@ -473,11 +473,15 @@ fn emit_bridge_direct_c(out: &mut String, f: &DirectFnIr) {
         "#ifdef __wasm__\n\
          __attribute__((export_name(\"exact_function_{}\")))\n\
          #endif\n\
-         int32_t exact_bld_c_direct_{fname}(const exact_direct_arg *args, void *out) {{\n\
-         \x20   if (!out) return EXACT_ERR_INVALID;\n\
-         \x20   exact_bld_ensure_thread_();",
+         int32_t exact_bld_c_direct_{fname}(const exact_direct_arg *args, void *out) {{",
         f.name
     );
+    if is_unit {
+        out.push_str("    (void)out;\n");
+    } else {
+        out.push_str("    if (!out) return EXACT_ERR_INVALID;\n");
+    }
+    out.push_str("    exact_bld_ensure_thread_();\n");
     if f.params.is_empty() {
         out.push_str("    (void)args;\n");
     } else {
@@ -551,6 +555,10 @@ fn emit_bridge_direct_c(out: &mut String, f: &DirectFnIr) {
         out.push_str("    uint8_t handle_buf_[8] = {0};\n");
         call_args.push("handle_buf_".into());
         call_args.push("8u".into());
+    } else if is_unit || is_string {
+        out.push_str("    uint8_t scratch_buf_[1] = {0};\n");
+        call_args.push("scratch_buf_".into());
+        call_args.push("1u".into());
     } else {
         call_args.push("(uint8_t *)out".into());
         call_args.push(format!("{out_size}u"));
@@ -565,6 +573,12 @@ fn emit_bridge_direct_c(out: &mut String, f: &DirectFnIr) {
              \x20       rc = exact_bld_table_take_direct_view_(&direct_scope_, ret_h_, {sid:#018x}ULL, {stride}u, {mask_str}, (exact_view *)out);\n\
              \x20   }}\n"
         )
+    } else if is_string {
+        "    if (rc == 0) {\n\
+         \x20       memcpy(out, &direct_scope_.direct_ret_view, sizeof(exact_view));\n\
+         \x20       direct_scope_.direct_ret_view.handle = 0u;\n\
+         \x20   }\n"
+            .to_owned()
     } else {
         String::new()
     };

@@ -360,6 +360,12 @@ fn parse_cpp_return_inner(
     compact: &str,
     shapes: &ContractShapes,
 ) -> Result<DirectReturn, String> {
+    if compact == "void" || compact == "exact::Unit" || compact == "Unit" {
+        return Ok(DirectReturn::Unit);
+    }
+    if compact == "std::string" || compact == "std::string_view" {
+        return Ok(DirectReturn::String);
+    }
     if compact == "double" {
         return Ok(DirectReturn::Number);
     }
@@ -404,7 +410,7 @@ fn parse_cpp_return_inner(
     Err(sig_err(
         fn_name,
         &format!(
-            "unsupported C++ direct return type `{compact}`; use `double`, `bool`, a flat Contract record, `exact::Table<Record>`, or `exact::Result<T>`"
+            "unsupported C++ direct return type `{compact}`; use `void`, `double`, `bool`, `std::string`, `std::string_view`, a flat Contract record, `exact::Table<Record>`, or `exact::Result<T>`"
         ),
     ))
 }

@@ -275,8 +275,14 @@ fn find_laser_fn_signature(src: &str, fn_name: &str) -> Option<(String, String)>
         let close = after.find(')')?;
         let params = after[..close].trim().to_owned();
         let rest = after[close + 1..].trim();
-        let rest = rest.strip_prefix("->")?.trim();
-        let ret = rest.strip_suffix(':')?.trim().to_owned();
+        let body = rest.strip_suffix(':')?.trim();
+        let ret = if let Some(after_arrow) = body.strip_prefix("->") {
+            after_arrow.trim().to_owned()
+        } else if body.is_empty() || body.starts_with("or ") {
+            body.to_owned()
+        } else {
+            continue;
+        };
         return Some((params, ret));
     }
     None
@@ -364,6 +370,18 @@ fn parse_laser_return(
     shapes: &ContractShapes,
 ) -> Result<(DirectReturn, bool), String> {
     let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok((DirectReturn::Unit, false));
+    }
+    if let Some(err_ty) = trimmed.strip_prefix("or ") {
+        if err_ty.trim() != "ExactErr" {
+            return Err(sig_err(
+                fn_name,
+                &format!("fallible direct functions must return `or ExactErr`, not `{trimmed}`"),
+            ));
+        }
+        return Ok((DirectReturn::Unit, true));
+    }
     let (inner, fallible) = if let Some((ok_ty, err_ty)) = trimmed.split_once(" or ") {
         if err_ty.trim() != "ExactErr" {
             return Err(sig_err(
@@ -382,6 +400,9 @@ fn parse_laser_return(
     }
     if inner == "bool" {
         return Ok((DirectReturn::Bool, fallible));
+    }
+    if inner == "u8[+]" || inner == "u8[]" {
+        return Ok((DirectReturn::String, fallible));
     }
     if let Some(rec_name) = inner.strip_suffix("Table") {
         if let Some(unit_field) = shapes.unit_fields.get(rec_name) {
@@ -414,7 +435,7 @@ fn parse_laser_return(
     Err(sig_err(
         fn_name,
         &format!(
-            "unsupported return type `{raw}` (expected `f64`, `bool`, `<Record>Table`, a flat numeric/bool Contract record, or `<T> or ExactErr`)"
+            "unsupported return type `{raw}` (expected unit, `f64`, `bool`, `u8[+]`/`u8[]`, `<Record>Table`, a flat numeric/bool Contract record, or `<T> or ExactErr`)"
         ),
     ))
 }

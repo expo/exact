@@ -292,20 +292,25 @@ fn find_blood_fn_signature(src: &str, fn_name: &str) -> Option<(String, String, 
             let rest = &text[start..];
             let close = rest.find(')')?;
             let params = rest[..close].trim().to_owned();
-            let after = &rest[close + 1..];
-            let arrow = after.find("->")?;
-            let after_arrow = after[arrow + 2..].trim_start();
-            // Return type ends before `needs`, `fails`, or `{`; skip effect/failure braces.
-            let ret_end = [
-                after_arrow.find("needs"),
-                after_arrow.find("fails"),
-                after_arrow.find('{'),
-            ]
-            .into_iter()
-            .flatten()
-            .min()?;
-            let ret = after_arrow[..ret_end].trim().to_owned();
-            let mut cursor = after_arrow[ret_end..].trim_start();
+            let after = rest[close + 1..].trim_start();
+            let (ret, mut cursor) = if let Some(after_arrow) = after.strip_prefix("->") {
+                let after_arrow = after_arrow.trim_start();
+                // Return type ends before `needs`, `fails`, or `{`; skip effect/failure braces.
+                let ret_end = [
+                    after_arrow.find("needs"),
+                    after_arrow.find("fails"),
+                    after_arrow.find('{'),
+                ]
+                .into_iter()
+                .flatten()
+                .min()?;
+                (
+                    after_arrow[..ret_end].trim().to_owned(),
+                    after_arrow[ret_end..].trim_start(),
+                )
+            } else {
+                (String::new(), after)
+            };
             let mut is_fallible = false;
             loop {
                 if let Some(rest) = cursor.strip_prefix("needs") {
@@ -380,6 +385,12 @@ fn parse_blood_return(
     shapes: &ContractShapes,
 ) -> Result<DirectReturn, String> {
     let compact: String = raw.chars().filter(|c| !c.is_whitespace()).collect();
+    if compact.is_empty() || compact == "()" {
+        return Ok(DirectReturn::Unit);
+    }
+    if compact == "str" {
+        return Ok(DirectReturn::String);
+    }
     if compact == "f64" {
         return Ok(DirectReturn::Number);
     }
@@ -415,7 +426,7 @@ fn parse_blood_return(
     Err(sig_err(
         fn_name,
         &format!(
-            "unsupported return type `{raw}` (expected `f64`, `bool`, `exact_types.<Record>Table`, or a flat numeric/bool Contract record)"
+            "unsupported return type `{raw}` (expected `()`, `f64`, `bool`, `str`, `exact_types.<Record>Table`, or a flat numeric/bool Contract record)"
         ),
     ))
 }

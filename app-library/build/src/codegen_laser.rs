@@ -1265,6 +1265,15 @@ fn emit_direct_door(out: &mut String, f: &DirectFnIr) {
         "pub fn exact_laser_direct_{fname}({}) -> i32:",
         door_params.join(", ")
     );
+    if matches!(f.ret, DirectReturnIr::Unit) {
+        if f.fallible {
+            let _ = writeln!(out, "\t{fname}({}) else: return -4", call_args.join(", "));
+        } else {
+            let _ = writeln!(out, "\t{fname}({})", call_args.join(", "));
+        }
+        out.push_str("\treturn 0\n\n");
+        return;
+    }
     if f.fallible {
         let _ = writeln!(
             out,
@@ -1275,6 +1284,10 @@ fn emit_direct_door(out: &mut String, f: &DirectFnIr) {
         let _ = writeln!(out, "\tlet res = {fname}({})", call_args.join(", "));
     }
     match &f.ret {
+        DirectReturnIr::Unit => unreachable!(),
+        DirectReturnIr::String => {
+            out.push_str("\treturn exact_lsr_direct_ret_str(res)\n\n");
+        }
         DirectReturnIr::Number => {
             out.push_str(
                 "\tif not is_finite(res): return -4\n\
@@ -1312,9 +1325,6 @@ fn emit_direct_door(out: &mut String, f: &DirectFnIr) {
                  \tfor k in 0..<8: out_bytes[k] = u8((h >> (k * 8)) & 255)\n\
                  \treturn 0\n\n",
             );
-        }
-        DirectReturnIr::Unit | DirectReturnIr::String => {
-            unreachable!("direct unit/string return not yet enabled for Laser S")
         }
     }
 }

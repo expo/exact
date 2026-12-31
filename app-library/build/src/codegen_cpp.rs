@@ -1248,12 +1248,21 @@ fn emit_direct_macro(out: &mut String, ir: &AppIr, has_sources: bool) {
 
 fn emit_direct_wrapper(out: &mut String, f: &DirectFnIr) {
     let cfn = cpp_ident(&f.name);
+    let is_unit = matches!(f.ret, DirectReturnIr::Unit);
     let _ = writeln!(
         out,
         "    static int32_t exact_cpp_direct_{cfn}_(const exact_direct_arg *args, void *out) noexcept {{ \\"
     );
-    out.push_str("        if (!out) return EXACT_ERR_INVALID; \\\n");
-    out.push_str("        (void)args; \\\n");
+    if is_unit {
+        out.push_str("        (void)out; \\\n");
+    } else {
+        out.push_str("        if (!out) return EXACT_ERR_INVALID; \\\n");
+    }
+    if f.params.is_empty() {
+        out.push_str("        (void)args; \\\n");
+    } else {
+        out.push_str("        if (!args) return EXACT_ERR_INVALID; \\\n");
+    }
     let mut call_args = Vec::with_capacity(f.params.len());
     for (i, p) in f.params.iter().enumerate() {
         match p {
@@ -1300,6 +1309,10 @@ fn emit_direct_wrapper(out: &mut String, f: &DirectFnIr) {
     }
     let write_ret = |val_expr: &str| -> String {
         match &f.ret {
+            DirectReturnIr::Unit => format!("(void)({val_expr});"),
+            DirectReturnIr::String => format!(
+                "auto rv_ = ({val_expr}); exact_view view_{{}}; exact_str sv_{{ rv_.data(), rv_.size() }}; if (!exact_str_into_direct_view_(sv_, &view_)) return EXACT_ERR_UTF8; memcpy(out, &view_, sizeof(exact_view));"
+            ),
             DirectReturnIr::Number => format!(
                 "double rv_ = ({val_expr}); if (!exact_is_finite_(rv_)) return EXACT_ERR_INVALID; memcpy(out, &rv_, 8u);"
             ),
@@ -1318,12 +1331,16 @@ fn emit_direct_wrapper(out: &mut String, f: &DirectFnIr) {
                     "exact::Table<{rty}> rv_ = ({val_expr}); exact_view view_{{}}; if (!rv_.into_direct_view(&view_)) return EXACT_ERR_TABLE; memcpy(out, &view_, sizeof(exact_view));"
                 )
             }
-            DirectReturnIr::Unit | DirectReturnIr::String => {
-                unreachable!("direct unit/string return not yet enabled for C++")
-            }
         }
     };
-    let invoke = if f.fallible {
+    let invoke = if is_unit && f.fallible {
+        format!(
+            "auto res_ = {cfn}({}); if (!res_) return EXACT_ERR_INVALID;",
+            call_args.join(", ")
+        )
+    } else if is_unit {
+        format!("{cfn}({});", call_args.join(", "))
+    } else if f.fallible {
         format!(
             "auto res_ = {cfn}({}); if (!res_) return EXACT_ERR_INVALID; {}",
             call_args.join(", "),

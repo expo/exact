@@ -90,6 +90,7 @@ typedef struct exact_bld_scope_ {
     size_t tables_cap;
     exact_bld_builder_slot_ *builders;
     size_t builders_cap;
+    exact_view direct_ret_view;
     uint32_t next_gen;
 } exact_bld_scope_;
 
@@ -206,6 +207,23 @@ static inline void exact_bld_scope_destroy_(exact_bld_scope_ *sc) {
     free(sc->tables);
     sc->tables = NULL;
     sc->tables_cap = 0u;
+    if (sc->direct_ret_view.handle != 0u) {
+        exact_drop_view_impl_(sc->direct_ret_view.handle);
+        sc->direct_ret_view.handle = 0u;
+    }
+}
+
+int32_t exact_bld_direct_ret_str(const uint8_t *data, size_t len) {
+    if (!exact_bld_active_scope_) return EXACT_ERR_INVALID;
+    if (exact_bld_active_scope_->direct_ret_view.handle != 0u) {
+        exact_drop_view_impl_(exact_bld_active_scope_->direct_ret_view.handle);
+    }
+    memset(&exact_bld_active_scope_->direct_ret_view, 0, sizeof(exact_view));
+    exact_str s = { (const char *)data, len };
+    if (!exact_str_into_direct_view_(s, &exact_bld_active_scope_->direct_ret_view)) {
+        return EXACT_ERR_UTF8;
+    }
+    return 0;
 }
 
 static inline int32_t exact_bld_table_take_direct_view_(

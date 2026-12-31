@@ -123,6 +123,7 @@ struct exact_lsr_scope_ {
     exact_lsr_builder_slot_ *builders;
     size_t builders_cap;
     exact_lsr_alloc_hdr_ *allocs;
+    exact_view direct_ret_view;
     uint32_t next_gen;
 };
 
@@ -287,6 +288,23 @@ static inline void exact_lsr_scope_destroy_(exact_lsr_scope_ *sc) {
         sc->allocs = h->next;
         free(h);
     }
+    if (sc->direct_ret_view.handle != 0u) {
+        exact_drop_view_impl_(sc->direct_ret_view.handle);
+        sc->direct_ret_view.handle = 0u;
+    }
+}
+
+int32_t exact_lsr_direct_ret_str(const uint8_t *data, uint32_t len) {
+    if (!exact_lsr_active_scope_) return EXACT_ERR_INVALID;
+    if (exact_lsr_active_scope_->direct_ret_view.handle != 0u) {
+        exact_drop_view_impl_(exact_lsr_active_scope_->direct_ret_view.handle);
+    }
+    memset(&exact_lsr_active_scope_->direct_ret_view, 0, sizeof(exact_view));
+    exact_str s = { (const char *)data, len };
+    if (!exact_str_into_direct_view_(s, &exact_lsr_active_scope_->direct_ret_view)) {
+        return EXACT_ERR_UTF8;
+    }
+    return 0;
 }
 
 static inline int32_t exact_lsr_table_take_direct_view_(

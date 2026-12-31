@@ -1357,6 +1357,22 @@ fn emit_blood_direct_export(out: &mut String, f: &DirectFnIr, provide_list: &str
         params.join(", ")
     );
     out.push_str(&prep);
+    if matches!(f.ret, DirectReturnIr::Unit) {
+        if f.fallible {
+            let _ = writeln!(
+                out,
+                "        try {{ app.{fname}({})? }} catch {{ _ => return -2 }}\n        0\n    }}\n}}\n",
+                args.join(", ")
+            );
+        } else {
+            let _ = writeln!(
+                out,
+                "        app.{fname}({})\n        0\n    }}\n}}\n",
+                args.join(", ")
+            );
+        }
+        return;
+    }
     if f.fallible {
         let _ = writeln!(
             out,
@@ -1367,6 +1383,10 @@ fn emit_blood_direct_export(out: &mut String, f: &DirectFnIr, provide_list: &str
         let _ = writeln!(out, "        let res = app.{fname}({})", args.join(", "));
     }
     match &f.ret {
+        DirectReturnIr::Unit => unreachable!(),
+        DirectReturnIr::String => {
+            out.push_str("        exact.direct_ret_str(res)\n    }\n}\n\n");
+        }
         DirectReturnIr::Number => {
             out.push_str(
                 "        if !std.f64.is_finite(res) { return -2 }\n\
@@ -1398,9 +1418,6 @@ fn emit_blood_direct_export(out: &mut String, f: &DirectFnIr, provide_list: &str
                  \x20       0\n\
                  \x20   }\n}\n\n",
             );
-        }
-        DirectReturnIr::Unit | DirectReturnIr::String => {
-            unreachable!("direct unit/string return not yet enabled for Blood")
         }
         DirectReturnIr::Record { layout, .. } => {
             let _ = writeln!(
