@@ -691,7 +691,10 @@ pub(crate) mod kept_secrets {
                     "  resource account =",
                     "  resource status = checkKey() as shape string else empty()\n",
                 ),
-                ("      if !signedIn && !failed(account)", "      text status\n"),
+                (
+                    "      if !signedIn && !failed(account)",
+                    "      text status\n",
+                ),
             ],
         );
         let source = r#"import {read} from "exact:secrets";
