@@ -657,3 +657,229 @@ fn watch_entry_refuses_a_path_language() {
 fn language_pages_need_standalone_documents() {
     check_standalone_modes(STACK, "`lang=` needs standalone documents");
 }
+
+#[test]
+fn translation_edit_matches_a_full_dev_publication() {
+    let (_temp, mut request) = crate::regressions_tests::fixture(include_str!(
+        "../../apps/web-fixture/texts/app.contract"
+    ));
+    request.development = true;
+    let tags = [
+        "en", "de", "fr", "es", "it", "pt", "ru", "ja", "ko", "nl", "da", "sv", "pl", "el", "tr",
+        "fi",
+    ];
+    let strings = request.app.canonicalize().unwrap().join("strings");
+    fs::create_dir(&strings).unwrap();
+    let save = |tag: &str, word: &str| {
+        let mut table = serde_json::json!({"count":format!("{{n}} {tag}"),"add":word});
+        for i in 0..998 {
+            table[format!("label{i}")] = format!("{tag} label {i}").into();
+        }
+        fs::write(
+            strings.join(format!("{tag}.json")),
+            serde_json::to_vec(&table).unwrap(),
+        )
+        .unwrap();
+    };
+    for tag in tags {
+        save(tag, tag);
+    }
+    let mut session = crate::DevSession::default();
+    for i in 0..6 {
+        save("ru", &format!("More {i}"));
+        let old = request.out.clone();
+        request.out = old.with_file_name(format!("site{i}"));
+        let start = std::time::Instant::now();
+        let fast = session.publish_translation(&old, &request.out, &strings.join("ru.json"));
+        assert_eq!(fast.is_some(), i != 0);
+        if fast.is_none() {
+            let result = session.build_observed(&request).0;
+            assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        }
+        eprintln!("save {i} {:?}", start.elapsed());
+        assert_eq!(session.publication_work(), (1, 1));
+        compare_fresh(&mut request);
+    }
+}
+
+fn compare_fresh(request: &mut crate::Build) {
+    let edited = request.out.clone();
+    request.out = edited.with_extension("fresh");
+    let result = crate::build_unmeasured(request);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    fn files(dir: &std::path::Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+        let mut all = std::collections::BTreeMap::new();
+        for entry in fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            if entry.path().is_dir() {
+                for (name, bytes) in files(&entry.path()) {
+                    all.insert(
+                        std::path::PathBuf::from(entry.file_name()).join(name),
+                        bytes,
+                    );
+                }
+            } else {
+                all.insert(entry.file_name().into(), fs::read(entry.path()).unwrap());
+            }
+        }
+        all
+    }
+    let actual = files(&edited);
+    let expected = files(&request.out);
+    assert!(actual.keys().eq(expected.keys()));
+    for (name, bytes) in expected {
+        assert!(actual[&name] == bytes, "{} differs", name.display());
+    }
+    request.out = edited;
+}
+
+#[test]
+fn translation_edit_rechecks_publisher_inputs() {
+    let source = include_str!("../../apps/web-fixture/texts/app.contract").replace(
+        "column:",
+        r##"column accent-color="light-dark(#224466, #6688aa)":"##,
+    );
+    let (_temp, mut request) = crate::regressions_tests::fixture(&source);
+    install_tables(&request.app);
+    let path = request.app.canonicalize().unwrap().join("strings/de.json");
+    let original = fs::read_to_string(&path).unwrap();
+    let mut session = crate::DevSession::default();
+    let result = session.build_observed(&request).0;
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    for (i, word) in ["symbol:star", "AccentColor", "smooth", "assets/star.png"]
+        .into_iter()
+        .flat_map(|word| [word, "Weiter"])
+        .enumerate()
+    {
+        fs::write(&path, original.replace("Mehr", word)).unwrap();
+        let old = request.out.clone();
+        request.out = old.with_file_name(format!("edit{i}"));
+        assert!(
+            session
+                .publish_translation(&old, &request.out, &path)
+                .is_none(),
+            "{word}"
+        );
+        let result = session.build_observed(&request).0;
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        compare_fresh(&mut request);
+    }
+}
+
+#[test]
+fn translation_edit_rebuilds_a_bundle_reading_the_table() {
+    let (_temp, mut request) = crate::regressions_tests::fixture(
+        r#"component App:
+  resource hello = greet("Ada") as shape string else empty()
+  view:
+    column:
+      text hello
+      text t("add")
+"#,
+    );
+    install_tables(&request.app);
+    fs::write(
+        request.app.join("app.json"),
+        r#"{"app":{"id":"org.exact.fixture.edit","name":"Edit"},"modules":["app-sources"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        request.app.join("app.ts"),
+        r#"import words from "./strings/de.json"
+export async function greet(name: string) { return words.add + name }
+"#,
+    )
+    .unwrap();
+    rebuild_after_word_edit(&mut request);
+}
+
+fn rebuild_after_word_edit(request: &mut crate::Build) {
+    let path = request.app.canonicalize().unwrap().join("strings/de.json");
+    let mut session = crate::DevSession::default();
+    let result = session.build_observed(request).0;
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    fs::write(
+        &path,
+        fs::read_to_string(&path).unwrap().replace("Mehr", "Weiter"),
+    )
+    .unwrap();
+    let old = request.out.clone();
+    request.out = old.with_file_name("edited");
+    assert!(session
+        .publish_translation(&old, &request.out, &path)
+        .is_none());
+    let result = session.build_observed(request).0;
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    compare_fresh(request);
+}
+
+#[test]
+fn translation_edit_leaves_retained_rows_to_reload() {
+    let leaves = r#"component App:
+  state quantity = "1"
+  action edit(value: string):
+    quantity = value
+  view:
+    column:
+      text t("add")
+      for tag in ["en", "de"] key=tag:
+        column:
+          text tag
+          input value=quantity input=edit aria-label=tag
+          text quantity
+"#;
+    let list = r#"component App:
+  resource clock = exactTime()
+  view:
+    column:
+      text clock.resolvedLocale
+      for tag in ["en", "de"] key=tag:
+        column:
+          text tag
+          text t("add")
+"#;
+    for (source, store) in [(list, "viewportRegions"), (leaves, "leafNodes")] {
+        let (_temp, request) = crate::regressions_tests::fixture(source);
+        install_tables(&request.app);
+        let html = publish(&request);
+        assert!(html.contains(store), "{store}");
+        assert!(!html.contains("refreshTexts"), "{store}");
+    }
+}
+
+#[test]
+fn translation_edit_does_not_restart_the_clock() {
+    let (_temp, request) = crate::regressions_tests::fixture(
+        r#"component App:
+  state enabled = false
+  resource clock = exactTime() when enabled
+  action open:
+    enabled = true
+  view:
+    column:
+      button "Enable" press=open
+      text clock.resolvedLocale
+      text t("add")
+"#,
+    );
+    install_tables(&request.app);
+    let html = publish(&request);
+    let refresh = html
+        .split_once("function refreshTexts")
+        .unwrap()
+        .1
+        .split_once("catch")
+        .unwrap()
+        .0;
+    assert!(!refresh.contains("platformSample"), "{refresh}");
+}
+
+#[test]
+fn translation_edit_rebuilds_language_documents() {
+    let (_temp, mut request) = crate::regressions_tests::fixture(&LEGAL.replace("title", "add"));
+    install_tables(&request.app);
+    rebuild_after_word_edit(&mut request);
+    assert!(fs::read_to_string(request.out.join("de/terms/index.html"))
+        .unwrap()
+        .contains("Weiter"));
+}

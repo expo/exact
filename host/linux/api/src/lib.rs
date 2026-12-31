@@ -17,6 +17,8 @@ mod heif;
 pub mod hints;
 mod images;
 mod local;
+mod panels;
+pub use panels::panels;
 mod metadata;
 mod motion;
 pub use motion::unplayed;
@@ -44,6 +46,7 @@ pub mod script;
 #[cfg(feature = "transfers")]
 mod transfers;
 pub mod videos;
+mod vocabulary;
 pub mod workspace;
 mod world;
 pub use world::{Descriptor, World};
@@ -240,11 +243,11 @@ pub use window::{
 use window::{command_control, interactions, key_routes, Interactions};
 
 pub use presenter::{
-    clock, context_menus, context_part, field_groups, menus, module_commands, reads_formats,
-    sidebar, unsupported, DataWindow, MotionWindow, CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR,
-    DECORATIONS, DECORATIONS_REPAIR, DROP_REPAIR, HIDE_REPAIR, LINKS, LINKS_REPAIR, OPEN_REPAIR,
-    ORIENTATION, ORIENTATION_REPAIR, READER, READER_REPAIR, SIDEBAR, SIDEBAR_REPAIR, TRAY,
-    TRAY_REPAIR,
+    clock, context_menus, context_part, context_presenter, field_groups, menus, module_commands,
+    reads_formats, sidebar, unsupported, DataWindow, MotionWindow, CLOCK, CLOCK_REPAIR, CONTEXT,
+    CONTEXT_REPAIR, DECORATIONS, DECORATIONS_REPAIR, DROP_REPAIR, HIDE_REPAIR, LINKS, LINKS_REPAIR,
+    OPEN_REPAIR, ORIENTATION, ORIENTATION_REPAIR, READER, READER_REPAIR, SIDEBAR, SIDEBAR_REPAIR,
+    TRAY, TRAY_REPAIR,
 };
 use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;
@@ -560,7 +563,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     if context_menus(p) && (collection && !COLLECTION_MENUS || !presenter.context_menus()) {
         return Err("This Linux window has no context menus. Remove contextmenu and contextPopover and put the actions on buttons.".into());
     }
-    if cfg!(not(feature = "context-menus")) && context_menus(p) && presenter.queries() {
+    if panels(p) && (collection && !COLLECTION_MENUS || !presenter.context_menus()) {
+        return Err(panels::REFUSAL.into());
+    }
+    if cfg!(not(feature = "context-menus")) && context_presenter(p) && presenter.queries() {
         return Err(CONTEXT_REPAIR.into());
     }
     if status_item(p) {
@@ -742,7 +748,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             && text(PropId::Id).is_some_and(|id| hints.contains(id))
             && (literal(PropId::Popover, "hint")
                 || (literal(PropId::Popover, "manual")
-                    && literal(PropId::AccessibilityRole, "tooltip")));
+                    && text(PropId::AccessibilityRole)
+                        .is_some_and(|role| exact_core_plan::has_role_token(role, "tooltip"))));
         let root = !hint && prop_value(PropId::Popover).is_some();
         let target = prop_value(PropId::Popovertarget).is_some();
         let action = prop_value(PropId::Popovertargetaction).is_some();
@@ -792,8 +799,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         if hint && named {
             return Err("A Linux hint opens at its element. Remove position-anchor".into());
         }
-        if hint {
-            // The popover around a hint draws the platform's surface.
+        if hint || root {
+            // The window draws the platform's surface of a hint or a panel.
             let surface = |k: &exact_plan::BindingsId| {
                 let b = p.binding(*k);
                 b.kind == BindingKind::Prop && b.id == PropId::DefaultSurface as u16
@@ -805,11 +812,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 return Err("Use buttons without popover menus in a Linux collection.".into());
             }
             if presenter == Provider::Regions
-                || (root
-                    && (!matches!(kind, NodeType::View | NodeType::ScrollView)
-                        || !literal(PropId::Popover, "auto")
-                        || !literal(PropId::AccessibilityRole, "menu")
-                        || prop_value(PropId::Id).is_none()))
+                || root && !panels::opens(p, &n, kind)
                 || !root && !target
                 || (area.is_some() && !(root && placed))
                 || (target
@@ -819,10 +822,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 || (action && (!target || !literal(PropId::Popovertargetaction, "hide")))
                 || (popup && (!target || !literal(PropId::AccessibilityHasPopup, "menu")))
             {
-                return Err(
-                    "Linux needs automatic menus with a button target and toggle or hide action"
-                        .into(),
-                );
+                return Err(panels::REPAIR.into());
             }
         }
         let has = |prop| {
@@ -1084,118 +1084,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 {
                     return Ok(());
                 }
-                if !matches!(
-                    style,
-                    Width
-                        | Height
-                        | PaddingTop
-                        | PaddingLeft
-                        | PaddingInlineStart
-                        | PaddingInlineEnd
-                        | PaddingBottom
-                        | PaddingRight
-                        | FlexDirection
-                        | ZIndex
-                        | ObjectFit
-                        | GlassTint
-                        | TintColor
-                        | ColorScheme
-                        | Mode
-                        | AccentColor
-                        | CaretColor
-                        | PositionType
-                        | Top
-                        | Right
-                        | Left
-                        | InsetInlineStart
-                        | InsetInlineEnd
-                        | Bottom
-                        | RowGap
-                        | ColumnGap
-                        | GridTemplateColumns
-                        | GridTemplateRows
-                        | AspectRatio
-                        | Display
-                        | SafeArea
-                        | BoxSizing
-                        | BackgroundColor
-                        | PressBackgroundColor
-                        | PressOpacity
-                        | PressOpacityTo
-                        | PressScale
-                        | FontSize
-                        | FontFamily
-                        | FontStyle
-                        | LineHeight
-                        | LetterSpacing
-                        | LineClamp
-                        | Fit
-                        | TextOverflow
-                        | TextDecorationLine
-                        | TextDecorationColor
-                        | Direction
-                        | TextWrapStyle
-                        | PointerEvents
-                        | TouchCallout
-                        | ScrollPaddingTop
-                        | ScrollPaddingRight
-                        | ScrollPaddingBottom
-                        | ScrollPaddingLeft
-                        | ScrollMarginTop
-                        | ScrollMarginRight
-                        | ScrollMarginBottom
-                        | ScrollMarginLeft
-                        | ScrollbarWidth
-                        | BorderColorTop
-                        | BorderColorRight
-                        | BorderColorBottom
-                        | BorderColorLeft
-                        | BorderWidthTop
-                        | BorderWidthRight
-                        | BorderWidthBottom
-                        | BorderWidthLeft
-                        | ScrollSnapType
-                        | ScrollSnapAlign
-                        | ScrollSnapStop
-                        | OverscrollBehaviorY
-                        | FontWeight
-                        | TextAlign
-                        | TextColor
-                        | Appearance
-                        | ControlSize
-                        | AlignItems
-                        | AlignSelf
-                        | Order
-                        | JustifyContent
-                        | FlexGrow
-                        | FlexShrink
-                        | FlexBasis
-                        | FlexWrap
-                        | MinWidth
-                        | MinHeight
-                        | MaxWidth
-                        | MaxHeight
-                        | MarginTop
-                        | MarginBottom
-                        | MarginLeft
-                        | MarginInlineStart
-                        | MarginInlineEnd
-                        | MarginRight
-                        | BorderRadiusTopLeft
-                        | BorderRadiusTopRight
-                        | BorderRadiusBottomLeft
-                        | BorderRadiusBottomRight
-                        | FontVariantNumeric
-                        | PlaceholderColor
-                        | Opacity
-                        | WhiteSpace
-                        | OverflowX
-                        | OverflowY
-                        | Hyphens
-                        | OverflowWrap
-                        | PositionArea
-                        | ViewThatFits
-                ) {
+                if !vocabulary::style(style) {
                     let name = style.name().replace('_', "-");
                     let why = app.uniform.then(|| drawn::refusal(style, &name)).flatten();
                     return Err(why.unwrap_or_else(|| {
@@ -1271,109 +1160,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                     }
                     return Err(r#"Linux opens a link with `target="_blank"` in the person's browser. Start its `href` with https://, or remove `target` or `window`"#.into());
                 }
-                if !matches!(
-                    prop,
-                    Text | Placeholder
-                        | Checked
-                        | Min
-                        | Max
-                        | Step
-                        | Editable
-                        | AccessibilityInvalid
-                        | AccessibilityLabel
-                        | Disabled
-                        | Inert
-                        | DisabledStyled
-                        | TestId
-                        | Type
-                        | Value
-                        | AccessibilityRole
-                        | Popover
-                        | AnchorName
-                        | PositionAnchor
-                        | Popovertarget
-                        | Popovertargetaction
-                        | ContextPopover
-                        | AccessibilityHasPopup
-                        | AccessibilityDescribedBy
-                        | AccessibilityActions
-                        | AccessibilityActiveDescendant
-                        | AccessibilityDetails
-                        | Interestfor
-                        | AccessibilityHeadingLevel
-                        | SemanticTag
-                        | ViewportFit
-                        | RetainFocus
-                        | FocusGuide
-                        | NavigationScroll
-                        | NavigationSource
-                        | NavigationBar
-                        | NavigationKey
-                        | NavigationBack
-                        | FontShorthand
-                        | MenuRemove
-                        | MenuKeys
-                        | MenuPlacement
-                        | AccessibilityKeyShortcuts
-                        | Title
-                        | HeadTitle
-                        | HeadDescription
-                        | HeadStatus
-                        | Loading
-                        | Fetchpriority
-                        | Lang
-                        | Markup
-                        | AccessibilityLive
-                        | Scope
-                        | ImageSource
-                        | ImagePlaceholder
-                        | FadeDuration
-                        | Href
-                        | Id
-                        | AccessibilityExpanded
-                        | AccessibilitySelected
-                        | AccessibilityChecked
-                        | AccessibilityPressed
-                        | AccessibilityBusy
-                        | AccessibilityControls
-                        | AccessibilityElementsHidden
-                        | AccessibilityOrientation
-                        | Command
-                        | Commandfor
-                        | Closedby
-                        | AlertPart
-                        | Destructive
-                        | ButtonStyle
-                        | TextReservation
-                        | GlassGroup
-                        | Autocorrect
-                        | Autofocus
-                        | Spellcheck
-                        | Autocapitalize
-                        | Autocomplete
-                        | Maxlength
-                        | Decorations
-                        | DecorationStyles
-                        | InputMode
-                        | EnterKeyHint
-                        | HidesNavigationBar
-                        | GroupedAction
-                        | GroupedRowSeparator
-                        | ListStyle
-                        | KeyboardDismissMode
-                        | ScrollDocument
-                        | EstimatedItemHeight
-                        | EstimatedItemWidth
-                        | ScrollStart
-                        | ScrollFollowEnd
-                        | Virtualized
-                        | KeepMounted
-                        | ListRows
-                        | ListItemKey
-                        | ReachMargin
-                        | IntersectMargin
-                ) && prop.widget_aria().is_none()
-                {
+                if !vocabulary::property(prop) && prop.widget_aria().is_none() {
                     if let Some(why) = exact_core_plan::spin_value_refusal(&b, "Linux") {
                         return Err(why);
                     }

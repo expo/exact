@@ -1096,11 +1096,14 @@ impl Session {
                 // clear earlier values, including when only the effective scheme changed.
                 #[cfg(all(exact_native, any(feature = "status-bar", not(target_os = "android"))))]
                 if let Some((bars, _)) = self.snapshot.row::<exact_scene::SystemBars>(id) {
-                    match bars.style {
-                        1 => buf.push(0x40 | u8::from(dark)),
-                        2 => buf.push(0x41),
-                        3 => buf.push(0x40),
-                        _ => {}
+                    for (tag, style) in [(0x40, bars.style & 3), (0x42, bars.style >> 2)] {
+                        let light = match style {
+                            1 => dark,
+                            2 => true,
+                            3 => false,
+                            _ => continue,
+                        };
+                        buf.push(tag | u8::from(light));
                     }
                 }
                 #[cfg(exact_native)]

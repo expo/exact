@@ -1,42 +1,24 @@
 //! Load and clear a place through the Android world constructor (LLP 1183.007 L6).
 use exact_game_android::Registered;
-use exact_game_core::data;
 use exact_game_host::{Format, Frame, FrameClock, HostTime, Made, Refusal, ViewFacts, WallTime};
-use exact_game_hosted::{DeviceEvent, HostedWorld, Models};
-use exact_game_model_preview::{places, Args, Preview};
-use exact_game_session::{Origin, Session};
-use exact_game_web::WebGame;
+use exact_game_hosted::{DeviceEvent, Models};
+use exact_game_model_preview::{hosted_world, hosted_world_with_assets, places};
 use exact_gpu_device::NoticeWake;
 use std::io::{self, Read};
 
 #[path = "../../asset-bake/tests/models/mod.rs"]
 mod files;
 
-fn preview(_: &str, _: Option<&[u8]>) -> Result<HostedWorld, Refusal> {
-    let mut session = Session::new(0, 1);
-    session
-        .make(|| {
-            Ok(Origin::of::<Preview>(
-                Preview::identity(),
-                data::encode(&Args {}),
-                1,
-                Preview::producers,
-            ))
-        })
-        .unwrap();
-    HostedWorld::new(session, None)
-}
-
 fn mount() -> (Made<DeviceEvent>, Models, NoticeWake) {
     let game = Registered {
         name: "preview",
-        hosted: preview,
-        hosted_with_assets: None,
+        hosted: hosted_world,
+        hosted_with_assets: Some(hosted_world_with_assets),
         bundle_sha256: None,
     };
     let wake = NoticeWake::default();
     let mut worker = None;
-    let make = game.make(None, None, |world| {
+    let make = game.make_with_assets(None, None, Default::default(), None, |world| {
         worker = Some(world.reserve_models(places, wake.clone()));
         assert!(world
             .reserve_models(|_| panic!("reserved twice"), wake.clone())
@@ -190,7 +172,7 @@ fn android_workers_follow_their_own_mount() {
 fn a_bad_reservation_stops_world_construction() {
     let game = Registered {
         name: "preview",
-        hosted: preview,
+        hosted: hosted_world,
         hosted_with_assets: None,
         bundle_sha256: None,
     };

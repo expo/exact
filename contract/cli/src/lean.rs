@@ -952,6 +952,34 @@ impl Emitter<'_> {
             Expr::Member(obj, field, _) => {
                 format!("(.member {} {})", self.expr(obj)?, string(field))
             }
+            // Lean's path call takes only captures. Query values use ordinary
+            // component encoding, which preserves separators and NUL.
+            Expr::Call(name, args, _)
+                if name == "path"
+                    && !shapes.fns.contains_key(name)
+                    && matches!(args.last(), Some(Expr::NamedArg(..))) =>
+            {
+                let n = args.partition_point(|a| !matches!(a, Expr::NamedArg(..)));
+                let positional = list(&args[..n], |arg| self.expr(arg))?;
+                let mut parts = vec![format!(r#"(.call "path" {positional})"#)];
+                let mut named = Vec::new();
+                for arg in &args[n..] {
+                    let Expr::NamedArg(key, value, _) = arg else {
+                        return Err(refuse("expected a named query argument", arg.span()));
+                    };
+                    named.push((key, value));
+                }
+                named.sort_by_key(|&(key, _)| key);
+                for (i, (key, value)) in named.into_iter().enumerate() {
+                    let sep = if i == 0 { '?' } else { '&' };
+                    parts.push(format!("(.str {})", string(&format!("{sep}{key}="))));
+                    parts.push(format!(
+                        r#"(.call "encodeURIComponent" [(.template [{}])])"#,
+                        self.expr(value)?
+                    ));
+                }
+                format!("(.template [{}])", parts.join(", "))
+            }
             Expr::Call(name, args, _) if name == "formatId" && !shapes.fns.contains_key(name) => {
                 format!("(.call \"toString\" [{}])", self.expr(&args[0])?)
             }

@@ -103,6 +103,7 @@ mod orientation_lock;
 mod outbound;
 pub(crate) mod output;
 mod output_measure;
+mod translation_edit;
 pub use output_measure::CheckJobs;
 mod page_data;
 pub use output_measure::{report_largest_page, Measure};
@@ -551,7 +552,14 @@ fn prepare_inner(
         options.fragment.is_some() || snapshot.is_some(),
         resolve,
     )?;
-    modules::Modules::init(manifest, &mut plan, map, app, census, &mut assets, resolve)?;
+    let strings = app.join("strings");
+    let mut module_reads_strings = false;
+    let observe = &mut |path: &Path| {
+        let resolved = resolve(path)?;
+        module_reads_strings |= path.starts_with(&strings) || resolved.starts_with(&strings);
+        Ok(resolved)
+    };
+    modules::Modules::init(manifest, &mut plan, map, app, census, &mut assets, observe)?;
     for (file, bytes) in &assets {
         if let Some(path) = file.strip_prefix("exact-app-modules/") {
             let own = format!("modules/web/{path}");
@@ -642,15 +650,7 @@ fn prepare_inner(
                 diagnostic
             },
         );
-    let mut digest = Sha256::new();
-    digest.update(b"exact-static-web-v1\0");
-    for (name, bytes) in &inputs {
-        digest.update((name.len() as u64).to_le_bytes());
-        digest.update(name);
-        digest.update((bytes.len() as u64).to_le_bytes());
-        digest.update(bytes);
-    }
-    assets::fingerprint(&mut digest, &collected.fingerprints, &inputs);
+    let mut digest = translation_edit::digest(&inputs, &collected.fingerprints);
     if let Some(wasm) = &app_data_wasm_sha256 {
         digest.update(b"exact-app-data-wasm\0");
         digest.update(wasm.as_bytes());
@@ -669,6 +669,21 @@ fn prepare_inner(
     }
     digest.update(options.fragment.as_deref().unwrap_or("").as_bytes());
     let hash = format!("{:x}", digest.finalize());
+    if let Some(cache) = &mut census.dev_site {
+        cache.translation = (standalone
+            && texts::files(&plan)
+            && !map.language_documents()
+            && snapshot.is_none()
+            && delivery_canonical.is_none()
+            && app_data_wasm_sha256.is_none()
+            && !compiled_text.keys().any(|path| path.starts_with(&strings))
+            && !module_reads_strings
+            && module_inputs
+                .iter()
+                .all(|name| !name.starts_with("strings/"))
+            && !sdui::publish::plan_uses_sdui(&plan))
+        .then(|| translation_edit::Edit::new(app, &inputs, &plan));
+    }
     // Every document follows from these inputs, so a save of app.ts alone needs no projection.
     let module = module.filter(|_| {
         standalone
@@ -748,6 +763,10 @@ fn prepare_inner(
     }
     plan.router_cache = Some(router_cache.for_publication(router_key));
     let comparing = timed();
+    #[cfg(test)]
+    if let Some(cache) = &mut census.dev_site {
+        cache.projections += 1;
+    }
     census.plan(&plan);
     let enumerated_urls = static_pages::enumerated_urls(&plan)?;
     let receipt = recording
@@ -860,12 +879,10 @@ fn prepare_inner(
         && !client_shell
         && !plan.facts.replies.enabled();
     let cache_session = client_shell && standalone && !options.development;
-    // The one script of a client shell is a file already.
     let shares_reader = plan.facts.replies.reads()
         && standalone
         && !options.development
-        && !client_shell
-        && routes.len() > 1;
+        && (client_shell || routes.len() > 1);
     plan.facts.replies.files = shares_reader.then(Default::default);
     let full_documents =
         can_split && standalone && snapshot.is_none() && !routes::split::selected(&plan);

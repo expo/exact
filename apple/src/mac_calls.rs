@@ -133,6 +133,8 @@ impl Runtime {
             http: Default::default(),
             #[cfg(feature = "ibex-carrier")]
             ibex: plan.carrier(bytecode).and_then(|carrier| {
+                #[cfg(feature = "script-streams")]
+                let carrier = carrier.with_local_streams();
                 #[cfg(exact_app_secrets)]
                 return crate::kept_secrets::install_with(carrier, unlocks);
                 #[cfg(not(exact_app_secrets))]
@@ -283,6 +285,8 @@ struct Worker {
     #[cfg(feature = "data-actor")]
     scope: actor::Scope,
     waiting: usize,
+    #[cfg(feature = "script-streams")]
+    readers: std::collections::BTreeSet<u64>,
     #[cfg(exact_app_library)]
     libraries: library::Libraries,
     #[cfg(exact_app_library)]
@@ -519,6 +523,8 @@ impl Worker {
             #[cfg(any(test, exact_mac_save))]
             save: None,
             waiting: 0,
+            #[cfg(feature = "script-streams")]
+            readers: Default::default(),
             #[cfg(exact_app_library)]
             libraries,
             #[cfg(exact_app_library)]
@@ -547,6 +553,10 @@ impl Worker {
             match self.replies.try_recv() {
                 Ok(replies) => {
                     self.waiting -= replies.len();
+                    #[cfg(feature = "script-streams")]
+                    for (cap, _) in &replies {
+                        self.readers.remove(&Interim::info(cap).ticket);
+                    }
                     if answers.is_empty() {
                         answers = replies;
                     } else {
@@ -622,10 +632,18 @@ impl Worker {
     }
 
     #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
-    fn drain_nested(&self) -> impl Iterator<Item = crate::app_modules::Nested<Ticket>> + '_ {
-        self.nested
-            .try_iter()
-            .map(move |work| work.bind(self.requests.clone()))
+    fn drain_nested(&mut self) -> impl Iterator<Item = crate::app_modules::Nested<Ticket>> + '_ {
+        let requests = &self.requests;
+        #[cfg(feature = "script-streams")]
+        let readers = &mut self.readers;
+        self.nested.try_iter().map(move |work| {
+            // Once a resource has yielded, its subscription must not hold up a save.
+            #[cfg(feature = "script-streams")]
+            if work.request.operation == crate::app_modules::YIELD && work.request.id == 1 {
+                readers.insert(Interim::info(&work.capability).ticket);
+            }
+            work.bind(requests.clone())
+        })
     }
 
     fn idle(&self) -> bool {
@@ -633,6 +651,8 @@ impl Worker {
         let live = self.issued.live_reads();
         #[cfg(not(feature = "data-actor"))]
         let live = 0;
+        #[cfg(feature = "script-streams")]
+        let live = live + self.readers.len();
         self.waiting == live
     }
 
@@ -920,7 +940,7 @@ pub unsafe fn take_worker_modules(
 #[no_mangle]
 pub unsafe extern "C" fn exact_mac_calls_transfer(raw: *mut c_void, session: *mut c_void) -> bool {
     let (Some(worker), Some(session)) = (
-        raw.cast::<Worker>().as_ref(),
+        raw.cast::<Worker>().as_mut(),
         session.cast::<Session>().as_mut(),
     ) else {
         return false;

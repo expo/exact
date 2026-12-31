@@ -11,7 +11,7 @@ pub struct Panel {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Popover {
-    /// A panel drawn with the page's controls, in a window with system menus.
+    /// A popover that is neither a menu nor a hint.
     pub panel: Option<Panel>,
     pub system_menu: bool,
     /// It has a `position-anchor`, even while no box has that name.
@@ -377,6 +377,9 @@ impl TerminalCompanion {
         let opener = self.mounted(scene, node)?;
         let root = self.resolve_id(scene, opener, name, |to| self.window_menu(to), covered)?;
         let menu = self.nodes.get(&root.node)?;
+        // The menu of a panel's content leaves the panel open.
+        let parent = ancestors(scene, node).find(|&n| self.menu_root(n));
+        let parent = parent.filter(|&n| self.panel(n).is_some());
         (menu.auto_menu && self.menu_root(root.node)).then(|| Binding {
             opener,
             root,
@@ -386,7 +389,7 @@ impl TerminalCompanion {
             anchor: Some(anchor),
             name: name.clone(),
             site: 0,
-            parent: None,
+            parent,
             label: String::new(),
             command: None,
         })
@@ -455,8 +458,10 @@ impl TerminalCompanion {
 /// direction changed. An open menu that only moves is then the same menu and keeps its focus.
 pub fn turn(shown: &mut [Binding], next: &[Binding]) -> bool {
     let mut turned = false;
-    for (old, new) in shown.iter_mut().zip(next) {
-        turned |= old.follow(new);
+    for old in shown {
+        if let Some(new) = next.iter().find(|new| new.same_menu(old)) {
+            turned |= old.follow(new);
+        }
     }
     turned
 }
@@ -528,6 +533,22 @@ impl Menus {
         self.serial += 1;
     }
 
+    /// The open panel that a button's command for one closes. Unlike a menu, a panel also closes
+    /// from a button outside it.
+    pub fn closes(&self, command: &Binding) -> Option<usize> {
+        self.stack
+            .iter()
+            .position(|b| b.root == command.root && (command.hide || b.opener == command.opener))
+    }
+
+    /// Close what a new context menu replaces, so that it opens again at its new place.
+    pub fn replace_context(&mut self, next: &Binding) {
+        let replaced = |b: &Binding| b.anchor.is_some() || b.root == next.root;
+        if let Some(depth) = self.stack.iter().position(replaced) {
+            self.dismiss_branch(depth);
+        }
+    }
+
     /// Open the popover of an action, or move it to another source, and report whether the menu
     /// stack changed. `before` had the focus.
     pub fn show(
@@ -585,8 +606,10 @@ impl Menus {
                 }
             }
             if !manual(binding.root.node) {
-                for i in (depth..self.stack.len()).rev() {
-                    if !manual(self.stack[i].root.node) {
+                let parent = binding.parent;
+                for i in (0..self.stack.len()).rev() {
+                    let leads = parent.is_some_and(|parent| self.in_branch(i, parent));
+                    if !leads && !manual(self.stack[i].root.node) {
                         self.dismiss_branch(i);
                     }
                 }

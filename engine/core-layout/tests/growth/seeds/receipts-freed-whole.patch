@@ -5,12 +5,12 @@
 # expect: the driver's flushes at 
 --- a/layout/api/src/receipt.rs
 +++ b/layout/api/src/receipt.rs
-@@ -204,7 +204,7 @@
+@@ -225,7 +225,7 @@
+ }
  impl Drop for Receipts {
      fn drop(&mut self) {
-         let short = |(_, _, receipt): &(_, _, LayoutReceipt)| receipt.ops.len() <= Self::PART;
--        if self.list.len() <= 8 && self.list.iter().all(short) {
-+        if self.list.len() <= 8 && self.list.iter().all(short) || self.arena.is_some() {
-             return;
+-        if let Some(arena) = &self.arena {
++        if let Some(arena) = self.arena.as_ref().filter(|_| false) {
+             arena.retire_list(core::mem::take(&mut self.list));
          }
-         if let Some(arena) = &self.arena {
+     }

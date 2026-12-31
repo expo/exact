@@ -265,6 +265,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             shared_answers: mask & 1024 != 0,
             send_keys: mask & 262144 != 0,
             skipped_lists: mask & 2_097_152 != 0,
+            delivery_check: mask & 4 != 0,
             code_shapes: mask & 1024 != 0,
             update_script: mask & 6 == 6,
             app_code: false,
@@ -321,6 +322,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             layout_pan: mask & 4096 != 0,
             apple_backdrop: false,
             backdrop_colour: false,
+            platform_paint: false,
             modal_panels: false,
             popover_side: false,
             popover_anchor: false,
@@ -382,6 +384,10 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             selected.motion_transaction
         );
         assert_eq!(flags.contains("exact_mac_file_drops"), selected.file_drops);
+        assert_eq!(
+            flags.contains("exact_delivery_check"),
+            selected.delivery_check
+        );
         assert_eq!(
             flags.contains("exact_update_script"),
             selected.update_script

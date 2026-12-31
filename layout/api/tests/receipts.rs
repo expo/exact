@@ -42,7 +42,7 @@ fn diff(a: &FragmentArena, old: Option<FragmentId>, new: FragmentId) -> (LayoutR
 }
 fn transition(a: &FragmentArena, scene: &mut SceneModel, root: FragmentId) -> LayoutReceipt {
     let (receipt, _) = diff(a, scene.root, root);
-    apply_receipt(scene, &receipt).unwrap();
+    apply_receipt(scene, a, &receipt).unwrap();
     assert_eq!(*scene, fresh_walk(a, root));
     receipt
 }
@@ -56,10 +56,7 @@ fn small_receipt_operations_reserve_only_the_bytes_they_encode() {
                 let key = (node(i), 0);
                 match kind {
                     0 => ReceiptOp::Remove { key },
-                    1 => ReceiptOp::Reorder {
-                        key,
-                        ordinal: i as usize,
-                    },
+                    1 => ReceiptOp::Reorder { key, ordinal: i },
                     _ => ReceiptOp::Replace {
                         key,
                         parent,
@@ -100,7 +97,7 @@ fn cached_root_return_removal_and_same_offset_reorder_refuse_seeded_receipts() {
             )
         });
         let mut old = fresh_walk(&a, root_a);
-        apply_receipt(&mut old, &faulty).unwrap();
+        apply_receipt(&mut old, &a, &faulty).unwrap();
         assert_ne!(old, scene, "seed {seed}");
     }
     let back = transition(&a, &mut scene, root_a);
@@ -109,9 +106,9 @@ fn cached_root_return_removal_and_same_offset_reorder_refuse_seeded_receipts() {
         ..back.clone()
     };
     let mut old = fresh_walk(&a, root_b);
-    apply_receipt(&mut old, &skipped).unwrap();
+    apply_receipt(&mut old, &a, &skipped).unwrap();
     assert_ne!(old, scene);
-    assert_eq!(apply_receipt(&mut scene, &back), Err(SnapshotRequired));
+    assert_eq!(apply_receipt(&mut scene, &a, &back), Err(SnapshotRequired));
     assert!(diff(&a, Some(root_a), root_a).0.ops.is_empty());
 }
 #[test]
@@ -163,7 +160,7 @@ fn receipt_chunks_skip_unchanged_entries_and_slice_long_lists() {
     assert!(same.ops.is_empty());
     assert_eq!(cost, 4097u32.div_ceil(256));
     let mut scene = fresh_walk(&a, root);
-    apply_receipt(&mut scene, &small).unwrap();
+    apply_receipt(&mut scene, &a, &small).unwrap();
     assert_eq!(scene, fresh_walk(&a, changed));
 }
 #[test]
@@ -245,7 +242,7 @@ fn appended_and_removed_subtrees_match_fresh_walk_across_chunk_and_direct_paths(
         assert_eq!(direct.ops.len(), 289);
         assert!(ample.spent < slices);
         let mut scene = fresh_walk(&a, from);
-        apply_receipt(&mut scene, &direct).unwrap();
+        apply_receipt(&mut scene, &a, &direct).unwrap();
         assert_eq!(scene, fresh_walk(&a, to));
     }
 }
@@ -281,7 +278,7 @@ fn rotating_siblings_and_removing_one_charges_stale_edges_by_visit() {
     let new = add(&arena, 0, 100, &children);
     let (receipt, slices) = diff(&arena, Some(old), new);
     let mut scene = fresh_walk(&arena, old);
-    apply_receipt(&mut scene, &receipt).unwrap();
+    apply_receipt(&mut scene, &arena, &receipt).unwrap();
     assert_eq!(scene, fresh_walk(&arena, new));
     assert!(slices <= 10, "{slices} slices for 513 siblings");
 }

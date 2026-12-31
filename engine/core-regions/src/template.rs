@@ -350,6 +350,8 @@ pub trait Sole {
     /// A window row can read an enclosing item directly through the fill's caller.
     fn entered_fill(&self);
     fn keeps_window(&self, region: u32) -> bool;
+    /// Whether it can keep any window. A render that keeps none looks into no `children`.
+    fn windows(&self) -> bool;
     fn begin(&mut self);
 
     /// Charge the enclosing traversal before it evaluates the next site.
