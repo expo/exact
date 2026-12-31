@@ -967,7 +967,9 @@ fn only_a_sidebar_list_links_its_selection_and_keys() {
         std::fs::write(&path, source).unwrap();
         let plan = contract::compile_path(&path).unwrap();
         let config = MacosAppConfig::defaults_for("Library");
-        let (_, swift) = emit_links(&select_for_plan(&plan, &config, true));
+        let selected = select_for_plan(&plan, &config, true);
+        assert_eq!(selected.archive_plan.mac_sidebar_list, linked, "{style}");
+        let (_, swift) = emit_links(&selected);
         for name in [
             "class MacSidebarLists",
             "var acceptsFirstResponder: Bool { selects || hearsPaste }",

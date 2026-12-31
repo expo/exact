@@ -377,16 +377,9 @@ component App:
       button "Remind" press=remind
 "#;
     let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
-    for host in ["ios", "macos", "android", "linux", "web"] {
+    for host in ["ios", "macos", "android", "linux", "windows", "web"] {
         contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
     }
-    let errors = contract::check_plan_target(&plan, "windows", Some(&map), path).unwrap_err();
-    assert!(
-        errors[0]
-            .message
-            .contains("Remove notificationclick on windows"),
-        "{errors:?}"
-    );
 }
 
 #[test]

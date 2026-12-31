@@ -208,6 +208,11 @@ pub(in crate::desktop) enum Action {
         keydown::Stroke,
         futures_channel::oneshot::Sender<bool>,
     ),
+    KeyUp(keydown::Stroke),
+    /// The window lost focus with these locks on.
+    KeysLeft(u8),
+    /// The worker has matched a release to the element that heard the press.
+    Release(keydown::Down),
     Scroll(Target, exact_engine_api::ScrollPosition),
     /// A scroller moved to where the engine needs no report. How far it is across and down, if that
     /// can be told.

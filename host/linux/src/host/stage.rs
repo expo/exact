@@ -658,7 +658,11 @@ impl<
     }
 
     /// `command` hears the other commands by name.
-    #[cfg(any(feature = "commands", feature = "surface-snapshots"))]
+    #[cfg(any(
+        feature = "commands",
+        feature = "surface-snapshots",
+        feature = "toggles"
+    ))]
     pub(super) fn resolved_commands(&mut self, commands: Vec<exact_core_engine::HostCommand>) {
         for command in commands {
             #[cfg(feature = "surface-snapshots")]
@@ -668,8 +672,14 @@ impl<
                 }
                 continue;
             }
-            #[cfg(feature = "commands")]
+            #[cfg(any(feature = "commands", feature = "toggles"))]
             if let exact_core_engine::HostCommand::ShowPicker { id, .. } = command {
+                // The window takes it as a press on the input.
+                #[cfg(feature = "toggles")]
+                if self.native_aim.is_none() && self.kind(id) == Some(Kind::File) {
+                    self.opened = Some(id);
+                }
+                #[cfg(feature = "commands")]
                 if let Some(requests) = &mut self.native_aim {
                     requests.push((id, Aimed::Picker));
                     self.stale = true;

@@ -157,6 +157,19 @@ pub enum WindowIntent {
     Close { force: bool, issued_epoch: u64 },
 }
 
+/// An authored reply to a pending captureScreenshot command.
+#[cfg(not(any(exact_core_no_std, exact_core_product)))]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CaptureReply {
+    pub id: String,
+    pub path: String,
+    pub clip: Option<[f64; 4]>,
+    pub width: u32,
+    pub height: u32,
+    pub error: String,
+    pub message: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Event {
     #[cfg(exact_native)]
@@ -272,6 +285,8 @@ pub enum Event {
     },
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
     Touch(Touch),
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    Capture(Box<CaptureReply>),
     /// An event that an authored test sends as a native view.
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
     View(ViewEvent),
@@ -1259,8 +1274,8 @@ pub struct WindowInsets {
 
 impl WindowInsets {
     /// Reduce Motion, Reduce Transparency, Increase Contrast, Differentiate
-    /// Without Color, Show Borders, screen orientation and Liquid Glass availability.
-    pub const DISPLAY: u32 = 0b111 | (0b11 << 19) | (0b1111 << 21) | (1 << 28);
+    /// Without Color, Show Borders, screen orientation, sidebar size and Liquid Glass availability.
+    pub const DISPLAY: u32 = 0b111 | (0b11 << 19) | (0b1111 << 21) | (0b111 << 27);
 }
 
 /// A native host reports all four insets with the viewport before opening the
