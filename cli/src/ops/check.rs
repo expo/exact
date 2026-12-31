@@ -586,6 +586,10 @@ fn test_steps(
         return (false, vec![]);
     }
     let steps = file.launch.iter().chain(selected.flat_map(|t| &t.steps));
+    let steps = steps.flat_map(|step| match host {
+        None => step.flat(),
+        Some(host) => step.flat_on(host),
+    });
     if host.is_none() && !steps.clone().any(|s| s.secret_step().is_some()) {
         return (false, vec![]);
     }

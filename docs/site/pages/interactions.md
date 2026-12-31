@@ -124,7 +124,7 @@ component Keys:
       text `Last key: ${last}`
 ```
 
-On the web, macOS, iOS and Android, a modifier key calls both actions too. Its name is `Alt` for Option, `Meta` for Command, `Shift` or `Control`. A label can therefore change before the pointer moves. This picker says what a click will do while a person holds Option:
+On the web, macOS, iOS, Android and Linux, a modifier key calls both actions too. Its name is `Alt` for Option, `Meta` for Command, `Shift` or `Control`. A label can therefore change before the pointer moves. This picker says what a click will do while a person holds Option:
 
 ```contract
 component Picker:
@@ -147,20 +147,20 @@ component Picker:
           button (copying ? "Copy to deck" : "Move to deck") press=send
 ```
 
-No key event comes for a key that was down before, so take the first value from the press that opens the picker. If the app loses the focus while Option is down, macOS, iOS and Android call `keyup` at once, with no modifier key in the event. The label then says Move when the person returns.
+No key event comes for a key that was down before, so take the first value from the press that opens the picker. If the app loses the focus while Option is down, macOS, iOS, Android and Linux call `keyup` at once, with no modifier key in the event. The label then says Move when the person returns.
 
 On Android, the `column` in this example hears no key. With `tabindex=0` it hears keys while it has the focus, which a tap, Tab or `focus("id")` gives it.
 
-- The web, macOS, iOS and Android send `keydown` and `keyup`.
+- The web, macOS, iOS, Android and Linux send `keydown` and `keyup`.
 - iOS sends hardware keyboard presses to the focused editor, `canvas` or box, or to a page listener. It runs `keycapture` from the outside in, then `keydown` from the target out. UIKit still handles native editing.
-- On iOS, macOS and Android, `keyup` runs at the element that heard the press, then at the elements around it. It comes once for each held key, also when a sheet covers that element, the focus moves or the app leaves the foreground. An action can therefore hide on `keyup` what it showed on `keydown`. If the element is gone by then, no action runs. On the web, `keyup` goes to the element that has the focus when the key comes up, and no `keyup` follows when the window loses the focus.
+- On iOS, macOS, Android and Linux, `keyup` runs at the element that heard the press, then at the elements around it. It comes once for each held key, also when a sheet covers that element, the focus moves or the app leaves the foreground. An action can therefore hide on `keyup` what it showed on `keydown`. If the element is gone by then, no action runs. On the web, `keyup` goes to the element that has the focus when the key comes up, and no `keyup` follows when the window loses the focus.
 - Android sends the keys of a hardware keyboard to the focused text field, or to a focused `canvas` or `view` with `tabindex`. `keycapture` runs first, from the outside in, then `keydown` from that element out. A `canvas` or `view` needs its own `keydown` or `keyup`, and a field needs its own `keydown`, `keyup` or `keycapture` or a `keycapture` around it. A `keydown` around a field that has none does not run.
 - On Android, a focused button, link, checkbox or switch in a [toolbar, grid or tab list](controls.md#toolbars-and-grids) also sends its keys to an action on it or around it. In a grid it must be in a cell of a `role="row"`, and in a tab list it must have `role="tab"`. A control in a `radiogroup`, menu or dialog inside the group does not count. `exact check android` warns about each key handler that never runs and lists every place that uses it, and still warns for an action that only these controls reach.
 - On Android, a field’s action runs before the key edits the text, and `preventDefault()` does not keep the key from the field. The software keyboard sends no key from a field, so use `input` and `submit` there. TalkBack also sends the arrow keys to a [spinbutton](accessibility.md#build-a-stepper) that it adjusts.
-- Linux sends `keydown` from the focused element out to the page or the open dialog, and to the page or dialog when nothing has the focus. An action that takes only the key's name and calls neither `preventDefault()` nor `stopPropagation()` keeps the key from the elements around it. Shift, Control, Alt or Meta alone calls the action too, and `code` is always empty.
-- On Linux, `preventDefault()` stops the key's usual work, such as typing in a field, moving the focus or pressing a button. A password field, an open menu and text that an input method is composing send no key. Neither does an Escape that hides a hint, cancels a drag or leaves a full screen that the app asked for.
-- `exact check linux` accepts `keyup` and `keycapture` too, but no window sends them. Use `keydown`, or `aria-keyshortcuts` on a button for a shortcut.
-- In a Linux app with a `canvas` drawer, only a focused field sends `keydown`, for a key pressed without Control, Alt or Meta. Put the action on the field itself, because `exact check linux` refuses it on another element. `preventDefault()` does not keep the key from the field there. `exact check linux` also refuses `keydown` in an app with `worlds`.
+- Linux runs `keycapture` from the page or the open dialog in to the focused element, then `keydown` from that element out. When nothing has the focus, the page or dialog hears both. An action that takes only the key's name and calls neither `preventDefault()` nor `stopPropagation()` keeps the key from the elements around it. Shift, Control, Alt or Meta alone calls the action too, and `code` is always empty.
+- On Linux, `preventDefault()` in `keycapture` or `keydown` stops the key's usual work, such as typing in a field, moving the focus or pressing a button. In `keyup` it has no effect. A password field, an open menu and text that an input method is composing send no key. Neither does an Escape that hides a hint, cancels a drag or leaves a full screen that the app asked for.
+- On Linux, a held key repeats `keydown` with `e.repeat`. If the focus moves, the first repeat that reaches the new element calls `keyup` at the old one before `keydown` at the new one. A new page never receives a release for a key pressed on the previous page. `keyup` names what the key types at that moment, so an `A` comes up as `a` if Shift came up first.
+- In a Linux app with a `canvas` drawer, only a focused field sends `keydown`, for a key pressed without Control, Alt or Meta. Put the action on the field itself, because `exact check linux` refuses it on another element. It also refuses `keyup` and `keycapture` there. `preventDefault()` does not keep the key from the field. In an app with `worlds`, `exact check linux` refuses all three.
 - Windows sends `keydown` from the focused element out to the page, and to the page when nothing has the focus. A text field keeps the keys that it uses, such as letters, Backspace, Left and Right, and Enter when it has `submit`. Its `keydown` hears the others, such as Up and Down in an `input`, and Escape. A slider and a `select` keep their keys too. After the action, the key does its usual work, unless the action calls `preventDefault()`: Tab moves the focus, Enter and Space press a button, the arrow keys scroll and Escape closes a dialog. Windows sends no key for Shift, Control or Alt alone, for F10, or for a chord with Alt other than Alt with an arrow key. `code` is always empty. Use `stopPropagation()` to keep a key from reaching the page while allowing its usual work. `exact check windows` refuses `keyup` and `keycapture`. An action that takes only the key's name and calls neither command keeps the key from the elements around it.
 
 Write `aria-keyshortcuts="Mod+K"` for Command+K on macOS, iOS and iPadOS and Control+K elsewhere. Use spaces to offer alternatives, as in `"Mod+K /"`. The other modifiers are `Control`, `Alt`, `Shift` and `Meta`. Keep `Control` and `Meta` out of a chord that uses `Mod`.
@@ -958,6 +958,25 @@ On the web, iOS and macOS, an action can open and close a popover too. `showPopo
 
 On the web, iOS, macOS and Android, a `dialog` with `popover` can open two ways. If you open it with `showModal` or `command="show-modal"`, popover commands leave it open. If you open it as a popover, `close(id)`, `command="close"` and `command="request-close"` leave it open. Use `command="hide-popover"` or `popovertargetaction="hide"` to dismiss it. Dismissing a popover fires neither `cancel` nor `close`.
 
+On Linux, a `dialog` with `popover="auto"` and `role="menu"` opens both ways too. This one opens as a menu beside **Actions**, and over the whole page from **Review**:
+
+```contract
+component App:
+  state archived = false
+  action archive:
+    archived = true
+  view:
+    column:
+      button "Actions" popovertarget="actions"
+      button "Review" commandfor="actions" command="show-modal"
+      dialog id="actions" popover="auto" role="menu" aria-label="Actions":
+        button "Archive" role="menuitem" press=archive popovertarget="actions" popovertargetaction="hide"
+        button "Done" role="menuitem" commandfor="actions" command="close"
+      text (archived ? "Archived" : "In the inbox")
+```
+
+**Archive** closes the menu but leaves the modal dialog open. **Done** closes the modal dialog but leaves the menu open.
+
 **Point at a word in an image or a native view.** On iOS, iPadOS and macOS, pass `sourceRect` to `showPopover` or `togglePopover` with the ID of the view in `source`. Measure the rectangle in points from the view's top left, with y increasing downwards. A web page in an `iframe` works too.
 
 ```contract
@@ -1062,7 +1081,7 @@ component Chapters:
 - On Linux, `scrollend` does not wait until scrolling stops. With a `scroll` action on the same element, it runs on each offset change. Without one it can miss the movement, so bind both. An app that shows a [module's view](../../@main/modules/AUTHORING.md#build-a-widget) gets no `scrollend` there.
 - On iOS, macOS, Android and Linux, a virtualized list reports movement along its list axis. For other scrollers, `scroll` follows the only axis that can scroll. If the content can scroll both ways, the action receives [one offset and zero for the other](geometry.md#is-there-more-below).
 - `scroll` runs each time the reported position changes, whatever moved it: a finger, `scrollIntoView`, content that became too short, or rows that changed height above the visible ones in a virtualized list. A page that comes back at the position it had sends nothing. To react to a person alone, see [Follow until a person scrolls](#follow-until-a-person-scrolls).
-- Use `scrollIntoView("end")` for the last element in this example. For a virtualized row, use `scrollIntoView("list-id", key)`. Windows refuses the keyed form. The Android presenter handles both. Without `block` and `inline`, the element's top moves to the top of its scroller, and a sideways scroller moves only as far as it must. On Linux, `behavior="smooth"` animates the element form, and the keyed form moves at once. An app that draws its own Wayland window ignores `inline` and `behavior`. Windows always moves at once.
+- Use `scrollIntoView("end")` for the last element in this example. For a virtualized row, use `scrollIntoView("list-id", key)`. The Android presenter handles both. Without `block` and `inline`, the element's top moves to the top of its scroller, and a sideways scroller moves only as far as it must. On Linux, `behavior="smooth"` animates the element form, and the keyed form moves at once. An app that draws its own Wayland window ignores `inline` and `behavior`. Windows always moves at once.
 - When two screens that stay mounted use the same `id`, `scrollIntoView` takes the one on the open screen.
 - A `testId` does not replace the `id`, except on Linux and Windows. `exact check` warns when `scrollIntoView`, `focus` or `showModal` names an `id` that nothing in the app has.
 - If no element on the screen has the `id`, nothing moves. A development build says so on the web in the browser console, on macOS in the terminal and on iOS in the device log.
@@ -1113,11 +1132,30 @@ component App:
 
 `justify-content`, `align-items`, `align-self`, `align-content` and `justify-items` take `safe` before `center`, `end`, `flex-end`, `start` and `flex-start`. They take `unsafe` too, which lets the content pass the start edge.
 
-### Keep the last row and scroll indicator above a bottom bar on iOS
+### Keep the last row and scroll indicator above a bottom bar
 
-Let the rows scroll behind the bar. Measure the bar with [`exactGeometry`](geometry.md) and bind both bottom insets to its height. The content inset lets the last row scroll clear of the bar. The indicator inset shortens the track by the same amount.
+On iOS and macOS, put the bar and the list in the same relative column. The list fills the column, so rows can scroll behind the bar. On the bar, `-exact-scroll-content-inset="bottom #books 8px"` reserves the bar’s height for the list with `id="books"` and its vertical scroll indicator. The last row gets another 8 points of space. Omit `8px` for no extra gap.
 
-A standalone iOS app names the `edge` data and the `scroll-edge-bar` hatch in `app.json`. On iOS 26 and later, UIKit draws the scroll edge at the panel. The [route](navigation.md) names the list with `navigationScroll="books"`. Keep the panel outside that list in the same pane.
+```contract
+component App:
+  view:
+    main height="100%" interactive-widget="resizes-content":
+      column position="relative" height="100%":
+        list id="books" listStyle="inset-grouped" flex=1 min-height=0:
+          section:
+            for n in range(40) key=n:
+              row:
+                text `Book ${n}`
+        column position="absolute" left=0 right=0 bottom=0 padding=12 background-color="-exact-secondary-background":
+          -exact-scroll-content-inset="bottom #books 8px"
+          text "Review your selection before checking out"
+```
+
+Use the same pair inside a split pane or a sheet. The target can also be a `scroll`. Keep the bar and its target as siblings. When the label wraps, the list and indicator clear the new height in the same layout. Removing the bar releases the gap too.
+
+Leave the safe area and docked keyboard to the pane. With `resizes-content`, the pane already ends above the keyboard. Remove any [geometry](geometry.md) binding that adds the bar’s height to the list’s insets. Explicit margins on the list still add space.
+
+For the optional system edge on iOS 26 and later, name the list with `navigationScroll="books"` on its [route](navigation.md). On the bar, replace the background color with `hatch="scroll-edge-bar" data-edge="bottom"`. Declare both names in the standalone iOS app’s manifest.
 
 ```json app.json
 {
@@ -1127,48 +1165,7 @@ A standalone iOS app names the `edge` data and the `scroll-edge-bar` hatch in `a
 }
 ```
 
-```contract
-type Size = { height: number }
-type Panel = { size: Size? }
-
-routes nav:
-  library "/"
-
-component App:
-  action follow(url: string):
-    nav = go(nav, url)
-  view:
-    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%":
-      for e in stack(nav) key=e.id:
-        column navigationKey=`${e.id}` navigationScroll="books" position="absolute" inset=0:
-          header:
-            h1 "Library"
-          Library()
-
-component Library:
-  resource review = exactGeometry("review") as shape Panel
-  derive depth = match review.size { case some(s) => s.height, case none => 0 }
-  derive margin = `0 0 ${depth}px`
-  view:
-    column position="relative" height="100%" interactive-widget="resizes-content":
-      list id="books" listStyle="plain" flex=1 min-height=0:
-        -exact-scroll-content-inset=margin
-        -exact-scroll-vertical-indicator-insets=margin
-        section:
-          for n in range(40) key=n:
-            row:
-              text `Book ${n}`
-      column id="review" position="absolute" left=0 right=0 bottom=0 padding=12 hatch="scroll-edge-bar" data-edge="bottom":
-        text "Review your selection before checking out"
-```
-
-If the label wraps, both insets follow the new height. For a 60-point bar, `0 0 60px` sets only the bottom inset. The three values mean top, both sides and bottom. The same insets work on a `scroll`.
-
-Count only the bar. With `-exact-scroll-inset-adjustment="automatic"`, UIKit accounts for the safe area where the scroller extends under system bars. Exact credits that adjustment and matching content padding. The indicator adjusts separately (`-exact-scroll-indicator-adjustment="auto"`).
-
-With the default safe area and `resizes-content`, the pane already ends above the docked keyboard. Adding the keyboard height would leave a gap. To keep the last row in view when the keyboard opens while you’re at the end, use a [virtualized list](#long-and-grouped-lists) with `scrollFollowEnd=true`.
-
-For an opaque bar, replace the hatch and `data-edge` with `background-color="-exact-secondary-background"`. On iOS 26 and later, `-exact-scroll-edge-effect-style="bottom soft"` on the list requests a soft blur and `-exact-scroll-edge-effect-hidden="top"` hides the top effect. Styling an edge reserves no space.
+The hatch controls the appearance. It reserves no space on its own. On the list, `-exact-scroll-edge-effect-style="bottom soft"` requests a soft blur and `-exact-scroll-edge-effect-hidden="top"` hides the top effect.
 
 ### Hold new rows while a finger drags a list
 
@@ -1558,7 +1555,7 @@ component App:
 
 Press **Wider** partway along the strip. The first visible card stays in place as the cards grow from 100 to 150 points wide and the list grows from 130 to 195 points high. The 14-point gap goes between cards. Like `height` and `estimated-item-width`, `gap` can be a computed number.
 
-`scrollIntoView("shelf", 40, inline="start")` brings the card with key 40 to the left edge, except on Windows, which refuses the keyed form. There, `scrollBy("shelf", 456, 0)` moves the strip by a distance. `reachstart`, `reachend` and `scroll-start="end"` work as in a vertical list on the same platform. On hosts that support `keep-mounted`, use it to keep a field in a card alive while it scrolls out of view.
+`scrollIntoView("shelf", 40, inline="start")` brings the card with key 40 to the left edge. `scrollBy("shelf", 456, 0)` moves the strip by a distance. `reachstart`, `reachend` and `scroll-start="end"` work as in a vertical list on the same platform. On hosts that support `keep-mounted`, use it to keep a field in a card alive while it scrolls out of view.
 
 On the web, `scroll-snap-type` works too, and `width="100%"` on the items makes a pager. For a list that snaps, give every item the same width: a number, `100%`, or a computed number that `estimated-item-width` repeats. Put `scroll-snap-align` on the item itself, and use `gap` instead of a margin. An item with horizontal padding or a border also needs `box-sizing="border-box"`, which counts them in its width.
 
@@ -1794,7 +1791,7 @@ component Groceries:
 - On the web, on iOS, on Android and in standalone macOS apps, `scroll-start="end"` opens a virtualized list at its last row. Add `scrollFollowEnd=true` to keep a reader who is at the end there as rows arrive, as in `list virtualized=true scroll-start="end" scrollFollowEnd=true height=400`. On iOS and macOS, both also work in an app that uses a collection or draws a canvas. On iOS, both also work in `exact dev ios`. A reader who scrolls away stays where they are until they return to the end. The [chat thread recipe](../../@main/contract/reference/docs/recipes/chat-thread.md) uses both.
 - Write `scrollFollowEnd` as `true` or `false`. Only macOS also takes an expression.
 - On the web, a list with either setting needs a limited height of its own, such as `height=400`, or `flex=1 min-height=0` in a parent with a height. The build refuses both settings on a list that grows with its page or that keeps every row mounted.
-- Linux and Windows refuse both settings on a virtualized list. On Linux, call `scrollIntoView` with the list's `id` and the last row's key in an action. Windows refuses that call too, so put the newest row first there.
+- Linux and Windows refuse both settings on a virtualized list. There, call `scrollIntoView` with the list's `id` and the last row's key in an action. The action that adds a row can also show it: `scrollIntoView("messages", id, block="end")`.
 - iOS, macOS and Android draw swipe to delete, and their screen readers offer Delete as an action of the row. The web, Linux and Windows refuse it.
 - A web list can use a `link`, `image` or `button` as the whole row. Each starts a new line by default. Give images a width and height to reserve their space while they load. If every image fails and the rows collapse, they stay mounted. You can retry with new image addresses and keep the same row keys.
 - The web measures the list, so its `height` or `max-height` can be computed, as in `height=max(180, screen.height - 200)`, or a percentage of a parent that has a height. If the parent has no height, a percentage sets no limit and every row stays mounted.
@@ -2166,7 +2163,7 @@ component App:
 
 ### Confirm before removing a row
 
-Bind one `dialog` to an optional item. Put it beside the container of repeated rows so removing a row keeps the dialog mounted. Setting `pending = some(id)` opens the dialog. Its title and its close action read the same ID even if the selection changes.
+Bind one `dialog` to an optional item. Put it beside the container of repeated rows so removing a row keeps the dialog mounted. Both can be on a page or in an `if`, and a row can be a component that gets `ask` as a prop. Setting `pending = some(id)` opens the dialog. Its title and its close action read the same ID even if the selection changes.
 
 ```contract
 component Orders:
@@ -2747,6 +2744,20 @@ To tell an interruption from a release, add `pointercancel`. The element then he
 On macOS and Windows, the same pattern works with the mouse. If the window loses focus during a hold, the button gets the end of the press once and no `press`. On Windows, the element that hears the press also hears the release, wherever it happens. If it has `pointermove`, it receives every move until then, also outside its bounds, and moving more than four layout pixels ends the hold without a `press`. A press on a slider, a scroll bar or a text field stays with that control, so the elements around it do not hear it. A slider sends the events of its own press.
 
 On iOS, a button, box, range or text follows the first contact until it lifts or UIKit cancels it. Each new contact gets a new `pointerId`. A finger reports `"touch"`, Apple Pencil reports `"pen"` and a trackpad reports `"mouse"`. Moves report the last point of the frame. A scroll or a sheet that takes the touch cancels the hold without a `press`. Set `touch-action="none"` on the element to keep the page still while drawing.
+
+With a hardware keyboard on iOS, read `e.shiftKey`, `e.ctrlKey`, `e.altKey` (Option) or `e.metaKey` (Command) on the pointer event. To choose what a drag does when it starts, read the key on `pointerdown`. To let the user change modes during the drag, read it again on `pointermove` or `pointerup`.
+
+```contract
+component App:
+  state mode = "Ready"
+  action start(e: PointerEvent):
+    mode = e.shiftKey ? "Extend selection" : "Select card"
+  view:
+    column:
+      box height=100 pointerdown=start:
+        text "Card"
+      text mode
+```
 
 On iOS, read `e.target` on the press to remember which part of a card the finger touched. On the word “Drag” this gives `"handle"`. Once the card captures the drag, the target is `"card"`. Add the movement of the lift too, since the finger can move between the last frame and the lift.
 

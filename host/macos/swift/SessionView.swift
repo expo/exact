@@ -1071,7 +1071,7 @@ final class SessionView: SessionViewBase {
 
   var snapshotContent: NSView {
     let front = macInputWindow(self)
-    return (front === window ? frontAppDialog(self) : front?.contentView) ?? self
+    return front === window ? self : front?.contentView ?? self
   }
 
   struct MissingWorldFrame: Error {}

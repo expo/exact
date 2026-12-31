@@ -256,7 +256,7 @@ impl Canvases {
         host: &mut Host<C>,
         pixels: (u32, u32),
     ) -> Result<(), String> {
-        let shown = host.surface_engine().shown_surfaces();
+        let shown = host.shown_surfaces();
         self.live.retain(|live| {
             let keep = shown
                 .iter()
@@ -709,16 +709,161 @@ mod tests {
     }
 
     fn mount(source: &str) -> (Display, Vec<Out>) {
-        let plan = contract::compile(source).unwrap();
+        mount_plan(contract::compile(source).unwrap())
+    }
+
+    #[test]
+    fn a_canvas_gets_the_colours_of_its_boxes_once_per_change() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("app.forma"),
+            r#"forma t
+
+axes
+  palette = calm | vivid
+
+dials
+  hue: number = 295 in 0..360 step=1 runtime
+
+theme
+  surface.board = light-dark(#fafafa, #1e2f41)
+  stripe = #123456
+    when palette=vivid: #654321
+  board.dot = oklch(0.54 0.11 hue)
+"#,
+        )
+        .unwrap();
+        let entry = root.path().join("app.contract");
+        std::fs::write(&entry, r##"component App:
+  state night = false
+  action change(text: string):
+    night = true
+    setMode("palette", "vivid")
+    setDial("hue", 40)
+  view:
+    column color-scheme=(night ? "dark" : "light") accent-color="#226688":
+      box width=20 height=10 background-color="AccentColor"
+      box width=20 height=10 background-color="surface.board"
+      box width=20 height=10 background-color="stripe"
+      box width=20 height=10 background-color="board.dot"
+      canvas surface=board(ink=color("AccentColor"), background=color("surface.board"), stripe=color("stripe"), dot=color("board.dot"), clear=color("#00000000"), face=color("ButtonFace"), night=night) message=change width=20 height=10
+      canvas surface=plain(on=true) width=20 height=10
+"##).unwrap();
+        let (mut page, outputs) = mount_plan(contract::compile_path(&entry).unwrap());
+        assert_eq!(outputs.len(), 2);
+        let plain = page.host.surface_engine().shown_surfaces();
+        assert_eq!(page.view.surfaces.live[1].args, plain[0].3);
+        page.view.surfaces.live[1].inbox.inputs();
+
+        let check = |page: &Display, night: bool, expected: [u32; 4]| {
+            let frame = &page.host.presented().unwrap().frame;
+            use exact_gpu_surface::{Arg, Args};
+            let inputs = page.view.surfaces.live[0].inbox.inputs();
+            let mut packets = inputs.iter().filter_map(|input| match input {
+                Pass::Args(bytes) => Some(bytes),
+                _ => None,
+            });
+            let names = ["ink", "background", "stripe", "dot"];
+            let mut declared = names.map(Arg::color).to_vec();
+            declared.extend([
+                Arg::color("clear"),
+                Arg::color("face"),
+                Arg::boolean("night"),
+            ]);
+            let args = Args::read("board", &declared, packets.next().unwrap()).unwrap();
+            assert!(packets.next().is_none());
+            assert_eq!(args.boolean("night").unwrap(), night);
+            assert_eq!(args.color("clear").unwrap(), [0; 4]);
+            if let Some(theme) = page.host.palette().contrast() {
+                assert_eq!(args.color("face").unwrap(), theme.window.to_be_bytes());
+            }
+            for (i, name) in names.into_iter().enumerate() {
+                let rgba = frame.pixel(5, 5 + i as i32 * 10).unwrap().rotate_left(8);
+                assert_eq!(rgba, expected[i], "{name}");
+                assert_eq!(args.color(name).unwrap(), rgba.to_be_bytes(), "{name}");
+            }
+        };
+        let dark = [0x226688ff, 0x1e2f41ff, 0x654321ff, 0xa3563bff];
+        check(
+            &page,
+            false,
+            [0x226688ff, 0xfafafaff, 0x123456ff, 0x7460a7ff],
+        );
+        let message = page.view.surfaces.live[0].inbox.message("change".into());
+        outputs[0].say(Said::Message(message));
+        send(&mut page, Input::Tick);
+        check(&page, true, dark);
+        let window = 0x112233ff;
+        page.host.set_contrast(Some(display::paint::Contrast {
+            window,
+            text: 0xffffffff,
+            link: 0xffff00ff,
+            disabled: 0x888888ff,
+            button: 0,
+            button_text: 0,
+            highlight: 0xff00ffff,
+            highlight_text: 0,
+        }));
+        send(&mut page, Input::Expose);
+        send(&mut page, Input::Expose);
+        check(&page, true, [window; 4]);
+        page.host.set_contrast(None);
+        send(&mut page, Input::Expose);
+        check(&page, true, dark);
+        assert!(page.view.surfaces.live[1].inbox.inputs().is_empty());
+    }
+
+    #[test]
+    fn a_local_accent_precedes_the_design_until_auto() {
+        use exact_gpu_surface::{Arg, Args};
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("app.forma"),
+            r#"forma t
+
+axes
+  palette = calm | vivid
+
+theme
+  AccentColor = light-dark(#0055cc, #66aaff)
+  stripe = #123456
+    when palette=vivid: #654321
+"#,
+        )
+        .unwrap();
+        let entry = root.path().join("app.contract");
+        std::fs::write(
+            &entry,
+            r##"component App:
+  view:
+    column accent-color="#226688" -exact-mode="palette=vivid":
+      box width=20 height=10 background-color="AccentColor"
+      canvas surface=board(ink=color("AccentColor"), stripe=color("stripe")) width=20 height=10
+      column accent-color="auto":
+        canvas surface=board(ink=color("AccentColor"), stripe=color("stripe")) width=20 height=10
+"##,
+        )
+        .unwrap();
+        let (mut page, _outputs) = mount_plan(contract::compile_path(&entry).unwrap());
+        for (dark, design) in [(false, 0x0055ccffu32), (true, 0x66aaffff)] {
+            page.host.set_dark(dark);
+            send(&mut page, Input::Expose);
+            let frame = &page.host.presented().unwrap().frame;
+            assert_eq!(frame.pixel(5, 5).unwrap().rotate_left(8), design);
+            for (index, ink) in [0x226688ff, design].into_iter().enumerate() {
+                let bytes = &page.view.surfaces.live[index].args;
+                let args =
+                    Args::read("board", &[Arg::color("ink"), Arg::color("stripe")], bytes).unwrap();
+                assert_eq!(args.color("ink").unwrap(), ink.to_be_bytes());
+                assert_eq!(args.color("stripe").unwrap(), 0x654321ffu32.to_be_bytes());
+            }
+        }
+    }
+
+    fn mount_plan(plan: exact_plan::Plan) -> (Display, Vec<Out>) {
         let mut page = Display::boot(plan, (100, 100), 96).unwrap();
         let mut outputs = Vec::new();
-        for (node, generation, name, args) in page
-            .host
-            .surface_engine()
-            .shown_surfaces()
-            .into_iter()
-            .take(4)
-        {
+        for (node, generation, name, args) in page.host.shown_surfaces().into_iter().take(4) {
             let pans = page
                 .host
                 .surface_engine()

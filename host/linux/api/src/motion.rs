@@ -12,8 +12,7 @@ use exact_plan::NodesId;
 
 /// Refuse what the app's window has no runner for, by the part of the app that chose the window.
 pub(super) fn owned(app: &App, p: &Plan, presenter: Provider, drags: bool) -> Result<(), String> {
-    let window = matches!(presenter, Provider::Motion | Provider::MotionWindow(_));
-    if window || !drags && !used(p) {
+    if presenter.supports_motion() || !drags && !used(p) {
         return Ok(());
     }
     let part = match &app.payload {

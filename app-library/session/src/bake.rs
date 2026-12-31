@@ -199,27 +199,39 @@ struct RecordedCall {
 /// cross-call statefulness.
 pub struct Evaluator {
     plan: Plan,
-    library: Library,
+    libraries: Vec<Library>,
     layouts: BTreeMap<String, Vec<Option<RowLayout>>>,
-    last: Option<LiveOpening>,
-    first: Option<RecordedCall>,
+    last: Vec<Option<LiveOpening>>,
+    first: Vec<Option<RecordedCall>>,
 }
 
 impl Evaluator {
     /// Opens the library table exported by `entry` and precomputes flat-record list layouts for
     /// `plan`.
     pub fn new(entry: DynamicEntry, plan: &Plan) -> Result<Self, BakeError> {
-        // SAFETY: `entry` was returned by `load_dynamic_entry` and `Platform::NONE` is valid on
-        // build hosts.
-        let library =
-            unsafe { Library::new((entry.0)(&abi::Platform::NONE)) }.map_err(BakeError::Load)?;
-        let layouts = source_layouts(plan, library.sources());
+        Self::new_all(&[entry], plan)
+    }
+
+    /// Opens one or more library tables exported by `entries` and precomputes flat-record list
+    /// layouts for `plan`.
+    pub fn new_all(entries: &[DynamicEntry], plan: &Plan) -> Result<Self, BakeError> {
+        let mut libraries = Vec::with_capacity(entries.len());
+        let mut layouts = BTreeMap::new();
+        for &entry in entries {
+            // SAFETY: `entry` was returned by `load_dynamic_entry_named` and `Platform::NONE` is
+            // valid on build hosts.
+            let library = unsafe { Library::new((entry.0)(&abi::Platform::NONE)) }
+                .map_err(BakeError::Load)?;
+            layouts.extend(source_layouts(plan, library.sources()));
+            libraries.push(library);
+        }
+        let count = libraries.len();
         Ok(Self {
             plan: plan.clone(),
-            library,
+            libraries,
             layouts,
-            last: None,
-            first: None,
+            last: (0..count).map(|_| None).collect(),
+            first: (0..count).map(|_| None).collect(),
         })
     }
 
@@ -228,31 +240,42 @@ impl Evaluator {
         let layouts = source_layouts(plan, library.sources());
         Self {
             plan: plan.clone(),
-            library,
+            libraries: vec![library],
             layouts,
-            last: None,
-            first: None,
+            last: vec![None],
+            first: vec![None],
         }
     }
 
-    /// True when the loaded library exports `source`.
+    fn owner_of(&self, source: &str) -> Option<usize> {
+        self.libraries
+            .iter()
+            .position(|lib| lib.sources().any(|name| name == source))
+    }
+
+    /// True when any loaded library exports `source`.
     pub fn offers(&self, source: &str) -> bool {
-        self.library.sources().any(|name| name == source)
+        self.owner_of(source).is_some()
     }
 
     /// Evaluates `source(args)` on a fresh opening, replays on the same opening to catch
     /// per-source statefulness, and replays against the previous retained opening to catch
     /// cross-source state kept between calls.
     pub fn evaluate(&mut self, source: &str, args: &[Value]) -> Result<Value, BakeError> {
+        let idx = self.owner_of(source).ok_or_else(|| BakeError::Failed {
+            source: source.to_owned(),
+            code: Some("E_UNKNOWN".into()),
+            message: source.to_owned(),
+        })?;
         let encoded_args = Value::list(args.to_vec()).to_bytes();
         let (scalar, tables) = self.encode_args(source, &encoded_args)?;
-        let fresh = LiveOpening::open(self.library.clone());
+        let fresh = LiveOpening::open(self.libraries[idx].clone());
         let answer = fresh.call(source, scalar, tables)?;
         let value = self.value(source, &answer)?;
         self.replay(&fresh, source, &encoded_args, answer.bytes())?;
-        if let Some(previous) = self.last.take() {
+        if let Some(previous) = self.last[idx].take() {
             self.replay(&previous, source, &encoded_args, answer.bytes())?;
-            if let Some(first) = self.first.as_ref() {
+            if let Some(first) = self.first[idx].as_ref() {
                 let first_encoded = Value::list(first.args.clone()).to_bytes();
                 self.replay(
                     &previous,
@@ -262,22 +285,24 @@ impl Evaluator {
                 )?;
             }
         } else {
-            self.first = Some(RecordedCall {
+            self.first[idx] = Some(RecordedCall {
                 source: source.to_owned(),
                 args: args.to_vec(),
                 answer,
             });
         }
-        self.last = Some(fresh);
+        self.last[idx] = Some(fresh);
         Ok(value)
     }
 
-    /// Replays the first call on the retained opening so even a single-call stateful source is
+    /// Replays the first call on each retained opening so even a single-call stateful source is
     /// caught before the build accepts its answer.
     pub fn finish(mut self) -> Result<(), BakeError> {
-        if let (Some(first), Some(last)) = (self.first.take(), self.last.take()) {
-            let encoded = Value::list(first.args).to_bytes();
-            self.replay(&last, &first.source, &encoded, first.answer.bytes())?;
+        for idx in 0..self.libraries.len() {
+            if let (Some(first), Some(last)) = (self.first[idx].take(), self.last[idx].take()) {
+                let encoded = Value::list(first.args).to_bytes();
+                self.replay(&last, &first.source, &encoded, first.answer.bytes())?;
+            }
         }
         Ok(())
     }
