@@ -122,6 +122,13 @@ pub struct ColdObs {
 }
 
 impl ColdObs {
+    /// Whether the layout is all that the parent read, and the record holds it.
+    /// Relies on what the fast paths take: no child whose style alone makes its record ineligible.
+    pub(crate) fn reads_only_layout(&self) -> bool {
+        !self.ineligible
+            && self.content_height == ContentHeight::Unread
+            && self.intrinsic_sizes.is_none()
+    }
     /// Whether the record lacks something only because a resize left that to the run of an edit.
     pub(crate) fn left_to_edit(&self) -> bool {
         self.ineligible && self.allows && self.parent_solver == Solver::Flex
