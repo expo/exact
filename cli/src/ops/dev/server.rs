@@ -65,6 +65,7 @@ struct IosRevision {
 
 #[derive(Clone, Debug, Default)]
 struct ActiveState {
+    translation: Option<Box<(String, String)>>,
     revision: String,
     retained: Vec<PathBuf>,
     ios_revisions: Vec<Arc<IosRevision>>,
@@ -274,45 +275,84 @@ impl DevServer {
 
     /// Build again and reload every open page.
     pub fn rebuild(&mut self) -> BuildOutcome {
-        self.publish(true)
+        self.publish(true, None)
     }
 
     /// Build again, and reload the open pages only if the site changed. A change to a file that
     /// the site does not use leaves them, and what is typed in them, as they are.
     pub fn refresh(&mut self) -> BuildOutcome {
-        self.publish(false)
+        self.publish(false, None)
     }
 
-    fn publish(&mut self, force: bool) -> BuildOutcome {
+    pub fn refresh_inputs(&mut self, changed: Option<&BTreeSet<PathBuf>>) -> BuildOutcome {
+        let only = changed
+            .filter(|paths| paths.len() == 1)
+            .and_then(|paths| paths.first());
+        self.publish(false, only.map(PathBuf::as_path))
+    }
+
+    fn publish(&mut self, force: bool, changed: Option<&Path>) -> BuildOutcome {
         self.generation += 1;
         let gen = self.generation;
         let started = SystemTime::now();
         let mut revision = format!("{}-{gen}", self.run_id);
         let out = self.run_root.join(format!("gen-{gen}"));
-        let (mut envelope, mut source_paths) =
-            self.session.build_observed(&exact_static_web::Build {
-                app: self.app.clone(),
-                out: out.clone(),
-                development: !self.release,
-                fragment: None,
-            });
-        if self.release {
-            // This worker would keep a stored copy of the site at this address after the server stops.
-            let _ = fs::remove_file(out.join("exact-offline.js"));
-        }
-        let passed = envelope.verdict == Verdict::Pass;
-        let app_code_error = !passed
-            && !envelope.findings.is_empty()
-            && envelope.findings.iter().all(|f| f.id == "web.app-code");
-        if !passed {
-            super::explain_shapes(&self.app, "web", &mut envelope.findings);
-        }
-        let mut warnings: Vec<_> = envelope.findings.iter().map(exact_diag::render).collect();
-        let compiler = envelope.result["layout_warnings"].as_array();
-        let compiler = compiler.into_iter().flatten().filter_map(|w| w.as_str());
-        warnings.extend(compiler.map(|warning| format!("warning: {warning}")));
-        let mut summary = envelope.text;
         let active = Arc::clone(&self.state.active.lock().unwrap());
+        let edit = changed
+            .filter(|_| {
+                !self.release
+                    && active.error_html.is_none()
+                    && self.last_app_code_error.is_none()
+                    && self.warnings.is_empty()
+            })
+            .and_then(|path| {
+                self.session
+                    .publish_translation(active.retained.last()?, &out, path)
+            });
+        let (translation, mut source_paths, passed, app_code_error, mut warnings, mut summary) =
+            if let Some((tag, paths)) = edit {
+                let summary = format!("Updated exact-texts/{tag}.json");
+                (
+                    Some(Box::new((active.revision.clone(), tag))),
+                    paths,
+                    true,
+                    false,
+                    Vec::new(),
+                    summary,
+                )
+            } else {
+                let (mut envelope, source_paths) =
+                    self.session.build_observed(&exact_static_web::Build {
+                        app: self.app.clone(),
+                        out: out.clone(),
+                        development: !self.release,
+                        fragment: None,
+                    });
+                if self.release {
+                    // This worker would keep a stored copy of the site at this address after the server stops.
+                    let _ = fs::remove_file(out.join("exact-offline.js"));
+                }
+                let passed = envelope.verdict == Verdict::Pass;
+                let app_code_error = !passed
+                    && !envelope.findings.is_empty()
+                    && envelope.findings.iter().all(|f| f.id == "web.app-code");
+                if !passed {
+                    super::explain_shapes(&self.app, "web", &mut envelope.findings);
+                }
+                let mut warnings: Vec<_> =
+                    envelope.findings.iter().map(exact_diag::render).collect();
+                let compiler = envelope.result["layout_warnings"].as_array();
+                let compiler = compiler.into_iter().flatten().filter_map(|w| w.as_str());
+                warnings.extend(compiler.map(|warning| format!("warning: {warning}")));
+                (
+                    None,
+                    source_paths,
+                    passed,
+                    app_code_error,
+                    warnings,
+                    envelope.text,
+                )
+            };
         // An error in `app.rs` leaves the running web app untouched (LLP 1279 D2).
         if app_code_error && !active.retained.is_empty() && active.error_html.is_none() {
             let _ = fs::remove_dir_all(&out);
@@ -353,6 +393,7 @@ impl DevServer {
                     })
             });
         let mut next = ActiveState {
+            translation,
             retained: active.retained.clone(),
             ios_revisions: active.ios_revisions.clone(),
             ..ActiveState::default()
@@ -812,11 +853,15 @@ fn handle_connection(
     let head = request.head;
     let raw_target = request.target.as_str();
     let (path, previous) = raw_target.split_once('?').unwrap_or((raw_target, ""));
+    let hidden = previous.ends_with("&hidden");
+    let previous = previous.strip_suffix("&hidden").unwrap_or(previous);
+    let updates = previous.strip_suffix("&texts");
+    let previous = updates.unwrap_or(previous);
     let ios = path == "/__exact_dev/ios/version";
     let version = ios || path == "/__exact_dev/version";
     let state = {
         let mut active = state.active.lock().unwrap();
-        if version && !head {
+        if version && !head && !hidden {
             (active, _) = state
                 .changed
                 .wait_timeout_while(active, Duration::from_millis(400), |s| {
@@ -827,6 +872,18 @@ fn handle_connection(
         active.clone()
     };
     if version {
+        if !ios && updates.is_some() {
+            if let Some(edit) = &state.translation {
+                if edit.0 == previous {
+                    return write_text(
+                        &mut stream,
+                        200,
+                        &format!("{} {}", state.revision, edit.1),
+                        head,
+                    );
+                }
+            }
+        }
         return write_text(&mut stream, 200, state.version(ios), head);
     }
     let revision = &state.revision;
@@ -1132,12 +1189,13 @@ fn open_confined_file(base: &Path, relative: &str) -> Option<(fs::File, u64)> {
 fn reload_script(revision: &str) -> String {
     // A rebuild can finish between serving the page and its first poll.
     format!(
-        "<script>(async function watch(){{try{{\
+        "<script>(()=>{{let url='/__exact_dev/version?{revision}';(async function watch(){{try{{\
          const hidden=document.hidden;\
-         const r=await fetch(hidden?'/__exact_dev/version':'/__exact_dev/version?{revision}',{{cache:'no-store'}});\
-         if(r.ok && await r.text() !== '{revision}') return location.reload();\
+         const r=await fetch(url+'&texts'+(hidden?'&hidden':''),{{cache:'no-store'}});\
+         if(r.ok){{const [next,tag]=(await r.text()).split(' '),to='/__exact_dev/version?'+next;\
+         if(to!==url){{if(!tag||dispatchEvent(new CustomEvent('exact-texts',{{detail:tag,cancelable:true}})))return location.reload();url=to;}}}}\
          if(r.ok && !hidden) return void watch()\
-         }}catch{{}}setTimeout(watch,400)}})()</script>"
+         }}catch{{}}setTimeout(watch,400)}})()}})()</script>"
     )
 }
 

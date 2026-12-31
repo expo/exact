@@ -96,8 +96,13 @@ pub(crate) struct Edit {
 #[derive(Default)]
 pub(crate) struct Cache {
     last: Option<(Edit, Prepared)>,
+    pub(crate) translation: Option<Box<crate::translation_edit::Edit>>,
     #[cfg(test)]
     pub(crate) reused: usize,
+    #[cfg(test)]
+    pub(crate) compilations: usize,
+    #[cfg(test)]
+    pub(crate) projections: usize,
 }
 
 impl Cache {

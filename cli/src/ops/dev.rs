@@ -321,7 +321,7 @@ pub fn run(request: &Request) -> Outcome {
                     eprintln!("exact dev: rebuilding...");
                 }
                 if let Some(s) = server.as_mut() {
-                    let built = if manual { s.rebuild() } else { s.refresh() };
+                    let built = if manual { s.rebuild() } else { s.refresh_inputs(inputs.changed()) };
                     report_build(inputs, built);
                 }
                 if ios.active_sim.is_some() || phone.is_some() {

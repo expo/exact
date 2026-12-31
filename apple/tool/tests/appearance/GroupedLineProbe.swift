@@ -13,10 +13,12 @@ struct SceneRevision {
   var sites: [ExactSceneSite] = []
   var route_sources: [ExactSceneRouteSource] = []
 }
+enum ScenePresentation: UInt32 { case push, sheet, fullscreen }
 struct ExactSceneEntry {
   var node: UInt32 = 20
   var visit: UInt64
   var modal_group: UInt32 = 0
+  var presentation = ScenePresentation.push.rawValue
 }
 
 struct BarGround {

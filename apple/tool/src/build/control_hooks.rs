@@ -185,7 +185,7 @@ impl SwiftHooks {
         let plain = swift(
             self.field_length || self.keyboard_context,
             "LimitedTextField",
-            "UITextField",
+            "LineTextField",
         );
         let base = swift(self.padded_fields, "InsetTextField", plain);
         if self.paste {
@@ -204,7 +204,7 @@ impl SwiftHooks {
         let editors = [
             (self.textarea, "extension SceneTextArea"),
             (self.padded_fields, "extension InsetTextField"),
-            (!self.padded_fields, "class LimitedTextField: UITextField"),
+            (!self.padded_fields, "class LimitedTextField: LineTextField"),
             (
                 self.search_field && self.padded_fields,
                 "extension InsetSearchTextField",

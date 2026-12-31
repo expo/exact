@@ -100,6 +100,8 @@ mod repeated_edits;
 mod root_sizes;
 #[path = "edited_and_fresh/scene.rs"]
 mod scene;
+#[path = "edited_and_fresh/scrolled_rows.rs"]
+mod scrolled_rows;
 #[path = "edited_and_fresh/shown_again.rs"]
 mod shown_again;
 #[path = "edited_and_fresh/shown_items.rs"]
@@ -269,6 +271,8 @@ enum Lay {
     /// As `Edited`, by a job whose fast paths hand boxes to the general solvers in edits too, as a
     /// page does that breaks its own lines.
     HandedOver,
+    /// As `Edited`, by scrollers whose rows stay where they were when one above them changes.
+    RowsStay,
     /// Once, with every edit made.
     Fresh,
     FreshInSteps,
@@ -306,6 +310,9 @@ fn job_after(
     let handed_over = how == Lay::HandedOver;
     if handed_over {
         registry = registry.with_factory_beside_fast_paths(|_| None);
+    }
+    if how == Lay::RowsStay {
+        registry = scrolled_rows::rows_stay(registry);
     }
     let (mut tree, mut all) = (SimpleTree::default(), vec![]);
     insert(&mut tree, None, root, &mut all);

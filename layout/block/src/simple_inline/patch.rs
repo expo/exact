@@ -70,7 +70,14 @@ pub(super) fn try_patch_prev_block(
     }
     let (mut cursor, mut pending) = if let Some(prev_i) = first.checked_sub(1) {
         let p = ctx.arena.with(pf, |f| f.children.get(prev_i).copied())?;
-        flow_after(ctx.arena, &p, tree.style(kids[prev_i]), inner_w, calc)?
+        flow_after(
+            ctx.arena,
+            &p,
+            tree.style(kids[prev_i]),
+            inner_w,
+            calc,
+            false,
+        )?
     } else {
         (
             LayoutSum::ZERO.add_unit(metrics.start.y),
@@ -93,7 +100,7 @@ pub(super) fn try_patch_prev_block(
         if cs.size[0].is_intrinsic_keyword() || crate::button_fits(cs) {
             return None;
         }
-        let m = flow_margins(cs, inner_w, calc)?;
+        let m = flow_margins(cs, inner_w, calc, false)?;
         let strut = margin(pending, m.top);
         let base = cursor.saturate_to_unit();
         let child_space = in_flow_space(cs, &cinfo, m, inner_w, None, strut, sp.env, calc);
@@ -147,7 +154,7 @@ pub(super) fn try_patch_prev_block(
     for i in (last_dirty + 1)..kids.len() {
         let ch = kids[i];
         let cs = tree.style(ch);
-        let m = flow_margins(cs, inner_w, calc)?;
+        let m = flow_margins(cs, inner_w, calc, false)?;
         let old = *list.get(i)?;
         let (old_space_id, old_h, old_end, old_sc, old_bfc_off, old_ok) =
             ctx.arena.with(old.fragment, |f| {
@@ -203,7 +210,7 @@ pub(super) fn try_patch_prev_block(
     let last = *list.get(kids.len() - 1)?;
     // The end of the flow is read from its offset, which a relative inset moves.
     let last_style = tree.style(kids[kids.len() - 1]);
-    let (cursor, pending) = flow_after(ctx.arena, &last, last_style, inner_w, calc)?;
+    let (cursor, pending) = flow_after(ctx.arena, &last, last_style, inner_w, calc, false)?;
     let end_cursor = cursor.add_unit(sum(pending));
     let height = metrics.used(1, end_cursor.sub_unit(metrics.start.y).saturate_to_unit());
     if height < ctx.arena.with(pf, |f| f.size.height)
