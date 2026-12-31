@@ -827,7 +827,7 @@ component Panel(title: string):
         children
 ```
 
-A web page holds the body of `Panel` once for both uses. A use gets a copy of its own when its content has a row with `delete=`, a `section`, a `list virtualized=true`, or a component that has state and is copied itself. A component directly in a `list` is copied unless the list has `listStyle="none"`. In iOS, macOS, Android, Linux and Windows builds, every use of a component that scrolls its `children` is a copy.
+A build for any platform holds the body of `Panel` once for both uses. A use gets a copy of its own when its content has a row with `delete=`, a `section`, a `list virtualized=true`, or a component that has state and is copied itself. A component directly in a `list` is copied unless the list has `listStyle="none"`.
 
 ### Let a disclosure decide when to show its body
 
