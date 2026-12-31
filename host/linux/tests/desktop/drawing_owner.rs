@@ -161,6 +161,7 @@ fn installed() -> (Fixture, Installation) {
         config: Installation::configuration(&boot, receipt, directory, presenter).unwrap(),
         entry: LaunchUrl::default(),
         hint_delays: Default::default(),
+        uniform: false,
         installed: Default::default(),
         name: "Board".into(),
         online: false,

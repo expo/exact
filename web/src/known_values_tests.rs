@@ -691,3 +691,52 @@ fn a_live_choice_with_one_boolean_result_drops_only_plain_reads() {
         .collect();
     assert_eq!(answers, [Some(1), Some(0), None, None, None]);
 }
+
+#[test]
+fn a_fixed_enum_action_keeps_only_its_selected_writes() {
+    let source = r#"enum Tone = Warm | Cool
+component App:
+  state tone = Tone.Cool
+  state label = ""
+  action pick(next: Tone):
+    if next == Tone.Warm:
+      label = "red"
+    else:
+      label = "blue"
+    if Tone.Cool != next:
+      tone = next
+  action fixed:
+    pick(Tone.Warm)
+  action live:
+    pick(tone)
+  view:
+    column:
+      button label press=fixed
+      button "Live" press=live
+"#;
+    let (before, after) = settled(source);
+    let check = |plan: &Plan, name: &str| {
+        let action = plan
+            .actions
+            .iter()
+            .find(|a| plan.str(a.name).split('#').next() == Some(name))
+            .unwrap();
+        let code = instructions(plan.code(action.body)).map(Result::unwrap);
+        let mut literals = Vec::new();
+        let mut branches = 0;
+        for i in code {
+            match i.op {
+                Opcode::JumpIfFalse => branches += 1,
+                Opcode::Str => literals.push(plan.str(StrId(i.args[0] as u32)).to_owned()),
+                _ => {}
+            }
+        }
+        (branches, literals)
+    };
+    assert_eq!(check(&before, "fixed").0, 2);
+    assert_eq!(
+        check(&after, "fixed"),
+        (0, vec!["Warm".into(), "red".into()])
+    );
+    assert_eq!(check(&after, "live"), check(&before, "live"));
+}

@@ -815,6 +815,10 @@ impl NativeTables {
             | "handlers.event.pointercancel" => self.pointer_events,
             #[cfg(feature = "intersections")]
             "handlers.event.intersect" | "handlers.event.resize" => self.intersections,
+            #[cfg(feature = "intersections")]
+            "handlers.event.truncationchange" if self.intersections => true,
+            // Every display of the Windows host reports it.
+            "handlers.event.truncationchange" => self.windows_display.is_some(),
             #[cfg(feature = "frame-moves")]
             "command.navigate"
             | "command.traverseHistory"
@@ -941,7 +945,8 @@ impl NativeTables {
         self
     }
 
-    /// A portable presenter that tells an element its size, and when it enters or leaves its viewport.
+    /// A portable presenter that tells an element its size, a text whether it is cut, and an
+    /// element when it enters or leaves its viewport.
     #[cfg(feature = "intersections")]
     pub const fn with_intersections(mut self) -> Self {
         self.intersections = true;

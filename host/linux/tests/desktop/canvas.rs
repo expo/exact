@@ -1194,6 +1194,49 @@ fn seeded_local_accent_selects_the_drawing_ink_in_its_nearest_scheme() {
     assert_eq!(request.environment.current_color, Some([169, 45, 33, 255]));
 }
 
+/// Without an accent of the app, a drawing in `AccentColor` has the desktop's. The ink on the
+/// design's own accent does not follow the desktop.
+#[test]
+fn seeded_a_drawing_takes_the_accent_of_the_desktop_unless_the_design_has_one() {
+    for (theme, colour, inks) in [
+        (
+            "",
+            "AccentColor",
+            Some([[255, 204, 0, 255], [145, 65, 172, 255]]),
+        ),
+        (
+            "theme:\n  AccentColor = \"#0055cc\"\n\n",
+            "AccentColorText",
+            None,
+        ),
+    ] {
+        let mut engine = drawing(&format!(
+            r##"{theme}component App:
+  view:
+    column:
+      canvas surface=chart(1) color="{colour}" width=160 height=90
+"##
+        ));
+        publish(
+            &mut engine,
+            &mut TerminalCompanion::default(),
+            &mut exact_scene::Snapshot::default(),
+        );
+        let mut ink = |accent| {
+            engine.set_platform_appearance(false, accent).unwrap();
+            engine.draw_queue_room(1);
+            let request = engine.take_draws().unwrap().pop();
+            request.map(|request| request.environment.current_color.unwrap())
+        };
+        let plain = ink(None).unwrap();
+        let picked = [0xffcc00ff, 0x9141acff].map(|accent| ink(Some(accent)));
+        match inks {
+            Some(inks) => assert_eq!(picked, inks.map(Some)),
+            None => assert!(picked.into_iter().flatten().all(|ink| ink == plain)),
+        }
+    }
+}
+
 #[test]
 fn seeded_canvas_button_receives_the_release() {
     let (mut app, thread) = mounted(drawing(
@@ -1339,6 +1382,7 @@ fn show_window(
         name,
         plan,
         hint_delays: Default::default(),
+        uniform: false,
         file: PathBuf::new(),
         drawers: vec![("chart".into(), 1)],
         providers: Default::default(),

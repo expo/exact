@@ -391,7 +391,7 @@ fn first(refusals: Vec<Refusal>) -> String {
 pub fn encode(app: &App, plan: &Plan, art: &Art) -> Result<Vec<u8>, String> {
     let runner = admit(plan, app).map_err(first)?;
     #[cfg(feature = "video")]
-    art.check_video(runner)?;
+    art.check_video(plan)?;
     if app.id == UNNAMED && exact_core_link::reader::web_pages(plan) {
         return Err("Set app.id in app.json, so that the cookies of the web pages in this app's iframe are its own.".into());
     }
@@ -455,6 +455,6 @@ pub fn decode(bytes: &[u8], runner: crate::Runner) -> Result<(App, Plan, Art), S
         return Err("app.exact names the wrong program for its plan".into());
     }
     #[cfg(feature = "video")]
-    art.check_video(runner)?;
+    art.check_video(&plan)?;
     Ok((header.app, plan, art))
 }

@@ -483,6 +483,9 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
     let still = true;
     #[cfg(feature = "motion")]
     let (mut timed, mut finished) = (true, false);
+    // An action can cut the text that reports to it and show it again without end. The window
+    // still has to hear its next input.
+    let mut reports = 0..8;
     loop {
         host.leave_closed();
         #[cfg(feature = "forms")]
@@ -515,6 +518,9 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                 let uniform = labels.uniform.as_ref();
                 due = uniform.is_some_and(|uniform| uniform.turns(host));
             }
+            continue;
+        }
+        if !host.stale() && !due && reports.next().is_some() && host.report_cuts()? {
             continue;
         }
         if !host.stale() && !due {

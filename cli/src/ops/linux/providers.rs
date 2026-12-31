@@ -1263,35 +1263,15 @@ pub(super) fn link(
     Ok(read)
 }
 
-/// Compiles a single-app Linux presenter linking compiled app code beside live activities or a
-/// document store (`host.linux.store`), avoiding prebuilt binary-matrix multiplication.
-pub(super) fn link_app_code_host(
-    root: &Path,
+/// The Cargo features of the presenter that `link_app_code_host` builds, and the call that opens
+/// its window.
+pub(super) fn app_code_host(
     app: &api::App,
     plan: &Plan,
-    release: bool,
-    output: &Path,
-) -> Result<std::collections::BTreeSet<PathBuf>, String> {
-    let sdk = sdk_root()?;
-    let host = sdk.join("host/linux");
+) -> Result<(Vec<&'static str>, String), String> {
     let provider = app.provider(plan);
-    let mut bound = app.clone();
-    let lib_path = output.join(api::app_code::FILE);
-    let read = crate::ops::stage::build_app_code(
-        root,
-        &root.join("target/exact-linux/app-code"),
-        exact_library_build::Host::Linux,
-        plan,
-        release,
-        &lib_path,
-    )?;
-    let http = if let Some(code) = &mut bound.app_code {
-        code.seal(&lib_path)?;
-        code.http
-    } else {
-        false
-    };
-    let push_window_parts = |f: &mut Vec<&str>| {
+    let http = app.app_code.as_ref().is_some_and(|code| code.http);
+    let push_window_parts = |f: &mut Vec<&'static str>| {
         if api::iframe(plan) {
             f.push("reader");
         }
@@ -1301,17 +1281,17 @@ pub(super) fn link_app_code_host(
         if api::status_item(plan) {
             f.push("tray");
         }
-        if bound.surfaces.is_some() {
+        if app.surfaces.is_some() {
             f.push("surfaces");
         }
         if api::videos::used(plan) {
             f.push("videos");
         }
-        if api::clock(&bound, plan) {
+        if api::clock(app, plan) {
             f.push("wall-clock");
         }
-        if !bound.streams.is_empty() {
-            f.push(if api::sockets(&bound.streams) {
+        if !app.streams.is_empty() {
+            f.push(if api::sockets(&app.streams) {
                 "socket-streams"
             } else {
                 "event-streams"
@@ -1353,10 +1333,11 @@ pub(super) fn link_app_code_host(
             )
         }
         api::Provider::Activities => {
-            let f = match http {
+            let mut f = match http {
                 true => vec!["activities", "app-code-http"],
                 false => vec!["activities", "app-code"],
             };
+            push_window_parts(&mut f);
             (
                 f,
                 format!("exact_linux::desktop::activity::installed_app_code::<{http}>()"),
@@ -1365,7 +1346,7 @@ pub(super) fn link_app_code_host(
         api::Provider::Documents => {
             let motion = matches!(provider, api::Provider::MotionWindow(_));
             let has_script = matches!(
-                &bound.payload,
+                &app.payload,
                 Some(api::Payload::Documents(_, module)) if !module.is_empty()
             );
             let mut f = vec!["documents-host"];
@@ -1385,6 +1366,34 @@ pub(super) fn link_app_code_host(
     };
     features.sort_unstable();
     features.dedup();
+    Ok((features, entry_call))
+}
+
+/// Compiles a single-app Linux presenter linking compiled app code beside live activities or a
+/// document store (`host.linux.store`), avoiding prebuilt binary-matrix multiplication.
+pub(super) fn link_app_code_host(
+    root: &Path,
+    app: &api::App,
+    plan: &Plan,
+    release: bool,
+    output: &Path,
+) -> Result<std::collections::BTreeSet<PathBuf>, String> {
+    let sdk = sdk_root()?;
+    let host = sdk.join("host/linux");
+    let mut bound = app.clone();
+    let lib_path = output.join(api::app_code::FILE);
+    let read = crate::ops::stage::build_app_code(
+        root,
+        &root.join("target/exact-linux/app-code"),
+        exact_library_build::Host::Linux,
+        plan,
+        release,
+        &lib_path,
+    )?;
+    if let Some(code) = &mut bound.app_code {
+        code.seal(&lib_path)?;
+    }
+    let (features, entry_call) = app_code_host(&bound, plan)?;
     let feature_list = features
         .iter()
         .map(|f| format!("{f:?}"))

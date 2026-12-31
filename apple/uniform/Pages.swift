@@ -34,7 +34,7 @@ typealias UniformFont =
   /// How long after a state the host may still scale the view back.
   private static let landing: CFTimeInterval = 1
 
-  private let view: UnsafeMutableRawPointer
+  let view: UnsafeMutableRawPointer
   /// The parts by the node that each shows, or 0 for what is in no page and no sheet.
   private var parts: [UInt32: Part]
   private var carried: [UInt32: (PlatformView, NSObjectProtocol?)] = [:]
@@ -54,6 +54,8 @@ typealias UniformFont =
   private var given: [String: CGImage] = [:]
   /// The renderer's own fonts that text views took, by the face and the bits of the size.
   private var fonts: [UInt64: CTFont] = [:]
+  /// The appearance that the system's colours were read for.
+  var coloured = ""
 
   private static let key = UnsafeRawPointer(bitPattern: 0x4341_4E4F)!
 
@@ -89,7 +91,7 @@ typealias UniformFont =
     link = uniformLink(host, self, #selector(step))
     link?.isPaused = true
     link?.add(to: .main, forMode: .common)
-    if let name = uniformDisplayChange {
+    for name in uniformDisplayChanges {
       NotificationCenter.default.addObserver(
         self, selector: #selector(displayChanged), name: name, object: nil)
     }
@@ -117,6 +119,7 @@ typealias UniformFont =
 
   @objc private func displayChanged() {
     for part in parts.values { part.look = nil }
+    coloured = ""
     refresh()
   }
 
@@ -293,6 +296,7 @@ typealias UniformFont =
   /// Returns whether there is more to draw.
   @discardableResult private func refresh() -> Bool {
     guard let host, away == nil else { return false }
+    readColours()
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }

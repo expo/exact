@@ -1,5 +1,5 @@
 //! What a link in a text looks like: as a browser draws one that the page gives no look.
-use crate::lower::UNDERLINE;
+use crate::rules::UNDERLINE;
 use exact_scene::exgl::{ExglDocument, ExglRun};
 use std::{mem, ops::Range};
 

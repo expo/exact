@@ -46,7 +46,8 @@ extension AVCaptureConnection {
 }
 
 @MainActor final class Capture {
-  static var running = 0
+  static let started = Notification.Name("camera started")
+  static let stopped = Notification.Name("camera stopped")
   let session = AVCaptureSession()
   private var on = false
 
@@ -54,12 +55,12 @@ extension AVCaptureConnection {
 
   func start(_ ready: @escaping @MainActor (Bool) -> Void) {
     on = true
-    Self.running += 1
+    NotificationCenter.default.post(name: Self.started, object: self)
     ready(true)
   }
 
   func stop() {
-    if on { Self.running -= 1 }
+    if on { NotificationCenter.default.post(name: Self.stopped, object: self) }
     on = false
   }
 
@@ -69,8 +70,24 @@ extension AVCaptureConnection {
   }
 }
 
+/// Counts the cameras that run.
+@MainActor final class Cameras: NSObject {
+  private(set) var running = 0
+
+  override init() {
+    super.init()
+    let center = NotificationCenter.default
+    center.addObserver(self, selector: #selector(started), name: Capture.started, object: nil)
+    center.addObserver(self, selector: #selector(stopped), name: Capture.stopped, object: nil)
+  }
+
+  @objc private func started() { running += 1 }
+  @objc private func stopped() { running -= 1 }
+}
+
 @main struct Test {
   @MainActor static func main() async throws {
+    let cameras = Cameras()
     let factory = CameraModule.views["camera-preview"]!
     let feed = factory.make(CameraModule(), ExactNativeEvents())
     let tab = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
@@ -86,29 +103,29 @@ extension AVCaptureConnection {
     }
     tab.isHidden = true
     await update(front: false)
-    precondition(Capture.running == 0, "the camera opened in a hidden tab")
+    precondition(cameras.running == 0, "the camera opened in a hidden tab")
     tab.isHidden = false
-    precondition(Capture.running == 1)
+    precondition(cameras.running == 1)
     precondition(feed.view.subviews[0].frame == page.bounds)
     for cover in [page, tab] {
       cover.isHidden = true
-      precondition(Capture.running == 0, "the camera ran on a hidden page")
+      precondition(cameras.running == 0, "the camera ran on a hidden page")
       await update(front: cover === page)
-      precondition(Capture.running == 0, "a new lens opened on a hidden page")
+      precondition(cameras.running == 0, "a new lens opened on a hidden page")
       cover.isHidden = false
-      precondition(Capture.running == 1 && feed.phases.last == "live")
+      precondition(cameras.running == 1 && feed.phases.last == "live")
     }
 
     try feed.perform(.shutter)
-    precondition(Capture.running == 0 && feed.phases.last == "review")
+    precondition(cameras.running == 0 && feed.phases.last == "review")
     tab.isHidden = true
     tab.isHidden = false
-    precondition(Capture.running == 0 && !feed.view.subviews[0].isHidden, "the picture is gone")
+    precondition(cameras.running == 0 && !feed.view.subviews[0].isHidden, "the picture is gone")
     try feed.perform(.retake)
-    precondition(Capture.running == 1)
+    precondition(cameras.running == 1)
     feed.destroy()
     tab.isHidden = true
     tab.isHidden = false
-    precondition(Capture.running == 0, "a removed view opened the camera")
+    precondition(cameras.running == 0, "a removed view opened the camera")
   }
 }
