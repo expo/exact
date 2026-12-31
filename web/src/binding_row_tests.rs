@@ -163,3 +163,48 @@ component App:
         assert_eq!(inputs.values, ["d0('')"]);
     }
 }
+
+#[test]
+fn a_checked_record_can_change_without_changing_a_label() {
+    let compiled = contract::compile(
+        r#"type Product = { status: string, revision: number }
+type Screen = { pointer: string }
+component App:
+  resource screen = exactViewport() as shape Screen
+  state n = 0
+  derive product = Product(status=screen.pointer, revision=n+1)
+  derive touch = product.status == "coarse"
+  derive mouse = product.status != "coarse"
+  derive fine = product.status == "fine"
+  derive revision = product.revision
+  derive status = product.status
+  derive all = product
+  action update:
+    n = n+1
+  view:
+    column:
+      button "Update" press=update
+      text `${touch} ${mouse} ${fine} ${revision}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let scope = Scope::default();
+    let read = |ids: &[usize], kind| {
+        let codes = ids.iter().map(|&i| plan.derives[i].body).collect();
+        let inputs = version_inputs(&plan, codes, &scope, kind, false).unwrap();
+        inputs.values
+    };
+    for kind in [Version::Full, Version::Text] {
+        assert_eq!(read(&[1, 2], kind), [r#"d0('')?.[0]==="coarse""#]);
+        for ids in [[1, 4], [4, 1], [1, 6], [6, 1]] {
+            assert_eq!(read(&ids, kind), ["d0('')"]);
+        }
+    }
+    for ids in [[1, 3], [3, 1], [1, 5], [5, 1]] {
+        assert_eq!(read(&ids, Version::Full), ["d0('')?.[0]"]);
+    }
+    assert_eq!(read(&[1], Version::Visit { text: false }), ["d0('')?.[0]"]);
+    assert_eq!(read(&[1], Version::Visit { text: true }), ["d0('')"]);
+    assert_eq!(read(&[1], Version::Resource), ["d0('')", "d0('')?.[0]"]);
+}

@@ -21,7 +21,7 @@ mod members;
 pub(crate) mod missing;
 #[path = "binding-records.rs"]
 mod records;
-use records::Fields;
+use records::{Derived, Fields};
 #[path = "binding-stops.rs"]
 pub(crate) mod stops;
 #[path = "binding-styles.rs"]
@@ -660,7 +660,7 @@ fn version_inputs(
     let mut comparisons = BTreeMap::new();
     let mut choices = Vec::new();
     let mut pending = codes;
-    let mut derives = BTreeMap::<u32, Option<(String, Fields)>>::new();
+    let mut derives = BTreeMap::<u32, Option<Derived>>::new();
     let mut seen = BTreeSet::new();
     while let Some(code) = pending.pop() {
         if !seen.insert((code.offset, code.len)) {
@@ -692,13 +692,23 @@ fn version_inputs(
                     continue;
                 }
                 let field = ops
-                    .peek()
-                    .filter(|next| next.op == Opcode::Field)
+                    .next_if(|next| next.op == Opcode::Field)
                     .map(|next| next.args[0]);
+                let test = if !callback
+                    && field.is_some()
+                    && matches!(kind, Version::Full | Version::Text)
+                {
+                    records::compared_text(&mut ops)
+                } else {
+                    None
+                };
                 if let Some(prior) = derives.get_mut(&id) {
-                    if let Some((_, fields)) = prior {
+                    if let Some(record) = prior {
+                        if record.test != test {
+                            record.test = None;
+                        }
                         let ty = plan.derives[id as usize].ty;
-                        fields.read(plan, ty, field, kind == Version::Full);
+                        record.fields.read(plan, ty, field, kind == Version::Full);
                     }
                     continue;
                 }
@@ -714,7 +724,11 @@ fn version_inputs(
                     }
                     None
                 } else if kind != Version::Resource || effects.resource {
-                    Some((crate::derive::call(plan, id, scope)?, Fields::new(field)))
+                    Some(Derived {
+                        call: crate::derive::call(plan, id, scope)?,
+                        fields: Fields::new(field),
+                        test,
+                    })
                 } else {
                     None
                 };
@@ -815,8 +829,8 @@ fn version_inputs(
     for (index, fields) in slots {
         fields.project(format!("s{index}"), scope, kind, false, &mut values);
     }
-    for (input, fields) in derives.into_values().flatten() {
-        fields.project(input, scope, kind, true, &mut values);
+    for record in derives.into_values().flatten() {
+        record.project(plan, scope, kind, &mut values);
     }
     for ((index, field), test) in comparisons {
         let slot = format!("s{index}");

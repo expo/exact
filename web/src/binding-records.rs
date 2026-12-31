@@ -1,7 +1,41 @@
 //! Retained subtrees compare only the record fields they observe.
 use super::{Plan, Scope, Version};
-use exact_plan::TypesId;
+use exact_plan::{bytecode::Instruction, Opcode, StrId, TypesId};
 use std::collections::BTreeSet;
+
+// Equality and inequality against the same text change together.
+pub(super) fn compared_text(
+    ops: &mut std::iter::Peekable<impl Iterator<Item = Instruction>>,
+) -> Option<StrId> {
+    let text = ops.next_if(|i| i.op == Opcode::Str)?;
+    matches!(ops.peek()?.op, Opcode::Eq | Opcode::Ne).then_some(StrId(text.args[0] as u32))
+}
+
+pub(super) struct Derived {
+    pub call: String,
+    pub fields: Fields,
+    pub test: Option<StrId>,
+}
+
+impl Derived {
+    pub(super) fn project(
+        self,
+        plan: &Plan,
+        scope: &Scope,
+        kind: Version,
+        values: &mut BTreeSet<String>,
+    ) {
+        if let (Some(keys), Some(literal)) = (&self.fields.0, self.test) {
+            if keys.len() == 1 {
+                let key = keys.first().unwrap();
+                let text = crate::resource::quote(plan.str(literal));
+                values.insert(format!("{}?.[{key}]==={text}", self.call));
+                return;
+            }
+        }
+        self.fields.project(self.call, scope, kind, true, values);
+    }
+}
 
 pub(super) struct Fields(Option<BTreeSet<u64>>);
 
