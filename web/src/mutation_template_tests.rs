@@ -571,3 +571,24 @@ fn the_inspector_only_lists_touch_callout_when_bound() {
         assert_eq!(schema.contains("\"touch_callout\":"), !attr.is_empty());
     }
 }
+
+#[test]
+fn buffered_writes_settle_once_and_roll_back_together() {
+    let compiled =
+        contract::compile(include_str!("../../apps/web-fixture/requests/app.contract")).unwrap();
+    let helper = crate::tx_opt::apply_write(&Plan::new(&compiled), false);
+    let runtime = transaction_template(include_str!("mutation.js"), true)
+        .unwrap()
+        .replace("/*mode.body*/", "body();");
+    let check = r#"
+const writes=[-1,-1];
+let slots=[0,0], installs=0;
+const read=()=>slots.slice(), restore=a=>{slots=a;installs++};
+const r={},view=()=>read(),patch=(_,a)=>{if(a[0]<0)throw Error('refused')};
+if(turn(()=>{write(0,1);slots[1]=2;write(0,3)})!=='Accepted')throw turn.error;
+if(String(slots)!=='3,2'||installs!==1)throw Error('expected one install, got '+installs);
+if(turn(()=>{write(0,-1);write(1,4)})!=='CommitRefused'||String(slots)!=='3,2')throw Error('rollback');
+if(turn(()=>{})!=='Accepted'||installs!==3)throw Error('empty turn');
+"#;
+    crate::tests::run_js(&format!("{runtime}{helper}{check}"));
+}

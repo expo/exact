@@ -666,7 +666,12 @@ impl<'a> Layout<'a> {
                 if t.kind == TokenKind::Punct("-") && !subtracts {
                     self.prefixes.insert(t.span);
                 }
-                if matches!(step, crate::Step::Size { .. } | crate::Step::Resize { .. })
+                if matches!(
+                    step,
+                    crate::Step::Size { .. }
+                        | crate::Step::Resize { .. }
+                        | crate::Step::Capture { .. }
+                ) && matches!(&next.kind, TokenKind::Ident(word) if word.starts_with('x'))
                     && matches!(t.kind, TokenKind::Number(_))
                 {
                     self.attached.insert(next.span);
