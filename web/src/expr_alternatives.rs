@@ -252,17 +252,29 @@ pub(super) fn item_alternatives(
     let Some(mut result) = values.next().flatten() else {
         return Ok(item);
     };
+    if values.len() == 0 {
+        return Ok(result);
+    }
+    // Charge each prefix but retain only the conditions and leaves below the root.
+    let mut len = result.js.len();
+    let mut parts = vec![result.js.clone()];
     for value in values {
         let Some(yes) = value else { return Ok(item) };
-        let condition = format!("({}==={})", item.js, yes.js);
-        scope.spend(condition.len() + yes.js.len() + result.js.len())?;
-        let printed = entry(format!("({condition}?{}:{})", yes.js, result.js), true);
+        let js = format!("({}==={})", item.js, yes.js);
+        len += js.len() + yes.js.len();
+        scope.spend(len)?;
+        len += "(?:)".len();
+        parts.push(format!("({js}?{}:", yes.js));
         let condition = Condition {
-            js: condition,
+            js,
             ..Condition::default()
         };
+        let printed = entry(String::new(), true);
         result = choice(printed, (condition, yes, result), bounded);
     }
+    parts.reverse();
+    parts.push(")".repeat(items.len() - 1));
+    result.js = parts.concat();
     Ok(result)
 }
 
