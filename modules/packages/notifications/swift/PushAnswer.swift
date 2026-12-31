@@ -35,9 +35,11 @@ struct PushAnswer: Decodable {
     else { return unknown }
     if status == 204 { return (nil, "null") }
     guard 200..<300 ~= status || 400..<500 ~= status,
+      // JSONDecoder also accepts UTF-16. Contract needs the same reply as UTF-8 JSON.
+      !text.contains(0), let data = String(data: text, encoding: .utf8),
       let reply = try? JSONDecoder().decode(Reply.self, from: text), !reply.body.isEmpty
     else { return unknown }
-    return (reply, String(data: text, encoding: .utf8))
+    return (reply, data)
   }
 }
 

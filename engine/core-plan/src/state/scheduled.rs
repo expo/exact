@@ -46,15 +46,13 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
             #[cfg(exact_send_keys)]
             let key = data.next_outcome_key(index).cloned();
             #[cfg(any(not(exact_core_product), exact_push_wakes))]
-            let (parent, before) = (data.reply_sequence(index), data.send_count());
+            let (root, before) = (data.reply_root(index), data.send_count());
             data.set_follow(index, false, now);
             #[cfg(exact_send_keys)]
             let key = key.filter(|_| session.plan.action(id).params.len == 2);
             #[cfg(exact_send_keys)]
             let arg: Vec<_> = arg.into_iter().chain(key).collect();
             let result = session.invoke(id, arg.as_slice(), context, |_, _| Ok(()));
-            #[cfg(any(not(exact_core_product), exact_push_wakes))]
-            book(session).inherit_wake(parent, before);
             if matches!(
                 result,
                 Err(ActionError::Core(
@@ -66,6 +64,8 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
                 let now = session.now_ms;
                 book(session).finish_follow(index, now);
             }
+            #[cfg(any(not(exact_core_product), exact_push_wakes))]
+            book(session).inherit_wake(root, before);
             result
         }
         crate::Due::Queue(index) => session.settle(

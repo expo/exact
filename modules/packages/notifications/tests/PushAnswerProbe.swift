@@ -20,7 +20,10 @@ final class Server: @unchecked Sendable {
 }
 let exactPushSender = Server()
 
-@MainActor final class AppDelegate {}
+enum UIBackgroundFetchResult { case noData, failed, newData }
+@MainActor final class AppDelegate {
+  var pendingSession: SessionView?
+}
 @MainActor final class UIApplication {
   static let shared = UIApplication()
   let delegate: AnyObject? = AppDelegate()
@@ -33,13 +36,29 @@ let exactPushSender = Server()
   func endBackgroundTask(_: Int) { open -= 1 }
 }
 
-@MainActor func wakeAfterAnswer(
-  _ app: AppDelegate, _ action: String, _ data: String, _ deadline: DispatchTime,
-  _ done: @escaping () -> Void
-) {
-  UIApplication.shared.events.append(["action": action, "data": data])
-  done()
+@MainActor final class SessionView {
+  let session = UnsafeMutableRawPointer(bitPattern: 1)
+  func take() { preconditionFailure("published before a scene connected") }
 }
+
+@MainActor func wakeSession(start: Bool) -> SessionView? {
+  let app = UIApplication.shared.delegate as! AppDelegate
+  if start && app.pendingSession == nil { app.pendingSession = SessionView() }
+  return app.pendingSession
+}
+func finishWindowlessTurn(_: SessionView) {}
+
+@MainActor func exact_push_wake(
+  _: UnsafeMutableRawPointer, _ bytes: UnsafePointer<UInt8>?, _ count: Int, _: inout UInt64,
+  _: inout UInt64
+) -> Bool {
+  let event = try! JSONDecoder().decode(
+    [String: String].self, from: Data(bytes: bytes!, count: count))
+  UIApplication.shared.events.append(event)
+  return true
+}
+
+func exact_push_pending(_: UnsafeMutableRawPointer, _: UInt64, _: UInt64) -> Bool { false }
 
 final class UNPushNotificationTrigger: NSObject {}
 final class UNNotificationRequest: NSObject {
@@ -77,7 +96,7 @@ func pushPath(_ notification: UNNotification) -> String? {
   /// The notice that a press posts, or nil without one.
   static func press(
     _ status: UInt16?, _ body: String = "", action: String = "accept", answer: Any? = "17",
-    category: String = "swap"
+    category: String = "swap", encoding: String.Encoding = .utf8
   ) async -> UNNotificationRequest? {
     let content = UNMutableNotificationContent()
     content.title = "Swap"
@@ -86,7 +105,7 @@ func pushPath(_ notification: UNNotification) -> String? {
     content.userInfo["answer"] = answer
     let request = UNNotificationRequest(
       identifier: "swap-17", content: content, trigger: UNPushNotificationTrigger())
-    exactPushSender.next = status.map { ($0, Data(body.utf8)) }
+    exactPushSender.next = status.map { ($0, body.data(using: encoding)!) }
     let center = UNUserNotificationCenter.current()
     center.added = []
     let response = UNNotificationResponse(UNNotification(request), action)
@@ -117,6 +136,9 @@ func pushPath(_ notification: UNNotification) -> String? {
     let body = try! JSONDecoder().decode([String: String].self, from: Data(parts[1].utf8))
     precondition(body == ["action": "accept", "answer": "17"])
 
+    precondition(
+      UIApplication.shared.events == [["action": "accept", "data": good]], "lost the server reply")
+
     let refused = await press(409, #"{"body":"Taken"}"#)!
     precondition(refused.content.title == "Swap" && refused.content.body == "Taken", "refusal lost")
     let quiet = await press(204)
@@ -127,6 +149,10 @@ func pushPath(_ notification: UNNotification) -> String? {
     ] as [(UInt16?, String)] {
       let notice = await press(status, body)
       precondition(notice?.content.body == "Not confirmed", "claimed an outcome: \(body)")
+    }
+    for encoding in [String.Encoding.utf16, .utf16LittleEndian] {
+      let notice = await press(200, good, encoding: encoding)
+      precondition(notice?.content.body == "Not confirmed", "confirmed a non-UTF-8 reply")
     }
     let sent = exactPushSender.sent.count
     for answer in [nil, 17] as [Any?] {
@@ -143,7 +169,7 @@ func pushPath(_ notification: UNNotification) -> String? {
         ["action": "accept", "data": good],
         ["action": "accept", "data": #"{"body":"Taken"}"#],
         ["action": "accept", "data": "null"],
-      ], "lost the server reply")
+      ], "delivered an unconfirmed answer")
     print("ok")
   }
 }

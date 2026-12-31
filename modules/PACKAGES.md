@@ -3950,8 +3950,8 @@ component App:
       outlet
 ```
 
-For Accept, `e.action` is `accept`. The field `e.data` holds the server's
-JSON reply, including any extra fields such as the request ID, or the text
+For Accept, `e.action` is `accept`. Send the reply as UTF-8 JSON. The field
+`e.data` holds the reply, including any extra fields such as the request ID, or the text
 `null` for 204. A refusal with a message also reaches the action. Use the
 reply to decide what changed. When the notice says `unconfirmed`, no
 action runs. The 25 seconds start at the press and include the native POST.

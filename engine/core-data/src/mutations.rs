@@ -508,6 +508,37 @@ impl<
         self.refresh_writers[resource]
     }
 
+    #[cfg(any(not(exact_core_product), exact_push_wakes))]
+    pub(super) fn wake_root(&self, seq: u64) -> u64 {
+        self.reply_roots
+            .as_ref()
+            .and_then(|roots| roots.get(&seq))
+            .copied()
+            .unwrap_or(seq)
+    }
+
+    // A send can end without a handler. Drop its delivery when the reply lands,
+    // and carry the original delivery across any sends the handler started.
+    #[cfg(any(not(exact_core_product), exact_push_wakes))]
+    pub(super) fn update_wakes(&mut self, handler: Option<(u64, u64)>) {
+        let (root, before) = handler.unwrap_or((0, self.sent));
+        if self.sent == before && self.reply_roots.is_none() {
+            return;
+        }
+        let live = self.mutations.iter().flat_map(|row| row.outstanding());
+        let roots: BTreeMap<_, _> = live
+            .filter_map(|seq| {
+                let origin = if seq > before {
+                    root
+                } else {
+                    *self.reply_roots.as_ref()?.get(&seq)?
+                };
+                Some((seq, origin))
+            })
+            .collect();
+        self.reply_roots = (!roots.is_empty()).then(|| Box::new(roots));
+    }
+
     pub(crate) fn finish_follow(&mut self, index: usize, now: f64) {
         let row = &mut self.mutations[index];
         if let Some(queue) = row.completions.0.first_mut().filter(|q| !q.is_empty()) {

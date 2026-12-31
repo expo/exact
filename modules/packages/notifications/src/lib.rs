@@ -672,7 +672,7 @@ pub fn schema() -> ModuleSchema {
                 grants: vec![GrantSpec::Capability { name: "notifications.push".into() }],
                 contributions: vec![],
                 required_config_keys: vec![],
-                doc: "A silent push runs the root action on iOS.".into(),
+                doc: "Silent pushes and push button replies run the root action on iOS.".into(),
             },
             SliceDecl {
                 name: "events".into(),

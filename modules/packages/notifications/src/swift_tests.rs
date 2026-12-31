@@ -716,10 +716,23 @@ fn a_reminder_opens_its_page_once_for_each_delivery() {
 #[test]
 #[ignore = "hourly: compiles PushAnswer.swift with swiftc"]
 fn a_press_never_claims_an_outcome_the_server_did_not_give() {
-    let probe = include_str!("../tests/PushAnswerProbe.swift");
+    let buttons = include_str!("../tests/PushAnswerProbe.swift");
+    let wake = include_str!("../swift/PushWake.swift").replace("import UIKit", "");
     let source = include_str!("../swift/PushAnswer.swift").replace("import UIKit\n", "");
+    let probe = format!("{buttons}\n{wake}");
+    let probe = probe.as_str();
     run_slice_probe("settings", &source, probe, "answer").unwrap();
+
+    // Without the concrete overload a button still posts its notice, but no action runs.
+    let missing = run_slice_probe("settings", &source, buttons, "answer-no-wake").unwrap_err();
+    assert!(missing.contains("lost the server reply"), "{missing}");
     let seeds = [
+        (
+            "String?.none",
+            "String?.some(\"null\")",
+            "delivered an unconfirmed answer",
+        ),
+        ("!text.contains(0), ", "", "confirmed a non-UTF-8 reply"),
         (
             "options: .authenticationRequired",
             "options: []",

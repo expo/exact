@@ -580,9 +580,10 @@ fn remote_notification_requires_the_grant_and_mode_for_a_root_wake() {
         let Err(error) = contract::compile_path_ported_for_target(&entry, host) else {
             panic!("pushmessage was accepted on {host}")
         };
+        let message = format!("{error:?}");
         assert!(
-            format!("{error:?}").contains("pushmessage"),
-            "{host}: {error:?}"
+            message.contains("pushmessage") && message.contains("button"),
+            "{host}: {message}"
         );
     }
     let check = |plan: &Plan, doc: &serde_json::Value, enabled: bool| {

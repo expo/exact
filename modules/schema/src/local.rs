@@ -774,7 +774,7 @@ pub fn reminds_with(plan: &exact_plan::Plan, option: &str) -> bool {
 }
 
 pub const PUSH_MESSAGE_REFUSAL: &str =
-    "Remove pushmessage or build a standalone iOS app with one window to receive silent pushes.";
+    "Remove pushmessage or build a standalone iOS app with one window to handle silent pushes and push button replies.";
 pub const PUSH_MESSAGE: &str = "pushmessage";
 pub const NOTIFICATION_CLICK: &str = "notificationclick";
 

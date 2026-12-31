@@ -474,6 +474,9 @@ fn a_hidden_push_waits_for_the_reply_handlers_send() {
   method "POST"
 component App:
   mutation result as shape string then confirm
+    on failed(e):
+      send retry = answer("retry")
+  mutation retry as shape string then confirm
   mutation second as shape string
   action receive(id: string):
     send result = answer(id)
@@ -484,11 +487,16 @@ component App:
 "#,
     )
     .unwrap();
+    let receive = plan
+        .actions
+        .iter()
+        .position(|a| plan.str(a.name) == "receive")
+        .unwrap();
     let mut builder = exact_plan::builder::PlanBuilder::from_plan(plan);
     builder.module_event(
         ("", exact_core_plan::NOTIFICATIONS_PACKAGE),
         "pushmessage",
-        exact_plan::ActionsId(0),
+        exact_plan::ActionsId(receive as u32),
         "wake",
         1,
         25_000,
@@ -540,6 +548,25 @@ component App:
     assert_eq!(engine.deliver(&next[0].capability, ok()), Verdict::Accepted);
     assert!(!engine.sends_pending(first, end));
     assert!(engine.sends_pending(other, last));
+
+    // A failed first request starts a retry whose success starts a third request.
+    let reply = Reply::Response {
+        status: 503,
+        headers: vec![],
+        body: vec![],
+    };
+    for (path, response) in [("other", reply), ("retry", ok()), ("confirm", ok())] {
+        let work = engine.take_work();
+        assert_eq!(work.len(), 1);
+        assert_eq!(work[0].url, format!("https://example.test/{path}"));
+        assert!(engine.sends_pending(other, last), "finished before {path}");
+        assert!(!engine.sends_pending(first, end));
+        assert_eq!(
+            engine.deliver(&work[0].capability, response),
+            Verdict::Accepted
+        );
+    }
+    assert!(!engine.sends_pending(other, last));
 }
 
 #[test]
