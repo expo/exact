@@ -82,13 +82,22 @@ fn check_release((mut journey, origin, [bad, good]): (Journey, Origin, [Release;
     origin.serve(bad.json());
     let first = launch(&mut journey, "Embedded");
     first.screen("Embedded");
-    journey.until("sequence 2 staged", 30, |r| sequence(&r["a"]) == Some(2));
+    let check = |journey: &Journey, launch: &Launch| {
+        let refusal = journey.logged(launch, "refused the update");
+        assert!(refusal.contains(kind), "{refusal}");
+    };
+    if scripted {
+        journey.until("sequence 2 staged", 30, |r| sequence(&r["a"]) == Some(2));
+    } else {
+        journey.refused(1, None);
+        check(&journey, &first);
+    }
     journey.stop(&first);
     origin.serve(good.json());
     let kept = launch(&mut journey, "Embedded");
-    let refusal = journey.logged(&kept, "refused the update");
-    eprintln!("{refusal}");
-    assert!(refusal.contains(kind), "{refusal}");
+    if scripted {
+        check(&journey, &kept);
+    }
     kept.screen("Embedded");
     journey.until("sequence 3 staged", 30, |r| sequence(&r["a"]) == Some(3));
     journey.stop(&kept);
@@ -179,7 +188,7 @@ fn install_with<const N: usize>(
         !link::live(&link::link_map(&app), entry).is_empty(),
         "missing {entry}"
     );
-    let device = Simulator::fresh_named(name).unwrap();
+    let device = Simulator::fresh_named(UPDATE_DEVICE).unwrap();
     device.install(&app).unwrap();
     let journey = Journey {
         device,
@@ -303,13 +312,13 @@ fn a_release_reads_the_first_safe_area_padding_on_the_first_launch() {
     origin.serve(bad.json());
     let first = journey.launch();
     assert_eq!(label_top(&first, "Today"), 24.);
-    journey.until("sequence 2 staged", 30, |r| sequence(&r["a"]) == Some(2));
+    journey.refused(1, None);
+    let refusal = journey.logged(&first, "refused the update");
+    eprintln!("{refusal}");
+    assert!(refusal.contains("style.value-unlinked"), "{refusal}");
     journey.stop(&first);
     origin.serve(good.json());
     let kept = journey.launch();
-    let refusal = journey.logged(&kept, "refused the update");
-    eprintln!("{refusal}");
-    assert!(refusal.contains("style.value-unlinked"), "{refusal}");
     assert_eq!(label_top(&kept, "Today"), 24.);
     journey.until("sequence 3 staged", 30, |r| sequence(&r["a"]) == Some(3));
     journey.stop(&kept);

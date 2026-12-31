@@ -1237,7 +1237,7 @@ pub(super) fn link(
             registry += &format!("let animationClockOrigin = {prefix}clock_origin\n");
         }
         if own.config.uikit.delivery_check {
-            if worker_engine || canvas {
+            if hooks.checks_plan() {
                 header += "size_t exact_apple_check_update(const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);\n";
                 let kinds = if canvas {
                     exact_core_link::kinds(&plan)?.join(" ")

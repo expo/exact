@@ -157,10 +157,14 @@ You still need a new binary in these cases.
   this one.
 
 Run the [check for each installed build](#check-expressions-and-style-values-for-an-ios-build)
-before you publish an iOS update. It names what the binary lacks. An iOS
-app also refuses an update with a missing kind when it next starts, keeps
-the release that it ran before, and names the kind in its log, for example
-`node.TextInput` for a first `input`.
+before you publish an iOS update. The check covers part of the style system.
+A newly built standalone iOS app also checks the downloaded plan before
+selecting it. For example, if the installed app cannot read
+`padding-top="calc(33.333% + 8px)"`, it keeps the current release and
+reports `incompatible` in `exactDelivery().refusedReason`. Offering the
+same release again fetches only the metadata. Publish the correction at
+a higher sequence. The app still checks the plan and any `app.ibc` at
+launch.
 
 For a Mac update, run [`exact push macos --against Acme.app --check`](#sign-a-mac-update)
 with the shipped app. It names the features and kinds that the app lacks, and says

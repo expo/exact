@@ -78,6 +78,10 @@ impl SwiftHooks {
         }
     }
 
+    pub(in crate::build) fn checks_plan(&self) -> bool {
+        self.delivery == DeliveryHooks::View && !self.resident
+    }
+
     pub(in crate::build) fn checks_script(&self) -> bool {
         match self.delivery {
             DeliveryHooks::None => false,
@@ -441,11 +445,15 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         let delivery_view = self.delivery == DeliveryHooks::View;
         let shared_delivery = self.window_host && self.in_app_abi && delivery_view;
         swift_sources! { out;
-            delivery_view && !self.resident => [swift(
-                self.canvas || self.worker_engine,
+            self.checks_plan() => [
+                include_str!("../../../delivery/swift/StageCheck.swift"),
                 include_str!("../../../delivery/swift/PlanCheck.swift"),
-                include_str!("../../../delivery/swift/SessionCheck.swift"),
-            )];
+                swift(
+                    self.canvas || self.worker_engine,
+                    "func deliverySessionRefusal(_ plan: Data) -> String? { deliveryStageRefusal(plan) }\n",
+                    include_str!("../../../delivery/swift/SessionCheck.swift"),
+                )
+            ];
             self.checks_script() =>
                 [include_str!("../../../delivery/swift/ScriptCheck.swift")];
             self.delivery != DeliveryHooks::None && !shared_delivery => [DELIVERY_HOOKS];

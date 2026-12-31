@@ -1,4 +1,4 @@
-func deliverySessionRefusal(_ plan: Data) -> String? {
+func deliveryStageRefusal(_ plan: Data) -> String? {
   var message = [UInt8](repeating: 0, count: 1024)
   let count = plan.withUnsafeBytes { bytes in
     var kinds = deliveryCanvasKinds

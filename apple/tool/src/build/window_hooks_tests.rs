@@ -395,7 +395,10 @@ fn delivery_checks_the_plan_before_starting_each_standalone_session() {
     let checks = |hooks: SwiftHooks| {
         let mut links = String::new();
         hooks.emit(&mut links);
-        links.contains("func deliverySessionRefusal(")
+        let session = links.contains("func deliverySessionRefusal(");
+        assert_eq!(links.contains("func deliveryAdmitsStage("), session);
+        assert_eq!(links.contains("exact_apple_check_update("), session);
+        session
     };
     let view = || SwiftHooks {
         delivery: DeliveryHooks::View,
@@ -413,15 +416,11 @@ fn delivery_checks_the_plan_before_starting_each_standalone_session() {
         ..SwiftHooks::default()
     }));
     for canvas in [false, true] {
-        let mut links = String::new();
-        SwiftHooks {
+        assert!(checks(SwiftHooks {
             worker_engine: !canvas,
             canvas,
             ..view()
-        }
-        .emit(&mut links);
-        assert!(links.contains("func deliverySessionRefusal("));
-        assert!(links.contains("exact_apple_check_update("));
+        }));
     }
     assert!(!checks(SwiftHooks {
         resident: true,
