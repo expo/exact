@@ -95,8 +95,7 @@ fn run(
         }
         Request::UnregisterToasts => {
             let dir = folder(&app)?;
-            let _owner = crate::saved::Folder::open(dir.join("state"))?
-                .ok_or("Close the app before removing its reminders.")?;
+            let _owner = crate::lock_for_removal(&dir)?;
             return exact_windows::reminders::unregister(&app.id, &dir);
         }
         _ => {}
@@ -119,11 +118,15 @@ fn run(
             #[cfg(feature = "toast-activation")]
             let _listener = if let Some(active) = &page.activation {
                 active.start(&folder(&app)?);
-                let listener = exact_windows::reminders::listen(&app.id, active.clone())?;
-                if request == Request::Toast && !active.wait(std::time::Duration::from_secs(15)) {
-                    return Err("No current reminder was activated.".into());
+                let listen = || exact_windows::reminders::listen(&app.id, active.clone());
+                if request == Request::Toast {
+                    let Some(listener) = active.launch(listen)? else {
+                        return Ok(());
+                    };
+                    Some(listener)
+                } else {
+                    Some(listen()?)
                 }
-                Some(listener)
             } else {
                 None
             };

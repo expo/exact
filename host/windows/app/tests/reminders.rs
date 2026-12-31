@@ -637,6 +637,8 @@ const SUMMER: i64 = NOW - 7 * HOUR + DAY + HOUR;
 struct Pc(Arc<Mutex<State>>);
 
 struct State {
+    #[cfg(feature = "toast-activation")]
+    active: Option<Activation>,
     now: i64,
     signed_in: i64,
     waiting: BTreeMap<(String, i64), String>,
@@ -662,6 +664,8 @@ impl State {
 impl Pc {
     fn new() -> Self {
         Self(Arc::new(Mutex::new(State {
+            #[cfg(feature = "toast-activation")]
+            active: None,
             now: NOW,
             signed_in: 0,
             waiting: BTreeMap::new(),
@@ -742,7 +746,13 @@ impl Pc {
 }
 
 impl Notifier for Pc {
-    fn show(&mut self, _: &Context, tag: &str, xml: &str, click: Option<Click>) -> Result<(), String> {
+    fn show(
+        &mut self,
+        _: &Context,
+        tag: &str,
+        xml: &str,
+        click: Option<Click>,
+    ) -> Result<(), String> {
         self.get(|pc| {
             pc.answer(pc.refuses.0)?;
             pc.shown.insert(tag.into(), xml.into());
@@ -761,6 +771,11 @@ impl Notifier for Pc {
 }
 
 impl Scheduler for Pc {
+    #[cfg(feature = "toast-activation")]
+    fn scheduled_activation(&self) -> Option<Activation> {
+        self.get(|pc| pc.active.clone())
+    }
+
     fn add(&mut self, _: &Context, tag: &str, at: i64, xml: &str) -> Result<(), String> {
         self.get(|pc| {
             assert!(at > pc.now, "Windows refuses a time that has passed");
@@ -965,4 +980,50 @@ fn a_reminder_that_windows_or_the_disk_refuses_leaves_the_kept_one() {
     assert!(pc.get(|pc| pc.log.is_empty()));
     fs::remove_dir(&new).unwrap();
     pc.until("the reminder", |pc| pc.log.len() == 1);
+}
+
+#[cfg(feature = "toast-activation")]
+#[test]
+fn the_toasts_windows_shows_after_exit_have_independent_clicks() {
+    let data = tempfile::tempdir().unwrap();
+    let pc = Pc::new();
+    let open = |active: Activation, heard| {
+        pc.get(|pc| pc.active = Some(active.clone()));
+        let source = TIMED
+            .replace("DUE", &(NOW + HOUR).to_string())
+            .replace("text heard", "text heard id=\"heard\"");
+        let toasts = Box::new(Reminders(pc.clone()));
+        open_in(
+            Some(data.path().into()),
+            toasts,
+            "/",
+            &source,
+            Some((active, heard)),
+            |package| package.with_times(Ahead(pc.clone()), pc.clone()),
+        )
+    };
+    let mut page = open(listening(data.path()), "Start page");
+    click(&mut page.display, "once");
+    click(&mut page.display, "each");
+    pc.until("schedule", |pc| pc.waiting.len() == 31);
+    drop(page);
+    pc.until("the first worker to exit", |_| {
+        Arc::strong_count(&pc.0) == 1
+    });
+    pc.wait_until(NOW + 2 * HOUR);
+    let active = listening(data.path());
+    let key = |tag: &str| pc.get(|pc| launch(&pc.shown[tag]).to_string());
+    let tea = key("tea");
+    let walk = key("walk");
+    assert!(active.press(&tea, "").unwrap());
+    let mut page = open(active.clone(), "Heard tea");
+    pc.until("the next month", |pc| pc.waiting.len() == 30);
+    assert!(!active.press(&tea, "").unwrap());
+    assert!(active.press(&walk, "").unwrap());
+    page.says("Heard walk");
+    assert!(!active.press(&walk, "").unwrap());
+    let next = pc.get(|pc| launch(&pc.waiting.values().next().unwrap()).to_owned());
+    click(&mut page.display, "clear");
+    pc.until("cancel", |pc| pc.waiting.is_empty() && pc.shown.is_empty());
+    assert!(!active.press(&next, "").unwrap());
 }

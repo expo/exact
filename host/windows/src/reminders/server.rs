@@ -1,5 +1,5 @@
 //! Windows sends both warm and cold activations to this session's COM class.
-use super::{registration::class, Activation};
+use super::{activation::Listener, registration::class, Activation};
 use std::{sync::mpsc, thread};
 use windows::{
     core::{implement, IUnknown, IUnknownImpl, Ref, BOOL, GUID, PCWSTR},
@@ -72,22 +72,14 @@ impl INotificationActivationCallback_Impl for Server_Impl {
     }
 }
 
-/// Keep COM off the window thread, whose OLE calls require a single-threaded apartment.
-pub struct Listener(mpsc::Sender<()>);
-
-impl Drop for Listener {
-    fn drop(&mut self) {
-        let _ = self.0.send(());
-    }
-}
-
 pub fn listen(id: &str, activation: Activation) -> Result<Listener, String> {
     let package = super::toasts::package_id()?;
     let clsid = GUID::try_from(class(id, package.is_some()).as_str()).map_err(|e| e.to_string())?;
     let sender = package.unwrap_or_else(|| id.into());
     let (send, stop) = mpsc::channel();
     let (ready, started) = mpsc::sync_channel(1);
-    thread::spawn(move || unsafe {
+    // The window thread needs a single-threaded apartment for OLE.
+    let worker = thread::spawn(move || unsafe {
         if let Err(e) = CoInitializeEx(None, COINIT_MULTITHREADED).ok() {
             let _ = ready.send(Err(e));
             return;
@@ -106,9 +98,10 @@ pub fn listen(id: &str, activation: Activation) -> Result<Listener, String> {
         drop(factory);
         CoUninitialize();
     });
+    let listener = Listener(send, Some(worker));
     started
         .recv()
         .map_err(|e| e.to_string())?
         .map_err(|e| format!("Cannot receive reminder clicks. {e}"))?;
-    Ok(Listener(send))
+    Ok(listener)
 }

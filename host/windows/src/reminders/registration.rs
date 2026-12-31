@@ -58,6 +58,14 @@ impl Registration {
         }
     }
 
+    pub fn current(
+        &self,
+        read: impl Fn(&str, &str) -> Result<Option<String>, String>,
+    ) -> Result<bool, String> {
+        Ok(read(&self.server, "")?.as_ref() == Some(&self.command)
+            && read(&self.sender, "CustomActivator")?.as_ref() == Some(&self.clsid))
+    }
+
     pub fn install(
         &self,
         mut set: impl FnMut(&str, &str, &str) -> Result<(), String>,
@@ -79,6 +87,23 @@ impl Registration {
         canonical(command).is_some_and(|path| canonical(&self.command).as_ref() == Some(&path))
     }
 
+    pub fn uninstall(
+        &self,
+        data: &std::path::Path,
+        read: impl Fn(&str, &str) -> Result<Option<String>, String>,
+        delete: impl FnMut(&str) -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.remove(read, delete)?;
+        let folder = data.join("modules/notifications");
+        for name in ["clicks.json", "toast.png"] {
+            match std::fs::remove_file(folder.join(name)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     pub fn remove(
         &self,
         read: impl Fn(&str, &str) -> Result<Option<String>, String>,
@@ -92,7 +117,7 @@ impl Registration {
         if command.as_deref().is_some_and(|c| !self.owns(c))
             || activator.as_ref().is_some_and(|id| id != &self.clsid)
         {
-            return Err("Another copy owns these reminders. Remove them from that copy.".into());
+            return Err("Another copy owns these reminders. If you moved or deleted it, post a reminder from this copy, close it and try again.".into());
         }
         if activator.is_some() {
             delete(&self.sender)?;
@@ -127,6 +152,9 @@ fn packaged_and_portable_copies_have_distinct_stable_activators() {
         })
         .unwrap();
     let read = |key: &str, field: &str| Ok(values.get(&(key.into(), field.into())).cloned());
+    assert!(moved.current(read).unwrap());
+    assert!(!first.current(read).unwrap());
+    assert!(!first.current(|_, _| Ok(None)).unwrap());
     assert!(first
         .remove(read, |_| panic!("removed another copy"))
         .is_err());
@@ -186,4 +214,30 @@ fn the_sender_can_be_removed_after_its_server_disappears() {
         )
         .unwrap());
     assert!(deleted.contains(&keys.sender));
+}
+
+#[test]
+fn cleanup_after_a_move_protects_the_owner_and_removes_orphaned_tickets() {
+    let data = tempfile::tempdir().unwrap();
+    let folder = data.path().join("modules/notifications");
+    std::fs::create_dir_all(&folder).unwrap();
+    let files = ["clicks.json", "toast.png"].map(|name| folder.join(name));
+    for path in &files {
+        std::fs::write(path, []).unwrap();
+    }
+    let keys = Registration::new("org.example.notes", "Notes.exe");
+    let delete = |_: &str| panic!("unexpected deletion");
+    let other = |_: &str, name: &str| {
+        Ok(name
+            .is_empty()
+            .then(|| format!(r#""missing.exe" {LAUNCH}"#)))
+    };
+    let error = keys.uninstall(data.path(), other, delete).unwrap_err();
+    assert!(error.contains("post a reminder from this copy"));
+    assert!(files.iter().all(|path| path.exists()));
+    for _ in 0..2 {
+        keys.uninstall(data.path(), |_, _| Ok(None), delete)
+            .unwrap();
+        assert!(files.iter().all(|path| !path.exists()));
+    }
 }

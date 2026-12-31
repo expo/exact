@@ -389,7 +389,7 @@ component App:
 ```
 
 - While the app runs, it shows the toast itself, and a click works as above.
-- After the app has closed, [Windows shows the toast](https://learn.microsoft.com/en-us/windows/apps/develop/notifications/app-notifications/app-notifications-scheduled) five seconds after its time. A click on it does nothing, so say in the title what to do.
+- After the app has closed, [Windows shows the toast](https://learn.microsoft.com/en-us/windows/apps/develop/notifications/app-notifications/app-notifications-scheduled) five seconds after its time. A click starts the built app. It opens the page in `tapUrl` or runs the root’s `notificationclick` handler, just like an immediate reminder.
 - Windows drops a toast if the computer was off for more than five minutes after its time. The app shows it at its next start, one with `daily` once.
 - If the computer slept through the time while the app was closed, the app cannot tell whether Windows showed the toast. It does not show it again unless the person has signed in since.
 - `daily` follows the clock of the computer through daylight saving time and a new time zone. While the app is closed, Windows keeps the instants it was given, so a new time zone counts from the next start.
@@ -400,7 +400,11 @@ component App:
 
 ### Registration and permission
 
-**Portable apps.** The first post registers the sender's name, icon and click handler under `HKEY_CURRENT_USER\Software\Classes\AppUserModelId\<app.id>`. Windows finds the program through the corresponding `CLSID` key. If you move the folder or single executable, post again from the new location. Before deleting this example, close it and run `Start-Process .\Notes.exe -ArgumentList '--unregister-toasts' -Wait` in PowerShell to remove both registrations. Deleting a file alone leaves them in place. Development uses `<app.id>-dev` and hears clicks only while the app runs.
+**Portable apps.** The first post registers the sender's name, icon and click handler under `HKEY_CURRENT_USER\Software\Classes\AppUserModelId\<app.id>`. Windows finds the program through the corresponding `CLSID` key. If you move the folder or single executable, post again from the new location.
+
+Before deleting this example, cancel any scheduled reminders, close the app and run `Start-Process .\Notes.exe -ArgumentList '--unregister-toasts' -Wait` in PowerShell to remove both registrations, the saved clicks and the toast icon. If the command names another copy that you already deleted, post a reminder from the remaining copy, close it and run the command again.
+
+Development uses `<app.id>-dev` and hears clicks only while the app runs.
 
 **MSIX packages.** If you package the build yourself, put the executable at the package root. Run `.\Notes.exe --toast-manifest | Out-String` in PowerShell and add the resulting `Extensions` element to the app's `Application` in `AppxManifest.xml`. If it already has an `Extensions` element, merge the two children and their namespace declarations. Windows registers the [toast activator and COM server](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/migrate-to-windows-app-sdk/guides/toast-notifications) on install and removes them on uninstall.
 

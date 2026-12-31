@@ -291,7 +291,8 @@ fn reminders(
         .iter()
         .any(|s| matches!(&*s.name, "local" | "dismiss"));
     stage.toasts = asks || posts;
-    stage.toast_activation = !testing && !app.dev && schema.slice("local").is_some();
+    stage.toast_identity = stage.toasts && !testing && !app.dev;
+    stage.toast_activation = stage.toast_identity && schema.slice("local").is_some();
     let (parameter, activate) = if stage.toast_activation {
         (
             "active: exact_windows_app::modules::reminders::Activation",
@@ -303,6 +304,7 @@ fn reminders(
     let mut source = String::from("use exact_windows_app::modules::Package;\n");
     let mut provider = "None".to_owned();
     let mut wraps = String::new();
+    let mut setup = String::new();
     if stage.toasts {
         // Development sends its toasts apart from the built app's. An AppUserModelID has at most
         // 128 characters, as an app.id has.
@@ -320,9 +322,13 @@ fn reminders(
         }
         if local::timed_reminders(plan) {
             source.push_str("use exact_windows_app::modules::reminders::{Ahead, LocalTime};\n");
-            wraps.push_str(
-                ".map(|package| package.with_times(Ahead(Toasts::new(ID, NAME, ICON)), LocalTime))",
-            );
+            let schedule = if stage.toast_activation {
+                ".with_activation(active.clone())"
+            } else {
+                ""
+            };
+            setup = format!("    let ahead = Ahead(Toasts::new(ID, NAME, ICON){schedule});\n");
+            wraps.push_str(".map(|package| package.with_times(ahead, LocalTime))");
         }
     }
     if asks {
@@ -339,7 +345,7 @@ fn reminders(
     }
     source.push_str(&format!(
         r#"pub fn package({parameter}) -> Result<Package, String> {{
-    Package::linked(include_bytes!("schema.json"), move || {provider}){wraps}
+{setup}    Package::linked(include_bytes!("schema.json"), move || {provider}){wraps}
 }}
 "#
     ));
@@ -826,6 +832,9 @@ fn program_for(
     }
     if stage.toasts {
         feature.push_str(r#", "reminders""#);
+    }
+    if stage.toast_identity && !stage.toast_activation {
+        feature.push_str(r#", "toast-identity""#);
     }
     let activation = if stage.toast_activation {
         feature.push_str(r#", "toast-activation""#);

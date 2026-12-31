@@ -78,6 +78,12 @@ fn set(key: &str, field: &str, value: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(not(feature = "toast-identity"))]
+fn package_id() -> Result<Option<String>, String> {
+    Ok(None)
+}
+
+#[cfg(feature = "toast-identity")]
 pub(super) fn package_id() -> Result<Option<String>, String> {
     use windows_sys::Win32::{
         Foundation::{APPMODEL_ERROR_NO_APPLICATION, APPMODEL_ERROR_NO_PACKAGE},
@@ -135,15 +141,13 @@ fn install(keys: &Registration) -> Result<(), String> {
 }
 
 #[cfg(feature = "toast-activation")]
-fn remove(keys: &Registration) -> Result<bool, String> {
-    keys.remove(value, |key| {
-        // SAFETY: Each terminated subkey belongs to the registered executable.
-        let code = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(key).as_ptr()) };
-        if code == ERROR_FILE_NOT_FOUND {
-            return Ok(());
-        }
-        check(code)
-    })
+fn delete(key: &str) -> Result<(), String> {
+    // SAFETY: Each terminated subkey belongs to the registered executable.
+    let code = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(key).as_ptr()) };
+    if code == ERROR_FILE_NOT_FOUND {
+        return Ok(());
+    }
+    check(code)
 }
 
 #[cfg(feature = "toast-activation")]
@@ -151,15 +155,7 @@ pub fn unregister(id: &str, data: &Path) -> Result<(), String> {
     if package_id()?.is_some() {
         return Err("Uninstall this package through Windows Settings.".into());
     }
-    if remove(&registration(id)?)? {
-        for name in ["clicks.json", "toast.png"] {
-            match fs::remove_file(data.join("modules/notifications").join(name)) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
-                _ => {}
-            }
-        }
-    }
-    Ok(())
+    registration(id)?.uninstall(data, value, delete)
 }
 
 /// Whether this user's Windows knows the sender. Without it, no toast of the app can exist.
@@ -185,13 +181,16 @@ pub fn allowed(id: &str) -> Option<bool> {
     if cfg!(feature = "authored-tests") {
         return Some(true);
     }
-    let notifier = if package_id().ok()?.is_some() {
+    let setting = notifier(id, package_id().ok()?.is_some()).and_then(|n| n.Setting());
+    super::shows(setting.map(|s| s.0).map_err(|e| e.code().0))
+}
+
+fn notifier(id: &str, packaged: bool) -> windows::core::Result<ToastNotifier> {
+    if packaged {
         ToastNotificationManager::CreateToastNotifier()
     } else {
         ToastNotificationManager::CreateToastNotifierWithId(&id.into())
-    };
-    let setting = notifier.and_then(|notifier| notifier.Setting());
-    super::shows(setting.map(|s| s.0).map_err(|e| e.code().0))
+    }
 }
 
 impl Toasts {
@@ -217,17 +216,21 @@ impl Toasts {
         format!(r"Software\Classes\AppUserModelId\{}", self.id)
     }
 
-    fn notifier(&self) -> windows::core::Result<ToastNotifier> {
-        if package_id().map_err(|_| Error::from_win32())?.is_some() {
-            ToastNotificationManager::CreateToastNotifier()
-        } else {
-            ToastNotificationManager::CreateToastNotifierWithId(&self.id.into())
+    fn sender(&mut self, context: &Context) -> Result<ToastNotifier, String> {
+        let packaged = package_id()?.is_some();
+        if !packaged {
+            self.register(context)?;
         }
+        notifier(self.id, packaged).map_err(failed)
     }
 
-    /// `exact build windows` makes no installer, so the first reminder of a run registers the app.
     fn register(&mut self, context: &Context) -> Result<(), String> {
-        if self.registered || package_id()?.is_some() {
+        if self.registered {
+            #[cfg(feature = "toast-activation")]
+            if self.activation.is_none() || registration(self.id)?.current(value)? {
+                return Ok(());
+            }
+            #[cfg(not(feature = "toast-activation"))]
             return Ok(());
         }
         // The package has the root of app:/data, where the app names its own files.
@@ -334,22 +337,28 @@ fn unschedule(notifier: &ToastNotifier, tag: &str) -> windows::core::Result<Vec<
 }
 
 impl Scheduler for Toasts {
+    #[cfg(feature = "toast-activation")]
+    fn scheduled_activation(&self) -> Option<Activation> {
+        self.activation.clone()
+    }
+
     fn add(&mut self, context: &Context, tag: &str, at: i64, xml: &str) -> Result<(), String> {
         let toast = later(tag, at, xml).map_err(failed)?;
         if cfg!(feature = "authored-tests") {
             return Ok(());
         }
-        self.register(context)?;
-        self.notifier()
-            .and_then(|notifier| notifier.AddToSchedule(&toast))
-            .map_err(failed)
+        self.sender(context)?.AddToSchedule(&toast).map_err(failed)
     }
 
     fn clear(&mut self, tag: &str) -> Result<Vec<i64>, String> {
-        if cfg!(feature = "authored-tests") || (package_id()?.is_none() && !known(&self.key())) {
+        if cfg!(feature = "authored-tests") {
             return Ok(Vec::new());
         }
-        self.notifier()
+        let packaged = package_id()?.is_some();
+        if !packaged && !known(&self.key()) {
+            return Ok(Vec::new());
+        }
+        notifier(self.id, packaged)
             .and_then(|notifier| unschedule(&notifier, tag))
             .map_err(failed)
     }
@@ -363,7 +372,8 @@ impl Scheduler for Toasts {
             history.GetHistory()
         } else {
             history.GetHistoryWithId(&self.id.into())
-        }.ok()?;
+        }
+        .ok()?;
         let ours = |toast: &ToastNotification| {
             toast.Tag().is_ok_and(|own| own == tag) && toast.Group().is_ok_and(|own| own == GROUP)
         };
@@ -444,10 +454,7 @@ impl Notifier for Toasts {
         if cfg!(feature = "authored-tests") {
             return Ok(());
         }
-        self.register(context)?;
-        self.notifier()
-            .and_then(|notifier| notifier.Show(&toast))
-            .map_err(failed)?;
+        self.sender(context)?.Show(&toast).map_err(failed)?;
         #[cfg(feature = "toast-activation")]
         if self.activation.is_some() {
             return Ok(());
@@ -525,17 +532,17 @@ mod tests {
         let id = format!("org.exact.ToastTest.Remove.{}", std::process::id());
         let first = Registration::new(&id, r"C:\first\Notes.exe");
         let second = Registration::new(&id, r"C:\My Tools\Notes.exe");
-        assert!(!remove(&first).unwrap());
+        assert!(!first.remove(value, delete).unwrap());
         install(&first).unwrap();
         assert_eq!(read(&first.sender, "CustomActivator").unwrap(), first.clsid);
         assert_eq!(read(&first.server, "").unwrap(), first.command);
         install(&second).unwrap();
-        assert!(remove(&first).is_err());
+        assert!(first.remove(value, delete).is_err());
         assert_eq!(read(&second.server, "").unwrap(), second.command);
-        assert!(remove(&second).unwrap());
+        assert!(second.remove(value, delete).unwrap());
         assert_eq!(read(&first.sender, "CustomActivator"), None);
         assert_eq!(read(&first.server, ""), None);
-        assert!(!remove(&second).unwrap());
+        assert!(!second.remove(value, delete).unwrap());
     }
 
     #[test]

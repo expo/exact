@@ -67,6 +67,7 @@ const NOT_FOUND: i32 = 0x8007_0490_u32 as i32;
     feature = "toast-activation",
     derive(serde::Serialize, serde::Deserialize)
 )]
+#[derive(Clone)]
 struct Post {
     path: Option<String>,
     event: Option<Json>,
@@ -74,6 +75,25 @@ struct Post {
 }
 
 impl Post {
+    fn new(
+        context: &Context,
+        id: &str,
+        title: &str,
+        body: Option<&str>,
+        path: Option<&str>,
+    ) -> Self {
+        let event = if path.is_none() {
+            context.reminder_event(id, title, body)
+        } else {
+            None
+        };
+        Self {
+            path: path.map(str::to_owned),
+            event,
+            actions: Vec::new(),
+        }
+    }
+
     fn pressed(mut self, argument: &str, reply: &str) -> Option<Self> {
         if !argument.is_empty() {
             let (_, action) = self.actions.iter().find(|(key, _)| key == argument)?;
@@ -125,14 +145,9 @@ impl<N: Notifier> Service for Reminders<N> {
             .and_then(Json::as_array)
             .map_or(&[][..], Vec::as_slice);
         let opener = context.opener()?;
-        let path = text("tapUrl").map(str::to_owned);
-        let event = if path.is_none() {
-            context.reminder_event(id, title, body)
-        } else {
-            None
-        };
+        let mut post = Post::new(context, id, title, body, text("tapUrl"));
         // Only a position travels through Windows. The action id belongs to this post.
-        let actions: Vec<_> = buttons
+        post.actions = buttons
             .iter()
             .enumerate()
             .map(|(i, b)| (argument(i, b), b["action"].clone()))
@@ -140,11 +155,6 @@ impl<N: Notifier> Service for Reminders<N> {
         if context.cancelled() {
             return Err("Cancelled".into());
         }
-        let post = Post {
-            path,
-            event,
-            actions,
-        };
         #[cfg(feature = "toast-activation")]
         if let Some(active) = self.0.activation() {
             active.change(&tag, Some(post), |key| {

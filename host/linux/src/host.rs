@@ -728,7 +728,9 @@ impl<
         self.settle_with(press, true, 0)
     }
 
-    fn settle_with(&mut self, press: bool, streams: bool, mut clicks: usize) -> Result<(), String> {
+    fn settle_with(&mut self, press: bool, streams: bool, clicks: usize) -> Result<(), String> {
+        #[cfg(feature = "reminder-clicks")]
+        let mut clicks = clicks;
         #[cfg(feature = "loopback-stream")]
         let mut _resume = None;
         let mut activated = press;
@@ -814,11 +816,11 @@ impl<
             // What a function answered at once is here already; the rest arrives later.
             // A stream can send faster than the page settles, so each settling takes its
             // values once.
-            let mail = self.take_mail(streams && turn == 0);
-            // Launch clicks head the mailbox. Each action keeps its own press, but all
-            // of them must reach the engine before we take the first revision.
-            if cfg!(feature = "reminder-clicks") {
-                clicks = clicks.saturating_sub(mail.len());
+            let mail = self.take_mail(streams && (turn == 0 || clicks != 0));
+            // A reply can precede a launch click. Only clicks advance the first frame.
+            #[cfg(feature = "reminder-clicks")]
+            if clicks != 0 {
+                clicks = clicks.saturating_sub(Mail::launch_clicks(&mail));
             }
             self.deliveries += mail.len() as u64;
             let quiet = !called && work.is_empty() && commands.is_empty() && mail.is_empty();

@@ -973,7 +973,7 @@ impl<
         #[cfg(feature = "reminder-clicks")]
         let clicks = host
             .calls
-            .connect_reminders(crate::providers::Opener(Arc::downgrade(&host.mailbox)));
+            .connect_reminders(crate::providers::Opener::to(&host.mailbox));
         #[cfg(not(feature = "reminder-clicks"))]
         let clicks = 0;
         #[cfg(feature = "event-streams")]

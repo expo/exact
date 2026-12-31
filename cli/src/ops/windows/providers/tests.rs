@@ -537,6 +537,7 @@ fn reminders_link_with_the_apps_name_and_icon() {
     assert_eq!(slices, ["dismiss", "local"]);
 
     let (stage, manifest) = link("com.example.notes", "", true);
+    assert!(!manifest.contains("toast-identity"));
     assert!(!manifest.contains("toast-activation"));
     let module = String::from_utf8_lossy(&stage.files["src/reminders/mod.rs"]);
     assert!(module.contains(r#""com.example.notes-dev""#), "{module}");
@@ -570,6 +571,7 @@ component App:
     let (stage, manifest) = link("com.example.notes", "", false);
     assert!(manifest.contains(r#""reminders""#));
     assert!(!manifest.contains("toast-activation"));
+    assert!(manifest.contains("toast-identity"));
     let module = String::from_utf8_lossy(&stage.files["src/reminders/mod.rs"]);
     assert!(!module.contains("with_activation"));
 
@@ -585,7 +587,10 @@ component App:
         fs::write(root.join("app.contract"), source).unwrap();
         let (stage, _) = link("com.example.notes", "", false);
         let module = String::from_utf8_lossy(&stage.files["src/reminders/mod.rs"]);
-        let times = "package.with_times(Ahead(Toasts::new(ID, NAME, ICON)), LocalTime)";
+        assert!(
+            module.contains("Ahead(Toasts::new(ID, NAME, ICON).with_activation(active.clone()))")
+        );
+        let times = "package.with_times(ahead, LocalTime)";
         assert!(module.contains(times), "{module}");
     }
 
@@ -629,6 +634,7 @@ component App:
         let icons = r#""icons":[{"src":"icon.png"}],"#;
         let (stage, manifest) = link("com.example.notes", icons, false);
         assert!(!manifest.contains("toast-activation"));
+        assert!(manifest.contains("toast-identity"));
         assert_eq!(manifest.contains("taskbar-badge"), counts);
         assert!(manifest.contains(r#""reminders""#), "{manifest}");
         let module = String::from_utf8_lossy(&stage.files["src/reminders/mod.rs"]);

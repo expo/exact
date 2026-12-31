@@ -861,3 +861,28 @@ fn capture_files_keeps_only_app_writes() {
     exact_grants::GrantSet::parse(&lines).unwrap();
     assert_eq!(lines, "fs.write app:/data/meter.png");
 }
+
+#[cfg(all(feature = "toast-activation", any(windows, test)))]
+fn lock_for_removal(data: &std::path::Path) -> Result<Option<saved::Folder>, String> {
+    let state = data.join("state");
+    if !state.try_exists().map_err(|e| e.to_string())? {
+        return Ok(None);
+    }
+    saved::Folder::open(state)?
+        .map(Some)
+        .ok_or_else(|| "Close the app before removing its reminders.".into())
+}
+
+#[cfg(feature = "toast-activation")]
+#[test]
+fn removal_leaves_a_new_profile_alone_and_respects_the_running_app() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    assert!(lock_for_removal(data).unwrap().is_none());
+    let state = data.join("state");
+    assert!(!state.exists());
+    let owner = saved::Folder::open(state).unwrap().unwrap();
+    assert!(lock_for_removal(data).is_err());
+    drop(owner);
+    assert!(lock_for_removal(data).unwrap().is_some());
+}

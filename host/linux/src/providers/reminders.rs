@@ -261,7 +261,7 @@ pub(super) fn validate(args: &Fields, destinations: Option<&Plan>) -> Result<(),
 /// Brings the app back from a reminder that the system shows, also after its call has ended.
 #[cfg(feature = "reminder-clicks")]
 #[derive(Clone)]
-pub struct Opener(pub(crate) std::sync::Weak<crate::answer::Mailbox>);
+pub struct Opener(pub(super) std::sync::Weak<crate::answer::Mailbox>);
 
 #[cfg(feature = "reminder-clicks")]
 impl Opener {
