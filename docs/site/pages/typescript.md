@@ -462,7 +462,7 @@ After a restart, the app reads the token from the keyring and connects again. Th
 - Each window has its own client. A reset, a reload in `exact dev linux` or closing the window ends it. Requests still out are cancelled, sockets close with code 1000, and late replies are dropped.
 - Each `new WebSocket` follows the [address rules of requests](#what-a-function-can-use), with `net.websocket` grants. A granted name that leads to a private address also needs a grant for that address or `net.websocket local-network`. Use `wss://`. Only `exact dev linux` opens `ws://`, and only at a granted `127.0.0.1` or `[::1]`. The `message` of the `error` event names what to change.
 - The release package names `libsecret-1-0` as a dependency. On a desktop without a running keyring, `read`, `write` and `remove` fail with the code `SecretUnavailable`. The rest of the client works.
-- `exact check linux` refuses `dataActor` in an app with a collection, compiled code (`app.rs` or `app.c`), `rust.module`, a document store, an operation of a package such as `local/<slug>` or `@exact/local-network`, reminders, live activities, drag and drop, `host.linux.updates`, `host.linux.drawing` or the uniform renderer. The message names the one to remove.
+- `exact check linux` refuses `dataActor` in an app with a collection, compiled code (`app.rs` or `app.c`), `rust.module`, a document store, an operation of a package such as `local/<slug>` or `@exact/local-network`, reminders, live activities, drag and drop, `host.linux.updates` or `host.linux.drawing`. The message names the one to remove.
 
 ### Keep a client on the web
 
