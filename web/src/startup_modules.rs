@@ -99,14 +99,26 @@ pub(crate) fn request(plan: &Plan, documents: &[(String, String)], files: &mut F
         return;
     }
     let mut changed = Files::new();
+    let mut previous = std::collections::BTreeSet::new();
+    let mut scripts = Vec::new();
+    let mut imported = vec![None; starts.len() + app.is_some() as usize];
     for (url, file) in documents {
         let Some(html) = files.get(file).and_then(|b| std::str::from_utf8(b).ok()) else {
             continue;
         };
-        let scripts: Vec<_> = route_loading::startup_files(html)
-            .into_iter()
-            .filter_map(|path| std::str::from_utf8(files.get(path)?).ok())
-            .collect();
+        // External scripts stay fixed until all documents have been read. Inline
+        // imports and the decision to load the app still belong to each page.
+        let paths = route_loading::startup_files(html);
+        if previous != paths {
+            previous = paths;
+            scripts.clear();
+            scripts.extend(
+                previous
+                    .iter()
+                    .filter_map(|&path| std::str::from_utf8(files.get(path)?).ok()),
+            );
+            imported.fill(None);
+        }
         let app = app
             .as_ref()
             .filter(|_| match plan.facts.route_options.client_shell {
@@ -116,14 +128,16 @@ pub(crate) fn request(plan: &Plan, documents: &[(String, String)], files: &mut F
             });
         let mut addresses: Vec<&String> = Vec::new();
         let mut fetches: Vec<&String> = Vec::new();
-        for module in starts.iter().chain(app) {
+        for (module, found) in starts.iter().chain(app).zip(&mut imported) {
             if html.contains(&module.import) {
                 // An inline script names the entry, but the entry can still need a carrier and Wasm.
                 if module.fetches.is_empty() {
                     continue;
                 }
                 addresses.extend(module.addresses.iter().skip(1));
-            } else if scripts.iter().any(|script| script.contains(&module.import)) {
+            } else if *found
+                .get_or_insert_with(|| scripts.iter().any(|script| script.contains(&module.import)))
+            {
                 addresses.extend(&module.addresses);
             } else {
                 continue;

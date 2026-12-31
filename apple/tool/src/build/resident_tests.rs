@@ -593,6 +593,31 @@ fn only_synced_watch_previews_need_the_phone_link() {
 }
 
 #[test]
+fn an_app_with_the_uniform_renderer_is_linked_whole() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    let source = "component App:\n  view:\n    text \"Hi\"\npreview \"One\":\n  text \"One\"\n";
+    fs::write(dir.join("app.contract"), source).unwrap();
+    let host = |renderer: &str, preview| {
+        let manifest = serde_json::json!({
+            "app":{"id":"dev.exact.drawn","name":"Drawn"}, "renderer": renderer
+        });
+        fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+        Resident::preflight_selection("drawn", dir, preview).map(|preview| preview.host)
+    };
+    for (renderer, preview) in [("platform", None), ("uniform", Some("One"))] {
+        let host = host(renderer, preview).unwrap();
+        assert!(matches!(host, InteractiveHost::Resident), "{renderer}");
+    }
+    let why = match host("uniform", None) {
+        Ok(InteractiveHost::Standalone(why)) if links_whole_apps() => why,
+        Err(why) if !links_whole_apps() => why.to_string(),
+        other => panic!("{}", other.is_ok()),
+    };
+    assert!(why.contains("`renderer`"), "{why}");
+}
+
+#[test]
 fn restart_session_selects_a_direct_window_for_virtual_lists() {
     let app = tempfile::tempdir().unwrap();
     let source = r#"routes nav:

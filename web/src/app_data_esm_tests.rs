@@ -113,17 +113,21 @@ assert.equal(entry.originalColumn, source.split('\n')[4].indexOf('"begin"'));
     bound.facts.app_module = m.clone();
     let loader = runtime(&bound).replace(
         &format!("import({})", quote(&format!("/{}", m.asset_path))),
-        "Promise.resolve({bind})",
+        "(++imports,Promise.resolve({bind}))",
     );
     let check = r#"
+let imports=0;
 function session(prefix) {
     const $modReady=Promise.resolve({
         call(pkg,op,[{label}]) { return label + "/" + prefix + "/" + pkg + "/" + op; }
     });
     LOAD
-    return $appLoad();
+    return Promise.all([$appLoad(),$appLoad()]);
 }
-const [a,b]=await Promise.all([session("a"),session("b")]);
+const sessions=[session("a"),session("b")];
+if(imports)throw Error("Import started on the session stack");
+const [[a,again],[b]]=await Promise.all(sessions);
+if(imports!==2||a===again)throw Error("Share one import per session and bind each call separately");
 if(await a.lookup() !== "begin/a/local/one/read/a/local/two/read" ||
    await b.lookup() !== "begin/b/local/one/read/b/local/two/read") throw Error("incorrect provider");
 let finish,started,observed;
@@ -145,6 +149,25 @@ await Bun.sleep(1);
 if(!observed?.aborted||calls.length!==1)throw Error("retired resource called a provider again");
 "#.replace("LOAD",&loader);
     crate::tests::run_js(&format!("{text}\n{check}"));
+    // A session whose app.ts imports no package loads it as late, and so does its data actor.
+    bound.facts.app_module.local_imports = false;
+    let actor = serde_json::json!({"dataActor": {"sources": ["other"]}});
+    for client in [None, Client::read(&actor, &root).unwrap()] {
+        bound.facts.app_module.client = client;
+        let loader = runtime(&bound).replace(
+            &format!("import({})", quote(&format!("/{}", m.asset_path))),
+            "(++imports,Promise.resolve({create:()=>({})}))",
+        );
+        crate::tests::run_js(&format!(
+            r#"let imports=0;
+const r=new EventTarget(),addEventListener=()=>{{}};
+{loader}
+const loads=[$appLoad('lookup'),$appLoad('lookup')];
+if(imports)throw Error('Import started on the session stack');
+await Promise.all(loads);
+if(imports!==1)throw Error('Share one import: '+imports);"#
+        ));
+    }
     let wrong = source.replace("\"begin\"", "123");
     fs::write(&app, &wrong).unwrap();
     let Err(Refused::App(why)) = prepare_with_direct(

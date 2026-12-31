@@ -4627,10 +4627,10 @@ dependencies = [
  "exact-style",
  "exact-style-api",
  "exact-toolchain",
+ "exact-web-readers",
  "exact-web-sdui",
  "icu_casemap",
  "icu_normalizer",
- "jobserver",
  "oxc_allocator",
  "oxc_ast",
  "oxc_parser",
@@ -5127,6 +5127,13 @@ name = "exact-web-motion"
 version = "0.1.0"
 dependencies = [
  "exact-motion",
+]
+
+[[package]]
+name = "exact-web-readers"
+version = "0.1.0"
+dependencies = [
+ "jobserver",
 ]
 
 [[package]]

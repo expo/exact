@@ -1362,7 +1362,7 @@ impl Hooks {
             ));
         }
         if self.change && self.routed {
-            hooks.listeners.push_str(&format!("function controlInside(n,run){{if(n._offer)run(n);for(const c of n.querySelectorAll('{targets}'))if(c._offer)run(c);}}"));
+            hooks.listeners.push_str(&format!("function controlInside(n,run){{if(n._offer)run(n);if(controlOffers.size)for(const c of n.querySelectorAll('{targets}'))if(c._offer)run(c);}}"));
         }
         hooks
     }

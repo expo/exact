@@ -207,6 +207,7 @@ pub(super) fn hooks(
     let mount = crate::projection::props::idref::field::mount(plan);
     row_hooks.hosted = mount.hosted;
     row_hooks.embedded = mount.embedded;
+    row_hooks.styled_markdown = mount.styled_markdown;
     row_hooks.pointer_fields = mount.pointer_fields;
     row_hooks.formats = events::selects_formats(plan);
     row_hooks.choices = events::chooses_several(plan);

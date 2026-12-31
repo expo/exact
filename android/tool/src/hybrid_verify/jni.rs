@@ -316,7 +316,7 @@ fn bridge_classes(
         ("ShareKt", share_required(plan), &[]),
         ("ShareStubKt", false, &[]),
         ("SharePicturesStubKt", false, &[]),
-        ("ShowFileKt", show_file_required(plan), &[]),
+        ("ShowFileKt", crate::lends_files(plan), &[]),
         ("ShowFileStubKt", false, &[]),
         ("LaunchQueueStubKt", false, &[]),
     ];
@@ -359,7 +359,7 @@ pub(crate) fn bridges(
     for (class, needed) in [
         (class, html || png),
         (sharing::CLASS, sharing::used(plan)),
-        (sharing::SHOWN_CLASS, show_file_required(plan)),
+        (sharing::SHOWN_CLASS, crate::lends_files(plan)),
     ] {
         if dex.contains(class) != needed {
             return Err(format!("{} DEX class {class}", fix(needed)));

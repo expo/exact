@@ -60,14 +60,27 @@ describe('an autofocus field that replaces the heading of its page takes the foc
   plain "/plain" render=client
 component App:
   state ready = false
+  state waiting = false
   action load:
     ready = !ready
+  action wait:
+    waiting = true
+  action dismiss:
+    ready = true
+    blur()
+  action dismissId(id: string):
+    ready = true
+    blur(id)
   action follow(url: string):
     ready = false
     nav = push(nav, url)
   view:
     column navigationKey=\`\${top(nav).id}\` navigate=follow:
       button "Load" press=load
+      button "Dismiss" press=dismiss
+      button "Wait" press=wait id="wait"
+      button "Dismiss heading" press=dismissId("loading")
+      button "Dismiss other" press=dismissId("wait")
       for visit in stack(nav) key=visit.id:
         column navigationKey=\`\${visit.id}\` inert=(visit.id != top(nav).id):
           header:
@@ -76,8 +89,10 @@ component App:
               link "Plain" href="/plain"
             elif ready:
               input aria-label="Reply" autofocus=(visit.name == "book")
+            elif waiting:
+              text "Waiting"
             else:
-              h1 "Loading"
+              h1 "Loading" id="loading"
           text \`Words of \${visit.name}\`
           button \`Other \${visit.name}\`
 `, cli, false, {client_shell: true});
@@ -133,6 +148,25 @@ component App:
         await load();
         await load();
         expect(await focused(), 'a second field').toBe('body');
+
+        for (const [button, target] of [['Dismiss', 'body'], ['Dismiss other', 'Reply'], ['Dismiss heading', 'body']]) {
+          await visit('Book');
+          await page.evaluate(clickQuietly, button);
+          expect(await page.getByLabel('Reply').isVisible()).toBe(true);
+          expect(await focused(), button).toBe(target);
+        }
+        for (const step of ['blur', 'remove']) {
+          await visit('Book');
+          await page.evaluate(step => {
+            const [load, , wait] = document.querySelectorAll('button');
+            if (step === 'blur') document.activeElement.blur();
+            else wait.click();
+            load.click();
+            return new Promise(resolve => requestAnimationFrame(resolve));
+          }, step);
+          expect(await page.getByLabel('Reply').isVisible()).toBe(true);
+          expect(await focused(), `${step} before the field arrives in the same task`).toBe('body');
+        }
 
         await visit('Plain');
         await load();
@@ -888,3 +922,52 @@ ${secret ? '      input type="password" autocomplete="new-password" aria-label="
     } finally { await browser.close(); }
   }, 60000);
 });
+
+test('a search field outside the panes keeps the next key while the arriving page is not mounted', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'exact-split-search-'));
+  let browser;
+  try {
+    const site = publishLiteral(dir, 'search', `routes nav:
+  home "/" split Home width=200 minWidth=350 render=client:
+    detail "/detail" Detail render=client
+component App:
+  state filter = ""
+  state saved = 0
+  action edit(value: string):
+    filter = value
+  action save:
+    saved = saved + 1
+  action submit:
+    nav = push(nav, "/detail")
+  view:
+    column:
+      input autofocus=true value=filter input=edit submit=submit blur=save aria-label="Search"
+      text \`\${saved}\` testId="saved"
+      if top(nav).name == "home":
+        main position="relative" height=400:
+          outlet
+component Home:
+  view:
+    text "Home"
+component Detail:
+  view:
+    text "Detail"
+`, webPublisher(process.env.EXACT_WEB_PUBLISHER), false, {client_shell: true});
+    browser = await suiteBrowser('chromium');
+    await inBrowser(browser, site, 'precommit', async ({page, open, errors}) => {
+      await open('/');
+      const search = page.getByLabel('Search');
+      await search.fill('a');
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(() => location.pathname === '/detail');
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      await page.keyboard.type('b');
+      expect(await search.inputValue()).toBe('ab');
+      expect(await page.getByTestId('saved').textContent()).toBe('1');
+      expect(errors).toEqual([]);
+    });
+  } finally {
+    await browser?.close();
+    rmSync(dir, {recursive: true, force: true});
+  }
+}, 120000);

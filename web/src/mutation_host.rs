@@ -696,6 +696,11 @@ pub(super) fn route_turn(
         runtime.patch("gates();", "routeGates();")?;
     }
     let commit = crate::routes::commit_body(plan, true);
+    // After patching, an explicit blur and the removal of a focused heading look alike.
+    let focus = pick(
+        crate::resource_heading::late_field(plan),
+        "if(r._routeLanded&&!r._routeLanded.fields&&r.getRootNode().activeElement!==r._routeLanded.node)r._routeLanded=null;",
+    );
     if plan.facts.route_options.slide {
         runtime.before("const saved=snapshot();", "slideFlush();")?;
     }
@@ -779,7 +784,7 @@ pub(super) fn route_turn(
         ("return {slots:read(),", snapshot),
         (
             "function commitView(){patch(r,prepared);}",
-            &format!("{paint}function commitView(){{{hold}{commit}}}"),
+            &format!("{paint}function commitView(){{{focus}{hold}{commit}}}"),
         ),
         (
             "restore(saved.slots);",

@@ -4,6 +4,49 @@ use exact_plan::{bytecode::Instruction, Opcode, StrId, TypesId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
+// Rows that look up an item by its value can compare the whole reply
+// repeatedly. An ordinary loop over the reply already has each item.
+pub(super) fn indexed_reply(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|binding| {
+        let mut ops =
+            exact_plan::bytecode::instructions(plan.code(binding.expr)).map(Result::unwrap);
+        ops.next().is_some_and(|i| i.op == Opcode::LoadResource)
+            && ops.next().is_some_and(|i| i.op == Opcode::LoadItem)
+            && crate::derive::row_offset(&mut ops).is_some()
+    })
+}
+
+// The second result says whether a scalar field needs a row read in this
+// subtree. A standalone scalar label can share the parent's record check.
+pub(super) fn resource_field(
+    plan: &Plan,
+    scope: &Scope,
+    id: u32,
+    key: usize,
+    callback: bool,
+) -> Option<(usize, bool)> {
+    use exact_plan::TypeKind::{Bool, List, Number, String};
+    let reply = &plan.resources[id as usize];
+    let ty = plan.type_(plan.field_type(reply.ty, key)?).kind;
+    if ty == List {
+        return Some((key, false));
+    }
+    if plan.facts.development
+        || callback
+        || !matches!(ty, String | Bool | Number)
+        || plan.type_(reply.ty).fields.len < 2
+        || !reply.each.is_empty()
+        || crate::resource::sources::platform(plan, reply)
+    {
+        return None;
+    }
+    let repeated = scope
+        .frame_region(0)
+        .is_some_and(|row| plan.region(row).kind == exact_plan::RegionKind::Each);
+    let surface = plan.str(reply.source) == exact_plan_analysis::surface_record::SOURCE;
+    (repeated || surface).then_some((key, !repeated))
+}
+
 // Equality and inequality against the same text change together.
 pub(super) fn compared_text(
     ops: &mut std::iter::Peekable<impl Iterator<Item = Instruction>>,

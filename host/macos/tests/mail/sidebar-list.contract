@@ -102,10 +102,17 @@ component Compose:
     button "Done" press=done testId="done"
 
 component Card(name: string):
+  state query = ""
+  state locked = false
+  action toggleBack:
+    locked = !locked
   action back:
     nav = back(nav)
   view:
-    button "Back" press=back testId="return"
+    column:
+      button "Back" disabled=locked press=back testId="return"
+      input bind=query aria-label="Notes" testId="notes"
+      button "Toggle Back" press=toggleBack testId="lock"
 
 component Collections:
   view:
