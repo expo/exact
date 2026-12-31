@@ -26,10 +26,11 @@ final class Observe: XCTestCase {
     tap("Export")
     XCTAssertTrue(app.staticTexts["All decks"].waitForExistence(timeout: 10))
     tap("First deck")
-    if UIDevice.current.userInterfaceIdiom == .pad {
-      tap("Details")
-      XCTAssertTrue(app.staticTexts["Details"].waitForExistence(timeout: 10))
-    }
+    let editor = app.navigationBars["Alpine"]
+    XCTAssertTrue(editor.waitForExistence(timeout: 10))
+    if !editor.buttons["Details"].exists { editor.buttons["More"].tap() }
+    tap("Details")
+    XCTAssertTrue(app.staticTexts["Details"].waitForExistence(timeout: 10))
     menu("Alpine", editable: true)
     tap("Duplicate")
     XCTAssertTrue(app.staticTexts["Copy a"].waitForExistence(timeout: 10))

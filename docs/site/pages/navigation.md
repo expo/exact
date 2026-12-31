@@ -178,7 +178,7 @@ header:
 
 While `saving` is true, Duplicate and Export stay available. When it becomes false, iOS adds Rename. For the two commands alone, replace the input with `h2 name`. Use an inline title. UIKit shows no menu on an expanded large title, so `exact check` refuses `h1` or `aria-level=1` in a standard header with a title menu. Keep the heading centered and any tab list outside the header.
 
-With `toolbarPlacement="editor"` or `"browser"` on the header, UIKit keeps even an `h1` inline. Tap the title at the leading edge for the menu. Buttons with `toolbarPlacement="center"` stay in the middle. On other hosts, use a button with a `popovertarget` that opens a menu.
+With `toolbarPlacement="editor"` or `"browser"` on the header, UIKit keeps even an `h1` inline. Tap the title at the leading edge for the menu. UIKit puts buttons with `toolbarPlacement="center"` in the middle when they fit and can move them to More when space is tight. On other hosts, use a button with a `popovertarget` that opens a menu.
 
 The other hosts refuse `toolbarPlacement="title"`. For an app that also runs there, [choose by platform](contract.md#use-another-file-on-one-platform), with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md). Give their `header` a heading, and put the field in the page:
 
