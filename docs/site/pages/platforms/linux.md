@@ -40,7 +40,7 @@ Follow [Install Exact](../start.md#install-exact). The `exact` command looks bes
 cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,wayland-desktop --bins
 ```
 
-The `linux` profile makes the presenters smaller, and an app with a smaller presenter opens sooner the first time it runs. The `wayland-desktop` feature lets a [plain app draw its own window](#run-and-build-the-app) and adds about 2 MB to every app you build. Leave it out if your apps open in GTK windows.
+The `linux` profile keeps the presenters small, and compiles for speed what a page waits for while it opens. The `wayland-desktop` feature lets a [plain app draw its own window](#run-and-build-the-app) and adds about 2 MB to every app you build. Leave it out if your apps open in GTK windows.
 
 `exact setup` then reports `linux ready`. Until then it reports `linux unavailable` and names the presenter it is missing, such as `exact-linux-desktop`. On a computer other than Linux x86-64, it reports that Linux builds need one. Apps that use optional Linux capabilities such as collections or accounts need the matching Cargo features from [host/linux/Cargo.toml](https://github.com/expo/exact/blob/main/host/linux/Cargo.toml).
 
