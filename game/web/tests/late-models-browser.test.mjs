@@ -421,14 +421,23 @@ test('a conversion ends when it takes too long, or when a later request takes it
     await choose('blue.glb', model);
     await answers('shown');
     await draws('blue');
+  });
+});
+
+test('a conversion ends with the session of its canvas', async () => {
+  await opened(app, async ({ page, choose, press, answers }) => {
     await page.route('**/convert-worker.mjs', route => route.fulfill({ contentType: 'text/javascript', body: 'postMessage({ ready: true }); for (;;);' }));
-    await choose('blue.glb', model);
-    for (const end = Date.now() + 10_000; Date.now() < end && !converting();) await Bun.sleep(20);
-    expect(converting()).toBe(1);
+    // Well before the 30 s that a conversion may take.
+    const converts = async count => {
+      const converting = () => page.workers().filter(worker => worker.url().endsWith('/convert-worker.mjs')).length;
+      for (const end = Date.now() + 10_000; Date.now() < end && converting() !== count;) await Bun.sleep(20);
+      expect(converting()).toBe(count);
+    };
+    await choose('blue.glb', grid(1));
+    await converts(1);
     await press('leave');
     await answers('refused', 'the canvas left the page');
-    for (const end = Date.now() + 10_000; Date.now() < end && converting();) await Bun.sleep(20);
-    expect(converting()).toBe(0);
+    await converts(0);
   });
 });
 
