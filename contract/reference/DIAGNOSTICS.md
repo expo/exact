@@ -4532,7 +4532,7 @@ component A:
 ```
 
 ```text
-4:5 [type-set-selection-range] `setSelectionRange("id", start, end)` or `setSelectionRange("id", start, end, "backward")`: the node's `id`, the UTF-16 offsets, and optionally `forward`, `backward` or `none`. `then=action` comes last
+4:5 [type-set-selection-range] Use `setSelectionRange("id", start, end)` with UTF-16 offsets. An optional direction is `"forward"`, `"backward"` or `"none"`. For a textarea caret on iOS and macOS, give equal offsets and use `affinity="upstream"` or `affinity="downstream"` in place of the direction. Put `then=action` last.
 ```
 
 ### `type-shape-recursive`

@@ -2711,7 +2711,7 @@ A host can accept a command and do nothing. For example, [`haptic`](interactions
 
 In a list, the field of every row can have the same `id`. On the web, iOS, macOS and Android, a command from an action of a row then takes the field in that row. On Linux and Windows, give each field its own `id`, for example ``id=`note-${note.id}` ``.
 
-To restore the caret at the beginning of a wrapped word after closing an annotation, call `focus("note")` and then `setSelectionRange("note", start, start, affinity="downstream")`. To restore the side the person chose, save `e.selectionAffinity` from the text area's `selectionchange` handler along with `e.selectionStart`. When the event reports `"automatic"`, omit the option. Omit the direction and use the same nonnegative UTF-16 offset twice.
+To restore the caret at the beginning of a wrapped word after closing an annotation, call `focus("note")` and then `setSelectionRange("note", start, start, affinity="downstream")`. To restore the side the person chose, save `e.selectionAffinity` from the text area's `selectionchange` handler along with `e.selectionStart`. On iOS, an `input` event always reports `"automatic"`. When the event reports `"automatic"`, omit the option. Omit the direction and use the same nonnegative UTF-16 offset twice.
 
 With `affinity`, the two numbers must match before conversion or clamping. If they differ at run time, even for `1.2` and `1.8`, `then=` reports `"unavailable"` before the host checks for marked text. A valid request during composition returns `"composing"`. Equal offsets follow the usual conversion for that host. Both discard the fractional part and clamp to the text length. For `-1`, iOS uses zero and macOS converts to an unsigned 32-bit value, placing the caret at the end.
 

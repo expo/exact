@@ -912,8 +912,19 @@ struct TextAreaProbeMain {
           check(host.selections.last?.2.hasPrefix("6 6 \(side) change") == true, "missing \(side)")
           return rect
         }
+        var requests = host.caretRequests
+        send(range(5, 5))
+        let move = host.caretRequests - requests
         let upper = place(3)
+        view.typingAttributes[.foregroundColor] = UIColor.systemPink
+        requests = host.caretRequests
         let lower = place(4)
+        // A caret that passed through the start of the text would scroll the page there.
+        requests = host.caretRequests - requests
+        check(requests == move, "a line change reported \(requests) carets, a move \(move)")
+        check(
+          view.typingAttributes[.foregroundColor] as? UIColor == .systemPink,
+          "a line change lost the typing style")
         check(upper.minY < lower.minY && upper.minX > lower.minX, "wrap \(upper) \(lower)")
         s.hints[id]!.editor_events = 0
         view.font = font

@@ -707,6 +707,7 @@ fn only_apple_editors_choose_a_line_at_a_wrap() {
   action restore:
     focus("note")
     setSelectionRange("note", 6, 6, affinity="upstream")
+    setSelectionRange("note", 6, 6, affinity="downstream")
   view:
     column:
       textarea id="note" bind=draft aria-label="Note"
@@ -719,7 +720,7 @@ fn only_apple_editors_choose_a_line_at_a_wrap() {
         } else {
             assert_eq!(
                 diagnostic_sites(&out, "affinity"),
-                [("app.contract", 5)],
+                [("app.contract", 5), ("app.contract", 6)],
                 "{host}"
             );
         }

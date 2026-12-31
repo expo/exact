@@ -65,13 +65,19 @@ extension SessionView {
         }
         return false
       }
-      // UIKit ignores a new affinity when the endpoints match the old selection.
-      if area.selectedTextRange?.isEmpty == true,
-        area.selectedRange.location == area.offset(from: area.beginningOfDocument, to: a)
-      {
+      let offset = area.offset(from: area.beginningOfDocument, to: a)
+      let stays = area.selectedRange == NSRange(location: offset, length: 0)
+      let typing = area.typingAttributes
+      if stays {
+        // UIKit ignores a new affinity when the endpoints match the old selection, so clear that.
+        // The delegate would follow the cleared caret to the start of the text.
+        let delegate = area.delegate
+        area.delegate = nil
         area.selectedTextRange = nil
+        area.delegate = delegate
       }
       area.selectedTextRange = caret
+      if stays { area.typingAttributes = typing }
       // A change of line alone need not call the selection delegate.
       textAreaSelections.observe(field)
     }
