@@ -939,3 +939,55 @@ fn chained_callbacks_reuse_the_final_size_while_the_result_is_shared() {
         }
     }
 }
+
+#[test]
+fn retention_replaces_nested_numbers_and_shares_the_clean_prefix_and_suffix() {
+    use exact_core_eval::{one_nan, same, ONE_NAN};
+    let dirty = Value::Number(f64::from_bits(0xfff8_0000_0000_0001));
+    let clean = Value::list(vec![
+        Value::Number(-0.),
+        Value::Number(f64::from_bits(ONE_NAN)),
+    ]);
+    let nested = Value::some(Value::some(Value::record(vec![
+        clean.clone(),
+        dirty.clone(),
+    ])));
+    let original = Value::list(vec![
+        clean.clone(),
+        nested,
+        clean.clone(),
+        dirty,
+        clean.clone(),
+    ]);
+    let normalized = one_nan(original);
+    let expected = Value::Number(f64::from_bits(ONE_NAN));
+    let Value::List(items) = &normalized else {
+        panic!()
+    };
+    for i in [0, 2, 4] {
+        assert!(same(&items[i], &clean));
+    }
+    let child = Value::some(Value::some(Value::record(vec![clean, expected.clone()])));
+    assert!(equivalent(&items[1], &child));
+    assert!(same(&items[3], &expected));
+    assert!(same(&normalized, &one_nan(normalized.clone())));
+}
+
+#[test]
+fn scratch_releases_a_new_list_after_each_binding() {
+    let (plan, slot, _) = test_plan();
+    let mut wire = Asm::new();
+    for _ in 0..64 {
+        wire.load_slot(slot);
+    }
+    wire.list(64);
+    let steps = lower(&wire.finish()).unwrap();
+    let mut scratch = Scratch::default();
+    let mut scope = TestScope::new(vec![Value::Number(-0.)]);
+    for run in [Scratch::run, Scratch::run_retained] {
+        let Value::List(items) = run(&mut scratch, &steps, &plan, &mut scope).unwrap() else {
+            panic!()
+        };
+        assert_eq!(exact_plan::Items::strong_count(&items), 1);
+    }
+}

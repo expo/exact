@@ -7,7 +7,8 @@
 #[cfg(exact_native)]
 use exact_engine_api::InsetViewport;
 use exact_engine_api::{
-    Engine, Event, FailureKind, KeptAnswers, Reply, SafeAreaInsets, ScrollMotion, Verdict, Viewport,
+    Engine, Event, FailureKind, KeptAnswers, Reply, SafeAreaInsets, ScrollMotion, ScrollPosition,
+    Verdict, Viewport,
 };
 use exact_loader::Loader;
 use exact_route::loc::is_web_url;
@@ -1149,7 +1150,11 @@ impl Session {
         let event = Event::Scroll {
             node,
             motion: ScrollMotion::Offset(offset),
-            position: None,
+            // The engine replaces the maximum with its own.
+            position: Some(ScrollPosition {
+                offset,
+                maximum: offset,
+            }),
         };
         self.post_one(event, now_ms)
     }

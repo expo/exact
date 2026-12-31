@@ -2133,6 +2133,7 @@ dependencies = [
  "libc",
  "serde_json",
  "tempfile",
+ "toml",
  "ureq",
  "url",
 ]
@@ -3665,6 +3666,7 @@ dependencies = [
  "sha1",
  "sha2 0.10.9",
  "tempfile",
+ "zune-jpeg",
 ]
 
 [[package]]
