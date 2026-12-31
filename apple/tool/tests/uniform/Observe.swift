@@ -116,6 +116,7 @@ final class UniformTests: XCTestCase {
   /// The colour of a shape goes through those between.
   func turns() throws {
     try expect("Turning", "ff0000", "at first")
+    try expect("Kept", "804080", "in a picture")
     app.buttons["turn"].tap()
     let end = Date(timeIntervalSinceNow: 10)
     var seen: [String] = []
@@ -123,6 +124,7 @@ final class UniformTests: XCTestCase {
     let between = seen.filter { $0 != "ff0000" && $0 != "0000ff" }
     XCTAssertFalse(between.isEmpty, "\(seen)")
     XCTAssertEqual(seen.last, "0000ff", "\(seen)")
+    try expect("Kept", "804080", "in a picture whose new source does not load")
   }
 
   /// A list with many groups has the card of each, and one line between two rows.
