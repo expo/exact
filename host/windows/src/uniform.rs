@@ -290,13 +290,6 @@ impl Uniform {
                 .collect(),
         };
         let again = new || self.made.as_ref() != Some(&made);
-        let meta = host.companion().nodes.iter();
-        // The button of a menu has the facts of a popover too, and belongs to the page.
-        let layers = meta.filter(|(node, meta)| {
-            meta.popover.is_some() && host.companion().menu_root(**node)
-                || meta.semantic_tag.as_deref() == Some("dialog")
-        });
-        let layers: Vec<u32> = layers.map(|(node, _)| *node).collect();
         let nodes = host.companion().nodes.keys();
         let nodes = nodes.filter(|node| scene.item(**node).is_some());
         let faded = nodes.map(|node| (*node, opacity(*node, None)));
@@ -307,7 +300,7 @@ impl Uniform {
         looks.extend(&self.turned.played);
         looks.sort_by_key(|look| look.node);
         let known = uniform::Known {
-            layers: &layers,
+            layers: &host.apart(),
             moving: &[],
             links: &made.links,
             faded: &faded,
