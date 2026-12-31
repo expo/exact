@@ -6,7 +6,7 @@ routes nav:
   tab home "/":
     item "/item/:id":
       part "/item/:id/part/:part"
-  find "/find" ?id: string identity
+  find "/find" ?id: string identity & z: string identity
 
 component App:
   state text = "a b%2Fc?d%e"
@@ -23,7 +23,7 @@ component App:
   action pushItem:
     nav = push(nav, path("item", text))
   action findItem:
-    nav = push(nav, path("find", id=text))
+    nav = push(nav, path("find", z="1", id=text))
   action pushNumber:
     nav = push(nav, path("part", n, n * 2))
   action pushEmpty:
@@ -112,20 +112,20 @@ test "queries and canonical locations":
 test "slash belongs in a query":
   tap "slash"
   tap "find"
-  expect text "url" == "/find?id=a%2Fb"
+  expect text "url" == "/find?id=a%2Fb&z=1"
   tap "push-item"
-  expect text "url" == "/find?id=a%2Fb"
+  expect text "url" == "/find?id=a%2Fb&z=1"
 
 test "backslash belongs in a query":
   tap "backslash"
   tap "find"
-  expect text "url" == "/find?id=a%5Cb"
+  expect text "url" == "/find?id=a%5Cb&z=1"
   tap "push-item"
-  expect text "url" == "/find?id=a%5Cb"
+  expect text "url" == "/find?id=a%5Cb&z=1"
 
 test "nul belongs in a query":
   tap "nul"
   tap "find"
-  expect text "url" == "/find?id=a%00b"
+  expect text "url" == "/find?id=a%00b&z=1"
   tap "push-item"
-  expect text "url" == "/find?id=a%00b"
+  expect text "url" == "/find?id=a%00b&z=1"

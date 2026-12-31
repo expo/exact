@@ -715,14 +715,7 @@
     {
       "table": "interview",
       "location": "/post/a%2Fb",
-      "expected": {
-        "name": "notfound",
-        "params": {
-          "person": "",
-          "post": "",
-          "question": ""
-        }
-      }
+      "expected": null
     },
     {
       "table": "interview",

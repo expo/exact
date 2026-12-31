@@ -756,7 +756,12 @@ fn path_errors_identify_names_and_ordered_parameters_without_changing_validation
         assert_eq!(error.message, message);
     }
     let index = table.pattern_index(|| {});
+    let checked = CheckedTable::new(table.clone(), true).unwrap();
+    assert_eq!(checked.matches("/unknown/a%2Fb").unwrap().name, "notfound");
     for url in ["/item/a%2Fb", "/item/a%5cb", "/item/a%00b"] {
+        assert!(table.matches(url).is_none());
+        assert!(Router::launch(&table, url).1.is_some());
+        assert!(checked.launch(url, false).1.is_some());
         assert!(table.matches_pattern(url).is_none());
         assert_eq!(index.lookup(url, || {}), None);
     }

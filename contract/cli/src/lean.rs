@@ -962,10 +962,15 @@ impl Emitter<'_> {
                 let n = args.partition_point(|a| !matches!(a, Expr::NamedArg(..)));
                 let positional = list(&args[..n], |arg| self.expr(arg))?;
                 let mut parts = vec![format!(r#"(.call "path" {positional})"#)];
-                for (i, arg) in args[n..].iter().enumerate() {
+                let mut named = Vec::new();
+                for arg in &args[n..] {
                     let Expr::NamedArg(key, value, _) = arg else {
                         return Err(refuse("expected a named query argument", arg.span()));
                     };
+                    named.push((key, value));
+                }
+                named.sort_by_key(|&(key, _)| key);
+                for (i, (key, value)) in named.into_iter().enumerate() {
                     let sep = if i == 0 { '?' } else { '&' };
                     parts.push(format!("(.str {})", string(&format!("{sep}{key}="))));
                     parts.push(format!(

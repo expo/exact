@@ -24,6 +24,20 @@ fn valid_capture(segment: &str) -> bool {
     }
 }
 
+// A malformed capture can only reach us through an escape in a canonical
+// path. Retry by shape on that miss so notfound only takes unmatched URLs.
+fn refused_capture(url: &str, matches_shape: impl FnOnce(&[&str]) -> bool) -> bool {
+    let path = url.split('?').next().unwrap_or(url);
+    path.contains('%')
+        && !path.ends_with('/')
+        && with_segments(path, |parts| {
+            parts
+                .iter()
+                .any(|part| part.contains('%') && !valid_capture(part))
+                && matches_shape(parts)
+        })
+}
+
 impl Route {
     /// Path captures in argument order, before checking for duplicate names.
     pub fn captures(&self) -> impl Iterator<Item = &str> {
@@ -195,7 +209,7 @@ impl Table {
 
     pub(crate) fn matches_any_canonical(&self, url: &str) -> bool {
         self.match_pattern_index_only(url, &mut || {}).is_some()
-            || self.routes.iter().any(|r| r.notfound)
+            || self.fallback_index(url, &mut || {}).is_some()
     }
 
     pub(crate) fn match_index_with(
@@ -204,14 +218,20 @@ impl Table {
         visit: &mut impl FnMut(),
     ) -> Option<(usize, Params)> {
         self.match_pattern_index(url, visit).or_else(|| {
-            self.routes
-                .iter()
-                .position(|r| {
-                    visit();
-                    r.notfound
-                })
+            self.fallback_index(url, visit)
                 .map(|i| (i, self.empty_params()))
         })
+    }
+
+    fn fallback_index(&self, url: &str, visit: &mut impl FnMut()) -> Option<usize> {
+        let index = self.routes.iter().position(|r| {
+            visit();
+            r.notfound
+        })?;
+        (!refused_capture(url, |parts| {
+            self.match_parts_index(parts, visit, true).is_some()
+        }))
+        .then_some(index)
     }
 
     pub(crate) fn match_pattern_index(
@@ -224,7 +244,7 @@ impl Table {
             return None;
         }
         with_segments(path, |parts| {
-            let idx = self.match_parts_index(parts, visit)?;
+            let idx = self.match_parts_index(parts, visit, false)?;
             let pattern = crate::location::canonical_cow(&self.routes[idx].pattern);
             let params = with_segments(&pattern, |pat_parts| {
                 bind(self.empty_params(), pat_parts, parts)
@@ -242,10 +262,15 @@ impl Table {
         if path != "/" && path.ends_with('/') {
             return None;
         }
-        with_segments(path, |parts| self.match_parts_index(parts, visit))
+        with_segments(path, |parts| self.match_parts_index(parts, visit, false))
     }
 
-    fn match_parts_index(&self, parts: &[&str], visit: &mut impl FnMut()) -> Option<usize> {
+    fn match_parts_index(
+        &self,
+        parts: &[&str],
+        visit: &mut impl FnMut(),
+        shape_only: bool,
+    ) -> Option<usize> {
         for (i, route) in self.routes.iter().enumerate() {
             visit();
             if route.notfound {
@@ -271,6 +296,9 @@ impl Table {
                 pat_parts.len() == parts.len()
                     && pat_parts.iter().zip(parts).all(|(segment, value)| {
                         if segment.starts_with(':') {
+                            if shape_only {
+                                return !value.is_empty();
+                            }
                             if !valid_capture(value) {
                                 return false;
                             }
@@ -698,6 +726,14 @@ impl LaunchIndex {
         fallback
             .then(|| self.patterns.fallback())
             .flatten()
+            .filter(|_| {
+                !refused_capture(url, |parts| {
+                    self.patterns
+                        .patterns
+                        .first_unconstrained(parts, &mut visit, true)
+                        .is_some()
+                })
+            })
             .map(|i| (i, self.params.clone()))
     }
 
@@ -920,14 +956,19 @@ fn is_shadowed(patterns: &Patterns, parts: &[&str], allowed: Option<&[String]>) 
         return patterns.first(parts, &mut || {}).is_some();
     }
     let Some(allowed) = allowed else {
-        return patterns.first_unconstrained(parts, &mut || {}).is_some();
+        return patterns
+            .first_unconstrained(parts, &mut || {}, false)
+            .is_some();
     };
     let canon_values = canonical_allowed_set(allowed);
     if canon_values.is_empty() {
         // Empty closed domain matches zero URLs; it is unreachable, not shadowed by an earlier route.
         return false;
     }
-    if patterns.first_unconstrained(parts, &mut || {}).is_some() {
+    if patterns
+        .first_unconstrained(parts, &mut || {}, false)
+        .is_some()
+    {
         return true;
     }
     // Check whether every concrete path in the finite Cartesian product is already matched.
@@ -1076,11 +1117,16 @@ impl Patterns {
         if self.has_constrained {
             return self.first_constrained(parts, visit);
         }
-        self.first_unconstrained(parts, visit)
+        self.first_unconstrained(parts, visit, false)
     }
 
     // A pattern's :name cannot be a literal edge, so this also checks shadowing.
-    fn first_unconstrained(&self, parts: &[&str], visit: &mut impl FnMut()) -> Option<usize> {
+    fn first_unconstrained(
+        &self,
+        parts: &[&str],
+        visit: &mut impl FnMut(),
+        shape_only: bool,
+    ) -> Option<usize> {
         let mut stack = [(0u32, 0u32); 8];
         let mut sp = 0usize;
         let mut overflow = Vec::new();
@@ -1090,7 +1136,13 @@ impl Patterns {
             visit();
             let node = &self.nodes[current];
             if let Some(&head) = parts.get(depth) {
-                let param = node.parameter.filter(|_| valid_capture(head));
+                let param = node.parameter.filter(|_| {
+                    if shape_only {
+                        !head.is_empty()
+                    } else {
+                        valid_capture(head)
+                    }
+                });
                 let lit = node.get_literal(head);
                 match (lit, param) {
                     (Some(lit_child), Some(param_child)) => {
@@ -1117,6 +1169,12 @@ impl Patterns {
                     }
                     (None, None) => {}
                 }
+            } else if shape_only && node.constrained.is_some() {
+                return node
+                    .constrained
+                    .as_ref()?
+                    .first()
+                    .map(|(row, _)| *row as usize);
             } else if let Some(row) = node.row {
                 let row = row as usize;
                 first = Some(first.map_or(row, |best| best.min(row)));
