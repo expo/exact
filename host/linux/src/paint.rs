@@ -69,7 +69,9 @@ pub use posed::Pose;
 pub(crate) use slider::slider_track;
 #[cfg(feature = "slider")]
 pub use slider::Suggestions;
-use solid::{corners, solid};
+#[cfg(feature = "drawn-elsewhere")]
+use solid::hide;
+use solid::{boxed, corners, solid};
 pub(crate) use words::field_value;
 #[cfg(test)]
 use words::wrapped_for_paint;
@@ -859,16 +861,23 @@ fn node<'scene, const HARDWARE: bool>(
     // A box that is drawn elsewhere still clips what is in it. That of a control is drawn here.
     let clips = cfg!(feature = "drawn-elsewhere") && native.composes();
     let own = fill.filter(|_| !navigation.transparent(id) && (!moving || clips));
+    #[cfg(feature = "drawn-elsewhere")]
+    let (mut box_shows, mut hides) = (false, false);
     if let Some(p) = own {
         let mut paint = palette.resolve(snapshot, id, *p);
         radii = corners(&paint);
         paint.background_light = change.background.unwrap_or(paint.background_light);
         widths = [paint.top, paint.right, paint.bottom, paint.left].map(pixel);
+        #[cfg(feature = "drawn-elsewhere")]
+        {
+            box_shows = paint.background_light & 255 != 0 || widths != [0; 4];
+            hides = alpha == 255 && paint.background_light & 255 == 255;
+        }
         if cfg!(feature = "smooth-pictures") && picture.is_some() && widths == [0; 4] {
             background = paint.background_light;
         } else if moving && !(clips && kind.drawn_by_role()) {
             #[cfg(feature = "drawn-elsewhere")]
-            if alpha == 255 && paint.background_light & 255 == 255 {
+            if hides {
                 hide::<HARDWARE>(&mut out.frame, (rect, radii), from.clip, batch, native);
             }
         } else {
@@ -881,6 +890,17 @@ fn node<'scene, const HARDWARE: bool>(
                 batch,
                 native,
             );
+        }
+    }
+    #[cfg(feature = "drawn-elsewhere")]
+    if clips && alpha != 0 {
+        #[cfg(feature = "poses")]
+        let upright = !from.posed;
+        #[cfg(not(feature = "poses"))]
+        let upright = true;
+        // A plain box shows nothing itself.
+        if upright && (box_shows || !matches!(kind, Kind::Box | Kind::Pressable | Kind::Scroll)) {
+            native.shows(id, kind, rect.intersect(from.clip.rect), hides);
         }
     }
     if kind == Kind::Box
@@ -1416,71 +1436,6 @@ fn caption<const HARDWARE: bool>(
         flush::<HARDWARE>(frame, batch);
     }
     frame.text(line, x, y, scale, clip, rgba);
-}
-
-/// Takes away what is under a box that is drawn elsewhere, below the frame.
-#[cfg(feature = "drawn-elsewhere")]
-fn hide<const HARDWARE: bool>(
-    frame: &mut Frame,
-    (rect, radii): (Rect, Radii),
-    clip: Clip,
-    batch: &mut Option<&mut Vec<Quad>>,
-    native: &mut impl Native,
-) {
-    let grid = native.grid();
-    let (area, clip) = (grid.rect(rect), grid.clip(clip));
-    let seen = area.intersect(clip.rect).intersect(frame.bounds());
-    if seen.is_empty() {
-        return;
-    }
-    let mut quads = batch.iter().flat_map(|quads| quads.iter());
-    let waits = quads.any(|quad| !quad.rect.intersect(quad.clip).intersect(seen).is_empty());
-    if waits || native.waits(seen) {
-        finish::<HARDWARE>(frame, batch, native);
-    }
-    if frame.drawn.has(seen) {
-        frame.clear(area, grid.radii(radii), clip);
-    }
-}
-
-fn boxed<const HARDWARE: bool>(
-    frame: &mut Frame,
-    paint: &Paint,
-    (rect, radii, widths): (Rect, Radii, [i32; 4]),
-    clip: Clip,
-    alpha: u32,
-    batch: &mut Option<&mut Vec<Quad>>,
-    native: &mut impl Native,
-) {
-    let grid = native.grid();
-    let area = grid.rect(rect);
-    let corners = grid.radii(radii);
-    let clip = grid.clip(clip);
-    let rgba = faded(paint.background_light, alpha);
-    if let Some(quads) = batch {
-        let handled = if widths == [0; 4] {
-            rgba & 255 == 0 || solid(quads, area, corners, clip, rgba)
-        } else {
-            area.intersect(clip.rect).is_empty()
-        };
-        if handled {
-            return;
-        }
-        finish::<HARDWARE>(frame, batch, native);
-    }
-    if widths == [0; 4] {
-        frame.fill(area, corners, clip, rgba);
-    } else {
-        let colours = [
-            paint.top_light,
-            paint.right_light,
-            paint.bottom_light,
-            paint.left_light,
-        ]
-        .map(|colour| faded(colour, alpha));
-        let widths = grid.widths(rect, widths);
-        frame.bordered(area, corners, rgba, widths, colours, clip);
-    }
 }
 
 #[cfg(test)]

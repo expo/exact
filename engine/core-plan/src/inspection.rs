@@ -1255,6 +1255,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     });
                 }
             }
+            // The check of drawings above has named a transition inside an SVG.
+            #[cfg(not(exact_core_no_std))]
+            let apple = apple && !sites::in_svg(&n);
             if apple && !visibility::apple_transition(p, &n, &b, || apple_visibility(node_id)) {
                 mark(location, "value.style.transition", true);
             }

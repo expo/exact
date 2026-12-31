@@ -15,14 +15,14 @@ component App:
         scroll id="rail" testId="rail" width="28%":
           text "Shelf" height=500
         column position="relative" flex=1 min-width=0:
-          list id="books" testId="books" listStyle="inset-grouped" flex=1 min-height=0:
+          list id=(step == 0 ? "books" : "detail-books") testId="books" listStyle="inset-grouped" flex=1 min-height=0:
             section:
               for n in range(20) key=n:
                 row:
                   text `Book ${n}`
           if step != 4:
             column testId="review" position="absolute" left=0 right=0 bottom=0 padding=12 display=(step == 3 ? "none" : "flex"):
-              -exact-scroll-content-inset="bottom #books 8px"
+              -exact-scroll-content-inset=(step == 0 ? "bottom #books 8px" : "bottom #detail-books 8px")
               text "Review your selection" font-size=(step == 2 ? 32 : 16)
               if step == 0:
                 text "Continue"
@@ -154,5 +154,49 @@ component App:
         assert_eq!((policy.content_bottom, policy.vertical_bottom), (48., 48.));
         let terms = engine.scroll_terms(scene.header.revision, list).unwrap();
         assert_eq!(terms.keyboard.bottom, 0.);
+    }
+}
+
+#[test]
+fn switching_a_mounted_bar_releases_its_previous_sibling() {
+    let plan = compile(
+        r##"
+component App:
+  state compact = true
+  action toggle:
+    compact = !compact
+  view:
+    column position="relative" height=330:
+      button "Toggle" press=toggle testId="toggle"
+      scroll id="books" testId="books" flex=1 -exact-scroll-content-inset="3px"
+      scroll id="detail-books" testId="detail" flex=1
+      column testId="bar" position="absolute" bottom=0 height=40:
+        -exact-scroll-content-inset=(compact ? "bottom #books 8px" : "bottom #detail-books 8px")
+        text "Review"
+"##,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(402., 874.).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let books = node_id(&mut engine, "books");
+    let detail = node_id(&mut engine, "detail");
+    let bar = node_id(&mut engine, "bar");
+    let node = node_id(&mut engine, "toggle");
+    for compact in [false, true] {
+        engine.post(exact_engine_api::Event::Press { node });
+        assert_eq!(engine.run(), Verdict::Accepted);
+        sync_snapshot(&mut engine, &mut scene);
+        assert_eq!(node_id(&mut engine, "bar"), bar);
+        let edges = |id| {
+            scene
+                .row::<ScrollPolicy>(id)
+                .map(|(p, _)| (p.content_bottom, p.vertical_bottom))
+        };
+        assert_eq!(
+            edges(books),
+            Some(if compact { (51., 40.) } else { (3., 0.) })
+        );
+        assert_eq!(edges(detail), (!compact).then_some((48., 40.)));
     }
 }

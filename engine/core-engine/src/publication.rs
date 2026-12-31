@@ -403,6 +403,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             paint.as_ref(),
             presentation,
         )?;
+        #[cfg(all(exact_native, feature = "uniform"))]
+        self.spinner_ink(core, sides, node, kind, row);
         #[cfg(exact_native)]
         if let Some(owner) = paint.as_ref().and_then(|p| p.press_owner) {
             self.place_press(sides, node, core, row.id, owner);

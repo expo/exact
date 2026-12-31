@@ -668,6 +668,15 @@ component Deck:
     };
     assert_eq!(look("ios"), (true, 3, false));
     assert_eq!(look("macos"), (false, 1, true));
+    for style in ["plain", "sidebar"] {
+        let label = source(style).replace("header:", r#"header margin-inline="-exact-card":"#);
+        std::fs::write(&path, label).unwrap();
+        let errors = contract::compile_path_ported_for_target(&path, "macos")
+            .err()
+            .expect("only grouped cards supply label margins");
+        assert_eq!(errors[0].id, "lower-grouped-list", "{style}");
+        assert!(errors[0].message.contains("-exact-card"), "{errors:?}");
+    }
     for host in ["web", "android", "linux", "windows"] {
         assert!(compile("sidebar", host).is_err(), "{host}");
         assert!(compile("inset-grouped", host).is_ok(), "{host}");

@@ -232,3 +232,20 @@ fn a_uniform_windows_app_has_its_own_program_and_the_same_motion() {
         }
     }
 }
+
+#[test]
+fn a_uniform_windows_app_may_have_a_canvas() {
+    let files: Files = &[
+        (
+            "app.contract",
+            b"component App:\n  view:\n    canvas surface=meter() width=100 height=48 aria-label=\"Level\"\n",
+        ),
+        (
+            "app.json",
+            br#"{"app":{"id":"org.exact.meter","name":"Meter"},"renderer":"uniform","surfaces":{"meter":"meter_view::Meter"}}"#,
+        ),
+    ];
+    let found = run("exact check windows", files).0.findings;
+    let found: Vec<_> = found.iter().map(|f| f.message.as_str()).collect();
+    assert_eq!(found, [""; 0]);
+}
