@@ -7090,6 +7090,10 @@
     [
       "url-result",
       81
+    ],
+    [
+      "beforeunload",
+      82
     ]
   ],
   "geometry_events": [

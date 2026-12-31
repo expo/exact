@@ -1475,3 +1475,14 @@ fn focused_lists_paste_cards() {
         );
     }
 }
+
+#[test]
+#[ignore = "asks a running AppKit window to close and its app to quit"]
+fn beforeunload_reviews_close_and_quit() {
+    exercise_list_fixture(
+        false,
+        "Unload",
+        include_str!("unload.contract"),
+        include_str!("UnloadWindow.swift"),
+    );
+}

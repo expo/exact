@@ -137,7 +137,7 @@ macro_rules! selection_flags {
             /// host then keeps the host it builds when an edit uses another feature. A store
             /// compiles for its plan.
             pub(crate) fn widen(&mut self, config: &MacosAppConfig) -> bool {
-                if config.store {
+                if config.store || self.archive_plan.mac_before_unload {
                     return false;
                 }
                 let host = dynamic_dev_selection(&config.minimum_os);
@@ -364,6 +364,7 @@ selection_flags! {
         mac_characters: true derived(base.character_ranges),
         event_facts: true derived(base.event_facts),
         mac_show_file: false [shown] from exact_core_plan::show_file_required(plan),
+        mac_before_unload: false [input, standard_library] from handles(plan, &[EventKind::Beforeunload]),
         mac_text_export: false [shown] from exact_core_plan::text_export_required(plan),
         document_commands: false from exact_core_link::reader::selected(plan)
             && exact_core_plan::document_commands_required(plan),
@@ -705,6 +706,7 @@ selection_flags! {
         indicator_flash: true from exact_core_plan::calls_command(plan, "flashScrollIndicators"),
         reveal: true from exact_core_link::plan_uses_element_scroll(plan)
             || exact_core_plan::lists::uses_selection(plan),
+        cancel_close: false => "macDefersQuit" from exact_core_plan::calls_command(plan, "cancelClose"),
         window_commands: true from exact_core_link::plan_uses_window_commands(plan),
         page_zoom: true from uses_page_zoom(plan),
         nav_chrome: true [hint] => "macosHasNavChrome" from selection::navigation_controls(plan)
@@ -1406,6 +1408,7 @@ pub(crate) fn select_with_modules(
     // Every selected entry must accept a WorkerSession. Companions with
     // direct engine access stay on the ordinary captured session.
     s.worker_engine = config.worker_engine
+        && !s.archive_plan.mac_before_unload
         && !matches!(session, Session::Origin | Session::Account)
         && !widget_values
         && plan.module_events.is_empty()

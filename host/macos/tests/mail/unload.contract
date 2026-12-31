@@ -1,0 +1,28 @@
+component App:
+  state leaving = false
+  state dirty = true
+  state saving = false
+  task pending when saving:
+    after(50, finish)
+  action before:
+    if dirty:
+      leaving = true
+      preventDefault()
+  action stay:
+    leaving = false
+    cancelClose()
+  action submit:
+    saving = true
+  action finish:
+    saving = false
+    leaving = false
+    close()
+  action save:
+    dirty = false
+  view:
+    column beforeunload=before:
+      if leaving:
+        button "Stay" testId="stay" press=stay
+        button "Save and quit" testId="finish" press=submit
+      else:
+        button "Save" testId="save" press=save

@@ -28,3 +28,24 @@ fn macos_reminder_tap_reads_only_what_every_app_declares() {
         }
     }
 }
+
+#[test]
+fn beforeunload_requires_a_permanent_root_in_one_standalone_window() {
+    use exact_macos::admit::admit_plan;
+    use std::path::Path;
+    let source = include_str!("../mail/unload.contract");
+    let plan = contract::compile(source).unwrap();
+    admit_plan(&plan, Path::new("."), false).unwrap();
+    let config = MacosAppConfig::defaults_for("review");
+    for release in [false, true] {
+        let (_, swift) = emit_links(&select_for_plan(&plan, &config, release));
+        assert!(swift.contains("class MacUnloadReview"));
+    }
+    let nested = source.replace(
+        "column beforeunload=before:",
+        "column:\n      row beforeunload=before:\n        text \"Nested\"",
+    );
+    let errors =
+        admit_plan(&contract::compile(&nested).unwrap(), Path::new("."), false).unwrap_err();
+    assert!(format!("{errors:?}").contains("permanent root"));
+}
