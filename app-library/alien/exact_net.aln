@@ -14,7 +14,7 @@
 
   (import exact_abi)
   (import exact_pv :only (pv-w-num pv-w-bool pv-w-str pv-w-none pv-w-some pv-w-list pv-w-val
-                          pv-r-num pv-r-bool pv-r-str pv-r-opt pv-r-skip pv-r-val PvVal
+                          pv-r-num pv-r-bool pv-r-str pv-r-opt pv-r-val PvVal
                           FifoQ make-FifoQ FifoQ-front FifoQ-back FifoQ-count
                           q-empty q-empty? q-len q-push q-pop q-to-list))
   (import exact_app :only (AppError app-error net-error ws-error
@@ -22,9 +22,11 @@
                            HttpBodyChannel make-HttpBodyChannel
                            HttpReq HttpReq-method HttpReq-url HttpReq-headers
                            HttpReq-body HttpReq-has-body HttpReq-timeout-ms HttpReq-has-timeout
-                           HttpReq-body-kind HttpReq-upload-id HttpReq-file-path HttpReq-file-start
+                           HttpReq-body-kind HttpReq-upload-id HttpReq-body-len HttpReq-has-body-len
+                           HttpReq-file-path HttpReq-file-start
                            HttpReq-file-len HttpReq-has-file-len HttpReq-progress HttpReq-on-progress
                            HttpProgress make-HttpProgress
+                           HttpFileReply make-HttpFileReply
                            HttpStream make-HttpStream
                            HttpChunk make-HttpChunk HttpChunk-done
                            WsSocket make-WsSocket WsMsg make-WsMsg WsClose make-WsClose
@@ -38,9 +40,11 @@
                           UploadSt-with-waiters UploadSt-with-closed UploadSt-with-eof-sent UploadSt-with-failed
                           StreamSt make-StreamSt StreamSt-owner-scope StreamSt-call-id
                           StreamSt-upload-id StreamSt-on-progress StreamSt-head-w StreamSt-chunk-ws
-                          StreamSt-file-w StreamSt-queued-chunks StreamSt-read-in-flight
+                          StreamSt-file-w StreamSt-file-status StreamSt-file-headers
+                          StreamSt-queued-chunks StreamSt-read-in-flight
                           StreamSt-done StreamSt-failed
                           StreamSt-with-head-w StreamSt-with-chunk-ws
+                          StreamSt-with-file-status StreamSt-with-file-headers
                           StreamSt-with-queued-chunks StreamSt-with-read-in-flight
                           StreamSt-with-done StreamSt-with-failed
                           WsSt make-WsSt WsSt-owner-scope WsSt-open-w WsSt-recv-ws WsSt-close-ws
@@ -142,8 +146,11 @@
          (let ((pfx (strbuf-to-str (pv-w-num (pv-w-list sb7 2) (f64 (HTTP_BODY_BYTES))))))
            (make-WorkRec pfx tail 1 (HttpReq-body req) 0 0 0 call-id src nil)))
         ((= bk (HTTP_BODY_STREAM))
-         (let ((sb8 (pv-w-none (pv-w-num (pv-w-list sb7 2) (f64 (HTTP_BODY_STREAM))))))
-           (make-WorkRec (cat (strbuf-to-str sb8) tail) "" 0 "" 0 0 0 call-id src nil)))
+         (let* ((sb8 (pv-w-num (pv-w-list sb7 2) (f64 (HTTP_BODY_STREAM))))
+                (sb9 (if (HttpReq-has-body-len req)
+                       (pv-w-num (pv-w-some sb8) (f64 (HttpReq-body-len req)))
+                       (pv-w-none sb8))))
+           (make-WorkRec (cat (strbuf-to-str sb9) tail) "" 0 "" 0 0 0 call-id src nil)))
         ((= bk (HTTP_BODY_FILE))
          (let* ((sb8 (pv-w-num (pv-w-list sb7 4) (f64 (HTTP_BODY_FILE))))
                 (sb9 (pv-w-str sb8 (HttpReq-file-path req)))
@@ -175,7 +182,7 @@
                (wr (encode-http-open call-id src req-id req resp-file))
                (st (make-StreamSt req-id scope-id call-id uid (HttpReq-on-progress req)
                                   (if streamed w nil) (q-empty) (if streamed nil w)
-                                  (q-empty) streamed nil nil))
+                                  0 nil (q-empty) streamed nil nil))
                (rt2 (push-work rt1 wr))
                (rt3 (Rt-with-streams rt2 (map-put (Rt-streams rt2) req-id st)))
                (rt4 (scope-add-stream rt3 scope-id req-id)))
@@ -375,16 +382,20 @@
     (let* ((rr (pv-r-num buf pos))
            (req-id (f64->int (car rr)))
            (rst (pv-r-num buf (cdr rr)))
+           (status (f64->int (car rst)))
            (rh (r-headers buf (cdr rst)))
+           (headers (car rh))
            (st (map-get (Rt-streams rt) req-id)))
       (if (null st)
         (cons rt (cdr rh))
         (let ((hw (StreamSt-head-w st)))
           (if (null hw)
-            (cons rt (cdr rh))
+            (let* ((st2 (StreamSt-with-file-headers (StreamSt-with-file-status st status) headers))
+                   (rt1 (Rt-with-streams rt (map-put (Rt-streams rt) req-id st2))))
+              (cons rt1 (cdr rh)))
             (let* ((st2 (StreamSt-with-head-w st nil))
                    (rt1 (Rt-with-streams rt (map-put (Rt-streams rt) req-id st2)))
-                   (stream (make-HttpStream req-id (f64->int (car rst)) (car rh))))
+                   (stream (make-HttpStream req-id status headers)))
               (cons (resume-ok rt1 hw stream) (cdr rh))))))))
 
   (def handle-http-chunk ((rt Rt) (buf str) (pos i64)) -> (pair Rt i64) !ffi
@@ -491,8 +502,11 @@
                (fw (StreamSt-file-w st)))
           (if (null fw)
             (cons (drop-stream rt0 req-id st) (cdr rw))
-            (let ((rt1 (drop-stream rt0 req-id st)))
-              (cons (resume-ok rt1 fw (f64->int (car rw))) (cdr rw))))))))
+            (let* ((rt1 (drop-stream rt0 req-id st))
+                   (rep (make-HttpFileReply (StreamSt-file-status st)
+                                            (StreamSt-file-headers st)
+                                            (f64->int (car rw)))))
+              (cons (resume-ok rt1 fw rep) (cdr rw))))))))
 
   (def handle-http-progress ((rt Rt) (buf str) (pos i64)) -> (pair Rt i64) !dyn
     (let* ((rr (pv-r-num buf pos))
@@ -640,19 +654,58 @@
                      (rt1 (Rt-with-transfer-subs rt (map-put (Rt-transfer-subs rt) sub-id sub2))))
                 (push-transfer-subs rt1 (cdr ids) ev))))))))
 
+  (def- b64-val ((c i64)) -> i64
+    (cond
+      ((and (>= c 65) (<= c 90)) (- c 65))
+      ((and (>= c 97) (<= c 122)) (- c 71))
+      ((and (>= c 48) (<= c 57)) (+ c 4))
+      ((= c 43) 62)
+      ((= c 47) 63)
+      ((= c 61) -2)
+      ((or (= c 32) (= c 9) (= c 10) (= c 13)) -3)
+      (t -1)))
+
+  (def- decode-b64-loop ((s str) (i i64) (n i64) (acc i64) (bits i64) (sb strbuf)) -> str
+    (if (>= i n)
+      (strbuf-to-str sb)
+      (let ((v (b64-val (char-code-at s i))))
+        (cond
+          ((= v -2) (strbuf-to-str sb))
+          ((< v 0) (decode-b64-loop s (+ i 1) n acc bits sb))
+          (t
+           (let* ((acc1 (+ (fxshl acc 6) v))
+                  (bits1 (+ bits 6)))
+             (if (>= bits1 8)
+               (let* ((bits2 (- bits1 8))
+                      (byte (fxand (fxshr acc1 bits2) 255))
+                      (mask (- (fxshl 1 bits2) 1))
+                      (sb1 (strbuf-push-byte! sb byte)))
+                 (decode-b64-loop s (+ i 1) n (fxand acc1 mask) bits2 sb1))
+               (decode-b64-loop s (+ i 1) n acc1 bits1 sb))))))))
+
+  (def- decode-b64 ((s str)) -> str
+    (let ((n (len s)))
+      (if (= n 0) "" (decode-b64-loop s 0 n 0 0 (strbuf-new (+ (/ (* n 3) 4) 1))))))
+
   (def handle-transfer-event ((rt Rt) (buf str) (pos i64)) -> (pair Rt i64)
     (let* ((rtid (pv-r-str buf pos))
            (rek (pv-r-num buf (cdr rtid)))
            (rdone (pv-r-num buf (cdr rek)))
-           (rtot (pv-r-skip buf (cdr rdone) 0))
+           (rotot (pv-r-opt buf (cdr rdone)))
+           (rtot (if (car rotot) (pv-r-num buf (cdr rotot)) (cons 0.0 (cdr rotot))))
            (rost (pv-r-opt buf (cdr rtot)))
            (rst (if (car rost) (pv-r-num buf (cdr rost)) (cons 0.0 (cdr rost))))
            (roer (pv-r-opt buf (cdr rst)))
            (rer (if (car roer) (pv-r-str buf (cdr roer)) (cons "" (cdr roer))))
-           (rhdr (pv-r-skip buf (cdr rer) 0))
-           (rbod (pv-r-skip buf (cdr rhdr) 0))
+           (rhdr (r-headers buf (cdr rer)))
+           (robod (pv-r-opt buf (cdr rhdr)))
+           (rbod (if (car robod) (pv-r-str buf (cdr robod)) (cons "" (cdr robod))))
+           (body-bytes (if (car robod) (decode-b64 (car rbod)) ""))
            (ev (make-TransferEv (car rtid) (f64->int (car rek)) (f64->int (car rdone))
-                                (car rost) (f64->int (car rst)) (car rer)))
+                                (car rotot) (f64->int (car rtot))
+                                (car rost) (f64->int (car rst))
+                                (car roer) (car rer)
+                                (car rhdr) (car robod) body-bytes))
            (rt1 (wake-transfer-waiters rt (map-keys (Rt-transfer-waiters rt)) ev))
            (rt2 (push-transfer-subs rt1 (map-keys (Rt-transfer-subs rt1)) ev)))
       (cons rt2 (cdr rbod))))

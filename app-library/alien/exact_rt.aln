@@ -31,8 +31,10 @@
     UploadSt-with-waiters UploadSt-with-closed UploadSt-with-eof-sent UploadSt-with-failed
     StreamSt make-StreamSt StreamSt-req-id StreamSt-owner-scope StreamSt-call-id
     StreamSt-upload-id StreamSt-on-progress StreamSt-head-w StreamSt-chunk-ws
-    StreamSt-file-w StreamSt-queued-chunks StreamSt-read-in-flight StreamSt-done StreamSt-failed
+    StreamSt-file-w StreamSt-file-status StreamSt-file-headers
+    StreamSt-queued-chunks StreamSt-read-in-flight StreamSt-done StreamSt-failed
     StreamSt-with-owner-scope StreamSt-with-head-w StreamSt-with-chunk-ws
+    StreamSt-with-file-status StreamSt-with-file-headers
     StreamSt-with-queued-chunks StreamSt-with-read-in-flight StreamSt-with-done StreamSt-with-failed
     WsSt make-WsSt WsSt-sid WsSt-owner-scope WsSt-call-id WsSt-open-w
     WsSt-recv-ws WsSt-close-ws WsSt-send-ws WsSt-next-seq WsSt-queued-msgs
@@ -207,6 +209,8 @@
     (head-w (? Waiter))
     (chunk-ws FifoQ)
     (file-w (? Waiter))
+    (file-status i64)
+    (file-headers (list Header))
     (queued-chunks FifoQ)
     (read-in-flight bool)
     (done bool)
@@ -326,7 +330,7 @@
                 (make-map) (make-map) (make-map) (make-map)))
 
   (def make-init-rt ((init-app any) (dispatch-fn fn) (main-lookup-fn fn)) -> Rt
-    (let ((clk0 (make-Clock 0.0 0.0 0.0 0.0 (list 0 0 0 0 0 0 0 0)))
+    (let ((clk0 (make-Clock nil 0.0 0.0 0.0 0.0 (list 0 0 0 0 0 0 0 0)))
           (root-scope (make-empty-scope 0 -1 0 nil)))
       (make-Rt nil init-app dispatch-fn main-lookup-fn
                0 0 clk0 (LIFE_FOREGROUND)

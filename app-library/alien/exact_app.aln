@@ -22,7 +22,8 @@
     HttpBodyChannel-has-len HttpBodyChannel-len
     HttpReq make-HttpReq HttpReq-method HttpReq-url HttpReq-headers
     HttpReq-body HttpReq-has-body HttpReq-timeout-ms HttpReq-has-timeout
-    HttpReq-body-kind HttpReq-upload-id HttpReq-file-path HttpReq-file-start
+    HttpReq-body-kind HttpReq-upload-id HttpReq-body-len HttpReq-has-body-len
+    HttpReq-file-path HttpReq-file-start
     HttpReq-file-len HttpReq-has-file-len HttpReq-progress HttpReq-on-progress
     http-request http-get http-post http-put http-patch http-delete
     http-header http-bearer http-body http-json-str http-timeout http-no-timeout
@@ -30,6 +31,8 @@
     HttpProgress make-HttpProgress HttpProgress-upload HttpProgress-bytes-done
     HttpProgress-has-total HttpProgress-bytes-total
     HttpReply make-HttpReply HttpReply-status HttpReply-headers HttpReply-body http-reply-header
+    HttpFileReply make-HttpFileReply HttpFileReply-status HttpFileReply-headers
+    HttpFileReply-bytes-written http-file-reply-header
     HttpStream make-HttpStream HttpStream-req-id HttpStream-status HttpStream-headers
     http-stream-header
     HttpChunk make-HttpChunk HttpChunk-data HttpChunk-has-data HttpChunk-done
@@ -39,7 +42,7 @@
     WsMsg make-WsMsg WsMsg-kind WsMsg-data WsMsg-has-data
     WsClose make-WsClose WsClose-code WsClose-reason WsClose-clean
     ;; Clock, Life, Files, Services, Transfers
-    Clock make-Clock Clock-wall-secs Clock-wall-nanos Clock-mono-secs
+    Clock make-Clock Clock-valid Clock-wall-secs Clock-wall-nanos Clock-mono-secs
     Clock-mono-nanos Clock-entropy clock-wall-ms clock-mono-ms
     LIFE_FOREGROUND LIFE_BACKGROUND LIFE_MEMORY_WARNING LIFE_TASK_EXPIRING
     LifeEvent make-LifeEvent LifeEvent-kind LifeEvent-task-id
@@ -50,7 +53,13 @@
     FILE_CHANGE_CREATED FILE_CHANGE_MODIFIED FILE_CHANGE_REMOVED
     FILE_CHANGE_RENAMED FILE_CHANGE_RESCAN
     TransferEv make-TransferEv TransferEv-id TransferEv-kind TransferEv-bytes-done
-    TransferEv-has-status TransferEv-status TransferEv-error
+    TransferEv-has-total TransferEv-bytes-total TransferEv-has-status TransferEv-status
+    TransferEv-has-error TransferEv-error TransferEv-response-headers
+    TransferEv-has-body TransferEv-response-body transfer-ev-header
+    TransferReq make-TransferReq TransferReq-action TransferReq-id TransferReq-method
+    TransferReq-url TransferReq-headers TransferReq-path
+    TransferReq-has-user-initiated TransferReq-user-initiated-title
+    TransferReq-has-user-initiated-body TransferReq-user-initiated-body
     ;; Service action & enum constants
     SECRET_READ SECRET_WRITE SECRET_DELETE SECRET_KEY_MAKE SECRET_KEY_PUBLIC
     SECRET_KEY_SIGN SECRET_KEY_DECRYPT SECRET_KEY_AGREE SECRET_KEY_DELETE
@@ -61,6 +70,7 @@
     SECRET_ACCESSIBLE_WHEN_PASSCODE_SET_THIS_DEVICE_ONLY
     SECRET_UNLOCK_NONE SECRET_UNLOCK_USER_PRESENCE
     SECRET_UNLOCK_BIOMETRY_ANY SECRET_UNLOCK_BIOMETRY_CURRENT_SET
+    SECRET_UNLOCK_DEVICE_PASSCODE
     FILE_DIRS FILE_ASSET FILE_PICK FILE_OPEN_PICKED FILE_CLOSE_PICKED
     FILE_WATCH_START FILE_WATCH_STOP FILE_PRIVATE_READ FILE_PRIVATE_WRITE
     FILE_PRIVATE_REMOVE FILE_PRIVATE_LIST
@@ -102,8 +112,10 @@
     state-get state-set state-update after-failure reopen
     table-keep table-release
     http-send http-open http-next-chunk http-cancel http-save-file
-    http-body-channel http-upload-send http-upload-close with-http-stream
-    transfer-call transfer-download transfer-upload transfer-status transfer-list
+    http-body-channel http-body-channel-len http-upload-send http-upload-close with-http-stream
+    transfer-call transfer-download-req transfer-upload-req transfer-method transfer-header
+    transfer-bearer transfer-user-initiated transfer-user-initiated-body transfer-start
+    transfer-download transfer-upload transfer-status transfer-list
     transfer-cancel transfer-forget transfer-wait
     transfer-subscribe transfer-sub-next transfer-unsubscribe
     ws-connect ws-send ws-send-text ws-send-binary ws-send-ping ws-send-pong
@@ -178,6 +190,7 @@
   (def SECRET_UNLOCK_USER_PRESENCE () -> i64 (abi/SECRET_UNLOCK_USER_PRESENCE))
   (def SECRET_UNLOCK_BIOMETRY_ANY () -> i64 (abi/SECRET_UNLOCK_BIOMETRY_ANY))
   (def SECRET_UNLOCK_BIOMETRY_CURRENT_SET () -> i64 (abi/SECRET_UNLOCK_BIOMETRY_CURRENT_SET))
+  (def SECRET_UNLOCK_DEVICE_PASSCODE () -> i64 (abi/SECRET_UNLOCK_DEVICE_PASSCODE))
   (def FILE_DIRS () -> i64 (abi/FILE_DIRS))
   (def FILE_ASSET () -> i64 (abi/FILE_ASSET))
   (def FILE_PICK () -> i64 (abi/FILE_PICK))
@@ -312,6 +325,8 @@
     (has-timeout bool)
     (body-kind i64)
     (upload-id i64)
+    (body-len i64)
+    (has-body-len bool)
     (file-path str)
     (file-start i64)
     (file-len i64)
@@ -326,7 +341,7 @@
     (bytes-total i64))
 
   (def http-request ((method str) (url str)) -> HttpReq
-    (make-HttpReq method url nil "" nil 0 nil 0 0 "" 0 0 nil nil nil))
+    (make-HttpReq method url nil "" nil 0 nil 0 0 0 nil "" 0 0 nil nil nil))
 
   (def http-get ((url str)) -> HttpReq (http-request "GET" url))
   (def http-post ((url str)) -> HttpReq (http-request "POST" url))
@@ -365,7 +380,10 @@
     (HttpReq-with-has-timeout (HttpReq-with-timeout-ms r 0) t))
 
   (def http-body-stream ((r HttpReq) (ch HttpBodyChannel)) -> HttpReq
-    (HttpReq-with-upload-id (HttpReq-with-body-kind r 2) (HttpBodyChannel-id ch)))
+    (let* ((r1 (HttpReq-with-body-kind r 2))
+           (r2 (HttpReq-with-upload-id r1 (HttpBodyChannel-id ch)))
+           (r3 (HttpReq-with-has-body-len r2 (HttpBodyChannel-has-len ch))))
+      (HttpReq-with-body-len r3 (HttpBodyChannel-len ch))))
 
   (def http-body-file ((r HttpReq) (path str)) -> HttpReq
     (let* ((r1 (HttpReq-with-body-kind r 3))
@@ -393,6 +411,14 @@
 
   (def http-reply-header ((rep HttpReply) (name str)) -> (? str)
     (find-header-ci (HttpReply-headers rep) (string-downcase name)))
+
+  (struct HttpFileReply
+    (status i64)
+    (headers (list Header))
+    (bytes-written i64))
+
+  (def http-file-reply-header ((rep HttpFileReply) (name str)) -> (? str)
+    (find-header-ci (HttpFileReply-headers rep) (string-downcase name)))
 
   (struct HttpStream
     (req-id i64)
@@ -428,6 +454,7 @@
 
   ;; --- Clock, Life, Files, Services, Background, Transfers ---
   (struct Clock
+    (valid bool)
     (wall-secs f64)
     (wall-nanos f64)
     (mono-secs f64)
@@ -466,9 +493,30 @@
     (id str)
     (kind i64)
     (bytes-done i64)
+    (has-total bool)
+    (bytes-total i64)
     (has-status bool)
     (status i64)
-    (error str))
+    (has-error bool)
+    (error str)
+    (response-headers (list Header))
+    (has-body bool)
+    (response-body str))
+
+  (def transfer-ev-header ((ev TransferEv) (name str)) -> (? str)
+    (find-header-ci (TransferEv-response-headers ev) (string-downcase name)))
+
+  (struct TransferReq
+    (action i64)
+    (id str)
+    (method str)
+    (url str)
+    (headers (list Header))
+    (path str)
+    (has-user-initiated bool)
+    (user-initiated-title str)
+    (has-user-initiated-body bool)
+    (user-initiated-body str))
 
   (struct PkgReply
     (ok bool)
@@ -606,6 +654,7 @@
   (def http-cancel ((req-id i64)) -> Task (TaskHttpCancel req-id))
   (def http-save-file ((req HttpReq) (dest str)) -> Task (TaskHttpSaveFile req dest))
   (def http-body-channel () -> Task (TaskHttpBodyChannel nil 0))
+  (def http-body-channel-len ((length i64)) -> Task (TaskHttpBodyChannel t length))
   (def http-upload-send ((ch HttpBodyChannel) (data str)) -> Task
     (TaskHttpUploadSend (HttpBodyChannel-id ch) data))
   (def http-upload-close ((ch HttpBodyChannel)) -> Task
@@ -640,12 +689,59 @@
                             (cons (pv/PvList (list (pv/PvText (Header-name h)) (pv/PvText (Header-value h)))) acc)))))
   (def- headers-to-pv ((hs (list Header))) -> pv/PvVal
     (pv/PvList (headers-to-pv-loop hs nil)))
+  (def transfer-download-req ((id str) (url str) (dest str)) -> TransferReq
+    (make-TransferReq (TRANSFER_START_DOWNLOAD) id "GET" url nil dest nil "" nil ""))
+
+  (def transfer-upload-req ((id str) (url str) (src str)) -> TransferReq
+    (make-TransferReq (TRANSFER_START_UPLOAD) id "PUT" url nil src nil "" nil ""))
+
+  (def transfer-method ((r TransferReq) (method str)) -> TransferReq
+    (TransferReq-with-method r method))
+
+  (def transfer-header ((r TransferReq) (name str) (val str)) -> TransferReq
+    (TransferReq-with-headers r (list-append (TransferReq-headers r) (list (make-Header name val)))))
+
+  (def transfer-bearer ((r TransferReq) (token str)) -> TransferReq
+    (transfer-header r "Authorization" (cat "Bearer " token)))
+
+  (def transfer-user-initiated ((r TransferReq) (title str)) -> TransferReq
+    (TransferReq-with-has-user-initiated-body
+      (TransferReq-with-user-initiated-title
+        (TransferReq-with-has-user-initiated r t)
+        title)
+      nil))
+
+  (def transfer-user-initiated-body ((r TransferReq) (title str) (body str)) -> TransferReq
+    (TransferReq-with-user-initiated-body
+      (TransferReq-with-has-user-initiated-body
+        (TransferReq-with-user-initiated-title
+          (TransferReq-with-has-user-initiated r t)
+          title)
+        t)
+      body))
+
+  (def transfer-start ((r TransferReq)) -> Task
+    (let ((notif (if (TransferReq-has-user-initiated r)
+                   (pv/PvSome
+                     (pv/PvList
+                       (list (pv/PvText (TransferReq-user-initiated-title r))
+                             (if (TransferReq-has-user-initiated-body r)
+                               (pv/PvSome (pv/PvText (TransferReq-user-initiated-body r)))
+                               (pv/PvNone)))))
+                   (pv/PvNone))))
+      (TaskTransfer (TransferReq-action r) (TransferReq-id r)
+        (pv/PvList
+          (list (pv/PvText (TransferReq-method r))
+                (pv/PvText (TransferReq-url r))
+                (headers-to-pv (TransferReq-headers r))
+                (pv/PvText (TransferReq-path r))
+                notif)))))
+
   (def transfer-download ((id str) (url str) (dest str) (headers (list Header))) -> Task
-    (TaskTransfer (TRANSFER_START_DOWNLOAD) id
-      (pv/PvList (list (pv/PvText "GET") (pv/PvText url) (headers-to-pv headers) (pv/PvText dest)))))
+    (transfer-start (TransferReq-with-headers (transfer-download-req id url dest) headers)))
+
   (def transfer-upload ((id str) (url str) (src str) (headers (list Header))) -> Task
-    (TaskTransfer (TRANSFER_START_UPLOAD) id
-      (pv/PvList (list (pv/PvText "PUT") (pv/PvText url) (headers-to-pv headers) (pv/PvText src)))))
+    (transfer-start (TransferReq-with-headers (transfer-upload-req id url src) headers)))
   (def transfer-list () -> Task (TaskTransfer (TRANSFER_LIST) "" (pv/PvUnit)))
   (def transfer-cancel ((id str)) -> Task (TaskTransfer (TRANSFER_CANCEL) id (pv/PvUnit)))
   (def transfer-status ((id str)) -> Task (TaskTransfer (TRANSFER_STATUS) id (pv/PvUnit)))

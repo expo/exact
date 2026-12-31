@@ -650,3 +650,650 @@ int main(void) {{
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+fn parse_alien_structs(src: &str) -> std::collections::BTreeMap<String, Vec<String>> {
+    let mut out = std::collections::BTreeMap::new();
+    let lines: Vec<&str> = src.lines().collect();
+    let mut i = 0usize;
+    while i < lines.len() {
+        let t = lines[i].trim();
+        if let Some(rest) = t.strip_prefix("(struct ") {
+            let name = rest
+                .split_whitespace()
+                .next()
+                .unwrap()
+                .trim_end_matches(')');
+            let mut fields = Vec::new();
+            let mut depth = t.matches('(').count() as isize - t.matches(')').count() as isize;
+            i += 1;
+            while i < lines.len() && depth > 0 {
+                let lt = lines[i].trim();
+                if let Some(after) = lt.strip_prefix('(') {
+                    if let Some(fname) = after.split_whitespace().next() {
+                        fields.push(fname.to_owned());
+                    }
+                }
+                depth += lt.matches('(').count() as isize - lt.matches(')').count() as isize;
+                i += 1;
+            }
+            out.insert(name.to_owned(), fields);
+            continue;
+        }
+        i += 1;
+    }
+    out
+}
+
+fn parse_c_public_structs(src: &str) -> std::collections::BTreeMap<String, Vec<String>> {
+    let mut out = std::collections::BTreeMap::new();
+    let lines: Vec<&str> = src.lines().collect();
+    let mut i = 0usize;
+    while i < lines.len() {
+        let t = lines[i].trim();
+        if t == "typedef struct {" {
+            let mut fields = Vec::new();
+            i += 1;
+            while i < lines.len() {
+                let lt = lines[i].trim();
+                if lt.starts_with('}') {
+                    let sname = lt
+                        .trim_start_matches('}')
+                        .trim()
+                        .trim_end_matches(';')
+                        .trim();
+                    if sname.starts_with("exact_") && !sname.ends_with('_') {
+                        out.insert(sname.to_owned(), fields);
+                    }
+                    break;
+                }
+                // Strip /* ... */ comments and extract field identifier before `;` or `[`.
+                let code = lt.split("/*").next().unwrap_or("").trim();
+                if let Some(semi) = code.find(';') {
+                    let decl = code[..semi].trim();
+                    if let Some(tok) = decl.split_whitespace().last() {
+                        let ident = tok
+                            .trim_start_matches('*')
+                            .split('[')
+                            .next()
+                            .unwrap_or("")
+                            .trim();
+                        if !ident.is_empty() {
+                            fields.push(ident.to_owned());
+                        }
+                    }
+                }
+                i += 1;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+fn extract_alien_fn_body<'a>(src: &'a str, def_prefix: &str) -> &'a str {
+    let start = src
+        .find(def_prefix)
+        .unwrap_or_else(|| panic!("missing function `{def_prefix}`"));
+    let slice = &src[start..];
+    let mut depth = 0isize;
+    for (idx, b) in slice.bytes().enumerate() {
+        if b == b'(' {
+            depth += 1;
+        } else if b == b')' {
+            depth -= 1;
+            if depth == 0 {
+                return &slice[..=idx];
+            }
+        }
+    }
+    slice
+}
+
+fn audit_platform_fields(
+    exact_app_aln: &str,
+    exact_net_aln: &str,
+    exact_svc_aln: &str,
+    exact_net_h: &str,
+    exact_services_h: &str,
+    exact_library_h: &str,
+    capabilities_toml: &str,
+) -> Vec<String> {
+    let mut failures = Vec::new();
+    let aln_structs = parse_alien_structs(exact_app_aln);
+
+    let has_field = |st: &str, field: &str| -> bool {
+        aln_structs
+            .get(st)
+            .is_some_and(|fs| fs.iter().any(|f| f == field))
+    };
+
+    // 1. Check every public C struct in exact_net.h, exact_services.h, and exact_platform_handles.
+    let mut c_structs = parse_c_public_structs(exact_net_h);
+    c_structs.extend(parse_c_public_structs(exact_services_h));
+    if let Some(ph) = parse_c_public_structs(exact_library_h).remove("exact_platform_handles") {
+        c_structs.insert("exact_platform_handles".into(), ph);
+    }
+
+    for (c_name, fields) in &c_structs {
+        for field in fields {
+            let kebab = field.replace('_', "-");
+            let mapped = match (c_name.as_str(), field.as_str()) {
+                ("exact_http_error", "kind" | "message") => has_field("AppError", &kebab),
+                ("exact_http_progress", _) => has_field("HttpProgress", &kebab),
+                ("exact_ws_error", "header_count") => has_field("AppError", "headers"),
+                ("exact_ws_error", _) => has_field("AppError", &kebab),
+                ("exact_clock_sample", _) => has_field("Clock", &kebab),
+                ("exact_svc_reply", "task_id") => has_field("LifeTask", "id"),
+                ("exact_svc_reply", "has_remaining_ms") => has_field("LifeTask", "has-remaining"),
+                ("exact_svc_reply", "remaining_ms") => has_field("LifeTask", "remaining-ms"),
+                ("exact_svc_reply", _) => has_field("SvcReply", &kebab),
+                ("exact_pkg_reply", "view_count") => has_field("PkgReply", "views"),
+                ("exact_pkg_reply", _) => has_field("PkgReply", &kebab),
+                ("exact_platform_handles", "size") => true,
+                ("exact_platform_handles", "platform_kind") => has_field("PlatformHandles", "kind"),
+                ("exact_platform_handles", _) => has_field("PlatformHandles", &kebab),
+                _ => false,
+            };
+            if !mapped {
+                failures.push(format!(
+                    "C struct `{c_name}.{field}` is missing from Alien types in exact_app.aln"
+                ));
+            }
+        }
+    }
+
+    // 2. Check every non-superseded event record in capabilities.toml:
+    //    - No `pv-r-skip` inside its Alien event handler.
+    //    - Every payload field exists on the corresponding Alien struct.
+    let event_handlers: &[(&str, &str, &str)] = &[
+        ("CLOCK", "svc", "(def handle-clock "),
+        ("LIFE", "svc", "(def handle-life "),
+        ("LIFE_TASK_RESULT", "svc", "(def handle-life-task-result "),
+        ("SECRET_RESULT", "svc", "(def handle-svc-view-result "),
+        ("FILE_RESULT", "svc", "(def handle-svc-view-result "),
+        ("FILE_CHANGED", "svc", "(def handle-file-changed "),
+        ("BG_RESULT", "svc", "(def handle-svc-val-result "),
+        ("PACKAGE_RESULT", "svc", "(def handle-pkg-result "),
+        ("PACKAGE_EVENT", "svc", "(def handle-pkg-event "),
+        (
+            "PLATFORM_MAIN_RESULT",
+            "svc",
+            "(def handle-platform-main-result ",
+        ),
+        ("STREAM_DEMAND", "svc", "(def handle-stream-demand "),
+        ("HTTP_HEAD", "net", "(def handle-http-head "),
+        ("HTTP_CHUNK", "net", "(def handle-http-chunk "),
+        ("HTTP_BODY_WANT", "net", "(def handle-http-body-want "),
+        ("HTTP_FAILED", "net", "(def handle-http-failed "),
+        ("HTTP_FILE_DONE", "net", "(def handle-http-file-done "),
+        ("TRANSFER_RESULT", "net", "(def handle-transfer-result "),
+        ("TRANSFER_EVENT", "net", "(def handle-transfer-event "),
+        ("HTTP_PROGRESS", "net", "(def handle-http-progress "),
+        ("WS_OPENED", "net", "(def handle-ws-opened "),
+        ("WS_MESSAGE", "net", "(def handle-ws-message "),
+        ("WS_SENT", "net", "(def handle-ws-sent "),
+        ("WS_CLOSED", "net", "(def handle-ws-closed "),
+        ("WS_FAILED", "net", "(def handle-ws-failed "),
+    ];
+    for &(ev, which, fn_prefix) in event_handlers {
+        let src = if which == "net" {
+            exact_net_aln
+        } else {
+            exact_svc_aln
+        };
+        let body = extract_alien_fn_body(src, fn_prefix);
+        if body.contains("pv-r-skip") {
+            failures.push(format!(
+                "EVENT_{ev} handler `{fn_prefix}` skips platform fields with pv-r-skip"
+            ));
+        }
+    }
+
+    // Verify all event & work payload fields from capabilities.toml exist on Alien types.
+    let required_alien_fields: &[(&str, &[&str])] = &[
+        (
+            "TransferEv",
+            &[
+                "id",
+                "kind",
+                "bytes-done",
+                "has-total",
+                "bytes-total",
+                "has-status",
+                "status",
+                "has-error",
+                "error",
+                "response-headers",
+                "has-body",
+                "response-body",
+            ],
+        ),
+        ("HttpFileReply", &["status", "headers", "bytes-written"]),
+        ("HttpReq", &["body-len", "has-body-len"]),
+        (
+            "TransferReq",
+            &[
+                "action",
+                "id",
+                "method",
+                "url",
+                "headers",
+                "path",
+                "has-user-initiated",
+                "user-initiated-title",
+                "has-user-initiated-body",
+                "user-initiated-body",
+            ],
+        ),
+        (
+            "Clock",
+            &[
+                "valid",
+                "wall-secs",
+                "wall-nanos",
+                "mono-secs",
+                "mono-nanos",
+                "entropy",
+            ],
+        ),
+        ("HttpStream", &["req-id", "status", "headers"]),
+        ("HttpChunk", &["data", "has-data", "done"]),
+        ("WsSocket", &["id", "protocol", "headers"]),
+        ("WsMsg", &["kind", "data", "has-data"]),
+        ("WsClose", &["code", "reason", "clean"]),
+        ("LifeEvent", &["kind", "task-id"]),
+        ("FileChange", &["watch-id", "kind", "path"]),
+        ("PkgEvent", &["kind", "value", "views", "code", "message"]),
+    ];
+    for &(st, fields) in required_alien_fields {
+        for &f in fields {
+            if !has_field(st, f) {
+                failures.push(format!("Alien struct `{st}` is missing field `{f}`"));
+            }
+        }
+    }
+
+    // Verify HTTP_BODY_STREAM open size is actually encoded in `encode-http-open`.
+    let encode_open = extract_alien_fn_body(exact_net_aln, "(def- encode-http-open ");
+    if !encode_open.contains("HttpReq-has-body-len") || !encode_open.contains("HttpReq-body-len") {
+        failures.push(
+            "encode-http-open does not encode optional body length for HTTP_BODY_STREAM".into(),
+        );
+    }
+
+    // Verify every public sub_enum constant in capabilities.toml (secret_unlock, net_error_kind, etc.)
+    // is exported by exact_app.aln.
+    let mut cur_prefix = String::new();
+    let mut in_sub_enum_item = false;
+    for line in capabilities_toml.lines() {
+        let t = line.trim();
+        if t == "[[abi.sub_enum]]" {
+            cur_prefix.clear();
+            in_sub_enum_item = false;
+        } else if t == "[[abi.sub_enum.item]]" {
+            in_sub_enum_item = true;
+        } else if t.starts_with('[') {
+            in_sub_enum_item = false;
+        } else if !in_sub_enum_item {
+            if let Some(v) = t.strip_prefix("kt_prefix = ") {
+                cur_prefix = v.trim_matches('"').to_owned();
+            }
+        } else if in_sub_enum_item && !cur_prefix.is_empty() {
+            if let Some(v) = t.strip_prefix("name = ") {
+                let name = v.trim_matches('"');
+                if !matches!(cur_prefix.as_str(), "HTTP_BODY" | "HTTP_RESPONSE") {
+                    let sym = format!("{cur_prefix}_{name}");
+                    if !exact_app_aln.contains(&format!("(def {sym} ")) {
+                        failures.push(format!(
+                            "capabilities.toml constant `{sym}` is not exported by exact_app.aln"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    failures
+}
+
+#[test]
+fn item5_all_capabilities_and_c_header_fields_exist_in_alien_types() {
+    let root = repo_root();
+    let exact_app_aln = fs::read_to_string(root.join("app-library/alien/exact_app.aln")).unwrap();
+    let exact_net_aln = fs::read_to_string(root.join("app-library/alien/exact_net.aln")).unwrap();
+    let exact_svc_aln = fs::read_to_string(root.join("app-library/alien/exact_svc.aln")).unwrap();
+    let exact_net_h = fs::read_to_string(root.join("app-library/c/exact_net.h")).unwrap();
+    let exact_services_h = fs::read_to_string(root.join("app-library/c/exact_services.h")).unwrap();
+    let exact_library_h =
+        fs::read_to_string(root.join("app-library/abi/include/exact_library.h")).unwrap();
+    let capabilities_toml =
+        fs::read_to_string(root.join("app-library/tables/capabilities.toml")).unwrap();
+
+    let failures = audit_platform_fields(
+        &exact_app_aln,
+        &exact_net_aln,
+        &exact_svc_aln,
+        &exact_net_h,
+        &exact_services_h,
+        &exact_library_h,
+        &capabilities_toml,
+    );
+    assert!(
+        failures.is_empty(),
+        "Item 5 platform field audit found {} gap(s):\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+
+    // W1 seeded mutation 1: adding a new C field must fail the audit.
+    let mut seeded_net_h = exact_net_h.clone();
+    seeded_net_h = seeded_net_h.replacen(
+        "bool has_total;",
+        "bool has_total;\n    int seeded_extra_field;",
+        1,
+    );
+    let f1 = audit_platform_fields(
+        &exact_app_aln,
+        &exact_net_aln,
+        &exact_svc_aln,
+        &seeded_net_h,
+        &exact_services_h,
+        &exact_library_h,
+        &capabilities_toml,
+    );
+    assert!(
+        f1.iter().any(|s| s.contains("seeded_extra_field")),
+        "W1 seeded C struct field must fail audit"
+    );
+
+    // W1 seeded mutation 2: introducing pv-r-skip in handle-transfer-event must fail the audit.
+    let seeded_net_aln = exact_net_aln.replacen(
+        "(def handle-transfer-event ",
+        "(def handle-transfer-event ;; pv-r-skip\n",
+        1,
+    );
+    let f2 = audit_platform_fields(
+        &exact_app_aln,
+        &seeded_net_aln,
+        &exact_svc_aln,
+        &exact_net_h,
+        &exact_services_h,
+        &exact_library_h,
+        &capabilities_toml,
+    );
+    assert!(
+        f2.iter().any(|s| s.contains("EVENT_TRANSFER_EVENT")),
+        "W1 seeded pv-r-skip in event handler must fail audit"
+    );
+}
+
+#[test]
+fn item5_runtime_preserves_transfer_fields_stream_len_file_reply_and_transfer_req() {
+    if !crate::test_compiler(Language::Alien) {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut b = exact_plan::builder::PlanBuilder::new(0, 0);
+    let string = b.primitive(exact_plan::TypeKind::String);
+    b.source("clockCheck", &[], string);
+    b.source("transferEvCheck", &[], string);
+    b.source("streamLenCheck", &[], string);
+    b.source("fileReplyCheck", &[], string);
+    b.source("transferReqCheck", &[], string);
+    let plans = ContractPlans::from_plan(b.finish().unwrap());
+
+    let app_aln = r#"(import exact_app)
+
+(def exact-sources () -> str "clockCheck, transferEvCheck, streamLenCheck, fileReplyCheck, transferReqCheck")
+
+(def clock-check () -> Task
+  (task-do
+    (c <- (clock-now))
+    (task-ok (if (Clock-valid c) "valid" "invalid"))))
+
+(def transfer-ev-check () -> Task
+  (task-do
+    (ev <- (transfer-wait "tx-9"))
+    (let hdr (transfer-ev-header ev "x-srv"))
+    (task-ok (cat (TransferEv-id ev)
+                  "|tot=" (if (TransferEv-has-total ev) (number-to-string (TransferEv-bytes-total ev)) "none")
+                  "|st=" (if (TransferEv-has-status ev) (number-to-string (TransferEv-status ev)) "none")
+                  "|err=" (if (TransferEv-has-error ev) (TransferEv-error ev) "none")
+                  "|hdr=" (if (null hdr) "none" hdr)
+                  "|body=" (if (TransferEv-has-body ev) (TransferEv-response-body ev) "none")))))
+
+(def stream-len-check () -> Task
+  (task-do
+    (ch <- (http-body-channel-len 1234))
+    (st <- (http-open (http-body-stream (http-post "https://api.example.test/up") ch)))
+    (task-ok (number-to-string (HttpStream-status st)))))
+
+(def file-reply-check () -> Task
+  (task-do
+    (rep <- (http-save-file (http-get "https://api.example.test/dl") "out.bin"))
+    (let tag (http-file-reply-header rep "x-file"))
+    (task-ok (cat (number-to-string (HttpFileReply-status rep))
+                  ":" (if (null tag) "none" tag)
+                  ":" (number-to-string (HttpFileReply-bytes-written rep))))))
+
+(def transfer-req-check () -> Task
+  (task-do
+    (_ <- (transfer-start
+            (transfer-user-initiated-body
+              (transfer-header
+                (transfer-method
+                  (transfer-upload-req "tx-uidt" "https://api.example.test/bg" "photo.jpg")
+                  "POST")
+                "X-Bg" "yes")
+              "Syncing" "Uploading photo")))
+    (task-ok "started")))
+"#;
+    let lib_path = build_alien_app(dir.path(), app_aln, &plans, false);
+    let lib_escaped = lib_path.to_string_lossy().replace('\\', "\\\\");
+
+    let driver = format!(
+        r#"#include "exact_app.h"
+#include <dlfcn.h>
+#include <stdio.h>
+#include <string.h>
+
+static void noop_wake(void *c, uint64_t o) {{ (void)c; (void)o; }}
+
+static int find_answer(const exact_batch *w, char *buf, size_t cap) {{
+    if (!w->records.data || !w->records.length) return 0;
+    exact_val_r r = {{ w->records.data, w->records.length, 0 }};
+    uint32_t bn = 0;
+    if (!exact_val_r_list(&r, &bn)) return 0;
+    for (uint32_t i = 0; i < bn; i++) {{
+        uint32_t rn = 0; double k = 0;
+        if (!exact_val_r_list(&r, &rn) || !exact_val_r_f64(&r, &k)) return 0;
+        if ((int)k == EXACT_ANSWER && rn == 3u) {{
+            double cid = 0; exact_str s = {{0}};
+            exact_val_r_f64(&r, &cid); exact_val_r_str(&r, &s);
+            size_t n = s.len < cap - 1 ? s.len : cap - 1;
+            memcpy(buf, s.data, n); buf[n] = '\0';
+            return 1;
+        }}
+        for (uint32_t f = 1u; f < rn; f++) exact_val_r_skip(&r);
+    }}
+    return 0;
+}}
+
+int main(void) {{
+    void *h = dlopen("{lib_escaped}", RTLD_NOW | RTLD_NODELETE);
+    if (!h) return 1;
+    exact_library_entry *entry = (exact_library_entry *)dlsym(h, "exact_library_alien");
+    exact_platform plat = {{ NULL, NULL }};
+    const exact_library *lib = entry(&plat);
+    exact_host host = {{ 1u, NULL, noop_wake }};
+    void *inst = lib->open(&host);
+    if (!inst) return 2;
+    char ans[256] = {{0}};
+
+    /* 1. Clock-valid is nil before EVENT_CLOCK and t after EVENT_CLOCK. */
+    {{
+        exact_buf ev; exact_buf_init(&ev);
+        exact_val_w_list(&ev, 1u); exact_val_w_list(&ev, 5u);
+        exact_val_w_f64(&ev, (double)EXACT_CALL); exact_val_w_f64(&ev, 1.0);
+        exact_val_w_cstr(&ev, "clockCheck"); exact_val_w_list(&ev, 0u); exact_val_w_list(&ev, 0u);
+        exact_batch b = {{ {{ ev.data, ev.len }}, NULL, 0u }};
+        exact_batch w = {{ {{ NULL, 0u }}, NULL, 0u }};
+        if (lib->turn(inst, &b, &w) != 0) return 10;
+        if (!find_answer(&w, ans, sizeof(ans)) || strcmp(ans, "invalid") != 0) return 11;
+        lib->release(inst); exact_buf_free(&ev);
+
+        exact_buf_init(&ev);
+        exact_val_w_list(&ev, 2u);
+        exact_val_w_list(&ev, 6u); exact_val_w_f64(&ev, (double)EXACT_CLOCK);
+        exact_val_w_f64(&ev, 100.0); exact_val_w_f64(&ev, 0.0);
+        exact_val_w_f64(&ev, 10.0); exact_val_w_f64(&ev, 0.0);
+        exact_val_w_list(&ev, 8u); for (int i = 0; i < 8; i++) exact_val_w_f64(&ev, (double)i);
+        exact_val_w_list(&ev, 5u);
+        exact_val_w_f64(&ev, (double)EXACT_CALL); exact_val_w_f64(&ev, 2.0);
+        exact_val_w_cstr(&ev, "clockCheck"); exact_val_w_list(&ev, 0u); exact_val_w_list(&ev, 0u);
+        b.records.data = ev.data; b.records.length = ev.len;
+        if (lib->turn(inst, &b, &w) != 0) return 12;
+        if (!find_answer(&w, ans, sizeof(ans)) || strcmp(ans, "valid") != 0) return 13;
+        lib->release(inst); exact_buf_free(&ev);
+    }}
+
+    /* 2. EVENT_TRANSFER_EVENT preserves total, status, error, headers, and base64-decoded body. */
+    {{
+        exact_buf ev; exact_buf_init(&ev);
+        exact_val_w_list(&ev, 2u);
+        exact_val_w_list(&ev, 5u);
+        exact_val_w_f64(&ev, (double)EXACT_CALL); exact_val_w_f64(&ev, 3.0);
+        exact_val_w_cstr(&ev, "transferEvCheck"); exact_val_w_list(&ev, 0u); exact_val_w_list(&ev, 0u);
+        exact_val_w_list(&ev, 9u);
+        exact_val_w_f64(&ev, (double)EXACT_TRANSFER_EVENT);
+        exact_val_w_cstr(&ev, "tx-9");
+        exact_val_w_f64(&ev, (double)EXACT_TRANSFER_EVENT_COMPLETED);
+        exact_val_w_f64(&ev, 1024.0);
+        exact_val_w_some(&ev); exact_val_w_f64(&ev, 2048.0);
+        exact_val_w_some(&ev); exact_val_w_f64(&ev, 201.0);
+        exact_val_w_some(&ev); exact_val_w_cstr(&ev, "warn");
+        exact_val_w_list(&ev, 1u); exact_val_w_list(&ev, 2u);
+        exact_val_w_cstr(&ev, "X-Srv"); exact_val_w_cstr(&ev, "bg");
+        exact_val_w_some(&ev); exact_val_w_cstr(&ev, "eyJvayI6MX0="); /* {{"ok":1}} */
+        exact_batch b = {{ {{ ev.data, ev.len }}, NULL, 0u }};
+        exact_batch w = {{ {{ NULL, 0u }}, NULL, 0u }};
+        if (lib->turn(inst, &b, &w) != 0) return 20;
+        int got = find_answer(&w, ans, sizeof(ans));
+        lib->release(inst); exact_buf_free(&ev);
+        if (!got || strcmp(ans, "tx-9|tot=2048|st=201|err=warn|hdr=bg|body={{\"ok\":1}}") != 0) {{
+            fprintf(stderr, "transferEvCheck got '%s'\n", ans); return 21;
+        }}
+    }}
+
+    /* 3. HTTP_BODY_STREAM encodes optional content length 1234. */
+    {{
+        exact_buf ev; exact_buf_init(&ev);
+        exact_val_w_list(&ev, 1u); exact_val_w_list(&ev, 5u);
+        exact_val_w_f64(&ev, (double)EXACT_CALL); exact_val_w_f64(&ev, 4.0);
+        exact_val_w_cstr(&ev, "streamLenCheck"); exact_val_w_list(&ev, 0u); exact_val_w_list(&ev, 0u);
+        exact_batch b = {{ {{ ev.data, ev.len }}, NULL, 0u }};
+        exact_batch w = {{ {{ NULL, 0u }}, NULL, 0u }};
+        if (lib->turn(inst, &b, &w) != 0) return 30;
+        exact_val_r r = {{ w.records.data, w.records.length, 0 }};
+        uint32_t bn = 0, rn = 0, bsn = 0; double k = 0, cid = 0, rid = 0, bk = 0, blen = 0;
+        bool has_blen = false;
+        exact_val_r_list(&r, &bn); exact_val_r_list(&r, &rn);
+        exact_val_r_f64(&r, &k); exact_val_r_f64(&r, &cid); exact_val_r_f64(&r, &rid);
+        exact_val_r_skip(&r); exact_val_r_skip(&r); exact_val_r_skip(&r); /* method, url, headers */
+        exact_val_r_list(&r, &bsn); exact_val_r_f64(&r, &bk);
+        exact_val_r_opt_tag(&r, &has_blen);
+        if (has_blen) exact_val_r_f64(&r, &blen);
+        lib->release(inst); exact_buf_free(&ev);
+        if ((int)k != EXACT_HTTP_OPEN || (int)bk != EXACT_HTTP_BODY_STREAM || !has_blen || (int)blen != 1234) {{
+            fprintf(stderr, "streamLenCheck bad wire: k=%d bk=%d has=%d len=%d\n", (int)k, (int)bk, has_blen, (int)blen);
+            return 31;
+        }}
+    }}
+
+    /* 4. http-save-file preserves status + headers from EVENT_HTTP_HEAD in HttpFileReply. */
+    {{
+        exact_buf ev; exact_buf_init(&ev);
+        exact_val_w_list(&ev, 1u); exact_val_w_list(&ev, 5u);
+        exact_val_w_f64(&ev, (double)EXACT_CALL); exact_val_w_f64(&ev, 5.0);
+        exact_val_w_cstr(&ev, "fileReplyCheck"); exact_val_w_list(&ev, 0u); exact_val_w_list(&ev, 0u);
+        exact_batch b = {{ {{ ev.data, ev.len }}, NULL, 0u }};
+        exact_batch w = {{ {{ NULL, 0u }}, NULL, 0u }};
+        if (lib->turn(inst, &b, &w) != 0) return 40;
+        exact_val_r r = {{ w.records.data, w.records.length, 0 }};
+        uint32_t bn = 0, rn = 0; double k = 0, cid = 0, rid = 0;
+        exact_val_r_list(&r, &bn); exact_val_r_list(&r, &rn);
+        exact_val_r_f64(&r, &k); exact_val_r_f64(&r, &cid); exact_val_r_f64(&r, &rid);
+        lib->release(inst); exact_buf_free(&ev);
+
+        exact_buf_init(&ev);
+        exact_val_w_list(&ev, 2u);
+        exact_val_w_list(&ev, 4u); exact_val_w_f64(&ev, (double)EXACT_HTTP_HEAD);
+        exact_val_w_f64(&ev, rid); exact_val_w_f64(&ev, 201.0);
+        exact_val_w_list(&ev, 1u); exact_val_w_list(&ev, 2u);
+        exact_val_w_cstr(&ev, "X-File"); exact_val_w_cstr(&ev, "abc");
+        exact_val_w_list(&ev, 3u); exact_val_w_f64(&ev, (double)EXACT_HTTP_FILE_DONE);
+        exact_val_w_f64(&ev, rid); exact_val_w_f64(&ev, 512.0);
+        b.records.data = ev.data; b.records.length = ev.len;
+        if (lib->turn(inst, &b, &w) != 0) return 41;
+        int got = find_answer(&w, ans, sizeof(ans));
+        lib->release(inst); exact_buf_free(&ev);
+        if (!got || strcmp(ans, "201:abc:512") != 0) {{
+            fprintf(stderr, "fileReplyCheck got '%s'\n", ans); return 42;
+        }}
+    }}
+
+    /* 5. TransferReq encodes custom method + user-initiated title and body (5th extra slot). */
+    {{
+        exact_buf ev; exact_buf_init(&ev);
+        exact_val_w_list(&ev, 1u); exact_val_w_list(&ev, 5u);
+        exact_val_w_f64(&ev, (double)EXACT_CALL); exact_val_w_f64(&ev, 6.0);
+        exact_val_w_cstr(&ev, "transferReqCheck"); exact_val_w_list(&ev, 0u); exact_val_w_list(&ev, 0u);
+        exact_batch b = {{ {{ ev.data, ev.len }}, NULL, 0u }};
+        exact_batch w = {{ {{ NULL, 0u }}, NULL, 0u }};
+        if (lib->turn(inst, &b, &w) != 0) return 50;
+        exact_val_r r = {{ w.records.data, w.records.length, 0 }};
+        uint32_t bn = 0, rn = 0, en = 0, nn = 0; double k = 0, cid = 0, rid = 0, act = 0;
+        exact_str tid = {{0}}, meth = {{0}}, url = {{0}}, path = {{0}}, title = {{0}}, body = {{0}};
+        bool has_notif = false, has_body = false;
+        exact_val_r_list(&r, &bn); exact_val_r_list(&r, &rn);
+        exact_val_r_f64(&r, &k); exact_val_r_f64(&r, &cid); exact_val_r_f64(&r, &rid);
+        exact_val_r_f64(&r, &act); exact_val_r_str(&r, &tid);
+        exact_val_r_list(&r, &en);
+        exact_val_r_str(&r, &meth); exact_val_r_str(&r, &url);
+        exact_val_r_skip(&r); /* headers */
+        exact_val_r_str(&r, &path);
+        exact_val_r_opt_tag(&r, &has_notif);
+        if (has_notif) {{
+            exact_val_r_list(&r, &nn);
+            exact_val_r_str(&r, &title);
+            exact_val_r_opt_tag(&r, &has_body);
+            if (has_body) exact_val_r_str(&r, &body);
+        }}
+        int ok_wire = ((int)k == EXACT_TRANSFER && en == 5u
+            && meth.len == 4 && memcmp(meth.data, "POST", 4) == 0
+            && has_notif && nn == 2u
+            && title.len == 7 && memcmp(title.data, "Syncing", 7) == 0
+            && has_body && body.len == 15 && memcmp(body.data, "Uploading photo", 15) == 0);
+        lib->release(inst); exact_buf_free(&ev);
+        if (!ok_wire) {{
+            fprintf(stderr, "transferReqCheck bad wire: k=%d en=%u has_notif=%d nn=%u has_body=%d\n",
+                    (int)k, en, has_notif, nn, has_body);
+            return 51;
+        }}
+    }}
+
+    lib->close(inst);
+    return 0;
+}}
+"#
+    );
+
+    let out = run_c_driver(dir.path(), &driver);
+    assert!(
+        out.status.success(),
+        "item5 runtime platform fields failed ({:?}):\nstdout: {}\nstderr: {}",
+        out.status,
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

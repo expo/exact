@@ -217,7 +217,7 @@
            (r4 (pv-r-num buf (cdr r3)))
            (rl (pv-r-list buf (cdr r4)))
            (re (r-int-list-loop buf (cdr rl) (car rl) nil))
-           (clk (make-Clock (car r1) (car r2) (car r3) (car r4) (car re))))
+           (clk (make-Clock t (car r1) (car r2) (car r3) (car r4) (car re))))
       (cons (Rt-with-clock rt clk) (cdr re))))
 
   ;; --- Lifecycle (no unbounded unsolicited queue) ---

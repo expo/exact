@@ -38,9 +38,9 @@
        (read-all-stream stream (strbuf-new 64))))
     ((equal op "download")
      (task-do
-       (written <- (http-save-file (http-get "https://api.example.test/download") "saved.txt"))
+       (rep <- (http-save-file (http-get "https://api.example.test/download") "saved.txt"))
        (rd <- (file-private-read "saved.txt"))
        (if (not (SvcReply-ok rd))
          (task-fail (SvcReply-code rd) (SvcReply-message rd))
-         (task-ok (cat (number-to-string written) ":" (SvcReply-data rd))))))
+         (task-ok (cat (number-to-string (HttpFileReply-bytes-written rep)) ":" (SvcReply-data rd))))))
     (t (task-fail "E_BAD_OP" op))))

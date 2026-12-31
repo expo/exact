@@ -351,9 +351,9 @@ fn b5_http_progress_file_changed_and_complete_capabilities_abi_coverage() {
                    (task-ok nil))))))
     (task-do
       (state-set "")
-      (bytes <- (http-save-file req "out.bin"))
+      (rep <- (http-save-file req "out.bin"))
       (st <- (state-get))
-      (task-ok (cat st "done:" (number-to-string bytes))))))
+      (task-ok (cat st "done:" (number-to-string (HttpFileReply-bytes-written rep)))))))
 
 (def watch-check () -> Task
   (task-do
