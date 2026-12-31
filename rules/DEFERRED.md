@@ -417,8 +417,9 @@ than the beta still needs that reason answered.
 
 - **Recording one process on macOS** (LLP 1172.008.003). The owner waiver
   of 2026-12-23 releases a private process tap and aggregate device for the
-  installed `system-audio` provider. The waiver covers a level meter and a
-  recording sharing one process tap independently of the microphone.
+  installed `system-audio` provider. The owner also released on-device
+  transcription under the same waiver. A meter, a recording and speech
+  recognition can share one process tap independently of the microphone.
 
 - **Beta Notes voice notes on iOS and the web** (LLP 1209.003 D1, LLP 1172.008.000 §3.5).
   Granted on 2026-12-18 under the owner's delegation for the backlog run,

@@ -184,6 +184,12 @@ pub(super) fn print_protocol(provider: api::Provider) {
 
 /// The protocol of `provider`, with the optional parts that this build links.
 pub(super) fn protocol(provider: api::Provider) -> String {
+    linked(provider.protocol(), Some(provider))
+}
+
+/// `protocol` with the optional parts that this build links. The parts of one kind of window
+/// come from its `provider`.
+pub(super) fn linked(protocol: String, provider: Option<api::Provider>) -> String {
     let tray = cfg!(feature = "tray").then_some(api::TRAY);
     let reader = cfg!(feature = "reader").then_some(api::READER);
     let links = cfg!(feature = "web-links").then_some(api::LINKS);
@@ -214,9 +220,9 @@ pub(super) fn protocol(provider: api::Provider) -> String {
         .chain(clock)
         .chain(secrets)
         .chain(files)
-        .chain(beside_queries(provider))
+        .chain(provider.into_iter().flat_map(beside_queries))
         .collect();
-    format!("{}{linked}", provider.protocol())
+    protocol + &linked
 }
 
 /// The parts of the window with commands of an app with live queries.

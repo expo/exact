@@ -1,6 +1,13 @@
 //! The videos of a GTK window (LLP 1042). An element keeps its player while it is mounted.
 #[cfg(all(test, feature = "reads", feature = "context-menus"))]
 mod feed_tests;
+#[cfg(all(
+    test,
+    feature = "activity-trial",
+    feature = "context-menus",
+    feature = "signed-live"
+))]
+mod pair_tests;
 mod player;
 mod stream;
 #[cfg(test)]
@@ -26,7 +33,7 @@ use stream::{Guide, Room};
 pub(super) struct Packet {
     pub(super) facts: VideoFacts,
     /// Whether the window may read the address.
-    permitted: bool,
+    pub(super) permitted: bool,
     pub(super) poster: Option<raster::Photo>,
     fit: u32,
     /// The widths of the top, right, bottom and left border, which the picture leaves free.
@@ -76,6 +83,54 @@ impl Event {
     #[cfg(feature = "origin")]
     pub fn collect(self, engine: &mut exact_engine_origin::Collecting) -> Result<(), String> {
         engine.video_event(self.key(), &self.source, self.kind, self.time)
+    }
+}
+
+/// Keeps what the videos of a replaced page say from the next page, which can give its video the
+/// same node and generation.
+#[derive(Default)]
+pub(super) struct Fence {
+    /// The last visit of a screen that expired or of a release that an update replaced.
+    retired: u64,
+    /// What the videos said since the page froze for an update. A change of the page would end the
+    /// update.
+    #[cfg(feature = "signed-live")]
+    held: Option<Vec<Box<Event>>>,
+}
+
+impl Fence {
+    #[cfg(any(feature = "account", feature = "signed-live"))]
+    pub fn retire(&mut self, visit: u64) {
+        self.retired = visit;
+        #[cfg(feature = "signed-live")]
+        {
+            self.held = None;
+        }
+    }
+
+    #[cfg(feature = "signed-live")]
+    pub fn freeze(&mut self) {
+        self.held = Some(Vec::new());
+    }
+
+    /// The page goes on without the update and hears what its videos said.
+    #[cfg(feature = "signed-live")]
+    pub fn resume(&mut self) -> impl Iterator<Item = Action> {
+        let held = self.held.take();
+        held.into_iter().flatten().map(Action::Played)
+    }
+
+    /// Returns the event if the page hears it now.
+    pub fn pass(&mut self, event: Box<Event>) -> Option<Action> {
+        if event.target.visit <= self.retired {
+            return None;
+        }
+        #[cfg(feature = "signed-live")]
+        if let Some(held) = &mut self.held {
+            held.push(event);
+            return None;
+        }
+        Some(Action::Played(event))
     }
 }
 

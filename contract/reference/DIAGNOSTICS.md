@@ -11557,7 +11557,6 @@ For `requestPermission("accelerometer", …)`, declare the canvas name under `wo
 ### `surface-color-target`
 
 ```text
-`…=color("…")` names a token with a `-exact-platform-color()`, which only a surface on the web gets. For …, name a token whose colours the design writes, or a colour role
 `…=color(…)` passes a colour to a surface, which … does not do yet. The web, Android, iOS, macOS, Linux and Windows do. For …, keep the colours in the surface and pass a number or a boolean that says which to draw
 ```
 

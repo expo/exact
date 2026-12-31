@@ -199,10 +199,12 @@ theme
 }
 
 #[test]
-fn a_colour_that_the_platform_looks_up_is_refused_outside_the_web() {
+fn a_colour_that_the_platform_looks_up_passes_where_a_colour_does() {
+    let platform =
+        "-exact-platform-color(ios systemRedColor, web var(--ink), light-dark(#ff0000, #aa0000))";
     for value in [
-        "-exact-platform-color(ios systemRedColor, #ff0000)",
-        "#336699\n    when density=compact: -exact-platform-color(ios systemRedColor, #ff0000)",
+        platform.to_owned(),
+        format!("#336699\n    when density=compact: {platform}"),
     ] {
         let design = format!(
             "forma t\n\naxes\n  density = cozy | compact\n\ntheme\n  board.dot = {value}\n"
@@ -211,15 +213,9 @@ fn a_colour_that_the_platform_looks_up_is_refused_outside_the_web() {
             "component App:\n  view:\n    canvas surface=board(a=color(\"board.dot\")) height=8\n";
         let app = App::new(&design, source);
         let (plan, map) = app.compile();
-        for target in ["android", "ios", "macos", "linux", "windows"] {
-            let checked = contract::check_plan_target(&plan, target, Some(&map), &app.entry());
-            let why = format!("{:?}", checked.unwrap_err());
-            assert!(
-                why.contains("names a token with a `-exact-platform-color()`"),
-                "{why}"
-            );
+        for target in ["web", "android", "ios", "macos", "linux", "windows"] {
+            contract::check_plan_target(&plan, target, Some(&map), &app.entry()).unwrap();
         }
-        contract::check_plan_target(&plan, "web", Some(&map), &app.entry()).unwrap();
     }
 }
 

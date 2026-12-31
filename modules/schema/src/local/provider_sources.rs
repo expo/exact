@@ -184,17 +184,11 @@ fn provider_files(
 
 /// Why a module that requires `process.run` has no provider for `target`.
 fn starts_no_program(id: &str, runs: bool, target: Target) -> Option<String> {
-    if matches!(target, Target::Linux | Target::Macos) || !runs {
+    if matches!(target, Target::Linux | Target::Macos | Target::Windows) || !runs {
         return None;
     }
-    let instead = match target {
-        Target::Windows => {
-            "On Windows, start the program from Rust in a module of your own, with `std::process::Command`."
-        }
-        _ => "This host cannot start a command-line tool. Run the tool on a server and request its output.",
-    };
     Some(format!(
-        "`{id}` runs programs on macOS and Linux. It cannot run on {}. {instead}",
+        "`{id}` runs programs on macOS, Linux and Windows. It cannot run on {}. Run the tool on a server and request its output.",
         target.as_str()
     ))
 }

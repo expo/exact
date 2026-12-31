@@ -154,7 +154,7 @@ fn link_page(
         }
         let mut grants = SessionGrants::default();
         for grant in &app.grants {
-            grants.allow_capability(grant);
+            grants.allow_manifest_line(grant);
         }
         let folder = folder(app);
         if let Some(artwork) = &mut page.artwork {

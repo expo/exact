@@ -200,13 +200,30 @@ fn group_inputs(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<String> {
             _ => format!(",[{}]", env.join(",")),
         });
     }
+    let at = scope.frame_offset(plan, depth);
     let value = match fields {
         None => "undefined".into(),
         Some(fields) if fields.contains(&None) => return None,
         // Every child compares this record. Omit trailing unread fields
         // when the fields it needs already occupy the first positions.
-        Some(fields) if (0..).zip(fields).all(|(i, &field)| field == Some(i)) => {
+        Some(fields)
+            if fields.len() != 1 && (0..).zip(fields).all(|(i, &field)| field == Some(i)) =>
+        {
             format!("v.slice(0,{})", fields.len())
+        }
+        // Keep each field at its original offset. Through index 11 even a
+        // literal with only the last field filled is shorter than the map.
+        Some(fields) if fields.last()? < &Some(12) => {
+            let mut values = Vec::new();
+            for &i in fields.iter().flatten() {
+                values.resize_with(i as usize, || "0".to_owned());
+                values.push(format!("v[{i}]"));
+            }
+            let record = format!("[{}]", values.join(","));
+            if at == 0 {
+                return Some(format!(",items.map((v,i)=>i?v:{record})"));
+            }
+            record
         }
         Some(fields) => {
             let used = fields
@@ -218,7 +235,6 @@ fn group_inputs(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<String> {
             format!("v.map((x,j)=>{used}?x:undefined)")
         }
     };
-    let at = scope.frame_offset(plan, depth);
     Some(format!(",items.map((v,i)=>i==={at}?{value}:v)"))
 }
 
@@ -612,6 +628,18 @@ pub(super) fn regions(
             if enter_arm(view, census, &region, arm, &mut arms) {
                 let (body, inner) = arms.last_mut().expect("the entered arm");
                 *body = Some(super::nested(plan, None, Some(arm), census, inner, split)?);
+            }
+        }
+        // A fixed condition binds no item. Its chosen arm supplies the whole
+        // array if there are no siblings or enclosing locals to initialize.
+        if let Some(&branch) = plan.baked_arms().get(&RegionsId(id as u32)) {
+            if view.scope.flat
+                && !view.scope.root_text
+                && (view.parent.is_some()
+                    || view.arm.is_some_and(|a| plan.local_slots(a).is_empty()))
+                && plan.sole_children(view.parent, view.arm) == Some((&[], &[id]))
+            {
+                return Ok(arms[branch].0.take());
             }
         }
         leave(view, census, lazy_window, &region, arms, rows)?;
