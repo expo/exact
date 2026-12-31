@@ -416,12 +416,7 @@ pub(super) fn check_placements(
     }
 
     fn is_route_arm(cond: &Expr, entry: &str) -> bool {
-        matches!(
-            cond,
-            Expr::Binary(contract_syntax::BinOp::Eq, left, right, _)
-                if (is_entry_member(left, entry, "name") && matches!(right.as_ref(), Expr::Str(..)))
-                    || (is_entry_member(right, entry, "name") && matches!(left.as_ref(), Expr::Str(..)))
-        )
+        contract_syntax::inline::routes::arm_route(cond, entry).is_some()
     }
 
     fn branch<'a>(

@@ -640,6 +640,7 @@ component App:
     positive.insert("table.time_zones".into());
     positive.insert("table.scalar_counts".into());
     positive.insert("table.send_keys".into());
+    positive.insert("table.skipped_lists".into());
     positive.extend(
         Stdlib::ALL
             .into_iter()

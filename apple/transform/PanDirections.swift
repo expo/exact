@@ -6,6 +6,9 @@ extension UInt32 {
   var panContact: UInt32 { self & 0x33f }
   var panStartLength: CGFloat { CGFloat(Float(bitPattern: (self >> 10) << 9)) }
 
+  /// `-exact-pan-start="none"`: a side without a length.
+  var stopsPan: Bool { self >> 6 & 1 != 0 && self >> 10 == 0 }
+
   /// The finger moves opposite to the page's scroll. A positive y points down.
   func blocksScroll(_ finger: CGPoint) -> Bool {
     if panPolicy == 2 && abs(finger.x) == abs(finger.y) { return false }

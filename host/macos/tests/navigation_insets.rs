@@ -890,6 +890,7 @@ fn root_order_stops_at_mounted_views() {
         "import AppKit\nfinal class SessionView: NSView {\n  var views: [UInt32: NSView] = [:]",
         &placement[start..end],
         "}",
+        "func macChildViews(_: SessionView, _: Snapshot, _: UInt32, in _: NSView) -> [(UInt32, NSView)]? { nil }",
         include_str!("RootOrder.swift"),
     ]);
 }

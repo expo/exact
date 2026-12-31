@@ -152,6 +152,7 @@ pub mod seed_patches;
 pub mod sounds;
 pub mod streams;
 mod system_colours;
+pub use system_colours::emit_backdrop_colours;
 mod vectors;
 pub mod wakelock;
 pub mod wall_clock;
