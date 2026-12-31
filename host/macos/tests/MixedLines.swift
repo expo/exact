@@ -181,7 +181,16 @@ class MacGrowingBase: NSTextView {
         if room > 0 {
           (style.line_height_set, style.line_height) = (1, -Float(bitPattern: UInt32(room * 64)))
         }
+        if kind == "growing" { area.growingHeight = area.frame.height }
         area.applyGrowingEditor(style, grows: kind == "growing")
+        if kind == "fixed" {
+          let manager = area.textLayoutManager!
+          area.minSize.height = 0
+          manager.ensureLayout(for: manager.documentRange)
+          precondition(
+            manager.usageBoundsForTextContainer.height == 3 * line, "fixed editor raised at zero")
+          area.minSize.height = area.frame.height
+        }
       }
       let layout = area.textLayoutManager!
       layout.ensureLayout(for: layout.documentRange)
@@ -220,6 +229,15 @@ class MacGrowingBase: NSTextView {
         let paragraph = content.delegate?.textContentStorage?(
           content, textParagraphWith: NSRange(location: 2, length: 4))
         precondition(paragraph == nil, "fixed editor copied an unchanged paragraph")
+        area.growingHeight = area.frame.height
+        layout.ensureLayout(for: layout.documentRange)
+        precondition(
+          layout.usageBoundsForTextContainer.height == 3 * line + extra,
+          "growing mode kept fixed limit")
+        area.growingHeight = nil
+        layout.ensureLayout(for: layout.documentRange)
+        precondition(
+          layout.usageBoundsForTextContainer.height == 3 * line, "fixed mode ignored padding")
         area.textContainerInset = .zero
         for height in [line, area.frame.height] {
           area.minSize.height = height
@@ -228,6 +246,14 @@ class MacGrowingBase: NSTextView {
           precondition(
             layout.usageBoundsForTextContainer.height == expected,
             "fixed editor of \(size) ignored a resize to \(height)")
+        }
+        var style = ExactSceneTextStyle()
+        style.line_height_set = 1
+        for height in [Float(line), -Float(bitPattern: 4 * 64)] {
+          style.line_height = height
+          area.applyGrowingEditor(style, grows: false)
+          let content = layout.textContentManager as! NSTextContentStorage
+          precondition(content.delegate == nil, "fixed editor overrode authored height")
         }
       }
       if kind != "reader" && room == 0 {

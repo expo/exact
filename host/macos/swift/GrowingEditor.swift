@@ -11,6 +11,7 @@ class MacGrowingArea: MacGrowingBase {
   var growingHeight: CGFloat? {
     didSet {
       if (oldValue == nil) != (growingHeight == nil) {
+        resizeLinesToViewport()
         enclosingScrollView?.scrollerStyle = NSScroller.preferredScrollerStyle
       }
       if growingHeight != oldValue { refit() }
@@ -43,7 +44,7 @@ class MacGrowingArea: MacGrowingBase {
   private func resizeLinesToViewport() {
     resizeEditorLines(
       textLayoutManager,
-      available: growsWithText || minSize.height <= 0
+      available: growsWithText
         ? .infinity : minSize.height - 2 * textContainerInset.height)
   }
 

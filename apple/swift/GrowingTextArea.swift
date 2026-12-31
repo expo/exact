@@ -139,7 +139,15 @@ class GrowingTextArea: SceneTextArea {
     resizeEditorLines(
       textLayoutManager,
       available: hints?.content_sizing == 1
-        ? .infinity : bounds.height - textContainerInset.top - textContainerInset.bottom)
+        ? .infinity
+        : bounds.height - textContainerInset.top - textContainerInset.bottom
+          - adjustedContentInset.top - adjustedContentInset.bottom)
+  }
+
+  override func sizeThatFits(_ size: CGSize) -> CGSize {
+    // The first measurement can follow a frame change before layout runs.
+    resizeLinesToViewport(textInputHost?.snapshot?.row(UInt32(clamping: tag), .fieldhints))
+    return super.sizeThatFits(size)
   }
 
   override func layoutSubviews() {

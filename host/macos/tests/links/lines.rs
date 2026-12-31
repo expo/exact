@@ -18,6 +18,21 @@ fn appkit_editors_raise_only_the_lines_with_taller_glyphs() {
         "checkEditorLines()",
         &[
             (
+                "available: growsWithText",
+                "available: growsWithText || minSize.height <= 0",
+                "fixed editor raised at zero",
+            ),
+            (
+                "resizeLinesToViewport()\n        enclosingScrollView",
+                "enclosingScrollView",
+                "growing mode kept fixed limit",
+            ),
+            (
+                "fixed == nil && (grows || authored == nil)",
+                "fixed == nil",
+                "fixed editor overrode authored height",
+            ),
+            (
                 "guard box != own else { continue }",
                 "guard box != own, row.length == text.length else { continue }",
                 "wrapped editor of",
@@ -30,7 +45,7 @@ fn appkit_editors_raise_only_the_lines_with_taller_glyphs() {
             (
                 "box.above + box.below <= available",
                 "true",
-                "fixed editor ignored padding",
+                "fixed editor raised at zero",
             ),
             (
                 " - 2 * textContainerInset.height",
