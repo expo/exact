@@ -53,6 +53,7 @@ pub const DEFAULT_WINDOW: WindowConfig = WindowConfig {
     min_height: 240.0,
     keep_running: false,
     compact_toolbar: false,
+    auto_hide_toolbar: false,
     hidden_title: false,
     traffic_lights: true,
     background: None,
@@ -70,6 +71,8 @@ pub struct WindowConfig {
     pub keep_running: bool,
     #[serde(default)]
     pub compact_toolbar: bool,
+    #[serde(default)]
+    pub auto_hide_toolbar: bool,
     #[serde(default)]
     pub hidden_title: bool,
     #[serde(default = "enabled")]
@@ -370,6 +373,10 @@ impl MacosAppConfig {
             ("/window/hiddenTitle", &mut config.window.hidden_title),
             ("/window/keepRunning", &mut config.window.keep_running),
             ("/window/compactToolbar", &mut config.window.compact_toolbar),
+            (
+                "/window/autoHideToolbar",
+                &mut config.window.auto_hide_toolbar,
+            ),
         ] {
             if let Some(value) = macos.pointer(path) {
                 *flag = value.as_bool().ok_or_else(|| {

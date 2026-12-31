@@ -58,6 +58,13 @@ extension ExactMacAppDelegate {
     // Simulate AppKit restoring the old toolbar when leaving its full-screen Space.
     let center = NotificationCenter.default
     func exitSpace() { center.post(name: NSWindow.didExitFullScreenNotification, object: window) }
+    let proposed: NSApplication.PresentationOptions = [
+      .fullScreen, .autoHideMenuBar, .autoHideDock,
+    ]
+    func options() -> NSApplication.PresentationOptions {
+      window.delegate?.window?(window, willUseFullScreenPresentationOptions: proposed) ?? proposed
+    }
+    precondition(options() == proposed)
     window.toolbar = toolbar
     exitSpace()
     precondition(window.toolbar == nil && host.safeAreaInsets.top == title)
@@ -78,9 +85,24 @@ extension ExactMacAppDelegate {
     exitSpace()
     until("exit after Done") { library(window) && inset() == initial }
     checkWindows()
+    // Only the worker fixture opts into hover. The two windows share a delegate.
+    precondition(options() == (expectsWorker ? proposed.union(.autoHideToolbar) : proposed))
+    if expectsWorker {
+      toolbar.isVisible = false
+      center.post(name: NSWindow.willEnterFullScreenNotification, object: window)
+      center.post(name: NSWindow.willEnterFullScreenNotification, object: other)
+      toolbar.isVisible = true
+      exitSpace()
+      precondition(!toolbar.isVisible)
+      center.post(name: NSWindow.didExitFullScreenNotification, object: other)
+      toolbar.isVisible = true
+      until("library visible") { library(window) && inset() == initial }
+      checkWindows()
+    }
     precondition(host.performAccessiblePress(find("page")!))
     until("ordinary push") { find("done") != nil && toolbar.items.isEmpty }
     precondition(window.toolbar === toolbar && toolbar.isVisible && inset() == initial)
+    precondition(options() == proposed)
     checkWindows()
   }
 }

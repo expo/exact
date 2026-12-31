@@ -3105,6 +3105,21 @@ buttons and the page’s top inset in two windows. Back must restore the same
 toolbar with one change to the content layout rectangle. The check also
 simulates AppKit restoring stale toolbar state on either side of Back.
 
+With `host.macos.window.autoHideToolbar` set to true, the window delegate
+asks AppKit to [reveal the toolbar with the menu bar](https://developer.apple.com/documentation/appkit/nsapplication/presentationoptions-swift.struct/autohidetoolbar)
+when the window enters a full-screen Space. The green button and
+`requestFullscreen()` reach the same delegate. Leave hidden and empty
+toolbars alone. Keep the toolbar, its items and its saved arrangement
+intact. Remember visibility on each window for the transition and restore
+it on exit after applying the current page’s controls. The shared development
+host reads the bundle setting. A release links the hover behavior only
+when the app opts in and uses a native toolbar.
+
+`mail::seeded_the_window_enters_and_leaves_full_screen` checks the options,
+moves one of two commands, presses it in full screen and checks both
+initial visibility states. `mail::bar::fullscreen_review_releases_the_empty_toolbar`
+also checks two windows sharing a delegate with different visibility.
+
 `host.macos.window.trafficLights` defaults to true. When false, a named
 window uses full-size content and hides the title, separator and three
 buttons before opening. Keep the titled, resizable, closable and
