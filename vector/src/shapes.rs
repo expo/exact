@@ -36,14 +36,21 @@ pub struct Element<'a> {
 #[derive(Debug)]
 pub struct Now {
     pub record: Arc<Record>,
+    /// What shows of a node, by its place in the record.
+    pub clips: Arc<Clips>,
+    /// In the order of their shapes.
+    pub gradients: Arc<[Gradient]>,
     /// The place in the elements of the one that gives each row of the record its value.
     pub from: Vec<Option<usize>>,
 }
 
-/// A record and the `pathLength` of its shapes whose dashes or outlines come from state.
+/// A record with its clips and gradients, and the `pathLength` of its shapes whose dashes or outlines
+/// come from state.
 #[derive(Debug, Clone)]
 pub struct Drawing {
     record: Arc<Record>,
+    clips: Arc<Clips>,
+    gradients: Arc<[Gradient]>,
     path_lengths: BTreeMap<u16, f32>,
     /// What each element inside a loop draws, by site.
     templates: BTreeMap<u32, Template>,
@@ -55,6 +62,9 @@ impl Lowered {
     /// The bytes that [`Drawing::read`] takes.
     pub fn encode(&self) -> Result<Vec<u8>, String> {
         let mut bytes = try_encode(&self.record)?;
+        append_clips(&mut bytes, &self.clips)?;
+        append_gradients(&mut bytes, &self.gradients)?;
+        append_motions(&mut bytes, &self.motions)?;
         append_path_lengths(&mut bytes, &self.path_lengths)?;
         append_parts(&mut bytes, &self.parts)?;
         Ok(bytes)
@@ -65,9 +75,16 @@ const SOLID: &str = "An SVG stroke of more than 1,000 dashes and gaps is drawn s
 
 impl Drawing {
     pub fn read(bytes: &[u8]) -> Result<Self, &'static str> {
-        let Baked { record, path_lengths, parts } = decode_drawing(bytes)?;
+        let Baked { record, clips, gradients, path_lengths, parts } = decode_drawing(bytes)?;
         let templates = copies::templates(&record, &parts);
-        Ok(Self { record: Arc::new(record), path_lengths, templates, reported: Default::default() })
+        Ok(Self {
+            record: Arc::new(record),
+            clips: Arc::new(clips),
+            gradients: gradients.into(),
+            path_lengths,
+            templates,
+            reported: Default::default(),
+        })
     }
 
     /// Reads what [`crate::bake_uikit`] and its like write: each site's drawing.
@@ -119,24 +136,26 @@ impl Drawing {
     /// The record with the values that each shape has now. `elements` are in document order.
     pub fn now(&self, elements: &[Element<'_>]) -> Now {
         if self.has_loops() {
-            let copies = copies::of(self, elements);
-            return self.fill(&Arc::new(copies.record), &copies.path_lengths, copies.from, elements);
+            let copies::Copies { record, clips, gradients, from, path_lengths } = copies::of(self, elements);
+            let record = self.fill(&Arc::new(record), &path_lengths, &from, elements);
+            return Now { record, clips: Arc::new(clips), gradients: gradients.into(), from };
         }
         let from = |row: &Row| elements.iter().position(|e| e.site == row.site);
-        let from = self.record.rows.iter().map(from).collect();
-        self.fill(&self.record, &self.path_lengths, from, elements)
+        let from: Vec<_> = self.record.rows.iter().map(from).collect();
+        let record = self.fill(&self.record, &self.path_lengths, &from, elements);
+        Now { record, clips: self.clips.clone(), gradients: self.gradients.clone(), from }
     }
 
     fn fill(
         &self,
         record: &Arc<Record>,
         path_lengths: &BTreeMap<u16, f32>,
-        from: Vec<Option<usize>>,
+        from: &[Option<usize>],
         elements: &[Element<'_>],
-    ) -> Now {
+    ) -> Arc<Record> {
         let mut now = record.clone();
         let mut bound = BTreeSet::new();
-        for (row, from) in record.rows.iter().zip(&from) {
+        for (row, from) in record.rows.iter().zip(from) {
             let Some(n) = row.what.shape() else { continue };
             let shape = Arc::make_mut(&mut now).nodes[usize::from(n)].shape.as_mut().expect("a row names a shape");
             let values = from.map(|i| elements[i].shape);
@@ -188,6 +207,6 @@ impl Drawing {
                 to_user_units(shape, &outline, units, 1.0 / 256.0);
             }
         }
-        Now { record: now, from }
+        now
     }
 }

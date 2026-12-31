@@ -132,6 +132,7 @@ final class UniformTests: XCTestCase {
     try expect("Frosted", "004080", "over a material")
     try expect("Glass", "408000", "over glass")
     try expect("Grouped", "800040", "over glass in a group")
+    try expect("Painted", "804000", "in a clipped gradient")
     try expect("Purple", "800080", "over a pushed page")
     app.buttons["back"].tap()
     try expect("Green", "00ff00", "after going back")

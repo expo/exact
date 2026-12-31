@@ -90,6 +90,15 @@ component Detail(visitId: string):
         row backgroundMaterial="glass" border-radius=8:
           text "Grouped"
           box width=40 height=20 background-color="#800040"
+      row:
+        text "Painted"
+        svg width=40 height=20 viewBox="0 0 40 20":
+          clipPath id="left":
+            rect width=30 height=20
+          linearGradient id="brown":
+            stop offset=0 stop-color="#804000"
+            stop offset=1 stop-color="#804000"
+          rect width=40 height=20 fill="url(#brown)" clip-path="url(#left)"
       button "Back" id="back" press=goBack testId="back"
 
 component Titled(visitId: string):
