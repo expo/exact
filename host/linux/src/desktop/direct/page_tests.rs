@@ -327,11 +327,11 @@ fn seeded_a_gesture_stays_with_the_scroller_where_it_began() {
       view height=900 flex-shrink=0
 "##;
     // How far the inner scroller and the page have moved after each step.
-    let moved = |edge: &str, steps: &[Travel]| {
-        let mut window = Window::open(&source.replace("EDGE", edge), ONE);
+    let along = |app: &str, steps: &[(f32, Travel)]| {
+        let mut window = Window::open(app, ONE);
         let mut offsets = Vec::new();
-        for step in steps {
-            window.host.wheel(100., 50., *step);
+        for &(y, step) in steps {
+            window.host.wheel(100., y, step);
             let ports = window
                 .host
                 .frame
@@ -346,6 +346,8 @@ fn seeded_a_gesture_stays_with_the_scroller_where_it_began() {
         }
         offsets
     };
+    let plain = source.replace("EDGE", "");
+    let contained = source.replace("EDGE", r#"overscroll-behavior-y="contain""#);
     let finger = |pixels, ended| Travel {
         pixels,
         ended,
@@ -359,16 +361,18 @@ fn seeded_a_gesture_stays_with_the_scroller_where_it_began() {
         finger(20., false),
         finger(-8., false),
     ];
+    let swipes = swipes.map(|step| (50., step));
     // A pixel of the touchpad moves the page 2.5.
     let stays = [(200., 0.), (200., 0.), (200., 0.), (200., 50.), (200., 30.)];
-    assert_eq!(moved("", &swipes), stays);
+    assert_eq!(along(&plain, &swipes), stays);
     let turn = |notches, time| Travel {
         notches,
         time,
         ..Travel::default()
     };
     let turns = [turn(20., 0), turn(1., 400), turn(1., 800), turn(1., 1400)];
-    let turned = moved("", &turns);
+    let turns = turns.map(|step| (50., step));
+    let turned = along(&plain, &turns);
     assert_eq!(turned[..3], [(200., 0.); 3]);
     assert!(turned[3].0 == 200. && turned[3].1 > 0.);
     // Some wheels report only pixels.
@@ -378,10 +382,20 @@ fn seeded_a_gesture_stays_with_the_scroller_where_it_began() {
         ..Travel::default()
     };
     let rolls = [roll(100., 0), roll(20., 400), roll(20., 1000)];
-    assert_eq!(moved("", &rolls), [(200., 0.), (200., 0.), (200., 50.)]);
-    let contained = r#"overscroll-behavior-y="contain""#;
-    assert_eq!(moved(contained, &swipes)[3..], [(200., 0.), (180., 0.)]);
-    assert_eq!(moved(contained, &turns)[3], (200., 0.));
+    assert_eq!(
+        along(&plain, &rolls.map(|step| (50., step))),
+        [(200., 0.), (200., 0.), (200., 50.)]
+    );
+    assert_eq!(along(&contained, &swipes)[3..], [(200., 0.), (180., 0.)]);
+    assert_eq!(along(&contained, &turns)[3], (200., 0.));
+    // A wheel gesture ends ten pixels from its first turn, even over the same scroller.
+    let drift = [(50., rolls[0]), (59., rolls[1]), (60., roll(20., 410))];
+    assert_eq!(along(&plain, &drift), [(200., 0.), (200., 0.), (200., 50.)]);
+    // The first turn after a pause has no room. The pointer then crosses the bottom edge.
+    let edge = [(98., rolls[0]), (98., rolls[2]), (101., roll(20., 1100))];
+    assert_eq!(along(&contained, &edge), [(200., 0.); 3]);
+    let fits = contained.replace("height=300", "height=50");
+    assert_eq!(along(&fits, &edge), [(0., 0.); 3]);
 }
 
 #[test]

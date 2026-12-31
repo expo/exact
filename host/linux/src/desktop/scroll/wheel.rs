@@ -15,11 +15,8 @@ pub(in crate::desktop) const SLOP: f64 = 10.;
 /// One step of a wheel or of a swipe.
 #[derive(Clone, Copy)]
 pub(super) struct Step {
-    pub across: bool,
-    /// Toward greater offsets.
-    pub forward: bool,
-    /// A touchpad says when its swipe ends.
-    pub swipe: bool,
+    pub unit: gdk::ScrollUnit,
+    pub smooth: bool,
     pub at: (f64, f64),
     /// In milliseconds. It can wrap.
     pub time: u32,
@@ -31,24 +28,24 @@ struct Gesture {
     first: Step,
     /// When its last step came.
     time: u32,
-    /// Whether the scroller could move at the first step.
-    moves: bool,
+    /// A gesture that has moved nothing can still change direction.
+    blocked: Option<(bool, bool)>,
 }
 
 impl Gesture {
-    fn goes_on(&self, next: &Step) -> bool {
+    fn goes_on(&self, next: &Step, direction: (bool, bool)) -> bool {
         let first = &self.first;
         let near = (next.at.0 - first.at.0).hypot(next.at.1 - first.at.1) < SLOP;
         let pause = next.time.wrapping_sub(self.time);
-        near && next.swipe == first.swipe
-            && (next.swipe || next.modifiers == first.modifiers && pause < PAUSE)
-            // A gesture that has moved nothing can still turn to another scroller.
-            && (self.moves || (next.across, next.forward) == (first.across, first.forward))
+        near && next.unit == first.unit
+            && (next.unit != gdk::ScrollUnit::Wheel
+                || next.modifiers == first.modifiers && pause < PAUSE)
+            && self.blocked.is_none_or(|first| direction == first)
     }
 }
 
 #[derive(Default)]
-pub(super) struct Router {
+struct Router {
     gesture: Option<Gesture>,
     /// The controllers that are off, and the phase that each had.
     off: Vec<(glib::WeakRef<EventControllerScroll>, PropagationPhase)>,
@@ -56,22 +53,41 @@ pub(super) struct Router {
 
 impl Router {
     /// Choose the scroller for a step over `ports`, innermost first.
-    pub fn step(&mut self, ports: &[ScrolledWindow], step: Step) {
-        let going = self.gesture.take().filter(|g| g.goes_on(&step));
-        let held = going.and_then(|g| Some((g.port.upgrade().filter(|p| ports.contains(p))?, g)));
+    fn step(&mut self, ports: &[ScrolledWindow], step: Step, dx: f64, dy: f64) {
+        // GTK swaps the axes of a turn with Shift.
+        let horizontal = dx.abs() > dy.abs();
+        let across = horizontal != step.modifiers.contains(gdk::ModifierType::SHIFT_MASK);
+        let forward = (if horizontal { dx } else { dy }) > 0.;
+        let direction = (across, forward);
+        let going = self.gesture.take().filter(|g| g.goes_on(&step, direction));
+        let held = going.and_then(|g| {
+            let port = g.port.upgrade()?;
+            // Drifting just over a contained edge does not free the page.
+            let holds = ports.contains(&port) || (!across && port.is_mapped() && contains(&port));
+            holds.then_some((port, g))
+        });
         let begins = held.is_none();
         let (port, gesture) = match held {
             Some((port, gesture)) => (port, gesture),
             None => {
                 self.end();
-                let Some((port, moves)) = choose(ports, step.across, step.forward) else {
+                let Some((port, moves)) = choose(ports, across, forward) else {
                     return;
                 };
+                if step.smooth && step.unit == gdk::ScrollUnit::Wheel {
+                    // GTK moves a smooth step in capture, but only after the bubble controller
+                    // has seen the start. A wheel has no preceding touchpad hold.
+                    for wheel in wheels(port) {
+                        if wheel.propagation_phase() == PropagationPhase::Bubble {
+                            wheel.emit_by_name::<()>("scroll-begin", &[]);
+                        }
+                    }
+                }
                 let gesture = Gesture {
                     port: port.downgrade(),
                     first: step,
                     time: step.time,
-                    moves,
+                    blocked: (!moves).then_some(direction),
                 };
                 (port.clone(), gesture)
             }
@@ -90,7 +106,7 @@ impl Router {
     }
 
     /// The gesture is over. GTK then gives the end of a swipe to every scroller under it.
-    pub fn end(&mut self) {
+    fn end(&mut self) {
         self.gesture = None;
         for (wheel, phase) in self.off.drain(..) {
             if let Some(wheel) = wheel.upgrade() {
@@ -184,31 +200,37 @@ fn ports_under(event: &gdk::Event) -> Option<((f64, f64), Vec<ScrolledWindow>)> 
 
 /// Route the wheel and the touchpad within a window.
 pub(in crate::desktop) fn route(window: &Window) {
+    window.add_controller(controller(|wheel| {
+        let event = wheel.current_event()?;
+        let scroll = event.downcast_ref::<gdk::ScrollEvent>()?;
+        let (at, ports) = ports_under(&event)?;
+        let step = Step {
+            unit: scroll.unit(),
+            smooth: scroll.direction() == gdk::ScrollDirection::Smooth,
+            at,
+            time: event.time(),
+            modifiers: event.modifier_state() & gtk4::accelerator_get_default_mod_mask(),
+        };
+        Some((step, ports))
+    }));
+}
+
+pub(super) fn controller(
+    read: impl Fn(&EventControllerScroll) -> Option<(Step, Vec<ScrolledWindow>)> + 'static,
+) -> EventControllerScroll {
     let wheel = EventControllerScroll::new(EventControllerScrollFlags::BOTH_AXES);
     wheel.set_propagation_phase(PropagationPhase::Capture);
     let router = Rc::new(RefCell::new(Router::default()));
+    // A wheel has no end signal. Restore the scrollers before GTK delivers a touchpad hold.
+    let began = router.clone();
+    wheel.connect_scroll_begin(move |_| began.borrow_mut().end());
     let ended = router.clone();
     wheel.connect_scroll_end(move |_| ended.borrow_mut().end());
     wheel.connect_scroll(move |wheel, dx, dy| {
-        let event = wheel.current_event();
-        if let Some((event, (at, ports))) = event.and_then(|e| Some((e.clone(), ports_under(&e)?)))
-        {
-            let modifiers = event.modifier_state() & gtk4::accelerator_get_default_mod_mask();
-            // GTK swaps the axes of a turn with Shift.
-            let across = (dx.abs() > dy.abs()) != modifiers.contains(gdk::ModifierType::SHIFT_MASK);
-            let by = if dx.abs() > dy.abs() { dx } else { dy };
-            let scroll = event.downcast_ref::<gdk::ScrollEvent>();
-            let step = Step {
-                across,
-                forward: by > 0.,
-                swipe: scroll.is_some_and(|e| e.direction() == gdk::ScrollDirection::Smooth),
-                at,
-                time: event.time(),
-                modifiers,
-            };
-            router.borrow_mut().step(&ports, step);
+        if let Some((step, ports)) = read(wheel) {
+            router.borrow_mut().step(&ports, step, dx, dy);
         }
         glib::Propagation::Proceed
     });
-    window.add_controller(wheel);
+    wheel
 }

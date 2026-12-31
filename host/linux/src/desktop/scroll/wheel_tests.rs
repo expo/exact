@@ -120,6 +120,23 @@ fn seeded_a_contained_scroller_keeps_the_wheel() {
             notes.set_value(all.end_of_notes());
             all.turn(&all.notes, "5", "3").await;
             assert_eq!([notes.value(), all.page.value()], [all.end_of_notes(), 0.]);
+            // A small drift from the last two pixels of the notes into the strip
+            // does not release the page.
+            let cross = [
+                "mousemove_relative",
+                "0",
+                "73",
+                "click",
+                "5",
+                "mousemove_relative",
+                "0",
+                "5",
+                "click",
+                "5",
+            ];
+            all.hand.over(all.notes.upcast_ref(), 0.5, &cross).await;
+            glib::timeout_future(REST).await;
+            assert_eq!(all.page.value(), 0.);
             // The strip beside it contains nothing.
             all.turn(&all.strip, "5", "3").await;
             assert!(all.page.value() > 0.);
@@ -237,9 +254,15 @@ fn seeded_a_short_scroll_by_reaches_the_next_stop() {
     );
 }
 
-/// Hand one signal of a touchpad to the scrollers under it as GTK does, on the way in and then on
-/// the way out, until one takes it. `ports` is innermost first.
-fn deliver(ports: &[ScrolledWindow], signal: &str, by: Option<f64>) {
+enum Signal {
+    Hold,
+    Step { by: f64, first: bool },
+    End,
+}
+
+/// GTK delivers each step in capture then bubble order until one controller takes it.
+/// Without a preceding hold each controller begins just before handling its first step.
+fn deliver(ports: &[ScrolledWindow], signal: Signal) {
     let on = |port: &ScrolledWindow, phase| {
         let mut wheels = super::wheel::wheels(port);
         wheels.find(|wheel| wheel.propagation_phase() == phase)
@@ -251,25 +274,30 @@ fn deliver(ports: &[ScrolledWindow], signal: &str, by: Option<f64>) {
         .chain(outward)
         .collect::<Vec<EventControllerScroll>>()
     {
-        match by {
-            Some(by) => {
-                if wheel.emit_by_name::<bool>(signal, &[&0f64, &by]) {
+        match signal {
+            Signal::Hold => wheel.emit_by_name::<()>("scroll-begin", &[]),
+            Signal::Step { by, first } => {
+                if first {
+                    wheel.emit_by_name::<()>("scroll-begin", &[]);
+                }
+                if wheel.emit_by_name::<bool>("scroll", &[&0f64, &by]) {
                     return;
                 }
             }
-            None if signal == "decelerate" => {
-                wheel.emit_by_name::<()>(signal, &[&0f64, &0f64]);
+            Signal::End => {
+                wheel.emit_by_name::<()>("scroll-end", &[]);
+                wheel.emit_by_name::<()>("decelerate", &[&0f64, &0f64]);
             }
-            None => wheel.emit_by_name::<()>(signal, &[]),
         }
     }
 }
 
-/// X11 has no touchpad without a device, so this sends GTK's own signals of one.
+/// Send GTK signals to the window controller and to the scrollers. Supply the event fields
+/// and the hit under the pointer, which Xvfb cannot produce for a touchpad.
 #[test]
 #[ignore = "requires an isolated X11 display"]
 fn seeded_a_swipe_stays_with_the_scroller_where_it_began() {
-    use super::wheel::{Router, Step};
+    use super::wheel::{controller, Step};
     in_window(
         "scroll::wheel_tests::seeded_a_swipe_stays_with_the_scroller_where_it_began",
         contract::compile(PAGE).unwrap(),
@@ -279,38 +307,63 @@ fn seeded_a_swipe_stays_with_the_scroller_where_it_began() {
             let around = all.notes.parent().unwrap();
             let around = around.ancestor(ScrolledWindow::static_type()).unwrap();
             let ports = [all.notes.clone(), around.downcast().unwrap()];
-            let mut router = Router::default();
-            let mut time = 0;
-            let mut swipe = |rests: bool, by: f64, steps: u32| {
+            let event = Rc::new(Cell::new(Step {
+                unit: gdk::ScrollUnit::Wheel,
+                smooth: true,
+                at: (100., 50.),
+                time: 0,
+                modifiers: gdk::ModifierType::empty(),
+            }));
+            let under = ports.clone();
+            let read = event.clone();
+            let capture = controller(move |_| Some((read.get(), under.to_vec())));
+            let ready = |port| {
+                super::wheel::wheels(port)
+                    .all(|w| w.propagation_phase() != gtk4::PropagationPhase::None)
+            };
+            let turn = |by: f64, first: bool| {
+                capture.emit_by_name::<bool>("scroll", &[&0f64, &by]);
+                deliver(&ports, Signal::Step { by, first });
+            };
+
+            // Smooth wheel turns have no stop event. A pause frees the page.
+            notes.set_value(all.end_of_notes() - 10.);
+            turn(1., true);
+            assert_eq!(notes.value(), all.end_of_notes());
+            assert!(!ready(&ports[1]));
+            event.set(Step {
+                time: 600,
+                ..event.get()
+            });
+            turn(1., true);
+            assert!(ready(&ports[1]));
+            assert!(page.value() > 0.);
+            // A touchpad hold precedes the next movement.
+            capture.emit_by_name::<()>("scroll-begin", &[]);
+            assert!(ports.iter().all(ready));
+            capture.emit_by_name::<()>("scroll-end", &[]);
+
+            event.set(Step {
+                unit: gdk::ScrollUnit::Surface,
+                ..event.get()
+            });
+            let swipe = |rests: bool, by: f64, steps: u32| {
                 // Fingers that rest first begin a swipe in every scroller.
+                capture.emit_by_name::<()>("scroll-begin", &[]);
                 if rests {
-                    deliver(&ports, "scroll-begin", None);
+                    deliver(&ports, Signal::Hold);
                 }
                 for step in 0..steps {
                     // A pause does not end it while the fingers stay down.
-                    time += 600;
-                    router.step(
-                        &ports,
-                        Step {
-                            across: false,
-                            forward: by > 0.,
-                            swipe: true,
-                            at: (100., 50.),
-                            time,
-                            modifiers: gdk::ModifierType::empty(),
-                        },
-                    );
-                    if step == 0 && !rests {
-                        deliver(&ports, "scroll-begin", None);
-                    }
-                    deliver(&ports, "scroll", Some(by));
+                    event.set(Step {
+                        time: event.get().time + 600,
+                        ..event.get()
+                    });
+                    turn(by, step == 0 && !rests);
                 }
-                // The window hears of the end first. Then every scroller must, to begin the next.
-                router.end();
-                let mut wheels = ports.iter().flat_map(super::wheel::wheels);
-                assert!(wheels.all(|w| w.propagation_phase() != gtk4::PropagationPhase::None));
-                deliver(&ports, "scroll-end", None);
-                deliver(&ports, "decelerate", None);
+                capture.emit_by_name::<()>("scroll-end", &[]);
+                assert!(ports.iter().all(ready));
+                deliver(&ports, Signal::End);
             };
             for rests in [false, true] {
                 notes.set_value(all.end_of_notes() - 20.);

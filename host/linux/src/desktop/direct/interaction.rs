@@ -1058,9 +1058,8 @@ impl Model {
             let to = (from + delta).clamp(0., end);
             (to != from || port.end.contains).then_some((c.target, to))
         })?;
-        let moved = self.offsets[&target] != to;
         self.scroll_to(target, to);
-        moved.then_some(target)
+        Some(target)
     }
     fn page(&mut self, key: u32) {
         let moves = |p: &&Placed| {

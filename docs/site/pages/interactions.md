@@ -1419,7 +1419,7 @@ This works on the web, iOS, macOS and Android. Linux and Windows refuse `then=`.
 
 ### Keep a gesture inside a nested scroll
 
-On the web, macOS and Linux, a vertical wheel or trackpad gesture that starts at the top or bottom edge of a nested `scroll` can move the view around it. On Linux, as in Chromium, a gesture that reaches the edge on its way stays in the nested `scroll`, and the turns of a wheel are one gesture until the wheel rests for half a second or the pointer moves. To keep the gesture in the inner view, set `overscroll-behavior-y="contain"` on it:
+On the web, macOS and Linux, a vertical wheel or trackpad gesture that starts at the top or bottom edge of a nested `scroll` can move the view around it. On Linux a gesture that reaches the edge on its way stays in the nested `scroll`. A new wheel gesture starts after a pause of half a second or a pointer move of at least 10 pixels. In a GTK window, pressing or releasing a modifier key also starts a new gesture. To keep the gesture in the inner view, set `overscroll-behavior-y="contain"` on it:
 
 ```contract
 component Notes:
@@ -1434,7 +1434,7 @@ component Notes:
         text "End of page" height=120
 ```
 
-- `"contain"` keeps vertical gestures in the inner view. On macOS it does so even when that view has nothing to scroll. Horizontal gestures can still move the view around it.
+- `"contain"` keeps vertical gestures in the inner view. On macOS and Linux it does so even when that view has nothing to scroll. Horizontal gestures can still move the view around it.
 - `"none"` does the same and, on the web and macOS, turns off the inner view's vertical bounce.
 - `"auto"` is the default and lets the gesture move the view around it.
 
