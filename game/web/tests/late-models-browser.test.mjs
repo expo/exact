@@ -2,7 +2,7 @@
 // the page, the game and both converters are the ones that ship.
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test';
 import { createServer } from 'node:http';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
@@ -406,12 +406,26 @@ test('a conversion ends when it takes too long, or when a later request takes it
     // The browser takes a moment to end a worker that never yields.
     for (const end = Date.now() + 10_000; Date.now() < end && converting();) await Bun.sleep(20);
     expect(converting()).toBe(0);
+    await choose('blue.glb', model);
+    await converts(2);
+    await answers('loading');
+    await press('clear');
+    await answers('empty');
+    for (const end = Date.now() + 10_000; Date.now() < end && converting();) await Bun.sleep(20);
+    expect(converting()).toBe(0);
+    await press('red');
+    await answers('shown');
     await page.evaluate(() => {
       const wait = window.setTimeout;
       window.setTimeout = (run, ms, ...given) => wait(run, ms === 30_000 ? 200 : ms, ...given);
     });
     await choose('blue.glb', model);
     await answers('refused', 'the model took more than 30 s to convert; fix: export a smaller model, or raise `seconds` under `glb` in page.mjs');
+    await page.unroute('**/convert-worker.mjs');
+    // The time that the converter takes to arrive does not count.
+    await page.route('**/convert-worker.mjs', route => route.fulfill({ contentType: 'text/javascript', body: "setTimeout(postMessage, 1000, { error: 'arrived late' });" }));
+    await choose('blue.glb', model);
+    await answers('refused', 'arrived late');
     await page.unroute('**/convert-worker.mjs');
     await page.route('**/convert.wasm', route => route.fulfill({ status: 404 }));
     await choose('blue.glb', model);
@@ -514,12 +528,42 @@ const ends = (page, name, ...args) => page.evaluate(async ([name, args]) => {
   return Promise.race([call.then(() => '', String), new Promise(done => setTimeout(done, 15_000, 'no answer'))]);
 }, [name, args]);
 
+test('a page that takes no .glb ships nothing of the converter', async () => {
+  const home = join(dir, 'converted-only'), fixture = join(root, 'game/fixtures/model-preview'), dist = join(home, 'dist');
+  cpSync(fixture, home, { recursive: true, filter: file => !['dist', 'target'].includes(basename(file)) });
+  const page = readFileSync(join(fixture, 'page.mjs'), 'utf8'), without = page.replace(/^  glb: .*\n/m, '');
+  expect(without).not.toBe(page);
+  writeFileSync(join(home, 'page.mjs'), without);
+  run([process.execPath, 'game/web/build.mjs', '--game', home], { GAME_WEB_DIST: dist });
+  const naming = folder => readdirSync(folder).filter(name => /^convert/.test(name) || (/\.(mjs|html)$/.test(name) && /convert\.mjs|EXASBND1|AbortController\(\)[^]*took this place/.test(readFileSync(join(folder, name), 'utf8'))));
+  expect(naming(join(dir, 'app/preview'))).toContain('convert.wasm');
+  expect(naming(join(dir, 'app/preview')).length).toBeGreaterThan(3);
+  expect(naming(dist)).toEqual([]);
+}, 600_000);
+
 test("a page's own script loads into a held world", async () => {
   const messages = JSON.parse(readFileSync(join(root, 'game/web/messages.json')));
   await held(async (page, model) => {
     const ran = await ownedCases({ page, model }, messages, 'models');
     const owned = Object.fromEntries(Object.entries(messages).filter(([, message]) => message['@capability'] === 'models'));
     assertMessagesRun(owned, { models: Object.keys(ran) });
+  });
+});
+
+test('requests for a place run in the order of their calls once a .glb was loaded', async () => {
+  await held(async (page, green) => {
+    const glb = [...grid(1)], overtaken = 'another load or an unload took this place before the model was on the device';
+    expect(await ends(page, 'loadModel', 'stage', glb)).toBe('');
+    const ran = await page.evaluate(async ([glb, model]) => {
+      const game = await window.game, end = call => call.then(() => '', why => why.message.replace(/^Error: /, ''));
+      const load = file => end(game.loadModel('stage', Uint8Array.from(file))), unload = () => end(game.unloadModel('stage'));
+      return [
+        await Promise.all([load(model), unload()]),
+        await Promise.all([load(glb), unload()]),
+        await Promise.all([load(glb), load(model)]),
+      ];
+    }, [glb, [...green]]);
+    expect(ran).toEqual(Array(3).fill([overtaken, '']));
   });
 });
 

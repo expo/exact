@@ -11,7 +11,7 @@ use exact_game_asset::{Catalogue, Entry, Kind, Model, Refused, Shelf};
 use exact_game_clips::{Clip, ClipId, FrameClips, Library, Mode, Playback, Playing, ONE};
 use exact_game_core::math::{Pose, Quat, Vec3};
 use exact_game_core::*;
-use exact_game_glb::{catalogue, convert, Budget, Converted};
+use exact_game_glb::{catalogue, convert, digest, Budget, Converted};
 use exact_game_post::{Grade, Post, ViewPost};
 use exact_game_render_core::Renderer;
 use exact_gpu_device::{Capabilities, Command, Frame};
@@ -686,6 +686,26 @@ fn a_damaged_upload_is_refused_by_name() {
             let why = run.give(LEFT, &listed, records).err();
             assert_eq!(why, Some(Refused::Digest.into()), "byte {at}");
         }
+        // A picture of a version that no reader has. Only a model can move.
+        let mut records = sent.clone().records();
+        let named = listing(&sent, |_| {});
+        let named = Catalogue::read(&named).unwrap();
+        let picture = |digest| {
+            let mut entries = (0..named.len()).filter_map(|i| named.entry(i));
+            entries.any(|e| e.kind == Kind::ModelPicture && e.digest == digest)
+        };
+        let (name, bytes) = records.iter_mut().find(|r| picture(r.0)).unwrap();
+        let was = *name;
+        bytes[5] = 3;
+        *name = digest(bytes);
+        let now = *name;
+        let listed = listing(&sent, |e| {
+            if e.digest == was {
+                e.digest = now;
+            }
+        });
+        let why = run.give(LEFT, &listed, records).err();
+        assert_eq!(why, Some(Refused::Version.into()));
         run.shoot();
         assert!(run.frames.last() == Some(&before));
     }

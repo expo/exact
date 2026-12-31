@@ -347,8 +347,8 @@ impl ModelAssets {
             place,
             given,
             |arrival, digest, bytes| {
-                // A record states its version here, and versions 2 and 3 move.
-                let moves = matches!(bytes.get(5), Some(2 | 3));
+                // A record states its kind and version here: a model moves in versions 2 and 3.
+                let moves = matches!(bytes.get(4..6), Some([5, 2 | 3]));
                 arrival.record(digest, bytes).map_err(|(why, _)| match why {
                     Refused::Version if moves => LoadRefused::Moving,
                     why => why.into(),

@@ -4,7 +4,7 @@ import { join, relative, resolve } from 'node:path';
 import { parseAst } from 'rolldown/parseAst';
 import { presentationPath } from '../dev/presentation.mjs';
 import { validName } from './store.mjs';
-import { glbLimits } from '../dev/convert.mjs';
+import { glbLimits } from './glb.mjs';
 import { DEVICE_PAGE, deviceSeams } from './device-seams.mjs';
 
 export const CEILING = 160 * 1024;

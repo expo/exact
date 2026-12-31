@@ -190,7 +190,8 @@ export async function open(canvas, options = {}) {
     const changed = down ? !buttons.has(name) && buttons.add(name) : buttons.delete(name);
     return !changed || [...held].some(c => keys[c] === name) ? Promise.resolve() : request('input', { kind: { name: down ? 'Pressed' : 'Released', 0: name }, at: performance.now() });
   });
-  let converting; // The converter, from the first GLB on.
+  const turns = GLB && new Map(); // The latest GLB of each place.
+  const overtake = place => turns.get(place)?.abort(Error('another load or an unload took this place before the model was on the device'));
   const game = {
     ...(BRIDGE ? {
       press: name => action(name, true), release: name => action(name, false),
@@ -220,15 +221,17 @@ export async function open(canvas, options = {}) {
         if (typeof place !== 'string' || !(upload instanceof ArrayBuffer || ArrayBuffer.isView(upload))) fail('invalid upload; fix: pass a place and the bytes of a model');
         const file = new Uint8Array(upload.buffer ?? upload, upload.byteOffset, upload.byteLength).slice();
         let bytes = file.buffer;
-        // A converted model needs no converter, unless one has work to end.
-        if (GLB && (converting || String.fromCharCode(...file.subarray(0, 8)) !== 'EXASBND1')) {
-          converting ??= import('./convert.mjs').then(m => m.converter(abort.signal));
-          converting.catch(() => { converting = undefined; });
-          bytes = await converting.then(c => c(place, bytes));
+        if (GLB) overtake(place);
+        // Only a GLB waits, so other requests keep the order of their calls.
+        if (GLB && String.fromCharCode(...file.subarray(0, 8)) !== 'EXASBND1') {
+          const turn = new AbortController();
+          turns.set(place, turn);
+          bytes = await import('./convert.mjs').then(m => m.convert(bytes, turn.signal, abort.signal));
+          turn.signal.throwIfAborted();
         }
         return request('loadModel', { place, bytes }, [bytes]);
       },
-      unloadModel: async place => (GLB && converting?.then(c => c(place), () => {}), request('unloadModel', { place })),
+      unloadModel: async place => { if (GLB) overtake(place); return request('unloadModel', { place }); },
     } : {}),
     ...(LOOKS ? { looks: bytes => request('looks', { bytes: [...bytes] }) } : {}),
     ...(FRAME_RATE ? { onFrame(listener) {

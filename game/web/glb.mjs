@@ -3,8 +3,11 @@ import assert from 'node:assert/strict';
 
 /** The files that a page fetches with a person's first GLB. */
 export const CONVERTER_FILES = ['convert.mjs', 'convert-worker.mjs', 'convert.wasm'];
-/** What those files may take under brotli. The stable toolchain's standard library holds its panic messages. */
-export const converterCeiling = nightly => (nightly ? 160 : 176) * 1024;
+/** Holds what those files take under brotli. The stable toolchain's standard library holds its panic messages. */
+export function assertConverterSize(bytes, nightly) {
+  const ceiling = (nightly ? 160 : 176) * 1024;
+  assert(bytes <= ceiling, `the model converter is ${bytes} bytes under brotli, over ${ceiling}; fix: remove the bytes`);
+}
 
 /** The limits of `glb` in page.mjs: those of the page, and the converter's as lines of a name and a value. */
 export function glbLimits(glb, file) {
@@ -13,6 +16,7 @@ export function glbLimits(glb, file) {
   const { file_bytes = 64 << 20, seconds = 30, ...budget } = glb === true ? {} : glb;
   assert(Number.isSafeInteger(file_bytes) && file_bytes > 0 && file_bytes <= 0x7fffffff, `${file}'s glb.file_bytes is invalid; fix: write a whole number of bytes under 2 GiB`);
   assert(Number.isFinite(seconds) && seconds > 0 && seconds <= 3600, `${file}'s glb.seconds is invalid; fix: write a number of seconds up to 3600`);
+  for (const [name, value] of Object.entries(budget)) assert(!/\s/.test(name + value), `${file}'s glb.${name} is invalid; fix: write a whole number, or 'refuse' or 'shrink' for large_pictures`);
   return { file_bytes, seconds, budget: Object.entries(budget).map(([name, value]) => `${name} ${value}\n`).join('') };
 }
 
