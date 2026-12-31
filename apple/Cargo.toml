@@ -12,7 +12,7 @@ clipboard-html = ["dep:exact-pkg-clipboard"]
 clipboard-writer = ["clipboard-html"]
 captured-archive = []
 canvas-draw = ["exact-core-engine/canvas-draw", "dep:exact-engine-carrier", "dep:exact-canvas", "dep:exact-text"]
-actor-sockets = ["dep:exact-js-ibex"]
+actor-sockets = ["dep:exact-js-ibex", "dep:exact-service-http"]
 data-actor = ["ibex-carrier", "app-modules", "dep:sha2"]
 ibex-carrier = ["dep:exact-js-ibex", "dep:exact-js-api"]
 share-handler = ["dep:exact-js-ibex", "dep:exact-js-api", "dep:exact-js-value"]
@@ -24,6 +24,7 @@ uniform-text = ["tier2-text", "exact-core-engine/uniform", "dep:exact-uniform-te
 tier2-stress-lab = ["tier2-text", "dep:exact-text-typeset"]
 
 [dependencies]
+exact-service-http = { path = "../services/http", optional = true }
 sha2 = { version = "0.10", optional = true }
 exact-js-value = { path = "../js/value", optional = true }
 exact-pkg-clipboard = { path = "../modules/packages/clipboard", optional = true }
@@ -89,8 +90,10 @@ exact-js-value = { path = "../js/value" }
 libc = { version = "0.2", default-features = false }
 
 # The checks of a request need no engine, so an app without `app.ts` compiles none.
-[target.'cfg(exact_app_http)'.dependencies]
+[target.'cfg(any(exact_app_http, exact_app_socket))'.dependencies]
 exact-service-http = { path = "../services/http" }
+
+[target.'cfg(exact_app_http)'.dependencies]
 socket2 = "0.6"
 
 [target.'cfg(exact_app_download)'.dependencies]

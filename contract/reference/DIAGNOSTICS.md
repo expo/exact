@@ -7371,6 +7371,23 @@ component App:
 8:3 warning [lower-first-page-only] only the first page is loaded of `terms`, and nothing reads `next` there. When there are more rows, they are not shown and nothing says so. In a list sorted from old to new, the newest rows are the missing ones. Load them with `pages`, or show that there are more when `terms.next != none`. If an answer can hold only a few rows, give its list a maximum below 50, as in `Row[10]`
 ```
 
+### `lower-fixed-height`
+
+```contract
+component App:
+  state saved = false
+  action save:
+    saved = true
+  view:
+    column gap=8:
+      button "Save the letter" height=46 press=save
+      text (saved ? "Saved" : "Not saved")
+```
+
+```text
+7:39 warning [lower-fixed-height] This button has `height=46`, and its title grows when a reader sets larger text in the system or the browser, so the height can then cut the words. Write `min-height=46` instead: the button has this height at the usual text size and grows with its title. Where the height must stay, `height="46px"` says so
+```
+
 ### `lower-fixed-text`
 
 ```contract
@@ -10448,6 +10465,7 @@ Remove `…` on … or use it in a macOS entry.
 Remove actions from scheduleLocal on …. iOS, macOS and Windows support local reminder buttons.
 Remove alternate_icons for … or build for iOS or Android.
 Remove controls for …. Recording controls require a standalone iOS development build.
+Remove delivery.json or dataActor. Apple updates cannot change the shared sources or WebSocket transport linked into the app.
 Remove notificationclick on …. iOS, macOS, Android, Linux, Windows and the web deliver reminder clicks.
 Remove tapUrl from scheduleLocal on …. Use iOS, macOS, Android, Linux, Windows or the web to open reminder paths.
 Remove … for `…` or choose a supported target. ….
@@ -10593,7 +10611,7 @@ component A:
 
 ```text
 A confined dataActor needs bytecode alone for iOS, Linux or macOS. Rebuild without --map.
-The installed exact-ts-build is older than this build of Exact and cannot compile this app.ts. Run this from the clone: cargo install --locked --force --path js/ts-build --root "…"
+The installed exact-ts-build does not match this build of Exact and cannot compile this app.ts. Run this from the clone: cargo install --locked --force --path js/ts-build --root "…"
 expected a stateless native bytecode profile
 invalid TypeScript driver refusal
 invalid TypeScript driver result: expected bundle and manifest

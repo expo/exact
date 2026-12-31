@@ -141,6 +141,7 @@ pub(super) fn link(
     own.config.clipboard_writer |=
         (dynamic_core && !own.module_host) || resident.is_some_and(|recipe| recipe.live);
     own.config.sounds |= resident.is_some_and(|recipe| recipe.live);
+    own.config.uniform |= resident.is_some_and(|recipe| recipe.uniform);
     let mut typography = reloadable;
     let mut catalogue = String::new();
     let mut piece = "session";
@@ -426,6 +427,7 @@ pub(super) fn link(
         sources.swift(hooks.surface_editor, "surface/swift/SurfaceDraft");
         sources.swift(hooks.surface_editor, "surface/swift/TouchEditor");
         hooks.surface_colours = reloadable || plan.has_surface_colors();
+        hooks.surface_platform = reloadable || surface_platform(&plan, "ios");
         hooks.shaders = has_shader(&plan);
         hooks.surface_events =
             hooks.surfaces && (reloadable || hooks.canvas_capture || hears_surfaces(&plan));
@@ -1467,6 +1469,7 @@ pub(super) fn link(
                 &out,
                 options,
                 (&catalogue, target, piece),
+                resident,
                 &minimum_os,
             )?,
             two_contacts: !contact_surfaces.is_empty(),

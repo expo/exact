@@ -628,6 +628,66 @@ fn apple_canvas_reads_the_current_scheme_and_accent_only_for_colours() {
     }
 }
 
+#[test]
+fn apple_canvas_asks_for_each_platform_name_before_using_its_fallback() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app.contract");
+    std::fs::write(&app, r#"component App:
+  view:
+    canvas surface=board(line=color("board.line"), dot=color("AccentColor")) width=320 height=180 testId="board"
+"#).unwrap();
+    std::fs::write(dir.path().join("app.forma"), "forma board
+
+theme
+  board.line = -exact-platform-color(ios systemTealColor, macos systemMintColor, web CanvasText, light-dark(#30b0c7, #40c8e0))
+  AccentColor = -exact-platform-color(macos controlAccentColor, ios tintColor, #123456)
+").unwrap();
+    let plan = Plan::decode(&contract::compile_path(&app).unwrap().encode()).unwrap();
+    let links = exact_core_plan::Links {
+        native: Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST),
+        ..exact_core_link::apple_development(false, true)
+    };
+    let mut engine = CoreEngine::product(plan, 1, inputs(), links).unwrap();
+    engine.open("/").unwrap();
+    present(&mut engine);
+    let board = node(&mut engine, "board");
+    let generation = engine.node_generation(board).unwrap();
+    for (host, line, dot) in [
+        ("ios", "systemTealColor", "tintColor"),
+        ("macos", "systemMintColor", "controlAccentColor"),
+    ] {
+        for accent in [0x1188eeffu32, 0xef9911ff] {
+            let read = |name: &str| match name {
+                n if n == line => Some(0x012345ff),
+                n if n == dot => Some(accent),
+                other => panic!("unexpected {host} colour {other}"),
+            };
+            let args = engine
+                .placed_surface_args_with(board, generation, |_| u64::MAX, Some(host), read)
+                .unwrap();
+            assert_eq!(colours(&args), [0x012345ff, accent], "{host}");
+            let local = |key| {
+                assert_eq!(key, u32::MAX);
+                0x445566ff
+            };
+            let overridden = engine
+                .placed_surface_args_with(board, generation, local, Some(host), |name| {
+                    assert_eq!(name, line, "local accent must bypass {dot}");
+                    read(name)
+                })
+                .unwrap();
+            assert_eq!(colours(&overridden), [0x012345ff, 0x445566ff], "{host}");
+        }
+    }
+    for (dark, fallback) in [(false, 0x30b0c7ff), (true, 0x40c8e0ff)] {
+        let read = |key| if key == 0 { u64::from(dark) } else { u64::MAX };
+        let args = engine
+            .placed_surface_args_with(board, generation, read, Some("ios"), |_| None)
+            .unwrap();
+        assert_eq!(colours(&args), [fallback, 0x123456ff]);
+    }
+}
+
 /// Every box and the canvas beside it have the same colour, whatever changed it. A canvas alone
 /// changes too, though the page around it does not.
 #[test]

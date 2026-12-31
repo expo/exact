@@ -778,3 +778,46 @@ fn a_resize_waits_while_a_later_edit_of_its_turn_is_recorded() {
     assert_fresh(page.clone(), &edits);
     assert_kept(&page, &edits);
 }
+
+/// A resize empties the records of boxes that edits have recorded. The column then takes the base size of
+/// its last row from the cache, and an edit in that row still finds what the measure asked.
+#[test]
+fn a_measure_from_before_a_resize_is_renewed_by_an_edit_below_it() {
+    let words = |n| text(style(Display::Block), n);
+    let grown = |direction| BoxStyle {
+        flex_grow: 1.,
+        ..flex(direction)
+    };
+    let mut column = flex(FlexDirection::Column);
+    column.size[1] = px(200.);
+    let [mut first, mut last] = [FlexDirection::Row; 2].map(grown);
+    first.size[0] = px(150.);
+    last.max_size[0] = px(120.);
+    let filled = block(vec![words(3), words(5)]);
+    let filled = node(grown(FlexDirection::Column), vec![filled]);
+    let rows = vec![
+        node(first, vec![words(1)]),
+        block(vec![words(12)]),
+        node(last, vec![words(2), filled]),
+    ];
+    let panel = node(column, rows);
+    let edits = [
+        width(230.),
+        Edit::Text(14, 1),
+        Edit::Text(11, 7),
+        width(260.),
+        Edit::Text(10, 1),
+        width(230.),
+        Edit::Text(15, 1),
+        Edit::Text(3, 1),
+        Edit::Text(10, 3),
+    ];
+    // With fewer boxes beside the column, an edit records the whole resize.
+    let texts = || block((0..10).map(|n| words(n % 5 + 1)).collect());
+    let list = block((0..10).map(|_| texts()).collect());
+    let window = BoxStyle {
+        size: [px(260.), LengthValue::Auto],
+        ..style(Display::Block)
+    };
+    assert_fresh(node(window, vec![panel, list]), &edits);
+}

@@ -9,6 +9,32 @@ use super::{decode_value_with_bytes, encode_value};
 use crate::resource::quote;
 use exact_plan::Plan;
 
+/// The page's side of the calls that a compiled module makes: `refresh`, and its packages.
+pub(in crate::app_data) fn host_object(plan: &crate::plan::Plan) -> String {
+    let pkg_hooks = if plan.facts.modules.enabled() {
+        let pkg_call = crate::test_hooks::operation_call(
+            plan,
+            "e",
+            "a[0]",
+            "h.call(e,op,a,s)".into(),
+            "{imported:true}",
+        );
+        let pkg_sub = if plan.facts.test_hooks {
+            "let real=false;return $testOperation(e,op,a[0],()=>{real=true;return h.call(e,op,a,s,undefined,fn)},{imported:true}).then(v=>{if(!real&&v!==undefined)fn(v);return v;})"
+        } else {
+            "return h.call(e,op,a,s,undefined,fn)"
+        };
+        format!(
+            ",packageCall:(e,op,a,s)=>$modReady.then(h=>{pkg_call}),packageSubscribe:(e,op,a,s,fn)=>$modReady.then(h=>{{{pkg_sub}}})"
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        "const $appAborts=new Map(),$wasmHost={{refresh(names){{if(hidden)return;turn(()=>{{for(let i=0;i<resources.length;i++){{const r=resources[i];if(r.appEsm&&(!names.length||names.includes(r.appEsm)))forced.add(i);}}}});}}{pkg_hooks}}};"
+    )
+}
+
 pub(super) enum BytesShape {
     Bytes,
     Option(Box<BytesShape>),

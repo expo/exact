@@ -416,6 +416,8 @@ impl Uniform {
             lines: &[],
             posed: &made.turned,
             raised: &all,
+            framed: &[],
+            over: &[],
             colours: Colours {
                 of: &colours(scene, host.companion(), palette),
                 all: varies(host.companion(), palette),

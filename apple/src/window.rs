@@ -522,7 +522,7 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         HostCommand::RevealTicket(ticket, target) => (kind_at(100..=101, target as u32), ticket),
         #[cfg(exact_motion_transaction)]
         HostCommand::StillTransitions => unreachable!("the revision owns its transition policy"),
-        #[cfg(exact_motion_results)]
+        #[cfg(any(not(exact_core_product), exact_motion_results))]
         HostCommand::AwaitMotion(ticket, node) => fixed(112..=113, ticket, &[node]),
         #[cfg(any(not(exact_core_product), exact_audio_reports))]
         HostCommand::SeekMedia(node, bits) => {
@@ -958,14 +958,23 @@ macro_rules! window_entries {
             len: *mut usize,
             pans: *mut u32,
             view: *mut c_void,
-            colour: extern "C" fn(*mut c_void, u32) -> u64,
+            colour: extern "C" fn(*mut c_void, u32, *const u8, usize) -> u64,
         ) -> *const u8 {
             let s = &mut *raw.cast::<$session>();
             #[cfg(exact_core_product)]
             let shown = s.engine().ok().map_or((None, None), |loaded| {
                 let engine = &loaded.engine;
                 (
-                    engine.placed_surface_args(node, generation, |role| colour(view, role)),
+                    engine.placed_surface_args_with(
+                        node,
+                        generation,
+                        |role| colour(view, role, core::ptr::null(), 0),
+                        Some(if cfg!(target_os = "macos") { "macos" } else { "ios" }),
+                        |name| {
+                            let rgba = colour(view, u32::MAX - 1, name.as_ptr(), name.len());
+                            u32::try_from(rgba).ok()
+                        },
+                    ),
                     engine.surface_pan_directions(node, generation),
                 )
             });

@@ -357,7 +357,7 @@ pub(crate) fn prepare_with_direct(
     let has_direct_imports = !direct_fns.is_empty() || direct_table;
     let bundled_with_direct = has_direct_imports && (local || account || client.is_some());
     if bundled_with_direct {
-        // Esbuild wraps `local` in an IIFE (`bind`) and `account`/`client` in an async factory
+        // The bundler wraps `local` in a function (`bind`) and `account`/`client` in an async factory
         // (`create`) where nested ES imports are illegal; route through a virtual bridge module
         // reading `__exactDirect` and prepend the static ES import at the top of the output.
         let bridge_idx = modules.len();
@@ -1290,32 +1290,8 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     } else {
         ("", "const args=row.args(),key=JSON.stringify(args);")
     };
-    let wasm_decl = if wasm {
-        let pkg_hooks = if plan.facts.modules.enabled() {
-            let pkg_call = crate::test_hooks::operation_call(
-                plan,
-                "e",
-                "a[0]",
-                "h.call(e,op,a,s)".into(),
-                "{imported:true}",
-            );
-            let pkg_sub = if plan.facts.test_hooks {
-                "let real=false;return $testOperation(e,op,a[0],()=>{real=true;return h.call(e,op,a,s,undefined,fn)},{imported:true}).then(v=>{if(!real&&v!==undefined)fn(v);return v;})"
-            } else {
-                "return h.call(e,op,a,s,undefined,fn)"
-            };
-            format!(
-                ",packageCall:(e,op,a,s)=>$modReady.then(h=>{pkg_call}),packageSubscribe:(e,op,a,s,fn)=>$modReady.then(h=>{{{pkg_sub}}})"
-            )
-        } else {
-            String::new()
-        };
-        format!(
-            "const $appAborts=new Map(),$wasmHost={{refresh(names){{if(hidden)return;turn(()=>{{for(let i=0;i<resources.length;i++){{const r=resources[i];if(r.appEsm&&(!names.length||names.includes(r.appEsm)))forced.add(i);}}}});}}{pkg_hooks}}};"
-        )
-    } else {
-        String::new()
-    };
+    let host = || super::code::pkg::host_object(plan);
+    let wasm_decl = wasm.then(host).unwrap_or_default();
     let wasm_retire = pick(
         wasm,
         "for(const [i,[seq,ac]]of $appAborts)if(hidden||!resources[i]?.pending||resources[i].seq!==seq){$appAborts.delete(i);ac.abort();}",

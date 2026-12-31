@@ -1,3 +1,7 @@
+/// Whether a program linked for an app plays motion, whatever kind of program it is.
+#[allow(dead_code)]
+const LINKED_MOTION: bool = cfg!(feature = "uniform");
+
 #[derive(Default)]
 struct Options {
     #[cfg(feature = "notifications")]
@@ -102,6 +106,12 @@ impl Options {
         } else {
             "Unable to display this application"
         }
+    }
+
+    #[allow(dead_code)]
+    fn linked_motion(mut self, plan: &exact_plan::Plan) -> Self {
+        self.motion::<LINKED_MOTION>(plan);
+        self
     }
 
     fn motion<const MOTION: bool>(&mut self, plan: &exact_plan::Plan) {

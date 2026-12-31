@@ -29,6 +29,8 @@ const IDLE: usize = 3;
 /// How long the window system can read a texture after the last layer showed it. It says for up to
 /// two seconds more that it uses one, as it keeps those that it has read.
 const READS: Duration = Duration::from_millis(250);
+/// How long a picture of a part of the page waits for the GPU.
+const PATIENCE: Duration = Duration::from_secs(1);
 
 /// The GPU, with what every part of a view draws with and into.
 pub struct Gpu {
@@ -175,6 +177,32 @@ impl Gpu {
         self.submit(commands);
     }
 
+    /// Draws once into memory of its own, and waits until that has the pixels. None when the GPU has not
+    /// drawn them in time, as in the background.
+    pub fn still(
+        &mut self,
+        size: Size,
+        draw: impl FnOnce(Handle<TextureView>) -> Frame,
+    ) -> Option<LayerMemory> {
+        let memory = LayerMemory::new([size.width, size.height]).ok()?;
+        let at = self.textures.next;
+        self.textures.next += 1;
+        self.device.draw_into(Handle::new(at, 1), &memory);
+        self.submit(target(at, size).into());
+        self.flush();
+        let frame = draw(Handle::new(at, 1));
+        self.submissions.submit(&mut self.device, &frame);
+        self.submit(display::end(at).into());
+        let (last, begun) = (self.device.completion_serial().0, Instant::now());
+        while self.poll() < last {
+            if begun.elapsed() > PATIENCE {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Some(memory)
+    }
+
     /// Ends the textures of a page that is gone.
     pub fn end(&mut self, views: &[Handle<TextureView>]) {
         let commands = views.iter().flat_map(|view| {
@@ -278,6 +306,21 @@ impl Textures {
     }
 }
 
+/// What makes the texture and the view of memory that is drawn into.
+fn target(at: u32, size: Size) -> [Command; 2] {
+    let desc = TextureDesc {
+        size,
+        format: Format::Bgra8Unorm,
+        usage: TextureUsage::RENDER_ATTACHMENT,
+        samples: SampleCount::One,
+        layers: 0,
+    };
+    [
+        Command::CreateTexture(Handle::new(at, 1), desc),
+        Command::CreateTextureView(Handle::new(at, 1), Handle::new(at, 1)),
+    ]
+}
+
 /// The textures during a plan, and what makes the new ones.
 struct Planning<'a> {
     textures: &'a mut Textures,
@@ -318,20 +361,8 @@ impl Memory for Planning<'_> {
             lent: false,
         };
         textures.held.insert(at, held);
-        let desc = TextureDesc {
-            size: Size {
-                width: size[0],
-                height: size[1],
-            },
-            format: Format::Bgra8Unorm,
-            usage: TextureUsage::RENDER_ATTACHMENT,
-            samples: SampleCount::One,
-            layers: 0,
-        };
-        self.made.extend([
-            Command::CreateTexture(Handle::new(at, 1), desc),
-            Command::CreateTextureView(Handle::new(at, 1), Handle::new(at, 1)),
-        ]);
+        let [width, height] = size;
+        self.made.extend(target(at, Size { width, height }));
         Handle::new(at, 1)
     }
 
