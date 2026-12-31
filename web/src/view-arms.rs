@@ -82,14 +82,22 @@ fn unused_tab(plan: &Plan, scope: &Scope, visit: RegionsId) -> bool {
 
 fn group_field(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<(u64, Option<u64>)> {
     use exact_plan::{Opcode, TypeKind};
-    let subject = plan.region(row).subject;
-    let (base, offset) = match crate::plan::direct(plan, subject) {
-        Some(op) if op.op == Opcode::LoadDerive => {
-            let d = &plan.derives[op.args[0] as usize];
-            (d.body, scope.owner(plan, d.owner).ok()?.shift())
-        }
-        _ => (subject, 0),
-    };
+    // Follow aliases of the list or a containing record. A declaration
+    // addresses the rows in its own scope, even across intervening loops.
+    let mut base = plan.region(row).subject;
+    let mut offset = 0;
+    for _ in 0..plan.derives.len() {
+        let load = crate::plan::direct(plan, base).or_else(|| {
+            let [load, field] = crate::plan::pair(plan, base)?;
+            (field.op == Opcode::Field).then_some(load)
+        });
+        let Some(op) = load.filter(|op| op.op == Opcode::LoadDerive) else {
+            break;
+        };
+        let d = &plan.derives[op.args[0] as usize];
+        base = d.body;
+        offset = scope.owner_offset(plan, d.owner).ok()?;
+    }
     // The full group is still available to the list expression, including any filter or slice.
     let mut ops = exact_plan::bytecode::instructions(plan.code(base));
     let load = ops.next()?.ok()?;

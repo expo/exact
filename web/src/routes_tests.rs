@@ -843,6 +843,27 @@ component App:
     assert_eq!(omitted(&counted), None);
     let beside = two_lists.replace("in range(n) key=item", "in range(group.id) key=item");
     assert!(emit(&beside.replace("change(i)", "change(group.id)")).contains(projected));
+    let chain = alias
+        .replace(
+            "if group.id > 0:",
+            "for part in range(2) key=part:\n                let copy = label",
+        )
+        .replace("in label key", "in copy key");
+    assert_eq!(omitted(&chain), Some(1));
+    let stock = source
+        .replace(
+            "type Group =",
+            "type Shelf = { stock: number[] }\ntype Group =",
+        )
+        .replace("rows: number[]", "rows: Shelf")
+        .replace("rows=range(n)", "rows=Shelf(stock=range(n))")
+        .replace("group.id + 1", "group.rows")
+        .replace("in group.rows", "in label.stock");
+    assert!(emit(&stock.replace("change(i)", "change(group.id)")).contains(projected));
+    assert!(
+        !emit(&stock.replace("change(i)", "change(label.stock.length)"))
+            .contains("items.map((v,i)=>i===")
+    );
     let named = source
         .replace("group.id + 1", "group.id")
         .replace("change(i)", "change(label)");
