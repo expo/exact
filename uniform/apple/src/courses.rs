@@ -1,6 +1,6 @@
 //! How far what a state changes has come, where a `transition` takes its time over it.
 use exact_motion::{Easing, TimingFunction, Transition};
-use exact_uniform::Look;
+use exact_uniform::{Look, State};
 
 /// One look on its way.
 struct Course {
@@ -64,6 +64,12 @@ impl Courses {
     pub fn settle(&mut self, now: f64) {
         self.0.retain(|course| !course.is_over(now));
     }
+
+    /// Those that no state brings about.
+    pub fn played(&self) -> impl Iterator<Item = Look> {
+        let looks = self.0.iter().map(|course| course.of);
+        looks.filter(|look| look.state == State::Played)
+    }
 }
 
 #[cfg(test)]
@@ -106,5 +112,8 @@ mod tests {
         courses.turn(&look(7), true, None, 11.);
         courses.turn(&look(7), true, timing(0., 0.), 11.);
         assert_eq!(by(&courses, 11.), None);
+        let played = Look::played(7, Other::Arrival(1.));
+        courses.turn(&played, true, timing(0.4, 0.), 11.);
+        assert!(courses.played().eq([played]));
     }
 }

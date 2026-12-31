@@ -851,7 +851,7 @@ Below `minWidth`, the app shows one screen at a time, and the message opens on t
 - A split can hold one more split, for three columns.
 - Windows refuses `empty`.
 
-A page can change its own column while the split is open. In a hand-written stack, give the list's pane a computed `navigationSplit`:
+A page can change its own column while the split is open. Give the outermost element of the list's page a computed `navigationSplit`. This works in an `outlet` and in a hand-written stack:
 
 ```text
 derive pane = closed ? "collapsed" : wide > 0 ? `${wide}` : "none"
@@ -868,6 +868,110 @@ column navigationKey=`${e.id}` navigationSplit=pane:
 The columns move at once, and the URL stays the same. Each visit to the list has its own value. `splitCollapsed` does not change when a page hides its column.
 
 `navigationSplit="split"` on the first pane of a hand-written stack means the same as the route line. Without a split route, `navigationSplit=320`, with a number, splits only the published web page, from 900 pixels. iOS, macOS and Android ignore it, and Linux and Windows refuse it. Linux takes `"none"` there.
+
+### Three panes that become two, then one
+
+A mail app shows folders, letters and the open letter in a wide window. A middle width has room for two, and there the folders are the ones to hide. `minWidth` alone cannot do that. The folders' split cannot need a wider window than the split inside it (`route-split-width`), so the folders would stay, and the letter would cover the list.
+
+Give both splits the same `minWidth`, and hide the folders with `navigationSplit="collapsed"` until the window is wide enough for three:
+
+```contract
+routes nav:
+  folders "/" split width=220 minWidth=720 empty=NoLetter Folders:
+    letters "/f/:folder" split width=340 minWidth=720 empty=NoLetter Letters:
+      letter "/f/:folder/:id" Letter
+
+type Port = { width: number }
+
+component App:
+  state side = false
+  resource port = exactViewport() as shape Port
+  derive foldersPane = port.width >= 1080 || side ? "none" : "collapsed"
+  action follow(url: string):
+    side = false
+    nav = go(nav, url)
+  action toggleSide():
+    side = !side
+  provide:
+    foldersPane
+    width = port.width
+    toggleSide
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow position="relative" width="100%" height="100%":
+      outlet
+
+component Folders:
+  inject:
+    foldersPane: string
+  view:
+    column testId="folders" navigationSplit=foldersPane position="absolute" inset=0 background-color="Canvas":
+      header:
+        h1 "Folders"
+      for f in ["inbox", "done"] key=f:
+        link f href=path("letters", f) testId=`folder-${f}` padding=12
+
+component Letters(folder: string):
+  inject:
+    width: number
+    toggleSide: action()
+  view:
+    column testId="letters" position="absolute" inset=0 background-color="Canvas":
+      header:
+        if width < 720:
+          link "Folders" href=path("folders") navigationBack="back" testId="to-folders"
+        elif width < 1080:
+          button "Folders" press=toggleSide testId="show-folders"
+        h1 folder
+      scroll flex=1 min-height=0 width="100%":
+        column:
+          for n in ["1", "2", "3"] key=n:
+            link `Letter ${n}` href=path("letter", folder, n) testId=`letter-${n}` padding=12
+
+component Letter(folder: string, id: string):
+  view:
+    column testId="letter" position="absolute" inset=0 background-color="Canvas":
+      header:
+        link "Back" href=path("letters", folder) navigationBack="back"
+        h1 `Letter ${id}`
+      text `The letter ${id} of ${folder}.` padding=12
+
+component NoLetter:
+  view:
+    text "Choose a letter" testId="none"
+```
+
+- From 1080 points the window shows all three, from 720 points the letters and the open letter, and below that one page.
+- In the middle width, the **Folders** button brings the folders back beside the letters. Opening a link hides them again.
+- The open letter stays open at every width. On a phone, **Back** goes to the letters, and there **Folders** is a link that goes back to the folders.
+
+```contract-test
+test "Three panes, then two, then one":
+  size 1200x800
+  at "/f/inbox"
+  clock settle
+  expect layout "folders" width == 220
+  expect layout "letters" width == 340
+  expect text "none" == "Choose a letter"
+  tap "letter-2"
+  clock settle
+  expect layout "letter" width == 640
+  resize 900x800
+  clock settle
+  expect layout "letters" width == 340
+  expect layout "letter" width == 560
+  tap "show-folders"
+  clock settle
+  expect layout "folders" width == 220
+  resize 390x800
+  clock settle
+  expect layout "letter" width == 390
+  back
+  clock settle
+  expect layout "letters" width == 390
+  tap "to-folders"
+  clock settle
+  expect layout "folders" width == 390
+```
 
 ### Show the list as a sidebar
 

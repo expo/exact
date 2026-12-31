@@ -364,6 +364,8 @@ pub struct Apart {
     pub over: usize,
     /// The index of the group that it is in.
     pub group: usize,
+    /// The left, top, right and bottom of its box, in device pixels.
+    pub edges: [f32; 4],
 }
 
 /// A box that the page shows as a picture of a page of its own.
@@ -806,10 +808,12 @@ pub(crate) fn lower_some(
             // What fades together is put together in one place.
             let mut fading = open.iter().filter_map(|open| open.fade);
             if fading.all(|fade| fades[fade].opacity == 255) {
+                let (x, y, width, height) = shifted(drawing.rectangle, by);
                 apart.push(Apart {
                     node: drawing.node,
                     over: out.items.len(),
                     group,
+                    edges: [x, y, x + width, y + height].map(|edge| edge * scale),
                 });
             }
             continue;
@@ -981,15 +985,45 @@ fn draw(
                 }
             }
             Figure::Picture(picture) => {
-                if pictures.find(&picture.source).is_none() {
-                    lacks.push(Lack {
-                        source: picture.source.clone(),
-                        edges: shape.edges,
-                        group: group as usize,
-                    });
+                let mut lack = |source: &String| {
+                    let lacks_it = pictures.find(source).is_none();
+                    if lacks_it {
+                        lacks.push(Lack {
+                            source: source.clone(),
+                            edges: shape.edges,
+                            group: group as usize,
+                        });
+                    }
+                    lacks_it
+                };
+                let waits = lack(&picture.source);
+                let mut comes = looks().filter(|look| matches!(look.other, Other::Arrival(_)));
+                let comes = comes.next().filter(|_| !waits);
+                if let Some(source) = picture
+                    .stand_in
+                    .as_ref()
+                    .filter(|_| waits || comes.is_some())
+                    && !lack(source)
+                {
+                    let other = exact_painted::Picture {
+                        source: source.clone(),
+                        ..picture.clone()
+                    };
+                    for image in images(&other, shape, pictures, group, scheme, scale)? {
+                        out.push_image(image);
+                    }
                 }
+                let own = out.items.len();
                 for image in images(picture, shape, pictures, group, scheme, scale)? {
                     out.push_image(image);
+                }
+                if let Some(look) = comes {
+                    changes.push(look.changes(To::Opacity(fades.len(), 255)));
+                    fades.push(Fade {
+                        items: own..out.items.len(),
+                        opacity: 0,
+                        group,
+                    });
                 }
             }
             Figure::Vector(vector) => {

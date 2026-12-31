@@ -865,7 +865,7 @@ impl Tiles {
         let new = self.placed.is_empty() || self.size != size || self.background != background;
         if new {
             (self.size, self.background) = (size, background);
-            self.planes = planes(&self.renderer, window);
+            self.planes = planes(&self.renderer, &self.apart, window);
             self.groups.clone_from(&self.renderer.groups);
             for group in self.planes.iter().filter_map(|plane| plane.scroller) {
                 self.groups[group].clip = UNCLIPPED;
@@ -1348,7 +1348,42 @@ fn scroller(groups: &[Group], window: &[Placed], mut group: usize) -> Option<usi
     out.filter(|group| cuts_alike(groups, window, *group))
 }
 
-fn planes(renderer: &Renderer, window: &[Placed]) -> Vec<Plane> {
+/// Planes that a scroller moves, as one where only views that it moves too are between them, and none of
+/// those views is under what the later one shows.
+fn joined(
+    planes: Vec<Plane>,
+    renderer: &Renderer,
+    apart: &[Apart],
+    window: &[Placed],
+) -> Vec<Plane> {
+    let mut out: Vec<Plane> = vec![];
+    for plane in planes {
+        let under = |part: &Apart| {
+            let mut chunks = renderer.chunks[plane.chunks.clone()].iter();
+            chunks.any(|chunk| {
+                let ([a, b, c, d], [left, top, right, bottom]) = (chunk.bounds, part.edges);
+                a < right && left < c && b < bottom && top < d
+            })
+        };
+        let moved = |part: &Apart| {
+            scroller(&renderer.groups, window, part.group) == plane.scroller && !under(part)
+        };
+        let last = out.last_mut().filter(|last| {
+            let same = plane.scroller.is_some() && last.scroller == plane.scroller;
+            same && apart[last.over..plane.over].iter().all(moved)
+        });
+        match last {
+            Some(last) => {
+                last.instances.end = plane.instances.end;
+                last.chunks.end = plane.chunks.end;
+            }
+            None => out.push(plane),
+        }
+    }
+    out
+}
+
+fn planes(renderer: &Renderer, apart: &[Apart], window: &[Placed]) -> Vec<Plane> {
     let mut out: Vec<Plane> = vec![];
     for (at, chunk) in renderer.chunks.iter().enumerate() {
         let scroller = scroller(&renderer.groups, window, chunk.mover);
@@ -1372,6 +1407,9 @@ fn planes(renderer: &Renderer, window: &[Placed]) -> Vec<Plane> {
                 });
             }
         }
+    }
+    if out.len() > LAYERS {
+        out = joined(out, renderer, apart, window);
     }
     if out.len() > LAYERS {
         let mut whole: Vec<Plane> = vec![];

@@ -74,6 +74,7 @@ fn page(dice: &mut Dice, groups: usize) -> Page {
                 node: 1,
                 over: nth,
                 group: 0,
+                edges: [0.; 4],
             });
         }
         let size = [16f32, 90.][dice.below(2)];

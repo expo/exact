@@ -49,6 +49,15 @@ pub(super) fn has_own_box(kind: Kind) -> bool {
     kind.drawn_by_role() || matches!(kind, Kind::Canvas | Kind::WebView | Kind::Video)
 }
 
+/// Whether such a node is in a box, or is the box.
+#[cfg(all(feature = "drawn-elsewhere", feature = "poses"))]
+pub(super) fn paints(scene: &Snapshot, id: u32) -> bool {
+    scene.item(id).is_some_and(|item| {
+        Kind::of(item.node.kind).is_some_and(has_own_box)
+            || item.children.iter().any(|child| paints(scene, *child))
+    })
+}
+
 /// Takes away what is under a box that is drawn elsewhere, below the frame.
 #[cfg(feature = "drawn-elsewhere")]
 pub(super) fn hide<const HARDWARE: bool>(

@@ -64,6 +64,8 @@ pub struct Picture {
     /// The light and dark colour of `-exact-tint-color`, or of the `color` of a symbol, if the image has
     /// one. It is drawn wherever the picture is, as opaque as the picture is there.
     pub tint: Option<[u32; 2]>,
+    /// The source that shows until this one's picture is there.
+    pub stand_in: Option<String>,
 }
 
 /// What an `svg` element shows. Its shapes are in the drawing that the app's build made of the
@@ -992,6 +994,7 @@ fn picture(s: &Snapshot, node: u32) -> Option<Picture> {
         source: source.clone(),
         fit: style.fit,
         tint: (style.tint != 0).then_some([style.light, style.dark]),
+        stand_in: stand_in(s, node),
     })
 }
 
@@ -1042,6 +1045,29 @@ fn symbol_role(_: &Snapshot, _: u32, _: bool) -> u8 {
 /// Whether the node is an icon of a set, by its name.
 pub fn is_symbol(s: &Snapshot, node: u32) -> bool {
     picture(s, node).is_some_and(|picture| picture.kind == SYMBOL)
+}
+
+// A scene has the table of these under this condition (`scene/images/generator`), and on Android too. There
+// the host shows what stands in for a picture itself.
+#[cfg(all(
+    exact_canvas_images,
+    not(target_os = "android"),
+    any(exact_image_fade, not(any(target_os = "ios", exact_no_scene_colours))),
+))]
+fn stand_in(s: &Snapshot, node: u32) -> Option<String> {
+    let (_, source) = s.row::<exact_scene::ImageStandIn>(node)?;
+    (!source.is_empty()).then(|| source.clone())
+}
+
+#[cfg(all(
+    exact_canvas_images,
+    any(
+        target_os = "android",
+        all(not(exact_image_fade), any(target_os = "ios", exact_no_scene_colours)),
+    ),
+))]
+fn stand_in(_: &Snapshot, _: u32) -> Option<String> {
+    None
 }
 
 /// Only the scene of a build whose app has vectors carries these.

@@ -195,7 +195,11 @@ pub(super) fn select_collection(
     if let Some(account) = account {
         origin.account = Some(account.record);
         origin.account_windows = super::publication::supports_multiple_scenes(&plan.0);
-        if super::native_views::local::has_calls(&plan.0) {
+        if crate::admit::links_incoming_calls(&plan.0) {
+            if origin.account_windows {
+                return Err(refusal(source, origin.range, "Account callEvents requires one iOS window. Remove openWindow or remove callEvents.".into()));
+            }
+        } else if super::native_views::local::has_calls(&plan.0) {
             check_files(&plan.0, plan.1.compiled_app_root())
                 .map_err(|why| refusal(source, origin.range.clone(), why))?;
             origin.account_files = true;
@@ -206,9 +210,8 @@ pub(super) fn select_collection(
         origin.account_images = crate::selection::native(&plan.0, "Image");
         if let Some((manifest, _)) = plan.1.admitted_manifest() {
             origin.account_actor = manifest.data_actor();
-            if !origin.account_actor.is_empty() && (origin.account_windows || origin.account_files)
-            {
-                return Err(refusal(source, origin.range, "An iOS account dataActor requires a single window without local/storage. Remove dataActor or use a single window and the account collection.".into()));
+            if !origin.account_actor.is_empty() && origin.account_files {
+                return Err(refusal(source, origin.range, "An iOS account dataActor cannot use local/storage. Remove dataActor or keep records in the account collection.".into()));
             }
         }
         let compiled_sources =
