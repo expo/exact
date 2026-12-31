@@ -165,9 +165,9 @@ typealias UniformFont =
     return UnsafeRawPointer(Unmanaged.passUnretained(own).toOpaque())
   }
 
-  /// Gives a picture to the images that name `source`.
-  func give(_ source: String, _ image: CGImage) {
-    guard given[source] !== image else { return }
+  /// Gives a picture to the images that name `source`. One that stands in for it takes no other's place.
+  func give(_ source: String, _ image: CGImage, standsIn: Bool = false) {
+    guard given[source] !== image, !standsIn || given[source] == nil else { return }
     given[source] = image
     var source = source
     source.withUTF8 {

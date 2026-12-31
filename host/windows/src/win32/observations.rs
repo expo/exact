@@ -129,6 +129,7 @@ pub(super) fn publish<C: crate::Sources>(
     let mut seen = std::collections::HashMap::new();
     let mut covers = Vec::new();
     let mut passwords = Vec::new();
+    let mut unpainted = crate::authored::mounted(host);
     #[cfg(feature = "surfaces")]
     let drawing: Vec<_> = display.view.surfaces.drawing().collect();
     #[cfg(not(feature = "surfaces"))]
@@ -136,10 +137,21 @@ pub(super) fn publish<C: crate::Sources>(
     for place in &frame.places {
         let shown = place.rect.intersect(place.clip);
         let bounds = grid.rect(shown);
+        let meta = host.companion().nodes.get(&place.node).map(AsRef::as_ref);
+        if let Some(id) = meta
+            .filter(|m| !m.secure)
+            .and_then(|m| m.test_id.as_deref())
+        {
+            crate::authored::fragment(
+                &mut unpainted,
+                id,
+                !bounds.is_empty(),
+                place.rect.is_empty() || !shown.is_empty(),
+            );
+        }
         if bounds.is_empty() {
             continue;
         }
-        let meta = host.companion().nodes.get(&place.node).map(AsRef::as_ref);
         let secure = meta.is_some_and(|m| m.secure);
         let item = host.snapshot().item(place.node);
         let kind = item.and_then(|i| Kind::of(i.node.kind));
@@ -210,6 +222,8 @@ pub(super) fn publish<C: crate::Sources>(
         "bitmap": bitmap,
         "scale": grid.scale(),
         "targets": targets,
+        "unpainted": unpainted,
+        "last_error": host.last_call_error(),
         "passwords": passwords,
         "covers": covers,
     });

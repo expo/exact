@@ -246,7 +246,7 @@ impl<
         };
         let children = &self.snapshot.item(status.button.node)?.children;
         children.iter().find_map(|id| {
-            if let Some(rows) = artwork.vectors.get(id) {
+            if let Some(rows) = artwork.drawings.vectors.get(id) {
                 let palette = crate::paint::Palette {
                     dark,
                     ..Default::default()

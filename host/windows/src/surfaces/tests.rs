@@ -920,3 +920,57 @@ fn two_canvases_keep_their_pixels_and_input_apart() {
     page.dispatch(key_down(code), draw).unwrap();
     assert!(page.view.surfaces.live[1].inbox.inputs().is_empty());
 }
+
+#[test]
+fn board_and_boxes_contrast_with_the_desktop_or_design_accent() {
+    use exact_gpu_surface::{Arg, Args};
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("app.forma"),
+        "forma t\n\ntheme\n  AccentColor = light-dark(#ffcc00, #0055cc)\n",
+    )
+    .unwrap();
+    let entry = root.path().join("app.contract");
+    let source = r#"component App:
+  view:
+    column:
+      box width=20 height=10 background-color="AccentColor"
+      box width=20 height=10 background-color="AccentColorText"
+      canvas surface=board(background=color("AccentColor"), dot=color("AccentColorText")) width=20 height=10
+"#;
+    std::fs::write(&entry, source).unwrap();
+    for design in [false, true] {
+        let (mut page, _outputs) = if design {
+            mount_plan(contract::compile_path(&entry).unwrap())
+        } else {
+            mount(source)
+        };
+        for (dark, accent, dot) in [
+            (true, 0x0055ccffu32, 0xffffffffu32),
+            (false, 0xffcc00ff, 0x000000ff),
+        ] {
+            if design {
+                page.host.set_dark(dark);
+            }
+            let desktop = if design { 0x9141acff } else { accent };
+            page.host
+                .set_desktop(display::paint::Desktop::Accent(Some(desktop)));
+            send(&mut page, Input::Tick);
+            let frame = &page.host.presented().unwrap().frame;
+            let args = Args::read(
+                "board",
+                &[Arg::color("background"), Arg::color("dot")],
+                &page.view.surfaces.live[0].args,
+            )
+            .unwrap();
+            for (name, y, expected) in [("background", 5, accent), ("dot", 15, dot)] {
+                assert_eq!(
+                    frame.pixel(5, y).unwrap().rotate_left(8),
+                    expected,
+                    "{name}"
+                );
+                assert_eq!(args.color(name).unwrap(), expected.to_be_bytes(), "{name}");
+            }
+        }
+    }
+}

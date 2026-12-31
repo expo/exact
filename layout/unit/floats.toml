@@ -192,6 +192,7 @@ reason = "The shaping boundary: glyph advances and offsets, font metrics and a f
 "accepts_font" = "call 4"
 "accepts_glyph" = "call 3, field 3"
 "at_size" = "named 1, local 1, call 1"
+"cap_height" = "named 1, field 1"
 "clone" = "call 1, field 1"
 "default" = "constant 1"
 "eq" = "comparison 10, field 20"
