@@ -363,6 +363,11 @@ pub struct PointerHandlers {
     pub keeps_touch: bool,
     /// Its `hover` action takes a `PointerEvent`.
     pub crosses: bool,
+    /// It handles `pan`, which no condition has turned off.
+    pub pan: bool,
+    /// The directions of [`exact_core_plan::presentation::open_pans`], from which a drag of a
+    /// `pan` stays away.
+    pub scrolls: u8,
 }
 
 #[cfg(feature = "pointer-events")]
@@ -373,6 +378,11 @@ impl PointerHandlers {
     }
 
     pub fn any(self) -> bool {
+        self.listens() || self.pan
+    }
+
+    /// Whether it handles one of the four pointer events.
+    pub fn listens(self) -> bool {
         self.down || self.moves || self.up || self.cancel
     }
 }

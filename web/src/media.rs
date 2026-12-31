@@ -19,6 +19,8 @@ pub(crate) struct Media {
     pub(crate) enabled: bool,
     pub(crate) recorded: Recorded,
     picture_events: bool,
+    /// A video floats when the viewer leaves the page.
+    auto_picture: bool,
     rate_events: bool,
     /// A player names what the system's controls show.
     metadata: bool,
@@ -42,6 +44,15 @@ impl Media {
         for (site, node) in plan.view_nodes() {
             media.enabled |= node.node_type == NodeType::Video as u8;
             media.metadata |= props::has_prop(plan, site, PropId::MediaTitle);
+            let auto = PropId::CanStartPictureInPictureAutomaticallyFromInline;
+            let value = props::binding(plan, site, auto)
+                .map(|row| crate::expr::constant(plan, row.expr, &Scope::default()));
+            if value.is_some_and(|value| value.and_then(|v| v.as_bool()) != Some(false)) {
+                if !url_video(plan, site, &node) {
+                    census.refuse(format!("node:{site}"), url_video_only(auto.name()));
+                }
+                media.auto_picture = true;
+            }
             media.cuts |= props::has_prop(plan, site, PropId::VideoCuts);
             media.parts |= [PropId::StartTime, PropId::EndTime, PropId::VideoCuts]
                 .iter()
@@ -67,14 +78,7 @@ impl Media {
                         | EventKind::Pictureinpictureerror
                 ) {
                     if !url_video(plan, site, &node) {
-                        census.refuse(
-                            format!("node:{site}"),
-                            format!(
-                                "Use {} on a video with a URL source and without \
-                                 `-exact-video-cuts`.",
-                                event.name()
-                            ),
-                        );
+                        census.refuse(format!("node:{site}"), url_video_only(event.name()));
                     }
                     media.picture_events = true;
                 }
@@ -87,6 +91,10 @@ impl Media {
     pub(crate) fn enabled(&self) -> bool {
         self.enabled
     }
+}
+
+fn url_video_only(name: &str) -> String {
+    format!("Use {name} on a video with a URL source and without `-exact-video-cuts`.")
 }
 
 pub(crate) fn url_video(plan: &Plan, site: usize, node: &NodesRow) -> bool {
@@ -231,6 +239,11 @@ pub(crate) fn row_field(plan: &Plan, node: &NodesRow, scope: &Scope) -> Result<S
             PropId::PlaybackVisibilityThreshold => "playbackVisibilityThreshold",
             PropId::Disablepictureinpicture => "disablepictureinpicture",
             PropId::AllowsPictureInPicturePlayback => "allowsPictureInPicturePlayback",
+            PropId::CanStartPictureInPictureAutomaticallyFromInline
+                if plan.facts.media.auto_picture =>
+            {
+                "auto"
+            }
             PropId::AudiovisualBackgroundPlaybackPolicy => "policy",
             PropId::MediaTitle => "title",
             PropId::MediaArtist => "artist",
@@ -554,10 +567,22 @@ pub(crate) fn runtime(plan: &Plan, cold: ColdControls) -> String {
     let early = cold.early;
     let selected = crate::commands::selected(plan);
     let commands = selected.picture;
-    let picture = commands || plan.facts.media.picture_events;
-    // The part for early events contains parts for pictures and for `autoplay`, so choose
-    // those first.
-    let source = crate::routes::select_template(include_str!("media.js"), "picture", picture);
+    let auto = plan.facts.media.auto_picture;
+    let picture = commands || auto || plan.facts.media.picture_events;
+    // A part that stands in another one is chosen first: those for automatic entry stand in the
+    // one for requests, and those for pictures and for `autoplay` in the one for early events.
+    let source =
+        crate::routes::select_template(include_str!("media.js"), "media.auto-picture", auto)
+            .replace(
+                "/*media.film*/",
+                choose(
+                    selected.focus,
+                    "film ? start(film) : focusById(id, key, start)",
+                    "start(film)",
+                ),
+            );
+    let source = crate::routes::select_template(&source, "picture-request", commands || auto);
+    let source = crate::routes::select_template(&source, "picture", picture);
     let source = crate::routes::select_template(&source, "picture-command", commands);
     let source = crate::routes::select_template(&source, "media.auto", early.autoplay)
         .replace("/*media.user-start*/", &user_start("el"));

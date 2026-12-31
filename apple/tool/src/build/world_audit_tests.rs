@@ -225,7 +225,11 @@ fn rustflags_merge_filenames_targets_and_renderer_policies_hold() {
     assert_eq!(shader_bundle_filename(0), "world-0.shaders");
     assert_eq!(shader_bundle_filename(1), "world-1.shaders");
 
-    // Supported vs unsupported Apple targets.
+    assert_eq!(bake_target_name("aarch64-apple-tvos").unwrap(), "tvos");
+    assert_eq!(
+        bake_target_name("aarch64-apple-tvos-sim").unwrap(),
+        "tvos-sim"
+    );
     assert_eq!(
         bake_target_name("aarch64-apple-ios-sim").unwrap(),
         "ios-sim"

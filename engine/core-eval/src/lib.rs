@@ -223,6 +223,18 @@ impl Trap {
         }
     }
 
+    #[cfg(all(
+        not(exact_core_no_std),
+        any(not(exact_core_product), exact_core_dynamic)
+    ))]
+    pub fn report_unset_href(&self, plan: &Plan, field: exact_core::scene_delta::Field, node: u32) {
+        use exact_core::scene_delta::{Field, StringProperty};
+        if field == Field::String(StringProperty::Href) {
+            let reason = self.message(plan);
+            eprintln!("Unset href on node {node}: {reason}");
+        }
+    }
+
     /// Format a trap against the plan that supplied its expression and instruction offset.
     pub fn message(&self, plan: &Plan) -> String {
         match self {

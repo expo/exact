@@ -23,6 +23,7 @@ mod data_arms;
 pub(crate) use data_arms::{holds_waits, reads_route, RouteTargets};
 pub(crate) mod data_library;
 pub(crate) mod data_split;
+mod derive_tables;
 mod eligibility;
 mod loader;
 mod name_guards;

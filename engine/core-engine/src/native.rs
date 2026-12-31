@@ -70,13 +70,19 @@ pub(super) fn needs_dialogs(plan: &Plan) -> bool {
             && (exact_core_plan::access_actions(plan) || exact_core_plan::access_details(plan))
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct PartInput {
+    press: bool,
+    suppress_menu: bool,
+}
+
 /// The dialog facts a node contributes: whether it is a dialog's root, its id where an
 /// authored close command can name it, and its authored part columns.
 #[derive(Clone)]
 pub(super) struct DialogEntry {
     root: Option<DialogRoot>,
     id: Option<String>,
-    part: Option<(Properties, bool)>,
+    part: Option<(Properties, PartInput)>,
     #[cfg(exact_popover_anchor)]
     names: Option<anchors::Names>,
 }
@@ -91,7 +97,7 @@ pub(super) struct Dialogs {
     roots: BTreeMap<u32, DialogRoot>,
     ids: BTreeMap<u32, String>,
     targets: NamedNodes,
-    parts: BTreeMap<u32, (Properties, bool)>,
+    parts: BTreeMap<u32, (Properties, PartInput)>,
     /// The elements whose command, menu or description names an id, by that id.
     named: NamedNodes,
     /// The elements that offer a list as their details, by the id of the list.
@@ -377,7 +383,10 @@ impl<const SELECT: u32> super::publication::Sites<SELECT> {
             entry.id = props
                 .owned(StringProperty::Id)
                 .map_err(|e| format!("{e:?}"))?;
-            // Keep named targets above even when the row contributes no dialog properties.
+            // A refused destination disables only the menu. Keep commands and accessibility targets.
+            let suppress_menu = prop(PropId::ContextPopover).is_some()
+                && props.string(StringProperty::Href).is_none()
+                && super::publication::binds_href(&self.plan, site.declaration);
             let press = site.press;
             // A plain menuitem can have a press handler and no carried attributes.
             if columns.map_or_else(
@@ -396,7 +405,13 @@ impl<const SELECT: u32> super::publication::Sites<SELECT> {
                         })
                 },
             ) {
-                entry.part = Some((props.clone(), press));
+                entry.part = Some((
+                    props.clone(),
+                    PartInput {
+                        press,
+                        suppress_menu,
+                    },
+                ));
             }
         }
         Ok(entry)
@@ -551,7 +566,9 @@ impl Dialogs {
         if self.names.get(&node) != next.and_then(|e| e.names.as_ref()) {
             return false;
         }
-        let context = |part: Option<&(Properties, bool)>| menus::context_id(&part?.0);
+        let context = |part: Option<&(Properties, PartInput)>| {
+            menus::context_id(&part.filter(|(_, input)| !input.suppress_menu)?.0)
+        };
         if let Some(id) = context(next.and_then(|e| e.part.as_ref())) {
             // An id that nothing named before can come or go in the same change.
             if !id.with_str(|id| self.names(id))
@@ -599,14 +616,17 @@ impl Dialogs {
         node: u32,
         entry: &DialogEntry,
     ) -> Option<ContextMenu> {
+        let (props, input) = entry.part.as_ref()?;
+        if input.suppress_menu {
+            return None;
+        }
         if UIKIT_BAR_MENUS || self.ids.len() != self.targets.len() {
-            let props = &entry.part.as_ref()?.0;
             menus::context_id(props)?;
             let mut menu = scene.row::<ContextMenu>(node)?.0;
             menu.menu_order = menus::menu_order(props);
             return Some(menu);
         }
-        self.context_menu(node, &entry.part.as_ref()?.0)
+        self.context_menu(node, props)
     }
 
     /// The dialog, part, context-menu, and command invocation rows, replacing those the tables held.
@@ -740,7 +760,7 @@ impl Dialogs {
             }
             (HOST_POPOVERS || menus.panels.contains(&target)).then_some((target, action))
         };
-        for (&node, (props, _)) in &self.parts {
+        for (&node, (props, input)) in &self.parts {
             #[cfg(exact_invokers)]
             if let Some(columns) = props.carried() {
                 // A row whose own element is not mounted offers no other row's.
@@ -772,7 +792,9 @@ impl Dialogs {
                     insert(&mut tables.sides, AccessDetails::new(node), items);
                 }
             }
-            let context = if UIKIT_BAR_MENUS {
+            let context = if input.suppress_menu {
+                None
+            } else if UIKIT_BAR_MENUS {
                 menus.resolve(reader, node, props)?
             } else {
                 self.context_menu(node, props).map(|mut menu| {
@@ -895,8 +917,8 @@ impl Dialogs {
                         && (hides || menu)
                     // A styled button is drawn as a box and is still the alert's action.
                     || matches!(root.kind, 0 | 2)
-                        && authored.is_some_and(|(props, pressed)| {
-                            *pressed || root.popover && popover_target_cmd(props, child).is_some()
+                        && authored.is_some_and(|(props, input)| {
+                            input.press || root.popover && popover_target_cmd(props, child).is_some()
                                 || close_id(props).is_some()
                         })
                 {
@@ -912,7 +934,7 @@ impl Dialogs {
                     } else if destructive {
                         2
                     } else {
-                        u32::from(closes && !authored.is_some_and(|(_, pressed)| *pressed))
+                        u32::from(closes && !authored.is_some_and(|(_, input)| input.press))
                     };
                     let preferred = authored.is_some_and(|(props, _)| {
                         root.kind == 0 && is_return_default(props)

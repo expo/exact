@@ -856,6 +856,24 @@ test('a decoder in Rust that is not there stops the build', () => {
   expect(() => publish('native-rust', {...inRust, 'modules/dots/rust/lib.rs': native})).toThrow(/sets no IMAGE_DECODER for the web.*target_family/);
 }, 300_000);
 
+test('a module with a stream decodes in Rust, with the sources of the other hosts', async () => {
+  const lib = inRust['modules/dots/rust/lib.rs'].replace('NameArgs, Operations}', 'NameArgs, Operations, Sender, TicksArgs}')
+    .replace('    fn name(', `    fn ticks(&mut self, _: &Context, _: TicksArgs, sender: Sender<f64>) -> Result<(), String> {
+        std::thread::spawn(move || sender.send(1.0));
+        Ok(())
+    }
+    fn name(`);
+  const site = publish('streams', {...inRust, 'app.contract': single, 'modules/dots/rust/lib.rs': lib,
+    'modules/dots/module.contract': files['modules/dots/module.contract'] + '  stream ticks: number lossless(2)\n',
+    'modules/dots/web/index.mjs': files['modules/dots/web/index.mjs'] + '\nexport async function* ticks() { yield 1; }\n'});
+  const {log, close} = await open(site);
+  try {
+    await log('400x300');
+  } finally {
+    await close();
+  }
+}, 120_000);
+
 test('only a script that imports `exact:rust` gets the Rust, whatever its name and folder', () => {
   const modules = site => [...new Bun.Glob('exact-pkg/*/**/*.wasm').scanSync(site)].map(path => path.split('/')[1]);
   const comment = publish('comment', {'modules/dots/web/image-decoder.mjs': `// Not from exact:rust.\n${decoder.replace(/^import.*\n/, '').replace(/.*instantiateStreaming.*\n/, '')}`});
