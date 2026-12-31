@@ -51,13 +51,15 @@ pub struct Signature {
 /// branded string, such as an ID of a table, becomes `string`.
 const HARNESS: &str = r#"
 type Value<R> = R extends AsyncIterator<infer V> ? V : Awaited<R>;
-type Flat<T> = 0 extends 1 & T ? T
+type Flat<T, Input extends boolean = false> = 0 extends 1 & T ? T
   : T extends string ? ({} extends { [K in T]: 1 } ? string : T)
   : T extends number | boolean | bigint | null | undefined | ArrayBuffer | ((...args: any) => any) ? T
-  : T extends readonly (infer U)[] ? Flat<U>[]
-  : T extends object ? { [K in keyof T]: Flat<T[K]> } : T;
+  : T extends readonly (infer U)[] ? Input extends true
+    ? U[] extends T ? Flat<U, true>[] : T
+    : T extends U[] ? Flat<U>[] : T
+  : T extends object ? { [K in keyof T]: Flat<T[K], Input> } : T;
 type Signature<F> = F extends (...args: infer A) => infer R
-  ? { params: { [K in keyof A]: Flat<A[K]> }; answer: Flat<Value<R>> } : never;
+  ? { params: { [K in keyof A]: Flat<A[K], true> }; answer: Flat<Value<R>> } : never;
 declare const signature: <F>(source: F) => Signature<F>;
 "#;
 const ENTRY: &str = "__exact_signatures.ts";
@@ -245,6 +247,9 @@ fn defined(ty: &TSType<'_>, text: &str) -> (Type, bool) {
                 (Type::Enum(mut words), Type::Enum(more)) => {
                     words.extend(more);
                     Type::Enum(words)
+                }
+                (Type::String, Type::Enum(_) | Type::String) | (Type::Enum(_), Type::String) => {
+                    Type::String
                 }
                 (a, b) if a == b && matches!(a, Type::Bool | Type::Number) => a,
                 _ => other(),

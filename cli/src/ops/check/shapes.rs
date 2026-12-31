@@ -74,8 +74,8 @@ struct Shapes {
 
 struct Problem {
     source: String,
-    /// The shape that the contract compiler does not know, if that is the problem.
-    missing: Option<String>,
+    /// The file and local name of a missing shape.
+    missing: Option<(usize, String)>,
     message: String,
     range: Option<Range>,
     fixed: bool,
@@ -121,7 +121,10 @@ impl Shapes {
             let text = std::fs::read_to_string(&source.path).ok()?;
             Some(Source {
                 shown: rel_display(&request.cwd, &source.path.to_string_lossy()),
-                file: contract_syntax::parse_source(&text, 0).ok()?,
+                // A style can inherit from a base that only the merged program knows.
+                file: contract_syntax::parse_source(&text, 0)
+                    .or_else(|_| contract_syntax::parse_source_partial_raw(&text, 0))
+                    .ok()?,
                 own: source.origin == contract::Origin::App,
                 path: source.path,
                 text,
@@ -360,7 +363,7 @@ impl Shapes {
             let rows = self.new_shape(name, fields, at)?;
             self.problems.push(Problem {
                 source: at.source.clone(),
-                missing: Some(name.to_owned()),
+                missing: Some((file, name.to_owned())),
                 message: format!(
                     "Declare `{name}`, which `{}` {}, with {}.",
                     at.source,
@@ -419,6 +422,10 @@ impl Shapes {
             let written = format!("type {name} = ");
             !used.any(|used| used.alias.as_ref().unwrap_or(&used.name) == name)
                 && !source.file.enums.iter().any(|known| known.name == *name)
+                && !source
+                    .file
+                    .vnext()
+                    .is_some_and(|v| v.enum_vocabs.contains_key(name))
                 && !source
                     .file
                     .components
@@ -551,17 +558,21 @@ impl Shapes {
             Applicability::MachineApplicable,
             self.files.iter_mut().filter_map(Source::edit).collect(),
         );
-        let mut added = false;
+        let mut repaired = BTreeSet::new();
         let mut found = Vec::new();
         for problem in self.problems {
             let function = signatures[&problem.source].at;
             for d in &mut out.findings {
                 d.message = without(&d.message, &problem.source, function);
             }
-            added |= problem.missing.is_some();
-            if let Some(name) = problem.missing {
+            if let Some((file, name)) = problem.missing {
+                let path = &self.files[file].shown;
                 for d in &mut out.findings {
+                    let Some(range) = d.range.as_ref().filter(|r| r.file == *path) else {
+                        continue;
+                    };
                     if d.fixes.is_empty() && unknown(d).as_ref() == Some(&name) {
+                        repaired.insert((path.as_str(), range.line));
                         d.message = format!("{} {}", problem.message, d.message);
                         d.fixes.push(fix.clone());
                     }
@@ -575,12 +586,18 @@ impl Shapes {
             }
             found.push(own);
         }
-        if found.is_empty() && !added {
+        if found.is_empty() && repaired.is_empty() {
             return;
         }
         for d in &mut out.findings {
-            // This follows from a missing shape.
-            if added && d.message.starts_with("[type-placeholder-type]") {
+            // Only the resource with the missing shape gains an empty value.
+            if d.message.starts_with("[type-placeholder-type]")
+                && d.message
+                    .ends_with("has no empty value: type is unknown or unresolved")
+                && d.range
+                    .as_ref()
+                    .is_some_and(|r| repaired.contains(&(r.file.as_str(), r.line)))
+            {
                 d.fixes.push(fix.clone());
             }
         }
@@ -713,15 +730,20 @@ fn declarations(text: &str, file: &File) -> usize {
     let Some(last) = file.uses.iter().map(|used| used.span.line).max() else {
         return 0;
     };
-    let mut lines = text.split_inclusive('\n').scan(0, |end, line| {
-        *end += line.len();
-        Some((line.trim().is_empty(), *end))
-    });
-    let mut rest = lines.by_ref().skip(last as usize - 1);
-    let end = rest.next().map_or(text.len(), |(_, end)| end);
-    rest.next()
-        .filter(|(blank, _)| *blank)
-        .map_or(end, |(_, end)| end)
+    // The path is the only string token of a use, including a grouped one.
+    let path = scan_raw(text)
+        .into_iter()
+        .find(|t| t.line >= last && t.kind == RawKind::Str);
+    let Some(path) = path else {
+        return text.len();
+    };
+    let start = path.end as usize;
+    let mut rest = text[start..].split_inclusive('\n');
+    let end = start + rest.next().map_or(0, str::len);
+    end + rest
+        .next()
+        .filter(|line| line.trim().is_empty())
+        .map_or(0, str::len)
 }
 
 /// A shape's fields as the file spells them.
@@ -767,7 +789,7 @@ impl Written {
         let ends = starts.iter().skip(1).chain([&end]);
         let rows = starts.iter().zip(ends).map(|(from, to)| {
             let row = text[*from..*to].trim_end();
-            row.strip_suffix(',').unwrap_or(row).to_owned()
+            row.trim_end_matches([',', ';']).trim_end().to_owned()
         });
         Some(Written {
             start,

@@ -453,14 +453,14 @@ On iOS and macOS, the client times its retries with the `clock` grant and draws 
 
 #### Let Exact write the shapes
 
-You don't have to declare `Connection` above, or any other record that a function in `app.ts` answers. Use the name in `as shape`, and `exact fix` writes the declaration from the types in your `convex` folder:
+You can leave out the declaration of `Connection` above. Keep its name in `as shape` and run these commands in the app folder. The check reports the missing declaration and `exact fix` writes it from the types that `app.ts` uses.
 
 ```sh
 exact check web --json > check.json
 exact fix check.json
 ```
 
-For example, a backend keeps tasks:
+Here is a backend that keeps tasks.
 
 ```ts convex/schema.ts
 import { defineSchema, defineTable } from "convex/server"
@@ -539,11 +539,14 @@ component App:
         button "Add" press=water
 ```
 
-**When the backend changes, `exact check` names the field.** Suppose the table's `text` becomes `title`. The check then fails with `` `Task` is old. In what `tasks` answers, `text` is now `title: string`. `` Run the two commands again, then change the places that read `task.text`. The check reads your local `convex` folder and does not contact the deployment. Keep `npx convex dev` running, or run it before the check, so that `convex/_generated` is up to date.
+**When a result no longer fits its shape, `exact check` names the field.** Suppose the table's `text` becomes `title`. The check then fails with `` `Task` is old. In what `tasks` answers, `text` is now `title: string`. `` Run the two commands again, then change the places that read `task.text`. Compatible changes need no edit. For example, `due: number? = none` still works if the backend starts returning a number for every task.
+
+The check reads your local `convex` folder and does not contact the deployment. Run `npx convex dev` after changing the backend to keep `convex/_generated` up to date.
 
 - A document ID becomes a `string`, and a union of literals an `enum<…>`.
 - A field with `v.optional` gets the default `none`, because Convex leaves it out of the answer. A shape for an argument omits the field.
 - An object inside a record gets its own type, named after both, such as `TaskOwner` for the field `owner` of `Task`.
+- A result of type `[string, string]` fits `string[]`. An argument that requires exactly two strings needs a conversion in `app.ts`. For a read-only array in a result, return a mutable copy with `[...items]`.
 - Contract has no type for a `v.record`, `v.bytes`, `v.int64` or a union of objects. The check names such a field, as in `tasks.scores`. Convert it with a function as the third argument of `client.live`.
 - `exact fix` keeps a declaration that has a comment as it is. Change the fields that the check names yourself.
 

@@ -364,25 +364,177 @@ fn an_answer_that_no_shape_can_hold_is_refused() {
 }
 
 #[test]
-fn a_blank_line_separates_the_shapes_from_the_uses() {
+fn declarations_follow_a_grouped_use() {
+    check_theme("{\n  Base,\n}", "", "Base");
+}
+
+#[test]
+fn a_style_with_an_imported_base_keeps_the_shapes_in_scope() {
+    check_theme("Base", "style Child = Base with:\n  padding=12\n", "Child");
+}
+
+fn check_theme(names: &str, style: &str, class: &str) {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let body = component(guide("Let Exact write the shapes", "app.contract"));
+    let body = body.replace("column:", &format!("column class={class}:"));
+    let import = format!("use {names} from \"./theme.contract\"\n");
+    let app = tasks(&format!("{import}{style}{body}"));
+    fs::write(
+        app.path().join("theme.contract"),
+        "style Base:\n  width=120\n",
+    )
+    .unwrap();
+    let written = fix(&app, &check(&app));
+    assert!(
+        written.starts_with(&format!("{import}\ntype Task = {{")),
+        "{written}"
+    );
+    let after = check(&app);
+    assert_eq!(after.verdict, Verdict::Pass, "{}", said(&after));
+}
+
+#[test]
+fn a_missing_shape_does_not_repair_an_unrelated_placeholder() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let body = component(guide("Let Exact write the shapes", "app.contract"));
+    let body = body.replace(
+        "  mutation added",
+        "  resource status = last() as shape Status else empty(code=\"bad\")\n  mutation added",
+    );
+    let app = tasks(&format!("type Status = {{ code: number }}\n{body}"));
+    let ts = guide("Let Exact write the shapes", "app.ts");
+    fs::write(
+        app.path().join("app.ts"),
+        format!("{ts}\nexport const last = () => ({{ code: 0 }})\n"),
+    )
+    .unwrap();
+    let found = check(&app);
+    let (fixed, written) = apply(&app, &found);
+    assert_eq!(fixed.verdict, Verdict::Findings, "{}", said(&found));
+    assert!(written.contains("type Task = {"));
+    assert_eq!(fixed.findings.len(), 1);
+    assert!(fixed.findings[0]
+        .actual
+        .as_ref()
+        .unwrap()
+        .contains("status.code"));
+}
+
+#[test]
+fn a_shape_fix_stays_in_the_file_that_needs_it() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let body = component(guide("Let Exact write the shapes", "app.contract"));
+    let body = body.replace("        button", "        Board()\n        button");
+    let app = tasks(&format!("use Board from \"./board.contract\"\n{body}"));
+    let board = r#"component Board:
+  resource other = read() as shape Task[] else empty()
+  view:
+    text "OK"
+"#;
+    fs::write(app.path().join("board.contract"), board).unwrap();
+    let found = check(&app);
+    let board: Vec<_> = found
+        .findings
+        .iter()
+        .filter(|d| d.range.as_ref().is_some_and(|r| r.file == "board.contract"))
+        .collect();
+    assert_eq!(board.len(), 2, "{}", said(&found));
+    assert!(board.iter().all(|d| d.fixes.is_empty()), "{}", said(&found));
+}
+
+#[test]
+fn a_rename_preserves_the_row_among_semicolon_separated_fields() {
     if exact_js_ts_build::Tools::resolve().is_err() {
         return;
     }
     let guide = guide("Let Exact write the shapes", "app.contract");
-    let app = tasks(&format!(
-        "use Mark from \"./mark.contract\"\n{}",
-        component(guide).replace("text task.text", "Mark()")
-    ));
-    fs::write(
-        app.path().join("mark.contract"),
-        "component Mark:\n  view:\n    text \"!\"\n",
-    )
-    .unwrap();
-    let (_, written) = apply(&app, &check(&app));
+    let app = tasks(&guide.replace(",\n", ";\n"));
+    backend(&app, &TASKS.replace("done: boolean", "complete: boolean"));
+    let found = check(&app);
     assert!(
-        written.contains("mark.contract\"\n\ntype Task = {"),
+        said(&found).contains("`done` is now `complete: bool`"),
+        "{}",
+        said(&found)
+    );
+    assert_eq!(
+        fix(&app, &found),
+        guide.replace("done: bool", "complete: bool")
+    );
+}
+
+#[test]
+fn a_nested_record_leaves_a_string_enum_its_name() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let body = component(guide("Let Exact write the shapes", "app.contract"));
+    let app = tasks(&format!("enum TaskOwner = *\"home\" | \"work\"\n{body}"));
+    backend(
+        &app,
+        &TASKS.replace("done: boolean", "owner: { name: string }"),
+    );
+    let written = fix(&app, &check(&app));
+    assert!(
+        written.contains("owner: TaskOwner2,") && written.contains("type TaskOwner2 = "),
         "{written}"
     );
+    let after = check(&app);
+    assert_eq!(after.verdict, Verdict::Pass, "{}", said(&after));
+}
+
+#[test]
+fn lists_fit_in_the_direction_the_source_passes_them() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let body = component(guide("Let Exact write the shapes", "app.contract"));
+    let app = tasks(&body.replace("NewTask(text=", "NewTask(pair=[\"a\", \"b\"], text="));
+    let input = TASKS.replace(
+        "task: { kind:",
+        "task: { pair: ReadonlyArray<string>; kind:",
+    );
+    let api = input.replace(
+        "done: boolean",
+        "note: string | \"a\"; pair: [string, string]",
+    );
+    backend(&app, &api);
+    let written = fix(&app, &check(&app));
+    assert!(
+        written.contains("note: string,") && written.matches("pair: string[]").count() == 2,
+        "{written}"
+    );
+    let after = check(&app);
+    assert_eq!(after.verdict, Verdict::Pass, "{}", said(&after));
+}
+
+#[test]
+fn an_immutable_result_and_a_fixed_length_argument_are_refused_by_name() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let app = tasks(&component(guide(
+        "Let Exact write the shapes",
+        "app.contract",
+    )));
+    let api = TASKS
+        .replace("done: boolean", "tags: ReadonlyArray<string>")
+        .replace("task: { kind:", "task: { pair: [string, string]; kind:");
+    backend(&app, &api);
+    let found = check(&app);
+    for name in ["tasks.tags", "add.pair"] {
+        assert!(
+            said(&found).contains(&format!("cannot hold `{name}`")),
+            "{}",
+            said(&found)
+        );
+    }
+    assert!(found.findings.iter().all(|d| d.fixes.is_empty()));
 }
 
 #[test]
