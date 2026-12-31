@@ -44,7 +44,18 @@ internal class ExactTransforms {
     internal var version: Int = 0
         private set
 
+    private var sticky: HashMap<Int, SceneState>? = null
+
+    fun updateSticky(scene: SceneState, node: SceneNode): Boolean {
+        if (node.isScrollable || node.scrollFlags.toInt() and 128 == 0) {
+            return sticky?.remove(node.id) != null
+        }
+        val pinned = sticky ?: HashMap<Int, SceneState>().also { sticky = it }
+        return pinned.put(node.id, scene) == null
+    }
+
     fun clear() {
+        sticky = null
         if (entries.isNotEmpty()) version++
         entries.clear()
         entryChunks = emptyArray()
@@ -54,6 +65,7 @@ internal class ExactTransforms {
     }
 
     fun removeNode(id: Int): Boolean {
+        val unpinned = sticky?.remove(id) != null
         val removed = entries.remove(id)
         clearChunkSlot(id)
         if (entries.isEmpty() && entryChunks.isNotEmpty()) {
@@ -65,7 +77,7 @@ internal class ExactTransforms {
             lastEntry = null
         }
         if (removed != null) version++
-        return removed != null
+        return removed != null || unpinned
     }
 
     private fun clearChunkSlot(id: Int) {
@@ -134,9 +146,25 @@ internal class ExactTransforms {
     }
 
     fun dy(node: SceneNode): Float {
-        val e = entryOf(node.id) ?: return 0f
+        val offset = sticky?.get(node.id)?.stickyOffset(node) ?: 0f
+        val e = entryOf(node.id) ?: return offset
         val v = e.ty + node.shownHeight * e.tyPct * 0.01f
-        return if (v.isFinite()) v else 0f
+        return if (v.isFinite()) offset + v else offset
+    }
+
+    // LLP 1263.004 D1. Measure the natural top in the nearest port, but
+    // limit travel in the immediate parent's coordinates.
+    private fun SceneState.stickyOffset(node: SceneNode): Float {
+        var parent = nodeById(node.parentId) ?: return 0f
+        val bottom = if (parent.isScrollable) parent.contentHeight else parent.shownHeight
+        val travel = (bottom - node.shownHeight - node.shownY).coerceAtLeast(0f)
+        var top = node.shownY
+        repeat(MAX_SCENE_DEPTH) {
+            if (parent.isScrollable) return (shownScrollY(parent) - top).coerceIn(0f, travel)
+            top += parent.shownY
+            parent = nodeById(parent.parentId) ?: return 0f
+        }
+        return 0f
     }
 
     fun txPct(id: Int): Float = entryOf(id)?.txPct ?: 0f
@@ -161,6 +189,7 @@ internal class ExactTransforms {
 
     fun forEachNodeId(fn: (Int) -> Unit) {
         for (id in entries.keys) fn(id)
+        sticky?.keys?.forEach(fn)
     }
 
     fun applyTail(buf: ByteBuffer, scene: SceneState): Boolean {

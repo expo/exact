@@ -537,7 +537,7 @@ What a reader sees:
 | Web | On every side, but only in its nearest scroller. For a row of the table above that is the `list`, which does not scroll sideways. |
 | iOS and macOS | With `top=0`, on a `header` directly in a `section` of a `list` |
 | Linux and Windows | With `top=0`, no other inset and no vertical margin |
-| Android | Never |
+| Android | With `top=0`, no other inset and no vertical margin, on a box that does not itself scroll |
 
 ### Follow a drag
 

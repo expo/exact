@@ -692,6 +692,7 @@ class SceneState : SlotOwner() {
                 node.height = buf.float
                 node.scrollFlags = buf.get()
                 val geometry = node.scrollFlags.toInt()
+                if (transforms.updateSticky(this, node)) gesturesChanged = true
                 node.inert = geometry and 1 != 0
                 if (geometry and 16 != 0 && node.kind == KIND_FIELD) {
                     val previous = if (isNew) priorFields?.get(id) else oldGen.takeIf { oldKind == KIND_FIELD }

@@ -9,6 +9,8 @@ import java.nio.ByteBuffer
 internal class ExactTransforms {
     internal val version: Int get() = 0
     fun clear() {}
+    @Suppress("UNUSED_PARAMETER")
+    fun updateSticky(scene: SceneState, node: SceneNode) = false
     fun removeNode(@Suppress("UNUSED_PARAMETER") id: Int): Boolean = false
     fun applyTail(
         @Suppress("UNUSED_PARAMETER") buf: ByteBuffer,
