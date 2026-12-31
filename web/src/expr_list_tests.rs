@@ -362,3 +362,51 @@ fn filter_presence_skips_only_unobservable_tail_rows() {
         assert!(lower(expr, false).contains(".filter("), "{expr}");
     }
 }
+
+#[test]
+fn counted_filtered_lookups_keep_the_last_predicate_and_the_projection_budget() {
+    use crate::{expr, plan::Plan};
+    let source = r#"type Row = { id: number, price: number }
+component App:
+  state rows: Row[] = []
+  state result = 0
+  action select:
+    let items = rows.concat(rows.slice(0, 0))
+    let firstPrice = items.filter(x => x.id > 0).map(x => x.price).at(0) ?? -1
+    let lastId = match items.filter(x => x.id > 0).at(-1) { case some(x) => x.id, case none => -1 }
+    result = firstPrice + lastId
+  view:
+    button press=select:
+      text result.toString()
+"#;
+    let page = build(source).unwrap();
+    assert_eq!(page.matches("$pick($step,").count(), 2);
+    let raw = contract::compile(source).unwrap();
+    let plan = Plan::new(&raw);
+    let mut scope = expr::Scope::default();
+    scope.turns = true;
+    let js = expr::lower(&plan, plan.actions[0].body, &scope).unwrap();
+    assert_eq!(js.matches("$pick(").count(), 2, "{js}");
+    let helpers = plan
+        .facts
+        .expr_helpers
+        .get()
+        .definitions(&plan, false, true)
+        .unwrap();
+    crate::tests::run_js(&format!(
+        r#"{helpers}
+function choose(s0) {{
+    let result;
+    const finite = v => v, write = (_, n) => result = n;
+    {js}
+    return result;
+}}
+if (choose([]) !== -2 || choose([[0, 1], [2, 9], [7, 3]]) !== 16) throw Error("order");
+const rows = Array(16384).fill([1, 5]);
+if (choose(rows) !== 6) throw Error("limit");
+rows.push(rows[0]);
+try {{ choose(rows); throw Error("missed projection"); }}
+catch(e) {{ if (e.message !== "IterationLimit") throw e; }}
+"#
+    ));
+}

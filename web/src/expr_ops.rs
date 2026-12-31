@@ -569,8 +569,10 @@ pub(super) fn lower_ops(
                         }
                     }
                     let filter = i.op == Opcode::Filter;
+                    let end = id as usize;
                     let query = if filter && !scope.page && !plan.facts.development {
-                        printer::filter_query(plan, &ops[at + 1..], id as usize, boundary, counted)
+                        let body = &ops[at + 1..];
+                        printer::filter_query(plan, body, end, boundary, counted, locals.len())
                     } else {
                         None
                     };
@@ -594,7 +596,7 @@ pub(super) fn lower_ops(
                         ..entry(format!("a{}", at + 1), true)
                     });
                     callbacks.push((
-                        id as usize,
+                        end,
                         std::mem::take(&mut stack),
                         call,
                         statements.len(),

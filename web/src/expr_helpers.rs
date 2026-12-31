@@ -142,6 +142,13 @@ helpers! {
     // Each takes the counter of its turn, charges the steps of one list call and answers as the call does.
     // The comparison cannot refuse or spend steps. Charge even the rows after the match.
     ActionFind => "function $af(s,a,f){s(a.length);for(let i=0;i<a.length;i++)if(f(a[i],i))return a[i]}",
+    // -1 requests the last match. A field requests the first projected value,
+    // but its map still costs one step per match after all predicates finish.
+    CountedLookup => concat!(
+        "function $pick(s,a,k,g){let at=-1,n=0;for(let i=0;i<a.length;i++){s(1);",
+        "if(g(a[i],i)){if(!n||k<0)at=i;n++}}if(!n)return null;",
+        "if(k<0)return a[at]??null;s(n);return a[at][k]??null}"
+    ),
     CountedRange => "function $cr(s,a){if(Number.isInteger(a)&&a>=0)s(a);return $range(a)}",
     CountedJoin => "function $cj(s,a,b,l){s(a.length);return $checkedJoin(a,b,l)}",
     CountedSum => "function $cm(s,a){s(a.length);return a.reduce((t,x)=>t+x,0)}",

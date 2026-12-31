@@ -439,12 +439,13 @@ pub(super) enum FilterQuery {
     First,
     Empty,
     Present,
+    Pick(i64),
 }
 
 impl FilterQuery {
     pub(super) fn result(self, value: Entry) -> Entry {
         match self {
-            Self::First => Entry {
+            Self::First | Self::Pick(_) => Entry {
                 option: true,
                 style_type: value.selected_type(),
                 ..entry(format!("({}??null)", value.js), false)
@@ -467,6 +468,9 @@ pub(super) fn list_callback(
     // A materialized range must keep its original evaluation point.
     if page {
         format!("$each({list},{filter},")
+    } else if let Some(FilterQuery::Pick(field)) = query {
+        Helper::CountedLookup.require(plan);
+        format!("$pick($step,{list},{field},")
     } else if counted && filter && query.is_some() {
         Helper::ActionFind.require(plan);
         format!("$af($step,{list},")
@@ -504,7 +508,14 @@ pub(super) fn filter_query(
     end: usize,
     boundary: usize,
     counted: bool,
+    item: usize,
 ) -> Option<(usize, FilterQuery)> {
+    if counted {
+        if let Some((pc, field)) = filtered_lookup(ops, end, item).filter(|&(pc, _)| pc < boundary)
+        {
+            return Option::Some((pc, FilterQuery::Pick(field)));
+        }
+    }
     let mut ops = ops.iter().take_while(|op| op.pc < boundary);
     while let Some(op) = ops.next() {
         if op.pc == end {
@@ -550,6 +561,30 @@ pub(super) fn filter_query(
         }
     }
     None
+}
+
+// Only consume the lookup if its list comes entirely from this filter.
+fn filtered_lookup(ops: &[Instruction], end: usize, item: usize) -> Option<(usize, i64)> {
+    use Opcode::{Call, Field, LoadLocal, Map, Neg, Number};
+    let tail = &ops[ops.partition_point(|i| i.pc < end)..];
+    let (call, field) = match tail {
+        // Publication can fold the negation into the literal.
+        [last, call, ..] if last.op == Number && last.number == -1. => (call, -1),
+        [one, neg, call, ..] if one.op == Number && one.number == 1. && neg.op == Neg => (call, -1),
+        [map, read, field, zero, call, ..]
+            if map.op == Map
+                && map.args[0] as usize == zero.pc
+                && read.op == LoadLocal
+                && read.args[0] as usize == item
+                && field.op == Field
+                && zero.op == Number
+                && zero.number == 0. =>
+        {
+            (call, field.args[0] as i64)
+        }
+        _ => return None,
+    };
+    (call.op == Call && call.args[0] == Stdlib::At as u64).then_some((call.pc, field))
 }
 
 // A nested find or some starts with the same list on every outer row.

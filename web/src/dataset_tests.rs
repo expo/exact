@@ -28,6 +28,7 @@ impl Helper {
             Helper::DeriveWork | Helper::ListSteps => return None,
             // Only an action or a development page that counts its list steps calls these.
             Helper::ActionFind
+            | Helper::CountedLookup
             | Helper::CountedRange
             | Helper::CountedJoin
             | Helper::CountedSum
