@@ -1111,6 +1111,13 @@ component Label:
 4:7 [syntax-missing-provide] `Label` injects `accent`, and no component above this use provides it: in this component or one that uses it, write a `provide` section with `accent = …` indented under it
 ```
 
+### `syntax-mutation-duration`
+
+```text
+write a duration within the exact integer range
+write a whole duration, such as `5m`, in milliseconds, s, m, h or d, within the exact integer range
+```
+
 ### `syntax-named-argument`
 
 ```contract
@@ -2501,6 +2508,18 @@ component A:
 `close()` closes the window this session shows, without asking its `beforeunload` again; `close(id)` closes the dialog with that `id`, or on iOS the search of a header whose field has it; nothing else
 ```
 
+### `type-closes-duration`
+
+```text
+Make `within` longer than `keep`.
+```
+
+### `type-closes-keep`
+
+```text
+Add `keep` to this mutation or remove `closes`.
+```
+
 ### `type-collection-count`
 
 ```contract
@@ -3138,6 +3157,60 @@ component App:
 inject `…` needs a type
 ```
 
+### `type-keep-closes`
+
+```text
+Name a declared HTTP closing source with no parameters, `{operation}`, a write method and an option of this mutation's shape.
+```
+
+### `type-keep-duration`
+
+```text
+Use a positive `keep` duration of at most 30d.
+```
+
+### `type-keep-key`
+
+```text
+Remove `key=` from a send to a kept mutation.
+```
+
+### `type-keep-operation`
+
+```text
+Use a source without a parameter named `operation`, with `{operation}` in its address or a header for this kept send.
+```
+
+### `type-keep-owner`
+
+```text
+Use a string or an option of a string after `for`.
+```
+
+### `type-keep-owner-required`
+
+```text
+This app has sign-in. Add `for` with the account's string identity to `keep`.
+```
+
+### `type-keep-parallel`
+
+```text
+Remove `parallel` from a kept mutation; use `queue` for ordered sends.
+```
+
+### `type-keep-root`
+
+```text
+Move this kept mutation to the root component and pass its action to the child.
+```
+
+### `type-keep-source`
+
+```text
+Send a kept mutation to a declared HTTP source without picked files or streaming.
+```
+
 ### `type-legacy-record-copy`
 
 ```contract
@@ -3586,6 +3659,31 @@ component A:
 
 ```text
 2:14 [type-operand] `+` joins two strings, given `number` and `string`: write a template, `` `Total: ${n}` `` for `"Total: " + n`
+```
+
+### `type-operation-argument`
+
+```text
+Name an unshadowed kept mutation in `operation(…)`.
+`…` is not a kept mutation. Add `keep` to its mutation or remove `operation(…)`.
+```
+
+### `type-operation-resource`
+
+```text
+Use a source without `{operation}` for a resource or its `else`.
+```
+
+### `type-operation-send`
+
+```text
+Add `keep` to the mutation or use a source without `{operation}`.
+```
+
+### `type-operation-use`
+
+```text
+Use a source without `{operation}` here. An operation marker belongs only to a kept `send` or a closing source.
 ```
 
 ### `type-option-option`
@@ -8024,6 +8122,18 @@ Read the full message for this ID in the compiler output for your program.
 
 ```text
 `…` says `keep`, so commit 0 holds its last kept answer while the relaunch refresh is still pending; gating rendering on `!pending(…)` or `… is Ok` hides the kept first frame until the network replies. Render from `…`'s value directly (or check `current(…)` only for a refreshing indicator)
+```
+
+### `lower-keep-plan`
+
+```text
+Rebuild this plan. An operation slot or marker requires a kept mutation row.
+```
+
+### `lower-keep-target`
+
+```text
+Kept mutations are not supported on … yet. Remove `keep` from `…` and use a source without `{operation}`.
 ```
 
 ### `lower-key-position`

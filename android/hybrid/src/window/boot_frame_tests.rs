@@ -535,11 +535,11 @@ fn a_web_page_can_approve_one_destination_after_a_redirect() {
   action went(e: FrameNavigation)
     preventDefault()
     last = e.navigationType
-    if e.destination == "https://example.com/end"
+    if e.navigationType != "form" && e.destination == "https://example.com/end"
       navigate("tab", e.destination)
   view
     column
-      iframe id="tab" src="https://example.com/" sandbox="" navigate=went height=200
+      iframe id="tab" src="https://example.com/" sandbox="allow-scripts" navigate=went height=200
       text last
 "#,
     )
@@ -548,9 +548,13 @@ fn a_web_page_can_approve_one_destination_after_a_redirect() {
     let bytes = session.take_and_acknowledge_delta().unwrap();
     let at = bytes.windows(4).position(|tag| tag == b"EXWF").unwrap();
     let id = u32::from_le_bytes(bytes[at + 4..at + 8].try_into().unwrap());
-    assert_eq!(bytes[at + 8], 68);
+    assert_eq!(bytes[at + 8], 69);
     assert_eq!(bytes[at + 13 + "https://example.com/".len() + 8], 2);
-    for (bits, kind, path) in [(16, "automatic", "other"), (32, "redirect", "end")] {
+    for (bits, kind, path) in [
+        (16, "automatic", "other"),
+        (8, "form", "end"),
+        (32, "redirect", "end"),
+    ] {
         let rev = session.snapshot().header.revision;
         let generation = session.snapshot().item(id).unwrap().node.generation;
         let event = exact_scene::NativeEvent::Navigate as u32;
@@ -562,7 +566,10 @@ fn a_web_page_can_approve_one_destination_after_a_redirect() {
         }
         let texts = &session.snapshot().tables().sides.texts;
         assert!(texts.values().any(|(_, text)| text == kind));
-        assert_eq!(sent.windows(4).any(|tag| tag == b"EXWR"), path == "end");
+        assert_eq!(
+            sent.windows(4).any(|tag| tag == b"EXWR"),
+            kind == "redirect"
+        );
     }
 }
 

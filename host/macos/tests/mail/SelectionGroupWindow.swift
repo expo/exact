@@ -16,17 +16,12 @@ extension ExactMacAppDelegate {
     window.makeKeyAndOrderFront(nil)
     window.becomeKey()
     window.layoutIfNeeded()
-    func reader(_ name: String) -> MacParagraph {
-      MacParagraph.reader(host.views[find(name)!] as! SceneTextView)!
+    func check(_ ok: Bool, _ what: @autoclosure () -> String, line: Int = #line) {
+      if !ok { fatalError("line \(line): \(what())") }
     }
-    func transfer(to view: MacParagraph) {
-      precondition(window.makeFirstResponder(view))
-      var settled = false
-      DispatchQueue.main.async { settled = true }
-      until { settled }
-    }
-    let first = reader("first")
-    let last = reader("last")
+    func view(_ name: String) -> SceneTextView { host.views[find(name)!] as! SceneTextView }
+    let (first, last) = (view("first"), view("last"))
+    var page: MacPageReader { host.editorData.pageReader! }
     let board = NSPasteboard.withUniqueName()
     // Redirect the system clipboard only for this window exercise.
     let general = class_getClassMethod(NSPasteboard.self, #selector(getter: NSPasteboard.general))!
@@ -36,128 +31,135 @@ extension ExactMacAppDelegate {
       imp_removeBlock(method_setImplementation(general, original))
       board.releaseGlobally()
     }
-    precondition(NSPasteboard.general.name == board.name)
-    func check(_ expected: String) {
-      let sender = window.firstResponder as! MacParagraph
-      board.declareTypes(sender.writablePasteboardTypes, owner: nil)
-      precondition(sender.writeSelection(to: board, types: sender.writablePasteboardTypes))
+    check(NSPasteboard.general.name == board.name, "the clipboard")
+    func expect(_ expected: String, line: Int = #line) {
+      board.clearContents()
+      window.firstResponder?.tryToPerform(#selector(NSText.copy(_:)), with: nil)
       let copied = board.string(forType: .string)
-      precondition(copied == expected, "copied \(copied ?? "nothing"), expected \(expected)")
+      check(copied == expected, "copied \(copied ?? "nothing"), expected \(expected)", line: line)
     }
     func event(
-      _ type: NSEvent.EventType, _ view: MacParagraph, _ offset: Int,
-      shift: Bool = false, count: Int = 1, trailing: Bool = false
+      _ type: NSEvent.EventType, _ view: SceneTextView, _ offset: Int, shift: Bool = false,
+      count: Int = 1, beyond: CGFloat? = nil
     ) -> NSEvent {
-      let rect = view.firstRect(
-        forCharacterRange: NSRange(
-          location: offset, length: trailing ? view.string.utf16.count : 0), actualRange: nil)
-      let inset = offset == view.string.utf16.count ? -0.5 : 0.25
-      let x = trailing ? rect.maxX + 3 : rect.minX + inset
-      let point = window.convertPoint(fromScreen: NSPoint(x: x, y: rect.midY))
-      precondition(host.contentHit(at: point, in: window.contentView) === view)
+      let length = view.selectionWords.utf16.count
+      let box = view.selectionBox(of: NSRange(location: min(offset, length - 1), length: 1))!
+      let x = beyond.map { box.maxX + $0 } ?? (offset < length ? box.minX + 0.25 : box.maxX - 0.5)
+      let point = view.convert(NSPoint(x: x, y: box.midY), to: nil)
+      let hit = host.contentHit(at: point, in: window.contentView)
+      check(hit?.isDescendant(of: view) == true, "\(offset) hits \(hit as Any)")
       return NSEvent.mouseEvent(
         with: type, location: point, modifierFlags: shift ? .shift : [],
         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
         context: nil, eventNumber: 1, clickCount: count, pressure: 1)!
     }
-    func drag(_ from: MacParagraph, _ start: Int, _ to: MacParagraph, _ end: Int) {
+    func click(_ view: SceneTextView, _ offset: Int, shift: Bool = false, count: Int = 1) {
+      for click in 1...count {
+        NSApp.postEvent(event(.leftMouseUp, view, offset, count: click), atStart: true)
+        window.sendEvent(event(.leftMouseDown, view, offset, shift: shift, count: click))
+      }
+    }
+    func drag(_ from: SceneTextView, _ start: Int, _ to: SceneTextView, _ end: Int) {
+      NSApp.postEvent(event(.leftMouseUp, to, end), atStart: true)
+      NSApp.postEvent(event(.leftMouseDragged, to, end), atStart: true)
       window.sendEvent(event(.leftMouseDown, from, start))
-      window.sendEvent(event(.leftMouseDragged, to, end))
-      window.sendEvent(event(.leftMouseUp, to, end))
     }
-    drag(first, 4, last, 10)
-    let span = "first paragraph.\n\nThe second"
-    check(span)
-    precondition(first.selectedRange() == NSRange(location: 4, length: 16))
-    precondition(last.selectedRange() == NSRange(location: 0, length: 10))
-    func menuCopy(_ view: MacParagraph, _ offset: Int, _ expected: String) {
-      let menu = view.menu(for: event(.rightMouseDown, view, offset))!
+    func menuCopy(_ view: SceneTextView, _ offset: Int, _ expected: String, line: Int = #line) {
+      let target = MacParagraph.reader(view) ?? view
+      let menu = target.menu(for: event(.rightMouseDown, view, offset))!
       let copy = menu.items.first { $0.action == #selector(NSText.copy(_:)) }!
-      precondition(view.validateMenuItem(copy) && first.validateMenuItem(copy))
-      precondition(host.editorData.selectionGroup != nil)
+      check(page.validateMenuItem(copy), "Copy is off", line: line)
       board.clearContents()
-      precondition(NSApp.sendAction(copy.action!, to: view, from: copy))
-      precondition(board.string(forType: .string) == expected)
-      check(expected)
+      check(NSApp.sendAction(copy.action!, to: window.firstResponder, from: copy), "Copy")
+      let copied = board.string(forType: .string)
+      check(copied == expected, "the menu copied \(copied ?? "nothing")", line: line)
+      expect(expected, line: line)
     }
+    let span = "first paragraph.\n\nThe second"
+    drag(first, 4, last, 10)
+    expect(span)
+    check(first.painted.range == NSRange(location: 4, length: 16), "\(first.painted.range)")
+    check(last.painted.range == NSRange(location: 0, length: 10), "\(last.painted.range)")
     menuCopy(last, 5, span)
-    // A window transfers focus before it delivers the Shift-click.
-    transfer(to: last)
-    last.mouseDown(with: event(.leftMouseDown, last, 3, shift: true))
-    check("first paragraph.\n\nThe")
+    click(last, 3, shift: true)
+    expect("first paragraph.\n\nThe")
     drag(last, 10, first, 4)
-    check(span)
+    expect(span)
     drag(last, 0, first, 10)
-    menuCopy(last, 0, "paragraph.\n\n")
-    drag(first, first.string.utf16.count, last, 3)
-    menuCopy(first, first.string.utf16.count, "\n\nThe")
-    transfer(to: reader("own"))
-    precondition(host.editorData.selectionGroup == nil && last.selectedRange().length == 0)
-    last.selectAll(nil)
-    check("The first paragraph.\n\nThe second paragraph.")
-    last.setSelectedRange(NSRange(location: 0, length: 3))
-    check("The")
-    precondition(first.selectedRange().length == 0)
+    menuCopy(first, 12, "paragraph.\n\n")
+    drag(first, 20, last, 3)
+    menuCopy(last, 1, "\n\nThe")
+    click(view("own"), 2, count: 2)
+    expect("Independent")
+    check(!first.paintsSelection && !last.paintsSelection, "two selections")
+    page.selectAll(from: last)
+    expect("The first paragraph.\n\nThe second paragraph.")
+    last.setAccessibilitySelectedTextRange(NSRange(location: 0, length: 3))
+    expect("The")
+    check(!first.paintsSelection, "a set selection keeps another")
     for count in [2, 3] {
-      last.selectAll(nil)
-      NSApp.postEvent(event(.leftMouseUp, first, 5, count: count), atStart: true)
-      first.mouseDown(with: event(.leftMouseDown, first, 5, count: count))
-      check(count == 2 ? "first" : first.string)
-      precondition(last.selectedRange().length == 0)
+      page.selectAll(from: last)
+      click(first, 5, count: count)
+      expect(count == 2 ? "first" : "The first paragraph.")
+      check(!last.paintsSelection, "\(count) clicks keep another selection")
     }
     for (name, expected) in [("nested", "Nested\n\ngroup"), ("own", "Independent")] {
-      let view = reader(name)
-      precondition(window.makeFirstResponder(view))
-      view.selectAll(nil)
-      check(expected)
+      page.selectAll(from: view(name))
+      expect(expected)
     }
-    let runs = reader("runs")
-    runs.selectAll(nil)
-    check("OneTwo\n\nRead a paragraph\n\nActions")
-    let markdown = reader("markdown")
+
+    // A paragraph that keeps a text view of its own is in the same selection.
+    let (runs, linked, actions) = (view("runs"), view("markdown"), view("actions"))
+    let markdown = MacParagraph.reader(linked)!
+    check(MacParagraph.reader(runs) == nil && MacParagraph.reader(actions) != nil, "the readers")
+    page.selectAll(from: runs)
+    expect("OneTwo\n\nRead a paragraph\n\nActions")
+    drag(actions, 3, runs, 3)
+    expect("Two\n\nRead a paragraph\n\nAct")
+    check(markdown.selectedRange().length == markdown.string.utf16.count, "the link's paragraph")
+    menuCopy(linked, 3, "Two\n\nRead a paragraph\n\nAct")
+    page.selectAll(from: runs)
+    markdown.setSelectedRange(NSRange(location: 0, length: 4))
+    check(!runs.paintsSelection, "a reader's own selection keeps the page's")
     let link = markdown.textStorage?.attribute(.link, at: 0, effectiveRange: nil) as? URL
-    precondition(link?.absoluteString == "https://example.org")
+    check(link?.absoluteString == "https://example.org", "\(link as Any)")
     let clicks = GroupLinkClicks()
     markdown.delegate = clicks
-    NSApp.postEvent(event(.leftMouseUp, markdown, 1), atStart: true)
-    markdown.mouseDown(with: event(.leftMouseDown, markdown, 1))
-    precondition(clicks.destination == link)
+    page.selectAll(from: runs)
+    click(linked, 1)
+    check(!runs.paintsSelection, "a link keeps the selection")
+    check(clicks.destination == link, "the link")
     // Past the first line, TextKit reports the next character of the same link.
-    let space = event(.leftMouseDown, markdown, 0, trailing: true)
-    let offset = markdown.characterIndexForInsertion(
-      at: markdown.convert(space.locationInWindow, from: nil))
-    precondition(offset > 0 && offset < markdown.string.utf16.count)
-    // A broken hit test enters AppKit's tracking loop and consumes this mouse-up.
+    let lines = linked.paintedLines
+    let wrap = NSMaxRange(lines[0].range)
+    let text = markdown.string as NSString
+    let end = text.character(at: wrap - 1) == 32 ? wrap - 2 : wrap - 1
+    clicks.destination = nil
     NSApp.postEvent(event(.leftMouseUp, runs, 0), atStart: true)
-    window.sendEvent(space)
-    guard
-      let up = NSApp.nextEvent(
-        matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true)
-    else { fatalError("The link took a drag in empty space") }
-    window.sendEvent(event(.leftMouseDragged, runs, 0))
-    window.sendEvent(up)
-    check("OneTwo\n\n" + (markdown.string as NSString).substring(to: offset))
+    NSApp.postEvent(event(.leftMouseDragged, runs, 0), atStart: true)
+    window.sendEvent(event(.leftMouseDown, linked, end, beyond: 5))
+    check(clicks.destination == nil, "the space beside a link opens it")
+    board.clearContents()
+    window.firstResponder?.tryToPerform(#selector(NSText.copy(_:)), with: nil)
+    let beside = board.string(forType: .string) ?? ""
+    check(beside.hasPrefix("OneTwo\n\nRead"), "copied \(beside)")
     markdown.delegate = nil
-    let actions = reader("actions")
-    precondition(actions.menu(for: event(.rightMouseDown, actions, 2)) == nil)
+    check(
+      MacParagraph.reader(actions)!.menu(for: event(.rightMouseDown, actions, 2)) == nil,
+      "the system menu beside the app's")
     until { find("opened") != nil }
-    precondition(window.makeFirstResponder(first))
-    first.selectAll(nil)
-    precondition(host.performAccessiblePress(find("replace")!))
-    until { last.string == "Updated" }
-    precondition(first.selectedRange().length == 0 && last.selectedRange().length == 0)
-    first.selectAll(nil)
-    check("The first paragraph.\n\nUpdated")
-    precondition(host.performAccessiblePress(find("hide")!))
-    until { find("last") == nil }
-    precondition(host.editorData.selectionGroup == nil && first.selectedRange().length == 0)
-    first.selectAll(nil)
-    check(first.string)
 
-    let view = first.superview as! SceneTextView
-    MacParagraph.configure(host, view, host.snapshot!, find("own")!, true, false)
-    let standalone = MacParagraph.reader(view)!
-    precondition(type(of: standalone) == MacParagraph.self && standalone !== first)
+    page.selectAll(from: first)
+    check(host.performAccessiblePress(find("replace")!), "the press")
+    until { last.label?.text == "Updated" }
+    check(!first.paintsSelection && !last.paintsSelection, "a selection of replaced words")
+    page.selectAll(from: first)
+    expect("The first paragraph.\n\nUpdated")
+    check(host.performAccessiblePress(find("hide")!), "the press")
+    until { find("last") == nil }
+    check(!first.paintsSelection, "a selection of a paragraph that left")
+    page.selectAll(from: first)
+    expect("The first paragraph.")
   }
 }
 

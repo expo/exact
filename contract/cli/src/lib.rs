@@ -957,8 +957,12 @@ pub fn compile_path_terminal(path: &Path) -> Result<Plan, Vec<CompileError>> {
             .map(|e| sources.resolve(e))
             .collect::<Vec<_>>()
     })?;
-    compile_path_checked(path, &src, false, true, contract_lower::Profile::Terminal)
-        .map(|(plan, _)| plan)
+    let (plan, map) =
+        compile_path_checked(path, &src, false, true, contract_lower::Profile::Terminal)?;
+    if let Some(error) = module_targets::kept_mutation_refusal(&plan, "terminal", map.as_ref()) {
+        return Err(vec![sources.resolve(error)]);
+    }
+    Ok(plan)
 }
 
 /// [`compile_path_all`] without the surface-argument check, which the
