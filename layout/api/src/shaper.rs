@@ -422,6 +422,11 @@ pub trait Shaper {
         Lang::default()
     }
     fn capabilities(&self) -> ShaperCapabilities;
+    /// Whether the glyphs of this shaper show every text. Without them, the platform draws the
+    /// texts that only its own paragraph can lay out as it does.
+    fn shows_every_text(&self) -> bool {
+        false
+    }
 }
 #[derive(Clone, Debug)]
 pub struct DeterministicShaper {

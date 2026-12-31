@@ -420,6 +420,10 @@ impl Shaper for BundledShaper {
             unsafe_to_concat: true,
         }
     }
+
+    fn shows_every_text(&self) -> bool {
+        true
+    }
 }
 
 /// What a platform's shaper is asked for. It has no font for titles.

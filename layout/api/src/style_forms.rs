@@ -99,6 +99,8 @@ pub struct TextProperties {
     pub transform: TextTransform,
     /// A computed unitless line height remains a number on inheritance.
     pub line_height_number: Option<f32>,
+    /// What stands between one line of the paragraph and the next, beside their heights.
+    pub line_room: LayoutUnit,
 }
 /// Shared computed inputs. Only installing these inputs selects their validator.
 #[derive(Clone)]
@@ -177,6 +179,9 @@ impl TextProperties {
             Some(TabSize::Spaces(n)) if !n.is_finite() || n < 0. => return Some("tab-size"),
             Some(TabSize::Length(n)) if n < LayoutUnit::ZERO => return Some("tab-size"),
             _ => (),
+        }
+        if measured && self.line_room != LayoutUnit::ZERO {
+            return Some("line-height");
         }
         if self
             .line_height_number

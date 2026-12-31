@@ -33,6 +33,51 @@ fn edits_at_wraps_include_joining_letters_and_whole_graphemes() {
 }
 
 #[test]
+fn an_edit_moves_the_lines_after_it_by_their_height_and_the_room_between_them() {
+    let new = |text: &str| {
+        let properties = TextProperties {
+            line_room: LayoutUnit::from_raw(4),
+            ..Default::default()
+        };
+        let style = TextStyle {
+            properties: Some(properties.into()),
+            ..Default::default()
+        };
+        let settings = Settings {
+            width: LayoutUnit::from_raw(8 * 64),
+            ..Default::default()
+        };
+        let shaper = &mut DeterministicShaper { em: 1. };
+        ParagraphState::new(text.into(), style, settings, Epoch(0), shaper, None).unwrap()
+    };
+    let text = "One two three four five six seven eight nine ten";
+    for (range, new_text) in [(0..3, "O"), (0..0, "One two "), (4..8, ""), (3..3, "\n")] {
+        let mut state = new(text);
+        let edit = EditReceipt {
+            epoch: Epoch(1),
+            range: range.clone(),
+            new_text: new_text.into(),
+        };
+        state
+            .apply(edit, &mut DeterministicShaper { em: 1. }, None)
+            .unwrap();
+        let mut edited = text.to_string();
+        edited.replace_range(range, new_text);
+        let fresh = new(&edited);
+        assert!(fresh.lines().len() > 3);
+        let places = |state: &ParagraphState| -> Vec<_> {
+            let lines = state.lines().iter();
+            lines.map(|it| (it.source.clone(), it.block)).collect()
+        };
+        assert_eq!(places(&state), places(&fresh), "{edited:?}");
+        let apart = fresh.lines().windows(2);
+        assert!(apart
+            .into_iter()
+            .all(|it| it[1].block == it[0].block + it[0].height + LayoutUnit::from_raw(4)));
+    }
+}
+
+#[test]
 fn seeded_numbered_restarts_require_a_resolved_prefix() {
     let permits = |prefix: &str| {
         let p = Prepared::new_editable(
