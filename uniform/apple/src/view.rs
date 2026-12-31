@@ -707,7 +707,7 @@ impl View {
             let links = self.scene.row::<ParagraphLinks>(drawing.node);
             if let (Some((_, links)), Some(text)) = (links, &mut drawing.glyphs) {
                 let bytes = link_bytes(&text.source_text, links);
-                mark_links(Arc::make_mut(text), &bytes, scheme == Scheme::Dark);
+                mark_links(Arc::make_mut(text), &bytes, scheme == Scheme::Dark, None);
             }
         }
     }

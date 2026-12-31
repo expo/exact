@@ -43,6 +43,9 @@ pub struct RoleDrawing {
     pub flags: u32,
 }
 
+/// `ImageSource`'s kind for a symbol.
+pub const SYMBOL: u32 = 2;
+
 /// What an image shows, as its node says it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Picture {
@@ -51,8 +54,8 @@ pub struct Picture {
     pub source: String,
     /// `ImageStyle`'s fit: 0 when unsaid, else CSS `object-fit` in the kernel's order from 1.
     pub fit: u32,
-    /// The light and dark colour of `-exact-tint-color`, if the image has one. It is drawn wherever the
-    /// picture is, as opaque as the picture is there.
+    /// The light and dark colour of `-exact-tint-color`, or of the `color` of a symbol, if the image has
+    /// one. It is drawn wherever the picture is, as opaque as the picture is there.
     pub tint: Option<[u32; 2]>,
     /// The edges that the picture is painted beyond.
     pub extend: u32,
@@ -70,7 +73,7 @@ pub struct Vector {
 
 /// The values of an `svg` element or of a part of one. A colour is whether it is set (1) or is
 /// a platform colour (2), then its light and dark forms.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct VectorPart {
     pub node: u32,
     pub parent: Option<u32>,
@@ -498,7 +501,12 @@ impl Accum<'_> {
         let heading = s.row::<Heading>(node).map(|(r, _)| *r);
         let glyphs = self.glyphs(s, node);
         let inks = (glyphs.as_ref()).map_or_else(Vec::new, |lines| inks(s, node, lines));
-        let picture = picture(s, node).map(Figure::Picture);
+        let mut roles = roles(s, node);
+        let mut picture = picture(s, node);
+        if let Some(symbol) = picture.as_mut().filter(|picture| picture.kind == SYMBOL) {
+            roles.tint = ink_of(s, node, symbol);
+        }
+        let picture = picture.map(Figure::Picture);
         let figure = picture.or_else(|| vector(s, node, kind).map(Figure::Vector));
         let unread = unread(s, self.part, node, kind, figure.is_some());
         let (mut decor, casts) = decor(s, node);
@@ -529,7 +537,7 @@ impl Accum<'_> {
                 .or_else(|| heading.map(|h| Font::new(node, h.size))),
             heading: heading.map(Box::new),
             colour: s.row::<TextColour>(node).map(|(r, _)| *r),
-            roles: roles(s, node),
+            roles,
             inks,
             figure: figure.map(Box::new),
             drawn_by_role: kind.drawn_by_role().then_some(RoleDrawing {
@@ -684,18 +692,24 @@ fn hidden(s: &Snapshot, node: u32) -> bool {
     s.display_none(node) && whole_vector(s, node).is_none()
 }
 
+/// What the node shows that is not drawn.
+fn effect(s: &Snapshot, part: Part, node: u32) -> Option<&'static str> {
+    #[cfg(any(exact_native, exact_box_paint))]
+    if s.row::<exact_scene::ForegroundBlur>(node).is_some()
+        && s.item(node).is_some_and(|item| !item.children.is_empty())
+    {
+        return Some("a blur of what is in a box");
+    }
+    native_effect(s, part, node)
+}
+
 /// Only a scene for a native host carries these.
 #[cfg(exact_native)]
-fn effect(s: &Snapshot, part: Part, node: u32) -> Option<&'static str> {
+fn native_effect(s: &Snapshot, part: Part, node: u32) -> Option<&'static str> {
     use exact_scene::*;
     // The view that shows a part moves it.
     let own = part.top == Some(node);
     [
-        (
-            s.row::<ForegroundBlur>(node).is_some()
-                && s.item(node).is_some_and(|item| !item.children.is_empty()),
-            "a blur of what is in a box",
-        ),
         (
             !own && s.row::<KeyframeAnim>(node).is_some(),
             "an animation",
@@ -720,7 +734,7 @@ fn moved(row: &exact_scene::Transform) -> bool {
     moved
 }
 
-#[cfg(exact_native)]
+#[cfg(any(exact_native, exact_box_paint))]
 fn gradients(s: &Snapshot, node: u32) -> Vec<Gradient> {
     let Some((row, _)) = s.row::<exact_scene::LinearGradient>(node) else {
         return vec![];
@@ -760,7 +774,7 @@ fn gradients(s: &Snapshot, node: u32) -> Vec<Gradient> {
 }
 
 /// What a node has beside its colours, and the shadows of all that it shows.
-#[cfg(exact_native)]
+#[cfg(any(exact_native, exact_box_paint))]
 fn decor(s: &Snapshot, node: u32) -> (Option<Decor>, Vec<Cast>) {
     let mut decor = Decor {
         gradients: gradients(s, node),
@@ -795,7 +809,7 @@ fn decor(s: &Snapshot, node: u32) -> (Option<Decor>, Vec<Cast>) {
     ((decor != Decor::default()).then_some(decor), casts)
 }
 
-#[cfg(not(exact_native))]
+#[cfg(not(any(exact_native, exact_box_paint)))]
 fn decor(_: &Snapshot, _: u32) -> (Option<Decor>, Vec<Cast>) {
     (None, vec![])
 }
@@ -822,7 +836,7 @@ fn opacity(_: &Snapshot, _: u32) -> Option<f32> {
 }
 
 #[cfg(not(exact_native))]
-fn effect(_: &Snapshot, _: Part, _: u32) -> Option<&'static str> {
+fn native_effect(_: &Snapshot, _: Part, _: u32) -> Option<&'static str> {
     None
 }
 
@@ -845,9 +859,48 @@ fn picture(_: &Snapshot, _: u32) -> Option<Picture> {
     None
 }
 
+/// Gives a symbol without a colour of its own that of a text in its place. Returns the colour's number if it
+/// is one of the platform's.
+#[cfg(exact_canvas_images)]
+fn ink_of(s: &Snapshot, node: u32, symbol: &mut Picture) -> u8 {
+    let role = symbol_role(s, node, symbol.tint.is_some());
+    let own = s.row::<TextColour>(node);
+    let own = own.map(|(colour, _)| [colour.light, colour.dark]);
+    symbol.tint = symbol
+        .tint
+        .or(own)
+        .or((role != 0).then_some(Default::default()));
+    role
+}
+
+#[cfg(not(exact_canvas_images))]
+fn ink_of(_: &Snapshot, _: u32, _: &mut Picture) -> u8 {
+    0
+}
+
+#[cfg(all(
+    exact_canvas_images,
+    not(any(target_os = "ios", exact_no_scene_colours))
+))]
+fn symbol_role(s: &Snapshot, node: u32, tinted: bool) -> u8 {
+    let style = s.row::<exact_scene::ImageStyle>(node);
+    let own = style.map_or(0, |(style, _)| style.symbol_ink as u8);
+    if own != 0 || tinted {
+        return own;
+    }
+    let roles = s.row::<exact_scene::ColourRoles>(node);
+    roles.map_or(0, |(roles, _)| roles.symbol_tint as u8)
+}
+
+// These hosts draw the symbols themselves.
+#[cfg(all(exact_canvas_images, any(target_os = "ios", exact_no_scene_colours)))]
+fn symbol_role(_: &Snapshot, _: u32, _: bool) -> u8 {
+    0
+}
+
 /// Whether the node is an icon of a set, by its name.
 pub fn is_symbol(s: &Snapshot, node: u32) -> bool {
-    picture(s, node).is_some_and(|picture| picture.kind == 2)
+    picture(s, node).is_some_and(|picture| picture.kind == SYMBOL)
 }
 
 /// Only the scene of a build whose app has vectors carries these.
