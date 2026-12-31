@@ -13,6 +13,7 @@ fn short_circuit_chains_print_each_operand_once() {
     assert_eq!(js.matches("start").count(), 1);
     assert_eq!(js.matches("||").count(), 6);
     assert_eq!(js.matches("&&").count(), 6);
+    assert_eq!(conditional("check()", &js, &js), format!("(check(),{js})"));
 }
 
 #[test]

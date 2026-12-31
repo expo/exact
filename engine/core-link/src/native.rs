@@ -357,6 +357,7 @@ pub fn enable_plan_updates(links: &mut String) {
     for marker in [
         FAMILY_HEADINGS,
         SWIPE_GROUPS,
+        BOTTOM_BAR,
         INLINE_SIDES,
         GRID_ROWS,
         ITEM_ORDER,
@@ -491,6 +492,8 @@ pub(super) fn body_links(p: &Plan, session: bool, any: bool) -> Result<String, S
         for bytes in bodies {
             exact_core_eval::lower(&bytes)?;
         }
+        // An edit can make an action long enough to be shared instead of copied into its callers.
+        writeln!(out, "// {}", exact_plan::code_links::ACTION_CALLS).unwrap();
         out.push_str("exact_core_plan::Links {\n    body: exact_core_plan::Bodies { admits: None, lower: exact_core_eval::lower },\n    opcodes: exact_core_eval::supports,\n");
         return Ok(out);
     }

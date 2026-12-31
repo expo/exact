@@ -176,10 +176,7 @@ component Quote(points: number):
         style("Numeric"),
         "('font-size:'+((v)=>{if(!Number.isFinite(v)||v<0)throw Error('Invalid font-size');return v})($p[0])+'px;')"
     );
-    assert_eq!(
-        style("Unitless"),
-        r#"(($p[0]>=16)?"font-size:0px;":"font-size:0px;")"#
-    );
+    assert_eq!(style("Unitless"), r#"(($p[0]>=16),"font-size:0px;")"#);
     assert_eq!(style("Template"), "('width:'+((v)=>{if(!Number.isFinite(v)||v<0)throw Error('Invalid width');return v})($p[0])+'px;')");
     assert_eq!(style("Percentage"), "('width:'+((v)=>{if(!Number.isFinite(v)||v<0)throw Error('Invalid width');return v})($p[0])+'%;')");
     assert_eq!(
