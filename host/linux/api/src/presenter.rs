@@ -92,7 +92,7 @@ pub const ORIENTATION_REPAIR: &str = "This presenter was built without `orientat
 /// Ends the protocol of a presenter that links context menus.
 pub const CONTEXT: &str = "+context";
 
-pub const CONTEXT_REPAIR: &str = "This presenter was built without context menus. Install it again with the `context-menus` Cargo feature.";
+pub const CONTEXT_REPAIR: &str = "This presenter was built without context menus and popover panels. Install it again with the `context-menus` Cargo feature.";
 
 /// Ends the protocol of a presenter that links the pane of an `aside`.
 pub const SIDEBAR: &str = "+sidebar";
@@ -119,9 +119,9 @@ pub fn sidebar(app: &App, plan: &Plan) -> bool {
     paned && exact_core_link::plan_uses_custom_sidebar(plan)
 }
 
-/// Whether context menus are an optional part of the app's presenter.
+/// Whether context menus and panels are an optional part of the app's presenter.
 pub fn context_part(app: &App, plan: &Plan) -> bool {
-    app.provider(plan).queries() && context_menus(plan)
+    app.provider(plan).queries() && context_presenter(plan)
 }
 
 /// A window that draws no `decorations` has already refused an app with them.
@@ -288,6 +288,9 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     if context_menus(plan) {
         protocol.push_str("-context");
     }
+    if super::panels(plan) {
+        protocol.push_str("-panels");
+    }
     if super::motion::used(plan) {
         protocol.push_str("-moves");
     }
@@ -357,6 +360,11 @@ pub fn context_menus(plan: &Plan) -> bool {
         })
 }
 
+/// Whether an app needs a presenter with the `context-menus` feature, which also shows panels.
+pub fn context_presenter(plan: &Plan) -> bool {
+    context_menus(plan) || super::panels(plan)
+}
+
 /// Whether this build admits menus in a window that shows a collection.
 pub(super) const COLLECTION_MENUS: bool = cfg!(all(
     feature = "collections",
@@ -369,9 +377,9 @@ pub(super) fn needs_commands(plan: &Plan, needs: &Interactions) -> bool {
     needs.collection_commands || needs.other_commands || opens_browser(plan)
 }
 
-/// Whether an app has a menu that no button of the page opens.
+/// Whether an app has a panel, or a menu that no button of the page opens.
 pub(super) fn pointed_menus(plan: &Plan) -> bool {
-    context_menus(plan) || (cfg!(feature = "tray") && super::status_item(plan))
+    context_presenter(plan) || (cfg!(feature = "tray") && super::status_item(plan))
 }
 
 /// Whether a button opens or closes a menu.

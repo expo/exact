@@ -26,6 +26,8 @@ mod host_reads;
 mod image;
 mod list;
 use list::forest::Payload;
+#[cfg(exact_list_text)]
+pub use list::{HeldRows, RowText};
 pub use list::{ListName, WindowFeedback};
 pub(crate) use list::{WindowReader, Windows};
 pub use list::{PLACEMENT_PIXEL, PLACES};

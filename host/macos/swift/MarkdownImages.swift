@@ -122,7 +122,7 @@ class MacMarkdownArea: SceneTextAreaView {
     }
   }
 
-  private func expanded(_ text: NSAttributedString, selection: inout NSRange) -> String {
+  fileprivate func expanded(_ text: NSAttributedString, selection: inout NSRange) -> String {
     let all = NSRange(location: 0, length: text.length)
     guard text.containsAttachments(in: all) else { return text.string }
     let source = text.string as NSString
@@ -303,7 +303,7 @@ class MacMarkdownArea: SceneTextAreaView {
     if type == .html, let renderer = formatting as? MacMarkdownEditor,
       let selection = renderer.renderedSelection(selectedRange())
     {
-      return board.setString(macMarkdownHTML(selection), forType: .html)
+      return board.setString(macMarkdownHTML(copiedLabels(selection)), forType: .html)
     }
     if [.string, Self.serviceText, MacMarkdownPaste.markdown].contains(type), formatting != nil,
       let storage = textStorage, selectedRanges.count == 1
@@ -439,3 +439,10 @@ class MacMarkdownArea: SceneTextAreaView {
   html.append("</div>")
   return html
 }
+
+@MainActor func copiedWords(_ area: MacMarkdownArea, _ text: NSAttributedString) -> String {
+  var unused = NSRange()
+  return area.expanded(text, selection: &unused)
+}
+
+@inline(__always) private func copiedLabels<T>(_ text: T) -> T { text }

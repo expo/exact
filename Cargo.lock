@@ -3202,6 +3202,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-kept"
+version = "0.1.0"
+
+[[package]]
 name = "exact-kernel-style"
 version = "0.1.0"
 dependencies = [
@@ -4637,6 +4641,7 @@ dependencies = [
  "exact-grants",
  "exact-js-api",
  "exact-js-ts-build",
+ "exact-js-value",
  "exact-kernel-style",
  "exact-library-build",
  "exact-library-session",

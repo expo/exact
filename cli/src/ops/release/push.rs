@@ -91,8 +91,28 @@ fn policy(request: &Request) -> Outcome {
     )
 }
 
-/// Publish a Mac build from source or compare prepared releases (LLP 1209.002.000 D3).
+/// Check iOS source, publish a Mac build or compare prepared releases (LLP 1209.002.000 D3).
 pub fn push(request: &Request) -> Outcome {
+    if request.host == Some("ios") {
+        let usage = "Use exact push ios --check --against RECORD_SHA256:EXECUTABLE. For prepared updates use exact push --ios-build without a host.";
+        let Some(selected) = request.string("against") else {
+            return expressions::unchecked(refuse(usage.into()));
+        };
+        if !request.flag("check")
+            || request.flag("publish")
+            || request.flag("stage")
+            || request
+                .args
+                .iter()
+                .any(|(&key, arg)| key != "against" && arg.is_some())
+        {
+            return expressions::unchecked(refuse(usage.into()));
+        }
+        return match expressions::Build::load(&request.cwd, selected) {
+            Ok(build) => build.receipt(build.check_source(&request.cwd).unwrap_or_else(refuse)),
+            Err(error) => expressions::unchecked(refuse(error)),
+        };
+    }
     let source = ["against", "keys", "commit", "sequence"]
         .iter()
         .any(|arg| request.arg(arg).is_some());

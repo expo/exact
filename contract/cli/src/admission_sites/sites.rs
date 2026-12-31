@@ -54,6 +54,10 @@ impl SourceMap {
         selected: bool,
     ) -> Result<(), Vec<CompileError>> {
         let (full, map) = self.unpruned().map_or((plan, self), |(p, m)| (p, m));
+        if let Some(error) = crate::module_targets::kept_mutation_refusal(plan, target, Some(self))
+        {
+            return Err(vec![error]);
+        }
         let sites = &map.sites;
         let mut errors = image_refusals(full, target, Some(map));
         errors.extend(crate::dials::refusals(full, target, Some(map)));

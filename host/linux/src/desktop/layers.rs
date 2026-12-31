@@ -3,16 +3,48 @@
 use super::*;
 use exact_core_engine::terminal_menus::Binding;
 
+/// Whether this window shows a popover as a panel. Admission refuses one elsewhere.
+pub(super) const PANELS: bool = cfg!(feature = "context-menus");
+
+/// A popover that is neither a menu nor a hint. Its controls keep their own keys.
+#[derive(Clone, Copy)]
+struct Panel {
+    /// Only a command closes it, or the loss of its anchor.
+    manual: bool,
+    /// It stands beside the box that `position-anchor` names, and nowhere else.
+    anchored: bool,
+}
+
+impl Panel {
+    fn read(companion: &exact_core_engine::TerminalCompanion, root: u32) -> Option<Self> {
+        if !PANELS {
+            return None;
+        }
+        let panel = companion.panel(root)?;
+        Some(Self {
+            manual: panel.manual,
+            anchored: companion.anchored(root),
+        })
+    }
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Command {
     binding: Binding,
     serial: u64,
+    panel: bool,
 }
 
 impl Command {
     pub fn opens(&self) -> bool {
         !self.binding.hide
     }
+
+    /// Whether it opens a menu, which a screen reader announces before the press.
+    pub fn opens_menu(&self) -> bool {
+        self.opens() && !self.panel
+    }
+
     pub fn read(surface: &backend::Surface<'_>, node: u32) -> Option<Box<Self>> {
         let scene = surface.view.snapshot;
         let open = surface.view.menus.map_or(&[][..], |m| &m.stack);
@@ -22,14 +54,20 @@ impl Command {
             .menu_binding(scene, node, open, |n| surface.nav.covered(scene, n))?;
         // An outside click can dismiss one menu and open its sibling.
         // Only an item inside a menu depends on that stack's lifetime.
-        let serial = if binding.parent.is_some() {
+        let panel = |root| Panel::read(surface.view.companion, root).is_some();
+        let serial = if binding.parent.is_some_and(|root| !panel(root)) {
             surface.view.menus?.serial
         } else {
             0
         };
         // A new caption keeps the button's widget and the presses that are on their way.
         let binding = binding.unnamed();
-        Some(Box::new(Self { binding, serial }))
+        let panel = panel(binding.root.node);
+        Some(Box::new(Self {
+            binding,
+            serial,
+            panel,
+        }))
     }
 }
 
@@ -40,10 +78,29 @@ pub(super) struct Stack {
     bindings: Vec<Binding>,
     /// The boxes that the menus of `bindings` name.
     anchors: Vec<Option<Target>>,
+    /// Which of `bindings` are panels.
+    #[cfg(feature = "context-menus")]
+    panels: Vec<Option<Panel>>,
     hint: Option<Binding>,
 }
 
 impl Stack {
+    fn panel(&self, i: usize) -> Option<Panel> {
+        #[cfg(feature = "context-menus")]
+        let panel = self.panels.get(i).copied()?;
+        #[cfg(not(feature = "context-menus"))]
+        let panel = (i, None).1;
+        panel
+    }
+
+    fn target(&self, of: exact_core_engine::terminal_menus::Occurrence) -> Target {
+        Target {
+            visit: self.active,
+            node: of.node,
+            generation: of.generation,
+        }
+    }
+
     #[cfg(test)]
     pub fn shown(&self) -> (u64, u64) {
         (self.active, self.serial)
@@ -71,10 +128,28 @@ impl Stack {
             active,
             serial: menus.serial,
             anchors: menus.stack.iter().map(anchor).collect(),
+            #[cfg(feature = "context-menus")]
+            panels: {
+                let panel = |b: &Binding| Panel::read(surface.view.companion, b.root.node);
+                menus.stack.iter().map(panel).collect()
+            },
             bindings: menus.stack.clone(),
             hint: menus.hint.as_deref().cloned(),
         }
     }
+}
+
+/// Each open panel, after its opener.
+pub(super) fn panels(surface: &backend::Surface<'_>) -> Vec<(u32, u32)> {
+    if !PANELS {
+        return Vec::new();
+    }
+    let open = surface.view.menus.map_or(&[][..], |m| &m.stack);
+    let panels = open.iter().filter(|b| {
+        let panel = Panel::read(surface.view.companion, b.root.node);
+        panel.is_some()
+    });
+    panels.map(|b| (b.opener.node, b.root.node)).collect()
 }
 
 /// Whether an element handles a pointer event.
@@ -215,6 +290,19 @@ fn showing(widget: &Widget, root: &Widget) -> Option<[i32; 4]> {
     (widget.is_mapped() && shown.area() > 0.).then(|| bounds(widget, root))?
 }
 
+/// Give the focus back without scrolling, because the control can be out of view on purpose.
+pub(super) fn refocus_in_place(widget: &Widget) {
+    if !PANELS {
+        return refocus(widget);
+    }
+    let around = std::iter::successors(widget.parent(), |w| w.parent());
+    let ports = around.filter_map(|w| w.downcast::<gtk4::Viewport>().ok());
+    let ports: Vec<_> = ports.filter(|p| p.is_scroll_to_focus()).collect();
+    ports.iter().for_each(|p| p.set_scroll_to_focus(false));
+    refocus(widget);
+    ports.iter().for_each(|p| p.set_scroll_to_focus(true));
+}
+
 /// Give the focus back, with the caret where it was in a field.
 pub(super) fn refocus(widget: &Widget) {
     match widget.downcast_ref::<gtk4::Text>() {
@@ -224,15 +312,23 @@ pub(super) fn refocus(widget: &Widget) {
 }
 
 struct Layer {
-    root: Widget,
+    /// A layer that `display` hides has no widget. It stays in the stack.
+    root: Option<Widget>,
     /// A context menu belongs to a place in the window, not to a button.
     opener: Option<Widget>,
     /// The box that stands in for the opener's place.
     anchor: Option<Widget>,
     items: Vec<(Widget, bool)>,
+    /// What the panel stood beside when it was placed.
+    at: Cell<Option<[i32; 4]>>,
 }
 
 impl Layer {
+    fn holds(&self, widget: &Widget) -> bool {
+        let root = self.root.as_ref();
+        root.is_some_and(|root| widget == root || widget.is_ancestor(root))
+    }
+
     /// The items that no `visibility` hides now.
     fn shown(&self) -> impl Iterator<Item = &(Widget, bool)> {
         self.items.iter().filter(|(w, _)| !native::concealed(w))
@@ -246,12 +342,108 @@ struct Shown {
     outside: bool,
     /// What had the focus before a context menu.
     back: Option<glib::WeakRef<Widget>>,
+    /// The panel that has the focus, while a frame changes the widgets.
+    held: Option<usize>,
 }
 
 impl Shown {
-    /// The menu in front, unless a box around it hides it.
+    fn panel(&self, i: usize) -> Option<Panel> {
+        self.stack.panel(i)
+    }
+
+    /// The layer in front that Escape closes. A `manual` panel stays.
+    fn front(&self) -> Option<usize> {
+        (0..self.layers.len())
+            .rfind(|&i| self.layers[i].root.is_some() && !self.panel(i).is_some_and(|p| p.manual))
+    }
+
+    /// The menu in front that takes the keys. It takes none while a box around it hides it, or
+    /// while the focus is in a panel that did not open it.
     fn seen(&self) -> Option<&Layer> {
-        self.layers.last().filter(|l| l.root.is_child_visible())
+        let front = self.front().filter(|&i| self.panel(i).is_none())?;
+        let root = self.layers[front].root.as_ref()?;
+        let elsewhere = || {
+            let focus = root.root().and_then(|window| window.focus());
+            let held = focus.and_then(|w| self.layers.iter().rposition(|l| l.holds(&w)));
+            held.is_some_and(|at| self.panel(at).is_some() && !self.leads(at, front))
+        };
+        (root.is_child_visible() && !(PANELS && elsewhere())).then(|| &self.layers[front])
+    }
+
+    /// Whether this layer is `to`, or one of those that `to` opened from.
+    fn leads(&self, i: usize, to: usize) -> bool {
+        std::iter::successors(Some(to), |&at| self.parent(at)).any(|at| at == i)
+    }
+
+    /// The layer that holds the opener of this one.
+    fn parent(&self, i: usize) -> Option<usize> {
+        let parent = self.stack.bindings[i].parent?;
+        self.stack.bindings[..i]
+            .iter()
+            .position(|b| b.root.node == parent)
+    }
+
+    /// The first menu of those that lead to this one.
+    fn first_menu(&self, i: usize) -> usize {
+        if !PANELS {
+            return 0;
+        }
+        let menus = std::iter::successors(Some(i), |&i| {
+            self.parent(i).filter(|&i| self.panel(i).is_none())
+        });
+        menus.last().unwrap_or(i)
+    }
+
+    /// What this layer stands beside, in the window. Only a panel has to see its place.
+    fn place(&self, i: usize, root: &gtk4::Overlay) -> Option<[i32; 4]> {
+        let Layer { opener, anchor, .. } = &self.layers[i];
+        if let Some([x, y, w, h]) = self.stack.bindings[i].anchor {
+            let [left, top, ..] = bounds(root.upcast_ref(), &root.root()?)?;
+            return Some([x - left, y - top, w, h]);
+        }
+        let shows = |widget: &Widget| showing(widget, root.upcast_ref());
+        let named = anchor.as_ref().and_then(shows);
+        let opener = || opener.as_ref();
+        match self.panel(i) {
+            Some(panel) => named.or_else(|| shows(opener()?).filter(|_| !panel.anchored)),
+            None => named.or_else(|| bounds(opener()?, root)),
+        }
+    }
+
+    /// The layer that a press on `hit` closes, with those that it leads to.
+    fn left(&self, hit: Option<&Widget>) -> Option<usize> {
+        let inside = |w: &Widget| hit.is_some_and(|h| h == w || h.is_ancestor(w));
+        let on =
+            |l: &Layer| hit.is_some_and(|h| l.holds(h)) || l.opener.as_ref().is_some_and(inside);
+        let on = self.layers.iter().rposition(on);
+        if !PANELS {
+            return on
+                .is_none()
+                .then_some(0)
+                .filter(|_| !self.layers.is_empty());
+        }
+        let leads = |i| on.is_some_and(|on| self.leads(i, on));
+        (0..self.layers.len()).find(|&i| match self.panel(i) {
+            Some(panel) => !panel.manual && !leads(i),
+            // A submenu stays while the person is in the menus around it.
+            None => !leads(i) && !leads(self.first_menu(i)),
+        })
+    }
+
+    /// Where the focus goes from a panel that closes with it: to its opener, or to that of the
+    /// panel around it if both close.
+    fn returns(&self, next: &Stack, widgets: &HashMap<Target, Native>) -> Option<Widget> {
+        let left = std::iter::successors(self.held, |&i| self.parent(i));
+        let mut left = left.take_while(|&i| {
+            let shown = &self.stack.bindings[i];
+            !next.bindings.iter().any(|b| b.same_menu(shown))
+        });
+        left.find_map(|i| {
+            let opener = self.stack.target(self.stack.bindings[i].opener);
+            let widget = &widgets.get(&opener)?.widget;
+            let takes = widget.is_sensitive() && !native::concealed(widget);
+            takes.then(|| widget.clone())
+        })
     }
 
     fn dismiss(&self, tx: &Sender<Action>, depth: usize) {
@@ -259,10 +451,10 @@ impl Shown {
     }
 
     fn key(&self, tx: &Sender<Action>, key: gdk::Key) -> bool {
-        let Some(depth) = self.layers.len().checked_sub(1) else {
+        let Some(depth) = self.front() else {
             return false;
         };
-        // Escape also closes a menu that a box around it hides.
+        // Escape also closes a menu that a box around it hides, and it is the only key of a panel.
         let Some(top) = self.seen() else {
             let closes = key == gdk::Key::Escape;
             if closes {
@@ -283,7 +475,7 @@ impl Shown {
                     }
                 }
             }
-            K::Tab | K::ISO_Left_Tab => self.dismiss(tx, 0),
+            K::Tab | K::ISO_Left_Tab => self.dismiss(tx, self.first_menu(depth)),
             K::Down | K::Up | K::Home | K::End if len > 0 => {
                 let next = match key {
                     K::Down => at.map_or(0, |i| (i + 1) % len),
@@ -305,6 +497,8 @@ pub(super) struct Display {
     hint_delays: [Option<u16>; 2],
     tx: Sender<Action>,
     shown: Rc<RefCell<Shown>>,
+    /// Follows the anchors while a panel is open.
+    follows: RefCell<Option<(gdk::FrameClock, glib::SignalHandlerId)>>,
 }
 
 impl Display {
@@ -313,26 +507,27 @@ impl Display {
         window: &Window,
         tx: Sender<Action>,
         hint_delays: [Option<u16>; 2],
+        editors: Rc<native::Editors>,
     ) -> Self {
         let shown = Rc::new(RefCell::new(Shown::default()));
         let state = shown.clone();
         root.connect_get_child_position(move |root, child| {
             let shown = state.borrow();
-            let i = shown.layers.iter().position(|layer| &layer.root == child)?;
-            let Layer { opener, anchor, .. } = &shown.layers[i];
-            let rect = match (opener, shown.stack.bindings[i].anchor) {
-                (Some(opener), _) => anchor
-                    .as_ref()
-                    .and_then(|anchor| showing(anchor, root.upcast_ref()))
-                    .or_else(|| bounds(opener, root))?,
-                (None, at) => {
-                    let ([x, y, w, h], [left, top, ..]) =
-                        (at?, bounds(root.upcast_ref(), &root.root()?)?);
-                    [x - left, y - top, w, h]
-                }
-            };
+            let i = shown
+                .layers
+                .iter()
+                .position(|layer| layer.root.as_ref() == Some(child))?;
             let w = child.width_request();
             let h = child.height_request();
+            let rect = shown.place(i, root);
+            if PANELS {
+                shown.layers[i].at.set(rect);
+            }
+            // A panel without a place is about to close.
+            let Some(rect) = rect else {
+                shown.panel(i)?;
+                return Some(gdk::Rectangle::new(-w, -h, w, h));
+            };
             let size = (root.width() as u32, root.height() as u32);
             let (x, y) = shown.stack.bindings[i].place(rect, [w, h], size);
             Some(gdk::Rectangle::new(x, y, w, h))
@@ -343,7 +538,20 @@ impl Display {
         let front = Rc::downgrade(&hints);
         let keys = gtk4::EventControllerKey::new();
         keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
-        keys.connect_key_pressed(move |_, key, _, mods| {
+        keys.connect_key_pressed(move |keys, key, _, mods| {
+            // The list of a `select` in a panel has a surface of its own, and an input method
+            // ends its own text first.
+            let window = || keys.widget().and_downcast::<Window>();
+            let taken = PANELS
+                && window().is_some_and(|window| {
+                    let focus =
+                        gtk4::prelude::GtkWindowExt::focus(&window).and_then(|w| w.native());
+                    focus.is_some_and(|n| n != *window.upcast_ref::<gtk4::Native>())
+                        || editors.composing(&window)
+                });
+            if taken {
+                return glib::Propagation::Proceed;
+            }
             // A hint lies in front of the menus.
             let hint = front.upgrade().and_then(|h| h.get().cloned());
             if hint.is_some_and(|h| h.key(key))
@@ -369,15 +577,10 @@ impl Display {
             let hit = click
                 .widget()
                 .and_then(|w| w.pick(x, y, gtk4::PickFlags::DEFAULT));
-            let inside = |w: &Widget| hit.as_ref().is_some_and(|h| h == w || h.is_ancestor(w));
-            if !shown
-                .layers
-                .iter()
-                .any(|l| inside(&l.root) || l.opener.as_ref().is_some_and(inside))
-            {
+            if let Some(depth) = shown.left(hit.as_ref()) {
                 shown.outside = true;
-                shown.dismiss(&send, 0);
-                let asked = shown.stack.bindings[0].anchor.is_some();
+                shown.dismiss(&send, depth);
+                let asked = shown.stack.bindings[depth].anchor.is_some();
                 let back = shown.back.as_ref().filter(|_| asked);
                 let back = back.and_then(|w| w.upgrade());
                 drop(shown);
@@ -394,7 +597,62 @@ impl Display {
             hint_delays,
             tx,
             shown,
+            follows: RefCell::default(),
         }
+    }
+
+    /// Note which panel has the focus, before a frame changes the widgets.
+    pub fn hold(&self, focus: Option<&Widget>) {
+        if !PANELS {
+            return;
+        }
+        let mut shown = self.shown.borrow_mut();
+        shown.held = focus.and_then(|w| shown.layers.iter().rposition(|l| l.holds(w)));
+    }
+
+    /// While a panel is open, keep the layers beside what they stand at in every frame that moves
+    /// it. Close a panel whose place has left the view.
+    fn follow_anchors(&self) {
+        if !PANELS {
+            return;
+        }
+        let shown = self.shown.borrow();
+        let panels = (0..shown.layers.len()).any(|i| shown.panel(i).is_some());
+        let mut follows = self.follows.borrow_mut();
+        if !panels {
+            if let Some((clock, signal)) = follows.take() {
+                clock.disconnect(signal);
+            }
+            return;
+        }
+        let Some(clock) = self.root.frame_clock().filter(|_| follows.is_none()) else {
+            return;
+        };
+        let (root, shown) = (self.root.downgrade(), Rc::downgrade(&self.shown));
+        let tx = self.tx.clone();
+        // GTK has placed the widgets by now. It lays out again before it paints if one asks.
+        let signal = clock.connect_layout(move |_| {
+            let Some((root, shown)) = root.upgrade().zip(shown.upgrade()) else {
+                return;
+            };
+            let shown = shown.borrow();
+            let mut moved = false;
+            for (i, layer) in shown.layers.iter().enumerate() {
+                if !layer.root.as_ref().is_some_and(|root| root.is_mapped()) {
+                    continue;
+                }
+                let at = shown.place(i, &root);
+                moved |= at != layer.at.get();
+                // The worker takes one of these, and the frame that follows sends the next.
+                if at.is_none() && shown.panel(i).is_some() {
+                    shown.dismiss(&tx, i);
+                }
+            }
+            if moved {
+                root.queue_allocate();
+            }
+        });
+        follows.replace((clock, signal));
     }
 
     /// Tell the worker where the window shows the dialog and the menus, after each frame that
@@ -426,7 +684,8 @@ impl Display {
             let dialog =
                 dialog.and_then(|t| layer(t.node, t.generation, card.popup().upcast_ref()));
             let menus = menus.layers.iter().zip(&menus.stack.bindings);
-            let menus = menus.filter_map(|(l, b)| layer(b.root.node, b.root.generation, &l.root));
+            let menus =
+                menus.filter_map(|(l, b)| layer(b.root.node, b.root.generation, l.root.as_ref()?));
             let layers: Vec<_> = dialog.into_iter().chain(menus).collect();
             if *last.borrow() != layers {
                 let _ = tx.send(Action::Layers(layers.clone()));
@@ -461,15 +720,16 @@ impl Display {
         }
     }
 
-    pub fn update(&self, stack: Stack, widgets: &HashMap<Target, Native>) -> Option<Widget> {
+    /// Returns what gets the focus. A panel that opens gives it to its `autofocus` field alone.
+    pub fn update(
+        &self,
+        stack: Stack,
+        widgets: &HashMap<Target, Native>,
+        autofocus: bool,
+    ) -> Option<Widget> {
         if let Some(hints) = self.hints.get() {
             let opener = stack.hint.as_ref().and_then(|hint| {
-                let target = |o: exact_core_engine::terminal_menus::Occurrence| Target {
-                    visit: stack.active,
-                    node: o.node,
-                    generation: o.generation,
-                };
-                let opener = target(hint.opener);
+                let opener = stack.target(hint.opener);
                 Some((opener, &widgets.get(&opener)?.widget))
             });
             hints.present(stack.hint.as_ref(), opener);
@@ -479,26 +739,19 @@ impl Display {
             return None;
         }
         let mut layers = Vec::new();
-        let target = |o: exact_core_engine::terminal_menus::Occurrence| Target {
-            visit: stack.active,
-            node: o.node,
-            generation: o.generation,
-        };
-        let lookup = |o| widgets.get(&target(o)).map(|n| n.widget.clone());
-        for (b, anchor) in stack.bindings.iter().zip(&stack.anchors) {
+        let lookup = |o| widgets.get(&stack.target(o)).map(|n| n.widget.clone());
+        for (i, (b, anchor)) in stack.bindings.iter().zip(&stack.anchors).enumerate() {
             let opener = lookup(b.opener).filter(|_| b.anchor.is_none());
-            let Some(root) = lookup(b.root).filter(|_| opener.is_some() || b.anchor.is_some())
-            else {
-                *previous = Shown::default();
-                return None;
-            };
+            let root = lookup(b.root);
             let mut items = Vec::new();
             // Native button metrics reserve a minimum regardless of label length.
             // Measure unellipsized labels before the engine chooses a side.
-            let mut width = root.width_request();
+            let given = root.as_ref().map_or(0, |root| root.width_request());
+            let mut width = given;
             let mut buttons = Vec::new();
             // The rows of a menu that scrolls are inside its scroller.
-            let menu = widgets.get(&target(b.root));
+            let menu = widgets.get(&stack.target(b.root));
+            let menu = menu.filter(|_| stack.panel(i).is_none());
             let mut child = menu.and_then(|n| n.container().first_child());
             while let Some(w) = child {
                 child = w.next_sibling();
@@ -518,9 +771,9 @@ impl Display {
                     ));
                 }
             }
-            let extra = (width.min(self.root.width()) - root.width_request()).max(0);
-            if extra > 0 {
-                root.set_width_request(root.width_request() + extra);
+            let extra = (width.min(self.root.width()) - given).max(0);
+            if let Some(root) = root.as_ref().filter(|_| extra > 0) {
+                root.set_width_request(given + extra);
                 for button in buttons {
                     button.set_width_request(button.width_request() + extra);
                 }
@@ -534,42 +787,49 @@ impl Display {
                 opener,
                 anchor: anchor.map(|n| n.widget.clone()),
                 items,
+                at: Cell::default(),
             });
         }
         if exact_core_engine::terminal_menus::turn(&mut previous.stack.bindings, &stack.bindings) {
             self.root.queue_allocate();
         }
-        let back = previous.back.take().or_else(|| {
-            let focus = self.root.root()?.focus()?;
-            Some(focus.downgrade())
-        });
-        let old = &previous.stack.bindings;
-        let focus = if old == &stack.bindings {
-            None
-        } else if old.starts_with(&stack.bindings) {
-            let trigger = old[stack.bindings.len()].opener;
-            let t = Target {
-                visit: previous.stack.active,
-                node: trigger.node,
-                generation: trigger.generation,
-            };
-            match old[stack.bindings.len()].anchor {
-                Some(_) => back.as_ref().and_then(|w| w.upgrade()),
-                None => widgets.get(&t).map(|n| n.widget.clone()),
+        let menus = |stack: &Stack| (0..stack.bindings.len()).any(|i| stack.panel(i).is_none());
+        let had_menu = menus(&previous.stack);
+        let back = previous
+            .back
+            .take()
+            .filter(|_| !PANELS || had_menu)
+            .or_else(|| {
+                let focus = self.root.root()?.focus()?;
+                Some(focus.downgrade())
+            });
+        let (old, new) = (&previous.stack.bindings, &stack.bindings);
+        let opened = new.iter().rposition(|b| !old.contains(b));
+        let focus = match opened {
+            Some(i) if stack.panel(i).is_none() => layers[i].shown().next().map(|(w, _)| w.clone()),
+            _ => {
+                let closed = old.iter().position(|b| !new.contains(b));
+                let focus = closed.and_then(|i| match (previous.panel(i), old[i].anchor) {
+                    (Some(_), _) => previous.returns(&stack, widgets),
+                    _ if previous.outside => None,
+                    (None, Some(_)) => back.as_ref()?.upgrade(),
+                    (None, None) => {
+                        let trigger = previous.stack.target(old[i].opener);
+                        widgets.get(&trigger).map(|n| n.widget.clone())
+                    }
+                });
+                focus.filter(|_| opened.is_none() || !autofocus)
             }
-            .filter(|_| !previous.outside)
-        } else {
-            layers
-                .last()
-                .and_then(|l| l.shown().next())
-                .map(|(w, _)| w.clone())
         };
         *previous = Shown {
-            back: back.filter(|_| !stack.bindings.is_empty()),
+            back: back.filter(|_| menus(&stack)),
             stack,
             layers,
             outside: false,
+            held: None,
         };
+        drop(previous);
+        self.follow_anchors();
         focus
     }
 }
@@ -577,3 +837,7 @@ impl Display {
 #[cfg(all(test, feature = "context-menus"))]
 #[path = "layers_tests.rs"]
 pub(super) mod tests;
+
+#[cfg(all(test, feature = "commands"))]
+#[path = "panels_tests.rs"]
+mod panels_tests;

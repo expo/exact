@@ -999,6 +999,37 @@ component Feed(messages: string[], height: string = ""):
           text(message, height=44)
 ```
 
+When the feeds show different rows, let each caller write its loop and draw it with `children`. The feeds still share the list, and each keeps its own rows, scroll position and state.
+
+```contract
+component App:
+  view:
+    column height="100dvh":
+      Feed(title="Inbox"):
+        for message in ["Hello", "Lunch?", "See you at two"] key=message:
+          text(message, height=44)
+      Feed(title="Folders"):
+        for count, i in [3, 12, 7] key=i:
+          row(height=44, gap=8):
+            text(`Folder ${i + 1}`)
+            text(`${count}`, font-weight=700)
+
+component Feed(title: string):
+  slot
+  view:
+    column(flex=1, min-height=0):
+      text(title, font-weight=700)
+      list(virtualized=true, flex=1, min-height=0, listStyle="none", estimated-item-height=44):
+        children
+```
+
+The list needs `listStyle="none"` and an `estimated-item-height`, and the component draws `children` once. A list with a `class`, `display`, `scroll-snap-type`, `keep-mounted`, `bind`, `refresh` or a reorder handler is copied for each use, even with `display="block"`. Each use supplies one `for`, whose rows are a box, a text, an image, a link or a button. A use gets a copy of its own in these cases:
+
+- The row has a `position`, an offset, a `transform`, a `max-height`, or a `height` in percent.
+- The row has a computed `height`, and also a margin or a `min-height`, or the list has a border.
+- The row is itself a component with state. Put a `column` around it.
+- The row holds a component with state that is written only once in the app.
+
 ### Let a disclosure decide when to show its body
 
 An exported component in a private package with a design must place its unnamed `children` once, outside branches and other component calls. For content that opens and closes, declare a named view. The caller supplies the content once. The disclosure owns the condition.

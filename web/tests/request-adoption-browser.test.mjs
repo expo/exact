@@ -40,8 +40,8 @@ beforeAll(async () => {
   site = await listen(({url}, response) => {
     const {pathname} = new URL(url, 'http://site');
     if (pathname.endsWith('.wasm')) return void response.writeHead(200, {'content-type': 'application/wasm'}).end(readFileSync(join(work, kind, pathname)));
-    if (/^\/(regions|assets)\//.test(pathname)) return void response.writeHead(200, {'content-type': 'text/javascript'}).end(edit(readFileSync(join(work, kind, pathname), 'utf8')));
-    const [file, published] = pathname === '/' ? [kind + '/index.html', 'index.html'] : pathname.startsWith('/products/') ? [kind + '-' + served + '.html', kind.startsWith('shell') ? 'index.html' : 'routes/1.html'] : [];
+    if (/^\/(regions|assets|exact-pkg)\/|^\/exact-modules\./.test(pathname)) return void response.writeHead(200, {'content-type': 'text/javascript'}).end(edit(readFileSync(join(work, kind, pathname), 'utf8')));
+    const [file, published] = pathname === '/' ? [kind + '/index.html', 'index.html'] : /^\/(products|details)\//.test(pathname) ? [kind + '-' + served + '.html', kind.startsWith('shell') ? 'index.html' : 'routes/1.html'] : [];
     if (!file) return void response.writeHead(404).end();
     const read = name => edit(readFileSync(join(work, name), 'utf8'));
     response.writeHead(200, {'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': policy(read(join(kind, published)))}).end(read(file));
@@ -253,6 +253,50 @@ for (const document of ['failed', 'broken']) test('a failed answer stays failed 
   assert.deepEqual(asked, []);
 }, {page: document}), 30000);
 
+const details = {session: 'public', address: '/details/7'};
+const kept = page => page.evaluate(() => window.first.heading === document.querySelector('h1'));
+test('a page keeps the answer of its host, and only a refresh or another visit calls app.ts', () => visit(async (page, reads) => {
+  assert.equal(await page.evaluate(() => window.first.text), 'Host 7');
+  await page.locator('[data-testid="save"]').click();
+  await reads('save', 'Saved');
+  await reads('title', 'Host 7');
+  assert.ok(await kept(page), 'the page keeps its nodes');
+  await page.locator('[data-testid="again"]').click();
+  await reads('title', 'Browser 7');
+  assert.ok(await kept(page), 'the page keeps its nodes');
+  await page.locator('[data-testid="back"]').click();
+  await page.locator('[data-testid="open"]').click();
+  await reads('title', 'Browser 7');
+}, details), 30000);
+
+test('a failed read of the host stays failed until a refresh', () => visit(async (page, reads) => {
+  await page.locator('[data-testid="save"]').click();
+  await reads('save', 'Saved');
+  await reads('state', 'No answer');
+  await page.locator('[data-testid="again"]').click();
+  await reads('title', 'Browser 7');
+  await reads('state', 'Answered');
+}, {...details, page: 'failed'}), 30000);
+
+for (const [session, costs] of [['public-keyed', '100 200'], ['public-part', '0.9999995 0.9999995']]) test('each item of a list has the answer of the host, or else of app.ts: ' + session, () => visit(async (page, reads) => {
+  await reads('costs', costs);
+  await page.locator('[data-testid="save"]').click();
+  await reads('save', 'Saved');
+  await reads('costs', costs);
+  await reads('title', 'Host 7');
+  assert.ok(await kept(page), 'the page keeps its nodes');
+}, {...details, session}), 30000);
+
+for (const session of ['public-paged', 'public-stream', 'public-shared']) test('the browser asks app.ts for what no host can answer: ' + session, () => visit(async (page, reads) => {
+  assert.equal(await page.evaluate(() => window.first.text), '');
+  await reads('title', 'Browser 7');
+  await page.locator('[data-testid="save"]').click();
+  await reads('save', 'Saved');
+  assert.ok(await kept(page), 'the page keeps its nodes');
+}, {...details, session}), 30000);
+
+test('a page of another address calls app.ts', () => visit((_, reads) => reads('title', 'Browser 8'), {...details, address: '/details/8'}), 30000);
+
 const stale = html => html.replace(/ data-exact-plan="\w+"/, ' data-exact-plan="0"');
 for (const [what, seed, address, session] of [
   ['another plan', stale],
@@ -291,3 +335,6 @@ for (const [what, seed, why] of [
     if (why.source.includes('nothing')) assert.equal(asked.length, 2);
   }, {seed}), 30000);
 }
+
+test('the seed "a read that does not find its answer" calls app.ts', () => visit((_, reads) => reads('title', 'Browser 7'),
+  {...details, seed: text => text.replace('url:row.signature??row.lastKey', 'url:0')}), 30000);

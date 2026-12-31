@@ -1136,3 +1136,61 @@ fn only_the_web_takes_a_release_preview() {
         );
     }
 }
+
+#[test]
+fn only_a_word_edit_can_update_the_open_page() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path().canonicalize().unwrap();
+    fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"com.example.words","name":"Words"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("app.contract"),
+        include_str!("../../../../apps/web-fixture/texts/app.contract"),
+    )
+    .unwrap();
+    let strings = root.join("strings");
+    fs::create_dir(&strings).unwrap();
+    let en = r#"{"count":"{n} items","add":"Add"}"#;
+    let de = r#"{"count":"{n} Dinge","add":"Mehr"}"#;
+    fs::write(strings.join("en.json"), en).unwrap();
+    fs::write(strings.join("de.json"), de).unwrap();
+    let mut server = DevServer::bind(root, Some(0), false, false).unwrap();
+    let first = server.refresh();
+    assert!(first.passed, "{}", first.summary);
+    let mut save = |tag: &str, text: &str| {
+        let path = strings.join(format!("{tag}.json"));
+        if text.is_empty() {
+            fs::remove_file(&path).unwrap();
+        } else {
+            fs::write(&path, text).unwrap();
+        }
+        let old = server.state.active.lock().unwrap().revision.clone();
+        let outcome = server.refresh_inputs(Some(&BTreeSet::from([path])));
+        let version = request(
+            &server,
+            "GET",
+            &format!("/__exact_dev/version?{old}&texts"),
+            "",
+        )
+        .2;
+        (outcome, version)
+    };
+    let (updated, version) = save("de", &de.replace("Mehr", "Weiter"));
+    assert_eq!(version, format!("{} de", updated.revision));
+    for (tag, text, pass) in [
+        ("fr", de, true),
+        ("fr", "", true),
+        ("en", &en.replace("Add", "More"), true),
+        ("de", r#"{"count":"{n} Dinge"}"#, true),
+        ("de", r#"{"count":"{wrong} Dinge"}"#, false),
+        ("de", "{", false),
+        ("de", de, true),
+    ] {
+        let (result, version) = save(tag, text);
+        assert_eq!(result.passed, pass, "{}", result.summary);
+        assert_eq!(version, result.revision);
+    }
+}

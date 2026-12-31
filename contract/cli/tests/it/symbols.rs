@@ -1287,3 +1287,38 @@ fn a_pan_with_a_condition_refers_to_its_action() {
     assert_eq!(at_line(&graph, "off", pan).len(), 1);
     assert_eq!(at_line(&graph, "n", pan).len(), 1);
 }
+
+#[test]
+fn a_kept_mutation_keeps_its_authored_symbols() {
+    let src = "source close() -> string?:\n  url \"https://shop.example/{operation}\"\n  method \"POST\"\ncomponent App:\n  state accountId = \"account\"\n  mutation bought as shape string keep 5m for accountId closes close within 30d\n  derive reference = operation(bought)?.id ?? \"\"\n  view:\n    text reference\n";
+    let api = src.replace("source close() -> string?:\n  url \"https://shop.example/{operation}\"\n  method \"POST\"", "api shop:\n  url \"https://shop.example\"\n  source close() -> string?:\n    post \"/{operation}\"").replace("closes close", "closes shop.close");
+    for src in [src, api.as_str()] {
+        let fixture = Fixture::new();
+        for graph in [fixture.query(src), fixture.editor_query(src)] {
+            assert!(
+                !defs(&graph)
+                    .iter()
+                    .any(|d| d["name"].as_str().unwrap().starts_with("@operation:")),
+                "{graph}"
+            );
+            let used = at_line(&graph, "bought", line(src, "derive reference"));
+            assert_eq!(used.len(), 1, "{graph}");
+            assert_eq!(
+                target(&graph, used[0]),
+                definition(&graph, "mutation", "bought", None)
+            );
+            assert_eq!(spelling(used[0]), "bought");
+            for name in ["accountId", "close"] {
+                let used = at_line(&graph, name, line(src, "mutation bought"));
+                assert_eq!(used.len(), 1, "{name}: {graph}");
+                assert_eq!(spelling(used[0]), name);
+            }
+        }
+        let file = contract_syntax::parse(src).unwrap();
+        let query = contract::why_json(&file, "App");
+        assert_eq!(
+            query["matches"][0]["states"],
+            serde_json::json!(["accountId"])
+        );
+    }
+}

@@ -221,6 +221,8 @@ func waitsForAtoms(_ runs: MacInlineRuns) -> Bool {
   runs.joined?.atoms.contains { $0.paint.icon < 2 } == true
 }
 
+func holdsAtoms(_ runs: MacInlineRuns) -> Bool { runs.joined?.atoms.isEmpty == false }
+
 @MainActor func placeAtoms(_ text: NSAttributedString, _ view: NSView) -> NSAttributedString {
   MacAtom.place(text, view)
 }

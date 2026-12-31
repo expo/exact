@@ -73,7 +73,12 @@ const LINKS: exact_core_plan::Links = {
 pub(super) const LINKS: exact_core_plan::Links = {
     #[cfg(all(
         exact_core_product,
-        any(exact_field_decorations, exact_inline_atoms, exact_check_update)
+        any(
+            exact_field_decorations,
+            exact_inline_atoms,
+            exact_delivery_check,
+            exact_check_update
+        )
     ))]
     let app: exact_core_plan::Links = include!(env!("EXACT_CORE_LINKS"));
     #[cfg(all(exact_core_product, any(exact_field_decorations, exact_inline_atoms)))]
@@ -81,7 +86,7 @@ pub(super) const LINKS: exact_core_plan::Links = {
     #[cfg(not(all(exact_core_product, any(exact_field_decorations, exact_inline_atoms))))]
     let columns = None;
     let links = drawing_links(cfg!(any(exact_orientationlock, test)), columns);
-    #[cfg(all(exact_core_product, exact_check_update))]
+    #[cfg(all(exact_core_product, any(exact_delivery_check, exact_check_update)))]
     let links = drawing_delivery_links(links, app);
     // Hostless tests take the sound operations without a player.
     #[cfg(not(exact_core_product))]
@@ -163,7 +168,10 @@ fn drawing_update_keeps_the_session_selection_and_the_products_kinds() {
     assert_eq!((SESSION_DATA, SESSION_SELECTION), (true, u32::MAX));
 }
 
-#[cfg(any(test, all(exact_apple_world, exact_check_update)))]
+#[cfg(any(
+    test,
+    all(exact_apple_world, any(exact_delivery_check, exact_check_update))
+))]
 const fn drawing_delivery_links(
     drawing: exact_core_plan::Links,
     product: exact_core_plan::Links,
@@ -429,12 +437,53 @@ pub(super) fn decode<const TABLES: u128>(
     Ok(input)
 }
 
-/// Inspect the staged plan with the engine's links before starting a worker,
-/// a canvas drawer or a Mac window.
+#[cfg(all(test, not(exact_core_product)))]
+#[test]
+fn shared_delivery_requires_the_installed_seek_row() {
+    let plan = contract::compile(
+        r#"component App:
+  action go:
+    scrollIntoView("feed", 80)
+  view:
+    column:
+      button "Go" press=go
+      list id="feed" virtualized=true width=180 height=80 estimated-item-height=20:
+        for i in range(81) key=i:
+          text `${i}` height=20
+"#,
+    )
+    .unwrap();
+    let bytes = plan.encode();
+    let check = |installed: &str| {
+        let mut reason = [0; 256];
+        let len = unsafe {
+            exact_apple_check_update(
+                bytes.as_ptr(),
+                bytes.len(),
+                installed.as_ptr(),
+                installed.len(),
+                reason.as_mut_ptr(),
+                reason.len(),
+            )
+        };
+        String::from_utf8(reason[..len].to_vec()).unwrap()
+    };
+    let kinds = exact_core_link::kinds(&plan).unwrap().join(" ");
+    let installed = format!("{kinds} registry.lists");
+    let refusal = check(&installed);
+    assert!(refusal.contains("registry.list_seek"), "{refusal:?}");
+    assert_eq!(check(&format!("{installed} registry.list_seek")), "");
+}
+
+#[cfg(all(any(test, exact_delivery_check), not(exact_core_product)))]
+#[path = "required_links.rs"]
+mod required_links;
+
+/// Admit the staged plan with the installed engine's links before selection or launch.
 ///
 /// # Safety
 /// The two inputs are readable for their given lengths and the output can hold `capacity` bytes.
-#[cfg(any(exact_delivery_check, exact_check_update))]
+#[cfg(any(test, exact_delivery_check, exact_check_update))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_apple_check_update(
     bytes: *const u8,
@@ -451,25 +500,30 @@ pub unsafe extern "C" fn exact_apple_check_update(
         let bytes = core::slice::from_raw_parts(bytes, len);
         let input = decode::<INSPECTION_TABLES>(bytes, false)?;
         let links = LINKS.in_column(COLUMN);
-        if cfg!(exact_check_update) {
-            return links
-                .admit_update::<SESSION_DATA, SESSION_SELECTION>(
-                    exact_core_plan::AdmissionHost::AppKit,
-                    input.plan(),
-                )
-                .map(drop);
+        let host = if cfg!(exact_check_update) {
+            exact_core_plan::AdmissionHost::AppKit
+        } else {
+            exact_core_plan::AdmissionHost::UIKit
+        };
+        let admitted = links.admit_update::<SESSION_DATA, SESSION_SELECTION>(host, input.plan())?;
+        // Shared archives rely on the Swift host to select views and registry rows.
+        if cfg!(all(exact_delivery_check, not(exact_core_product))) && count == 0 {
+            return Err("Missing the installed view’s kinds. Rebuild the app.".into());
         }
-        let admitted = Admission::new(input, links)?;
-        // A canvas uses the same archive for every plan. Its Swift host selects the views.
-        if count != 0 {
+        if !cfg!(exact_check_update) && count != 0 {
             let own = core::slice::from_raw_parts(kinds, count);
-            for kind in exact_core_plan::kinds(admitted.plan(), admitted.used()) {
+            let needed = exact_core_plan::kinds(input.plan(), &admitted.used);
+            #[cfg(all(any(test, exact_delivery_check), not(exact_core_product)))]
+            let needed = needed
+                .into_iter()
+                .chain(required_links::registry_kinds(input.plan()));
+            for kind in needed {
                 if !own
                     .split(|&b| b == b' ')
                     .any(|name| name == kind.as_bytes())
                 {
                     return Err(alloc::format!(
-                        "missing {kind}. Rebuild the app with this control."
+                        "missing {kind}. Rebuild the app with this feature."
                     ));
                 }
             }

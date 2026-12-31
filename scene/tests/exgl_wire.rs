@@ -275,6 +275,38 @@ fn exgl_rust_roundtrip_v1_v2_v3_and_malformed_seeds() {
 }
 
 #[test]
+fn base64_is_that_of_rfc_4648_in_every_length_and_refuses_every_other_byte() {
+    const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let bytes: Vec<u8> = (0..200u32).map(|at| (at * 7919 >> 3) as u8).collect();
+    for len in 0..bytes.len() {
+        let mut expected = String::new();
+        for three in bytes[..len].chunks(3) {
+            let bits =
+                (0..3).fold(0, |bits, at| bits << 8 | u32::from(*three.get(at).unwrap_or(&0)));
+            let digit = |at: usize| char::from(DIGITS[(bits >> (18 - 6 * at) & 63) as usize]);
+            expected.extend((0..4).map(|at| if at <= three.len() { digit(at) } else { '=' }));
+        }
+        assert_eq!(encode_base64(&bytes[..len]), expected);
+    }
+
+    // The source text of a document can be any letters, and a wrong digit is refused wherever it is.
+    let mut doc = sample_v3_doc();
+    doc.source_text = "\u{0}~\u{7ff}\u{ffff}".repeat(40);
+    let raw = encode_v3(&doc);
+    let wire = encode_base64(&raw);
+    assert_eq!(decode_base64(&wire).unwrap(), doc);
+    for at in (0..wire.len() - 4).step_by(37) {
+        for byte in 0..128 {
+            let mut other = wire.clone().into_bytes();
+            other[at] = byte;
+            let refused = decode_base64(core::str::from_utf8(&other).unwrap());
+            let refused = refused.is_err_and(|why| why.contains("base64"));
+            assert_eq!(refused, !DIGITS.contains(&byte), "{byte} at {at}");
+        }
+    }
+}
+
+#[test]
 fn exgl_kotlin_checked_in_matches_generated_p15() {
     let repo_root =
         Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("scene under workspace root");

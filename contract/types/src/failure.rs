@@ -38,6 +38,22 @@ impl Scope {
 /// reason the source's error named.
 pub(super) fn declare(shapes: &mut Shapes) {
     shapes.map.insert(
+        contract_syntax::OPERATION_SHAPE.into(),
+        vec![
+            ("id".into(), Ty::String),
+            ("since".into(), Ty::Number),
+            ("attempts".into(), Ty::Number),
+            (
+                "state".into(),
+                Ty::Enum(
+                    ["waiting", "sending", "checking", "closing", "lost"]
+                        .map(str::to_owned)
+                        .into(),
+                ),
+            ),
+        ],
+    );
+    shapes.map.insert(
         "Failure".into(),
         vec![
             ("code".into(), Ty::String),

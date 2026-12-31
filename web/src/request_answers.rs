@@ -1,7 +1,7 @@
 //! The reader of the answers that a document rendered for a request carries (LLP 1153.004 §8).
 use crate::control_emission::{choose, pick};
 use crate::{census::Census, plan::Plan};
-use exact_plan::RenderPolicy;
+use exact_plan::{RenderPolicy, ResourcesId, ResourcesRow};
 use std::collections::BTreeSet;
 
 /// Marks the data in the document, and lists the resources that it answers.
@@ -25,6 +25,15 @@ pub(crate) fn enabled(plan: &Plan, census: &Census) -> bool {
 pub(crate) fn has_data(plan: &Plan) -> bool {
     let mut resources = plan.resources.iter();
     resources.any(|row| !crate::resource::sources::platform(plan, row))
+}
+
+/// Whether a function of `app.ts` answers `resource`, so that the browser can ask it. An app with
+/// `app.rs` or `modules/web` does not say which of them holds a source.
+pub(crate) fn app_read(plan: &Plan, resource: &ResourcesRow) -> bool {
+    let module = &plan.facts.app_module;
+    crate::app_data::esm::resource(plan, resource)
+        && plan.module_named(plan.str(resource.source)).is_none()
+        && !(module.has_owned_sources() || module.links_wasm())
 }
 
 /// Why the client could not start from the answers of this app's resources.
@@ -57,7 +66,37 @@ pub(crate) fn reader(plan: &Plan, js: &str, asked: bool) -> String {
     let check = check(&crate::web_keep::plan_digest12(plan));
     let live = crate::live_reads::enabled(plan);
     let shell = plan.facts.route_options.client_shell;
+    // The calls of these reads wait in a queue. A list with pages keeps a request instead.
+    let queued: Vec<_> = (plan.resources.iter().enumerate())
+        .filter(|(id, _)| plan.pagination(ResourcesId(*id as u32)).is_none())
+        .filter(|(_, row)| app_read(plan, row))
+        .map(|(_, row)| plan.str(row.source))
+        .collect();
+    let mut sources = queued.iter();
+    let app = sources.any(|name| crate::app_data::client::answers_once(plan, name));
+    // A module's read has no request. The JSON of its arguments names its answer.
+    let (rows, each, read) = if app {
+        (
+            ["[index,", "]"],
+            ".entries()",
+            "??((row.appEsm||row.appMember)&&row.pending&&!row.members?{resource:index,request:{url:row.signature??row.lastKey}}:null)",
+        )
+    } else {
+        ([""; 2], "", "")
+    };
     crate::events::compact_script(include_str!("request-answers.js"))
+        .replace("/*rows*/row", &rows.join("row"))
+        .replace("/*each*/", each)
+        .replace("/*app*/", read)
+        // Each pass over the gates drops the calls of the one before it. The first turn makes those
+        // that are still due.
+        .replace(
+            "/*asks*/",
+            pick(
+                !queued.is_empty(),
+                "$appPending=[];for(const row of resources)if((row.appEsm||row.appMember)&&row.pending)row.lastKey=row.signature=row.previousArgs=null;",
+            ),
+        )
         .replace("/*plan*/", &check)
         .replace(
             "/*failure*/",
