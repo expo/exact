@@ -958,6 +958,25 @@ On the web, iOS and macOS, an action can open and close a popover too. `showPopo
 
 On the web, iOS, macOS and Android, a `dialog` with `popover` can open two ways. If you open it with `showModal` or `command="show-modal"`, popover commands leave it open. If you open it as a popover, `close(id)`, `command="close"` and `command="request-close"` leave it open. Use `command="hide-popover"` or `popovertargetaction="hide"` to dismiss it. Dismissing a popover fires neither `cancel` nor `close`.
 
+On Linux, a `dialog` with `popover="auto"` and `role="menu"` opens both ways too. This one opens as a menu beside **Actions**, and over the whole page from **Review**:
+
+```contract
+component App:
+  state archived = false
+  action archive:
+    archived = true
+  view:
+    column:
+      button "Actions" popovertarget="actions"
+      button "Review" commandfor="actions" command="show-modal"
+      dialog id="actions" popover="auto" role="menu" aria-label="Actions":
+        button "Archive" role="menuitem" press=archive popovertarget="actions" popovertargetaction="hide"
+        button "Done" role="menuitem" commandfor="actions" command="close"
+      text (archived ? "Archived" : "In the inbox")
+```
+
+**Archive** closes the menu but leaves the modal dialog open. **Done** closes the modal dialog but leaves the menu open.
+
 **Point at a word in an image or a native view.** On iOS, iPadOS and macOS, pass `sourceRect` to `showPopover` or `togglePopover` with the ID of the view in `source`. Measure the rectangle in points from the view's top left, with y increasing downwards. A web page in an `iframe` works too.
 
 ```contract
@@ -1113,11 +1132,30 @@ component App:
 
 `justify-content`, `align-items`, `align-self`, `align-content` and `justify-items` take `safe` before `center`, `end`, `flex-end`, `start` and `flex-start`. They take `unsafe` too, which lets the content pass the start edge.
 
-### Keep the last row and scroll indicator above a bottom bar on iOS
+### Keep the last row and scroll indicator above a bottom bar
 
-Let the rows scroll behind the bar. Measure the bar with [`exactGeometry`](geometry.md) and bind both bottom insets to its height. The content inset lets the last row scroll clear of the bar. The indicator inset shortens the track by the same amount.
+On iOS and macOS, put the bar and the list in the same relative column. The list fills the column, so rows can scroll behind the bar. On the bar, `-exact-scroll-content-inset="bottom #books 8px"` reserves the bar’s height for the list with `id="books"` and its vertical scroll indicator. The last row gets another 8 points of space. Omit `8px` for no extra gap.
 
-A standalone iOS app names the `edge` data and the `scroll-edge-bar` hatch in `app.json`. On iOS 26 and later, UIKit draws the scroll edge at the panel. The [route](navigation.md) names the list with `navigationScroll="books"`. Keep the panel outside that list in the same pane.
+```contract
+component App:
+  view:
+    main height="100%" interactive-widget="resizes-content":
+      column position="relative" height="100%":
+        list id="books" listStyle="inset-grouped" flex=1 min-height=0:
+          section:
+            for n in range(40) key=n:
+              row:
+                text `Book ${n}`
+        column position="absolute" left=0 right=0 bottom=0 padding=12 background-color="-exact-secondary-background":
+          -exact-scroll-content-inset="bottom #books 8px"
+          text "Review your selection before checking out"
+```
+
+Use the same pair inside a split pane or a sheet. The target can also be a `scroll`. Keep the bar and its target as siblings. When the label wraps, the list and indicator clear the new height in the same layout. Removing the bar releases the gap too.
+
+Leave the safe area and docked keyboard to the pane. With `resizes-content`, the pane already ends above the keyboard. Remove any [geometry](geometry.md) binding that adds the bar’s height to the list’s insets. Explicit margins on the list still add space.
+
+For the optional system edge on iOS 26 and later, name the list with `navigationScroll="books"` on its [route](navigation.md). On the bar, replace the background color with `hatch="scroll-edge-bar" data-edge="bottom"`. Declare both names in the standalone iOS app’s manifest.
 
 ```json app.json
 {
@@ -1127,48 +1165,7 @@ A standalone iOS app names the `edge` data and the `scroll-edge-bar` hatch in `a
 }
 ```
 
-```contract
-type Size = { height: number }
-type Panel = { size: Size? }
-
-routes nav:
-  library "/"
-
-component App:
-  action follow(url: string):
-    nav = go(nav, url)
-  view:
-    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%":
-      for e in stack(nav) key=e.id:
-        column navigationKey=`${e.id}` navigationScroll="books" position="absolute" inset=0:
-          header:
-            h1 "Library"
-          Library()
-
-component Library:
-  resource review = exactGeometry("review") as shape Panel
-  derive depth = match review.size { case some(s) => s.height, case none => 0 }
-  derive margin = `0 0 ${depth}px`
-  view:
-    column position="relative" height="100%" interactive-widget="resizes-content":
-      list id="books" listStyle="plain" flex=1 min-height=0:
-        -exact-scroll-content-inset=margin
-        -exact-scroll-vertical-indicator-insets=margin
-        section:
-          for n in range(40) key=n:
-            row:
-              text `Book ${n}`
-      column id="review" position="absolute" left=0 right=0 bottom=0 padding=12 hatch="scroll-edge-bar" data-edge="bottom":
-        text "Review your selection before checking out"
-```
-
-If the label wraps, both insets follow the new height. For a 60-point bar, `0 0 60px` sets only the bottom inset. The three values mean top, both sides and bottom. The same insets work on a `scroll`.
-
-Count only the bar. With `-exact-scroll-inset-adjustment="automatic"`, UIKit accounts for the safe area where the scroller extends under system bars. Exact credits that adjustment and matching content padding. The indicator adjusts separately (`-exact-scroll-indicator-adjustment="auto"`).
-
-With the default safe area and `resizes-content`, the pane already ends above the docked keyboard. Adding the keyboard height would leave a gap. To keep the last row in view when the keyboard opens while you’re at the end, use a [virtualized list](#long-and-grouped-lists) with `scrollFollowEnd=true`.
-
-For an opaque bar, replace the hatch and `data-edge` with `background-color="-exact-secondary-background"`. On iOS 26 and later, `-exact-scroll-edge-effect-style="bottom soft"` on the list requests a soft blur and `-exact-scroll-edge-effect-hidden="top"` hides the top effect. Styling an edge reserves no space.
+The hatch controls the appearance. It reserves no space on its own. On the list, `-exact-scroll-edge-effect-style="bottom soft"` requests a soft blur and `-exact-scroll-edge-effect-hidden="top"` hides the top effect.
 
 ### Hold new rows while a finger drags a list
 

@@ -320,7 +320,7 @@ export const sections: NavSection[] = [
         route: 'interactions',
         path: '/docs/learn/interactions',
         source: 'site/pages/interactions.md',
-        description: 'Handle forms, focus, keys, dialogs, menus, lists, drags and gestures. Center short answers in a scroll view. Keep rows and the scroll indicator above a bottom bar on iOS.',
+        description: 'Handle forms, focus, keys, dialogs, menus, lists, drags and gestures. Center short answers in a scroll view. Keep rows and the scroll indicator above a bottom bar on iOS and macOS.',
       },
       {
         route: 'webInteractions',

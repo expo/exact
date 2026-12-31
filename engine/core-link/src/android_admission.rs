@@ -614,12 +614,17 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "Android hides a canvas box and all its contents together.".into(),
                 repair,
             ),
+            Gap::Transition(Property::Visibility) => (
+                "host.android.transition.visibility".into(),
+                "Android changes `visibility` immediately.".into(),
+                "If the list uses `all`, replace it with the properties to animate, such as `translate 600ms`. Omit `visibility` or give it `visibility 0s`. To hide a sliding panel later, use `after` in a task that runs while the panel is closing.".into(),
+            ),
             Gap::Transition(property) => {
                 let name = property.name();
                 (
                     format!("host.android.transition.{name}"),
                     format!("Android cannot animate `{name}` with this `transition`."),
-                    format!("Remove `{name}` from the `transition`, or give every entry an easing that Android plays: a keyword such as `linear`, `cubic-bezier()` or `-exact-spring()`. One entry with another easing or property stops the whole list. Android animates `opacity`, `rotate`, `scale` and `translate`, except `opacity` on a box with a `gesture`, `opacity` and `rotate` on a photo that `transformDragFor` moves, and `translate` beside `transform-origin` on a box without a `transform` list. On such a photo, write the lengths of `translate` in px, not as a percentage."),
+                    format!("If the list uses `all`, replace it with the properties to animate. Remove `{name}` from the `transition`, or give every entry an easing that Android plays: a keyword such as `linear`, `cubic-bezier()` or `-exact-spring()`. One entry with another easing or property stops the whole list. Android animates `opacity`, `rotate`, `scale` and `translate`, except `opacity` on a box with a `gesture`, `opacity` and `rotate` on a photo that `transformDragFor` moves, and `translate` beside `transform-origin` on a box without a `transform` list. On such a photo, write the lengths of `translate` in px, not as a percentage."),
                 )
             }
             Gap::ListExit => (

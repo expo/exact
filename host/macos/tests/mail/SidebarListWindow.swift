@@ -1,5 +1,9 @@
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
+    let defaults = UserDefaults.standard
+    let keyName = "NSTableViewDefaultSizeMode"
+    defaults.set(2, forKey: keyName)
+    defer { defaults.removeObject(forKey: keyName) }
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
     guard let window, let host = sessionView, macCoreOffMain == expectsWorker else {
       fatalError("missing window or wrong engine")
@@ -261,6 +265,88 @@ extension ExactMacAppDelegate {
         - clip.contentInsets.bottom,
       "Trees below the fold")
 
+    func gestures() -> String {
+      let id = host.testIds.first { $0.value == "gestures" }?.key
+      return id.flatMap { host.snapshot?.text($0) } ?? ""
+    }
+    // Wait for the worker to finish the keyboard scroll before counting its events.
+    press("scheme")
+    until("keyboard scroll delivered") { darkScheme() }
+    let before = gestures()
+    check(before.contains("SE"), "missing keyboard scroll")
+    for (mode, height, icon, font): (Int, CGFloat, CGFloat, CGFloat) in [
+      (1, 25, 14, 11), (3, 40, 20, 15), (2, 32, 16, 13),
+    ] {
+      defaults.set(mode, forKey: keyName)
+      until("sidebar size \(mode)") {
+        let box = row(23).convert(row(23).bounds, to: clip)
+        return selects(23) && box.height == height
+          && box.minY >= clip.bounds.minY + clip.contentInsets.top
+          && box.maxY <= clip.bounds.maxY - clip.contentInsets.bottom
+      }
+      check(view("icon-23")?.bounds.height == icon, "symbol at size \(mode)")
+      let title = view("title-23") as? SceneTextView
+      check(title?.label?.font.pointSize == font, "title at size \(mode)")
+    }
+
+    press("scheme")
+    until("light again") { !darkScheme() }
+    check(gestures() == before, "resize sent a drag: \(before) to \(gestures())")
+
+    func travel() -> NSRect { row(22).convert(row(22).bounds, to: clip) }
+    func sample(_ mode: Int) {
+      defaults.set(mode, forKey: keyName)
+      host.needsLayout = true
+      host.layoutSubtreeIfNeeded()
+    }
+    func settle() {
+      var settled = false
+      DispatchQueue.main.async { settled = true }
+      until("queued reveals") { settled }
+    }
+    // Place the fixed-height link at the bottom, then grow the rows above it. The window must
+    // sample the new size while the worker still offers the scene of an action at the old size.
+    // A slow worker gets a longer head start on the next attempt.
+    var older = false
+    var lead = 0.01
+    while !older && lead < 10 {
+      key(.home, 115)
+      stamp += 2
+      send("t", 17)
+      until("Travel at the lower inset") {
+        selects(22) && travel().height == 52
+          && travel().maxY == clip.bounds.maxY - clip.contentInsets.bottom
+      }
+      let dark = darkScheme()
+      press("scheme")
+      if macCoreOffMain { Thread.sleep(forTimeInterval: lead) }
+      sample(3)
+      older = !macCoreOffMain || (darkScheme() != dark && row(23).frame.height == 32)
+      until("Travel after the rows above it grow") {
+        darkScheme() != dark && selects(22) && row(23).frame.height == 40
+          && travel().height == 52
+          && travel().maxY <= clip.bounds.maxY - clip.contentInsets.bottom
+      }
+      defaults.set(2, forKey: keyName)
+      until("medium again") { row(23).frame.height == 32 }
+      settle()
+      lead *= 4
+    }
+    check(older, "no scene at the old size after the window sampled the new one")
+
+    // An unset preference is Medium too.
+    key(.home, 115)
+    let top = clip.bounds.minY
+    let dark = darkScheme()
+    sample(0)
+    press("scheme")
+    until("an update at the default size") { darkScheme() != dark }
+    settle()
+    check(
+      clip.bounds.minY == top, "the default size moved the list from \(top) to \(clip.bounds.minY)")
+    down()
+    until("last row again") { selects(23) }
+
     // The action opens a sheet and leaves the destination in place.
     let offset = clip.bounds.minY
     down()
@@ -314,5 +400,11 @@ extension ExactMacAppDelegate {
     host.teardownForTermination()
     check(effects(host, .sidebar).isEmpty && effects(host, .selection).isEmpty, "retired list")
     check(!row(23).isAccessibilitySelected(), "retired selection")
+    host.needsLayout = false
+    defaults.set(1, forKey: keyName)
+    var woke: Bool?
+    DispatchQueue.main.async { woke = host.needsLayout }
+    until("retired preference") { woke != nil }
+    check(woke == false, "a sidebar preference woke the retired view")
   }
 }
