@@ -730,8 +730,8 @@ pub fn schema() -> ModuleSchema {
                 ),
                 limited(
                     Target::Windows,
-                    "ToastNotificationManager",
-                    vec!["local".into(), "dismiss".into()],
+                    "ToastNotificationManager, ITaskbarList3",
+                    vec!["local".into(), "dismiss".into(), "badge".into()],
                 ),
                 refused(Target::Tvos, "tvOS does not show interactive notification banners."),
             ],

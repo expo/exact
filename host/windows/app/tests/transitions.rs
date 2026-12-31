@@ -12,12 +12,7 @@ use support::{click, open, pixel, send};
 type Display = exact_windows::Display<Standard>;
 
 const RED: u32 = 0xff0000;
-const NONE: Held = Held {
-    control: false,
-    alt: false,
-    shift: false,
-    meta: false,
-};
+const NONE: Held = Held::NONE;
 /// How long the display of these tests shows a frame, in milliseconds.
 const FRAME: f64 = 10.;
 
@@ -345,6 +340,8 @@ fn a_press_and_the_pointer_follow_the_box() {
     send(&mut window.display, MouseMove(180, 60, NONE, Button::Up));
     assert_eq!(window.text("log"), "in ");
     window.press(110, 60);
+    send(&mut window.display, MouseMove(180, 60, NONE, Button::Up));
+    assert_eq!(window.text("log"), "in out in ");
     window.press(180, 60);
     // A person pressed on the last frame, and the next one came first.
     let targets = window.display.targets();
@@ -776,4 +773,45 @@ fn a_dialog_with_a_color_fades_whole() {
     window.wait(500.);
     let blue = pixel(&window.display, 200, 230) & 0xff;
     assert!(blue.abs_diff(behind / 2) <= 1, "{blue} over {behind}");
+}
+
+#[test]
+fn a_press_and_pointer_name_the_child_in_the_frame_that_was_pressed() {
+    let mut window = Window::open(
+        r##"component App:
+  state on = false
+  state log = ""
+  action turn:
+    on = !on
+  action down(e: PointerEvent):
+    log = `${log}down ${e.target} `
+  action hit(e: MouseEvent):
+    log = `${log}press ${e.target} `
+  view:
+    column width=400 height=400:
+      button aria-label="Card" id="card" width=300 height=120 padding=0 border-width=0 align-items="start" justify-content="start" pointerdown=down press=hit:
+        box id="handle" width=40 height=40 background-color="#ff0000" translate=(on ? "100px 0px" : "0px 0px") transition="translate 1s linear"
+      button "Turn" press=turn testId="turn"
+      text log testId="log"
+"##,
+    );
+    window.click("turn");
+    window.wait(500.);
+    assert_eq!(window.row(60, |c| c == RED), Some([50, 89]));
+    let targets = window.display.targets();
+    let queued = [MouseDown(60, 60, NONE), MouseUp(60, 60, NONE)].map(|i| targets.capture(i));
+    window.wait(500.);
+    assert_eq!(window.row(60, |c| c == RED), Some([100, 139]));
+    for message in queued {
+        assert!(window
+            .display
+            .deliver(message, |frame, _| Ok(frame))
+            .unwrap());
+    }
+    window.press(60, 60);
+    window.press(110, 60);
+    assert_eq!(
+        window.text("log"),
+        "down handle press handle down card press card down handle press handle "
+    );
 }

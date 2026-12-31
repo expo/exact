@@ -2,6 +2,8 @@
 use crate::{App, Plan, Standard};
 #[cfg(feature = "queries")]
 pub use exact_linux::live::Queries;
+#[cfg(any(feature = "taskbar-badge", feature = "reminders"))]
+pub use exact_windows::badge;
 #[cfg(all(windows, feature = "clipboard-rgba"))]
 pub use exact_windows::clipboard::write_rgba;
 #[cfg(feature = "login-item")]
@@ -152,7 +154,7 @@ fn link_page(
         }
         let mut grants = SessionGrants::default();
         for grant in &app.grants {
-            grants.allow_capability(grant);
+            grants.allow_manifest_line(grant);
         }
         let folder = folder(app);
         if let Some(artwork) = &mut page.artwork {

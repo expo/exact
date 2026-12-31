@@ -803,6 +803,11 @@ component App:
     check(&plan, [0xffffff80, 0x000000ff]);
     update(&mut plan, "rgba(1, 2, 3, .5)");
     check(&plan, [0x01020380; 2]);
+    update(
+        &mut plan,
+        "-exact-platform-color(ios systemTealColor, light-dark(#30b0c7, #40c8e0))",
+    );
+    check(&plan, [0x30b0c7ff, 0x40c8e0ff]);
     // A role has a pair on UIKit. One that follows the tint has none.
     update(&mut plan, "-exact-label");
     let links = emit_uikit(&plan, false, false, true, false).unwrap();
@@ -1029,6 +1034,7 @@ fn only_a_shrinking_text_or_a_replaceable_plan_selects_text_fit() {
         ("", false, false),
         (r#"white-space="nowrap""#, true, false),
         (r#"white-space="nowrap" text-fit="shrink 90%""#, true, true),
+        (r#"text-fit="shrink 90%""#, true, true),
     ] {
         let plan = contract::compile(&format!(
             "component App:\n  view:\n    text \"Wednesday\" {style}\n"
@@ -1474,5 +1480,21 @@ component App:
         let drawn = bound.replace(r#"role="tablist""#, r#"role="tablist" appearance="none""#);
         let plan = contract::compile(&drawn).unwrap();
         emit_uikit(&plan, true, false, true, false).unwrap();
+    }
+}
+
+#[test]
+fn only_timed_keyframes_link_the_session_clock() {
+    for (value, timed) in [("", false), ("1000", true), ("count", true)] {
+        let start = if value.is_empty() {
+            String::new()
+        } else {
+            format!(" -exact-animation-start-time={value}")
+        };
+        let plan = feedback_plan(&format!(r#"text "C" animation="breathe 1s"{start}"#));
+        assert_eq!(
+            crate::command::answer(&plan, "--has-animation-start"),
+            Some(timed)
+        );
     }
 }

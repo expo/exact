@@ -176,11 +176,7 @@ pub(super) fn tree(
                 (depth == shell_depth).then(|| crate::resource::quote(plan.str(row.name)))
             });
         for (n, arm) in region.arms.iter().enumerate() {
-            if !plan.baked_arm(arm)
-                || plan
-                    .route_arm(id as u32)
-                    .is_some_and(|selected| selected != n)
-            {
+            if !crate::regions::included(plan, None, Some(arm)) {
                 arms.push(None);
                 continue;
             }

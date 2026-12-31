@@ -677,6 +677,8 @@ owns_output() {
  [ "$resolved" = "${carrier_output-}" ] && return 0
  case "$resolved" in */app-code/*/cargo/) owns_session_product "$resolved" && return 0;; esac
  case "$resolved" in */rust-core/*) owns_session_product "$resolved" && return 0;; esac
+ # The builder of compiled app code holds a lock on each app's folder here.
+ case "$resolved" in "$guard_root/target/app-code-check/"?*/cargo/) return 0;; esac
  [ "${EXACT_HOURLY_NATIVE_CACHE-}" = 1 ] || return 1
  case "$resolved" in
   "$guard_root/target/skelios/"?*|"$guard_root/target/carrier/host/"*|\
