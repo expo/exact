@@ -16,7 +16,12 @@ class Looper {
     }
 }
 
-object SystemClock { fun elapsedRealtime() = 0L }
+object SystemClock {
+    var delayMs = 0L
+    fun uptimeMillis() = System.nanoTime() / 1_000_000 + delayMs
+    fun elapsedRealtime() = 0L
+    fun elapsedRealtimeNanos() = System.nanoTime() + 3_600_000_000_000L
+}
 
 class HandlerThread(name: String) {
     val looper = Looper()

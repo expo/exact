@@ -204,15 +204,6 @@ fn a_movie_through_generated_calls() {
     add_mute(&app);
     let muted = dir.path().join("muted");
     stage_package(&app, &muted);
-    run_staged(
-        &muted,
-        "exact.modules.exact_media.MovieSoundTestKt",
-        &[
-            activity_types(dir.path()),
-            tests().join("clip/MovieSoundTest.kt"),
-        ],
-    );
-    std::fs::remove_dir_all(dir.path().join("classes")).unwrap();
     let doubles = [
         tests().join("android-video"),
         tests().join("android-still/Views.kt"),
@@ -221,8 +212,17 @@ fn a_movie_through_generated_calls() {
         tests().join("android-still/Factory.kt"),
         tests().join("android-still/Reader.kt"),
         tests().join("../../barcode-scanner/tests/android/Json.kt"),
-        dir.path().join("Host.kt"),
+        activity_types(dir.path()),
     ];
+    let mut codecs = doubles.to_vec();
+    codecs.push(tests().join("clip/MovieSoundTest.kt"));
+    codecs.push(tests().join("clip/Codecs.kt"));
+    run_staged(
+        &muted,
+        "exact.modules.exact_media.MovieSoundTestKt",
+        &codecs,
+    );
+    std::fs::remove_dir_all(dir.path().join("classes")).unwrap();
     run_staged(&staged, "exact.modules.exact_media.VideoTestKt", &doubles);
 }
 

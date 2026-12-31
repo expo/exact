@@ -78,7 +78,9 @@ internal open class MovieTake(
     private var camera: CameraDevice? = null
     private var recorder: MovieRecorder? = null
     private var recording = false
-    private var ended = false
+    var ended = false
+        private set
+    var startMuted = false
 
     /** Why the take ended without a file. */
     @Volatile var failure: Throwable? = null
@@ -254,7 +256,7 @@ internal open class MovieTake(
     }
 
     protected open fun record(session: CameraCaptureSession, request: CaptureRequest) {
-        checkNotNull(recorder).start { session.setRepeatingRequest(request, null, thread) }
+        checkNotNull(recorder).start(startMuted) { session.setRepeatingRequest(request, null, thread) }
         recording = true
         opening?.resumeWith(Result.success(Unit))
         opening = null

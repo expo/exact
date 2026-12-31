@@ -13,7 +13,7 @@ internal class MovieRecorder(activity: Activity, thread: Handler, val end: () ->
     @Suppress("DEPRECATION")
     private val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(activity) else MediaRecorder()
     val surface get() = recorder.surface
-    fun start(pictures: () -> Unit) {
+    fun start(muted: Boolean, pictures: () -> Unit) {
         pictures()
         recorder.start()
     }

@@ -2951,10 +2951,14 @@ To mute a take on Android, import `setVideoRecordingMuted` from
 ```
 
 Bind them with `button "Mute" press=mute` and `button "Unmute" press=unmute`.
-To start quietly, call `setVideoRecordingMuted(muted=true)` immediately after
-`startVideoRecording()` in the same action.
+To start quietly on Android, call `setVideoRecordingMuted(muted=true)`
+immediately after `startVideoRecording()` in the same action. Android remembers
+the setting while the camera opens. A mute request after capture ends fails
+with `NotRecording`. You can still collect the file with `stopVideoRecording()`.
 
-The MP4 keeps one AAC track. Android keeps capturing while the recorder
+The MP4 keeps one AAC track. To keep earlier sound from bleeding into a mute,
+the recorder can silence about a tenth of a second before the tap.
+Android keeps capturing while the recorder
 writes silence, so the microphone privacy indicator stays on where available.
 Muting a take leaves other apps, system microphone settings and audio focus
 alone. Apps without a mute call keep using Android’s `MediaRecorder`.

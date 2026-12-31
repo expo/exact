@@ -12,8 +12,10 @@ import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.media.MediaRecorder
 import android.os.Handler
+import android.os.SystemClock
 import android.util.Size
 import android.view.Surface
+import exact.android.ExactCallFailure
 import exact.android.ExactModuleContext
 import java.io.File
 import java.nio.ByteBuffer
@@ -23,8 +25,13 @@ private const val RATE = 48_000
 private const val SECOND = 1_000_000L
 
 internal suspend fun VideoProvider.setVideoRecordingMuted(context: ExactModuleContext, muted: Boolean) {
-    val take = checkNotNull(current) { VideoProvider.NOT_RECORDING }
-    onThread { checkNotNull(take.activeRecorder) { VideoProvider.NOT_RECORDING }.mute(muted) }
+    fun inactive(): Nothing = throw ExactCallFailure("NotRecording", VideoProvider.NOT_RECORDING)
+    val take = current ?: inactive()
+    onThread {
+        if (take.ended) inactive()
+        val recorder = take.activeRecorder
+        if (recorder == null) take.startMuted = muted else recorder.mute(muted)
+    }
 }
 
 /** Both encoders run on the camera handler. Only the first picture waits for the AAC format. */
@@ -41,11 +48,15 @@ internal class MovieRecorder(
     private var sound = -1
     private var writing = false
     private var firstUs = -1L
+    private var originUs = 0L
+    private var latestUs = -1L
     private var limitUs = 0L
     private var frames = 0L
     private var read = 0L
     private val gate = MovieSound()
     private var pending = 0
+    private var cursor = 0
+    private var packetStart: Long? = null
     private var atFrame = 0L
     private val stamp = AudioTimestamp()
     private val pcm = ShortArray(1024)
@@ -73,18 +84,26 @@ internal class MovieRecorder(
         format.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
         format.setInteger(MediaFormat.KEY_BIT_RATE, 128_000)
         audio.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        val channels = AudioFormat.CHANNEL_IN_MONO
+        val encoding = AudioFormat.ENCODING_PCM_16BIT
+        val minimum = AudioRecord.getMinBufferSize(RATE, channels, encoding)
+        if (minimum <= 0) unavailable()
         microphone = AudioRecord(
-            MediaRecorder.AudioSource.CAMCORDER, RATE, AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT, RATE * 2 * 3,
+            MediaRecorder.AudioSource.CAMCORDER, RATE, channels, encoding, maxOf(minimum, RATE * 2 * 3),
         )
+        if (microphone.state != AudioRecord.STATE_INITIALIZED) unavailable()
         microphone.registerAudioRecordingCallback(answers, listener)
     }
 
-    fun start(pictures: () -> Unit) {
+    private fun unavailable(): Nothing =
+        throw ExactCallFailure("Unavailable", "Cannot record from this microphone at 48 kHz.")
+
+    fun start(muted: Boolean, pictures: () -> Unit) {
+        if (muted) gate.setMuted(true, Long.MIN_VALUE)
         video.start()
         audio.start()
         microphone.startRecording()
-        check(microphone.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+        if (microphone.recordingState != AudioRecord.RECORDSTATE_RECORDING) unavailable()
         pictures()
         thread.post(pump)
         thread.postDelayed(timeout, limitUs / 1000)
@@ -108,8 +127,9 @@ internal class MovieRecorder(
     }
 
     private var input = -1
-    private fun feed(): Boolean {
-        if (frames * SECOND / RATE >= limitUs) return false
+    private fun feed(finishing: Boolean = false): Boolean {
+        val remaining = limitUs * RATE / SECOND - frames
+        if (remaining <= 0) return false
         if (input < 0) input = audio.dequeueInputBuffer(0)
         if (input < 0) return false
         if (pending == 0) {
@@ -120,23 +140,33 @@ internal class MovieRecorder(
             val startNs = stamp.nanoTime + (read - stamp.framePosition) * 1_000_000_000L / RATE
             read += pending
             // Map the first sample to the picture clock. Small clock jitter must not splice the signal.
-            val offset = (startNs / 1000 - firstUs) * RATE / SECOND
+            val offset = (startNs / 1000 - originUs) * RATE / SECOND
             atFrame = if (timed && kotlin.math.abs(offset - frames) > RATE / 100) offset else frames
-            gate.silence(pcm, pending, if (timed) startNs else null)
+            packetStart = if (timed) startNs else null
+            cursor = -1
+        }
+        if (cursor < 0) {
+            val now = if (finishing) Long.MAX_VALUE else System.nanoTime()
+            if (!gate.silence(pcm, pending, packetStart, now)) return false
+            cursor = 0
         }
         val buffer = checkNotNull(audio.getInputBuffer(input))
         buffer.clear()
         val samples = buffer.order(java.nio.ByteOrder.nativeOrder()).asShortBuffer()
+        val room = minOf(remaining, samples.remaining().toLong()).toInt()
+        check(room > 0) { "Unavailable: AAC input cannot hold a sample" }
         val count: Int
         if (atFrame > frames) {
-            count = minOf(atFrame - frames, pcm.size.toLong()).toInt()
+            count = minOf(atFrame - frames, room.toLong()).toInt()
             repeat(count) { samples.put(0) }
         } else {
             val skip = minOf(frames - atFrame, pending.toLong()).toInt()
-            count = pending - skip
-            pending = 0
+            count = minOf(pending - skip, room)
+            samples.put(pcm, cursor + skip, count)
+            cursor += skip + count
+            pending -= skip + count
+            atFrame += skip + count
             if (count == 0) return true
-            samples.put(pcm, skip, count)
         }
         audio.queueInputBuffer(input, 0, count * 2, frames * SECOND / RATE, 0)
         frames += count
@@ -147,12 +177,13 @@ internal class MovieRecorder(
     private var held = -1
     private val first = MediaCodec.BufferInfo()
 
-    private fun drain(codec: MediaCodec, until: Long = 0) {
+    private fun drain(codec: MediaCodec, finishing: Boolean = false) {
+        var deadline = if (finishing) SystemClock.uptimeMillis() + 10_000 else 0L
         val picture = codec === video
         while (true) {
             if (picture && held >= 0 && !writing) return
-            if (until != 0L) check(System.nanoTime() < until) { "Unavailable: encoder did not finish" }
-            val index = codec.dequeueOutputBuffer(info, if (until == 0L) 0 else 10_000)
+            if (finishing) check(SystemClock.uptimeMillis() < deadline) { "Unavailable: encoder did not finish" }
+            val index = codec.dequeueOutputBuffer(info, if (finishing) 10_000 else 0)
             if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                 val track = muxer.addTrack(codec.outputFormat)
                 if (picture) pictures = track else sound = track
@@ -166,9 +197,17 @@ internal class MovieRecorder(
                 }
             } else if (index >= 0) {
                 if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
-                    if (picture && firstUs < 0) firstUs = info.presentationTimeUs
+                    if (picture && firstUs < 0) {
+                        firstUs = info.presentationTimeUs
+                        // Encoder surfaces normally use monotonic time. A sensor timestamp
+                        // ahead of that clock may include time spent asleep.
+                        val now = System.nanoTime() / 1000
+                        originUs = if (firstUs <= now) firstUs
+                        else firstUs - (SystemClock.elapsedRealtimeNanos() / 1000 - now)
+                    }
                     if (picture) info.presentationTimeUs -= firstUs
                     if (!writing) {
+                        check(picture && pictures >= 0)
                         held = index
                         first.set(info.offset, info.size, info.presentationTimeUs, info.flags)
                         return
@@ -176,7 +215,8 @@ internal class MovieRecorder(
                     write(codec, index, info)
                 } else codec.releaseOutputBuffer(index, false)
                 if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return
-            } else if (until == 0L) return
+            } else if (!finishing) return
+            if (finishing && index >= 0) deadline = SystemClock.uptimeMillis() + 10_000
         }
     }
 
@@ -184,31 +224,44 @@ internal class MovieRecorder(
         if (sample.presentationTimeUs in 0 until limitUs) {
             val track = if (codec === video) pictures else sound
             muxer.writeSampleData(track, checkNotNull(codec.getOutputBuffer(index)), sample)
+            latestUs = maxOf(latestUs, sample.presentationTimeUs)
         }
         codec.releaseOutputBuffer(index, false)
     }
 
     fun stop() {
         val stopUs = System.nanoTime() / 1000
-        val until = System.nanoTime() + 10_000_000_000L
         drain(video)
         check(firstUs >= 0) { "Unavailable: no picture" }
-        limitUs = minOf(limitUs, stopUs - firstUs)
+        limitUs = minOf(limitUs, maxOf(stopUs - originUs, latestUs + 1))
+        // A slow encoder may still be consuming a long queue. Time out only a stall.
+        var deadline = SystemClock.uptimeMillis() + 10_000
+        var emptySince: Long? = null
         while (true) {
-            check(System.nanoTime() < until) { "Unavailable: audio encoder did not finish" }
+            check(SystemClock.uptimeMillis() < deadline) { "Unavailable: audio encoder did not finish" }
             drain(audio)
             if (input < 0) input = audio.dequeueInputBuffer(10_000)
-            if (input >= 0 && (frames * SECOND / RATE >= limitUs || !feed())) break
+            if (input < 0) continue
+            if (frames >= limitUs * RATE / SECOND) break
+            if (feed(finishing = true)) {
+                deadline = SystemClock.uptimeMillis() + 10_000
+                emptySince = null
+            } else {
+                val now = SystemClock.uptimeMillis()
+                if (now - (emptySince ?: now) >= 100) break
+                if (emptySince == null) emptySince = now
+                Thread.sleep(2)
+            }
         }
         microphone.stop()
-        val duration = minOf(limitUs, frames * SECOND / RATE)
-        check(duration > 0) { "Unavailable: no sound" }
-        audio.queueInputBuffer(input, 0, 0, duration, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-        drain(audio, until)
-        check(writing) { "Unavailable: no sound" }
+        check(frames > 0) { "Unavailable: no sound" }
+        val duration = maxOf(latestUs + 1, frames * SECOND / RATE)
         limitUs = duration
+        audio.queueInputBuffer(input, 0, 0, duration, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+        drain(audio, finishing = true)
+        check(writing) { "Unavailable: no sound" }
         video.signalEndOfInputStream()
-        drain(video, until)
+        drain(video, finishing = true)
         // A zero-size end sample gives the last picture and AAC packet the same end time.
         info.set(0, 0, duration, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
         val empty = ByteBuffer.allocateDirect(0)
@@ -241,17 +294,21 @@ internal class MovieSound {
         changes.addLast(now)
     }
 
-    fun silence(samples: ShortArray, count: Int, start: Long?) {
+    // Keep the last four AAC frames editable. Encoder priming and overlapping
+    // windows can carry earlier sound into the first 80 ms of a mute.
+    fun silence(samples: ShortArray, count: Int, start: Long?, now: Long = Long.MAX_VALUE): Boolean {
         if (start == null || start <= latest) {
             if (silent || changes.isNotEmpty() || latest != Long.MIN_VALUE) samples.fill(0)
-            return
+            return true
         }
+        val through = start + ((count + 4 * 1024) * 1_000_000_000L + RATE - 1) / RATE
+        if (now < through) return false
         latest = start
         while (changes.isNotEmpty() && changes.first <= start) {
             silent = !silent
             changes.removeFirst()
         }
-        val end = start + (count * 1_000_000_000L + RATE - 1) / RATE
-        if (silent || changes.isNotEmpty() && changes.first < end) samples.fill(0)
+        if (silent || changes.isNotEmpty() && changes.first < through) samples.fill(0)
+        return true
     }
 }
