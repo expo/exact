@@ -572,19 +572,28 @@ test.each(engines)('%s: a block handle works in a dialog over an inert page and 
     await page.getByRole('button',{name:'Box'}).click();
     await caret(boxed,1);
     await handle.waitFor();
-    // The dialog redraws while the menu is open, and the menu stays.
+    // On the first frame with the moved block, a press beside it must hit the handle.
+    await boxed.evaluate(n=>n.addEventListener('input',()=>{
+      n.moved=new Promise(resolve=>requestAnimationFrame(()=>{
+        const button=document.querySelector('button[aria-label="Move block"]');
+        const box=button?.getBoundingClientRect();
+        const line=n.createValueRange(n.selectionStart,n.selectionEnd).getBoundingClientRect();
+        const hit=box&&document.elementFromPoint(box.x+box.width/2,line.y+line.height/2);
+        resolve([n.value,hit===button]);
+      }));
+    }));
+    const moved=()=>boxed.evaluate(n=>n.moved);
     await click(handle);
     await click(page.locator('[role=menuitem]',{hasText:'down'}));
-    expect(await boxed.evaluate(n=>n.value)).toBe('Second\n\nFirst');
+    expect(await moved()).toEqual(['Second\n\nFirst',true]);
     await page.getByText('Moved',{exact:true}).waitFor();
-    expect(await handle.isVisible()).toBe(true);
     // Dragged over the first block again.
     const from=await handle.boundingBox(),top=await boxed.boundingBox();
     await page.mouse.move(from.x+12,from.y+12);
     await page.mouse.down();
     await page.mouse.move(from.x+40,top.y+3,{steps:8});
     await page.mouse.up();
-    expect(await boxed.evaluate(n=>n.value)).toBe('First\n\nSecond');
+    expect(await moved()).toEqual(['First\n\nSecond',true]);
     await caret(boxed,1);
     const heard=await page.getByTestId('heard').textContent();
     await tab(['Tab','Move block'],['Shift+Tab','Boxed'],['Tab','Move block'],['ArrowDown',null]);

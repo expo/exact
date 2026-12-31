@@ -46,6 +46,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         ],
         "face-tracking" => {
             let mut files = apple!("face-tracking", "ios");
+            files.push(("macos/Provider.swift".into(), include_str!("install/face-tracking/Mac.swift").into()));
             macro_rules! adapter {
                 ($path:literal) => {
                     (concat!("android/", $path).into(), include_str!(concat!("../../../examples/face-tracking/", $path)).into())

@@ -86,12 +86,6 @@ pub(crate) fn collection_product(
         dir,
         exact_apple_tool::build::app_code::Host::Macos,
     )?;
-    if let Some((lang, _)) = langs.first() {
-        return Err(format!(
-            "Use {} in a standalone app without collections.",
-            lang.file_name()
-        ));
-    }
     let collection = &compiled.plan;
     let plan = collection.plan();
     let Some(account) = account_origin::select(dir, collection)? else {
@@ -122,9 +116,15 @@ pub(crate) fn collection_product(
     reject_if!(selected.multi_window && selected.window_name =>
         "The windows of the macOS account collection `{name}` have no name to read. Remove `exactPage().name`.");
     let actor = !manifest.data_actor().is_empty();
+    let has_non_code_source = if !langs.is_empty() {
+        let own = exact_apple_tool::build::app_code::sources(dir)?;
+        exact_core_plan::app_source_names(plan).any(|source| !own.iter().any(|name| name == source))
+    } else {
+        selected.archive_plan.ibex_carrier
+    };
     reject_if!(actor && selected.multi_window =>
         "An account dataActor requires a single window. Remove dataActor or the links and actions that open other windows.");
-    reject_if!(!actor && (dir.join("app.ts").exists() || selected.archive_plan.ibex_carrier) =>
+    reject_if!(!actor && (dir.join("app.ts").exists() || has_non_code_source) =>
         "Declare dataActor in app.json for a single-window macOS account development build or remove app.ts and its calls.");
     reject_if!(contract::delivery_file(dir).exists()
         || config.store

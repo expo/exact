@@ -1299,7 +1299,6 @@ pub fn run_desktop_session(
                 build_host,
                 &ref_manifest,
                 &["makeItems".to_owned()],
-                false,
             )
             .expect_err(&format!("{lang} should be refused on {}", build_host.id()));
             assert_eq!(got, expected_refusal);
@@ -1325,4 +1324,106 @@ pub fn run_desktop_session(
             Err(why) => eprintln!("desktop suite skipping {lang} (compiler unavailable): {why}"),
         }
     }
+}
+
+/// Runs `app.rs` beside a second Rust `Calls` provider (representing `rust.module.package`
+/// queries) in one headless desktop session on both Linux and Windows (LLP 1279).
+pub(crate) fn run_queries_combine(build_host: BuildHost, label: &str) {
+    struct CombinedCalls {
+        app_code: AppCode,
+    }
+
+    impl std::panic::UnwindSafe for CombinedCalls {}
+
+    impl Calls for CombinedCalls {
+        fn cancellable() -> bool {
+            true
+        }
+
+        fn cancel(&mut self, key: u64) {
+            self.app_code.cancel(key);
+        }
+
+        fn call_bytes(
+            &mut self,
+            source: &str,
+            args: &[u8],
+            answer: crate::exact_linux::Answer,
+        ) -> Option<crate::exact_linux::Answer> {
+            self.app_code.call_bytes(source, args, answer)
+        }
+
+        fn poll(&mut self) {
+            self.app_code.poll();
+        }
+
+        fn call(
+            &mut self,
+            source: &str,
+            _args: &[exact_plan::Value],
+            answer: crate::exact_linux::Answer,
+        ) {
+            if source == "fromQuery" {
+                answer.give(Ok(exact_plan::Value::from("query:ok")));
+            } else {
+                answer.give(Err(format!("unexpected source {source}")));
+            }
+        }
+    }
+
+    let work = tempfile::tempdir().unwrap();
+    let app_dir = work.path().join("app");
+    std::fs::create_dir_all(&app_dir).unwrap();
+    let manifest =
+        serde_json::json!({ "app": { "id": format!("dev.exact.{label}.combo"), "name": "Combo" } });
+    let contract_src = r#"component App:
+  resource a = fromRs() as shape string else empty()
+  resource b = fromQuery() as shape string else empty()
+  view:
+    column:
+      text `${a}|${b}` testId="combo"
+"#;
+    std::fs::write(app_dir.join("app.json"), manifest.to_string()).unwrap();
+    std::fs::write(app_dir.join("app.contract"), contract_src).unwrap();
+    std::fs::write(
+        app_dir.join("app.rs"),
+        r#"use exact_app::Error;
+#[derive(Default)]
+struct ComboApp;
+exact_app::export!(ComboApp: fromRs);
+impl ComboApp {
+    async fn from_rs(&self) -> Result<String, Error> { Ok("rs:ok".into()) }
+}
+"#,
+    )
+    .unwrap();
+    let plan = contract::compile(contract_src).unwrap();
+    let plans = contract::app_code_plans(&app_dir, None, Some(label)).unwrap();
+    let lib_name = if cfg!(windows) {
+        "exact_app_code.dll"
+    } else {
+        "libexact_app_code.so"
+    };
+    let lib_path = work.path().join(lib_name);
+    build_shared(
+        &app_dir,
+        &workspace_root(),
+        &work.path().join("build-rs"),
+        build_host,
+        exact_toolchain_api::TARGET,
+        &manifest,
+        Some(&plans),
+        false,
+        &lib_path,
+    )
+    .unwrap();
+    let app_code = AppCode::open_file(&lib_path, None, &plan, false).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let mut host = Host::boot(plan, "/", CombinedCalls { app_code }, (), (800, 600)).unwrap();
+    host.wake_with(Box::new(move || {
+        let _ = tx.send(());
+    }));
+    wait_until(&mut host, &rx, "app.rs + Rust query", |h| {
+        text_of(h, "combo").as_deref() == Some("rs:ok|query:ok")
+    });
 }

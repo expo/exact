@@ -638,14 +638,21 @@ impl Drawing {
     }
 }
 
-/// AppKit's scene has the number of a background's colour in the place of the light one, and both forms of
-/// any other colour of the platform's.
+/// AppKit's scene has the number of the colour of a background, and of a text in a selection, in the place of
+/// the light one. It has both forms of any other colour of the platform's.
 #[cfg(all(exact_host_appkit, exact_no_scene_colours))]
 fn roles(s: &Snapshot, node: u32) -> Roles {
-    let paint = s.row::<Paint>(node).map(|(paint, _)| paint);
-    let ground = paint.filter(|it| (it.background_light | it.background_dark) & 255 == 0);
+    let role = |[light, dark]: [u32; 2]| match (light | dark) & 255 {
+        0 => (light >> 8) as u8,
+        _ => 0,
+    };
+    let paint = s.row::<Paint>(node);
+    let paint = paint.map(|(it, _)| [it.background_light, it.background_dark]);
+    let text = s.row::<TextColour>(node);
+    let text = text.map(|(it, _)| [it.light, it.dark]);
     Roles {
-        background: ground.map_or(0, |it| (it.background_light >> 8) as u8),
+        background: paint.map_or(0, role),
+        text: text.map_or(0, role),
         ..Roles::default()
     }
 }
@@ -743,7 +750,25 @@ fn layer(_: &Snapshot, _: u32) -> bool {
 /// Whether the node and what is in it have no boxes. The layout gives none to the shapes of an
 /// `svg` either, and those are drawn.
 fn hidden(s: &Snapshot, node: u32) -> bool {
-    s.display_none(node) && whole_vector(s, node).is_none()
+    s.display_none(node) && whole_vector(s, node).is_none() || in_menu_bar(s, node)
+}
+
+/// Whether AppKit shows the button in the menu bar, and so no window does.
+#[cfg(all(exact_native, exact_host_appkit))]
+fn in_menu_bar(s: &Snapshot, node: u32) -> bool {
+    let spec = s
+        .row::<exact_scene::MenuCommand>(node)
+        .map(|(_, spec)| spec);
+    let place = spec.and_then(|spec| {
+        let (length, rest) = spec.split_once(':')?;
+        rest.get(..length.parse().ok()?)
+    });
+    place.is_some_and(|place| place.trim() == "status")
+}
+
+#[cfg(not(all(exact_native, exact_host_appkit)))]
+fn in_menu_bar(_: &Snapshot, _: u32) -> bool {
+    false
 }
 
 /// What the node shows that is not drawn.

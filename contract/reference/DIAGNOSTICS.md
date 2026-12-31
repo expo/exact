@@ -10627,7 +10627,7 @@ Read the full message for this ID in the compiler output for your program.
 ### `contract-typescript-unsupported`
 
 ```text
-The watch entry cannot run `app.ts` to answer `…`. Move this call to the phone or use Contract state or bundled data on the watch.
+The watch entry cannot run `app.ts` to answer `…`. Export it from `watchos.ts` or use Contract state or bundled data on the watch.
 The … entry does not support TypeScript data modules. Build the main app without `--entry` to use `app.ts`.
 ```
 
@@ -11118,7 +11118,7 @@ Read the full message for this ID in the compiler output for your program.
 
 ```text
 /dataActor: Declare `…` as an app source in Contract and export it from app.ts.
-/dataActor: Remove dataActor from app.json, or move its sources to app.ts; a data actor cannot use app.rs.
+/dataActor: Remove dataActor from app.json, or move its sources to app.ts; a data actor is for app.ts (… keeps its own state).
 /dataActor: Remove dataActor or use runtime rendering. A session actor cannot run during render=build.
 /dataActor: `…` needs a foreground session. Use a separate background handler.
 Call subscribePush() from @exact/notifications or remove quiet_push_when_shown from app.json.

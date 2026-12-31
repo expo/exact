@@ -475,7 +475,7 @@ fn detect_all_allows_multiple_compiled_files_and_refuses_duplicate_sources() {
 }
 
 #[test]
-fn check_desktop_refuses_unsupported_combinations_and_names_the_file() {
+fn app_code_combines_on_the_desktop_and_a_source_without_an_owner_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     let sources = vec!["notes".to_owned(), "addNote".to_owned()];
@@ -483,47 +483,31 @@ fn check_desktop_refuses_unsupported_combinations_and_names_the_file() {
     fs::write(app.join("app.rs"), APP).unwrap();
 
     for host in [Host::Linux, Host::Windows] {
-        let info = check_desktop(app, host, &empty_manifest, &sources, false)
+        let info = check_desktop(app, host, &empty_manifest, &sources)
             .unwrap()
             .unwrap();
         assert!(info.used);
         assert_eq!(info.owned, ["notes", "addNote"]);
         assert!(info.script_sources.is_empty());
 
-        let coll = check_desktop(app, host, &empty_manifest, &sources, true).unwrap_err();
-        assert!(
-            coll.contains("app.rs") && coll.contains("collection"),
-            "{coll}"
-        );
-
         fs::write(app.join("delivery.json"), "{}").unwrap();
-        let del = check_desktop(app, host, &empty_manifest, &sources, false).unwrap_err();
-        assert!(
-            del.contains("app.rs") && del.contains("delivery.json"),
-            "{del}"
-        );
+        for manifest in [
+            empty_manifest.clone(),
+            serde_json::json!({"rust":{"module":{"package":"notes-logic"}}}),
+            serde_json::json!({"dataActor":{"sources":["notes"]}}),
+        ] {
+            let beside = check_desktop(app, host, &manifest, &sources)
+                .unwrap()
+                .unwrap();
+            assert_eq!(beside.owned, ["notes", "addNote"], "{manifest}");
+        }
         fs::remove_file(app.join("delivery.json")).unwrap();
-
-        let rust_pkg = serde_json::json!({"rust":{"module":{"package":"notes-logic"}}});
-        let legacy = check_desktop(app, host, &rust_pkg, &sources, false).unwrap_err();
-        assert!(
-            legacy.contains("app.rs") && legacy.contains("rust.module.package"),
-            "{legacy}"
-        );
-
-        let actor = serde_json::json!({"dataActor":{"sources":["notes"]}});
-        let actor_err = check_desktop(app, host, &actor, &sources, false).unwrap_err();
-        assert!(
-            actor_err.contains("app.rs") && actor_err.contains("dataActor"),
-            "{actor_err}"
-        );
 
         let missing = check_desktop(
             app,
             host,
             &empty_manifest,
             &["notes".to_owned(), "other".to_owned()],
-            false,
         )
         .unwrap_err();
         assert!(
@@ -538,7 +522,7 @@ fn check_desktop_refuses_unsupported_combinations_and_names_the_file() {
         "host": { "linux": { "store": { "adapter": "fieldbook", "version": 1, "sources": ["listNotes"] } } }
     });
     let split_sources = vec!["listNotes".to_owned(), "notes".to_owned()];
-    let store_ok = check_desktop(app, Host::Linux, &store, &split_sources, false)
+    let store_ok = check_desktop(app, Host::Linux, &store, &split_sources)
         .unwrap()
         .unwrap();
     assert_eq!(store_ok.owned, vec!["notes".to_owned()]);
@@ -547,7 +531,7 @@ fn check_desktop_refuses_unsupported_combinations_and_names_the_file() {
     let overlap_store = serde_json::json!({
         "host": { "linux": { "store": { "adapter": "fieldbook", "version": 1, "sources": ["notes"] } } }
     });
-    let overlap_err = check_desktop(app, Host::Linux, &overlap_store, &sources, false).unwrap_err();
+    let overlap_err = check_desktop(app, Host::Linux, &overlap_store, &sources).unwrap_err();
     assert!(
         overlap_err.contains("app.rs")
             && overlap_err.contains("host.linux.store")
@@ -556,20 +540,9 @@ fn check_desktop_refuses_unsupported_combinations_and_names_the_file() {
     );
 
     let updates = serde_json::json!({"host":{"linux":{"updates":{"url":"https://a.test"}}}});
-    let upd_err = check_desktop(app, Host::Linux, &updates, &sources, false).unwrap_err();
-    assert!(
-        upd_err.contains("app.rs") && upd_err.contains("host.linux.updates"),
-        "{upd_err}"
-    );
-
-    // Non-Rust file names app.c in every refusal.
-    fs::remove_file(app.join("app.rs")).unwrap();
-    fs::write(app.join("app.c"), APP_C).unwrap();
-    let coll_c = check_desktop(app, Host::Windows, &empty_manifest, &sources, true).unwrap_err();
-    assert!(
-        coll_c.contains("app.c") && coll_c.contains("collection"),
-        "{coll_c}"
-    );
+    assert!(check_desktop(app, Host::Linux, &updates, &sources)
+        .unwrap()
+        .is_some());
 }
 
 #[test]

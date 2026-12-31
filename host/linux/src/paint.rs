@@ -71,7 +71,7 @@ pub(crate) use slider::slider_track;
 pub use slider::Suggestions;
 #[cfg(feature = "drawn-elsewhere")]
 use solid::hide;
-use solid::{boxed, corners, solid};
+use solid::{boxed, corners, has_own_box, solid};
 pub(crate) use words::field_value;
 #[cfg(test)]
 use words::wrapped_for_paint;
@@ -875,7 +875,7 @@ fn node<'scene, const HARDWARE: bool>(
         }
         if cfg!(feature = "smooth-pictures") && picture.is_some() && widths == [0; 4] {
             background = paint.background_light;
-        } else if moving && !(clips && kind.drawn_by_role()) {
+        } else if moving && !(clips && has_own_box(kind)) {
             #[cfg(feature = "drawn-elsewhere")]
             if hides {
                 hide::<HARDWARE>(&mut out.frame, (rect, radii), from.clip, batch, native);
