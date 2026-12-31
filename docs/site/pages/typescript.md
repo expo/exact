@@ -278,6 +278,15 @@ Name `latest` in `dataActor.sources`. The socket is the one of the web, with its
 - Without a grant for the origin, the socket fires `error` and `close`, and nothing leaves the device. The `message` of the `error` event names the grant to add.
 - Everything that discards the client closes its sockets with code 1000, and no handler runs for what arrives later. The system can close a socket while the app is suspended. Its `close` event then runs when the app returns.
 
+On iOS, macOS and Linux, each connection checks every address returned for the server name, including when you reconnect. If any address falls outside your grants, the socket fires `error` and then `close`. Read `event.message` in `onerror` for the reason. The connection uses a checked address and keeps the server name for TLS and the `Host` header.
+
+If the feed above runs on your local network, grant its private address as well as its name. For a feed that can move between devices on that network, use these two lines in `app.ts` instead of the single grant above.
+
+```ts
+export const grants = `net.websocket wss://feed.example.com
+net.websocket local-network`
+```
+
 In a function that `dataActor` does not name, `new WebSocket` throws a `ReferenceError`. To show a feed without code of your own, [declare the socket](../../@main/contract/reference/docs/recipes/socket-ticket.md) in `app.json`.
 
 **With a host login**, the host adds the bearer to the WebSocket handshake when the socket matches the issuer’s host, port and security scheme. For example, an issuer of `https://chat.example.com` matches `wss://chat.example.com`. Another granted origin gets no token. If a message echoes the bearer, the host disconnects before the script sees it. A refresh leaves open sockets alone. A new connection uses the current token. Signing in, signing out or switching accounts ends the actor and all its subscriptions.

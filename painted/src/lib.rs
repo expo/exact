@@ -750,6 +750,8 @@ pub const POSED: &str = "a box that a transform moves";
 pub const RUN: &str = "the background or border of a run of text";
 /// [`Drawing::unread`] of what a view of its own shows.
 pub const VIEWS: [&str; 4] = ["a canvas", "a native view", "a web view", "a video"];
+/// [`Drawing::unread`] of such a view when the page draws its box, and the host what is in the box.
+pub const FRAMED: &str = "what a view shows in its box";
 
 fn unread(s: &Snapshot, part: Part, node: u32, kind: Kind, held: bool) -> Option<&'static str> {
     match kind {

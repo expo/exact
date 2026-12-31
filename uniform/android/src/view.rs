@@ -987,10 +987,15 @@ impl View {
         self.update(node, &mut surface, look, size, at);
         let scrolled = self.scrolled(look.scale);
         let mut busy = false;
-        if self.roots.contains_key(&node) || reaches(surface.extent, at, size) {
-            if !self.roots.contains_key(&node) {
-                surface.tiles.look_at(window(surface.extent, at, size));
-            }
+        let root = self.roots.contains_key(&node);
+        if root || reaches(surface.extent, at, size) {
+            // The surface of a dialog can have been that of a box that moved, which looks elsewhere.
+            let corner = if root {
+                [0; 2]
+            } else {
+                window(surface.extent, at, size)
+            };
+            surface.tiles.look_at(corner);
             let (wanted, more) = surface.draw(&mut self.gpu, size, ground, scrolled);
             self.ask(&mut surface, wanted);
             busy = more || !surface.asked.is_empty();

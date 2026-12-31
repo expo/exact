@@ -57,13 +57,20 @@ fn always_none(value: &Expr) -> bool {
     }
 }
 
-/// `::placeholder`'s `color` (LLP 1104 D3) colours a text field's
-/// placeholder, and only a text field has one.
-pub(crate) fn placeholder_refusal(name: &str, tag: &str, control: Option<&str>) -> Option<String> {
-    let field = control == Some("field") || tag == "textarea";
-    (name.starts_with("::placeholder ") && !field).then(|| {
-        let what = control.filter(|_| tag == "input").map_or(format!("`{tag}`"), |c| format!("an `input` of type `{c}`"));
-        format!("`::placeholder` styles a text field's hint. Use a text `input` or a `textarea`. {what} has no placeholder")
+/// `::placeholder` (LLP 1104 D3) styles a text field's placeholder, and only a text field has one.
+pub(crate) fn placeholder_refusal(name: &str, tag: &str, attrs: &[Attr]) -> Option<String> {
+    let has_hint = tag == "textarea" || field(tag, attrs);
+    (name.starts_with("::placeholder ") && !has_hint).then(|| {
+        let kind = attrs.iter().rev().find_map(|a| match &a.value {
+            Expr::Str(kind, _) if tag == "input" && a.name == "type" => Some(kind),
+            _ => None,
+        });
+        let what = match kind {
+            Some(kind) => format!("`input type=\"{kind}\"`"),
+            None if tag == "input" => "an `input` that can be another control".into(),
+            None => format!("`{tag}`"),
+        };
+        format!("`::placeholder` styles a text field's hint, and {what} has none. Remove the block, or use a text `input` or a `textarea`")
     })
 }
 
