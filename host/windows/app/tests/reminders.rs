@@ -682,10 +682,11 @@ fn windows_shows_reminders_of_a_closed_app_and_the_next_start_repeats_none() {
     drop(page);
     pc.rest();
     // The computer is off for three mornings.
-    pc.off_until(NOW + 4 * DAY);
+    let evening = NOW + 4 * DAY + 10 * HOUR;
+    pc.off_until(evening);
     let mut page = pc.open(data.path());
     pc.until("overdue reminder", |pc| pc.log.len() == 3);
-    assert_eq!(pc.get(|pc| pc.log[2].clone()), named("walk", NOW + 4 * DAY));
+    assert_eq!(pc.get(|pc| pc.log[2].clone()), named("walk", evening));
     pc.until("the next month", |pc| pc.waiting.len() == 30);
     // This run cancels what an earlier one set.
     click(&mut page.display, "clear");
