@@ -481,6 +481,8 @@ pub(crate) fn check_component_expanded(
                 types,
                 sink,
             );
+            crate::calls::refine(c, &mut ct, types, &handlers);
+            share_captures(c, &mut ct);
             refuse(&miscounted[seen..], &ct, sink);
             settle(&mut ct, sink);
             if ct.slots == slots {

@@ -870,9 +870,10 @@ component Row(onDone: action):
     );
 }
 
-/// The handler of a `select` can type the subject of the `match` that owns a row's task.
+/// A `match` that holds a `select` is read again once its subject has a type. The task of a row
+/// in it then types its callback, and the callback types the action it calls.
 #[test]
-fn framed_task_takes_a_capture_that_a_select_types_late() {
+fn framed_task_takes_a_capture_from_a_match_typed_late() {
     let src = r#"type Deck = { id: Id<Deck> }
 component App:
   state deck = parseId<Deck>("a")
@@ -906,10 +907,13 @@ component Row(onDone: action):
   view:
     text (done ? "ok" : "-")
 "#;
-    let mut r = boot(contract::compile(src).unwrap()).unwrap();
-    let go = find_by_test_id(&r, "go").unwrap();
-    r.dispatch(go, Event::Press).unwrap();
-    assert_eq!(texts(&r, ["kept"]), [Some("".into())]);
-    r.advance(50.).unwrap();
-    assert_eq!(texts(&r, ["kept"]), [Some("a".into())]);
+    let untyped = src.replace("keep(id: Id<Deck>)", "keep(id)");
+    for src in [src, &untyped] {
+        let mut r = boot(contract::compile(src).unwrap()).unwrap();
+        let go = find_by_test_id(&r, "go").unwrap();
+        r.dispatch(go, Event::Press).unwrap();
+        assert_eq!(texts(&r, ["kept"]), [Some("".into())]);
+        r.advance(50.).unwrap();
+        assert_eq!(texts(&r, ["kept"]), [Some("a".into())]);
+    }
 }
