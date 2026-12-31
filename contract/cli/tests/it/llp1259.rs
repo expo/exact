@@ -1032,25 +1032,90 @@ const LIST_MENU: &str = r#"component App:
 
 #[test]
 fn list_menu_binds_the_opening_separately_from_selection() {
-    let source = LIST_MENU
-        .replace("  state on", "  state targets: string[] = []\n  state on")
-        .replace("column role=", "column bind=targets role=")
-        .replace(
-            "button \"Archive\"",
-            "button `Archive ${targets.length}` disabled=(targets.length == 0)",
-        );
-    let plan = contract::compile(&source).unwrap();
+    let bind = |menu: &str| {
+        menu.replace("  state on", "  state targets: string[] = []\n  state on")
+            .replace("column role=", "column bind=targets role=")
+            .replace(" -exact-menu=\"edit\"", "")
+    };
+    let button = r#"button "Archive" press=archive"#;
+    let item = "button `Archive ${targets.length}` disabled=(targets.length == 0) press=archive";
+    let menu = bind(LIST_MENU);
+    let source = menu.replace(button, item);
+    let shared = format!("{item}\n        button \"Delete\" press=archive -exact-menu=\"edit\" aria-keyshortcuts=\"Meta+D\"");
+    let plan = contract::compile(&menu.replace(button, &shared)).unwrap();
     for host in ["macos", "ios"] {
         contract::check_plan_target(&plan, host, None, std::path::Path::new("app.contract"))
             .unwrap();
     }
-    for bad in [
-        source.replace("bind=targets", "bind=selected"),
-        source.replace("bind=targets", "bind=on"),
-        source.replace("contextPopover=\"actions\"", ""),
+    let edit = format!("{button} -exact-menu=\"edit\"");
+    let gated = menu.replace("  state on", "  derive count = targets.length\n  state on");
+    let indirect = menu.replace(
+        "      column bind=",
+        "      let count = targets.length\n      column bind=",
+    );
+    let wrapped = |guard: &str| {
+        menu.replace(
+            "      column bind=",
+            &format!("      {guard}:\n        column bind="),
+        )
+        .replace(button, &format!("  {edit}"))
+    };
+    let swipe = bind(&shared_swipe()).replace("disabled=on", "disabled=(targets.length > 1)");
+    let (list, actions) = source.split_once("      column bind=").unwrap();
+    let panel = list
+        .split_once("  view:")
+        .unwrap()
+        .0
+        .replace("component App:", "component Panel:");
+    let separate = format!("{list}      if on:\n        Panel()\n{panel}  view:\n    column:\n      column bind={actions}");
+    let second = source
+        .split_once("    column:\n")
+        .unwrap()
+        .1
+        .replace("actions", "other")
+        .replace("words", "notes")
+        .replace("bind=selected", "bind=noted");
+    let two = source.replace("  state on", "  state noted: string[] = []\n  state on") + &second;
+    for (bad, reason) in [
+        (menu.replace(button, &format!("{item} -exact-menu=\"edit\"")), "-exact-menu"),
+        (menu.replace(button, &format!("{item} aria-keyshortcuts=\"Meta+G\"")), "aria-keyshortcuts"),
+        (menu.replace(button, &format!("{item} aria-hidden=false")), "aria-hidden"),
+        (gated.replace(button, &format!("if count > 0:\n          {edit}")), "-exact-menu"),
+        (indirect.replace(button, &format!("{edit} disabled=(count == 0)")), "-exact-menu"),
+        (source.replace("      list id=", "      button \"More\" popovertarget=\"actions\" -exact-menu=\"view\"\n      list id="), "popovertarget"),
+        (wrapped("fieldset disabled=(targets.length == 0)"), "-exact-menu"),
+        (wrapped("if targets.length == 1"), "-exact-menu"),
+        (swipe, "SwipeActions"),
+        (
+            source.replace("bind=targets", "bind=selected"),
+            "separate states",
+        ),
+        (source.replace("bind=targets", "bind=on"), "string[]"),
+        (
+            source.replace("contextPopover=\"actions\"", ""),
+            "contextPopover",
+        ),
+        (
+            source.replace("targets: string[]", "targets: string[4]"),
+            "string[]",
+        ),
+        (
+            source.replace("targets: string[] = []", "targets: string[] = [] persist"),
+            "persist",
+        ),
+        (
+            source.replace("targets: string[] = []", "targets: string[] = [] restore"),
+            "restore",
+        ),
+        (source.replace("press=archive", ""), "ListActionEvent"),
+        (two, "own"),
+        (separate, "cannot reach"),
     ] {
-        let error = contract::compile(&bad).unwrap_err();
-        assert!(error.message.contains("bind"), "{error}");
+        let error = contract::compile(&bad).err().expect(reason);
+        assert!(
+            error.message.contains("bind") && error.message.contains(reason),
+            "{error}"
+        );
     }
 }
 

@@ -17,6 +17,8 @@ component App:
     saved = "*"
   action archive(e: ListActionEvent):
     saved = e.keys.slice(0, 4).join(",")
+  action rename(e: ListActionEvent):
+    saved = e.keys.slice(0, 1).join(",")
   action ask(e: ListActionEvent):
     pending = e.keys.slice(0, 4)
     requests = requests + 1
@@ -39,7 +41,7 @@ component App:
         button "Save" disabled=locked press=archive popovertarget="actions" popovertargetaction="hide"
         button "Hidden" aria-hidden=true press=archive popovertarget="actions" popovertargetaction="hide"
         if targets.length == 1:
-          button "Rename" press=mark popovertarget="actions" popovertargetaction="hide"
+          button "Rename" press=rename popovertarget="actions" popovertargetaction="hide"
         button (targets.length > 1 ? `Clear ${targets.length} Items` : "Clear all") disabled=(targets.length > 1) press=clear popovertarget="actions" popovertargetaction="hide"
         button "Details" press=archive disabled=locked commandfor="info" command="show-modal"
         button "More" popovertarget="more"

@@ -29,13 +29,14 @@ component App:
       button "More" popovertarget="note-menu" -exact-menu="view"
       column id="card-menu" bind=targets role="menu" popover="auto":
         column role="group":
-          button (targets.length > 1 ? `Archive ${targets.length} Items` : "Archive") press=archive testId="archive" -exact-menu="edit" aria-keyshortcuts="Meta+E"
+          button (targets.length > 1 ? `Archive ${targets.length} Items` : "Archive") disabled=(targets.length == 0) press=archive
+          button "File" press=archive testId="archive" -exact-menu="edit" aria-keyshortcuts="Meta+E f"
         button "Copy Cards" press=copyCards aria-keyshortcuts="Meta+C"
         button "Cut Cards" press=take aria-keyshortcuts="Meta+X"
         if targets.length == 1:
           button "Rename" press=take
         if !busy:
-          button "Flag" disabled=(targets.length > 1) press=archive aria-keyshortcuts="f"
+          button "Flag" disabled=(targets.length > 1) press=archive
       column id="note-menu" role="menu" popover="auto":
         button "Copy Note" press=copyCards aria-keyshortcuts="Meta+C" disabled=(noted.join(",") == "Y")
         button "Remove" press=remove -exact-menu="edit" aria-keyshortcuts="Meta+E"

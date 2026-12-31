@@ -756,7 +756,7 @@ impl Lowerer<'_> {
             .list_actions
             .targets
             .values()
-            .any(|&target| target == slot)
+            .any(|menu| menu.state == slot)
         {
             return err("lower-attr-type", "Use separate states for list `bind` and menu `bind` so opening the menu preserves selection.", a.span);
         }

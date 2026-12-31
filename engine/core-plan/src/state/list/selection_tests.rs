@@ -1267,15 +1267,54 @@ fn list_menu_projects_keys_before_press_and_keeps_its_private_capture() {
 }
 
 #[test]
+fn list_menu_belongs_to_its_component() {
+    let mut s = selection_session(
+        r#"component App:
+  view:
+    column:
+      for name in ["x", "y"] key=name:
+        Deck(name=name)
+component Deck(name: string):
+  state selected: string[] = []
+  state targets: string[] = []
+  state saved = ""
+  action archive(e: ListActionEvent):
+    saved = e.keys.join(",")
+  view:
+    column:
+      text saved testId=`saved-${name}-${saved}`
+      column id="actions" role="menu" popover="auto" bind=targets:
+        button "Archive" press=archive testId=`archive-${name}-${targets.join(",")}`
+      list virtualized=true bind=selected contextPopover="actions" height=60:
+        for id in ["A", "B", "C"] key=id:
+          button id height=20 testId=`${name}-${id}`
+"#,
+    );
+    select_row(&mut s, "x-A", 0);
+    select_row(&mut s, "x-B", 1);
+    open_menu(&mut s, "x-B");
+    open_menu(&mut s, "y-C");
+    press(&mut s, "archive-x-A,B");
+    assert!(s.target("saved-x-A,B").is_some());
+    press(&mut s, "archive-y-C");
+    assert!(s.target("saved-y-C").is_some());
+}
+
+#[test]
 fn list_menu_drops_only_departed_keys_in_opening_order() {
-    let source = LIST_MENU.replace("    shown = false", "    cards = [\"D\", \"C\", \"A\"]");
-    let mut s = selection_session(&source);
-    select_row(&mut s, "A", 0);
-    select_row(&mut s, "B", 1);
-    select_row(&mut s, "C", 1);
-    open_menu(&mut s, "B");
-    s.action(ActionsId(1), &[]).unwrap();
-    assert_eq!(press_menu(&mut s).as_deref(), Some(" A,C"));
+    for (change, expected) in [
+        (r#"cards = ["D", "C", "A"]"#, Some(" A,C")),
+        (r#"cards = ["D"]"#, None),
+        ("cards = [\"B\", \"D\", \"C\"]\n    locked = \"B\"", None),
+    ] {
+        let mut s = selection_session(&LIST_MENU.replace("shown = false", change));
+        select_row(&mut s, "A", 0);
+        select_row(&mut s, "B", 1);
+        select_row(&mut s, "C", 1);
+        open_menu(&mut s, "B");
+        s.action(ActionsId(1), &[]).unwrap();
+        assert_eq!(press_menu(&mut s).as_deref(), expected, "{change}");
+    }
 }
 
 #[test]

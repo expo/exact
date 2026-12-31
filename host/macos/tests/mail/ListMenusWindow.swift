@@ -60,15 +60,14 @@ extension ExactMacAppDelegate {
       let element = NSAccessibility.unignoredDescendant(of: row) as? NSAccessibilityProtocol
       return element?.accessibilityCustomActions()?.map(\.name) ?? []
     }
-    check(
-      offered("B") == ["Archive", "Copy Cards", "Cut Cards", "Flag"], "row B offers \(offered("B"))"
-    )
+    let shared = ["File", "Copy Cards", "Cut Cards"]
+    check(offered("B") == shared, "row B offers \(offered("B"))")
     window.becomeKey()
     let menus = host.menuHostStorage as! MacMenuHost
     let edit = NSApp.mainMenu!.items.compactMap(\.submenu).first {
-      $0.item(withTitle: "Archive") != nil
+      $0.item(withTitle: "File") != nil
     }!
-    let archive = edit.item(withTitle: "Archive")!
+    let archive = edit.item(withTitle: "File")!
     let remove = edit.item(withTitle: "Remove")!
     func open() { edit.delegate!.menuWillOpen!(edit) }
     func close() { edit.delegate!.menuDidClose!(edit) }
@@ -164,6 +163,8 @@ extension ExactMacAppDelegate {
     expect(" remove Y", "the second list's item")
     shortcut()
     expect(" remove Y", "the second list's shortcut")
+    edit.update()
+    check(!archive.isEnabled, "AppKit dimmed the first list’s command")
     click("B", "B/Y/")
     shortcut()
     expect(" archive B", "the first list's shortcut")
@@ -209,10 +210,10 @@ extension ExactMacAppDelegate {
     }
     var menu = contextMenu()
     check(
-      menu.items.map(\.title) == ["Archive", "Copy Cards", "Cut Cards", "Rename", "Flag"],
+      menu.items.map(\.title) == ["Archive", "File", "Copy Cards", "Cut Cards", "Rename", "Flag"],
       "\(menu.items.map(\.title))")
     check(menu.items.allSatisfy(\.isEnabled), "a context menu with a selection")
-    menu.performActionForItem(at: 4)
+    menu.performActionForItem(at: 5)
     expect(" archive C", "the context menu of the list")
     click("A", "A/Y/")
     click("B", "A,B/Y/", .command)
@@ -220,12 +221,14 @@ extension ExactMacAppDelegate {
     menu = contextMenu("D")
     check(menu.items.first?.title == "Archive" && menu.item(withTitle: "Rename") != nil, "D alone")
     check(menu.item(withTitle: "Flag")?.isEnabled == true, "Flag D")
+    check(offered("B") == shared, "D’s Rename cannot become an action on B")
     menus.menuDidClose(menu)
     check(text("selected") == "A,B,C/Y/", "dismissing preserves the selection")
     menu = contextMenu("B")
     check(menu.items.first?.title == "Archive 3 Items", "the opening count")
     check(menu.item(withTitle: "Rename") == nil, "no group rename")
     check(menu.item(withTitle: "Flag")?.isEnabled == false, "no group flag")
+    check(offered("D") == shared, "D cannot inherit the selection’s title")
     menu.performActionForItem(at: 0)
     expect(" archive A+B+C", "the keys shown in the menu")
     menu = contextMenu("D")
