@@ -792,20 +792,36 @@ fn row_field(plan: &Plan, body: Code) -> bool {
     if !plan.facts.derive_cache.get() || !ops.next().is_some_and(|i| i.op == LoadDerive) {
         return false;
     }
-    let Some((fields, tail)) = ops.by_ref().enumerate().find(|(_, i)| i.op != Field) else {
-        return false;
-    };
-    let direct = match tail.op {
-        Return => fields > 0,
-        Str if fields == 0 || plan.str(exact_plan::StrId(tail.args[0] as u32)).len() > 32 => false,
-        Str | Opcode::None | Number => {
-            ops.next().is_some_and(|i| {
-                matches!(i.op, Eq | Ne) || tail.op == Number && matches!(i.op, Lt | Le | Gt | Ge)
-            }) && ops.next().is_some_and(|i| i.op == Return)
+    let mut tail = ops.peekable();
+    let field = tail.next_if(|i| i.op == Field).is_some();
+    while tail.next_if(|i| i.op == Field).is_some() {}
+    if let Some(literal) = tail.next_if(|i| matches!(i.op, Str | Number | Opcode::None)) {
+        if literal.op == Str
+            && (!field || plan.str(exact_plan::StrId(literal.args[0] as u32)).len() > 32)
+        {
+            return false;
         }
-        _ => false,
-    };
-    direct && ops.next().is_none() && !effects(plan, body).instance
+        if !tail.next().is_some_and(|i| {
+            matches!(i.op, Eq | Ne) || literal.op == Number && matches!(i.op, Lt | Le | Gt | Ge)
+        }) {
+            return false;
+        }
+    } else if !field {
+        return false;
+    }
+    // Neither arm introduces a second read.
+    if tail.next_if(|i| i.op == Opcode::JumpIfFalse).is_some() {
+        let literal = |i: Instruction| matches!(i.op, Str | Opcode::Bool | Number);
+        if !tail.next().is_some_and(literal)
+            || !tail.next().is_some_and(|i| i.op == Opcode::Jump)
+            || !tail.next().is_some_and(literal)
+        {
+            return false;
+        }
+    }
+    tail.next().is_some_and(|i| i.op == Return)
+        && tail.next().is_none()
+        && !effects(plan, body).instance
 }
 
 // A body needs only the names of its callees. Queue them in read order so

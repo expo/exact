@@ -118,7 +118,7 @@ if ({second} !== 'Two' || {other} !== 'B') throw Error('replacement row');
 #[test]
 fn joined_rows_check_the_selected_number_and_cache_only_the_sources() {
     let compiled = contract::compile(
-        r#"type Details = { code: string, score: number }
+        r#"type Details = { code: string, score: number, enabled: bool }
 type Row = { title: string, details: Details }
 component App:
   state factor = 1
@@ -128,7 +128,7 @@ component App:
     column:
       button "Scale" press=scale
       for row in ["A", "B"] key=row:
-        Card(row=Row(title="Label " + row, details=Details(code=row, score=1 / factor)))
+        Card(row=Row(title="Label " + row, details=Details(code=row, score=1 / factor, enabled=row == "A")))
 component Card(row: Row):
   view:
     column:
@@ -141,7 +141,9 @@ component Card(row: Row):
       let full = row.details.score >= 1
       let partial = score < 1
       text (first && named ? title : row.details.code)
-      text score.toString()
+      let prefix = row.details.enabled ? "Main" : "More"
+      let rank = row.details.code != "B" ? 1 : 2
+      text (prefix + rank.toString() + score.toString())
       text (selected && full && !partial ? title : "-")
 "#,
     )
@@ -149,7 +151,7 @@ component Card(row: Row):
     let plan = Plan::new(&compiled);
     plan.facts.derive_cache.set(true);
     plan.facts.joined.set(true).unwrap();
-    for id in 1..=8 {
+    for id in 1..=10 {
         define(&plan, id).unwrap();
     }
     let script = format!(
@@ -164,6 +166,8 @@ function check(row) {{
     if (d6("key", items) !== (row === "A")) throw Error("stale presence");
     if (d7("key", items) !== (1/s0 >= 1) || d8("key", items) !== (1/s0 < 1))
         throw Error("stale selection");
+    if (d9("key", items) !== (row === "A" ? "Main" : "More") || d10("key", items) !== (row === "B" ? 2 : 1))
+        throw Error("stale choice");
 }}
 check("A");
 s0 = 2;
