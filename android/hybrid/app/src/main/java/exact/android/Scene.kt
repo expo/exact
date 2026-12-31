@@ -84,8 +84,7 @@ const val OPAQUE_OPACITY_THRESHOLD = 0.99f
 
 internal val SceneNode.isSwipeRow get() = kind == KIND_SCROLL && flags and FLAG_SWIPE_ROW != 0
 
-// Maximum scene depth supported across Android traversals and ancestor walks,
-// matching the Contract parser's 256-level nesting ceiling.
+// Android traversals and ancestor walks share the Contract parser's nesting limit.
 const val MAX_SCENE_DEPTH = 256
 
 // Canonical `exact_scene::Role` wire ordinals (`scene/tables/scene.json`).
