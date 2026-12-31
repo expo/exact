@@ -32,7 +32,7 @@ use crate::parse::CommandLine;
 
 pub(crate) fn test(request: &Request) -> exact_op::Outcome {
     let mut out = run_tests(request);
-    check::shapes::explain_tests(&request.cwd, &mut out.findings);
+    check::shapes::explain_tests(request, &mut out.findings);
     out
 }
 

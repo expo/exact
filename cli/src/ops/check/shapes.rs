@@ -37,7 +37,7 @@ pub(in crate::ops) fn explain(
     if contract::Manifest::read(root).map_or(true, |app| app.data_actor().is_empty()) {
         return false;
     }
-    let mut shapes = Shapes::read(cwd, entry);
+    let mut shapes = Shapes::read(cwd, entry, host);
     // A command can stop at the first error, so its findings do not name every missing shape.
     shapes.errors = errors(entry, host, &shapes.files);
     let errors = shapes.errors.iter();
@@ -64,7 +64,12 @@ pub(in crate::ops) fn explain(
 
 /// Explain the refusals of `exact test`, which can run the tests of several apps. Each app is
 /// explained by itself, because two of them can have an error in the same place.
-pub(in crate::ops) fn explain_tests(cwd: &Path, findings: &mut Vec<Diagnostic>) {
+pub(in crate::ops) fn explain_tests(request: &Request, findings: &mut Vec<Diagnostic>) {
+    if !findings.iter().any(refused) {
+        return;
+    }
+    let cwd = &request.cwd;
+    let targets = request.strings("target");
     let app = |d: &Diagnostic| {
         // The type checker names the file in full, and the contract compiler in a range.
         let mut lines = d.message.lines();
@@ -76,20 +81,31 @@ pub(in crate::ops) fn explain_tests(cwd: &Path, findings: &mut Vec<Diagnostic>) 
         entries.find(|entry| entry.is_file())
     };
     let same = |a: &Path, b: &Path| a == b || a.canonicalize().ok() == b.canonicalize().ok();
-    let mut apps: Vec<(PathBuf, Vec<Diagnostic>)> = Vec::new();
+    let mut apps: Vec<(PathBuf, Option<&str>, Vec<Diagnostic>)> = Vec::new();
     let mut rest = Vec::new();
     for d in std::mem::take(findings) {
         let Some(entry) = app(&d) else {
             rest.push(d);
             continue;
         };
-        match apps.iter_mut().find(|(known, _)| same(known, &entry)) {
-            Some((_, found)) => found.push(d),
-            None => apps.push((entry, vec![d])),
+        // The test runner prefixes each targeted finding with the platform it ran on.
+        let host = request.host.or_else(|| {
+            let (name, _) = d.message.split_once(": ")?;
+            targets
+                .iter()
+                .find(|target| *target == name)
+                .map(String::as_str)
+        });
+        match apps
+            .iter_mut()
+            .find(|(known, target, _)| *target == host && same(known, &entry))
+        {
+            Some((_, _, found)) => found.push(d),
+            None => apps.push((entry, host, vec![d])),
         }
     }
-    for (entry, mut found) in apps {
-        explain(cwd, &entry, None, &mut found);
+    for (entry, host, mut found) in apps {
+        explain(cwd, &entry, host, &mut found);
         findings.append(&mut found);
     }
     findings.append(&mut rest);
@@ -161,6 +177,8 @@ struct Shapes {
     homes: BTreeMap<(usize, String), usize>,
     seen: BTreeSet<(usize, String)>,
     problems: Vec<Problem>,
+    /// Reads of a renamed field are updated by the author after the declaration changes.
+    renamed: Vec<(String, String)>,
 }
 
 struct Problem {
@@ -207,18 +225,36 @@ fn pascal(field: &str) -> String {
 }
 
 impl Shapes {
-    fn read(cwd: &Path, entry: &Path) -> Shapes {
-        let graph = contract::source_graph(entry);
-        let files = graph.sources.into_iter().filter_map(|source| {
+    fn read(cwd: &Path, entry: &Path, host: Option<&str>) -> Shapes {
+        let graph = contract::CompileSession::for_target(host).source_graph(entry);
+        let files = graph.sources.iter().filter_map(|source| {
             let text = std::fs::read_to_string(&source.path).ok()?;
+            // A style can inherit from a base that only the merged program knows.
+            let mut file = contract_syntax::parse_source(&text, 0)
+                .or_else(|_| contract_syntax::parse_source_partial_raw(&text, 0))
+                .ok()?;
+            if let Some(target) = host {
+                let dir = source.path.parent()?;
+                for used in file.uses.iter_mut().filter(|u| u.by_platform) {
+                    // Follow the sibling only when the compiler loaded it for this target.
+                    let Some(stem) = used.path.strip_suffix(".contract") else {
+                        continue;
+                    };
+                    let sibling = format!("{stem}.{target}.contract");
+                    if dir
+                        .join(&sibling)
+                        .canonicalize()
+                        .is_ok_and(|p| graph.sources.iter().any(|s| s.path == p))
+                    {
+                        used.path = sibling;
+                    }
+                }
+            }
             Some(Source {
                 shown: rel_display(cwd, &source.path.to_string_lossy()),
-                // A style can inherit from a base that only the merged program knows.
-                file: contract_syntax::parse_source(&text, 0)
-                    .or_else(|_| contract_syntax::parse_source_partial_raw(&text, 0))
-                    .ok()?,
+                file,
                 own: source.origin == contract::Origin::App,
-                path: source.path,
+                path: source.path.clone(),
                 text,
                 added: Vec::new(),
                 edits: Vec::new(),
@@ -661,6 +697,7 @@ impl Shapes {
                 place.get_or_insert(old.span);
                 changes.push(match renamed.map(|at| fresh.remove(at).1) {
                     Some(new) => {
+                        self.renamed.push((name.clone(), old.name.clone()));
                         rows.push(new.clone());
                         format!("`{}` is now `{new}`", old.name)
                     }
@@ -719,9 +756,15 @@ impl Shapes {
         if self.problems.is_empty() {
             return false;
         }
+        // Apple previews can name the same source by its absolute path.
+        for range in findings.iter_mut().filter_map(|d| d.range.as_mut()) {
+            if Path::new(&range.file).is_absolute() {
+                range.file = rel_display(cwd, &range.file);
+            }
+        }
         let problems = std::mem::take(&mut self.problems);
         let mut drafts = drafts(&mut self.files);
-        let repaired = repaired(entry, host, &self.files, &self.errors, &mut drafts);
+        let repaired = repaired(entry, host, &self, &mut drafts);
         // One fix has every shape, because a shape can need another one.
         let fix = Fix::edit(
             "Write the shapes that app.ts has",
@@ -769,11 +812,20 @@ impl Shapes {
             }
             found.push(own);
         }
-        for d in findings.iter_mut() {
-            let edits = |fix: &Fix| matches!(fix.action, exact_diag::Action::Edit { .. });
-            let mut fixed = repaired.iter().flatten();
-            if !d.fixes.iter().any(edits) && fixed.any(|error| reports(d, error)) {
-                d.fixes.insert(0, fix.clone());
+        if let Some((clean, fixed)) = repaired {
+            for d in findings.iter_mut() {
+                let edits = |fix: &Fix| matches!(fix.action, exact_diag::Action::Edit { .. });
+                // A preview also reports list errors that the checker groups with an unknown type.
+                let list = clean
+                    && d.message.contains("[type-each-list]")
+                    && d.range
+                        .as_ref()
+                        .is_some_and(|r| self.files.iter().any(|f| f.shown == r.file));
+                if !d.fixes.iter().any(edits)
+                    && (list || fixed.iter().any(|error| reports(d, error)))
+                {
+                    d.fixes.insert(0, fix.clone());
+                }
             }
         }
         // A type check is empty now if every error of it is explained here.

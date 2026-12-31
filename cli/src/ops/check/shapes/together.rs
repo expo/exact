@@ -11,6 +11,7 @@ pub(super) struct Use {
 }
 
 /// A field that two functions have differently.
+#[derive(Clone)]
 pub(super) struct Apart {
     pub(super) text: String,
     pub(super) sources: [String; 2],
@@ -68,29 +69,40 @@ impl Shapes {
     /// Contract takes one shape for one function. When several files miss the shape of a
     /// function, the one that uses none of the others declares it for them.
     pub(super) fn share(&mut self) {
-        let missing: Vec<_> = self.uses.keys().cloned().collect();
-        let missing = missing.into_iter().filter(|(file, name)| {
-            self.unknown.contains(name) && matches!(self.find(*file, name), Some((_, None)))
-        });
-        let missing: Vec<_> = missing.collect();
-        for key in &missing {
-            let same = |other: &&(usize, String)| {
-                let shared = |used: &Use| {
-                    let uses = &self.uses[*other];
-                    uses.iter()
-                        .any(|u| (&u.source, u.argument) == (&used.source, used.argument))
+        let mut missing: BTreeSet<_> = self
+            .uses
+            .keys()
+            .filter(|(file, name)| {
+                self.unknown.contains(name) && matches!(self.find(*file, name), Some((_, None)))
+            })
+            .cloned()
+            .collect();
+        while let Some(key) = missing.pop_first() {
+            // A component using two queries connects the files that use either query.
+            let mut group = vec![key];
+            let mut i = 0;
+            while let Some(key) = group.get(i) {
+                let same = |other: &(usize, String)| {
+                    other.1 == key.1
+                        && self.uses[key].iter().any(|used| {
+                            self.uses[other]
+                                .iter()
+                                .any(|u| u.source == used.source && u.argument == used.argument)
+                        })
                 };
-                other.1 == key.1 && self.uses[key].iter().any(shared)
-            };
-            let group: Vec<_> = missing.iter().filter(same).collect();
-            let last = |(file, _): &&&(usize, String)| {
+                let more: Vec<_> = missing.extract_if(.., same).collect();
+                group.extend(more);
+                i += 1;
+            }
+            let last = |(file, _): &&(usize, String)| {
                 !group
                     .iter()
                     .any(|(other, _)| other != file && self.reaches(*file, *other))
             };
-            let home = group.iter().find(last).map_or(key.0, |home| home.0);
-            if home != key.0 {
-                self.homes.insert(key.clone(), home);
+            if let Some((home, _)) = group.iter().find(last) {
+                for key in group.iter().filter(|key| key.0 != *home) {
+                    self.homes.insert(key.clone(), *home);
+                }
             }
         }
         // The uses keep the order of the calls, in which the answers come first.
@@ -178,14 +190,21 @@ impl Shapes {
         for (i, next) in rest.iter().enumerate() {
             let (joined, mut found) = compare(first, next, &fields);
             fields = joined.unwrap_or(fields);
-            // The type in `fields` can be that of a later function than the first.
-            for found in found.iter_mut().filter(|found| found.types) {
-                let earlier = uses[..=i].iter();
-                let mut pairs = earlier
+            // A join can add or drop a field. Attribute each difference to an actual pair.
+            if i > 0 && !found.is_empty() {
+                let pairs: Vec<_> = uses[..=i]
+                    .iter()
                     .filter(|used| used.argument == first.argument)
-                    .flat_map(|used| compare(used, next, &used.fields).1);
-                if let Some(pair) = pairs.find(|pair| pair.types && pair.path == found.path) {
-                    *found = pair;
+                    .flat_map(|used| compare(used, next, &used.fields).1)
+                    .collect();
+                for diff in &mut found {
+                    if let Some(pair) = pairs
+                        .iter()
+                        .filter(|pair| pair.path == diff.path)
+                        .min_by_key(|pair| pair.types != diff.types)
+                    {
+                        *diff = pair.clone();
+                    }
                 }
             }
             apart.extend(found);

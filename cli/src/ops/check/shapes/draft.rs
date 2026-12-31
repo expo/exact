@@ -34,8 +34,6 @@ pub(super) struct Place {
     pub(super) file: usize,
     at: usize,
     id: String,
-    /// Whether it comes before the types, so that the compiler says nothing about those.
-    early: bool,
     pub(super) message: String,
     pub(super) range: Option<Range>,
 }
@@ -46,17 +44,18 @@ pub(super) fn errors(entry: &Path, host: Option<&str>, files: &[Source]) -> Vec<
     places(&compile(entry, host, files, &texts), files, &texts)
 }
 
-/// Compile the app with `drafts` and return those of its errors that they repair, in any file. It
-/// is none if they bring an error that hides the others, such as a `use` that cannot name a type.
-/// A file that has to name a type of another file gets the compiler's own edit of its `use` lines,
-/// as a part of the fix.
+/// Return whether the edited app compiles and which errors disappear. A rename can leave
+/// reads of the old field for the author to change. Any other new error prevents the fix.
 pub(super) fn repaired<'a>(
     entry: &Path,
     host: Option<&str>,
-    files: &[Source],
-    errors: &'a [Place],
+    shapes: &'a Shapes,
     drafts: &mut BTreeMap<usize, Draft>,
-) -> Option<Vec<&'a Place>> {
+) -> Option<(bool, Vec<&'a Place>)> {
+    if drafts.is_empty() {
+        return None;
+    }
+    let files = &shapes.files;
     let mut texts = edited(files, drafts);
     let mut report = compile(entry, host, files, &texts);
     if name_types(&report, files, &texts, drafts) {
@@ -64,24 +63,34 @@ pub(super) fn repaired<'a>(
         report = compile(entry, host, files, &texts);
     }
     let after = places(&report, files, &texts);
-    let known = |new: &Place| {
-        errors
-            .iter()
-            .any(|e| (e.file, &e.id) == (new.file, &new.id))
-    };
-    if after.iter().any(|error| error.early && !known(error)) {
+    if after.len() != report.error_count() {
         return None;
     }
-    let left = |error: &&Place| {
-        let edits = drafts.get(&error.file).map_or(&[][..], |draft| draft);
-        let at = moved(edits, error.at);
-        after.iter().any(|a| {
-            (a.file, &a.id) == (error.file, &error.id)
-                // Nothing in the new text corresponds to a place inside an edit.
-                && at.map_or(a.message == error.message, |at| a.at == at)
-        })
+    let same = |old: &Place, new: &Place| {
+        let edits = drafts.get(&old.file).map_or(&[][..], |draft| draft);
+        old.file == new.file
+            && old.id == new.id
+            && old.message == new.message
+            && moved(edits, old.at).is_none_or(|at| at == new.at)
     };
-    Some(errors.iter().filter(|error| !left(error)).collect())
+    for new in &after {
+        if shapes.errors.iter().any(|old| same(old, new)) {
+            continue;
+        }
+        let renamed = new.id == "type-unknown-field"
+            && shapes.renamed.iter().any(|(name, field)| {
+                new.message
+                    .starts_with(&format!("`{name}` has no field `{field}`"))
+            });
+        if !renamed {
+            return None;
+        }
+    }
+    let repaired = shapes
+        .errors
+        .iter()
+        .filter(|old| !after.iter().any(|new| same(old, new)));
+    Some((report.ok, repaired.collect()))
 }
 
 /// Whether `d` reports `error`. Each command puts words of its own before the message.
@@ -133,7 +142,6 @@ fn places(
                 file,
                 at: range.as_ref()?.start,
                 id: error.id.clone(),
-                early: matches!(error.pass, "syntax" | "use"),
                 message: error.message.clone(),
                 range,
             })
