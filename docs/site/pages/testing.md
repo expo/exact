@@ -1379,6 +1379,24 @@ Other commands that name `ios`, such as `open`, `clock`, `reopen`, `answer`, `re
 
 This works for an app that runs in the prebuilt host of `exact dev ios`, when the `exact dev` terminal says that `exact show ios` reads the app. If the app uses something that this host lacks, such as a Swift or Rust provider (including one from a standard package) or [`keep-mounted`](platforms/ios.md#link-the-whole-app-from-a-checkout), `exact dev ios` links the whole app. It then prints that `exact show ios` and `exact press ios` cannot reach the app, and those commands refuse with the same reason. Use the app by hand, and run `xcrun simctl io booted screenshot screen.png` for a picture. For commands that read and press, run the app in a browser with `exact open web /`, `exact show web` and `exact press web`.
 
+### Measure scrolling in the iOS Simulator
+
+`exact record ios --frames` times the frames of a list while it scrolls. Give the list a `testId`, here `letters`, and open the app with `--live`, so that it runs in real time:
+
+```sh
+exact open ios / --live
+exact record ios scroll-letters --frames start --scroll letters
+exact scroll ios letters --by 120 --drag-ms 300
+exact record ios scroll-letters --frames stop --json
+exact close ios
+```
+
+With `--drag-ms`, `exact scroll` drags the list as a finger does. In the result, `scroll_late_share` is the share of late frames while the list was dragged or coasting, and `scroll_worst_ms` is the longest time between two of them. A frame is late if it took more than 1.5 times as long as the display allows.
+
+- If `scroll_frames` is 0, no drag reached the list and the two values are `null`. Record again. `exact scroll` then says `UIKit did not finish a pan`, which can happen on a busy Mac.
+- The numbers are for the Simulator on your Mac. A phone can be slower.
+- `exact open ios / --live` refuses an app with a gesture such as `pan`, or with a drag handle. Measure a copy of the app without them, or install the app on an iPhone and use the Animation Hitches template of Xcode's Instruments.
+
 ### Look inside the Mac app
 
 Open the app with `exact dev macos`, or press `m` in the `exact dev` terminal. In a second terminal in the same folder, these commands read the app without bringing it forward. They read the window you are using, or the app's main window while another app is in front.
