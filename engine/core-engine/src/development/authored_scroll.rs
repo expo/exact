@@ -22,7 +22,7 @@ impl Drag {
     pub(crate) fn new(horizontal: bool, document: f64, at: f64, maximum: f64) -> Self {
         Self {
             horizontal,
-            pinned: (!horizontal && at > 0. && at == maximum).then_some(document),
+            pinned: (at > 0. && at == maximum).then_some(document),
         }
     }
 }
@@ -59,24 +59,25 @@ pub(super) fn bound(plan: &Plan) -> bool {
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
+    /// The signed document excess and the reachable bottom after insets.
     pub(crate) fn authored_bottom(
         session: &Session<DATA, SELECT>,
         id: SlotId,
         document: f64,
-    ) -> f64 {
+    ) -> (f64, f64) {
         let bottom = f64::from(Self::authored_bottom_inset(session, id));
         // Layout reports zero travel for every document that fits. As in scrollMetrics,
         // measure the unused space before applying a positive inset.
         let document = if document == 0. && bottom > 0. {
             let Some(port) = session.core().scroll_port(id) else {
-                return 0.;
+                return (0., 0.);
             };
             Self::children_end(session, id, &port, false) + f64::from(port.padding[2])
                 - f64::from(port.height)
         } else {
             document
         };
-        (document + bottom).max(0.)
+        (document, (document + bottom).max(0.))
     }
 
     pub(crate) fn authored_bottom_inset(session: &Session<DATA, SELECT>, id: SlotId) -> f32 {
@@ -275,10 +276,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if asked != [None; 2] {
                 requests.insert(id, asked);
             }
-            let (axis, maximum) = match (horizontal, bounds.travel()) {
-                (true, (across, _)) => (0, across),
-                (false, (_, down)) => (1, Self::authored_bottom(session, id, down)),
-            };
+            let (x, y) = bounds.travel();
+            let (document, end) = Self::authored_bottom(session, id, y);
+            let (axis, maximum) = if horizontal { (0, x) } else { (1, end) };
             let offset = view.numbers.scroll_offset(id);
             let requested = |axis: usize| {
                 asked[axis]
@@ -288,12 +288,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             };
             // The native report axis follows layout. An inset can supply vertical
             // travel even when that axis stays horizontal.
-            if horizontal && bounds.travel().1 == 0. {
+            if horizontal && y == 0. {
                 if let Some(top) = requested(1) {
-                    let end = Self::authored_bottom(session, id, bounds.travel().1);
                     let down = top.clamp(0., end);
                     if down != view.numbers.crossed(id) {
-                        axes.insert(id, Drag::new(horizontal, bounds.travel().1, down, end));
+                        axes.insert(id, Drag::new(horizontal, document, down, end));
                         view.numbers.cross(id, down);
                         moved = true;
                     }
@@ -310,7 +309,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .unwrap_or(offset)
                 .clamp(0., maximum);
             if next != offset {
-                axes.insert(id, Drag::new(horizontal, bounds.travel().1, next, maximum));
+                let down = if horizontal {
+                    view.numbers.crossed(id)
+                } else {
+                    next
+                };
+                axes.insert(id, Drag::new(horizontal, document, down, end));
                 view.numbers.remember_offset(id, next);
                 moved = true;
             }
@@ -340,22 +344,28 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             let (x, y) = bounds.map_or((0., 0.), |bounds| bounds.travel());
             let horizontal = style.report_across((x, y));
-            let end = Self::authored_bottom(session, id, y);
-            let (along, across) = if horizontal { (x, end) } else { (end, x) };
+            let (document, end) = Self::authored_bottom(session, id, y);
             let offset = view.numbers.scroll_offset(id);
             let cross = view.numbers.crossed(id);
-            // On a change of reporting axis, keep each distance on its physical axis.
+            // Recover physical offsets before applying the new reporting axis.
             let prior = axes.get(&id);
-            let swapped = prior.is_some_and(|old| old.horizontal != horizontal);
-            let next = if swapped {
-                cross.min(along)
-            } else if prior.and_then(|old| old.pinned) == Some(y) {
+            let (right, down) = if prior.map_or(horizontal, |old| old.horizontal) {
+                (offset, cross)
+            } else {
+                (cross, offset)
+            };
+            let right = right.min(x);
+            let down = if prior.and_then(|old| old.pinned) == Some(document) {
                 end
             } else {
-                offset.min(along)
+                down.min(end)
             };
-            axes.insert(id, Drag::new(horizontal, y, next, along));
-            let other = if swapped { offset } else { cross }.min(across);
+            axes.insert(id, Drag::new(horizontal, document, down, end));
+            let (next, other) = if horizontal {
+                (right, down)
+            } else {
+                (down, right)
+            };
             if offset != next {
                 view.numbers.remember_offset(id, next);
                 moved = true;

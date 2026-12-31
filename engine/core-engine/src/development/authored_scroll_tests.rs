@@ -1407,8 +1407,7 @@ fn bottom_inset_cannot_enable_a_clipped_axis() {
 
 #[test]
 fn bottom_inset_metrics_match_the_settled_offset() {
-    let (_dir, mut engine) = open(
-        r#"component App:
+    let source = r#"component App:
   state seen = ""
   action read:
     seen = (match scrollMetrics("books") { case some(m) => `${m.scrollTop} ${m.clientHeight} ${m.scrollHeight}`, case none => "none" })
@@ -1417,35 +1416,82 @@ fn bottom_inset_metrics_match_the_settled_offset() {
       button "Read" testId="read" press=read
       text seen testId="log"
       scroll id="books" testId="books" height=300 -exact-scroll-content-inset="0 0 80px":
-        column height=500 flex-shrink=0
-"#,
-        true,
+        column height=500 flex-shrink=0"#;
+    let check = |app: &str, expected: &str| {
+        let (_dir, mut engine) = open(app, true);
+        scroll(&mut engine, "books", ScrollMotion::End);
+        press(&mut engine, "read");
+        assert_eq!(log(&mut engine), expected);
+    };
+    check(source, "280 220 500");
+    let negative = source.replace("80px", "-20px");
+    check(&negative, "180 320 500");
+    check(&negative.replace("500", "220"), "0 320 320");
+    let bar = format!(
+        "{source}\n      column height=40 -exact-scroll-content-inset=\"bottom #books 8px\"\n"
     );
-    scroll(&mut engine, "books", ScrollMotion::End);
-    press(&mut engine, "read");
-    assert_eq!(log(&mut engine), "280 220 500");
+    check(&bar, "328 172 500");
+    let list = source
+        .replace(
+            "scroll id",
+            "list virtualized=true estimated-item-height=50 listStyle=\"none\" id",
+        )
+        .replace(
+            "column height=500 flex-shrink=0",
+            "for i in range(10) key=i:\n          view height=50",
+        );
+    check(&list, "200 300 500");
 }
 
 #[test]
 fn bottom_inset_can_supply_the_second_axis() {
     let (_dir, mut engine) = open(
         r#"component App:
+  state step = 0
+  action resize:
+    step = step + 1
   view:
     column:
-      scroll testId="books" width=200 height=300 overflow="auto" scrollTop=500 -exact-scroll-content-inset="0 0 80px":
+      button "Resize" testId="resize" press=resize
+      scroll testId="books" width=200 height=300 overflow="auto" scrollLeft=60 scrollTop=500 -exact-scroll-content-inset=(step == 0 ? "0 0 80px" : step == 2 ? "0px" : "0 0 100px"):
         column width=400 height=300 flex-shrink=0
 "#,
         true,
     );
-    assert_eq!(travelled(&mut engine, "books"), [0., 80.]);
+    assert_eq!(travelled(&mut engine, "books"), [60., 80.]);
+    press(&mut engine, "resize");
+    assert_eq!(travelled(&mut engine, "books"), [60., 100.]);
+    for _ in 0..2 {
+        press(&mut engine, "resize");
+        assert_eq!(travelled(&mut engine, "books"), [60., 0.]);
+    }
     let books = node(&mut engine, "books");
     assert_eq!(engine.test_scroll_horizontal(books), Some(true));
     run(
         &mut engine,
         Event::Pan {
             node: books,
-            by: [-60., 20.],
+            by: [-30., -80.],
         },
     );
-    assert_eq!(travelled(&mut engine, "books"), [60., 60.]);
+    assert_eq!(travelled(&mut engine, "books"), [90., 80.]);
+}
+
+#[test]
+fn bottom_inset_does_not_follow_an_append() {
+    let source = r#"component App:
+  state grew = false
+  action next:
+    grew = true
+  view:
+    column:
+      button "Change" testId="next" press=next
+      scroll testId="books" height=300 -exact-scroll-content-inset="0 0 100px":
+        column height=(grew ? 250 : 220) flex-shrink=0
+"#;
+    let (_dir, mut engine) = open(source, true);
+    assert_eq!(scroll(&mut engine, "books", ScrollMotion::End), 20.);
+    press(&mut engine, "next");
+    assert_eq!(travelled(&mut engine, "books"), [0., 20.]);
+    assert_eq!(scroll(&mut engine, "books", ScrollMotion::End), 50.);
 }

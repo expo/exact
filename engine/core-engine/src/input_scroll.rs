@@ -889,10 +889,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             (extent + padding - f64::from(client)).max(0.)
         };
         #[cfg(exact_engine_development)]
-        let maximum = if self.authored_test() && native_maximum.is_none() && !horizontal {
-            Self::authored_bottom(session, id, maximum)
-        } else {
-            maximum
+        let bottom = self.authored_test().then(|| {
+            Self::authored_bottom(session, id, if horizontal { port.maximum } else { maximum })
+        });
+        #[cfg(exact_engine_development)]
+        let maximum = match bottom {
+            Some((_, end)) if native_maximum.is_none() && !horizontal => end,
+            _ => maximum,
         };
         // Hosts count from the left edge of the content. The engine keeps the distance from the
         // start, which is the right edge where the content continues to the left.
@@ -918,16 +921,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             offset
         };
         #[cfg(exact_engine_development)]
-        if let Some(dev) = self.inspect.dev.as_mut().filter(|d| d.authored) {
+        if let (Some(dev), Some((document, end))) = (self.inspect.dev.as_mut(), bottom) {
             // The action can resize the content before the next layout.
+            let down = if horizontal {
+                self.view.numbers.crossed(id)
+            } else {
+                offset
+            };
             dev.drag_axes.insert(
                 id,
-                crate::development::authored_scroll::Drag::new(
-                    horizontal,
-                    port.maximum,
-                    offset,
-                    maximum,
-                ),
+                crate::development::authored_scroll::Drag::new(horizontal, document, down, end),
             );
         }
         self.view.numbers.remember_offsets(id, offset, reported);

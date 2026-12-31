@@ -263,7 +263,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let insets = insets.filter(|(generation, _)| *generation == node.generation);
                 let insets = insets.map(|(_, edges)| *edges);
                 #[cfg(exact_engine_development)]
-                let insets = if authored && insets.is_none() {
+                let insets = if authored
+                    && insets.is_none()
+                    && session.observed_window_position(slot).is_none()
+                {
                     Some([0., 0., Self::authored_bottom_inset(session, slot), 0.])
                 } else {
                     insets
