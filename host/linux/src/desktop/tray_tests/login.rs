@@ -1,8 +1,8 @@
 //! A window that the login opens behind its status item (LLP 1231.000 D15, D29).
 use super::*;
-use exact_module_schema::local;
+use exact_module_schema::local::{self, login_item::PACKAGE_ID};
 
-const APP: &str = r#"use loginItem, LoginItem from "@exact/login-item"
+const APP: &str = r#"use loginItem, LoginItem from "LOGIN_ITEM"
 type Page = { restores: number, visibilityState: string }
 component App:
   resource login = loginItem() as shape LoginItem
@@ -30,11 +30,13 @@ component App:
 /// Run the app as its own presenter does. A login starts it, unless `again` did.
 fn run(source: &str, operate: impl FnOnce(&mut Panel) + Send + 'static) {
     let root = tempfile::tempdir().unwrap();
-    let manifest =
-        r#"{"app": {"id": "dev.exact.login", "name": "Login"}, "packages": ["@exact/login-item"]}"#;
-    std::fs::write(root.path().join("app.json"), manifest).unwrap();
+    let manifest = serde_json::json!({
+        "app": {"id": "dev.exact.login", "name": "Login"},
+        "packages": [PACKAGE_ID],
+    });
+    std::fs::write(root.path().join("app.json"), manifest.to_string()).unwrap();
     let entry_file = root.path().join("app.contract");
-    std::fs::write(&entry_file, source).unwrap();
+    std::fs::write(&entry_file, source.replace("LOGIN_ITEM", PACKAGE_ID)).unwrap();
     let compiled = contract::compile_path_ported_for_target(&entry_file, "linux").unwrap();
     let contract::PortCompiled::Ordinary(plan, _) = compiled else {
         panic!("the app has no collection")

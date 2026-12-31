@@ -218,6 +218,6 @@ impl App {
     fs::write(root.join("app.contract"), fetch).unwrap();
     assert_eq!(
         linux::compile(root, false, None).err().unwrap(),
-        "To use @exact/login-item in an app with a collection on Linux, omit network requests and remote images."
+        "To use the login item in an app with a collection on Linux, omit network requests and remote images."
     );
 }

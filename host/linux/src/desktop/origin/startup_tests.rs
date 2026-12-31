@@ -159,12 +159,13 @@ fn a_collection_script_knows_the_window_on_its_first_call() {
 #[test]
 fn seeded_device_recovery_reads_a_package_with_compiled_app_code_again() {
     let root = tempfile::tempdir().unwrap();
-    std::fs::write(
-        root.path().join("app.json"),
-        r#"{"app":{"id":"org.example.notes","name":"Notes"},"packages":["@exact/login-item"]}"#,
-    )
-    .unwrap();
-    let source = r#"use loginItem, LoginItem from "@exact/login-item"
+    let package = exact_module_schema::local::login_item::PACKAGE_ID;
+    let manifest = serde_json::json!({
+        "app": {"id": "org.example.notes", "name": "Notes"},
+        "packages": [package],
+    });
+    std::fs::write(root.path().join("app.json"), manifest.to_string()).unwrap();
+    let source = r#"use loginItem, LoginItem from "LOGIN_ITEM"
 type Note = { id: string, title: string }
 collection notes: Note key id origin:
   order (id)
@@ -179,7 +180,7 @@ component App:
           text note.title height=48
 "#;
     let entry = root.path().join("app.contract");
-    std::fs::write(&entry, source).unwrap();
+    std::fs::write(&entry, source.replace("LOGIN_ITEM", package)).unwrap();
     let contract::PortCompiled::Collection(compiled) =
         contract::compile_path_ported_for_target(&entry, "linux").unwrap()
     else {

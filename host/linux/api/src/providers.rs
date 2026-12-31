@@ -154,7 +154,7 @@ impl WindowServices {
                 lock,
                 uses: match clipboard(plan) {
                     true => "the clipboard in an app with a collection",
-                    false => "@exact/login-item in an app with a collection",
+                    false => "the login item in an app with a collection",
                 },
             };
         }
@@ -206,7 +206,7 @@ impl WindowServices {
             lock,
             uses: match clipboard(plan) {
                 true => "the clipboard in an app with an account",
-                false => "@exact/login-item in an app with an account",
+                false => "the login item in an app with an account",
             },
         }
     }
