@@ -1482,4 +1482,18 @@ fn ten_virtual_lists_share_one_factory() {
     assert_eq!(shared.matches("..._c0(").count(), 10);
     assert!(!copied.contains("function _c"));
     assert!(shared.len() < copied.len());
+    super::component_dom::run(
+        &super::component_dom::extract_scripts(&shared),
+        r#"
+const assert = require('node:assert/strict');
+const feeds = root.children.at(-1).children;
+for (const feed of feeds) Object.assign(feed, {clientHeight: 90, scrollTop: 0});
+frame(1);
+buttons(feeds[0])[1].onclick(ev());
+frame(2);
+buttons(feeds[9])[2].onclick(ev());
+frame(3);
+assert.deepEqual(feeds.map(feed => walk(feed)[0]), ['0 1', ...Array(8).fill('0 -1'), '0 2']);
+"#,
+    );
 }

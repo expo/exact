@@ -776,3 +776,25 @@ component Feed(count: number):
         "lower-collection-depth",
     );
 }
+
+#[test]
+fn visible_keys_follow_the_list_id_at_each_call() {
+    let source = r#"type Port = { visibleKeys: string[] }
+type Geo = { scroll: Port? }
+component App:
+  resource g = exactGeometry("f1") as shape Geo
+  view:
+    column:
+      Feed(id="f0", items=[1, 2])
+      Feed(id="f1", items=[3, 4])
+component Feed(id: string, items: number[]):
+  view:
+    list id=id height=90 virtualized=true:
+      for item in items key=item:
+        text `${item}` height=30
+"#;
+    assert_both_refused(compile_both_source(source).unwrap(), "lower-visible-keys");
+    let valid = source.replace("visibleKeys: string[]", "visibleKeys: number[]");
+    let (shared, _) = accepted(&valid);
+    assert_eq!(uses(&shared), [("Feed", 2)]);
+}
