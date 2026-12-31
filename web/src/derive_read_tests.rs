@@ -949,3 +949,48 @@ if(read(null)!=="C" || read(row)!=="A") throw Error("stale label");
         runtime(false, false, false),
     ));
 }
+
+#[test]
+fn only_complete_row_projections_use_the_item_as_an_input() {
+    let compiled = contract::compile(
+        r#"type Entry = { a: number, b: number, c: number, d: number, e: number, f: number, g: number }
+component App:
+  state entries = [Entry(a=1,b=2,c=3,d=4,e=5,f=6,g=7)]
+  view:
+    column:
+      for row in entries key=row.a:
+        let sum = row.a / 1 + row.b + row.c + row.d + row.e + row.f + row.g
+        let difference = row.a / 1 - row.b - row.c - row.d - row.e - row.f - row.g
+        let partial = row.a / 1 + row.g
+        text partial.toString()
+        text sum.toString()
+        text difference.toString()
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.derive_cache.set(true);
+    define(&plan, 0).unwrap();
+    define(&plan, 1).unwrap();
+    define(&plan, 2).unwrap();
+    let script = prelude(&plan);
+    crate::tests::run_js(&format!(
+        r#"{script}{}
+let reads=0;
+const row=new Proxy([1,2,3,4,5,6,7],{{get(a,i){{reads++;return a[i]}}}});
+function check(key,row) {{
+    if(d0(key,[row])!==21+row[6] || d1(key,[row])!==-19-row[6]) throw Error("stale row");
+}}
+check("a",row);
+check("b",[1,2,3,4,5,6,8]);
+reads=0;
+if(d0("a",[row])!==28 || d1("a",[row])!==-26 || reads) throw Error("reread the retained row");
+check("a",[1,2,3,4,5,6,9]);
+if(d2("a",[row])!==8) throw Error("partial sum");
+reads=0;
+if(d2("a",[row])!==8 || reads!==2) throw Error("partial input");
+"#,
+        runtime(false, false, false)
+    ));
+}

@@ -270,6 +270,7 @@ pub(crate) fn binding_inputs(
     value_binding: bool,
 ) -> Result<BindingInputs, String> {
     let mut inputs = BTreeSet::new();
+    let mut records = BTreeMap::new();
     let root = InputBody::new(plan, code);
     let can_forward =
         scope.flat && !scope.root_text && scope.uses_route_frames(plan) && !plan.facts.development;
@@ -370,12 +371,32 @@ pub(crate) fn binding_inputs(
                     None => continue,
                 },
             };
+            if op == Opcode::LoadItem
+                && !plan.facts.development
+                && !plan.facts.test_hooks
+                && projection.suffix == "?.[0]"
+                && projection.row_index.is_none()
+            {
+                if let Some(width) = direct::item_width(plan, scope, operand + u64::from(offset)) {
+                    records.insert(value.clone(), width);
+                }
+            }
             value.push_str(&projection.suffix);
             // Resolve the declaring row here. Two readers can reach it at different depths.
             if let Some((depth, offset)) = projection.row_index.filter(|_| rows) {
                 value.push_str(&row_lookup(&index(depth)?, offset));
             }
             inputs.insert(value);
+        }
+    }
+    // A complete set of direct fields has the row's structural equality.
+    for (row, width) in records {
+        let field = |i| format!("{row}?.[{i}]");
+        if width <= inputs.len() && (0..width).all(|i| inputs.contains(&field(i))) {
+            for i in 0..width {
+                inputs.remove(&field(i));
+            }
+            inputs.insert(row);
         }
     }
     // A direct reader outside a cached derive needs the whole frame.

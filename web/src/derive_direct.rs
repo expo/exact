@@ -165,3 +165,22 @@ pub(super) fn row_field(plan: &Plan, body: Code) -> bool {
     }
     !local
 }
+
+// A direct list gives the exact record layout for this frame. A map
+// can change that layout, and an option frame has no list subject.
+pub(super) fn item_width(plan: &Plan, scope: &super::Scope, depth: u64) -> Option<usize> {
+    let region = plan.region(scope.frame_region(depth)?);
+    if region.kind != exact_plan::RegionKind::Each {
+        return None;
+    }
+    let read = crate::plan::direct(plan, region.subject)?;
+    let id = read.args[0] as usize;
+    let list = match read.op {
+        Opcode::LoadSlot => plan.slots[id].ty,
+        Opcode::LoadDerive => plan.derives[id].ty,
+        Opcode::LoadResource => plan.resources[id].ty,
+        _ => return None,
+    };
+    let item = plan.type_(plan.type_(list).elem?);
+    (item.kind == TypeKind::Record && item.fields.len > 1).then_some(item.fields.len as usize)
+}
