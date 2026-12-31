@@ -395,6 +395,12 @@ ${column('strip', `virtualized=true ${estimate}`, 'item')}${column('whole', 'vir
           .find(([, [from, to]]) => Math.abs(from + (to - from) * part - place) <= 1)?.[0]);
         expect(resting(seen), `${by}: at rest from ${seen.at}`).not.toBeNaN();
         if (off !== null) expect(Math.abs(resting(seen) - resting(whole)), `${by}`).toBeLessThanOrEqual(off);
+        // The next scroll starts at the same item in both, so that differences do not add up.
+        await page.getByTestId('whole').evaluate((node, [key, part, place, at, from, to]) => {
+          const port = node.getBoundingClientRect(), box = node.querySelector(`[data-testid=item-${key}]`).getBoundingClientRect();
+          node[at] += box[from] - port[from] + (box[to] - box[from]) * part - place;
+        }, [resting(seen), part, place, ...(down ? ['scrollTop', 'top', 'bottom'] : ['scrollLeft', 'left', 'right'])]);
+        await rest(page, down, 'whole');
       }
     }, [], {}, engine);
 }
@@ -522,6 +528,40 @@ published('rows with a margin on both sides keep the space of a block layout', '
   const {items} = await rest(page, true);
   near(items[1][0] - items[0][1], 12, 'space between two rows');
 }, [], {}, engine);
+
+published('an item rests at its place with a margin inside it', 'snap-inner-margin', `component App:
+  view:
+    list virtualized=true testId="strip" listStyle="none" width=390 height=400 scroll-snap-type="y mandatory":
+      for i in range(200) key=i:
+        view height=200 scroll-snap-align="start" testId=\`item-\${i}\`:
+          text \`\${i}\` margin-top=20 margin-bottom=10
+`, '/', async page => {
+  await rest(page, true);
+  await page.getByTestId('strip').evaluate(node => node.scrollTo(0, 12000));
+  const {items} = await rest(page, true);
+  expect(Object.values(items).some(([start]) => Math.abs(start) <= 1), 'at rest on an item').toBe(true);
+}, [], {}, engine);
+
+for (const [name, down, list, item] of [
+  ['feed', true, 'height=400 scroll-snap-type="y mandatory"', 'height="100%"'],
+  ['strip', false, 'height=96 display="flex" scroll-snap-type="x mandatory"', 'width=400'],
+])
+  published(`a script that writes the offset of a ${name} lands on the item there`, `snap-write-${name}`, `component App:
+  view:
+    list virtualized=true testId="strip" listStyle="none" width=390 ${list}:
+      for i in range(1000) key=i:
+        view ${item} scroll-snap-align="start" testId=\`item-\${i}\`:
+          text \`\${i}\`
+`, '/', async page => {
+    await rest(page, down);
+    const act = write => page.getByTestId('strip').evaluate(write, down);
+    await act((node, down) => { node[down ? 'scrollTop' : 'scrollLeft'] = 200000; });
+    rests(await rest(page, down), 500, 'offset');
+    await act((node, down) => node.scroll({[down ? 'top' : 'left']: 320000}));
+    rests(await rest(page, down), 800, 'scroll');
+    await act((node, down) => { node[down ? 'scrollTop' : 'scrollLeft'] -= 120000; });
+    rests(await rest(page, down), 500, 'step');
+  }, [], {}, engine);
 
 test('a strip of mixed widths in an embedded app follows the direction of the page around it', async () => {
   const {site} = publish('snap-embed', `component App:

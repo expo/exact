@@ -287,7 +287,7 @@ fn a_vertical_list_that_snaps_is_windowed_where_its_marks_can_stand_for_its_item
       list virtualized=true scroll-snap-type="y mandatory" {list}
         for i in range(200) key=i
           view {item}
-            text i.toString() margin-top=4
+            text i.toString()
 "#
         );
         let compiled = contract::compile(&source).unwrap();
@@ -345,8 +345,6 @@ fn a_vertical_list_that_snaps_is_windowed_where_its_marks_can_stand_for_its_item
         ("max-height=400", r#"height="100%""#, None),
         ("height=400", r#"height="50%""#, None),
         ("height=400", r#"height="100%" margin-bottom=8"#, None),
-        // The margin of the text collapses through a block and moves it in its slot.
-        ("height=400", r#"height=96 display="block""#, None),
         ("height=400", r#"height=96 margin-bottom="space.md""#, None),
     ] {
         let expected = admitted.map(|((exact, share), pitch, margins)| {
@@ -357,6 +355,43 @@ fn a_vertical_list_that_snaps_is_windowed_where_its_marks_can_stand_for_its_item
             expected,
             "{list} {item}"
         );
+    }
+}
+
+#[test]
+fn a_margin_that_leaves_the_block_of_a_snapping_item_keeps_every_item() {
+    let windowed = |item: &str, inside: &str| {
+        let source = format!(
+            r#"component App
+  state n = 0
+  action hit
+    n = 1
+  view
+    list virtualized=true height=400 scroll-snap-type="y mandatory"
+      for i in range(200) key=i
+        {item} height=96 scroll-snap-align="start"
+          {inside}
+"#
+        );
+        let compiled = contract::compile(&source).unwrap();
+        !windows(&Plan::new(&compiled)).is_empty()
+    };
+    let text = "text i.toString() margin-top=4";
+    let nested = "view\n            text i.toString() margin-bottom=4";
+    let column = "column\n            text i.toString() margin-top=4";
+    for (item, inside, holds) in [
+        ("view", text, false),
+        (r#"view display="block""#, text, false),
+        ("view padding-top=8", text, false),
+        ("view", nested, false),
+        ("view", "text i.toString()", true),
+        ("view", column, true),
+        ("column", text, true),
+        ("view padding=8", text, true),
+        (r#"view overflow="hidden""#, text, true),
+        (r#"button press=hit appearance="none""#, text, true),
+    ] {
+        assert_eq!(windowed(item, inside), holds, "{item}: {inside}");
     }
 }
 

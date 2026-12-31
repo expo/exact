@@ -143,7 +143,8 @@ lifts. So the list holds an empty element, a mark, with the item's
 `scroll-snap-align`, `scroll-snap-stop` and scroll margins at the place of each
 item near the reader. Marks reach at least 8,000 pixels each way, past the end of
 the fastest fling. The first and last items always have one, and a script that
-scrolls the list, with `scrollTo` or `scrollBy`, first puts marks at its destination.
+scrolls the list, with `scrollTo`, `scroll` or `scrollBy` or by writing the offset,
+first puts marks at its destination.
 A mark is as long as its slot, so its scroll margins leave out the item's margins.
 Strips and vertical lists share this code, which `ACROSS` turns as in H5.
 
@@ -177,19 +178,22 @@ scroll on its items while that happens:
   the browser moves on to the nearest item (`windowSettle`). It asks once for each
   offset, because Firefox answers with another `scrollend`.
 
-A fling ends within half an estimated item of its natural end, plus the error of the
-estimates of any items that it passed unmeasured. A browser without `scrollend`
+Unless `scroll-snap-stop="always"` ends it sooner, a fling ends within half an
+estimated item of its natural end, plus the error of the estimates of any items that
+it passed unmeasured. A browser without `scrollend`
 corrects the offset at once.
 
 The list keeps all its items in the page if the snap styles of an item depend on
 state, if its margins or scroll margins are not in pixels, if an element inside it
 has a `scroll-snap-align`, if its items are sections, or if an item of `100%` is not
-exact. Two more lists keep them, because slots would draw their items elsewhere:
+exact. Three more lists keep them, because slots would draw their items elsewhere:
 
 - a vertical list whose items have a margin on both sides. A block layout keeps only
   the larger of the two margins between items.
+- a vertical list with a margin inside an item that [collapses](https://www.w3.org/TR/CSS22/box.html#collapsing-margins)
+  through the item. A slot stops that margin, and the item then rests beside its mark.
 - a strip of measured items in an app built with `--embed` or `--fragment`. The page
   around the app can run from right to left, and slots run from the left.
 
 A list whose items have no `scroll-snap-align` or the value `none`, or whose
-`scroll-snap-type` is `none`, is a plain list without marks.
+`scroll-snap-type` is `none`, has no marks.

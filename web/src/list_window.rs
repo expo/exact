@@ -664,15 +664,40 @@ fn exact_items(plan: &Plan, list: &NodesRow, item: &NodesRow, share: bool, acros
 fn snap_styles(plan: &Plan, item: NodesId, across: bool) -> Option<String> {
     use StyleId::*;
     let node = plan.node(item);
-    let block = !across
-        && first_style(plan, &node, Display)
-            .is_some_and(|b| literal_string(plan, b.expr) == Some("block"));
+    let has = |node: &NodesRow, id| first_style(plan, node, id).is_some();
+    let content = || vec![(Some(item), node.arm)];
     let mut inside = false;
-    reached(plan, vec![(Some(item), node.arm)], |_, node| {
-        let has = |id| first_style(plan, node, id).is_some();
-        inside |= has(ScrollSnapAlign) || block && (has(MarginTop) || has(MarginBottom));
+    reached(plan, content(), |_, node| {
+        inside |= has(node, ScrollSnapAlign);
         true
     });
+    // The margins at the edges of a block's content move the block itself.
+    let leaks = |node: &NodesRow| {
+        let is = |id, words: &[&str]| {
+            first_style(plan, node, id)
+                .and_then(|b| literal_string(plan, b.expr))
+                .is_some_and(|word| words.contains(&word))
+        };
+        let padded = |id| {
+            first_style(plan, node, id)
+                .and_then(|b| scalar_literal(plan, b.expr))
+                .and_then(positive)
+                .is_some()
+        };
+        let button = || {
+            crate::projection::nodes::plan_element(plan, node).is_ok_and(|(tag, _)| tag == "button")
+        };
+        !(is(Display, &["flex", "grid"])
+            || is(OverflowY, &["hidden", "auto", "scroll"])
+            || padded(PaddingTop) && padded(PaddingBottom)
+            || button())
+    };
+    if !across && leaks(&node) {
+        reached(plan, content(), |_, node| {
+            inside |= has(node, MarginTop) || has(node, MarginBottom);
+            leaks(node)
+        });
+    }
     if inside {
         return None;
     }

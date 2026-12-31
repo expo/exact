@@ -17,7 +17,13 @@ function windowScrolls(state,signal){
   const {node,port}=state;
   // One word aligns both axes. Of two, the first is for the block axis.
   state.lean={center:.5,end:1}[/snap-align:(\w+) ?(\w*)/.exec(state.snap)?.slice(1).filter(Boolean).at(/*across{*/state.across?-1:/*}else{*//*}across*/0)]??0;
-  for(const name of ['scrollTo','scrollBy']){
+  /*snaps{*/// A script that writes the offset scrolls as well.
+  const top=/*across{*/state.across?'scrollLeft':/*}else{*//*}across*/'scrollTop',offset=Object.getOwnPropertyDescriptor(Element.prototype,top);
+  if(state.marks){
+    Object.defineProperty(node,top,{configurable:true,get:offset.get,set(to){node.scrollTo({top:+to||0});}});
+    signal.addEventListener('abort',()=>{delete node[top];});
+  }
+  /*}else{*//*}snaps*/for(const name of ['scrollTo','scrollBy'/*snaps{*/,'scroll'/*}else{*//*}snaps*/]){
     node[name]=(...to)=>{
       if(state.next/*holds-end{*/&&!state.staying/*}else{*//*}holds-end*/&&(state.rows!==state.next||windowResized(node,state)))windowBand(node,state);
       /*snaps{*/const goal=/*across{*/state.across?to[0]?.left??(to.length>1?to[0]:undefined):/*}else{*//*}across*/to[0]?.top??to[1];
@@ -29,7 +35,7 @@ function windowScrolls(state,signal){
       /*}else{*//*}snaps*/Element.prototype[name].apply(node,to);
       /*snaps{*/// When a turn scrolls twice, WebKit moves by the whole step a frame later, past the page it stopped at. Two writes replace that step.
       const at=port.scrollTop;
-      if(at!==from){port.scrollTop=from;port.scrollTop=at;}
+      if(at!==from){offset.set.call(port,from);offset.set.call(port,at);}
       state.was=undefined;/*}else{*//*}snaps*/state.offset=port.scrollTop-(state.inset??0);
     };
     signal.addEventListener('abort',()=>{delete node[name];});
