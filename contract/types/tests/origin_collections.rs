@@ -768,6 +768,8 @@ fn origin_window_refused_under_a_second_test_of_an_authored_arm() {
         errors.to_string().contains("type-collection-window"),
         "{errors}"
     );
+    // The test that an `outlet` adds has no spelling in a source.
+    assert!(parse(&source.replace("!searching", "!@route_hold")).is_err());
 }
 
 #[test]
@@ -806,6 +808,53 @@ component List
             .map_err(|e| e.to_string())
             .unwrap();
     }
+}
+
+/// A guard that reads a resource holds every page back until the resource answers.
+#[test]
+fn origin_window_admitted_once_behind_a_guard_that_waits() {
+    let source = format!(
+        r#"type Session = {{
+  signedIn: bool }}
+type Note = {{
+  id: string
+  title: string }}
+source getSession() -> Session
+  url "https://notes.example/session"
+collection notes: Note key id origin:
+  order (id)
+routes nav:
+  login "/login" Login
+  list "/" List:
+    when session.signedIn else redirect login
+component App
+  resource session = getSession() as shape Session else empty()
+  view
+    main navigationKey=`${{top(nav).id}}`
+      outlet
+component Login
+  view
+    text "Login"
+component List
+  view
+    Rows()
+component Rows
+  view
+{WINDOW}"#
+    );
+    contract_types::check(&parse(&source).unwrap(), |_| false)
+        .map_err(|e| e.to_string())
+        .unwrap();
+
+    let twice = source.replace("text \"Login\"", "Rows()");
+    let error = contract_types::check(&parse(&twice).unwrap(), |_| false)
+        .err()
+        .unwrap();
+    assert_eq!(error.id, "type-collection-window");
+    assert!(
+        error.message.contains("remove this second placement"),
+        "{error}"
+    );
 }
 
 #[test]

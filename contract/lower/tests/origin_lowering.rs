@@ -478,6 +478,45 @@ component Notes:
 }
 
 #[test]
+fn a_window_behind_a_guard_that_waits_is_lowered() {
+    let (opened, _) = selected(
+        r#"type Session = {
+  signedIn: bool,
+}
+type Note = {
+  id: string,
+  title: string,
+}
+source getSession() -> Session:
+  url "https://notes.example/session"
+collection notes: Note key id origin:
+  order (id)
+routes nav:
+  login "/login" Login
+  list "/" List:
+    when session.signedIn else redirect login
+component App:
+  resource session = getSession() as shape Session else empty()
+  view:
+    main navigationKey=`${top(nav).id}`:
+      outlet
+component Login:
+  view:
+    text "Login"
+component List:
+  view:
+    list virtualized=true height=384 estimated-item-height=48:
+      for n in notes:
+        row height=48:
+          text n.title
+"#,
+    );
+    assert!(opened.plan().route_hold_slot().is_some());
+    assert_eq!(opened.declaration().name, "notes");
+    assert_eq!(opened.declaration().pitch, 48.0);
+}
+
+#[test]
 fn an_oversized_action_names_the_copies_of_a_collection_app() {
     let steps: String = (0..60).map(|i| format!("    let v{i} = {i}\n")).collect();
     let source = NOTES.replace(

@@ -78,7 +78,9 @@ fn find(widget: &Widget, is: &dyn Fn(&Widget) -> bool) -> Option<Widget> {
 
 /// The widget of the box of this size, which no other box of the page has.
 fn sized(window: &Window, size: (i32, i32)) -> Option<Widget> {
-    find(window.upcast_ref(), &|w| (w.width(), w.height()) == size)
+    let widget = find(window.upcast_ref(), &|w| (w.width(), w.height()) == size)?;
+    // GTK gives the states to the button that an element with `aria-actions` holds.
+    Some(native::front(&widget).clone())
 }
 
 /// Where the pixels of a box are not of its colour, or those around it are.
@@ -479,15 +481,24 @@ const STATES: &str = r##"style key:
     background-color="#1c7a3c"
   :active:
     background-color="#b4361e"
+style sinks:
+  background-color="#5856d6"
+  :active:
+    scale=0.5
 style shy:
   opacity=0
   :hover:
     opacity=1
 
 component App:
+  state plays = 0
+  action play:
+    plays = plays + 1
   view:
     column width="100%" background-color="#ffffff":
-      button aria-label="First" appearance="none" width=101 height=51 margin=20 flex-shrink=0 style=key
+      button aria-label="First" id="first" press=play appearance="none" width=101 height=51 margin=20 flex-shrink=0 style=key
+      button aria-label="Acts" press=play aria-actions="first" appearance="none" width=102 height=51 margin=20 flex-shrink=0 style=key
+      button aria-label="Sinks" press=play aria-actions="first" appearance="none" width=104 height=52 margin=20 flex-shrink=0 style=sinks
       row width=77 height=33 flex-shrink=0 style=shy:
         box width=60 height=30 background-color="#0f766e"
 "##;
@@ -499,16 +510,25 @@ fn a_widgets_states_change_the_page() {
     in_window(name, contract::compile(STATES).unwrap(), async {
         use gtk4::StateFlags as Flags;
         let window = window().await;
-        let first = shows(&window, FIRST, [0x58, 0x56, 0xd6]).await;
-        first.set_state_flags(Flags::PRELIGHT, false);
-        shows(&window, FIRST, [0x0a, 0x62, 0xd6]).await;
-        first.set_state_flags(Flags::ACTIVE, false);
-        shows(&window, FIRST, [0xb4, 0x36, 0x1e]).await;
-        first.unset_state_flags(Flags::ACTIVE | Flags::PRELIGHT);
-        shows(&window, FIRST, [0x58, 0x56, 0xd6]).await;
+        for size in [FIRST, (102, 51)] {
+            let button = shows(&window, size, [0x58, 0x56, 0xd6]).await;
+            button.set_state_flags(Flags::PRELIGHT, false);
+            shows(&window, size, [0x0a, 0x62, 0xd6]).await;
+            button.set_state_flags(Flags::ACTIVE, false);
+            shows(&window, size, [0xb4, 0x36, 0x1e]).await;
+            button.unset_state_flags(Flags::ACTIVE | Flags::PRELIGHT);
+            shows(&window, size, [0x58, 0x56, 0xd6]).await;
 
-        first.add_css_class("exact-keyed");
-        shows(&window, FIRST, [0x1c, 0x7a, 0x3c]).await;
+            button.add_css_class("exact-keyed");
+            shows(&window, size, [0x1c, 0x7a, 0x3c]).await;
+        }
+
+        let sinks = shows(&window, (104, 52), [0x58, 0x56, 0xd6]).await;
+        sinks.set_state_flags(Flags::ACTIVE, false);
+        while sinks.compute_bounds(&window).unwrap().width() != 52. {
+            glib::timeout_future(Duration::from_millis(25)).await;
+        }
+        shows(&window, (104, 52), [0x58, 0x56, 0xd6]).await;
 
         // What is in a box takes the box's opacity.
         let shy = sized(&window, LAST).unwrap();

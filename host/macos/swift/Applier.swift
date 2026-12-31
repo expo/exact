@@ -860,6 +860,7 @@ extension SessionView {
     _ = reorderSubviews(in: snapshot, revision: revision, onlyParents: parents)
     MacSwipe.applyAccessibility(self, snapshot, snapshot.all)
     accessActions.applied(self, revision)
+    comboboxes.applied(self, revision)
     accessDetails.applied(self, revision)
     spokenText.applied(self, revision)
   }
