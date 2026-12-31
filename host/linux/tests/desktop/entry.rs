@@ -33,6 +33,28 @@ fn seeded_entry_requires_a_single_local_path() {
 }
 
 #[test]
+fn only_an_app_that_opens_at_login_takes_the_argument_of_its_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.exact");
+    std::fs::write(&path, b"app").unwrap();
+    let opens = |args: &[&str]| {
+        let args = args.iter().map(OsString::from).collect();
+        match package_at::<false>(api::Provider::Plain, args, path.clone()) {
+            Ok(opened) => matches!(opened, Some((_, false, _))),
+            Err(e) => {
+                assert_eq!(e, "unexpected Linux host arguments");
+                false
+            }
+        }
+    };
+    assert!(opens(&[]));
+    assert_eq!(opens(&["--exact-login"]), cfg!(feature = "login-item"));
+    for other in ["--verify", "--dev", "--dbus", "--exact-login"] {
+        assert!(!opens(&["--exact-login", other]), "{other}");
+    }
+}
+
+#[test]
 fn seeded_the_protocol_names_context_menus_if_the_build_has_them() {
     let named = protocol(api::Provider::Commands).contains(api::CONTEXT);
     assert_eq!(named, cfg!(feature = "context-menus"));

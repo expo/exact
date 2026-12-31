@@ -16,6 +16,18 @@ const BUS: &str = r#"<busconfig>
   </policy>
 </busconfig>"#;
 
+#[cfg(any(feature = "nearby", feature = "login-item"))]
+/// The threads that wake a stream.
+#[derive(Default)]
+pub(super) struct Wakers(pub Mutex<Vec<thread::ThreadId>>);
+
+#[cfg(any(feature = "nearby", feature = "login-item"))]
+impl std::task::Wake for Wakers {
+    fn wake(self: Arc<Self>) {
+        self.0.lock().unwrap().push(thread::current().id());
+    }
+}
+
 #[cfg(any(feature = "notifications", feature = "nearby", feature = "login-item"))]
 pub(crate) fn private_session() -> bool {
     private_log().is_none()

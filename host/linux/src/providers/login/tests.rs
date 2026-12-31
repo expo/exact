@@ -1,8 +1,8 @@
 use super::super::{
-    tests::{private_session, LIMIT},
+    tests::{private_session, Wakers, LIMIT},
     *,
 };
-use super::{commands, quoted, starts, Entry, Login, Options, ARGUMENT};
+use super::{commands, follow, quoted, run, starts, Entry, Login, Options, ARGUMENT};
 use exact_module_schema::local;
 use gtk4::{
     gio::{self, prelude::*, DBusConnection},
@@ -14,6 +14,7 @@ use gtk4::{
 };
 use std::{
     fs,
+    future::Future,
     os::unix::fs::PermissionsExt,
     sync::mpsc::Receiver,
     time::{Duration, Instant},
@@ -224,7 +225,60 @@ fn each_desktop_has_its_list_of_startup_apps() {
     let first = |desktops| commands(desktops).next().map(|command| command[0]);
     assert_eq!(first("ubuntu:GNOME"), Some("gnome-session-properties"));
     assert_eq!(first("KDE"), Some("systemsettings"));
+    assert_eq!(first("X-Cinnamon"), Some("cinnamon-settings"));
+    assert_eq!(first("MATE"), Some("mate-session-properties"));
+    assert_eq!(first("XFCE"), Some("xfce4-session-settings"));
+    assert_eq!(first("Unity"), Some("gnome-session-properties"));
     assert_eq!(first("sway"), None);
+}
+
+#[test]
+fn a_settings_program_that_fails_at_once_has_not_opened() {
+    assert!(!run(&["exact-no-such-program"]));
+    assert!(!run(&["false"]));
+    assert!(run(&["true"]));
+    assert!(run(&["sleep", "2"]));
+
+    let home = Home::new();
+    let mut entry = home.entry(home.program());
+    let refused = |entry: &Entry, desktop| entry.open_settings(desktop).unwrap_err();
+    assert!(refused(&entry, "sway").contains("startup apps"));
+    // A sandbox has none of the desktop's programs.
+    entry.sandboxed = true;
+    assert!(refused(&entry, "GNOME").contains("startup apps"));
+}
+
+#[test]
+fn only_the_thread_of_a_stream_wakes_it() {
+    let home = Home::new();
+    let mut login = Login::new(home.entry(home.program()));
+    let policy = StreamContract::LatestValue { window_ms: 16 };
+    let (output, line, _mailbox) = stream::tests::output(policy);
+    let page = Sender::new(Arc::new(output));
+    let (reader, mut heard) = login.reader(&page);
+    let (main, entry) = (reader.main.clone(), login.entry.clone());
+    let run = main.with_thread_default(|| {
+        let wakers = Arc::<Wakers>::default();
+        let waker = wakers.clone().into();
+        let mut polls = std::task::Context::from_waker(&waker);
+        let mut stream = std::pin::pin!(follow(page, &entry, reader.send, &mut heard));
+        assert!(stream.as_mut().poll(&mut polls).is_pending());
+        let mut wakes = |tell: Box<dyn FnOnce() + Send>| {
+            wakers.0.lock().unwrap().clear();
+            thread::spawn(tell).join().unwrap();
+            let end = Instant::now() + LIMIT;
+            while wakers.0.lock().unwrap().is_empty() {
+                assert!(Instant::now() < end, "nothing woke the stream");
+                main.iteration(false);
+            }
+            let woken = wakers.0.lock().unwrap().clone();
+            assert!(woken.iter().all(|id| *id == thread::current().id()));
+            stream.as_mut().poll(&mut polls).is_ready()
+        };
+        assert!(!wakes(Box::new(move || login.changed())));
+        assert!(wakes(Box::new(move || line.close())));
+    });
+    run.unwrap();
 }
 
 const REQUEST: &str = "org.freedesktop.portal.Request";

@@ -2,7 +2,7 @@
 //! (<https://specifications.freedesktop.org/autostart-spec/latest/>).
 use super::*;
 use crate::portal::{Options, Portal};
-use futures_channel::mpsc::{unbounded, UnboundedSender};
+use futures_channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
 use futures_util::{
     future::{select, Either},
     StreamExt,
@@ -18,6 +18,8 @@ use std::{ffi::OsString, fs, io::ErrorKind, pin::pin, process::Command, time::Du
 const ARGUMENT: &str = "--exact-login";
 const GROUP: &str = "Desktop Entry";
 const BACKGROUND: &str = "org.freedesktop.portal.Background";
+/// How long a settings program has to report that it cannot open.
+const OPENING: Duration = Duration::from_millis(500);
 
 /// Whether a program with these arguments was started by the login.
 pub(crate) fn starts(args: &[OsString]) -> bool {
@@ -158,6 +160,12 @@ impl Entry {
         results.get("autostart")?.get()
     }
 
+    fn open_settings(&self, desktops: &str) -> Result<Json, String> {
+        let open = !self.sandboxed && commands(desktops).any(run);
+        open.then_some(Json::Bool(true))
+            .ok_or_else(|| "Open the list of startup apps in the desktop's settings.".into())
+    }
+
     fn answer(&self) -> Result<Json, String> {
         let enabled = self.enabled()?;
         let status = if enabled { "enabled" } else { "notRegistered" };
@@ -180,14 +188,36 @@ fn quoted(argument: &str) -> String {
     out + "\""
 }
 
+#[derive(Clone, Copy)]
 enum Heard {
     Changed,
     Closed,
 }
 
+/// A stream, and the context in which its future runs.
+#[derive(Clone)]
+struct Reader {
+    main: glib::MainContext,
+    send: UnboundedSender<Heard>,
+}
+
+impl Reader {
+    /// GLib before 2.86 can free the context while another thread wakes its future, so the wake
+    /// runs in the context, and the other thread only holds it.
+    fn tell(&self, heard: Heard) {
+        let send = self.send.clone();
+        let wake = move || {
+            let _ = send.unbounded_send(heard);
+            glib::ControlFlow::Break
+        };
+        // `MainContext::invoke` could take the context before the stream's thread has it.
+        glib::idle_source_new(None, glib::Priority::DEFAULT, wake).attach(Some(&self.main));
+    }
+}
+
 struct Login {
     entry: Arc<Entry>,
-    readers: Vec<UnboundedSender<Heard>>,
+    readers: Vec<Reader>,
 }
 
 impl Login {
@@ -197,6 +227,24 @@ impl Login {
             readers: Vec::new(),
         }
     }
+
+    /// A stream that hears when `page` closes and when the app changes the setting.
+    fn reader(&mut self, page: &Sender<Json>) -> (Reader, UnboundedReceiver<Heard>) {
+        let (send, heard) = unbounded();
+        let main = glib::MainContext::new();
+        let reader = Reader { main, send };
+        let closed = reader.clone();
+        page.on_close(move || closed.tell(Heard::Closed));
+        self.readers.retain(|reader| !reader.send.is_closed());
+        self.readers.push(reader.clone());
+        (reader, heard)
+    }
+
+    fn changed(&self) {
+        for reader in &self.readers {
+            reader.tell(Heard::Changed);
+        }
+    }
 }
 
 impl Service for Login {
@@ -204,18 +252,10 @@ impl Service for Login {
         match name {
             "loginItem" => {
                 let page = context.sender()?;
-                let (send, mut heard) = unbounded();
-                let (closed, entry) = (send.clone(), self.entry.clone());
-                self.readers.retain(|reader| !reader.is_closed());
-                self.readers.push(send.clone());
+                let (reader, mut heard) = self.reader(&page);
+                let entry = self.entry.clone();
                 let start = move || {
-                    let main = glib::MainContext::new();
-                    let hook = main.clone();
-                    // GLib before 2.86 can free this context while another thread wakes its
-                    // future, so the wake runs here and the page only holds the context.
-                    page.on_close(move || {
-                        hook.invoke(move || drop(closed.unbounded_send(Heard::Closed)));
-                    });
+                    let Reader { main, send } = reader;
                     let _ = main.with_thread_default(|| {
                         main.block_on(follow(page, &entry, send, &mut heard));
                     });
@@ -228,16 +268,12 @@ impl Service for Login {
                 let enable = args.get("enabled").and_then(Json::as_bool);
                 let enable = enable.ok_or("Missing enabled")?;
                 self.entry.set(enable, || context.cancelled())?;
-                self.readers
-                    .retain(|reader| reader.unbounded_send(Heard::Changed).is_ok());
+                self.changed();
                 self.entry.answer()
             }
             _ => {
                 let desktops = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
-                let open = !self.entry.sandboxed && commands(&desktops).any(run);
-                open.then_some(Json::Bool(true)).ok_or_else(|| {
-                    "Open the list of startup apps in the desktop's settings.".into()
-                })
+                self.entry.open_settings(&desktops)
             }
         }
     }
@@ -248,7 +284,7 @@ async fn follow(
     page: Sender<Json>,
     entry: &Entry,
     send: UnboundedSender<Heard>,
-    heard: &mut futures_channel::mpsc::UnboundedReceiver<Heard>,
+    heard: &mut UnboundedReceiver<Heard>,
 ) {
     let file = gio::File::for_path(&entry.file);
     let monitor = file.monitor_file(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE);
@@ -296,13 +332,15 @@ fn commands(desktops: &str) -> impl Iterator<Item = &'static [&'static str]> + '
     desktops.split(':').flat_map(of).copied()
 }
 
+/// Whether the program started and did not fail at once.
 fn run(command: &[&str]) -> bool {
     let Ok(mut child) = Command::new(command[0]).args(&command[1..]).spawn() else {
         return false;
     };
-    // Something has to read its exit status.
-    let _ = thread::Builder::new().spawn(move || child.wait());
-    true
+    let (tell, ended) = mpsc::channel();
+    // Something has to read its exit status, also after the wait below.
+    let _ = thread::Builder::new().spawn(move || tell.send(child.wait()));
+    !matches!(ended.recv_timeout(OPENING), Ok(Ok(status)) if !status.success())
 }
 
 #[cfg(test)]
