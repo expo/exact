@@ -235,6 +235,63 @@ fn a_shorter_page_tells_the_offset_that_it_leaves() {
     assert_eq!(page.heard(), pair("0,100", ""));
 }
 
+/// The offsets of a right-to-left shelf count down from 0 at its right edge.
+#[test]
+fn a_right_to_left_shelf_tells_a_new_width_only_if_its_offset_changes() {
+    let mut page = Page::open(
+        r#"component App:
+  state log = ""
+  state cards = 3
+  action moved(x: number, y: number):
+    log = `${log}${x} `
+  action by(d: number):
+    scrollBy("shelf", d, 0)
+  action hold(n: number):
+    cards = n
+  action clear:
+    log = ""
+  view:
+    column width=400:
+      row height=40:
+        button "Clear" press=clear testId="clear"
+        button "On" press=by(-200) testId="on"
+        button "Two" press=hold(2) testId="two"
+        button "Four" press=hold(4) testId="four"
+        button "Five" press=hold(5) testId="five"
+      scroll id="shelf" direction="rtl" display="flex" flex-direction="row" width=200 height=100 overflow-x="scroll" overflow-y="hidden" scroll=moved:
+        for n in range(cards) key=n:
+          column width=200 height=100 flex-shrink=0
+      text log testId="log"
+"#,
+    );
+    page.click("on");
+    page.click("on");
+    assert_eq!(page.heard(), pair("-200 -400", ""));
+    // It stays at the left end, which is nearer to the start now.
+    page.click("two");
+    assert_eq!(page.heard(), pair("-200", ""));
+    // It returns to where it was read, and then more cards arrive beyond the left edge.
+    page.click("four");
+    assert_eq!(page.heard(), pair("-400", ""));
+    page.click("five");
+    assert_eq!(page.heard(), pair("", ""));
+}
+
+/// The button comes up over an older frame than the one that the drag just showed.
+#[test]
+fn a_scroll_bar_released_while_a_frame_is_shown_ends_the_movement() {
+    let mut page = feed("scroll=moved scrollend=ended");
+    let [x, y, w, _] = bounds(&page.display, "feed");
+    let keys = Held::default();
+    page.send(Input::MouseDown(x + w - 6, y + 10, keys));
+    let up = Input::MouseUp(x + w - 6, y + 143, keys);
+    let up = page.display.targets().capture(up);
+    let held = exact_windows::Button::Down;
+    page.send(Input::MouseMove(x + w - 6, y + 143, keys, held));
+    page.display.deliver(up, |frame, _| Ok(frame)).unwrap();
+    assert_eq!(page.heard(), pair("0,400", "end"));
+}
+
 /// The frames that a turn of the wheel and the time after it draw.
 fn frames(hears: &str) -> usize {
     let mut page = feed(hears);

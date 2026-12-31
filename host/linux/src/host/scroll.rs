@@ -403,7 +403,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
 
     pub(super) fn report_offset(&mut self, scroller: u32, next: f32, most: f32) -> bool {
         #[cfg(feature = "scroll-rests")]
-        self.note_report(scroller, next);
+        self.note_report(scroller, next, most);
         if !self.posted
             && self.unshown.is_none()
             && self.engine.move_quiet_window(scroller, f64::from(next))

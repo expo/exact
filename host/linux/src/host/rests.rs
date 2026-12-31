@@ -25,7 +25,8 @@ pub(super) struct Rests {
     /// The generation of each scroller that is moving, and when it last moved.
     moving: BTreeMap<u32, (u32, Instant)>,
     snapped: HashMap<u32, Snapped>,
-    /// The generation and the last reported offset of each scroller with a `scroll` action.
+    /// The generation of each scroller with a `scroll` action, and its last reported offset from
+    /// the start of the content.
     told: HashMap<u32, (u32, f32)>,
     /// What a test has the clock read.
     now: Option<Instant>,
@@ -61,15 +62,19 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         }
     }
 
-    pub(super) fn note_report(&mut self, node: u32, offset: f32) {
+    pub(super) fn note_report(&mut self, node: u32, offset: f32, most: f32) {
         // The core drops this report. The offset is told once nothing covers the scroller.
         if self.rests.is_some() && self.engine.drops_scroll(node) {
             return;
         }
-        let generation = self.generation(node);
-        if let Some((rests, generation)) = self.rests.as_mut().zip(generation) {
-            rests.told.insert(node, (generation, offset));
-        }
+        let Some((rests, item)) = self.rests.as_mut().zip(self.snapshot.item(node)) else {
+            return;
+        };
+        let offset = match self.engine.reports_scroll_x(node) {
+            true => crate::paint::from_start(&item.node, offset, most),
+            false => offset,
+        };
+        rests.told.insert(node, (item.node.generation, offset));
     }
 
     /// When the next movement ends, if nothing moves its scroller again. A scroll bar that is held
@@ -171,12 +176,12 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             let Some((item, (at, most, _))) = item.zip(self.extent(node, axis)) else {
                 continue;
             };
-            let start = match axis {
-                Axis::Across => crate::paint::from_start(&item.node, 0., most),
-                Axis::Down => 0.,
+            let offset = match axis {
+                Axis::Across => crate::paint::from_start(&item.node, at, most),
+                Axis::Down => at,
             };
             let told = self.rests.as_ref().unwrap().told.get(&node);
-            if (at - told.map_or(start, |told| told.1)).abs() > 0.5 {
+            if (offset - told.map_or(0., |told| told.1)).abs() > 0.5 {
                 posted |= self.report_offset(node, at, most);
             }
         }
