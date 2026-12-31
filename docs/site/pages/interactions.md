@@ -2295,6 +2295,17 @@ component App:
       text "Report.pdf"
 ```
 
+On macOS and iOS, offer a link with the attachment so a file manager can take the file and an editor can take the address. With the same saved file and read grant, write:
+
+```contract
+component App:
+  view:
+    link href="/report" draggable=true dataTransfer=DataTransfer(files=["app:/data/mail/a81f.pdf"], names=["Report.pdf"], url="https://example.org/report"):
+      text "Report.pdf"
+```
+
+Use `text="Quarterly report"` in place of `url` for a caption. Both fields offer plain text. An HTTP or HTTPS address also travels as a URL. Only the first file carries the extra value. Anyone receiving the drag can read it. On Linux, leave out `url` and `text` when dragging files.
+
 - On macOS, iOS and Linux, `files` takes paths below `app:/data/`. Add a line such as `fs.read app:/data/mail` to the `grants` export of `app.ts`. On Linux the app must use `exact:http`.
 - On macOS and iOS you can also drag files below `app:/tmp/` without a grant. A `dropAccept="x-exact/file"` target in the same app can take copies from `app:/data/` and `app:/tmp/`.
 - Write each path exactly, without `..`, `%` or `\`. A computed path works too. One drag carries at most 20 app files. All files in the drag, including bundled pictures, share a 512 MiB limit.

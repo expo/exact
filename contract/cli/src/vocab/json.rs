@@ -228,7 +228,9 @@ pub(super) fn attr_json(name: &str, a: &AttrTarget) -> Value {
         AttrTarget::Surface => {}
         AttrTarget::DataTransfer => {
             doc["type"] = TRANSFER.into();
-            doc["props"] = json!(vocab::TRANSFER_FIELDS.map(|(_, p)| p.name()));
+            let mut props = vocab::TRANSFER_FIELDS.map(|(_, p)| p.name()).to_vec();
+            props.dedup();
+            doc["props"] = json!(props);
         }
         AttrTarget::RequiredLayout => {
             doc["type"] = "\"value-row\" | \"navigation-bar\"".into();

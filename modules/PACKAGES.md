@@ -3822,6 +3822,9 @@ add the grant and mode to `app.json` and rebuild the app.
 A Swift module using `CKSyncEngine` needs only these entries alongside its
 CloudKit settings. To run a Contract action in a standalone iOS app with a
 single window, bind `pushmessage` on the outermost node of the root component.
+A local collection can wake for [incoming calls](packages/calls/README.md)
+through the Swift transport. It cannot run `pushmessage` because the
+collection host cannot track the action’s HTTP requests before a window opens.
 
 ```contract
 use pushmessage, PushMessage from "@exact/notifications"

@@ -436,8 +436,9 @@ pub fn tag_note(name: &str) -> Option<&'static str> {
 }
 
 /// A link offer binds these public field names to private kernel columns.
-pub const TRANSFER_FIELDS: [(&str, PropId); 8] = [
+pub const TRANSFER_FIELDS: [(&str, PropId); 9] = [
     ("text", PropId::TransferText),
+    ("url", PropId::TransferText),
     ("html", PropId::TransferHtml),
     ("type", PropId::TransferType),
     ("data", PropId::TransferData),

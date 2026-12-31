@@ -676,7 +676,21 @@ pub(crate) fn check_saved_host_support(
     input: &Path,
     target_result: Result<(), Vec<CompileError>>,
 ) -> Result<(), Vec<CompileError>> {
+    use exact_core_plan::{node_bindings, BindingKey};
     let mut errors = image_refusals(plan, target, None);
+    // Saved plans share TransferText between the url and text spellings.
+    if !matches!(target, "ios" | "macos")
+        && plan.nodes.iter().any(|node| {
+            let has = |key| node_bindings(plan, &node).any(|b| b.is_prop(key));
+            has(PropId::TransferFiles) && has(PropId::TransferText)
+        })
+    {
+        errors.push(contract_lower::LowerError {
+            id: "lower-attr-value",
+            span: Span::default(),
+            message: format!("`{target}` cannot drag `files` with `url` or `text`. Use this combination only in iOS and macOS entries."),
+        }.into());
+    }
     errors.extend(crate::dials::refusals(plan, target, None));
     check_layout_and_press(plan, target, None, &mut errors);
     errors.extend(middle_ellipsis_refusals(plan, target, None));

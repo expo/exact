@@ -556,15 +556,22 @@ pub(crate) fn drag_file_refusals(target: &str, sites: &contract_lower::Sites) ->
         }
         .into()
     };
-    if target == "android" {
-        let message = "`android` does not start drags yet, so `files` in a `DataTransfer` has no effect there. Remove the drag, or use it in an iOS, macOS or Linux entry.";
-        // A component that the app uses twice has two lists in one place.
+    let mut errors = Vec::new();
+    if !matches!(target, "ios" | "macos") {
+        // A component used twice has two lists at one source location.
         let lists = BTreeSet::from_iter(&sites.drag_files);
-        let lists = lists.into_iter();
-        return lists.map(|&span| refusal(span, message.into())).collect();
-    }
-    if !matches!(target, "ios" | "macos" | "linux") {
-        return Vec::new();
+        errors.extend(lists.into_iter().filter_map(|&(span, field)| {
+            let message = match (target, field) {
+                ("linux", Some(key)) => format!("`linux` cannot drag `files` with `{key}`. Remove `{key}` from the Linux entry."),
+                (_, Some(key)) => format!("`{target}` cannot drag `files` with `{key}`. Use this drag only in the iOS and macOS entries."),
+                ("android", None) => "`android` does not start drags yet, so `files` in a `DataTransfer` has no effect there. Remove the drag, or use it in an iOS, macOS or Linux entry.".into(),
+                _ => return None,
+            };
+            Some(refusal(span, message))
+        }));
+        if target != "linux" {
+            return errors;
+        }
     }
     let dragged = |path: &contract_lower::DragPath| {
         let text = path.text.as_str();
@@ -602,16 +609,14 @@ pub(crate) fn drag_file_refusals(target: &str, sites: &contract_lower::Sites) ->
     };
     let refused = sites.drag_paths.iter().filter(|path| !dragged(path));
     let refused: BTreeMap<_, _> = refused.map(|path| (path.span, path)).collect();
-    refused
-        .into_values()
-        .map(|path| {
-            let rest = if path.whole { "" } else { "…" };
-            refusal(
-                path.span,
-                format!("`{target}` cannot drag `{}{rest}`. {works}", path.text),
-            )
-        })
-        .collect()
+    errors.extend(refused.into_values().map(|path| {
+        let rest = if path.whole { "" } else { "…" };
+        refusal(
+            path.span,
+            format!("`{target}` cannot drag `{}{rest}`. {works}", path.text),
+        )
+    }));
+    errors
 }
 
 pub(crate) fn max_zoom_refusal(target: &str, span: Span) -> Option<CompileError> {
