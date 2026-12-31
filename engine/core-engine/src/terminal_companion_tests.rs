@@ -526,9 +526,9 @@ component App
         for sparse in [false, true] {
             let before: Vec<_> = sources.iter().map(|c| c.row_reads()).collect();
             let display = if sparse {
-                engine.extract_terminal_companion::<true>(comp.revision)
+                engine.extract_terminal_companion::<true>(comp.revision, None)
             } else {
-                engine.extract_terminal_companion::<false>(comp.revision)
+                engine.extract_terminal_companion::<false>(comp.revision, None)
             };
             for (source, start) in sources.iter().zip(before) {
                 assert_eq!(source.row_reads() - start, source.iter().count() as u64);
@@ -600,18 +600,47 @@ fn unsplit_companion_size() {
 fn repeated_display_labels_share_equal_metadata_only() {
     let mut engine = open_terminal(
         r#"component App:
+  state dim = true
+  action toggle(k: string):
+    dim = !dim
   view:
-    column:
+    column keydown=toggle:
       for n in range(12) key=n:
-        text `Item ${n}` opacity=(n == 0 ? 0.5 : 1)
+        text `Item ${n}` opacity=(n == 0 ? (dim ? 0.5 : 0.25) : 1)
 "#,
     );
-    let (_, display) = engine.take_revision_with_display(None).unwrap().unwrap();
+    let (rev, display) = engine.take_revision_with_display(None).unwrap().unwrap();
     let mut labels = display.nodes.values().filter(|m| m.paragraph.is_some());
     let first = labels.next().unwrap();
     let second = labels.next().unwrap();
     assert_ne!(first.opacity, second.opacity);
     assert_eq!(labels.filter(|m| Arc::ptr_eq(m, second)).count(), 10);
+
+    let mut stale = display.clone();
+    let label = stale
+        .nodes
+        .values_mut()
+        .find(|m| Arc::ptr_eq(m, first))
+        .unwrap();
+    Arc::make_mut(label).test_id = Some("retired".into());
+    assert_eq!(
+        engine.extract_terminal_companion::<true>(display.revision, Some(&stale)),
+        display
+    );
+
+    let h = rev.header;
+    assert_eq!(
+        engine.acknowledge(Acknowledgement::new(h.session, h.revision, h.generation)),
+        Verdict::Accepted
+    );
+    assert!(engine.dispatch_terminal_key(None, None, "t").unwrap());
+    let (_, next) = engine
+        .take_revision_with_display(Some(&display))
+        .unwrap()
+        .unwrap();
+    let mut updated = next.nodes.values().filter(|m| m.paragraph.is_some());
+    assert_eq!(updated.next().unwrap().opacity, 0.25);
+    assert_eq!(updated.filter(|m| Arc::ptr_eq(m, second)).count(), 11);
 }
 
 #[test]

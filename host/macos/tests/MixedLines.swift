@@ -211,14 +211,16 @@ class MacGrowingBase: NSTextView {
         "\(kind) editor of \(size) selects \(selected)")
       if kind == "growing" && room == 0 {
         area.frame.size.width = size * 2.2
-        area.string = "H🧩 HH HH"
+        area.string = "HH H🧩 HH"
         area.applyGrowingEditor(ExactSceneTextStyle())
         layout.ensureLayout(for: layout.documentRange)
         let wrapped = inkEdges(area)
         precondition(
-          wrapped.count == 3 && abs(wrapped[1] - line - own.above) <= 0.5
-            && abs(wrapped[2] - 2 * line - own.above) <= 0.5,
-          "wrapped editor of \(size) stands on \(wrapped), last expected \(2 * line + own.above)")
+          layout.usageBoundsForTextContainer.height == 3 * line + extra && wrapped.count == 3
+            && abs(wrapped[0] - own.above) <= 0.5
+            && abs(wrapped[2] - 2 * line - extra - own.above) <= 0.5,
+          "wrapped editor of \(size) stands on \(wrapped), not \(own.above) and "
+            + "\(2 * line + extra + own.above)")
         area.frame.size.width = 500
         layout.ensureLayout(for: layout.documentRange)
         precondition(

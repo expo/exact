@@ -328,12 +328,13 @@ extension MultilineLineHeightMain {
       emoji.insertText("🧩")
       check(emoji.sizeThatFits(offer).height == whole.height, "text area missed a typed emoji")
       let width = CGFloat(size) * 2.2
-      emoji.frame.size = CGSize(width: width, height: 4 * line)
-      emoji.text = "H🧩 HH HH"
+      emoji.frame.size = CGSize(width: width, height: 5 * line)
+      emoji.text = "HH H🧩 HH"
       emoji.layoutIfNeeded()
-      for n: CGFloat in [2, 3] {
-        let bottom = editorInk(emoji, scale, through: n * line)
-        let expected = n * line - sides.below
+      let tall = 2 * line + middle.above + middle.below
+      for end in [line, tall] {
+        let bottom = editorInk(emoji, scale, through: end)
+        let expected = end - sides.below
         check(
           abs(bottom - expected) <= 1 / scale,
           "text area wrapped and drew at \(bottom) vs \(expected)")
@@ -342,12 +343,30 @@ extension MultilineLineHeightMain {
         let measured = gapMeasure(
           [GapRun(text: emoji.text, size: size)], p, worker: worker, width: Float(width))
         check(
-          measured.height == Float(3 * line), "text area wrapped and measured \(measured.height)")
+          measured.height == Float(tall), "text area wrapped and measured \(measured.height)")
       }
       let wide = CGSize(width: 500, height: CGFloat.greatestFiniteMagnitude)
       emoji.frame.size.width = wide.width
       emoji.layoutIfNeeded()
       check(emoji.sizeThatFits(wide).height == middle.above + middle.below, "widened text area")
+      if size == 32 {
+        // TextKit wraps the original string. Hints for labels can split the two emoji.
+        emoji.frame.size.width = 80
+        for value in ["H foo/bar 🧩🧩 HH", "H release-123 🧩🧩 HH"] {
+          emoji.text = value
+          emoji.layoutIfNeeded()
+          let manager = emoji.textLayoutManager!
+          manager.ensureLayout(for: manager.documentRange)
+          let drawn = manager.usageBoundsForTextContainer.height
+          for worker in [false, true] {
+            let measured = gapMeasure(
+              [GapRun(text: value, size: size)], p, worker: worker, width: 80)
+            check(
+              measured.height == Float(drawn),
+              "text area breaks in \(value) gave \(measured.height) for \(drawn), worker \(worker)")
+          }
+        }
+      }
       emoji.frame = area.frame
       emoji.text = "H\n🧩H\nH"
       host.snapshot!.style.line_height_set = 1
@@ -386,6 +405,66 @@ extension MultilineLineHeightMain {
       let drawn = editorInk(area, scale)
       check(
         abs(drawn - want) <= 1 / scale, "text area of \(size) drew text at \(drawn), not \(want)")
+    }
+  }
+
+  /// An input keeps the height of its font and shows the ink of a taller script past its line.
+  static func inputs() {
+    let scale = UIScreen.main.scale
+    let format = UIGraphicsImageRendererFormat()
+    (format.scale, format.preferredRange) = (scale, .standard)
+    func ink(_ view: UIView) -> Int {
+      let area = view.frame.insetBy(dx: -20, dy: -40)
+      let image = UIGraphicsImageRenderer(bounds: area, format: format).image {
+        $0.cgContext.translateBy(x: view.frame.minX, y: view.frame.minY)
+        view.layer.render(in: $0.cgContext)
+      }.cgImage!
+      let bytes = CFDataGetBytePtr(image.dataProvider!.data!)!
+      return (0..<image.height).reduce(0) { sum, y in
+        sum
+          + (0..<image.width).filter { bytes[y * image.bytesPerRow + $0 * 4 + 3] >= 128 }.count
+      }
+    }
+    let window = UIWindow(frame: UIScreen.main.bounds)
+    window.rootViewController = UIViewController()
+    window.makeKeyAndVisible()
+    defer { window.isHidden = true }
+    for font in [UIFont.systemFont(ofSize: 32), gapFont(8, 32)] {
+      for text in ["Hg", "ปู่ฎุ๋", "བརྒྱུད་སྤྱིཧཱུྃ"] {
+        for pad: CGFloat in [0, 8] {
+          let field = InsetTextField()
+          (field.font, field.text) = (font, "Hg")
+          let line = field.intrinsicContentSize.height
+          field.text = text
+          check(field.intrinsicContentSize.height == line, "input of \(text) is not one line high")
+          field.frame = CGRect(x: 100, y: 100, width: 300, height: line + 2 * pad)
+          field.contentInsets = UIEdgeInsets(top: pad, left: pad, bottom: pad, right: pad)
+          field.layoutIfNeeded()
+          let label = UILabel(frame: CGRect(x: 100, y: 100, width: 300, height: 200))
+          (label.font, label.text) = (font, text)
+          let whole = ink(label)
+          field.tintColor = .clear
+          window.rootViewController!.view.addSubview(field)
+          func verify(_ state: String) {
+            field.layoutIfNeeded()
+            let shown = ink(field)
+            check(
+              whole > 0 && abs(shown - whole) <= whole / 200,
+              "input cuts \(state) \(text) at \(pad): \(shown) of \(whole) pixels")
+          }
+          verify("text")
+          field.text = ""
+          field.attributedPlaceholder = NSAttributedString(
+            string: text, attributes: [.font: font, .foregroundColor: UIColor.black])
+          verify("placeholder")
+          check(field.becomeFirstResponder() && field.isEditing, "input did not begin editing")
+          verify("focused placeholder")
+          field.insertText(text)
+          verify("editing")
+          field.resignFirstResponder()
+          field.removeFromSuperview()
+        }
+      }
     }
   }
 

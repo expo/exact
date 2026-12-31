@@ -1092,6 +1092,91 @@ fn a_horizontal_list_scrolls_reveals_and_reports_along_its_row() {
 }
 
 #[test]
+fn a_strip_from_the_right_mirrors_one_from_the_left() {
+    let places = |direction: &str| {
+        let row = r#"column width="100%" direction=(leftward ? "rtl" : "ltr")"#;
+        // The end edge keeps 20 points clear, and an item 5 more.
+        let end = if direction == "rtl" { "left" } else { "right" };
+        let source = STRIP
+            .replace(r#"column width="100%""#, row)
+            .replace(
+                "  view:",
+                &format!(
+                    "  state leftward = {}\n  action turn:\n    leftward = !leftward\n  action both:\n    leftward = !leftward\n    scrollIntoView(\"strip\", 700, inline=\"start\")\n  action last:\n    scrollIntoView(\"strip\", 1500, inline=\"end\")\n  action mark:\n    scrollIntoView(\"mark-1499\", inline=\"start\")\n  action close:\n    scrollIntoView(\"mark-1500\", inline=\"end\")\n  view:",
+                    direction == "rtl"
+                ),
+            )
+            .replace(
+                " scroll=moved",
+                &format!(" scroll-padding-{end}=20 scroll=moved"),
+            )
+            .replace(
+                "view width=96",
+                &format!("view id=`mark-${{i}}` scroll-margin-{end}=5 width=96"),
+            )
+            + "      button \"Turn\" press=turn testId=\"turn\"\n      button \"Both\" press=both testId=\"both\"\n      button \"Last\" press=last testId=\"last\"\n      button \"Mark\" press=mark testId=\"mark\"\n      button \"Close\" press=close testId=\"close\"\n";
+        let (_dir, mut engine) = open(&source, true);
+        let sign = if direction == "rtl" { -1. } else { 1. };
+        let mut seen = Vec::new();
+        let see_from = |engine: &mut CoreEngine, item: u32, direction: &str| {
+            let item = node(engine, &format!("item-{item}"));
+            let mut scene = exact_scene::Producer::new(1, 1).unwrap();
+            scene.walked(engine.walk().unwrap().unwrap()).unwrap();
+            let (x, _, width, _) = scene.snapshot().window_frame(item).unwrap();
+            let left = f64::from(x) - travelled(engine, "strip")[0];
+            let right = f64::from(DEFAULT_VIEWPORT.width) - left - f64::from(width);
+            if direction == "rtl" {
+                right
+            } else {
+                left
+            }
+        };
+        let see = |engine: &mut CoreEngine, item| see_from(engine, item, direction);
+        seen.push(see(&mut engine, 0));
+        seen.push(see(&mut engine, 1));
+        press(&mut engine, "jump");
+        seen.push(see(&mut engine, 1500));
+        for by in [250., -90.] {
+            scroll(&mut engine, "strip", ScrollMotion::By(by * sign));
+            seen.push(see(&mut engine, 1502));
+        }
+        let heard = engine.state(&["left".into()]).unwrap()[0].parse::<f64>();
+        seen.push(heard.unwrap() * sign);
+        press(&mut engine, "last");
+        seen.push(f64::from(DEFAULT_VIEWPORT.width) - see(&mut engine, 1500));
+        // The same items by their element's id.
+        press(&mut engine, "mark");
+        seen.push(see(&mut engine, 1499));
+        press(&mut engine, "close");
+        seen.push(f64::from(DEFAULT_VIEWPORT.width) - see(&mut engine, 1500));
+        let end = scroll(&mut engine, "strip", ScrollMotion::End);
+        seen.push(see(&mut engine, 1999));
+        let at = if direction == "rtl" {
+            end - 1050.
+        } else {
+            1050.
+        };
+        scroll(&mut engine, "strip", ScrollMotion::Offset(at));
+        seen.push(see(&mut engine, 10));
+        // A change of direction keeps the first visible item where it is from the start edge.
+        let turned = if direction == "rtl" { "ltr" } else { "rtl" };
+        for direction in [turned, direction] {
+            press(&mut engine, "turn");
+            seen.push(see_from(&mut engine, 10, direction));
+        }
+        press(&mut engine, "both");
+        seen.push(see_from(&mut engine, 700, turned));
+        seen
+    };
+    let left = places("ltr");
+    assert_eq!(left[..5], [0., 104., 0., -42., 48.]);
+    assert_eq!(left[6], 96. + 20.);
+    assert_eq!(left[7..9], [0., 96. + 20. + 5.]);
+    assert_eq!(left[10..], [-10., -10., -10., 0.]);
+    assert_eq!(places("rtl"), left);
+}
+
+#[test]
 fn interactive_save_repaints_conditional_text_without_changing_the_program() {
     let source = r#"component Reviews:
   state tab = "details"

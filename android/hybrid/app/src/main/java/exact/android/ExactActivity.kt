@@ -55,6 +55,7 @@ open class ExactActivity : SourcePictureActivity() {
     }
 
     internal val owner = PressOwner("ExactOwner")
+    @Volatile private var libraryServices: Any? = null
     private val restOwner = Runnable { owner.rest() }
     private val deadlineWake = DeadlineWake(
         this, owner, { sessionHandle }, { nowMs() }, { window.fastestRefreshRate() },
@@ -296,6 +297,9 @@ open class ExactActivity : SourcePictureActivity() {
                 sessionHandle = h
                 if (APP_HTTP) installAppHttp(h, applicationContext, waker)
                 if (LIBRARY_HTTP) installLibraryHttp(h, applicationContext)
+                if (LIBRARY_SERVICES && !owner.isClosed()) {
+                    libraryServices = installLibraryServices(h, this@ExactActivity)
+                }
                 if (APP_CODE && !owner.isClosed()) installAppCode(h, this@ExactActivity, waker, nowMs())
                 if (LIVE_UPDATES) liveUpdates?.open(h)
                 run { reserved.join() }
@@ -644,6 +648,7 @@ open class ExactActivity : SourcePictureActivity() {
 
     override fun onStart() {
         super.onStart()
+        if (LIBRARY_SERVICES) libraryServicesLife(libraryServices, 1)
         if (EXACT_LOCAL_CALLS) localCalls?.stopCalls(false)
         worldHost.onStart()
         if (EVENT_STREAMS) owner.execute { streams?.wake() }
@@ -651,12 +656,14 @@ open class ExactActivity : SourcePictureActivity() {
     }
 
     override fun onStop() {
+        if (LIBRARY_SERVICES) libraryServicesLife(libraryServices, 2)
         worldHost.onStop()
         if (EXACT_LOCAL_CALLS) localCalls?.stopCalls(true)
         super.onStop()
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (LIBRARY_SERVICES && libraryServicesActivityResult(libraryServices, requestCode, resultCode, data)) return
         if (EXACT_LOCAL_CALLS && localCalls?.activityResult(requestCode, resultCode, data) == true) return
         super.onActivityResult(requestCode, resultCode, data)
     }
@@ -731,6 +738,7 @@ open class ExactActivity : SourcePictureActivity() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
+        if (LIBRARY_SERVICES) libraryServicesTrimMemory(libraryServices, level)
         if (::images.isInitialized) {
             images.onTrimMemory(level)
         }
@@ -1396,7 +1404,15 @@ open class ExactActivity : SourcePictureActivity() {
             canvasView.destroyGestures()
         }
         if (::fieldHost.isInitialized) fieldHost.clearPredictiveBackTransform()
+        if (LIBRARY_SERVICES) {
+            closeLibraryServices(libraryServices)
+            libraryServices = null
+        }
         owner.close {
+            if (LIBRARY_SERVICES) {
+                closeLibraryServices(libraryServices)
+                libraryServices = null
+            }
             ownerSettleWaiters?.clear()
             if (EVENT_STREAMS) streams?.close()
             if (::preloadCache.isInitialized) preloadCache.finishLaunch()

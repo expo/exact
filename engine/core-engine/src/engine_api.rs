@@ -215,8 +215,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             };
             Some(action.message(&self.plan)).filter(|why| why.contains("IterationLimit"))
         });
-        let session = self.session.iter();
-        let mut lines = limits.chain(session.flat_map(|s| s.visible_keys_mismatches()));
+        let keys = self.session.iter();
+        let keys = keys.flat_map(|s| s.visible_keys_mismatches());
+        let mut lines = limits.chain(keys).chain(self.log.unkept.iter().cloned());
         lines.find(|why| self.log.limits.insert(why.clone()))
     }
 

@@ -351,7 +351,7 @@ component App:
   });
 
 // `windowLists` is also a name in the script of a page that windows a list.
-const named = virtual => `component App:
+const named = placed => `component App:
   state read = ""
   state shown = false
   action look:
@@ -367,13 +367,13 @@ const named = virtual => `component App:
       button "Look" press=look
       text read testId="read"
       text "Named" id="windowLists"
-      list id="feed" virtualized=true height=120 estimated-item-height=40 ${virtual}:
+      list id="feed" virtualized=true height=120 estimated-item-height=40:
         for i in range(60) key=i:
-          row height=40:
+          row height=40 ${placed}:
             text \`Row \${i}\` intersect=seen
 `;
-for (const [name, virtual] of [['every-row', 'scroll-snap-type="y mandatory"'], ['window', '']])
-  published(`an element of the app named windowLists hides no list (${name})`, `named-${name}`, named(virtual), '/',
+for (const [name, placed] of [['every-row', 'position="relative" top=0'], ['window', '']])
+  published(`an element of the app named windowLists hides no list (${name})`, `named-${name}`, named(placed), '/',
     async (page, mode) => {
       expect(await page.locator('[data-k=window-rail]').count()).toBe(name === 'window' ? 1 : 0);
       await page.waitForFunction(() => document.querySelector('[data-testid=shown]').textContent === 'true');

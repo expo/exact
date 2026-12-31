@@ -62,6 +62,10 @@ mod artwork;
 mod choose;
 #[cfg(all(windows, feature = "clipboard-write"))]
 pub mod clipboard;
+#[cfg(all(windows, feature = "clipboard-read-image"))]
+use clipboard::data as clipboard_data;
+#[cfg(all(test, not(windows)))]
+mod clipboard_data;
 #[cfg(all(feature = "clipboard-read-image", any(windows, test)))]
 mod paste;
 #[cfg(feature = "artwork")]
@@ -746,12 +750,17 @@ impl Program {
         let linked = _calls.modules();
         #[cfg(not(feature = "modules"))]
         let linked = false;
-        if !linked && !plan.modules.is_empty() {
+        if !linked
+            && plan
+                .modules
+                .iter()
+                .any(|row| !exact_core_plan::clipboard_module(&plan, &row))
+        {
             return Err("Windows preview cannot load native modules".into());
         }
         let mut command = None;
         exact_core_plan::any_command(&plan, |name, arity| match (name, arity) {
-            ("focus" | "setLocale", 1)
+            ("focus" | "haptic" | "setLocale", 1)
             | ("setMode", 2)
             | ("preventDefault" | "stopPropagation", 0)
             | ("scrollIntoView", 4)
@@ -767,7 +776,7 @@ impl Program {
             ("setRangeText", 2 | 4 | 5) if C::INPUTS != 0 => false,
             #[cfg(feature = "forms")]
             ("setSelectionRange", 3 | 4) | ("setRangeText", 2 | 4 | 5) if C::FORMS => false,
-            ("copyText", 1) if writer => false,
+            (name, 1) if writer && exact_core_plan::clipboard_command(&plan, name) => false,
             #[cfg(feature = "outside")]
             ("showFile", 2) if C::OUTSIDE && C::FILE_VIEWER => false,
             #[cfg(feature = "outside")]
@@ -1141,7 +1150,10 @@ impl<C: Sources> Display<C> {
             labels
         });
         #[cfg(all(windows, feature = "uniform"))]
-        let prepare = uniform::measure;
+        let prepare = {
+            let fonts = calls.fonts().cloned();
+            move |engine: &mut _| uniform::measure(engine, fonts)
+        };
         #[cfg(not(all(windows, feature = "uniform")))]
         let prepare = |_: &mut _| ();
         // The first requests of the page can depend on the turn of the display, and on the

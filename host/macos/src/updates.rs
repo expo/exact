@@ -61,6 +61,7 @@ fn numbered_settings(selected: &super::SelectedPlan) -> String {
     for pref in &selected.split_preferences {
         let _ = writeln!(out, "pane {pref:?}");
     }
+    out.push_str(&selected.inspector_widths);
     for split in &selected.route_dividers {
         let _ = writeln!(out, "split {split:?}");
     }
@@ -83,7 +84,12 @@ fn evaluator_features(
     use sha2::{Digest, Sha256};
 
     let (links, host) = contract::target_links("macos", plan);
-    let used = links.admit_on(host, plan, |_, _| {})?.used;
+    let used = if update {
+        links.admit_update::<true, { u32::MAX }>(host, plan)?
+    } else {
+        links.admit_on(host, plan, |_, _| {})?
+    }
+    .used;
     let mut names: Vec<_> = exact_core_plan::kinds(plan, &used)
         .into_iter()
         .map(|kind| format!("kind.{kind}"))
@@ -161,24 +167,29 @@ pub(super) fn emit_workspace_check(
         )
         .unwrap();
     }
-    let inspect = selected.archive_plan.any_expression;
-    if !delivery
-        || (!inspect && !selected.archive_plan.mac_table && selected.workspace_save.is_none())
-    {
+    if !delivery {
         return;
     }
-    swift.push_str("func deliverySessionRefusal(_ plan: Data) -> String? {\n");
-    if inspect {
-        header.push_str("size_t exact_apple_check_update(const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);\n");
-        swift.push_str(
-            r#"  var message = [UInt8](repeating: 0, count: 1024)
+    header.push_str("size_t exact_apple_check_update(const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);\n");
+    swift.push_str(
+        r#"func deliveryAdmitsStage(_ host: UnsafeMutableRawPointer, _ sequence: UInt64,
+  _ digest: UnsafeBufferPointer<UInt8>) -> Bool {
+  exact_delivery_check_mac_plan(host, sequence, digest.baseAddress, digest.count) { bytes, count in
+    guard let bytes else { return false }
+    let data = Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: bytes), count: count, deallocator: .none)
+    guard let reason = deliverySessionRefusal(data) else { return true }
+    NSLog("ExactDelivery: session refused the update: %@", reason)
+    return false
+  }
+}
+func deliverySessionRefusal(_ plan: Data) -> String? {
+  var message = [UInt8](repeating: 0, count: 1024)
   guard let count = withDecodedPlanBytes(plan, { bytes in
     exact_apple_check_update(bytes.baseAddress, bytes.count, nil, 0, &message, message.count)
   }) else { return "Cannot read the update plan." }
   if count != 0 { return String(decoding: message.prefix(count), as: UTF8.self) }
 "#,
-        );
-    }
+    );
     if selected.workspace_save.is_some() {
         header.push_str(
             "bool exact_mac_save_matches(const uint8_t *, size_t, const uint8_t *, size_t);\n",
@@ -484,7 +495,7 @@ fn seeded_mac_updates_keep_the_workspace_save_binding() {
         let plain = crate::select::select_for_plan(&plan, &config, true);
         let (_, swift) = super::emit_with_updates(&plain, true, true, true);
         assert!(!swift.contains("exact_mac_save_matches"));
-        assert_eq!(swift.contains("func deliverySessionRefusal("), table);
+        assert!(swift.contains("func deliverySessionRefusal("));
         let removed = recorded_host(&plan, &plain, true);
         assert!(!has_binding(&removed));
         let refusal = stage(&installed, removed);
@@ -733,4 +744,38 @@ fn a_mac_update_needs_the_departure_prompt_in_the_binary() {
     assert!(installed.remove(prompt));
     let reason = stage(&installed, update);
     assert!(reason.contains(prompt), "{reason}");
+}
+
+#[test]
+fn signed_mac_updates_refuse_every_style_gap_in_target_admission() {
+    use exact_schema::StyleId;
+
+    let config = crate::MacosAppConfig::defaults_for("Reader");
+    let source = |value| format!("component App:\n  view:\n    view margin-top={value}\n");
+    let mut refused = 0;
+    for value in [r#""-21474836.48%""#, "-1e38", "1e38"] {
+        let mut plan = contract::compile(&source(value)).unwrap();
+        let selected = crate::select::select_for_plan(&plan, &config, true);
+        let index = plan.bindings.iter().position(|b| b.written).unwrap();
+        for id in StyleId::ALL {
+            plan.bindings.to_mut()[index].id = id.bit() as u16;
+            let wire = exact_plan::Plan::decode(&plan.encode()).unwrap();
+            let (links, host) = contract::target_links("macos", &wire);
+            let report = links.admit_on(host, &wire, |_, _| {}).unwrap();
+            if report.missing.is_empty() {
+                continue;
+            }
+            refused += 1;
+            let reason = evaluator_features(&selected, &wire, true).unwrap_err();
+            assert!(
+                reason.contains(&id.name().replace('_', "-")) && reason.contains("View"),
+                "{id:?}: {reason}"
+            );
+        }
+    }
+    eprintln!("{refused} refusals across {} styles", StyleId::COUNT);
+    assert!(refused >= StyleId::COUNT);
+    let valid = contract::compile(&source(r#""-21474836.47%""#)).unwrap();
+    let selected = crate::select::select_for_plan(&valid, &config, true);
+    evaluator_features(&selected, &valid, true).unwrap();
 }

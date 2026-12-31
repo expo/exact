@@ -17,13 +17,25 @@ final class SpeechModule: ExactModule {
     private var restoreAudio: (() -> Void)?
   #endif
 
+  func speechAvailability(
+    context: CallContext, args: LocalSpeech_SpeechAvailabilityArgs
+  ) async throws -> String {
+    deviceRecognizer(for: args.locale) == nil ? "unavailable" : "available"
+  }
+
+  /// This provider recognizes only on the device, whatever `processLocally` says.
+  private func deviceRecognizer(for locale: String) -> SFSpeechRecognizer? {
+    guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: locale)),
+      recognizer.isAvailable, recognizer.supportsOnDeviceRecognition
+    else { return nil }
+    return recognizer
+  }
+
   func startListening(
     context call: CallContext, args: LocalSpeech_StartListeningArgs
   ) async throws -> Bool {
     guard !starting, recognition == nil else { throw ModuleCallError.busy(resource: "microphone") }
-    guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: args.locale)),
-      recognizer.isAvailable, recognizer.supportsOnDeviceRecognition
-    else {
+    guard let recognizer = deviceRecognizer(for: args.locale) else {
       throw ModuleCallError.declaredRefusal(
         reason: "On-device speech is unavailable for this locale.")
     }

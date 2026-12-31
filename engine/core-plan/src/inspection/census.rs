@@ -87,7 +87,9 @@ pub(super) fn count<'a, const DATA: bool, const SELECT: u32>(
     let mut required = None;
     let mut export = None;
     let mut admits_clipboard = |site| {
-        (preview || host.supports_clipboard())
+        (preview
+            || host.supports_clipboard()
+            || host == AdmissionHost::Portable && links.windows_display())
             && links
                 .clipboard
                 .is_some_and(|check| check(p, site, writer, &mut required))

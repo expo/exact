@@ -115,6 +115,15 @@ impl Art {
 
     /// Read every file and compile every drawing the plan names, or say what is wrong and where.
     pub fn collect(root: &Path, plan: &Plan) -> Result<Self, Vec<Refusal>> {
+        Self::collect_with(root, plan, |_, _| false)
+    }
+
+    /// A program built with Rust providers can defer a format to their decoders.
+    pub fn collect_with(
+        root: &Path,
+        plan: &Plan,
+        mut provider: impl FnMut(&str, &[u8]) -> bool,
+    ) -> Result<Self, Vec<Refusal>> {
         let mut art = Self::default();
         let mut refusals = Vec::new();
         let mut left = 16 * MIB;
@@ -128,11 +137,11 @@ impl Art {
                 for source in exact_linux_api::packaged_sources(plan, domain) {
                     // The app writes the file at run time.
                     if source.starts_with("app:/data/")
-                        && (!plan.modules.is_empty() || exact_core_plan::has_app_sources(plan))
+                        && (crate::needs_modules(plan) || exact_core_plan::has_app_sources(plan))
                     {
                         continue;
                     }
-                    if let Err(message) = art.add(root, &source, &mut left) {
+                    if let Err(message) = art.add(root, &source, &mut left, &mut provider) {
                         refusals.push(Refusal {
                             message: format!("`{source}`: {message}"),
                             sites: vec![AdmissionSite::NodeBinding(NodesId(index as u32), id)],
@@ -141,27 +150,26 @@ impl Art {
                 }
             }
         }
-        // A picture also shown by an image has already met the display limits.
         #[cfg(feature = "modules")]
         {
             let mut remaining = 64 * MIB;
             for source in copy_sources(plan) {
-                if art.pictures.contains_key(source) {
-                    continue;
-                }
-                match picture_file(root, source, remaining) {
-                    Ok(Some(bytes)) => {
-                        if let Err(reason) = exact_linux_api::copied_raster(&bytes) {
-                            refusals.push(
-                                format!("`{source}`: writeImage failed with {reason}.").into(),
-                            );
-                        } else {
+                // A provider can display a format that writeImage cannot copy.
+                if !art.pictures.contains_key(source) {
+                    match picture_file(root, source, remaining) {
+                        Ok(Some(bytes)) => {
                             remaining -= bytes.len();
                             art.pictures.insert(source.into(), bytes);
                         }
+                        Ok(None) => continue,
+                        Err(message) => {
+                            refusals.push(format!("`{source}`: {message}").into());
+                            continue;
+                        }
                     }
-                    Ok(None) => {}
-                    Err(message) => refusals.push(format!("`{source}`: {message}").into()),
+                }
+                if let Err(reason) = exact_linux_api::copied_raster(&art.pictures[source]) {
+                    refusals.push(format!("`{source}`: writeImage failed with {reason}.").into());
                 }
             }
         }
@@ -237,7 +245,13 @@ impl Art {
         }
     }
 
-    fn add(&mut self, root: &Path, source: &str, left: &mut usize) -> Result<(), String> {
+    fn add(
+        &mut self,
+        root: &Path,
+        source: &str,
+        left: &mut usize,
+        provider: &mut impl FnMut(&str, &[u8]) -> bool,
+    ) -> Result<(), String> {
         if let Some(name) = source.strip_prefix("symbol:") {
             if !self.symbols.contains_key(name) {
                 self.symbols.insert(name.into(), symbol(name)?);
@@ -258,8 +272,11 @@ impl Art {
         }
         let bytes =
             picture_file(root, source, *left)?.ok_or("cannot read this picture: file not found")?;
-        exact_linux_api::still(&bytes, (0, 0))
-            .map_err(|e| format!("Windows cannot show this picture: {e}."))?;
+        if let Err(error) = exact_linux_api::still(&bytes, (0, 0)) {
+            if !provider(source, &bytes) {
+                return Err(format!("Windows cannot show this picture: {error}."));
+            }
+        }
         *left -= bytes.len();
         self.pictures.insert(source.into(), bytes);
         Ok(())
