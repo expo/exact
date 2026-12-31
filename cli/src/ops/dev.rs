@@ -872,8 +872,9 @@ impl IosRunner {
             bundle_digest(&bundle)
         };
         let open = self.launched_pid.filter(|pid| pid_alive(*pid));
+        // A test can have started the app again itself. A save that changes nothing leaves it alone.
         if candidate.is_none()
-            && open.is_some()
+            && (saving || open.is_some())
             && built.is_some()
             && built == self.running
             && self.keep_display(display.as_deref())
@@ -1059,7 +1060,7 @@ impl IosRunner {
             .zip(display)
             .filter(|(store, next)| store.display.as_deref() != Some(*next));
         let Some((store, next)) = change else {
-            eprintln!("exact dev (iOS): nothing in the app changed, so it keeps running");
+            eprintln!("exact dev (iOS): nothing in the app changed, so it is not opened again");
             return true;
         };
         let Some(dir) = &self.listener else {

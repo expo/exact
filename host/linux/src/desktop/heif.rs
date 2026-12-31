@@ -112,7 +112,8 @@ impl Load {
             #[cfg(not(feature = "uniform"))]
             Some(bytes) => {
                 let source = self.source.trim_start_matches(raster::ICON);
-                let own = cfg!(feature = "providers") && api::own_file(source)
+                let own = cfg!(any(feature = "providers", feature = "query-files"))
+                    && api::own_file(source)
                     || cfg!(feature = "reads") && source.starts_with(api::SOURCE_PICTURE);
                 #[cfg(feature = "clipboard-paste")]
                 let own = own || api::pasted::names(source);

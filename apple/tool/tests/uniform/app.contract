@@ -1,14 +1,18 @@
 routes nav:
   tab home "/" Home:
     detail "/detail" Detail
+    titled "/titled" Titled
 
 component App:
   action open:
     nav = push(nav, path("detail"))
+  action openTitled:
+    nav = push(nav, path("titled"))
   action goBack:
     nav = back(nav)
   provide:
     open
+    openTitled
     goBack
   view:
     column width="100%" height="100%" background-color="#ffffff":
@@ -20,6 +24,7 @@ component App:
 component Home(visitId: string):
   inject:
     open: action()
+    openTitled: action()
   state holds = 0
   action hold:
     holds = holds + 1
@@ -35,6 +40,7 @@ component Home(visitId: string):
       row position="absolute" top=40 left=160 width=160 height=40 background-color="#ffff00":
         text "Yellow"
       button "Open" press=open testId="open"
+      button "Titled" press=openTitled testId="titled"
       button "Ask" command="show-modal" commandfor="ask" testId="ask-button"
       button press=hold testId="hold" width=200 height=50 padding=0 border-radius=0 background-color="#ffa500":
         :active:
@@ -71,3 +77,14 @@ component Detail(visitId: string):
         text "Soft"
         image "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR42mP4z/AfiBggFAA31gf5htMR8gAAAABJRU5ErkJggg==" alt="" width=40 height=20 filter="blur(1px)"
       button "Back" id="back" press=goBack testId="back"
+
+component Titled(visitId: string):
+  inject:
+    goBack: action()
+  view:
+    column navigationKey=visitId background-color="#ffffff":
+      header:
+        h1 "Title"
+      row background-color="#ff0000":
+        text "Under"
+      button "Back" press=goBack testId="untitle"
