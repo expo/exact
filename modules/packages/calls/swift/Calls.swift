@@ -49,6 +49,7 @@ import PushKit
   var busy = false
   var unreadable = false
   var token: String?
+  var retryToken = false
   var reporting = Set<UUID>()
   var reports = [UUID: @MainActor (String) -> Void]()
   var audio: AVAudioSession?
@@ -167,6 +168,7 @@ final class CallReceiver: NSObject, @preconcurrency PKPushRegistryDelegate,
     owner = nil
     account.registration = registration
     account.current = current
+    account.retryToken = false
     account.unreadable = false
     if !restoring {
       pending.removeAll()
@@ -197,6 +199,7 @@ final class CallReceiver: NSObject, @preconcurrency PKPushRegistryDelegate,
       // The mounted subscription can outlive an unreadable credential. Discard
       // this call and its actions but keep the login to check on the next push.
       account.unreadable = true
+      if pending.contains(where: { $0.kind == "token" }) { account.retryToken = true }
       pending.removeAll()
       stopAudio(account)
       resolve(account, "")
@@ -208,7 +211,10 @@ final class CallReceiver: NSObject, @preconcurrency PKPushRegistryDelegate,
     }
     if account.unreadable {
       account.unreadable = false
-      if let value = account.token { token(value) }
+      if account.retryToken, let value = account.token {
+        account.retryToken = false
+        token(value)
+      }
     }
     resolve(account, login)
   }
@@ -233,7 +239,10 @@ final class CallReceiver: NSObject, @preconcurrency PKPushRegistryDelegate,
     guard live else { return }
     if let account {
       account.token = value
-      if account.unreadable { return verify() }
+      if account.unreadable {
+        account.retryToken = true
+        return verify()
+      }
       guard let login = account.registration, !login.isEmpty else { return }
     }
     if available == 0, let last = pending.lastIndex(where: { $0.kind == "token" }) {

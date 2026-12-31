@@ -242,15 +242,33 @@ struct CallEvent: Sendable {
     var resumed = next.callEvents(context: CallContext()).makeAsyncIterator()
     let incomingAgain = try await resumed.next()
     precondition(incomingAgain?.id == recovered.uuidString && incomingAgain?.kind == "incoming")
+    receiver.provider(kit, perform: CXEndCallAction(recovered))
+    let decline = try await resumed.next()
+    precondition(decline?.kind == "decline", "Replayed a consumed token on push recovery")
     committed = ""
     let failed = await push("new")
     precondition(kit.ended.contains(failed))
+    receiver.pushRegistry(
+      receiver.registry, didUpdate: PKPushCredentials(token: Data([0])), for: .voIP)
     committed = "new"
     receiver.pushRegistry(
       receiver.registry, didUpdate: PKPushCredentials(token: Data([1])), for: .voIP)
-    _ = await push("new")
     let rotated = try await resumed.next()
     precondition(rotated?.token == "01" && rotated?.registration == "new")
+    let following = await push("new")
+    let incomingAfterRotation = try await resumed.next()
+    precondition(incomingAfterRotation?.id == following.uuidString)
+    receiver.pushRegistry(
+      receiver.registry, didUpdate: PKPushCredentials(token: Data([2])), for: .voIP)
+    committed = ""
+    _ = await push("new")
+    committed = "new"
+    let retryCall = await push("new")
+    receiver.provider(kit, perform: CXEndCallAction(retryCall))
+    let incomingAfterRetry = try await resumed.next()
+    let unread = try await resumed.next()
+    precondition(incomingAfterRetry?.id == retryCall.uuidString)
+    precondition(unread?.token == "02" && unread?.registration == "new")
     bindCallRegistration(module, reader: nil, registration: nil, current: { "" })
     let cold = await push("restored")
     precondition(kit.ended.last != cold)
@@ -262,7 +280,12 @@ struct CallEvent: Sendable {
     var last = restored.callEvents(context: CallContext()).makeAsyncIterator()
     let registration = try await last.next()
     precondition(registration?.kind == "token" && registration?.registration == "restored")
+    let active = await push("restored")
+    receiver.provider(kit, perform: CXAnswerCallAction(active))
+    receiver.provider(kit, didActivate: AVAudioSession())
     module.destroy()
+    receiver.provider(kit, didDeactivate: AVAudioSession())
+    precondition(audio == [true, false, true, false, true, false], "Audio survived shutdown")
   }
 
   @MainActor static func checkDelayedRefusal() async throws {
