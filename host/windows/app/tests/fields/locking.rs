@@ -166,3 +166,20 @@ fn enter_after_a_dropped_edit_submits_nothing() {
     window.enter();
     assert_eq!(window.display.host.text("sent").unwrap(), "1");
 }
+
+#[test]
+fn enter_after_an_edit_made_again_and_then_dropped_submits_nothing() {
+    let mut window = cleared();
+    let late = window.append("c");
+    window.draft().submit();
+    press(&mut window, "save");
+    // The write reaches the editor before the edit reaches the app.
+    window.send(Input::Expose);
+    let published = window.active().published;
+    let written = window.draft().receive(&published, 1000).unwrap();
+    assert!(written.sent.is_some() && written.submit);
+    window.draft().submit();
+    window.give(late);
+    window.answer();
+    assert_eq!(window.display.host.text("sent").unwrap(), "0");
+}

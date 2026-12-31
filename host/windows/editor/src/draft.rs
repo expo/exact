@@ -35,7 +35,7 @@ pub struct Published {
 struct Splice {
     /// The edit that sent this change last. A repeated change has a new one.
     revision: u64,
-    /// The edit that sent it first.
+    /// The edit that sent it first, or the newest of them for a joined composition.
     made: u64,
     suffix: usize,
     removed: usize,
@@ -193,15 +193,12 @@ impl Draft {
         }
     }
 
-    /// Leave out a paste that the app refused. The later changes were made around its text, and
-    /// each keeps what it did to the rest. What the paste replaced is there again, and only a
+    /// Leave out a refused paste or a dropped change. The later changes were made around its text,
+    /// and each keeps what it did to the rest. What it replaced is there again, and only a
     /// change that took text on both sides of it takes it too.
-    fn forget(&mut self, paste: u64) {
-        let Some(at) = self.waiting.iter().position(|s| s.paste == Some(paste)) else {
-            return;
-        };
+    fn forget(&mut self, at: usize) {
         let gone = self.waiting.remove(at);
-        // Where the pasted text stands, from the end. False marks what was typed inside it.
+        // Where its text stands, from the end. False marks what was typed inside it.
         let mut from = gone.suffix;
         let mut pasted = vec![true; units(&gone.inserted)];
         let mut restored = gone.removed;
@@ -244,10 +241,18 @@ impl Draft {
     /// Hold the newest answer during a composition and give it when that ends.
     pub fn receive(&mut self, published: &Published, limit: usize) -> Option<Written> {
         self.applied = published.applied;
-        self.waiting
-            .retain(|s| s.revision > published.applied && s.made > published.dropped);
-        let settled = published.applied.max(published.dropped);
-        self.submitted = self.submitted.filter(|&at| at > settled);
+        self.waiting.retain(|s| s.revision > published.applied);
+        while let Some(at) = self
+            .waiting
+            .iter()
+            .position(|s| s.made <= published.dropped)
+        {
+            self.forget(at);
+        }
+        let waiting = &self.waiting;
+        self.submitted = self
+            .submitted
+            .filter(|&at| waiting.iter().any(|s| s.revision == at));
         if published.serial <= self.serial {
             return None;
         }
@@ -255,7 +260,9 @@ impl Draft {
         let restores = self.restores(published);
         let restored = self.before.take().filter(|_| restores);
         for &paste in &published.refused {
-            self.forget(paste);
+            if let Some(at) = self.waiting.iter().position(|s| s.paste == Some(paste)) {
+                self.forget(at);
+            }
         }
         let text = &mut self.text;
         text.clear();
@@ -286,6 +293,7 @@ impl Draft {
             previous.removed += left;
             previous.inserted.push_str(&next.inserted);
             previous.marked = next.marked;
+            previous.made = next.made;
             true
         });
         for splice in &mut self.waiting {
