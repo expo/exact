@@ -321,7 +321,12 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         graph: Bindings::new(p.slots.len() + settled + resource_slots + mutations * 2),
         bodies: Bodies::new(lower),
         order_members: !dependent_joins.is_empty(),
-        visits: links.data.and_then(|d| visits::Requests::new(p, d)),
+        visit_inputs: links
+            .data
+            .and_then(|d| d.visit_inputs)
+            .filter(|_| !p.visit_inputs.is_empty()),
+        #[cfg(exact_visit_status)]
+        visit_status: p.visit_status().collect(),
         schedule: DATA && SELECT & crate::SCHEDULED != 0 && links.data.is_some_and(|d| d.schedule),
         geometry,
         data,

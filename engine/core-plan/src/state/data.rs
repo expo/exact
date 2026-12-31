@@ -303,7 +303,7 @@ pub(super) fn ask(
             state.geometry.as_ref().and_then(|g| g.answer(resource)),
         )
     };
-    if let Some(frame) = state.visits.as_ref().and_then(|v| v.inputs) {
+    if let Some(frame) = state.visit_inputs {
         let start = plan
             .visit_inputs
             .partition_point(|v| (v.resource.0 as usize) < resource);
@@ -382,6 +382,7 @@ pub(super) fn boot_question<const SELECT: u32>(
         if let Some(index) = state.failure_cell(resource) {
             state.graph.slots[index].value = Failure::option(data.cause(resource, &question));
         }
+        #[cfg(exact_visit_status)]
         for (slot, visits) in state.visit_status(resource, &question) {
             state.graph.slots[slot.0 as usize].value = visits;
         }
@@ -597,6 +598,7 @@ impl Staging<'_> {
             let cause = Failure::option(data.cause(resource, &question));
             self.stage(turn, index, cause)?;
         }
+        #[cfg(exact_visit_status)]
         for (slot, visits) in self.state.visit_status(resource, &question) {
             self.stage(turn, slot.0 as usize, visits)?;
         }

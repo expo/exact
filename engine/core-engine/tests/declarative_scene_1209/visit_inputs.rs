@@ -271,23 +271,16 @@ fn status_screen() -> String {
 
 #[test]
 fn an_app_links_the_status_of_visits_only_if_a_screen_reads_it() {
-    let link = ".with_visit_status()";
-    let plain = exact_core_link::emit(&contract::compile(SEARCH).unwrap()).unwrap();
-    assert!(!plain.contains(link));
-    let plan = contract::compile(&status_screen()).unwrap();
-    assert!(exact_core_link::emit(&plan).unwrap().contains(link));
-    let mut links = exact_core_link::DYNAMIC;
-    links.data = Some(
-        const {
-            &exact_core_plan::READS
-                .with_http_members()
-                .with_visit_inputs()
-        },
-    );
-    let admission = links.admit(&plan).unwrap();
-    assert!(admission
-        .missing
-        .contains_key("resources.visit-status-unlinked"));
+    use exact_plan::code_links::VISIT_STATUS;
+    for (source, reads) in [(SEARCH, false), (status_screen().as_str(), true)] {
+        let plan = contract::compile(source).unwrap();
+        assert_eq!(
+            exact_core_link::archive_code(&plan).links(VISIT_STATUS),
+            reads
+        );
+        let links = exact_core_link::emit(&plan).unwrap();
+        assert_eq!(links.contains(VISIT_STATUS), reads);
+    }
 }
 
 /// The first frame already tells that the request of the page is out, also through a derive.

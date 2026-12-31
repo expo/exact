@@ -20,9 +20,6 @@ pub(super) fn source_readers(
     if !plan.visit_inputs.is_empty() {
         selectors.push_str(".with_visit_inputs()");
     }
-    if plan.visit_status().next().is_some() {
-        selectors.push_str(".with_visit_status()");
-    }
     if !plan.resource_pages.is_empty() {
         selectors.push_str(".with_pages()");
     }

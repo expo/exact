@@ -78,9 +78,9 @@ component App:
   const peers = text => text
     .replace('  derive label', '  resource ahead = lookup("second") when active as shape string\n  derive label')
     .replace('      button "Again"', '      text ahead testId=`ahead-${visitId}`\n      button "Again"');
-  // A child of the screen asks once the request of the same visit has an answer.
+  // A child above the rest of the screen asks once the request of the same visit has settled.
   const chained = text => text
-    .replace('      button "Again"', '      Detail(waits=pending(hits), term=term)\n      button "Again"')
+    .replace('    column:\n', '    column:\n      Detail(waits=pending(hits), term=term)\n')
     + `
 component Detail:
   props:
@@ -482,7 +482,8 @@ each('status-chained', '/search?q=one', 'a request waits for the one of its own 
   await app.asks('one');
   await app.click('push-1');
   await app.asks('one', 'second');
-  await app.answer(0, 'One');
+  // The placeholder is empty too, and the other visit still waits: only this visit's status changes.
+  await app.answer(0, '');
   await app.asks('one', 'second', 'detail one');
   await app.answer(1, 'Second');
   await app.asks('one', 'second', 'detail one', 'detail second');
