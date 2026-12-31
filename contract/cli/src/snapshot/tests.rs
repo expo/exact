@@ -913,6 +913,16 @@ fn snapshot_v1_refusals_have_the_driver_edit() {
             "snapshot-row",
             "-exact-symbol-variant",
         ),
+        (
+            r#"text title font="-exact-body" line-height="-exact-tight""#,
+            "snapshot-value",
+            "-exact-tight",
+        ),
+        (
+            r#"text title line-height=(title == "" ? "normal" : "-exact-loose")"#,
+            "snapshot-value",
+            "-exact-loose",
+        ),
         (r#"text title z-index=2"#, "snapshot-row", "document order"),
         (
             r#"text title color-scheme="dark""#,

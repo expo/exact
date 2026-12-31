@@ -520,6 +520,10 @@ pub fn open_line_height(value: &Value) -> Option<Declaration> {
     if css_wide(s, &[]) {
         return Some(Clear);
     }
+    #[cfg(exact_font_leading)]
+    if let Some(i) = exact_schema::metrics::font_leading(s) {
+        return Some(Set(StyleValue::Keyword(u16::from(i))));
+    }
     if s.eq_ignore_ascii_case("normal") {
         return Some(Set(StyleValue::Auto));
     }
@@ -1078,6 +1082,11 @@ impl<F: Fn(&Plan, &BindingsRow, &Value) -> Option<Declaration>> BoundStyle for D
         // cannot foresee, such as one from a server, gives none.
         let unforeseen = matches!(d, Declaration::Set(StyleValue::Length(..=-1)))
             && !crate::gaps_lines(write.plan)(self.binding);
+        #[cfg(exact_font_leading)]
+        let unforeseen = unforeseen
+            || matches!(d, Declaration::Set(StyleValue::Keyword(_)))
+                && self.open_height.is_some()
+                && !crate::requests_leading(write.plan)(self.binding);
         if self.open_height.is_some()
             && (unforeseen || matches!(d, Declaration::Invalid(_) | Declaration::MalformedHeight))
         {

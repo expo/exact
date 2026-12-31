@@ -127,30 +127,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.take_companion::<true>(previous)
     }
 
-    fn take_companion<const SPARSE: bool>(
-        &mut self,
-        previous: Option<&TerminalCompanion>,
-    ) -> Result<Option<(Revision, TerminalCompanion)>, String> {
-        // The first publication selects the presenter for this scene. Both
-        // companion hosts resolve menu targets and track open modals themselves.
-        #[cfg(exact_native)]
-        if self.view.last.is_none() {
-            self.view.sites.dialogs = false;
-        }
-        let mut walked = false;
-        let rev = match self.take_revision_observing_edits(|_| walked = true)? {
-            Some(rev) => rev,
-            None if walked
-                && previous.is_some_and(|p| self.has_terminal_metadata_change::<SPARSE>(p)) =>
-            {
-                self.metadata_revision()?
-            }
-            None => return Ok(None),
-        };
-        let companion = self.extract_terminal_companion::<SPARSE>(rev.header.revision, previous);
-        Ok(Some((rev, companion)))
-    }
-
     #[cfg(feature = "desktop-audio")]
     fn track(&self, node: u32, row: &TextNode) -> Option<AudioTrack> {
         let props = row.properties.carried()?;
@@ -537,6 +513,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     FocusWindow => ("focus", Vec::new()),
                     HideWindow => ("hideWindow", Vec::new()),
                     CloseWindow => ("close", Vec::new()),
+                    CancelClose => ("cancelClose", Vec::new()),
                     Fullscreen(true) => ("requestFullscreen", Vec::new()),
                     Fullscreen(false) => ("exitFullscreen", Vec::new()),
                     SetWindowAlwaysOnTop(on) => {
@@ -586,10 +563,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let pending = &mut self.window.pending_host_commands;
                 pending.extend(crate::HostCommand::await_motion(&args));
             }
-            #[cfg(feature = "desktop-capture")]
-            out.extend(s.drain_matching_commands(|name| name != "captureScreenshot"));
-            #[cfg(not(feature = "desktop-capture"))]
-            out.extend(s.drain_commands());
+            out.extend(s.drain_matching_commands(|name| {
+                name != "motion"
+                    && !(cfg!(feature = "desktop-capture") && name == "captureScreenshot")
+            }));
         }
         out
     }

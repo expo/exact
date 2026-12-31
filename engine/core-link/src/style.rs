@@ -542,6 +542,9 @@ fn set(
         return Some(Declaration::Shadows(ShadowList::new(layers)));
     }
     if matches!(id, K::Animation | K::ExitAnimation) {
+        if exact_core_plan::visibility::fade(plan, binding).is_some() {
+            return exact_core_plan::paint::parse_tracks(plan, false, value, true);
+        }
         return paint_values::parse_keyframe_anim(plan, id, value);
     }
     #[cfg(any(not(exact_core_product), exact_box_transforms))]
@@ -838,6 +841,7 @@ fn set(
                 K::LineHeight => StyleValue::Em(n.to_bits()),
                 _ => StyleValue::Factor(n.to_bits()),
             },
+            Some((Unit::FontLeading(i), _)) => StyleValue::Keyword(u16::from(i)),
             Some((Unit::LineGap, px)) => exact_core::style_ir::literal::line_gap(px)?,
             _ if id == K::LineHeight => match patch.line_height {
                 exact_kernel_style::LineHeight::Normal => StyleValue::Auto,

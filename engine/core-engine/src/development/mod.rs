@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-mod authored_scroll;
+pub(crate) mod authored_scroll;
 mod edits;
 mod focus;
 mod headers;
@@ -305,8 +305,8 @@ pub(super) struct DevState {
     pub(super) viewport: Viewport,
     /// Held only by an authored test engine whose plan binds a scroll offset.
     scroll_requests: Option<authored_scroll::Requests>,
-    /// Which axis each authored drag used before the latest layout.
-    pub(super) drag_axes: BTreeMap<SlotId, bool>,
+    /// The reporting axis and bottom attachment before the latest layout.
+    pub(super) drag_axes: BTreeMap<SlotId, authored_scroll::Drag>,
     list_error: Option<String>,
     offline_images: Option<Box<offline_images::Images>>,
     sizes: Option<Box<viewport::Sizes>>,

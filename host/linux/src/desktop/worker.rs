@@ -186,15 +186,6 @@ pub(super) enum Background {
 mod live;
 use live::{limit_fills, next_ground, LiveRegions, ShownGround, MAX_MOVING};
 
-pub(super) const PIXEL_LIMIT: i32 = 16_777_216;
-
-pub(super) fn dimensions(w: i32, h: i32) -> Result<(u32, u32), String> {
-    match w.checked_mul(h) {
-        Some(1..=PIXEL_LIMIT) if w > 0 => Ok((w as u32, h as u32)),
-        _ => Err("Linux window exceeds the 16 megapixel limit".into()),
-    }
-}
-
 #[cfg(test)]
 #[path = "../../tests/desktop/projection.rs"]
 pub(super) mod tests;
@@ -235,9 +226,9 @@ impl Channels {
 }
 
 mod start;
-pub(super) use start::work;
 #[cfg(feature = "facts")]
 pub(super) use start::work_session;
+pub(super) use start::{dimensions, work, PIXEL_LIMIT};
 
 #[cfg(feature = "signed-live")]
 use updates::live::{Control as DeliveryControl, Event as Update, Step};
@@ -766,6 +757,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     interactions.routed,
                     &parts,
                     Pictures {
+                        previous: receipt.revision,
                         palette,
                         whole,
                         #[cfg(feature = "commands")]

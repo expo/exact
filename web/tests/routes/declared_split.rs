@@ -959,6 +959,20 @@ fn font_size_alone_establishes_a_split_container() {
 }
 
 #[test]
+fn placeholder_size_alone_establishes_a_split_container() {
+    let source = CONTRACT.replace(
+        r#"text "Detail extent" height=900 min-height=900"#,
+        r#"input placeholder="Search" aria-label="Search"
+                ::placeholder
+                  font-size="4cqw""#,
+    );
+    for html in first_pages("hint", &source) {
+        assert!(html.contains("4cqw"));
+        assert!(html.contains("container-type:inline-size"));
+    }
+}
+
+#[test]
 fn container_units_use_the_open_split_column() {
     let source=CONTRACT.replace("            scroll height=170", "            column width=\"50cqw\" height=\"calc(10cqh - env(safe-area-inset-top) / 2)\" testId=`photo-${visit.name}`\n            scroll height=170");
     for html in first_pages("container", &source) {

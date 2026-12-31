@@ -160,6 +160,21 @@ internal object FrameDocumentTest {
         check(taken().single().second.contains("\ncrashed\nthe page's renderer ended\n"))
         command(1, url = next)
         check(inline.url == null && taken().isEmpty())
+        show(declared, veto = true)
+        host.sync()
+        val tab = (root.getChildAt(0) as android.widget.FrameLayout).getChildAt(0) as android.webkit.WebView
+        val policyClient = tab.webViewClient
+        check(!policyClient.shouldOverrideUrlLoading(tab, request(next, main = false)))
+        for ((bits, navigation) in listOf(
+            64 to request(next),
+            16 to request(next, pressed = false),
+            32 to request(next, redirect = true),
+        )) {
+            check(policyClient.shouldOverrideUrlLoading(tab, navigation))
+            check(taken() == listOf(line(1, bits, declared.trim(), "$next\n\n\n")))
+        }
+        command(1, url = next)
+        check(tab.url == next && taken().isEmpty())
         val message = "data:text/html,Message"
         show(message, veto = true)
         host.sync()

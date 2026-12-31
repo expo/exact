@@ -730,6 +730,7 @@ fn only_a_japanese_app_or_the_shared_host_links_menu_titles() {
         assert_eq!(links.contains("ExactMenuTitles"), linked, "{lang}");
         let plist = render_info_plist(&config).unwrap();
         assert_eq!(plist.contains("<string>編集</string>"), linked, "{lang}");
+        assert_eq!(plist.contains("<string>戻る</string>"), linked, "{lang}");
         assert!(plist.contains(&format!("<string>{lang}</string>")));
     }
     // Several strings tables bring the titles of each, whatever the first one is.

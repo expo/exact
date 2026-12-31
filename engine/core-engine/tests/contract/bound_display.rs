@@ -513,3 +513,138 @@ fn still_panel(reduced: bool) {
         assert!(scene.row::<Text>(label).is_none());
     }
 }
+
+#[test]
+fn apple_visibility_keyframes_retire_with_the_mount() {
+    let plan = contract::compile(
+        r#"keyframes fadeAway:
+  from opacity=1 visibility="visible"
+  to opacity=0 visibility="hidden"
+
+component App:
+  state mounted = true
+  action toggle:
+    mounted = !mounted
+  view:
+    column:
+      button "Toggle" testId="toggle" press=toggle
+      if mounted:
+        button "x" testId="label" press=toggle animation="fadeAway 600ms both"
+"#,
+    )
+    .unwrap();
+    for mac in [false, true] {
+        let mut engine =
+            exact_core_engine::CoreEngine::selected(&plan, 1, host(VIEWPORT), apple_scene(mac))
+                .unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        super::present(&mut engine, &mut scene);
+        let toggle = super::find(&mut engine, "toggle").unwrap();
+        let first = super::find(&mut engine, "label").unwrap();
+        let mut send = |event| {
+            assert_eq!(engine.post(event), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            engine.deadline().map(|at| at.at_ms)
+        };
+        let tick = |ms| Event::Clock { by_ms: Some(ms) };
+        assert_eq!(send(tick(599.)), Some(600.));
+        assert_eq!(send(Event::Press { node: first }), None);
+        assert_eq!(send(Event::Press { node: toggle }), Some(1199.));
+        assert_eq!(send(tick(599.)), Some(1199.));
+        super::present(&mut engine, &mut scene);
+        let label = super::find(&mut engine, "label").unwrap();
+        assert!(scene.reading_order().contains(&label));
+        assert_eq!(engine.post(tick(1.)), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        super::present(&mut engine, &mut scene);
+        assert!(!scene.reading_order().contains(&label));
+        assert_eq!(
+            scene.item(label).unwrap().node.flags & exact_scene::flag::PRESSABLE,
+            0
+        );
+        assert_eq!(engine.post(tick(1.)), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        assert!(engine.take_revision().unwrap().is_none());
+        assert_eq!(engine.post(Event::Press { node: label }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Dropped);
+    }
+}
+
+#[test]
+fn apple_visibility_keyframes_hold_the_end_under_reduce_motion() {
+    let plan = contract::compile(
+        r#"keyframes fadeAway:
+  from opacity=1 visibility="visible"
+  to opacity=0 visibility="hidden"
+
+component Repro:
+  view:
+    column:
+      text "x" testId="label" animation="fadeAway 600ms both"
+"#,
+    )
+    .unwrap();
+    for mac in [false, true] {
+        let mut engine =
+            exact_core_engine::CoreEngine::selected(&plan, 1, host(VIEWPORT), apple_scene(mac))
+                .unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        super::present(&mut engine, &mut scene);
+        let label = super::find(&mut engine, "label").unwrap();
+        assert_eq!(scene.row::<Text>(label).unwrap().1, "x");
+        assert_eq!(engine.deadline().unwrap().at_ms, 600.);
+        engine.resize_preferences(1);
+        super::present(&mut engine, &mut scene);
+        assert!(scene.row::<Text>(label).is_none());
+        assert!(engine.deadline().is_none());
+    }
+}
+
+#[test]
+fn apple_visibility_keyframes_without_opacity_observe_delay_and_launch_preferences() {
+    let plan = contract::compile(
+        r#"keyframes hide:
+  from visibility="visible"
+  to visibility="hidden"
+component App:
+  view:
+    column:
+      text "x" testId="label" animation="hide 600ms 100ms both"
+"#,
+    )
+    .unwrap();
+    for mac in [false, true] {
+        for reduced in [false, true] {
+            let mut engine =
+                exact_core_engine::CoreEngine::selected(&plan, 1, host(VIEWPORT), apple_scene(mac))
+                    .unwrap();
+            engine.resize_preferences(u32::from(reduced));
+            engine.open("/").unwrap();
+            let mut scene = Snapshot::default();
+            super::present(&mut engine, &mut scene);
+            let label = super::find(&mut engine, "label").unwrap();
+            if !reduced {
+                assert_eq!(engine.deadline().unwrap().at_ms, 700.);
+                for ms in [99., 1., 1., 598., 1.] {
+                    assert!(scene.row::<Text>(label).is_some());
+                    assert_eq!(
+                        engine.post(Event::Clock { by_ms: Some(ms) }),
+                        Verdict::Queued
+                    );
+                    assert_eq!(engine.run(), Verdict::Accepted);
+                    if let Some(revision) = engine.take_revision().unwrap() {
+                        scene.apply(&revision).unwrap();
+                        assert_eq!(
+                            engine.acknowledge(super::receipt(revision.header)),
+                            Verdict::Accepted
+                        );
+                    }
+                }
+            }
+            assert!(scene.row::<Text>(label).is_none());
+            assert!(engine.deadline().is_none());
+        }
+    }
+}

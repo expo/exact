@@ -512,3 +512,38 @@ fn apple_visibility_cannot_complete_as_a_layer_animation() {
         }
     }
 }
+
+#[test]
+fn apple_visibility_keyframes_select_the_column_without_a_binding() {
+    let source = r#"keyframes fadeAway:
+  from opacity=1 visibility="visible"
+  to opacity=0 visibility="hidden"
+
+component Repro:
+  view:
+    column:
+      text "x" animation="fadeAway 600ms both"
+"#;
+    let plan = contract::compile(source).unwrap();
+    assert!(crate::emit_android(&plan).is_err());
+    for emit in [crate::emit_uikit, crate::emit_appkit] {
+        let links = emit(&plan, false, false, true, false).unwrap();
+        assert!(links.contains("with_apple_visibility"));
+        assert!(links.contains(exact_plan::code_links::VISIBILITY_KEYFRAMES));
+        let plain = contract::compile(
+            &source
+                .replace(" visibility=\"hidden\"", "")
+                .replace(" visibility=\"visible\"", ""),
+        )
+        .unwrap();
+        let mut links = emit(&plain, false, false, true, false).unwrap();
+        assert!(!links.contains(exact_plan::code_links::VISIBILITY_KEYFRAMES));
+        crate::enable_plan_updates(&mut links);
+        assert!(links.contains(exact_plan::code_links::VISIBILITY_KEYFRAMES));
+        for bad in ["both paused", "both infinite", "both steps(2)"] {
+            let refused = contract::compile(&source.replace("both", bad)).unwrap();
+            assert!(emit(&refused, false, false, true, false).is_err());
+        }
+    }
+    assert!(!crate::canvas_visibility(&plan));
+}

@@ -1845,14 +1845,16 @@ component App
   its text or selection changed first. The offsets of a refusal are -1.
 - On the web, an action cannot name itself with `then=`.
 
-## ::placeholder: a text field's placeholder colour
+## ::placeholder: a text field's hint
 names: placeholder, placeholder-color, -exact-placeholder-color, placeholderTextColor, ::before, ::after
 
-CSS's `::placeholder { color }` is a block: `::placeholder` on its own line under an `input` or a
-`textarea` (before its children; there a value may compute) or in a `style`, then `color=…`
-indented beneath it. It admits `color` alone, with its own alpha; the field's own block wins over its
-class's; without one each platform keeps its own placeholder colour (UIKit's, AppKit's, the
-browser's).
+Write `::placeholder` under a text `input` or `textarea`, or in a shared `style`.
+Indent `color` beneath it to set the hint colour and alpha. On the field, the colour
+can follow state. The field's own block takes precedence over its shared style.
+Without a colour, the platform chooses one.
+
+On the web, add a literal size such as `font-size=16` or `font-size="0.9rem"`
+to size the hint independently. Omit it on other hosts to use the field's size.
 
 ```contract
 style Field
@@ -1869,8 +1871,7 @@ component App
           color=(dark ? "#9ca3af" : "#6b7280")
 ```
 
-- Another property in the block (`font-style`, `opacity`) is refused; so is the block on any other
-  element, which has no placeholder.
+- For `font-style` or `opacity`, style the field itself.
 - `::before` and `::after` are refused: Contract has no generated box. Write what they would show as
   a child (a `text`, an `image`).
 

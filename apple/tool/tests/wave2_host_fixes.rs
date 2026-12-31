@@ -532,6 +532,7 @@ const CHROME_BAR_ITEMS_HARNESS: &str = concat!(
     include_str!("../../accessibility/BarActions.swift"),
     include_str!("navigation/BarItemScene.swift"),
     include_str!("navigation/BarTitles.swift"),
+    include_str!("navigation/BottomBarTitles.swift"),
 );
 
 fn chrome_bar_sources() -> (String, String, Vec<PathBuf>) {
@@ -586,6 +587,7 @@ fn chrome_bar_sources() -> (String, String, Vec<PathBuf>) {
         "../controls/RepeatTap.swift",
         "../controls/BarSelect.swift",
         "../title/TitleEditor.swift",
+        "../title/TitleMenu.swift",
         "../title/TitleSegments.swift",
         "../keyboard/CommandTarget.swift",
         "../title/BackTitle.swift",

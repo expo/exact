@@ -28,7 +28,7 @@ type Hidden = BTreeSet<u32>;
 /// A sampled hide lasts one frame. A route or pane can keep the same node
 /// hidden after the sample changes.
 #[cfg(feature = "motion")]
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Hidden(std::collections::BTreeMap<u32, bool>);
 
 #[cfg(feature = "motion")]
@@ -72,7 +72,7 @@ impl Hidden {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Navigation {
     pub hidden: Hidden,
     transparent: BTreeSet<u32>,

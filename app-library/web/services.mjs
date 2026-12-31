@@ -447,6 +447,79 @@ export function createOpfsStore() {
         throw err;
       }
     },
+
+    async openReadBlob(rel, start = 0, length = null) {
+      const parts = splitPrivatePath(rel);
+      if (parts.length === 0) throw Object.assign(new Error('empty path'), { code: 'E_INVALID' });
+      const checkRange = (total) => {
+        if (start < 0 || start > total) {
+          throw Object.assign(
+            new Error(`upload start ${start} exceeds file length ${total}`),
+            { code: 'E_INVALID' },
+          );
+        }
+        const avail = total - start;
+        if (length != null && (length < 0 || length > avail)) {
+          throw Object.assign(
+            new Error(`upload length ${length} exceeds remaining bytes ${avail}`),
+            { code: 'E_INVALID' },
+          );
+        }
+        return length == null ? total : start + length;
+      };
+      if (!hasOpfs) {
+        const key = parts.join('/');
+        if (!memFallback.has(key)) {
+          throw Object.assign(new Error(`file not found: ${rel}`), { code: 'E_NOT_FOUND' });
+        }
+        const bytes = memFallback.get(key);
+        const end = checkRange(bytes.byteLength);
+        return bytes.subarray(start, end);
+      }
+      const dir = await walkDir(parts.slice(0, -1), false);
+      const fh = await dir.getFileHandle(parts[parts.length - 1], { create: false });
+      const file = await fh.getFile();
+      const end = checkRange(file.size);
+      return file.slice(start, end);
+    },
+
+    async openWritable(rel) {
+      const parts = splitPrivatePath(rel);
+      if (parts.length === 0) throw Object.assign(new Error('empty path'), { code: 'E_INVALID' });
+      if (!hasOpfs) {
+        const key = parts.join('/');
+        const chunks = [];
+        let total = 0;
+        return {
+          async write(chunk) {
+            const b = asBytes(chunk);
+            chunks.push(b.slice());
+            total += b.byteLength;
+          },
+          async close() {
+            const out = new Uint8Array(total);
+            let at = 0;
+            for (const c of chunks) {
+              out.set(c, at);
+              at += c.byteLength;
+            }
+            memFallback.set(key, out);
+          },
+          async abort() {
+            chunks.length = 0;
+            total = 0;
+          },
+        };
+      }
+      const dir = await walkDir(parts.slice(0, -1), true);
+      const fh = await dir.getFileHandle(parts[parts.length - 1], { create: true });
+      const writable = await fh.createWritable();
+      return {
+        write: (chunk) => writable.write(chunk),
+        close: () => writable.close(),
+        abort: () => writable.abort(),
+      };
+    },
   };
 }
 
@@ -521,4 +594,441 @@ export function handleWebFileWork(opfs, hostServices, replies, token, item, ids,
       fail('E_UNSUPPORTED', WEB_REFUSAL_HOST_FILES);
       break;
   }
+}
+
+const LIBRARY_SIZE = 44;
+const REQUIRED_EXPORTS = [
+  ['memory', 'memory'],
+  ['exact_library', 'function'],
+  ['exact_reserve', 'function'],
+  ['exact_open', 'function'],
+  ['exact_turn', 'function'],
+  ['exact_release', 'function'],
+  ['exact_close', 'function'],
+];
+
+/** Reserves `length` bytes aligned to 8 in `instance` memory; returns 0 if refused. */
+export function reserve(instance, length) {
+  if (length < 0 || length > 0x7fffffff) return 0;
+  const ptr = instance.exports.exact_reserve(length) >>> 0;
+  const buf = instance.exports.memory.buffer;
+  if (ptr === 0 || (ptr & 7) !== 0 || ptr + length > buf.byteLength) return 0;
+  return ptr;
+}
+
+export function isBrowserLibrary(module) {
+  return module !== null && typeof module === 'object' && typeof module.instantiate === 'function';
+}
+
+export function instantiateModule(module, imports) {
+  return isBrowserLibrary(module)
+    ? module.instantiate(imports)
+    : new WebAssembly.Instance(module, imports);
+}
+
+function checkModuleShape(module) {
+  if (!(module instanceof WebAssembly.Module)) {
+    throw new TypeError('expected a WebAssembly.Module');
+  }
+  for (const imp of WebAssembly.Module.imports(module)) {
+    if (imp.module !== 'exact' || imp.kind !== 'function' || (imp.name !== 'wake' && imp.name !== 'read')) {
+      throw new Error(`disallowed WebAssembly import ${imp.module}.${imp.name} (${imp.kind})`);
+    }
+  }
+  const exportKinds = new Map();
+  for (const exp of WebAssembly.Module.exports(module)) {
+    exportKinds.set(exp.name, exp.kind);
+  }
+  for (const [name, kind] of REQUIRED_EXPORTS) {
+    if (exportKinds.get(name) !== kind) {
+      throw new Error(`the library does not export ${kind} ${name}`);
+    }
+  }
+  return exportKinds;
+}
+
+function checkBrowserExports(exports) {
+  if (!exports || typeof exports !== 'object') {
+    throw new TypeError('expected browser library instantiate() to return { exports }');
+  }
+  const exportKinds = new Map();
+  for (const [name, value] of Object.entries(exports)) {
+    if (value instanceof WebAssembly.Memory) exportKinds.set(name, 'memory');
+    else if (typeof value === 'function') exportKinds.set(name, 'function');
+  }
+  for (const [name, kind] of REQUIRED_EXPORTS) {
+    if (exportKinds.get(name) !== kind) {
+      throw new Error(`the library does not export ${kind} ${name}`);
+    }
+  }
+  return exportKinds;
+}
+
+export function inspectWasmModule(module, version, limitBytes, exportSource, exportFunction) {
+  const inert = { exact: { wake() {}, read() { return 1; } } };
+  let exportKinds;
+  let instance;
+  if (isBrowserLibrary(module)) {
+    instance = module.instantiate(inert);
+    exportKinds = checkBrowserExports(instance.exports);
+  } else {
+    exportKinds = checkModuleShape(module);
+    instance = new WebAssembly.Instance(module, inert);
+  }
+  const ptr = instance.exports.exact_library() >>> 0;
+  const buf = instance.exports.memory.buffer;
+  if (ptr === 0 || (ptr & 3) !== 0 || ptr + LIBRARY_SIZE > buf.byteLength) {
+    throw new Error('the library gave no valid table');
+  }
+  const dv = new DataView(buf);
+  const modVersion = dv.getUint32(ptr, true);
+  const size = dv.getUint32(ptr + 4, true);
+  if (modVersion !== version || size !== LIBRARY_SIZE) {
+    throw new Error(
+      `the library has version ${modVersion} of the interface in ${size} bytes, and this build of Exact has version ${version} in ${LIBRARY_SIZE} bytes`,
+    );
+  }
+  const exportsPtr = dv.getUint32(ptr + 8, true);
+  const exportsLen = dv.getUint32(ptr + 12, true);
+  const functionCount = dv.getUint32(ptr + 20, true);
+  if (exportsPtr === 0 || exportsLen > limitBytes || exportsPtr + exportsLen > buf.byteLength) {
+    throw new Error('the library gave no exports');
+  }
+  const exportsBytes = new Uint8Array(buf, exportsPtr, exportsLen).slice();
+  const exports = decodeExports(exportsBytes, exportSource, exportFunction);
+  if (!exports) throw new Error("the library's exports do not decode");
+  const functions = exports.filter((entry) => entry.function);
+  if (functions.length !== functionCount) {
+    throw new Error(`the library exports ${functions.length} functions and gives ${functionCount}`);
+  }
+  for (const fn of functions) {
+    const symbol = `exact_function_${fn.name}`;
+    if (exportKinds.get(symbol) !== 'function') {
+      throw new Error(`the library exports function ${fn.name} without ${symbol}`);
+    }
+  }
+  return { exports, instance };
+}
+
+export class Events {
+  constructor(ids, limitRecords) {
+    this.ids = ids;
+    this.limitRecords = limitRecords;
+    this.count = 0;
+    this.writer = new Writer();
+    this.writer.list(0);
+    this.views = [];
+    this.viewMap = new Map();
+  }
+
+  isEmpty() {
+    return this.count === 0;
+  }
+
+  isFull() {
+    return this.count >= this.limitRecords;
+  }
+
+  begin(kind, fields) {
+    this.count++;
+    this.writer.list(fields + 1);
+    this.writer.number(kind);
+  }
+
+  addView(handle, bytes) {
+    const place = this.views.length;
+    this.writer.number(place);
+    this.views.push([handle, bytes]);
+    this.viewMap.set(handle, bytes);
+  }
+
+  opened(afterFailure) {
+    this.begin(this.ids.EVENT_OPENED, 1);
+    this.writer.bool(afterFailure);
+  }
+
+  call(id, source, args, tables) {
+    this.begin(this.ids.EVENT_CALL, 4);
+    this.writer.number(id);
+    this.writer.text(source);
+    this.writer.raw(args);
+    this.writer.list(tables.length);
+    for (const [handle, bytes] of tables) this.addView(handle, bytes);
+  }
+
+  dropped(id) {
+    this.begin(this.ids.EVENT_DROPPED, 1);
+    this.writer.number(id);
+  }
+
+  reply(request, reply, handle) {
+    if (reply.ok) {
+      const headers = reply.headers ?? [];
+      this.begin(this.ids.EVENT_REPLY, 4);
+      this.writer.number(request);
+      this.writer.number(reply.status);
+      this.writer.list(headers.length);
+      for (const [name, value] of headers) {
+        this.writer.list(2);
+        this.writer.text(String(name));
+        this.writer.text(String(value));
+      }
+      this.addView(handle, asBytes(reply.body));
+    } else {
+      this.begin(this.ids.EVENT_REPLY_FAILED, 2);
+      this.writer.number(request);
+      this.writer.text(String(reply.reason));
+    }
+  }
+
+  kept(handle, ok) {
+    this.begin(this.ids.EVENT_KEPT, 2);
+    this.writer.number(Number(handle));
+    this.writer.bool(ok);
+  }
+
+  clock(wallSecs, wallNanos, monoSecs, monoNanos, entropy) {
+    this.begin(this.ids.EVENT_CLOCK, 5);
+    this.writer.number(wallSecs);
+    this.writer.number(wallNanos);
+    this.writer.number(monoSecs);
+    this.writer.number(monoNanos);
+    this.writer.list(8);
+    for (let i = 0; i < 8; i++) this.writer.number(entropy[i] >>> 0);
+  }
+
+  timerFired(timerId) {
+    this.begin(this.ids.EVENT_TIMER_FIRED, 1);
+    this.writer.number(timerId);
+  }
+
+  life(kind, taskId = 0) {
+    this.begin(this.ids.EVENT_LIFE, 2);
+    this.writer.number(kind);
+    this.writer.number(taskId);
+  }
+
+  lifeTaskResult(request, ok, taskId, remainingMs, code, message) {
+    this.begin(this.ids.EVENT_LIFE_TASK_RESULT, 6);
+    this.writer.number(request);
+    this.writer.bool(ok);
+    this.writer.number(taskId);
+    if (remainingMs === null || remainingMs === undefined) {
+      this.writer.none();
+    } else {
+      this.writer.some();
+      this.writer.number(remainingMs);
+    }
+    this.writer.text(code);
+    this.writer.text(message);
+  }
+
+  dataMetaResult(eventKind, request, ok, dataBytes, handle, meta, code, message) {
+    this.begin(eventKind, 6);
+    this.writer.number(request);
+    this.writer.bool(ok);
+    if (ok && dataBytes !== null && dataBytes !== undefined) {
+      this.writer.some();
+      this.addView(handle, asBytes(dataBytes));
+    } else {
+      this.writer.none();
+    }
+    this.writer.value(ok ? meta : undefined);
+    this.writer.text(code);
+    this.writer.text(message);
+  }
+
+  bgResult(request, ok, value, code, message) {
+    this.begin(this.ids.EVENT_BG_RESULT, 5);
+    this.writer.number(request);
+    this.writer.bool(ok);
+    this.writer.value(ok ? value : undefined);
+    this.writer.text(code);
+    this.writer.text(message);
+  }
+
+  viewed(handle) {
+    return this.viewMap.get(handle);
+  }
+
+  prependClock(wallSecs, wallNanos, monoSecs, monoNanos, entropy) {
+    const pre = new Writer(128);
+    pre.list(this.count + 1);
+    pre.list(6);
+    pre.number(this.ids.EVENT_CLOCK);
+    pre.number(wallSecs);
+    pre.number(wallNanos);
+    pre.number(monoSecs);
+    pre.number(monoNanos);
+    pre.list(8);
+    for (let i = 0; i < 8; i++) pre.number(entropy[i] >>> 0);
+    const rest = this.writer.buf.subarray(5, this.writer.length);
+    pre.raw(rest);
+    this.writer = pre;
+    this.count += 1;
+  }
+
+  recordsBytes() {
+    this.writer.view.setUint32(1, this.count, true);
+    return this.writer.buf.subarray(0, this.writer.length);
+  }
+}
+
+export function decodeWorkBatch(records, views, ids, limitRecords, decodeExtra) {
+  if (records.byteLength === 0) return [];
+  const reader = new Reader(records);
+  if (reader.u8() !== TAG_LIST) throw new Error('the work is not a list');
+  const count = reader.u32();
+  if (count > limitRecords) throw new Error('WebAssembly memory limit: batch exceeds 4,096 records');
+  if (count > reader.left()) throw new Error('truncated work');
+  const out = new Array(count);
+  const expectWhole = () => {
+    if (reader.u8() !== TAG_NUMBER) throw new Error('expected a whole number');
+    const n = reader.f64();
+    if (!isWhole(n)) throw new Error('expected a whole number');
+    return n;
+  };
+  const expectText = () => {
+    if (reader.u8() !== TAG_TEXT) throw new Error('expected text');
+    return reader.text();
+  };
+  const readOptView = (label) => {
+    const tag = reader.u8();
+    if (tag === TAG_NONE) return null;
+    if (tag === TAG_SOME) {
+      const place = expectWhole();
+      if (place >= views.length) throw new Error('view index out of range');
+      return views[place];
+    }
+    throw new Error(`wrong ${label} option`);
+  };
+  for (let i = 0; i < count; i++) {
+    if (reader.u8() !== TAG_LIST) throw new Error('a record is not a list');
+    const fields = reader.u32();
+    if (fields === 0) throw new Error('empty record');
+    const kind = expectWhole();
+    switch (kind) {
+      case ids.WORK_ANSWER:
+        if (fields !== 3) throw new Error('wrong answer record');
+        out[i] = { kind, call: expectWhole(), value: reader.sliceValue(2) };
+        break;
+      case ids.WORK_ANSWER_VIEW: {
+        if (fields !== 3) throw new Error('wrong answer view record');
+        const call = expectWhole();
+        const place = expectWhole();
+        if (place >= views.length) throw new Error('view index out of range');
+        out[i] = { kind, call, value: views[place] };
+        break;
+      }
+      case ids.WORK_ANSWER_HANDLE:
+        if (fields !== 3) throw new Error('wrong answer handle record');
+        out[i] = { kind, call: expectWhole(), handle: BigInt(expectWhole()) };
+        break;
+      case ids.WORK_FAIL:
+        if (fields !== 4) throw new Error('wrong fail record');
+        out[i] = { kind, call: expectWhole(), code: expectText(), message: expectText() };
+        break;
+      case ids.WORK_SEND: {
+        if (fields !== 8) throw new Error('wrong send record');
+        const call = expectWhole();
+        const request = expectWhole();
+        const method = expectText();
+        const url = expectText();
+        if (reader.u8() !== TAG_LIST) throw new Error('wrong headers list');
+        const headerCount = reader.u32();
+        if (headerCount > reader.left()) throw new Error('truncated headers');
+        const headers = [];
+        for (let j = 0; j < headerCount; j++) {
+          if (reader.u8() !== TAG_LIST || reader.u32() !== 2) throw new Error('wrong header pair');
+          headers.push([expectText(), expectText()]);
+        }
+        const body = readOptView('body');
+        const timeoutTag = reader.u8();
+        let timeout = null;
+        if (timeoutTag === TAG_SOME) timeout = expectWhole();
+        else if (timeoutTag !== TAG_NONE) throw new Error('wrong timeout option');
+        out[i] = { kind, call, request, requestObj: { method, url, headers, body, timeout } };
+        break;
+      }
+      case ids.WORK_KEEP:
+        if (fields !== 2) throw new Error('wrong keep record');
+        out[i] = { kind, handle: BigInt(expectWhole()) };
+        break;
+      case ids.WORK_RELEASE:
+        if (fields !== 2) throw new Error('wrong release record');
+        out[i] = { kind, handle: BigInt(expectWhole()) };
+        break;
+      case ids.WORK_AGAIN:
+        if (fields !== 1) throw new Error('wrong again record');
+        out[i] = { kind };
+        break;
+      case ids.WORK_REOPEN:
+        if (fields !== 1) throw new Error('wrong reopen record');
+        out[i] = { kind };
+        break;
+      case ids.WORK_TIMER_SET: {
+        if (fields !== 5) throw new Error('wrong timer_set record');
+        const call = expectWhole();
+        const timerId = expectWhole();
+        if (timerId === 0) throw new Error('zero timer id');
+        const delaySecs = expectWhole();
+        const delayNanos = expectWhole();
+        if (delayNanos >= 1_000_000_000) throw new Error('invalid delay nanos');
+        out[i] = { kind, call, timerId, delaySecs, delayNanos };
+        break;
+      }
+      case ids.WORK_TIMER_CLEAR:
+        if (fields !== 2) throw new Error('wrong timer_clear record');
+        out[i] = { kind, timerId: expectWhole() };
+        break;
+      case ids.WORK_LIFE_BEGIN_TASK:
+        if (fields !== 4) throw new Error('wrong life_begin_task record');
+        out[i] = { kind, call: expectWhole(), request: expectWhole(), name: expectText() };
+        break;
+      case ids.WORK_LIFE_END_TASK:
+        if (fields !== 2) throw new Error('wrong life_end_task record');
+        out[i] = { kind, taskId: expectWhole() };
+        break;
+      case ids.WORK_SECRET: {
+        if (fields !== 7) throw new Error('wrong secret record');
+        const call = expectWhole();
+        const request = expectWhole();
+        const action = expectWhole();
+        const key = expectText();
+        const data = readOptView('secret data');
+        out[i] = { kind, call, request, action, key, data, options: reader.readValue(2) };
+        break;
+      }
+      case ids.WORK_FILE: {
+        if (fields !== 7) throw new Error('wrong file record');
+        const call = expectWhole();
+        const request = expectWhole();
+        const action = expectWhole();
+        const arg = expectText();
+        const data = readOptView('file data');
+        out[i] = { kind, call, request, action, arg, data, extra: reader.readValue(2) };
+        break;
+      }
+      case ids.WORK_BG: {
+        if (fields !== 6) throw new Error('wrong bg record');
+        out[i] = {
+          kind,
+          call: expectWhole(),
+          request: expectWhole(),
+          action: expectWhole(),
+          taskId: expectText(),
+          extra: reader.readValue(2),
+        };
+        break;
+      }
+      default: {
+        const extra = decodeExtra(kind, fields, reader, views, expectWhole, expectText);
+        if (extra === null) throw new Error(`unknown work kind ${kind}`);
+        out[i] = extra;
+        break;
+      }
+    }
+  }
+  if (reader.left() !== 0) throw new Error('trailing bytes in work');
+  return out;
 }

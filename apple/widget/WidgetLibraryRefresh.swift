@@ -1,6 +1,10 @@
 // Run a widget's refresh source in the app's linked compiled library (LLP 1279 step 4).
 import Foundation
 
+#if EXACT_WIDGET_LIBRARY_HTTP
+  @inline(__always) func makeLibraryTransferHooks() -> ExactLibraryTransferHooks? { nil }
+#endif
+
 #if !EXACT_WIDGET_MIXED_REFRESH
   func refreshWidget(_ kind: String, at date: Date) -> String? {
     refreshLibraryWidget(kind, at: date)
@@ -31,7 +35,8 @@ func refreshLibraryWidget(_ kind: String, at date: Date) -> String? {
       #if EXACT_WIDGET_LIBRARY_HTTP
         return exact_widget_library_refresh_http(
           base, plan.count, exact_app_libraries(), now,
-          openLibraryHTTP, startLibraryHTTP, cancelLibraryHTTP, closeLibraryHTTP, out, write)
+          openLibraryHTTP, startLibraryHTTP, readNextLibraryHTTP, pushBodyLibraryHTTP,
+          cancelLibraryHTTP, closeLibraryHTTP, out, write)
       #else
         return exact_widget_library_refresh(
           base, plan.count, exact_app_libraries(), now, out, write)

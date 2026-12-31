@@ -1,8 +1,8 @@
 //! The toasts of an app that has no installer.
-use super::{Click, Context, Notifier};
+use super::{Click, Context, Notifier, NOT_FOUND};
 use std::{collections::VecDeque, fs, path::Path, ptr::null_mut, sync::Mutex};
 use windows::{
-    core::{Error, Interface, HRESULT, HSTRING},
+    core::{Error, Interface, HSTRING},
     Data::Xml::Dom::XmlDocument,
     Foundation::{IPropertyValue, TypedEventHandler},
     UI::Notifications::{ToastActivatedEventArgs, ToastNotification, ToastNotificationManager},
@@ -15,8 +15,6 @@ use windows_sys::Win32::{
 const GROUP: &str = "exact";
 /// How many toasts can still hear their click. Older ones stay on screen without one.
 const KEPT: usize = 128;
-/// `HRESULT_FROM_WIN32(ERROR_NOT_FOUND)`: Windows has no toast of this app.
-const NOT_FOUND: HRESULT = HRESULT(0x8007_0490_u32 as i32);
 
 pub struct Toasts {
     /// The app's AppUserModelID.
@@ -86,6 +84,17 @@ fn known(key: &str) -> bool {
         )
     };
     code == ERROR_SUCCESS
+}
+
+/// Whether Windows shows the toasts of the sender `id`. Reading registers nothing.
+pub fn allowed(id: &str) -> Option<bool> {
+    // The answer in `exact test` does not depend on the person's settings.
+    if cfg!(feature = "authored-tests") {
+        return Some(true);
+    }
+    let notifier = ToastNotificationManager::CreateToastNotifierWithId(&id.into());
+    let setting = notifier.and_then(|notifier| notifier.Setting());
+    super::shows(setting.map(|s| s.0).map_err(|e| e.code().0))
 }
 
 impl Toasts {
@@ -195,7 +204,7 @@ impl Notifier for Toasts {
         let removed = ToastNotificationManager::History()
             .and_then(|history| history.RemoveGroupedTagWithId(&tag, &group, &id));
         match removed {
-            Err(error) if error.code() != NOT_FOUND => Err(format!(
+            Err(error) if error.code().0 != NOT_FOUND => Err(format!(
                 "Unavailable: Windows could not remove the reminder. {error}"
             )),
             _ => Ok(()),
@@ -248,6 +257,13 @@ mod tests {
         }
         assert_eq!(read(&key.0, "DisplayName").as_deref(), Some("Notes 2"));
         assert_eq!(read(&key.0, "IconUri"), None);
+    }
+
+    #[test]
+    fn a_sender_without_a_toast_may_show_one_and_stays_unregistered() {
+        let id = format!("org.exact.ToastTest.Ask.{}", std::process::id());
+        assert_eq!(allowed(&id), Some(true));
+        assert!(!known(&format!(r"Software\Classes\AppUserModelId\{id}")));
     }
 
     /// The system parses the document. Nothing is shown.

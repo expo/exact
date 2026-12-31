@@ -97,7 +97,7 @@ bun web/serve/serve.mjs --publication target/site/words
 
 The page shows **3 words, longest: TypeScript**. Clear the field and select **Save** to see **Not saved: E_EMPTY**.
 
-To run the same functions in ibex, [install the TypeScript tools](#check-your-code) for the import from `./text`. Add `app.test.contract` to the folder and run `target/debug/exact test words`.
+To run the same functions in ibex, [choose the TypeScript tools](#check-your-code) for the import from `./text`. Add `app.test.contract` to the folder and run `target/debug/exact test words`.
 
 ```contract-test app.test.contract
 test "summary":
@@ -633,15 +633,19 @@ component App:
         button "Add" press=water
 ```
 
-**When a result no longer fits its shape, `exact check` names the field.** Suppose the table's `text` becomes `title`. The check then fails with `` `Task` is old. In what `tasks` answers, `text` is now `title: string`. `` Run the two commands again, then change the places that read `task.text`. Compatible changes need no edit. For example, `due: number? = none` still works if the backend starts returning a number for every task.
+**When a result no longer fits its shape, Exact names the field.** Suppose the table's `text` becomes `title`. `exact check`, `exact build`, `exact test` and `exact dev web` then report `` `Task` is old. In what `tasks` answers, `text` is now `title: string`. `` You also get this message in `exact dev macos` and `exact dev ios` on the simulator. Run the two commands again, then change the places that read `task.text` to read `task.title`. Compatible changes need no edit. For example, `due: number? = none` still works if the backend starts returning a number for every task.
 
-The check reads your local `convex` folder and does not contact the deployment. Run `npx convex dev` after changing the backend to keep `convex/_generated` up to date.
+**Functions can share a shape if their fields agree.** Suppose a second query, `done`, also has `as shape Task[]`, but answers only `_id` and `text`. The message then names both functions, as in `` `kind` is in what `tasks` answers, but not in what `done` answers ``. `exact fix` leaves the shape as it is. Give one function a shape of its own, such as `as shape DoneTask[]`, and run the two commands again.
+
+The commands read your local `convex` folder and do not contact the deployment. Run `npx convex dev` after changing the backend to keep `convex/_generated` up to date.
 
 - A document ID becomes a `string`, and a union of literals an `enum<…>`.
 - A field with `v.optional` gets the default `none`, because Convex leaves it out of the answer. A shape for an argument omits the field.
 - An object inside a record gets its own type, named after both, such as `TaskOwner` for the field `owner` of `Task`.
 - A result of type `[string, string]` fits `string[]`. An argument that requires exactly two strings needs a conversion in `app.ts`. For a read-only array in a result, return a mutable copy with `[...items]`.
 - Contract has no type for a `v.record`, `v.bytes`, `v.int64` or a union of objects. The check names such a field, as in `tasks.scores`. Convert it with a function as the third argument of `client.live`.
+- If several files use the same query and lack its type, `exact fix` declares it once and adds it to the other files’ `use` lines. When the app and a component share the query, the declaration goes in the component file.
+- Exact checks the proposed declarations in memory. If a mutation starts requiring a field such as `note` and `NewTask(…)` supplies no value for it, change the type and the call together. Exact names the field and leaves the files unchanged.
 - `exact fix` keeps a declaration that has a comment as it is. Change the fields that the check names yourself.
 
 #### Follow a list in each screen
@@ -1380,7 +1384,7 @@ In an app with `dataActor`, the other functions keep running. While `await fetch
 
 In `exact test`, a [`pick` step](testing.md#steps) supplies the file, and `expect request` can compare the bytes that went out. `exact open` has no app files to send. On the web, [trusted TypeScript sources](../../@main/web/DATA.md) can save a picked `File` with `await import.meta.storage.fs.writeFile(path, file)` and use `await fetch(url, { method: "PUT", exactBodyFrom: { path, start, end } })` from `exact:http`. The web import returns a browser `Response`. It uploads files from `app:/data` and `app:/cache`. `uploadProgress()` counts the bytes there too, but `loaded` leaves out a file for the page’s own origin. A page that imports it asks the server with a preflight request before each upload. In the same app, [a Rust source can send the part](../../@main/web/DATA.md#send-the-parts-from-rust) on the web.
 
-On iOS, macOS and the web, [crop a visitor photo](../../@main/modules/PACKAGES.md#accept-only-a-photo-of-a-whole-face) with `cropImage` from `@exact/vision`. Grant `fs.read app:/tmp/picked` in `app.ts` and pass the returned path to `exactBodyFrom` to send just the PNG crop. To meet an upload limit or remove the location from a whole photo, [resize it](../../@main/modules/PACKAGES.md#make-a-photo-small-enough-to-upload) with `resizeImage`.
+On iOS, macOS, Android and the web, [crop a visitor photo](../../@main/modules/PACKAGES.md#accept-only-a-photo-of-a-whole-face) with `cropImage` from `@exact/vision`. Grant `fs.read app:/tmp/picked` in `app.ts` and pass the returned path to `exactBodyFrom` to send just the PNG crop. To meet an upload limit or remove the location from a whole photo, [resize it](../../@main/modules/PACKAGES.md#make-a-photo-small-enough-to-upload) with `resizeImage`.
 
 ### Save a reply to an app file
 
@@ -1463,7 +1467,13 @@ In an app with no `app.ts` (and on iOS, no collection), `exact check ios --relea
 
 [Install the TypeScript tools](start.md#typescript-tools) in the cache. Exact looks for `exact/ts-tools/esbuild-0.28.2-tsc-7.0.2` under `$XDG_CACHE_HOME` and then `$HOME/.cache`. If you set `EXACT_TS_TOOLS_DIR`, Exact looks only there. Set it to the folder that holds `esbuild-0.28.2-tsc-7.0.2`, with `bin/exact-ts-build` beside it for Android.
 
-To check types with another program than the pinned `tsc`, set `EXACT_TS_CHECKER` to its path or to its name on `PATH`. `EXACT_TS_CHECKER=bun` runs `bun check` and needs Bun 1.4.5 or later. On Windows, a name finds only an `.exe` file. The pinned tools must still be installed, because they include esbuild. A web build whose toolchain includes TypeScript uses that copy and ignores the variable.
+To check types with another program than the pinned `tsc`, set `EXACT_TS_CHECKER` to its path or to its name on `PATH`. `EXACT_TS_CHECKER=bun` runs `bun check` and needs Bun 1.4.5 or later. On Windows, a name finds only an `.exe` file. Set `EXACT_TS_BUNDLER=bun` to run `bun build` for native bundles. The bundler setting accepts only lowercase `bun` and looks it up on `PATH`. Each setting replaces only its own tool. For example, with Bun on `PATH`, you can run Words without installing either `tsc` or esbuild.
+
+```sh
+EXACT_TS_CHECKER=bun EXACT_TS_BUNDLER=bun target/debug/exact test words
+```
+
+Keep esbuild for session actors, the fetch reader and web bundles that need adapters or trusted browser sources. Convex signature generation needs `tsc` to emit declarations. A web build whose toolchain includes TypeScript uses that copy and ignores both variables.
 
 Without the tools, `exact check ios` and `exact check android` still check the Contract and grants. They warn that they skipped `app.ts` and exit 0 if there are no errors. `exact check android` also warns when `bin/exact-ts-build` is missing, because the build needs it. With `--strict`, these warnings fail the check. An app with `dataActor` requires the tools even without `--strict`.
 
