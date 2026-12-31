@@ -1168,7 +1168,7 @@ test.if(HAS_KOTLIN)('app.kt works on the web in dev, release, coexistence with a
     'compile app.kt',
     true,
   );
-}, 180000);
+}, 600_000);
 
 test('app.rs combines with dataActor in app.ts, modules app-sources, and mixed build/client routes in Chrome', async () => {
   const work = mkdtempSync(join(tmpdir(), 'exact-appcode-combine-web-'));

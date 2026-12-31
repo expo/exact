@@ -1037,7 +1037,8 @@ component App:
           text \`long \${i}\` height=48 -exact-exit-animation="leave 2s linear both"
 `;
 
-for (const engine of ['chromium', 'firefox', ...(process.platform === 'darwin' ? ['webkit'] : [])]) {
+const engines = ['chromium', 'firefox', ...(process.platform === 'darwin' ? ['webkit'] : [])];
+for (const engine of engines) {
   test(`${engine}: an element that returns during its exit shows once and goes on from there`, async () => {
     await withBrowserApp('exit-return', async (app, chromium) => {
       const browser = engine === 'chromium' ? chromium : await suiteBrowser(engine);
@@ -1157,6 +1158,96 @@ for (const engine of ['chromium', 'firefox', ...(process.platform === 'darwin' ?
           await page.close();
         }
       } finally { if (browser !== chromium) await browser.close(); }
+    });
+  }, 60000);
+}
+
+const tilt = `type Preferences = {
+  prefersReducedMotion: bool,
+}
+component App:
+  resource preferences = exactViewport() as shape Preferences
+  state x = 0
+  state taps = 0
+  action move(dx: number, dy: number):
+    x = x + dx
+  action release(vx: number, vy: number):
+    x = 0
+  action cancel:
+    x = 0
+  action left:
+    x = -80
+  action right:
+    x = 80
+  action tap:
+    taps = taps + 1
+  view:
+    column padding=100:
+      row width="20rem" height=160 rotate=(preferences.prefersReducedMotion ? 0 : x / 80) translate=(x.toString() + "px") transform=(preferences.prefersReducedMotion ? "none" : (x > 0 ? "perspective(800px) rotateY(6deg)" : (x < 0 ? "perspective(800px) rotateY(-6deg)" : "none"))) pan=move panrelease=release pancancel=cancel touch-action="none":
+        box width=10 height=160 testId="left"
+        column flex=1:
+          text "Example"
+          button "Tap" width="4rem" testId="button" press=tap
+          text taps.toString() testId="taps"
+        box width=10 height=160 testId="right"
+      button "Left" testId="minus" press=left
+      button "Right" testId="plus" press=right
+`;
+
+for (const engine of engines) {
+  test(`${engine} tilts a dragged box about Y and hits its nested button`, async () => {
+    await withBrowserApp('tilt', async (app, chromium) => {
+      const browser = engine === 'chromium' ? chromium : await suiteBrowser(engine);
+      try {
+        writeFileSync(resolve(app, 'app.json'), readFileSync(resolve(root, 'apps/hello/app.json')));
+        writeFileSync(resolve(app, 'app.contract'), tilt);
+        const page = await publishedPage(app, resolve(app, 'site'), browser);
+        const edges = async (direction, reduced = false) => {
+          await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+          const l = await page.getByTestId('left').boundingBox();
+          const r = await page.getByTestId('right').boundingBox();
+          expect(Math.abs(l.x - 100 - direction * 80)).toBeLessThan(5);
+          for (const [edge, side] of [[l, direction], [r, -direction]]) {
+            const height = reduced || !side ? 160 : side > 0 ? 163.5 : 157;
+            expect(Math.abs(edge.height - height)).toBeLessThan(0.6);
+          }
+        };
+        await edges(0);
+        for (const reduced of [false, true]) {
+          await page.emulateMedia({reducedMotion: reduced ? 'reduce' : 'no-preference'});
+          await page.mouse.move(260, 220);
+          await page.mouse.down();
+          await page.mouse.move(340, 220, {steps: 5});
+          await edges(1, reduced);
+          await page.mouse.move(180, 220, {steps: 10});
+          await edges(-1, reduced);
+          await page.mouse.up();
+          await edges(0);
+        }
+        await page.emulateMedia({reducedMotion: 'no-preference'});
+        await page.mouse.move(260, 220);
+        await page.mouse.down();
+        await page.mouse.move(340, 220, {steps: 5});
+        await edges(1);
+        // Losing capture cancels a pan before the button comes up.
+        await page.evaluate(() => document.addEventListener('pointermove', e => {
+          e.target.releasePointerCapture(e.pointerId);
+        }, {once: true}));
+        await page.mouse.move(341, 220);
+        await page.mouse.move(342, 220);
+        await edges(0);
+        await page.mouse.up();
+        for (const direction of [1, -1]) {
+          await page.getByTestId(direction > 0 ? 'plus' : 'minus').click();
+          await edges(direction);
+          const b = await page.getByTestId('button').boundingBox();
+          await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+          expect(await page.getByTestId('taps').textContent()).toBe(direction > 0 ? '1' : '2');
+        }
+        await page.close();
+      } finally {
+        if (browser !== chromium) await browser.close();
+      }
     });
   }, 60000);
 }

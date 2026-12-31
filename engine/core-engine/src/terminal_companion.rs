@@ -513,6 +513,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     FocusWindow => ("focus", Vec::new()),
                     HideWindow => ("hideWindow", Vec::new()),
                     CloseWindow => ("close", Vec::new()),
+                    CancelClose => ("cancelClose", Vec::new()),
                     Fullscreen(true) => ("requestFullscreen", Vec::new()),
                     Fullscreen(false) => ("exitFullscreen", Vec::new()),
                     SetWindowAlwaysOnTop(on) => {

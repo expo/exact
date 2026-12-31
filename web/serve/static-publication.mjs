@@ -377,7 +377,14 @@ export function staticPublication(dist) {
       }
       if (maps.length !== 1) throw Error(source + ' must appear once');
       const {imports, integrity, ...other} = JSON.parse(maps[0].body);
-      const {'regions/': prefix, 'regions/url': url, ...site} = imports ?? {};
+      const {'regions/': prefix, 'regions/url': url, 'regions/app': app, ...site} = imports ?? {};
+      if (app !== undefined) {
+        if (!result.regions?.data || typeof app !== 'string'
+            || !/^\/(?:assets\/app\.[a-f0-9]{12}(?:\/m0)?|exact-app-modules\/[a-f0-9]{12}\/index)\.mjs$/.test(app)) {
+          throw Error(source + ' has an invalid app module');
+        }
+        inventoried(app.slice(1), source);
+      }
       if (prefix !== '/regions/' || (maps[0].inHead && result.head_policies
           ? !validSiteMap({...other, imports: site})
           : Object.keys(other).length || Object.keys(site).length)) {

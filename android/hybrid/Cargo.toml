@@ -63,6 +63,10 @@ exact-library-session = { path = "../../app-library/session" }
 [target.'cfg(all(exact_app_library, exact_app_http))'.dependencies]
 exact-library-session = { path = "../../app-library/session", features = ["http"] }
 
+[target.'cfg(all(exact_app_library, exact_app_sockets))'.dependencies]
+exact-library-session = { path = "../../app-library/session", features = ["sockets"] }
+exact-service-sockets = { path = "../../services/sockets" }
+
 # Step 5a compiled app services on Android (pay-for-what-you-use, zero JS engine pulled, P9).
 [target.'cfg(all(exact_app_library, exact_app_timers))'.dependencies]
 exact-library-session = { path = "../../app-library/session", features = ["timers"] }
@@ -323,6 +327,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_app_library_secrets)',
   'cfg(exact_app_files)',
   'cfg(exact_app_background)',
+  'cfg(exact_app_sockets)',
   'cfg(exact_app_code_dev)',
   'cfg(exact_app_http)',
   'cfg(exact_app_upload)',

@@ -2,7 +2,7 @@
 //! and OS background finish tasks (`UIApplication.beginBackgroundTask` on iOS,
 //! `ProcessInfo.beginActivity` on macOS) (LLP 1279 step 5).
 
-use crate::{Error, abi, runtime};
+use crate::{abi, runtime, Error};
 use std::cell::Cell;
 use std::future::poll_fn;
 use std::time::Duration;

@@ -281,16 +281,18 @@ fn row_choices(plan: &Plan, site: usize) -> BTreeSet<String> {
     names
 }
 
+fn matches_edges(name: &str, prefix: &str, suffix: &str) -> bool {
+    name.strip_prefix(prefix)
+        .is_some_and(|rest| rest.ends_with(suffix))
+}
+
 fn possible_id(plan: &Plan, site: usize, name: &str) -> bool {
     if literal(plan, site, PropId::Id).as_deref() == Some(name) {
         return true;
     }
     let ids = declarations(plan);
     if let Some((prefix, suffix)) = ids.template(site) {
-        return name
-            .strip_prefix(prefix.as_str())
-            .and_then(|s| s.strip_suffix(suffix.as_str()))
-            .is_some();
+        return matches_edges(name, prefix, suffix);
     }
     let key = (site, plan.facts.derive_cache.get());
     ids.choices
@@ -372,7 +374,7 @@ impl IdText {
     fn could_be(&self, name: &str) -> bool {
         match self {
             Self::Constant(value) => value == name,
-            Self::Edges { prefix, suffix } => name.starts_with(prefix) && name.ends_with(suffix),
+            Self::Edges { prefix, suffix } => matches_edges(name, prefix, suffix),
         }
     }
 

@@ -17,6 +17,7 @@ paths = [
     "cli/tests/app_code_langs.rs",
     "cli/tests/app_code_services.rs",
     "cli/tests/app_code_suite.rs",
+    "cli/tests/app_code_suite_services.rs",
     "session/src/libraries.rs",
     "session/src/carried.rs",
     "session/src/scripts.rs",

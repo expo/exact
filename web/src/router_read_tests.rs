@@ -260,6 +260,7 @@ component About(visitId: string):
             let frame = [
                 "'data-route-frame':k",
                 "node.matches('[data-route-pane]')",
+                "focusFrame:node.closest('[data-route-pane]')?",
                 "routeOwner=node=>node.closest('[data-route-pane]')",
             ];
             assert!(frame.iter().any(|f| html.contains(f)), "{file}\n{source}");
