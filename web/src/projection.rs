@@ -52,6 +52,8 @@ pub(crate) const SUBMIT_FORM_STYLE: &str = "display:contents";
 #[derive(Default)]
 pub(crate) struct Page {
     pub html: String,
+    /// The elements in `html` that have a key.
+    pub(crate) keyed: usize,
     pub root_mode: String,
     pub host_head: String,
     /// The script `past-page.js`, before anything that the document requests.
@@ -147,6 +149,13 @@ impl Page {
         let other = self.has_inline_script;
         self.run_once(source);
         (self.has_inline_script, self.fixed_script) = (other, true);
+    }
+
+    /// The same for a script that runs before the page's elements. It leaves the root.
+    pub(crate) fn open_with(&mut self, source: &str) {
+        let script = format!("<script>{source}document.currentScript?.remove();</script>");
+        self.html.insert_str(0, &script);
+        self.fixed_script = true;
     }
 
     fn region_site(&mut self, site: NodesId, suffix: &str) {
@@ -490,6 +499,7 @@ pub(crate) fn project_plan<'p>(
             }
             crate::control::activate(plan, &mut page).map_err(unsupported)?;
             crate::markup::row::finish(context.census, &mut page);
+            crate::mutation::listen_before_start(plan, &mut page);
         }
     } else if literal_mode.is_none() {
         page.activation = page
@@ -511,7 +521,7 @@ pub(crate) fn project_plan<'p>(
     if active && live {
         submit::document(plan, &mut page, context.census, runner);
     }
-    page.cold.late = page.boot.startup.is_some();
+    page.cold.late = page.boot.startup.is_some() || page.boot.paused;
     let pressed = optional(page.cold.queued, || {
         crate::control::large_presses::pressed(plan)
     });
@@ -536,6 +546,7 @@ pub(crate) fn project_plan<'p>(
     );
     // The cold doors write only scripts.
     page.has_inline_script |= page.html.len() > before;
+    crate::image_decoder::publish(plan, &mut page, context.census);
     let tail = page.html.len();
     if props::fills_slider(&plan.facts.part_rules.borrow()) {
         let fragment = context.census.fragment.as_deref();
@@ -578,6 +589,7 @@ pub(crate) fn project_plan<'p>(
     motion.publish_layouts(&mut page, plan, context.census);
     crate::page_scroll::publish(plan, &mut page);
     crate::scroll_start::SCRIPT.publish(plan, &mut page, context.census);
+    crate::animation_start::SCRIPT.publish(plan, &mut page, context.census);
     crate::scroll_zoom::SCRIPT.publish(plan, &mut page, context.census);
     crate::image_fade::SCRIPT.publish(plan, &mut page, context.census);
     crate::orientation_lock::SCRIPT.publish(plan, &mut page, context.census);

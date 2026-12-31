@@ -19,7 +19,7 @@ use exact_module_schema::local::{
     device, media, photos, vision, MAPS, MAPS_PROVIDER, MEDIA_PROVIDER, NOTIFICATIONS,
 };
 use exact_plan::{EventKind, NodesRow, Opcode, ResourcesRow, StrId};
-pub(crate) use runtime::{host_address, note_refreshes, runtime};
+pub(crate) use runtime::{address, host_address, note_refreshes, runtime};
 pub(crate) use rust::check as check_wasm;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -100,6 +100,8 @@ pub(crate) struct Modules {
     /// A script of the app or of a provider can need more than the policy of a split page admits.
     beyond_policy: bool,
     pub(crate) workers: crate::chunk_api::Workers,
+    /// The published workers that decode pictures, in the order of their modules' names.
+    pub(crate) image_decoders: Vec<String>,
     /// The page loads the app's trusted module, which can hold file handlers.
     pub(crate) app_sources: bool,
     pub(crate) file_picker: bool,
@@ -594,6 +596,10 @@ impl Modules {
                 .press_free
                 .extend(free.map(|op| (ext.to_owned(), op)));
             modules.workers.own |= bundle.workers;
+            if let Some(path) = local::image_decoder(plan, app, pkg, assets)? {
+                modules.workers.own = true;
+                modules.image_decoders.push(path);
+            }
             if bundle.runs_wasm {
                 modules.workers.verified = true;
                 in_rust.push(format!(
@@ -632,6 +638,9 @@ impl Modules {
             .values()
             .all(|api| api["streams"][media::PLAYBACK_LEVEL].is_null());
         let mut runtime = select_template(include_str!("modules.js"), "streams", has_streams);
+        let script_streams =
+            map.imports_module_stream() && !crate::app_data::source_names(plan).is_empty();
+        runtime = select_template(&runtime, "script-streams", script_streams);
         // `answers` and `clips` stand inside `local`, so they are chosen first.
         runtime = select_template(&runtime, "clips", plays_clips(plan));
         runtime = select_template(&runtime, "answers", command_answers(plan));
@@ -1160,7 +1169,8 @@ pub(crate) fn source_name(app: &Path, published: &str) -> Option<String> {
     if let Some(path) = published.strip_prefix("exact-pkg/") {
         let (package, path) = path.split_once('/')?;
         let (_, file) = path.split_once('/').filter(|(part, _)| digest(part))?;
-        return (package != "local").then(|| format!("@exact/{package}/{file}"));
+        return (!["local", "image-decoder"].contains(&package))
+            .then(|| format!("@exact/{package}/{file}"));
     }
     let name = published.strip_prefix(APP_FILES)?;
     let moved = name.split_once('/').filter(|(part, _)| digest(part));

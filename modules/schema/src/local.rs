@@ -1072,21 +1072,17 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         | (location::PACKAGE_ID, location::CORE, location::POSITION | location::PERMISSION) => {
             matches!(target, "ios" | "android")
         }
-        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::READ_TEXT | clipboard::WRITE_PNG) => {
+        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_PNG) => {
             matches!(target, "ios" | "macos" | "android" | "linux")
         }
         (device::PACKAGE_ID, device::PIN, device::REQUEST_PIN_WIDGET) => target == "android",
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_TEXT) => {
             matches!(target, "ios" | "macos" | "android")
         }
-        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_HTML) => {
-            matches!(target, "ios" | "macos" | "android" | "linux")
-        }
         (clipboard::PACKAGE_ID, clipboard::LINK, clipboard::WRITE_URL)
-        | (clipboard::PACKAGE_ID, clipboard::KINDS, clipboard::CHANGES) => {
-            matches!(target, "ios" | "macos" | "android" | "linux")
-        }
-        (clipboard::PACKAGE_ID, clipboard::IMAGE, clipboard::WRITE_IMAGE)
+        | (clipboard::PACKAGE_ID, clipboard::KINDS, clipboard::CHANGES)
+        | (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::READ_TEXT | clipboard::WRITE_HTML)
+        | (clipboard::PACKAGE_ID, clipboard::IMAGE, clipboard::WRITE_IMAGE)
         | (clipboard::PACKAGE_ID, clipboard::PASTE, clipboard::READ_IMAGE) => {
             matches!(target, "ios" | "macos" | "android" | "linux" | "windows")
         }

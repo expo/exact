@@ -138,7 +138,11 @@ fn sidebar_window() {
         include_str!("Sidebar.swift"),
     );
     for size in ["1", "2", "3"] {
-        run_window(&home, "Study", ["-NSTableViewDefaultSizeMode", size]);
+        let mut args = vec!["-NSTableViewDefaultSizeMode", size];
+        if size == "2" {
+            args.extend(["-AppleAccentColor", "4"]);
+        }
+        run_window(&home, "Study", args);
     }
 }
 

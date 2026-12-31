@@ -1181,8 +1181,8 @@ for (const [name, attrs] of [['block', ''], ['column', ' display="flex" flex-dir
       expect(await page.getByTestId('row').count()).toBe(200);
     });
 
-for (const [direction, sign] of [['ltr', 1], ['rtl', -1]])
-  published(`a strip that snaps gives a row it has not shown the estimated width, ${direction}`,
+for (const [direction, sign, order] of [['ltr', 1, 'order=0'], ['rtl', -1, '']])
+  published(`a strip that keeps every item gives a row it has not shown the estimated width, ${direction}`,
     `row-list-${direction}`, `component App:
   state count = 200
   state guess = 120
@@ -1190,10 +1190,10 @@ for (const [direction, sign] of [['ltr', 1], ['rtl', -1]])
     count = count + 50
     guess = 84
   view:
-    column width=390:
+    column width=390 direction="${direction}":
       list height=100 virtualized=true display="flex" flex-direction="row" align-items="flex-start" gap=8 scroll-snap-type="x proximity" estimated-item-width=guess testId="list":
         for i in range(count) key=i:
-          column testId="row" scroll-snap-align="center":
+          column testId="row" ${order} scroll-snap-align="center":
             button \`Card \${i}\` width=(i == 1 ? 300 : 80) press=more
 `, '/',
     async page => {
@@ -1206,7 +1206,6 @@ for (const [direction, sign] of [['ltr', 1], ['rtl', -1]])
         const rows = document.querySelectorAll('[data-testid=row]');
         return Object.entries(expected).every(([i, width]) => rows[i]?.getBoundingClientRect().width === width);
       }, expected);
-      await page.evaluate(direction => { document.documentElement.dir = direction; }, direction);
       await settled({0: 80, 1: 300, 150: 120, 199: 120});
       expect(await center(1) - await center(0)).toBe(sign * (40 + 8 + 150));
       expect(await list.evaluate(node => node.scrollHeight - node.clientHeight)).toBe(0);

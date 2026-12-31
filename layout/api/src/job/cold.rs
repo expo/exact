@@ -549,8 +549,10 @@ impl<'a> ColdContext<'a> {
             return may_change_at_content_height(tree, &self.state.arena, node);
         }
         let may = self.may_change.get() != Some(false);
+        // An edit of a page that breaks its own lines hands boxes over as a resize does.
+        let hands_over = self.resizes() || self.recording && self.registry.beside_fast_paths;
         debug_assert!(
-            may || !self.resizes()
+            may || !hands_over
                 || !self.state.any_general
                 || !may_change_at_content_height(tree, &self.state.arena, self.root),
             "{node:?} may hold a layout of the general solver"
@@ -660,12 +662,13 @@ impl<'a> ColdContext<'a> {
     }
 
     /// Notes the layout that measured a child, which `run` of this pass made, before the child is
-    /// laid out again. On a page without an edit the next resize records most of this again.
+    /// laid out again.
     #[inline]
     pub fn note_measured(&mut self, id: FragmentId, run: u64) {
-        if self.recording && (self.edits() || self.state.any_patched_descendant) {
+        if self.recording && self.state.notes_measures() {
             let at_once = self.state.txn.recorded_at_once(id);
-            let by = (id, at_once.unwrap_or(run), at_once.is_some());
+            let node = at_once.map(|_| self.state.arena.with(id, |f| f.node));
+            let by = (id, at_once.unwrap_or(run), node);
             self.work.cold_obs.measured.push(by);
         }
     }
@@ -684,6 +687,8 @@ impl<'a> ColdContext<'a> {
         let recorded = !self.recording || cache.held().any(|held| held == id);
         cache.store(solver, CacheKind::Layout, id);
         if !recorded {
+            // The run of an edit's own question did not make this layout.
+            self.state.txn.isolated.remove(&node);
             self.work.cold_obs.kept.push((node, id));
         }
     }
@@ -1101,7 +1106,7 @@ impl<'a> ColdContext<'a> {
     /// per-job override.
     #[inline(always)]
     pub fn has_builtin_leaf(&self) -> bool {
-        self.registry.is_default(self.state) && self.registry.has_leaf_factory()
+        self.registry.is_default() && self.registry.has_leaf_factory()
     }
 
     /// Ask `solver` to answer `kind` synchronously via its cold inline fast path,
@@ -1164,7 +1169,7 @@ fn can_memo_decline(kind: &QuestionKind) -> bool {
 
 #[inline(always)]
 fn check_builtin(registry: &SolverRegistry, state: &mut JobState, solver: Solver) -> bool {
-    if !registry.is_default(state) {
+    if !registry.is_default() {
         return false;
     }
     let Some(slot) = Work::pool_slot(solver) else {
@@ -1232,7 +1237,10 @@ impl<T: LayoutTree> Asking<'_, T> {
         let given = matches!(&q.kind, QuestionKind::Layout(space) if space.fixed[1].is_some());
         let measured = (q.solver == Solver::Grid || given) && !work.stack.is_empty();
         let resizes = record_tx_cold && self.state.deferred.resizes;
-        let hands_over = whole || unbounded && resizes && !measured;
+        // A page that breaks its own lines has such a box for each text, and handing those over costs
+        // less than the frames around them.
+        let edits_lines = record_tx_cold && self.registry.beside_fast_paths;
+        let hands_over = whole || unbounded && (resizes || edits_lines) && !measured;
         let settles = self.state.deferred.settling == Some(q.node);
         let prev_for_node = if record_tx_cold {
             self.state
@@ -1326,12 +1334,12 @@ impl<T: LayoutTree> Asking<'_, T> {
         };
         let mut leaf_memos = core::mem::take(&mut self.state.leaf_memos);
         let mut intrinsic_memos = core::mem::take(&mut work.intrinsic_memos);
-        let may_change = if resizes {
+        let may_change = if resizes || edits_lines {
             (!self.state.any_general).then_some(false)
         } else {
             Some(self.state.any_handed_over)
         };
-        let known = (hands_over && !whole)
+        let known = (hands_over && resizes)
             .then(|| self.tree.natural_gen())
             .flatten();
         let any_known = known.is_some() && known == self.state.declined_under;
@@ -1421,7 +1429,7 @@ impl<T: LayoutTree> Asking<'_, T> {
         kind: QuestionKind,
         budget: &mut Budget,
     ) -> Option<Result<(), LayoutRefusal>> {
-        if !self.registry.is_default(self.state) || budget.remaining <= 1 {
+        if !self.registry.is_default() || budget.remaining <= 1 {
             self.state.any_general = true;
             return None;
         }

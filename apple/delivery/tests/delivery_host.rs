@@ -181,6 +181,7 @@ fn build_release(
         blobs.insert(encode_hex(sha256), bytes.to_vec());
     };
     add("app.plan", plan_bytes);
+    add("plan.bin", plan_bytes);
     if let Some(bytes) = bytecode {
         add("app.ibc", bytes);
     }
@@ -473,6 +474,47 @@ fn apple_c_abi_handles_null_and_empty_inputs_without_ub() {
             &mut p,
             &mut n
         ));
+        assert!(last_error_string(h).contains("null pointer"));
+
+        #[cfg(target_os = "macos")]
+        {
+            use exact_apple_delivery::exact_delivery_check_mac_plan;
+            extern "C" fn accept(_: *const u8, _: usize) -> bool {
+                true
+            }
+            let failed = exact_delivery_open(std::ptr::null(), 0);
+            let reason = last_error_string(failed);
+            let digest = [b'0'; 64];
+            for handle in [std::ptr::null_mut(), failed] {
+                assert!(!exact_delivery_check_mac_plan(
+                    handle,
+                    1,
+                    digest.as_ptr(),
+                    64,
+                    accept
+                ));
+            }
+            assert_eq!(last_error_string(failed), reason);
+            exact_delivery_close(failed);
+            assert!(!exact_delivery_check_mac_plan(
+                h,
+                1,
+                digest.as_ptr(),
+                63,
+                accept
+            ));
+            assert!(last_error_string(h).contains("invalid manifest_sha256 hex"));
+        }
+
+        assert!(!exact_apple_delivery::exact_delivery_stage_bundle(
+            h,
+            std::ptr::null(),
+            4,
+            base_now,
+            &mut p,
+            &mut n
+        ));
+        assert!(p.is_null() && n == 0);
         assert!(last_error_string(h).contains("null pointer"));
 
         // Zero host clock must be loudly refused.

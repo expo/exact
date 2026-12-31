@@ -786,10 +786,19 @@ impl Lowerer<'_> {
         if let Some((action, origin)) = self.list_actions.captures.get_mut(&(*span, *instance)) {
             *origin = arm;
             handlers.push((EventKind::Contextmenu, *action, vec![]));
-            // A menu command is disabled while no row is selected.
-            let menu = expanded.iter().find(|a| a.name == "contextPopover");
-            if let Some(menu) = menu.filter(|_| !expanded.iter().any(|a| a.name == "delete")) {
-                bindings.push(self.selection_binding(menu, expanded, scope, locals)?);
+        }
+        // Return and menu commands are available only with a selection.
+        if tag == "list" && !expanded.iter().any(|a| a.name == "delete") {
+            let menu = self.list_actions.captures.contains_key(&(*span, *instance));
+
+            if let Some(reader) = expanded.iter().find(|a| {
+                (menu && a.name == "contextPopover")
+                    || (a.name == "press"
+                        && self
+                            .handler_target(a)
+                            .is_ok_and(|(_, _, _, tys)| Ty::list_action(tys)))
+            }) {
+                bindings.push(self.selection_binding(reader, expanded, scope, locals)?);
             }
         }
         let mut surface: Option<exact_plan::SurfacesId> = None;

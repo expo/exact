@@ -102,6 +102,7 @@ export const rules = {
       'android/surface-ffi/src/lib.rs: #[allow(unsafe_code)] pub fn api_level() -> u32',
       'android/surface-ffi/src/lib.rs: #[allow(unsafe_code)] pub unsafe fn jni_on_load<L: Library>(vm: *mut RawJavaVm) -> i32',
       'android/surface-ffi/src/lib.rs: #[cfg(feature = "surfaces")] #[allow(unsafe_code)] pub unsafe fn surfaces_on_load<L: exact_game_android::Surfaces>(vm: *mut RawJavaVm) -> i32',
+      'android/surface-ffi/src/lib.rs: #[cfg(feature = "gles-fallback")] #[allow(unsafe_code)] pub fn log_renderer(message: &str)',
       'android/surface-ffi/src/stream.rs: #[allow(unsafe_code)] unsafe extern "C" fn data_callback<O: Output>(stream: *mut AAudioStream, user_data: *mut c_void, audio_data: *mut c_void, num_frames: i32,) -> AAudioDataCallbackResult',
       'android/surface-ffi/src/stream.rs: #[allow(unsafe_code)] unsafe extern "C" fn error_callback<O: Output>(_stream: *mut AAudioStream, user_data: *mut c_void, _error: AAudioResult,)',
       'android/surface-ffi/src/stream.rs: #[allow(unsafe_code)] unsafe impl<O: Output> Send for Stream<O>',

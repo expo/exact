@@ -5,7 +5,7 @@ mod gradients;
 #[path = "parts_tests.rs"]
 mod parts;
 #[path = "picture_tests.rs"]
-mod pictures;
+pub(crate) mod pictures;
 #[path = "shadow_tests.rs"]
 mod shadows;
 #[path = "tiles_tests.rs"]
@@ -299,12 +299,7 @@ fn seeded_undrawn_parts_are_refused_by_name() {
         );
     };
     refused(&|d| d.text = Some("Hello".into()), "text");
-    refused(&|d| d.patterns = 1, "dashed");
     refused(&|d| d.clip = Clip::Unspecified, "clip");
-    refused(
-        &|d| d.paint.as_mut().unwrap().left_light = 0xff0000ff,
-        "differ in colour",
-    );
     let control = exact_painted::RoleDrawing {
         role: Role::Checkbox,
         flags: 0,
@@ -345,7 +340,6 @@ fn seeded_undrawn_parts_are_refused_by_name() {
         }
     };
     refused(&shows(|p| p.kind = 2), "a symbol");
-    refused(&shows(|p| p.tinted = true), "tinted");
     refused(&shows(|p| p.extend = 1), "beyond its box");
     refused(&shows(|p| p.fit = 6), "unknown way");
 }
@@ -1008,10 +1002,10 @@ fn what_is_refused_leaves_nothing_of_it_in_the_page() {
         unread: Some(exact_painted::SHADOW),
         ..boxed(filled())
     };
-    // Its background is drawn before the border is refused.
-    let dashed = Drawing {
+    // Its background is drawn before the text is refused.
+    let unshaped = Drawing {
         node: 10,
-        patterns: 1,
+        text: Some("Hello".into()),
         faded: faded(10, 0.5, None),
         ..boxed(Paint {
             background_light: 0x1122_33ff,
@@ -1019,7 +1013,7 @@ fn what_is_refused_leaves_nothing_of_it_in_the_page() {
         })
     };
     let (page, refused) = lower_rest(
-        &[boxed(filled()), control, shadow, dashed],
+        &[boxed(filled()), control, shadow, unshaped],
         &[],
         &Pictures::default(),
         &Vectors::default(),

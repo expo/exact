@@ -583,13 +583,14 @@ component App:
       text (playing ? "Playing" : "Paused") testId="status"
 ```
 
-With VoiceOver on "Example sentence", "Listen" is in the Actions rotor on iOS and in the actions menu (VO-Command-Space) on macOS. With TalkBack it is under Actions in the TalkBack menu. It presses the button and leaves the screen reader on the sentence.
+With VoiceOver on "Example sentence", "Listen" is in the Actions rotor on iOS and in the actions menu (VO-Command-Space) on macOS. With TalkBack it is under Actions in the TalkBack menu. On Linux it is one of the AT-SPI actions of the element. It presses the button and leaves the screen reader on the sentence.
 
 - The action has the button's name. It goes away while the button is disabled or not shown.
 - Each id is a literal `id` of a `button` with `press` in the same component. In a list, put both in the same row.
 - Use the attribute on a `text`, a `button`, a `link`, a box with `role="group" a11y-merge=true` or an element with a widget role. Put the named button beside a merged box, not inside it: on iOS and Android, a box that holds a visible button is not a single stop. Keep the button visible for everyone else.
 - A test runs the action by its name, as in the example below. `exact press "sentence" --action "Listen"` does it in an app that you opened with `exact open`, `exact press web` in the browser, `exact press ios` in the iOS simulator, and `exact press android` in [the app in front on an Android device](platforms/android.md#press-by-testid).
-- Browsers are still adding support, so a web reader may have only the button. Linux and Windows refuse the attribute, and `exact check` names the line to change.
+- Browsers are still adding support, so a web reader may have only the button. On Windows 11, an app names the buttons in the same UI Automation property as Chromium browsers. A reader that does not know the property, and any reader on Windows 10, has only the button.
+- On Linux, the element cannot be a `summary` or have a `press` or `href` of its own, because GTK reports nothing but the click of a button. `exact check` names the line. Put the attribute on the `text` or the merged box beside the button. Linux gives the actions in no fixed order, and on a `text` they are among GTK's own, such as `clipboard.copy`.
 
 ```contract-test
 test "Listen from the sentence":
@@ -727,7 +728,7 @@ component App:
       button "Reset" id="reset" press=reset
 ```
 
-This app passes `exact check` on the web, iOS, macOS and Android.
+This app passes `exact check` on the web, iOS, macOS and Android. Linux and Windows refuse the value of an element of your own, such as `aria-valuenow`.
 
 - VoiceOver and TalkBack read "Boxes, 2 boxes". Swiping up or down on iOS and Android, and increasing or decreasing the value on macOS, sends `ArrowUp` or `ArrowDown` to the `keydown` action. A keyboard sends the same keys once the count has focus. On Android, a tap on the count gives it the focus.
 - iOS, macOS and Android need `tabindex` and `keydown` on the element, and no `press`. iOS and macOS refuse any other spinbutton. Without `aria-valuetext`, all three read `aria-valuenow`.

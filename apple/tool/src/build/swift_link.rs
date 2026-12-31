@@ -652,6 +652,8 @@ pub(super) fn select_opt_in_hosts(
         sources.group("motion", &tracks);
         hooks.shared_press = reloadable || plan.looks.iter().any(|look| look.follows_controls());
         sources.swift(hooks.shared_press, "motion/SharedPress");
+        hooks.animation_start = reloadable || selection::animation_start(plan);
+        sources.swift(hooks.animation_start, "motion/AnimationStart");
         let (named, view) = if reloadable {
             (true, true)
         } else if animations {
@@ -1205,6 +1207,7 @@ pub(super) fn compile_and_link(
     }
     if ctx.own.background_tasks {
         sources.push(root().join("apple/background/BackgroundHost.swift"));
+        sources.swift(hooks.ibex_carrier, "background/BackgroundIbex");
         sources.swift(
             ctx.own.packages.background_calls,
             "background/BackgroundModules",

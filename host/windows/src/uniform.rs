@@ -119,7 +119,7 @@ impl Uniform {
 
     /// The states that change the page now.
     fn now<C: Calls>(&self, host: &Host<C>) -> Vec<(State, u32)> {
-        let over = host.hovered().iter().map(|node| (State::Over, *node));
+        let over = host.hovered().map(|node| (State::Over, node));
         let keyed = host.view().focus.map(|node| (State::Keyed, node));
         let held = host.active().map(|node| (State::Held, node));
         let all = over.chain(keyed).chain(held);
@@ -319,11 +319,15 @@ fn looks<C: Calls>(host: &Host<C>, palette: Palette) -> Vec<Look> {
     looks
 }
 
-/// Measures the page's text in the fonts that the renderer draws.
-pub(crate) fn measure(engine: &mut exact_core_engine::CoreEngine) {
+/// Measures the page's text in the fonts that the renderer draws, among them those of the app.
+pub(crate) fn measure(
+    engine: &mut exact_core_engine::CoreEngine,
+    packed: Option<Arc<crate::Fonts>>,
+) {
     engine.set_tier2_layout_factory(
-        Box::new(|| {
-            let shaper = Rc::new(RefCell::new(uniform::shaper()));
+        Box::new(move || {
+            let packed = packed.clone().map(|fonts| fonts as Arc<_>);
+            let shaper = Rc::new(RefCell::new(uniform::shaper(packed)));
             exact_core_layout::driver_all_with_inline(shaper)
         }),
         Box::new(()),

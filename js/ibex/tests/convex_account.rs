@@ -645,6 +645,43 @@ fn a_convex_sign_out_ends_what_waits() {
 
 #[test]
 #[ignore = "needs the guide's app at CONVEX_ACCOUNT"]
+fn a_convex_sign_in_wins_over_a_sign_out_that_still_waits() {
+    // The wait ends after the sign-in, or while the sign-in waits for the answer to its token.
+    for asks in [false, true] {
+        let mut w = World::new();
+        w.start("account", &[]);
+        let first = w.sign_in();
+        w.network = Network::Down;
+        w.close(first, 1006, "");
+        w.start("signOut", &[]);
+        assert!(!w.saw("Ok(Bool(false))"));
+
+        w.network = Network::Up;
+        w.ignores_tokens = asks;
+        let id = w.sign_in();
+        assert_eq!(w.saw("Ok(Bool(true))"), !asks);
+        w.advance(3000.);
+        // The sign-out ends in time, also while nobody answers the new token.
+        assert_eq!(w.seen, ["Ok(Bool(true))"]);
+        assert_eq!(w.live(), [id]);
+        assert_eq!(w.kept().as_deref(), Some("REFRESH1"));
+        if asks {
+            w.seen.clear();
+            w.ignores_tokens = false;
+            w.answer(
+                id,
+                json!({"type":"Authenticate","baseVersion":0,"value":w.issued[1]}),
+            );
+            assert!(w.saw("Ok(Bool(true))"));
+        }
+        w.start("messages", &["general"]);
+        assert!(w.saw("one"));
+        assert_eq!(w.actor.take_diagnostics(), []);
+    }
+}
+
+#[test]
+#[ignore = "needs the guide's app at CONVEX_ACCOUNT"]
 fn a_convex_account_ignores_the_connection_before() {
     let mut w = World::new();
     w.start("account", &[]);

@@ -230,3 +230,38 @@ fn a_share_can_refresh_after_the_apps_request_fails() {
     assert!(result.is_some());
     assert_eq!(world.provider().refreshes(), 2);
 }
+
+#[cfg(all(exact_native, target_os = "ios"))]
+#[test]
+fn a_start_time_in_the_opening_account_view() {
+    use crate::view::*;
+    extern "C" fn now() -> f64 {
+        50_000.
+    }
+    let world = support::World::local().with(
+        true,
+        &[
+            (
+                "component Notes:",
+                "keyframes fade:\n  from opacity=0\n  to opacity=1\n",
+            ),
+            (
+                "        button \"Sign in\"",
+                "        box animation=\"fade 1s linear both\" -exact-animation-start-time=250\n",
+            ),
+        ],
+    );
+    let mut host = world.begin();
+    host.presents = |_| false;
+    host.settle();
+    unsafe {
+        let view = crate::AccountOrigin::view(std::ptr::NonNull::from(&mut host.origin));
+        assert!(exact_account_view_live_clock(view, now));
+        let frame = exact_account_view_take(view).cast::<exact_scene::Revision>();
+        assert!(!frame.is_null());
+        let frame = Box::from_raw(frame);
+        let origin = exact_account_view_clock_origin(view);
+        exact_account_view_free(view);
+        assert_eq!((origin, frame.keyframe_anims[0].start), (now(), 250));
+    }
+}
