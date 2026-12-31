@@ -2673,6 +2673,22 @@
       ],
       "default": "normal"
     },
+    "SymbolVariableValueMode": {
+      "values": [
+        "auto",
+        "color",
+        "draw"
+      ],
+      "default": "auto"
+    },
+    "SymbolColorRenderingMode": {
+      "values": [
+        "auto",
+        "flat",
+        "gradient"
+      ],
+      "default": "auto"
+    },
     "SymbolScale": {
       "_comment": "The optical size of a symbol beside its text, as SwiftUI's `imageScale` sets it. `auto` keeps the platform's own.",
       "values": [
@@ -5544,6 +5560,20 @@
     },
     {
       "bit": 269,
+      "field": "symbol_variable_value_mode",
+      "codec": "enum:SymbolVariableValueMode",
+      "cold": true,
+      "_comment": "@ref LLP 1258.003: not CSS. Selects the native symbol variable value mode."
+    },
+    {
+      "bit": 270,
+      "field": "symbol_color_rendering_mode",
+      "codec": "enum:SymbolColorRenderingMode",
+      "cold": true,
+      "_comment": "@ref LLP 1258.003: not CSS. Selects the native symbol color rendering mode."
+    },
+    {
+      "bit": 271,
       "field": "view_that_fits",
       "codec": "enum:ViewThatFits",
       "layout": true,

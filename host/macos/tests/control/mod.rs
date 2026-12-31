@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 mod dials;
+mod steps;
 mod uniform;
 
 /// A picture as rows of blue, green and red.

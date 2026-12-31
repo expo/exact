@@ -24,11 +24,10 @@ pub(super) fn keyed(
     companion: &exact_core_engine::TerminalCompanion,
 ) -> HashSet<u32> {
     let role = |id: u32| {
-        let tag = companion.node(id).and_then(|m| m.semantic_tag.as_deref());
-        match tag {
-            Some("dialog") => Role::Dialog,
-            _ => scene.role(id).unwrap_or(Role::None),
+        if companion.modal_box(id) {
+            return Role::Dialog;
         }
+        scene.role(id).unwrap_or(Role::None)
     };
     let listens = |id: &u32| {
         let kind = scene.item(*id).and_then(|item| Kind::of(item.node.kind));
@@ -309,13 +308,18 @@ fn focus_outside_a_group_on_gtk() {
     let source = r#"routes nav:
   home "/":
     note "/note"
+    other "/other"
 
 component App:
   state swapped = false
+  state left = false
   state unread = false
   action hide:
     unread = true
     nav = push(nav, "/note")
+  action leave:
+    left = true
+    nav = push(nav, "/other")
   action swap:
     swapped = true
     focus("off")
@@ -325,6 +329,9 @@ component App:
       if !swapped:
         button "Swap" press=swap
       button "Off" id="off" disabled=true
+      if !left:
+        button "Leave" press=leave
+      button "Below"
 "#;
     let name = "recovery::focus_outside_a_group_on_gtk";
     in_window(name, contract::compile(source).unwrap(), async {
@@ -341,8 +348,15 @@ component App:
         press("Hide").await;
         hand.shows("Back").await;
         hand.focused("Hide").await;
-        press("Swap").await;
+        // Another page gives the focus to Back. On the same page Tab goes on from the place.
+        press("Leave").await;
         hand.focused("Back").await;
+        press("Swap").await;
+        while labelled(hand.0.upcast_ref(), "Swap").is_some() {
+            glib::timeout_future(std::time::Duration::from_millis(20)).await;
+        }
+        hand.key("Tab").await;
+        hand.focused("Below").await;
         hand.0.close();
     });
 }

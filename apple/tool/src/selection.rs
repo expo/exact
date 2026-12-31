@@ -989,7 +989,9 @@ pub(crate) fn style_refusals_for_product(
         }
     }
     let leaf = exact_core_plan::leaf_test(plan);
-    let hidden = mounts.hidden_content(&leaf);
+    let passive = mounts.hidden_content(&leaf);
+    let projected = mounts.apple_visibility(true);
+    let hidden = |id| passive(id) || projected(id);
     let anchored = exact_apple_stamp::popovers::anchored(mounts, crate::admit::inactive_site);
     let gaps_lines = &exact_core_plan::gaps_lines(plan);
     classify::uikit_style_nodes(plan, vectors)
@@ -1212,6 +1214,15 @@ pub fn symbol_value(plan: &Plan) -> bool {
     plan.bindings
         .iter()
         .any(|b| b.is_style(StyleId::SymbolValue))
+}
+
+pub fn symbol_modes(plan: &Plan) -> bool {
+    selects_style(plan, |style| {
+        matches!(
+            style,
+            StyleId::SymbolVariableValueMode | StyleId::SymbolColorRenderingMode
+        )
+    })
 }
 
 pub fn symbol_scale(plan: &Plan) -> bool {

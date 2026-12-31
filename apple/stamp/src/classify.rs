@@ -1069,7 +1069,7 @@ fn uikit_carries(plan: &Plan, node: &NodesRow, binding: &BindingsRow) -> bool {
         // A zoomable scroll uses this value to turn off double-tap zoom.
         return node_bindings(plan, node).any(|b| b.is_prop(exact_schema::PropId::MaxZoom));
     }
-    exact_core_plan::presentation::carries(plan, binding)
+    exact_core_plan::presentation::uikit_carries(plan, binding)
 }
 
 /// Keep the binding so a host refusal can replace the engine's generic computed-style error.
@@ -1346,6 +1346,7 @@ fn classify_plan(
     let column = template.parse_style_column()?;
     let mut links = exact_core_link::dynamic_window(column, template.has_image_reader())
         .with_clipboard_writer(template.clipboard_writer);
+    links.columns = Some(exact_core_link::apple_columns(false));
     links.native = Some(&const { NativeTables::DYNAMIC.with_vertical_text() });
     // Both templates use the UIKit player and the same style values.
     let relevant = |key: &str| core || key.starts_with("value.style.");
