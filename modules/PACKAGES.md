@@ -38,7 +38,8 @@ a host that cannot link these providers.
 - Standalone iOS and Android apps without collections can read the device's
   position with [`@exact/location`](#exactlocation).
 - Standalone iOS and Android apps without collections can let a person
-  choose contacts with [`@exact/contacts`](#exactcontacts).
+  choose contacts with [`@exact/contacts`](#exactcontacts) and search the
+  photo library with [`@exact/photos`](#find-a-photo-by-its-capture-time).
 - Standalone iOS, macOS and Android apps without collections can let a person
   choose photos or videos with [`pickMedia`](#exactphotos).
 - Standalone iOS, macOS and Android apps without collections can read the
@@ -57,6 +58,13 @@ a host that cannot link these providers.
   from [`@exact/notifications`](#exactnotifications).
 - The same iOS apps, standalone macOS apps without collections, Linux apps and installed
   web apps can [show a number on the app's icon](#show-a-number-on-the-apps-icon).
+- Standalone iOS and Android apps without collections can find nearby
+  Bluetooth LE devices and exchange packets with
+  [`@exact/bluetooth`](#exactbluetooth).
+- With [`@exact/calls`](#exactcalls) and a
+  [call transport](AUTHORING.md#bring-a-call-transport-to-ios), a standalone
+  iOS app can receive calls even when closed. It can keep a local call
+  history. Omit account collections and Canvas drawers in `data/`.
 - Standalone iOS, macOS and Android apps without collections, and web apps, can scan
   codes with the camera through
   [`@exact/barcode-scanner`](#exactbarcode-scanner).
@@ -66,8 +74,8 @@ a host that cannot link these providers.
   macOS, Android and the web you can [upload a crop](#accept-only-a-photo-of-a-whole-face).
 - Standalone iOS and Android apps without collections, and web apps, can read
   the [level of a playing sound](#show-the-level-of-a-playing-sound).
-  On iOS, the player requires an app without Canvas drawers, `surfaces`
-  or `worlds`.
+  On iOS, the player requires an app without Canvas drawers or
+  `worlds`.
 - Standalone iOS, macOS and Android apps without collections, and web apps,
   can use [`@exact/passkeys`](#exactpasskeys).
 - Standalone iOS and macOS apps without collections can use
@@ -126,7 +134,7 @@ Check each package's entry for browser requirements.
 | [`@exact/vision`](#exactvision) | Crop a picture, read barcodes and text, or find faces | `cropImage` |
 | [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | `barcode-scanner`, `getSupportedFormats` |
 | [`@exact/bluetooth`](#exactbluetooth) | Find nearby Bluetooth LE devices and exchange packets | Refused |
-| [`@exact/calls`](#exactcalls) | Ring a stopped iPhone app for an incoming call | Refused |
+| [`@exact/calls`](#exactcalls) | Receive calls on iOS even when the app is closed | Refused |
 | [`@exact/clipboard`](#exactclipboard) | Read and write the clipboard | `readText`, `readImage`, `writeText`, `writeHtml`, `writeUrl`, `writeImage` |
 | [`@exact/contacts`](#exactcontacts) | Let a person choose contacts | `selectContacts` |
 | [`@exact/device`](#exactdevice) | Device and network details | `getInfo`, `getNetwork`, `networkChanges` |
@@ -145,7 +153,7 @@ Check each package's entry for browser requirements.
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported`, `getClientCapabilities`, `signalCurrentUserDetails` |
 | [`@exact/pencil`](#exactpencil) | Handle Apple Pencil double taps and squeezes on iPad | Refused |
-| [`@exact/photos`](#exactphotos) | Pick photos and videos, or find photos in the library by capture time | `pickMedia`, `queryLibrary`, `openPhoto` |
+| [`@exact/photos`](#exactphotos) | Pick photos and videos, or find photos in the library by capture time | `pickMedia` |
 | [`@exact/sensors`](#exactsensors) | Follow the hinge angle and status | Refused |
 | [`@exact/shader`](#exactshader) | Draw a WGSL fragment shader in a canvas | The `shader` surface, with WebGPU |
 | [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | `signInWithApple` and `signInWithGoogle` with the provider's SDK, plus `getAppleCredentialState` |
@@ -895,28 +903,42 @@ write. See [Read a heart rate strap](AUTHORING.md#read-a-heart-rate-strap).
 
 ### `@exact/calls`
 
-Ring an iPhone app for an incoming call, also when the app is not running.
+An incoming call can ring a standalone iOS app even when the app is closed.
+You can keep a [local call history](https://github.com/expo/exact/blob/main/modules/packages/calls/tests/ios/history.contract).
+Account collections, Canvas drawers in `data/` and other hosts cannot use
+`callEvents`.
+
 First [bring a call transport to iOS](AUTHORING.md#bring-a-call-transport-to-ios).
 Then add `@exact/calls` to `packages` in `app.json`, and add `app.launch` and
-`device.calls-push` to `grants` beside the transport's own.
+`device.calls-push` to `grants` alongside the transport's grants. Enable Push
+Notifications for the app ID and rebuild with a matching provisioning profile.
 
-`callEvents()` is a stream of what happens to a call:
+Call the transport from the app so the build links it. Here the root
+component forwards each call event to `signalCall` in the [example transport](https://github.com/expo/exact/blob/main/modules/packages/calls/tests/ios/modules/transport/module.contract).
 
 ```contract
 use callEvents, CallEvent from "@exact/calls"
+use signalCall from "local/transport"
 
 component App:
   resource event = callEvents() as shape CallEvent
+  task follow when event.id != "" key=`${event.id}/${event.kind}`:
+    change(forward)
+  action forward:
+    signalCall(id=event.id, kind=event.kind)
   view:
     text event.kind
 ```
 
 `CallEvent` is
 `{ kind: string, id: string, displayName: string, video: bool, token: string }`.
-`kind` is `token`, `incoming`, `answer`, `decline` or `end`. Send the `token`
-to your server, which rings the phone with a VoIP push.
+When `kind` is `token`, send the token to your server for VoIP pushes.
+An empty token on this event revokes the registration. The other events
+(`incoming`, `answer`, `decline` and `end`) carry the call ID instead.
 
-Keep the resource on the root component of one window. See
+Keep the resource on the root component. A call can start the subscription
+before a window opens. The first window takes it over. Another window or
+a second subscription gets `busy`. See
 [the push payload, the order of the events and how to test on a locked phone](https://github.com/expo/exact/blob/main/modules/packages/calls/README.md).
 
 ### `@exact/clipboard`
@@ -1438,9 +1460,9 @@ by asking to read it. In a test, answer it with
 
 - On a web page with account sign-in, use `copyText`, `writeText` or
   `writeHtml`. The page cannot read the clipboard or write a URL or picture.
-- On iOS, omit Canvas drawers in `data/`. An app with `surfaces` or `worlds`
-  cannot use `writeText` or `copyText`. Without collections, it can use
-  `readText`, `readImage`, `hasProbableWebURL`, `writeItems`, `writeHtml`,
+- On iOS, omit Canvas drawers in `data/`. An app with `worlds` cannot
+  use `writeText` or `copyText`. Without collections, an app with `surfaces` or
+  `worlds` can use `readText`, `readImage`, `hasProbableWebURL`, `writeItems`, `writeHtml`,
   `writeImage`, `writePng`, `writeUrl` and `clipboardKinds` when built
   [from an Exact checkout](../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout).
 - On macOS, omit collections.
@@ -3088,7 +3110,7 @@ component App:
 On the web and in a standalone iOS, macOS or Android app without collections,
 `playbackLevel(id="…")` reads how loud an `audio` is at the moment that is
 heard, about every 60 ms. Silence is 0 and full scale is 1. On iOS, the app must
-also omit Canvas drawers, `surfaces` and `worlds`. Add `@exact/media` to
+also omit Canvas drawers and `worlds`. Add `@exact/media` to
 `packages`. It needs no microphone and no grant.
 
 ```contract

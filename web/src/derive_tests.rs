@@ -1,5 +1,7 @@
 use super::*;
 
+#[path = "derive_label_tests.rs"]
+mod labels;
 #[path = "list_steps_tests.rs"]
 mod list_steps;
 #[path = "derive_read_tests.rs"]

@@ -344,6 +344,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut asks = Vec::new();
         #[cfg(feature = "videos")]
         let mut seeks = Vec::new();
+        #[cfg(feature = "videos")]
+        let videos = std::cell::OnceCell::new();
         // The last visit of the screens that expired.
         #[cfg(all(feature = "videos", feature = "account"))]
         let mut retired = 0;
@@ -767,6 +769,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         nests,
                         drawings,
                         photos,
+                        #[cfg(feature = "videos")]
+                        videos: Some(videos.get_or_init(|| {
+                            // An account has no engine to read until its first screen.
+                            api::videos::Sources::read(surface.engine.plan())
+                        })),
                         images: rows,
                     },
                     #[cfg(feature = "world-trial")]

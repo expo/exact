@@ -30,7 +30,7 @@ pub(crate) fn elide_value_binding(
     if let Some(enclosing) = scope.enclosing_kept.as_deref() {
         // A row can compare the entire viewport while this binding reads only its width.
         let norm = if crate::resource::sources::platforms(plan) {
-            crate::derive::binding_inputs(plan, code, scope)?.values
+            crate::derive::binding_inputs(plan, code, scope, false)?.values
         } else {
             crate::bindings::inputs(plan, vec![code], scope)?
         };
@@ -76,13 +76,13 @@ pub(crate) fn literal_choice(ops: &[exact_plan::bytecode::Instruction]) -> bool 
         if branch.op == Op::JumpIfFalse && jump.op == Op::Jump && literal(yes.op) && literal(no.op))
 }
 
-fn scalar_leaf(plan: &Plan, code: Code, cached_condition: bool) -> Option<()> {
+fn scalar_leaf(plan: &Plan, code: Code, mut allow_derive: bool) -> Option<()> {
     let ops = crate::plan::decode(plan, code).ok()?;
     (1..=MAX_LEAF_OPS).contains(&ops.len()).then_some(())?;
-    if cached_condition && literal_choice(&ops) {
+    if allow_derive && literal_choice(&ops) {
         return Some(());
     }
-    if cached_condition && ops[0].op == Opcode::LoadDerive {
+    if allow_derive && ops[0].op == Opcode::LoadDerive {
         use Opcode as Op;
         let (end, body) = ops[1..].split_last()?;
         // Formatting a cached boolean depends only on that flag.
@@ -93,6 +93,12 @@ fn scalar_leaf(plan: &Plan, code: Code, cached_condition: bool) -> Option<()> {
             return Some(());
         }
     }
+    let scalar = |ty| {
+        matches!(
+            plan.type_(ty).kind,
+            TypeKind::Number | TypeKind::Bool | TypeKind::String
+        )
+    };
     let mut remaining = MAX_LEAF_OPS - ops.len();
 
     // Abstract stack tracks whether each value is statically proven to be a primitive scalar
@@ -119,12 +125,25 @@ fn scalar_leaf(plan: &Plan, code: Code, cached_condition: bool) -> Option<()> {
             | Opcode::None
             | Opcode::Unit
             | Opcode::LoadIndex => stack.push(true),
-            Opcode::LoadSlot => {
-                let slot = plan.slots.get(id)?;
-                stack.push(matches!(
-                    plan.type_(slot.ty).kind,
-                    TypeKind::Number | TypeKind::Bool | TypeKind::String
-                ));
+            Opcode::LoadSlot => stack.push(scalar(plan.slots.get(id)?.ty)),
+            // A computed binding already reads an eager derive to check its key.
+            // Conditional keys can omit that read and repeated uses can share it.
+            Opcode::LoadDerive if allow_derive && ops.len() > 2 => {
+                let derive = plan.derives.get(id)?;
+                if !scalar(derive.ty)
+                    || !crate::derive::effects(plan, derive.body).nonliteral
+                    || ops.iter().any(|i| {
+                        matches!(
+                            i.op,
+                            Opcode::JumpIfFalse | Opcode::JumpIfNone | Opcode::CountScalars
+                        )
+                    })
+                    || !crate::derive::eager_input(plan, id as u32)
+                {
+                    return None;
+                }
+                allow_derive = false;
+                stack.push(true);
             }
             Opcode::LoadItem | Opcode::LoadParam | Opcode::LoadBound => stack.push(false),
             // A record field or an optional payload can be composite.

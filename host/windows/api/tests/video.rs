@@ -33,7 +33,7 @@ fn seeded_a_local_video_travels_with_the_plan() {
 }
 
 #[test]
-fn seeded_a_clip_needs_one_packaged_mp4_and_its_own_picture_provider() {
+fn seeded_a_clip_needs_one_packaged_mp4() {
     for leaf in [
         r#"video "https://example.com/film.mp4" startTime=0"#,
         r#"video "assets/../secret.mp4" endTime=3"#,
@@ -42,7 +42,6 @@ fn seeded_a_clip_needs_one_packaged_mp4_and_its_own_picture_provider() {
         r#"video "assets/clip.mp4" controls=true"#,
         r#"audio "assets/clip.mp4" endTime=3"#,
         "video \"assets/a.mp4\"\n      video \"assets/b.mp4\"",
-        "image \"assets/a.png\"\n      video \"assets/b.mp4\"",
     ] {
         assert!(admit(&page(leaf), &App::default()).is_err(), "{leaf}");
     }
@@ -97,4 +96,22 @@ fn seeded_a_media_event_belongs_on_the_video() {
         "{errors:?}"
     );
     assert_eq!(errors[0].sites.len(), 1);
+}
+
+#[test]
+fn video_with_pictures_and_playback_handlers() {
+    let app = App::default();
+    let photo = r#"image "assets/a.png" alt="""#;
+    assert_eq!(admit(&page(photo), &app).unwrap().name(), "standard");
+    for extra in [
+        "\n      image \"assets/a.png\" alt=\"\"",
+        "\n      svg viewBox=\"0 0 16 16\":\n        path d=\"M2 2H14V10H2Z\"",
+        " play=next",
+        " playing=next",
+        " pause=next",
+        " seeked=next",
+    ] {
+        let plan = page(&format!("video \"assets/clip.mp4\"{extra}"));
+        assert_eq!(admit(&plan, &app).unwrap().name(), "video", "{extra}");
+    }
 }

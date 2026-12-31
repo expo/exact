@@ -605,7 +605,7 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         S::PressScale | S::PressOpacity | S::PressOpacityTo | S::PressBackgroundColor | S::PressColor | S::PressCursor => Behaviour(PRESS),
         S::PressHaptic => Print(Keyword),
         S::HoverEffect | S::ScrollEdgeEffect | S::ScrollEdgeEffectHidden | S::SmartInvert | S::ContentTransition | S::GlassTint | S::TintAdjustment
-        | S::ControlSize | S::ControlCornerStyle | S::SymbolRendering | S::SymbolPalette | S::SymbolScale | S::SymbolVariant | S::AllowsTightening | S::MaxTextSize | S::SymbolValue
+        | S::ControlSize | S::ControlCornerStyle | S::SymbolRendering | S::SymbolPalette | S::SymbolScale | S::SymbolColorRenderingMode | S::SymbolVariableValueMode | S::SymbolVariant | S::AllowsTightening | S::MaxTextSize | S::SymbolValue
         | S::SymbolEffect | S::Mode | S::SafeArea => Behaviour(NATIVE),
         S::HitSlopTop | S::HitSlopRight | S::HitSlopBottom | S::HitSlopLeft => Behaviour("a button's symmetric hit target extends through its ::before box"),
         S::Fill | S::Stroke | S::StopColor | S::FloodColor | S::LightingColor

@@ -94,6 +94,7 @@ leaves!(
     f64,
     u16,
     [u16; 2],
+    [f64; 4],
     [u32; 4],
     u8,
     u32,
@@ -330,6 +331,7 @@ record_variants! {
         Locale { tag, span }, Prefer { name, value, span }, Seed { seed, span }, Fresh { seed, span }, BeforeData { span },
         AnswerEvents { resource, events, span },
         AnswerSocket { prefix, events, code, span }, ExpectSocket { prefix, check, span },
+        Capture { id, path, clip, width, height, error, message, span },
         AnswerCall { source, body, span },
         DeferSend { slot, span }, ReleaseSend { slot, span },
         Emit { target, event, payload, held, refused, span }, ReleaseEmit { name, refused, span },
@@ -645,6 +647,7 @@ impl Step {
             | Step::ExpectSocket { span, .. }
             | Step::AnswerFetch { span, .. }
             | Step::FailFetch { span, .. }
+            | Step::Capture { span, .. }
             | Step::AnswerCall { span, .. }
             | Step::FailCall { span, .. }
             | Step::FailSecret { span, .. }
