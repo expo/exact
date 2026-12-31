@@ -124,7 +124,6 @@ component Drawer:
 - With a duration instead of a delay, as in `visibility 600ms`, the box is visible for the whole time in both directions. On the web, Linux and Windows, `keyframes` take `visibility` too, and show the box between a `"visible"` and a `"hidden"` step.
 - On iOS and macOS, set `visibility` on the same element as its transition. Choose between `"visible"` and `"hidden"`. Use `linear`, `ease`, `ease-in`, `ease-out` or `ease-in-out`. Keep the same timing for the slide in both lists. Settings takes a press until the delay ends. Removing the drawer cancels the delay. Reduce Motion and `motion(transition="none")` make the change immediate.
 - On iOS and macOS, `motion("drawer", then=advance)` cannot wait for a visibility change. Omit the wait or animate a separate layer and name that layer by its literal `id` in the wait.
-- iOS and macOS refuse `visibility` in keyframes.
 - On Windows, the whole panel hides together. Put a child that should stay visible or hide later beside the panel. Keep text fields, native views, dialogs, popovers, menus and boxes with `position="fixed"` outside it. Hide a whole paragraph or put a text run under an `if`. Use the standard renderer.
 - On the web and Linux an element with `visibility="visible"` stays on the screen when the box around it hides. An element with its own `transition` of `visibility`, also through `all`, starts it when the box around it hides, so it leaves later.
 - On Linux both need plain boxes between the element and the hidden box. A button, a list, a scroller or a hint hides all of its content at once, and `exact check linux` refuses `visibility="visible"` in one that can be hidden: write `"unset"` there, or put the element beside the hidden one. It also refuses `visibility` on three elements. Close a `dialog`, or hide a box inside it. Set the `fill` and the `stroke` of a shape inside an `svg` to `"none"`. Put text inside a paragraph under an `if`, or give it `color="transparent"` to keep its room; a screen reader still reads transparent text. A sticky box, a row that a drag reorders, an `svg` and a box with a `gesture` take `visibility`, but no transition of it.
@@ -148,6 +147,21 @@ component Drawer:
         column -exact-exit-animation="leave 600ms ease both":
           button "Settings" press=toggle
 ```
+
+On iOS and macOS, a tooltip can fade out once when it appears. The label keeps its place. It leaves the screen and the accessibility tree after 600 ms. With Reduce Motion it starts hidden.
+
+```contract
+keyframes fadeAway:
+  from opacity=1 visibility="visible"
+  to opacity=0 visibility="hidden"
+
+component Repro:
+  view:
+    column:
+      text "x" animation="fadeAway 600ms both"
+```
+
+Use one literal animation with `from` visible, `to` hidden and `both` fill. You can omit the opacity stops. Use a positive duration and an optional delay of zero or more. Keep `visibility` off the element itself. For a panel that can open again, use the transition above.
 
 On Android, use a [task](contract.md#timers) to hide the drawer 600 ms after the close starts. The button inside still accepts presses while the drawer moves. Reopening it cancels the task, so the old deadline cannot hide it.
 

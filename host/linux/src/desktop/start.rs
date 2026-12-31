@@ -292,7 +292,7 @@ pub(super) struct Linked<'a> {
 #[cfg(feature = "providers")]
 #[derive(Default)]
 pub(super) struct Launch<'a> {
-    entry: LaunchUrl,
+    pub entry: LaunchUrl,
     dev: bool,
     /// The first argument of a packaged program.
     flag: Option<std::ffi::OsString>,

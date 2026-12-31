@@ -204,6 +204,86 @@ fn a_collection_links_the_login_item() {
     }
 }
 
+#[test]
+fn a_collection_links_the_login_item_with_compiled_code_and_refuses_network_requests() {
+    let source = r#"use setLoginItem, LoginItem from "@exact/login-item"
+type Note = { id: string, title: string }
+collection notes: Note key id origin:
+  order (id)
+component App:
+  mutation saved as shape LoginItem
+  action enable:
+    send saved = setLoginItem(enabled=true)
+  view:
+    column:
+      button "Open at login" press=enable
+      list virtualized=true height=200 estimated-item-height=48:
+        for n in notes:
+          row height=48:
+            text n.title
+"#;
+    let device = r#"{"app":{"id":"org.example.notes","name":"Notes"}}"#;
+    let compiled = source
+        .replace(
+            "  mutation saved",
+            "  resource total = counted() as shape number\n  mutation saved",
+        )
+        .replace("\"Open at login\"", "`Open at login ${total}`");
+    let rust = r#"use exact_app::Error;
+#[derive(Default)]
+struct App;
+exact_app::export!(App: counted);
+impl App {
+    async fn counted(&self) -> Result<f64, Error> { Ok(1.0) }
+}
+"#;
+    let named = device.replace("}}", "},\"packages\":[\"@exact/login-item\"]}");
+    for script in [false, true] {
+        if script && exact_js_ts_build::Tools::resolve().is_err() {
+            continue;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("app.json"), &named).unwrap();
+        fs::write(root.join("app.rs"), rust).unwrap();
+        let mut source = compiled.clone();
+        if script {
+            fs::write(
+                root.join("app.ts"),
+                "export const trimmed = (s: string) => s.trim();",
+            )
+            .unwrap();
+            source = source.replace(
+                "  mutation saved",
+                "  resource tidy = trimmed(\"Tea\") as shape string else empty()\n  mutation saved",
+            );
+        }
+        fs::write(root.join("app.contract"), source).unwrap();
+        let (app, plan, _) = linux::compile(root, false, None)
+            .unwrap_or_else(|reason| panic!("app.ts {script}: {reason}"));
+        assert_eq!(app.app_code.as_ref().unwrap().sources, ["counted"]);
+        linux::tests::open(&app, &plan, root).unwrap();
+    }
+
+    let fetch = source
+        .replace(
+            "component App:",
+            "source count() -> number:\n  url \"https://example.org/count\"\ncomponent App:",
+        )
+        .replace(
+            "  mutation saved",
+            "  resource total = count() as shape number\n  mutation saved",
+        );
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("app.json"), named).unwrap();
+    fs::write(root.join("app.contract"), fetch).unwrap();
+    assert_eq!(
+        linux::compile(root, false, None).err().unwrap(),
+        "To use the login item in an app with a collection on Linux, omit network requests and remote images."
+    );
+}
+
 /// The status example of the guide (`modules/PACKAGES.md`) with and without its questions.
 #[test]
 fn only_an_app_that_asks_links_the_permission_read() {

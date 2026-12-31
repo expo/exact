@@ -139,7 +139,7 @@ macro_rules! selection_flags {
             /// host then keeps the host it builds when an edit uses another feature. A store
             /// compiles for its plan.
             pub(crate) fn widen(&mut self, config: &MacosAppConfig) -> bool {
-                if config.store {
+                if config.store || self.archive_plan.mac_before_unload {
                     return false;
                 }
                 let host = dynamic_dev_selection(&config.minimum_os);
@@ -237,11 +237,7 @@ macro_rules! selection_flags {
                 let mut add = |name, enabled: bool| flags.extend(enabled.then_some(name));
                 $(add(stringify!($flag), self.$flag);)*
                 $(add(concat!("core.", stringify!($core)), *$core);)*
-                add("core.app_timers", app_services.timers);
-                add("core.app_life", app_services.life);
-                add("core.app_library_secrets", app_services.secrets);
-                add("core.app_files", app_services.files);
-                add("core.app_background", app_services.background);
+                app_services.names().for_each(|name| add(name, true));
                 add("data_actor", !data_actor.is_empty());
                 add("event_streams", !event_streams.is_empty());
                 add("socket_streams", exact_apple_tool::build::streams::sockets(event_streams));
@@ -367,6 +363,7 @@ selection_flags! {
         mac_characters: true derived(base.character_ranges),
         event_facts: true derived(base.event_facts),
         mac_show_file: false [shown] from exact_core_plan::show_file_required(plan),
+        mac_before_unload: false [input, standard_library] from handles(plan, &[EventKind::Beforeunload]),
         mac_text_export: false [shown] from exact_core_plan::text_export_required(plan),
         document_commands: false from exact_apple_tool::build::reader::document_commands(plan),
         mac_export_check: false derived(base.archive_plan.mac_text_export
@@ -374,7 +371,7 @@ selection_flags! {
         markdown_runs: true [standard_library] from selection::markdown_labels(plan),
         geometry_observers: true [input] from handles(plan, &[Resize, Intersect, Truncationchange]),
         host_requires_std: true,
-        visibility: true from exact_core_link::canvas_visibility(plan),
+        visibility: true from exact_core_link::apple_visibility(plan),
         paint_order: true,
         ibex_carrier: true from exact_core_plan::has_app_sources(plan)
             && !crate::calls::store_owns_all(plan, config),
@@ -480,6 +477,7 @@ selection_flags! {
             || exact_core_link::plan_uses_font_typography(plan),
         middle_ellipsis: true => "macosHasMiddleEllipsis" from selection::middle_ellipsis(plan),
         line_room: true from selection::line_room(plan),
+        font_leading: true from exact_core_plan::font_leading(plan),
         numerals: true from selection::numerals(plan),
         vertical_text: true from has_style(plan, StyleId::WritingMode),
         text_box: true from has_style(plan, StyleId::TextBoxTrim),
@@ -708,6 +706,7 @@ selection_flags! {
         indicator_flash: true from exact_core_plan::calls_command(plan, "flashScrollIndicators"),
         reveal: true from exact_core_link::plan_uses_element_scroll(plan)
             || exact_core_plan::lists::uses_selection(plan),
+        cancel_close: false => "macDefersQuit" from exact_core_plan::calls_command(plan, "cancelClose"),
         window_commands: true from exact_core_link::plan_uses_window_commands(plan),
         page_zoom: true from uses_page_zoom(plan),
         nav_chrome: true [hint] => "macosHasNavChrome" from selection::navigation_controls(plan)
@@ -965,19 +964,6 @@ impl SelectedPlan {
         self.file_drops || self.archive_plan.file_picker || (self.picked_files && self.field_paste)
     }
 
-    /// Whether a button of the page can open a pull-down menu.
-    pub(crate) fn opens_page_menus(&self) -> bool {
-        self.page_menus && self.dialogs && self.native_hints
-    }
-
-    pub(crate) fn collects_menu_rows(&self) -> bool {
-        self.native_hints
-            && (self.context_menus
-                || self.page_menus
-                || self.menu_submenus
-                || (self.status_items && self.dialogs))
-    }
-
     pub(crate) fn worker_needs_faces(&self) -> bool {
         self.font_families
             || self.worker_font_weights.is_empty()
@@ -1007,6 +993,7 @@ pub(crate) fn swift_conditions(selected: &SelectedPlan) -> impl Iterator<Item = 
     let shown = selected.captured.is_some_and(|c| c.shown);
     [
         (shown, "CAPTURED_SHOWN"),
+        (selected.cancel_close && selected.transport, "MAC_QUIT_HTTP"),
         (selected.archive_plan.reader_fetch, "READER_ILLUSTRATIONS"),
         (selected.archive_plan.reader_selection, "READER_SELECTION"),
         (selected.system_backgrounds, "MAC_SYSTEM_BACKGROUNDS"),
@@ -1245,6 +1232,7 @@ pub(crate) fn select_with_modules(
         || has_prop(PropId::ViewportFit)
         || s.reads_window_geometry(plan);
     s.reorder = s.virtual_lists && selection::appkit::single_list_reorder(plan);
+    s.history_swipe |= s.router && matches!(session, Session::Origin);
     s.pointer = s.reorder
         || s.archive_plan.pinch
         || s.swipes
@@ -1406,6 +1394,7 @@ pub(crate) fn select_with_modules(
     // Every selected entry must accept a WorkerSession. Companions with
     // direct engine access stay on the ordinary captured session.
     s.worker_engine = config.worker_engine
+        && !s.archive_plan.mac_before_unload
         && !matches!(session, Session::Origin | Session::Account)
         && !widget_values
         && plan.module_events.is_empty()
@@ -1476,18 +1465,11 @@ pub(crate) fn select_with_modules(
     s.opening_keys = s.worker_engine && (keyboard || can_focus);
     s.navigation_scroll =
         s.nav_chrome && s.scroll && (s.viewport || has_prop(PropId::NavigationScroll));
-    let command_arrow = |keys: &str| {
-        let keys = keys.to_ascii_lowercase();
-        let modifiers = ["meta+", "cmd+", "command+"];
-        let arrow = keys.contains("arrow")
-            || keys.contains(['\u{f700}', '\u{f701}', '\u{f702}', '\u{f703}']);
-        arrow && modifiers.iter().any(|m| keys.contains(m))
-    };
     s.menu_shortcuts = s.shortcuts
         && ((s.nav_chrome && (selection::header_shortcuts(plan) || s.archive_plan.bar_placement))
             || plan.bindings.iter().any(|b| {
                 b.is_prop(PropId::AccessibilityKeyShortcuts)
-                    && b.direct_text(plan).is_none_or(command_arrow)
+                    && b.direct_text(plan).is_none_or(menus::command_arrow)
             }));
     s.styled_measure = !s.no_std;
     s

@@ -483,6 +483,12 @@ void exact_mac_calls_close(void *);
     } else {
         swift.push_str(exact_apple_tool::build::LIBRARY_HTTP_STUB);
     }
+    let library_sockets = archive.app_code && archive.app_services.sockets;
+    if library_sockets {
+        header.push_str(exact_apple_tool::build::LIBRARY_SOCKETS_HEADER);
+    } else {
+        swift.push_str(exact_apple_tool::build::LIBRARY_SOCKETS_STUB);
+    }
     let library_services = archive.app_code && archive.app_services.any();
     if library_services {
         header.push_str(exact_apple_tool::build::LIBRARY_SERVICES_HEADER);
@@ -497,7 +503,7 @@ void exact_mac_calls_close(void *);
         );
         if archive.app_services.background {
             let http_run = if library_http {
-                "var httpHooks = ExactAppleHttpHooks(open: openLibraryHTTP, start: startLibraryHTTP, cancel: cancelLibraryHTTP, close: closeLibraryHTTP)\n      var nameCopy = src\n      _ = exactWithAppleFolders(appGroupId: exactLibraryAppGroupId()) { folders in\n        withUnsafePointer(to: &httpHooks) { httpPtr in\n          nameCopy.withUTF8 { n in\n            exact_library_background_run(planPtr, planLen, libs, n.baseAddress, n.count, nil, 0, budgetMs, cancel.pointer, folders, nil, 0, httpPtr, nil, nil)\n          }\n        }\n      }"
+                "var httpHooks = ExactAppleHttpHooks(open: openLibraryHTTP, start: startLibraryHTTP, read_next: readNextLibraryHTTP, push_body: pushBodyLibraryHTTP, cancel: cancelLibraryHTTP, close: closeLibraryHTTP)\n      var nameCopy = src\n      _ = exactWithAppleFolders(appGroupId: exactLibraryAppGroupId()) { folders in\n        withUnsafePointer(to: &httpHooks) { httpPtr in\n          nameCopy.withUTF8 { n in\n            exact_library_background_run(planPtr, planLen, libs, n.baseAddress, n.count, nil, 0, budgetMs, cancel.pointer, folders, nil, 0, httpPtr, nil, nil)\n          }\n        }\n      }"
             } else {
                 "var nameCopy = src\n      _ = exactWithAppleFolders(appGroupId: exactLibraryAppGroupId()) { folders in\n        nameCopy.withUTF8 { n in\n          exact_library_background_run(planPtr, planLen, libs, n.baseAddress, n.count, nil, 0, budgetMs, cancel.pointer, folders, nil, 0, nil, nil, nil)\n        }\n      }"
             };

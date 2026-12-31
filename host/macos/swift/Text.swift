@@ -88,6 +88,10 @@ func measurePlainTextMac(
   _: T, _: NSAttributedString, _: CGRect, _: CGContext
 ) {}
 
+@inline(__always) func fontLine<T>(_: T, _: @autoclosure () -> CTFont)
+  -> (pitch: CGFloat, first: CGFloat, height: CGFloat)?
+{ nil }
+
 /// Session-free CoreText measurement helper for `ExactStyledMeasure` (`LLP 1252` D4).
 func measureStyledTextMac(
   _ runs: UnsafePointer<ExactSceneMeasureRun>?, _ count: Int,
@@ -100,12 +104,20 @@ func measureStyledTextMac(
       UnsafeBufferPointer(start: runs, count: count),
       UnsafeBufferPointer(start: bytes, count: byteCount), paragraph.pointee
     )
-    let lineHeight: CGFloat? = p.strut.line_height_set == 0 ? nil : CGFloat(p.strut.line_height)
+    let authored = p.strut.line_height_set == 0 ? nil : CGFloat(p.strut.line_height)
+    let leading = fontLine(authored, runFont(p.strut))
+    let lineHeight = leading?.pitch ?? authored
     let clamp = macWhitespaceIsNowrap(p.whitespace) ? 1 : Int(p.clamp)
     let offer = macWhitespaceWraps(p.whitespace) ? width : Float.infinity
     var breaks: CFStringTokenizer?
     func answer(_ lines: ExactSceneMetrics, _ width: Float) {
       out.pointee = lines
+      if let leading, lines.height > 0 {
+        out.pointee.baseline = Float(leading.first)
+        out.pointee.height +=
+          MacTextBox.endsAtBaseline(p)
+          ? Float(leading.first) - lines.baseline : Float(leading.height - leading.pitch)
+      }
       if offer == 0 && offer.sign == .minus { out.pointee.width = width }
     }
     func runFont(_ s: ExactSceneResolvedStyle) -> NSFont {
@@ -366,6 +378,13 @@ private func macLineOverflows(_ line: CTLine, width: CGFloat, text: NSString) ->
 @inline(__always) func normalLine(_: some NSFont) -> (height: CGFloat, offset: CGFloat)? { nil }
 @inline(__always) func omitsLineGap(_: some NSTextView, _: Bool) {}
 @inline(__always) func readerLines<T>(_ text: T, _: some NSTextView) -> T { text }
+
+// TextKit rounds the descent. Only the spacing between lines changes.
+func macLeading(_ height: CGFloat?, _ font: NSFont) -> (line: CGFloat, spacing: CGFloat)? {
+  guard let leading = fontLine(height, font) else { return nil }
+  let line = leading.first - font.descender.rounded()
+  return (line, leading.pitch - line)
+}
 
 private func macParagraphStyle(_ height: CGFloat?) -> NSMutableParagraphStyle {
   let style = NSMutableParagraphStyle()
@@ -801,7 +820,11 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
   private func makeAttributed(_ label: MacLabel, _ color: Any, dark: Bool? = nil)
     -> NSAttributedString
   {
-    let style = label.lineHeight.map(macParagraphStyle) ?? NSMutableParagraphStyle()
+    let style = macParagraphStyle(label.lineHeight)
+    if let leading = macLeading(label.lineHeight, label.font) {
+      (style.minimumLineHeight, style.maximumLineHeight) = (leading.line, leading.line)
+      style.lineSpacing = leading.spacing
+    }
     style.alignment = label.alignment
     if label.ellipsis {
       style.allowsDefaultTighteningForTruncation =
@@ -897,7 +920,8 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     var origins = [CGPoint](repeating: .zero, count: limit)
     CTFrameGetLineOrigins(frame, CFRange(location: 0, length: limit), &origins)
 
-    let (fixed, gap) = (fixedLine(label.lineHeight), lineRoom(label.lineHeight))
+    let requested = fontLine(label.lineHeight, label.font)
+    let (fixed, gap) = (requested?.pitch ?? fixedLine(label.lineHeight), lineRoom(label.lineHeight))
     var content = CGSize(width: 0, height: gap * CGFloat(max(0, limit - 1)))
     for i in origins.indices {
       origins[i].y = pathHeight - origins[i].y
@@ -906,7 +930,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
         let metrics = macLineMetrics(lines[i], fixed)
         if boxed {
           let top = content.height - gap * CGFloat(max(0, limit - 1) - i)
-          origins[i].y = top + metrics.baseline
+          origins[i].y = top + (requested?.first ?? metrics.baseline)
         }
         content.width = max(content.width, metrics.width)
         content.height += metrics.height

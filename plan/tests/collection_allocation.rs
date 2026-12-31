@@ -742,3 +742,45 @@ fn fast_single_instruction_checks_and_non_lent_table_discriminants_fail_closed()
     );
     assert!(Plan::decode(&plan.encode()).is_ok());
 }
+
+#[test]
+fn colliding_bindings_share_only_complete_matches_in_one_pass() {
+    use exact_plan::{BindingCache, Code};
+
+    let style = BindingsRow {
+        kind: BindingKind::Style,
+        id: 1,
+        expr: Code {
+            offset: 256,
+            len: 6,
+        },
+        written: true,
+    };
+    // Kind and the written bit do not enter the hash. The last row
+    // cancels the property change with the offset in the same bucket.
+    let rows = [
+        style,
+        BindingsRow {
+            kind: BindingKind::Prop,
+            ..style
+        },
+        BindingsRow {
+            written: false,
+            ..style
+        },
+        BindingsRow {
+            id: 0,
+            expr: Code { offset: 0, len: 6 },
+            ..style
+        },
+    ];
+    let mut cache = BindingCache::new(131_072);
+    for (i, row) in rows.into_iter().enumerate() {
+        assert_eq!(cache.get_or_insert_with(row, || i), i);
+    }
+    for (i, row) in rows.into_iter().enumerate() {
+        assert_eq!(cache.get_or_insert_with(row, || panic!("lost {i}")), i);
+    }
+    cache.clear();
+    assert_eq!(cache.get_or_insert_with(style, || 4), 4);
+}

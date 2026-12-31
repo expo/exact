@@ -166,6 +166,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         // Only equally uncovered matches compete on row scope. An unscoped action
         // still reads the last mounted match, even if another one is uncovered.
         let shared = targets.is_some_and(|map| map.values().all(|target| target.unique));
+        #[cfg(exact_engine_development)]
+        let authored = self.authored_test();
         let session = self.session.as_mut().expect("open session");
         let view = &mut self.view;
         // A hostless session can run actions without ever taking a revision.
@@ -259,8 +261,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let measured = view.measured.as_ref();
                 let insets = measured.and_then(|m| m.insets.get(&slot));
                 let insets = insets.filter(|(generation, _)| *generation == node.generation);
-                let insets = insets.map_or([0.; 4], |(_, edges)| *edges);
-                if let Some(numbers) = Self::scroll_metrics(session, slot, travel, insets) {
+                let insets = insets.map(|(_, edges)| *edges);
+                #[cfg(exact_engine_development)]
+                let insets = if authored
+                    && insets.is_none()
+                    && session.observed_window_position(slot).is_none()
+                {
+                    Some([0., 0., Self::authored_bottom_inset(session, slot), 0.])
+                } else {
+                    insets
+                };
+                if let Some(numbers) =
+                    Self::scroll_metrics(session, slot, travel, insets.unwrap_or_default())
+                {
                     geometry.scrollers.insert(id.clone(), numbers);
                 }
             }

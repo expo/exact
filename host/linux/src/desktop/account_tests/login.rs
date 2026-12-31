@@ -1,102 +1,92 @@
-//! An app with an account opens at login (LLP 1231.000 D23, D29).
+//! The login starts an app with an account behind its status item (LLP 1231.000 D15, D29).
 use super::*;
-use crate::providers::login::tests::Home;
 
-/// The app as `exact build linux` packs it, with the setting above its sign-in.
-fn packed(home: &Home) -> (fixture::Notebook, Answers) {
-    let setting =
-        include_str!("../../../../../modules/packages/login-item/tests/notes/app.contract");
-    let part = |from: &str, to: &str| {
-        let rest = &setting[setting.find(from).unwrap()..];
-        &rest[..rest.find(to).unwrap()]
-    };
-    let calls = part("  resource login", "  action add:").replace("saved", "setting");
-    let shown = part("      if current(login):", "      button \"Add a note\"");
+/// Start the app in its window as the login does, after a sign-in that an earlier run kept.
+fn start(signed_in: bool) {
     let source = fixture::NOTES
         .replacen(
-            "  action typeDraft(v: string):",
-            &format!("{calls}  action typeDraft(v: string):"),
+            "  view:",
+            "  action show:\n    focus()\n  action leave:\n    close()\n  view:",
             1,
         )
         .replacen(
-            "    column gap=8:\n",
-            &format!("    column gap=8:\n{shown}"),
+            "      if signedIn:",
+            "      button \"Leave\" press=leave\n      if signedIn:\n        button \"Notes\" -exact-menu=\"status\" title=\"Signed in\" press=show",
             1,
         );
-    let source = format!("{}{source}", part("use loginItem", "type Note"));
-    let mut manifest: serde_json::Value =
-        serde_json::from_str(include_str!("../../../../../apps/notes/release/app.json")).unwrap();
-    manifest["packages"] = serde_json::json!([exact_module_schema::local::login_item::PACKAGE_ID]);
-    let mut fixture = fixture::notebook_with(&source, &manifest.to_string(), &[]).unwrap();
-
-    let root = fixture.data.path();
-    let auth = fixture.config.auth.clone();
-    let (app, plan) = api::account::prepare(
-        root,
-        fixture.config.envelope.clone(),
-        auth,
-        false,
-        None,
-        Some([7; 32]),
-        "",
-    )
-    .unwrap();
-    assert_eq!(app.provider(&plan), api::Provider::Providers);
-    let bytes = api::encode(&app, &plan).unwrap();
-    let (app, plan) = api::account::decode_with_plan(&bytes).unwrap();
-    let services = home.services(root, &plan, home.file().exists());
-    fixture.config.envelope = api::account::get(&app).unwrap().envelope.clone();
-    let answers = Answers {
-        #[cfg(feature = "script")]
-        script: None,
-        #[cfg(feature = "app-code")]
-        app_code: None,
-        services: Some(services),
+    let fixture = fixture::notebook(&source).unwrap();
+    let DoorConfig { auth, envelope, .. } = &fixture.config;
+    let (auth, envelope) = (auth.clone(), envelope.clone());
+    let config = || DoorConfig {
+        second_client: None,
+        grants: fixture.config.grants.clone(),
+        auth: auth.clone(),
+        envelope: envelope.clone(),
+        read: fixture.config.read,
+        base: fixture.config.base.clone(),
+        url: "/".into(),
+        silent: fixture.config.silent,
     };
-    (fixture, answers)
-}
-
-#[test]
-fn the_setting_of_an_account_app_outlives_its_login() {
-    let home = Home::new();
-    let (fixture, answers) = packed(&home);
     let store = Arc::new(SharedStore::new(OAuthMemoryStore::new()));
-    let authorize: Authorize = Arc::new(|step, _| granted(step, "north"));
-    let (input, mut pages, ended) = answering(&fixture, &store, authorize, false, |_| {}, answers);
-    let mut shown = page(&mut pages);
-    input.send(Action::Presented(shown.receipt.id)).unwrap();
-    let mut press = |button: &str, status: &str, next: &str| {
-        let shows = |f: &Frame, name: &str| target(f, name).is_some();
-        if !shows(&shown, button) || !shows(&shown, "Open at login") {
-            shown = wait_for(&input, &mut pages, |f| {
-                shows(f, button) && shows(f, "Open at login")
-            });
-            input.send(Action::Presented(shown.receipt.id)).unwrap();
-        }
-        input
-            .send(Action::Press(target(&shown, button).unwrap()))
-            .unwrap();
-        shown = wait_for(&input, &mut pages, |f| shows(f, status) && shows(f, next));
+    let authorize: Authorize = Arc::new(|step, _| north(step));
+    if signed_in {
+        let (channels, mut pages) = origin::tests::channels(Default::default(), true);
+        let input = channels.input.clone();
+        let (config, store, authorize) = (config(), store.clone(), authorize.clone());
+        let worker = std::thread::spawn(move || {
+            let font = text::Font {
+                row: 20.,
+                edges: 0.,
+                slider: 0.,
+                round: true,
+                theme: Some(pango::FontDescription::from_string("Sans 12")),
+            };
+            let (size, answers) = ((540, 480), Answers::default());
+            run(
+                config, &store, authorize, font, channels, size, false, answers,
+            )
+        });
+        let shown = page(&mut pages);
         input.send(Action::Presented(shown.receipt.id)).unwrap();
-    };
-    press("Sign in", "status notRegistered", "Profile north");
-    press("Open at login", "status enabled", "Profile north");
-    assert!(home.file().exists());
-    press("Sign out", "status enabled", "Sign in");
-    press("Open at login", "status notRegistered", "Sign in");
-    assert!(!home.file().exists());
-    input.send(Action::End).unwrap();
-    ended().unwrap();
+        let sign_in = target(&shown, "Sign in").unwrap();
+        input.send(Action::Press(sign_in)).unwrap();
+        wait_for(&input, &mut pages, |f| target(f, "New note").is_some());
+        input.send(Action::End).unwrap();
+        worker.join().unwrap().unwrap();
+    }
+    use exact_plan::collection::{Admission, CollectionPlan};
+    let plan = CollectionPlan::decode_with_account(&envelope, Admission::Open, config().read)
+        .unwrap()
+        .into_plan();
+    tray::tests::login::start_an_account(signed_in, |entry| {
+        let options = Options {
+            entry: entry.first(&plan, false).unwrap().unwrap(),
+            collection: Some(opening::Collection::Account(Default::default())),
+            ..Options::collection("dev.exact.account", true, &plan, false)
+        };
+        let config = config();
+        window("Notes".into(), options, move |font, mut channels| {
+            let opened = open_at_size(&channels.events, &mut channels.seen, || Ok(store))?;
+            let Some((store, size)) = opened else {
+                return Ok(());
+            };
+            let answers = Answers::default();
+            run(
+                config, &store, authorize, font, channels, size, false, answers,
+            )
+        })
+        .unwrap();
+    });
 }
 
 #[test]
-fn the_login_entry_is_no_answer_of_the_browser() {
-    let answer = |args: &[&str]| {
-        let args = args.iter().map(Into::into).collect();
-        product::arguments(args).map(|(_, answer)| answer)
-    };
-    assert_eq!(answer(&["--exact-login"]), Ok(None));
-    let url = "com.exact.notebookauth:/oauth?code=1";
-    assert_eq!(answer(&[url]), Ok(Some(url.into())));
-    assert!(answer(&["--exact-login", url]).is_err());
+#[ignore = "requires a GTK display and a session bus"]
+fn seeded_the_login_opens_an_account_from_the_status_item() {
+    start(true);
+}
+
+#[test]
+#[ignore = "requires a GTK display and a session bus"]
+fn seeded_the_login_shows_the_sign_in_of_an_account_without_an_item() {
+    start(false);
 }

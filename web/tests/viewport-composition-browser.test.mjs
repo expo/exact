@@ -226,6 +226,69 @@ ${box}
     await publications(page, {}, check, {}, engine);
   }, 60000);
 
+  test(`a long list opens in place before either startup task in ${engine}`, async () => {
+    await publications(`type Viewport = {width: number}
+component App:
+  resource port = exactViewport() as shape Viewport
+${edit}
+  state at = 132
+  action move:
+    at = 200
+  view:
+    column:
+      button \`Edit \${count}\` press=edit
+      button "Move" press=move
+      if port.width > 9000:
+        text "Wide"
+      scroll id="box" overflow="auto" width=200 height=80 scrollLeft=77 scrollTop=at:
+        for i in range(500) key=i:
+          text \`Row \${i} \${count}\` min-width=800 height=20 flex-shrink=0
+`, {}, async (page, url, site, development) => {
+      await page.addInitScript(() => {
+        self.tasks = [];
+        Object.defineProperty(self, 'scheduler', {value:{postTask:run => tasks.push(run)}});
+      });
+      await page.goto(url);
+      const box = page.locator('#box');
+      const offsets = () => box.evaluate(n => [n.scrollLeft, n.scrollTop]);
+      expect(await page.evaluate(() => tasks.length)).toBe(development ? 0 : 1);
+      expect(await offsets()).toEqual([77, 132]);
+      await box.evaluate(n => n.scrollTo(46, 258));
+      if (!development) {
+        await page.evaluate(() => tasks.shift()());
+        expect(await page.evaluate(() => tasks.length)).toBe(1);
+        await page.evaluate(() => tasks.shift()());
+      }
+      await page.getByRole('button', {name:'Edit 0'}).click();
+      await page.getByText('Edit 1').waitFor();
+      expect(await offsets()).toEqual([46, 258]);
+      await page.getByRole('button', {name:'Move'}).click();
+      expect(await offsets()).toEqual([46, 200]);
+    }, {}, engine);
+  }, 60000);
+
+  test(`a page driven only by its address places the box on open and on a hash change in ${engine}`, async () => {
+    await publications(`routes nav:
+  home "/" render=build
+  item "/item/:at" render=request
+component App:
+  view:
+    column:
+      text fragment(top(nav))
+${box.replace('scrollTop=132', 'scrollTop=(fragment(top(nav)) == "low" ? 300 : 132)')}
+`, {}, async (page, url) => {
+      await page.goto(url);
+      const box = page.locator('#box');
+      const offsets = () => box.evaluate(n => [n.scrollLeft, n.scrollTop]);
+      expect(await offsets()).toEqual([77, 132]);
+      expect(await box.evaluate(n => n.hasAttribute('scrolltop') || n.hasAttribute('scrollleft'))).toBe(false);
+      await box.evaluate(n => n.scrollTo(46, 258));
+      await page.evaluate(() => location.hash = 'low');
+      await page.getByText('low').waitFor();
+      expect(await offsets()).toEqual([46, 300]);
+    }, {}, engine);
+  }, 60000);
+
   test(`a text edit on a split route leaves the scroll box in place in ${engine}`, async () => {
     await publications(`routes nav:
   home "/" render=build

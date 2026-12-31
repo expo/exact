@@ -2,7 +2,13 @@
 //! secrets & hardware keys, app folders/picked/watch/private files, and background work)
 //! (LLP 1279, LLP 1279.000 D3, P15).
 
-use crate::{Replies, Table, Token};
+use crate::{
+    net_ops::{
+        HttpOpenRequest, HttpStreamEvent, TransferReply, TransferRequest, WsConnectRequest,
+        WsEventWire,
+    },
+    Replies, Table, Token,
+};
 use exact_library_abi::{event, work};
 use exact_plan::Value;
 use std::{rc::Rc, time::Duration};
@@ -152,6 +158,52 @@ pub enum ServiceOp {
         token: Token,
         req: BgRequest,
     },
+    HttpOpen {
+        token: Token,
+        req: HttpOpenRequest,
+    },
+    HttpRead {
+        opening: u64,
+        request: u64,
+    },
+    HttpBodyChunk {
+        opening: u64,
+        request: u64,
+        bytes: Option<Table>,
+        eof: bool,
+    },
+    HttpCancel {
+        opening: u64,
+        request: u64,
+    },
+    Transfer {
+        token: Token,
+        req: TransferRequest,
+    },
+    WsConnect {
+        opening: u64,
+        call: u64,
+        socket: u64,
+        req: WsConnectRequest,
+    },
+    WsSend {
+        opening: u64,
+        socket: u64,
+        seq: u64,
+        kind: u8,
+        payload: Option<Table>,
+    },
+    WsRead {
+        opening: u64,
+        socket: u64,
+        credits: u32,
+    },
+    WsClose {
+        opening: u64,
+        socket: u64,
+        code: u16,
+        reason: String,
+    },
 }
 
 /// Result delivered back to the carrier via [`Replies::give_service`].
@@ -160,6 +212,7 @@ pub enum ServiceReply {
     Secret(Result<SecretReply, ServiceError>),
     File(Result<FileReply, ServiceError>),
     Bg(Result<BgReply, ServiceError>),
+    Transfer(Result<TransferReply, ServiceError>),
 }
 
 /// Helper for minimal [`crate::Services`] implementations that do not provide optional services.
@@ -178,9 +231,56 @@ pub fn refuse_unsupported_service(replies: &Replies, op: ServiceOp, reason: &str
         ServiceOp::Bg { token, .. } => {
             replies.give_service(token, ServiceReply::Bg(Err(err())));
         }
+        ServiceOp::HttpOpen { token, .. } => {
+            replies.push_http(
+                token,
+                HttpStreamEvent::Failed {
+                    kind: exact_library_abi::net_error_kind::OTHER,
+                    reason: reason.to_owned(),
+                },
+            );
+        }
+        ServiceOp::Transfer { token, .. } => {
+            replies.give_service(token, ServiceReply::Transfer(Err(err())));
+        }
+        ServiceOp::WsConnect {
+            opening, socket, ..
+        } => {
+            replies.push_ws(
+                opening,
+                socket,
+                WsEventWire::Failed {
+                    kind: exact_library_abi::net_error_kind::OTHER,
+                    reason: reason.to_owned(),
+                    status: None,
+                    headers: Vec::new(),
+                },
+            );
+        }
+        ServiceOp::WsSend {
+            opening,
+            socket,
+            seq,
+            ..
+        } => {
+            replies.push_ws(
+                opening,
+                socket,
+                WsEventWire::Sent {
+                    seq,
+                    ok: false,
+                    reason: reason.to_owned(),
+                },
+            );
+        }
         ServiceOp::TimerSet { .. }
         | ServiceOp::TimerClear { .. }
-        | ServiceOp::LifeEndTask { .. } => {}
+        | ServiceOp::LifeEndTask { .. }
+        | ServiceOp::HttpRead { .. }
+        | ServiceOp::HttpBodyChunk { .. }
+        | ServiceOp::HttpCancel { .. }
+        | ServiceOp::WsRead { .. }
+        | ServiceOp::WsClose { .. } => {}
     }
 }
 
@@ -449,6 +549,26 @@ pub(crate) fn encode_service_reply(
             .to_bytes(),
             Err(err) => Value::list(vec![
                 Value::Number(f64::from(event::BG_RESULT)),
+                Value::Number(request as f64),
+                Value::Bool(false),
+                Value::Unit,
+                Value::str(&err.code),
+                Value::str(&err.message),
+            ])
+            .to_bytes(),
+        },
+        ServiceReply::Transfer(res) => match res {
+            Ok(ok) => Value::list(vec![
+                Value::Number(f64::from(event::TRANSFER_RESULT)),
+                Value::Number(request as f64),
+                Value::Bool(true),
+                decode_or_unit(&ok.value),
+                Value::str(""),
+                Value::str(""),
+            ])
+            .to_bytes(),
+            Err(err) => Value::list(vec![
+                Value::Number(f64::from(event::TRANSFER_RESULT)),
                 Value::Number(request as f64),
                 Value::Bool(false),
                 Value::Unit,

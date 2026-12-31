@@ -142,8 +142,8 @@ pub struct WindowServices {
 }
 
 impl WindowServices {
-    /// The row for an app with reminders, or with a collection that uses the clipboard or the login
-    /// item.
+    /// The row for an app with reminders, or with a collection that uses the clipboard or the
+    /// login item.
     pub fn select(plan: &Plan, collection: bool, script: bool) -> Self {
         // app.ts brings the commands' dependencies, so its lockfiles fit both windows.
         if !reminders(plan) {
@@ -293,13 +293,14 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
             );
         }
     }
+    if data.collection.is_some() && !beside_collection(plan) {
+        return Err(
+            "Use only local reminders, the clipboard and the login item with Linux collections."
+                .into(),
+        );
+    }
     #[cfg(feature = "app-code")]
     if let Some(code) = &app.app_code {
-        if data.collection.is_some() && !beside_collection(plan) {
-            return Err(
-                "Use only local reminders, the clipboard and the login item with Linux collections.".into(),
-            );
-        }
         if let Some(module) = &data.module {
             #[cfg(not(feature = "script"))]
             {
@@ -331,11 +332,6 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
         };
     }
     if data.collection.is_some() || data.module.is_some() {
-        if data.collection.is_some() && !beside_collection(plan) {
-            return Err(
-                "Use only local reminders, the clipboard and the login item with Linux collections.".into(),
-            );
-        }
         #[cfg(not(feature = "script"))]
         if data.module.is_some() {
             return Err("Use a Linux provider linked with app.ts.".into());

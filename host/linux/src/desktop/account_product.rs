@@ -108,7 +108,6 @@ pub(in crate::desktop) fn run_linked(
 pub(super) fn arguments(
     args: Vec<std::ffi::OsString>,
 ) -> Result<(super::LaunchUrl, Option<String>), String> {
-    let args = entry::launch_arguments(args);
     let (entry, args) = super::LaunchUrl::split(&args)?;
     let arg = match args {
         [] => None,

@@ -6,6 +6,9 @@ use std::ffi::OsString;
 #[derive(Clone, Default)]
 pub struct LaunchUrl {
     path: Option<String>,
+    /// The login started the app.
+    #[cfg(feature = "login-item")]
+    at_login: bool,
     /// What later launches ask, until the first window takes it.
     #[cfg(feature = "tray")]
     launches: std::sync::Arc<std::sync::Mutex<Option<super::tray::Launches>>>,
@@ -32,6 +35,14 @@ impl LaunchUrl {
     }
 
     pub fn split(args: &[OsString]) -> Result<(Self, &[OsString]), String> {
+        #[cfg(feature = "login-item")]
+        if crate::providers::login::starts(args) {
+            let entry = Self {
+                at_login: true,
+                ..Self::default()
+            };
+            return Ok((entry, &[]));
+        }
         if !args.iter().any(|arg| arg == "--url") {
             return Ok((Self::default(), args));
         }
@@ -55,8 +66,17 @@ impl LaunchUrl {
         self.path.is_some()
     }
 
-    /// Nothing when an app with a status item runs already, and its window shows. Ask before the
-    /// app opens a store or asks for a folder, because the running copy holds them.
+    #[cfg(any(feature = "notifications", feature = "tray"))]
+    pub(super) fn at_login(&self) -> bool {
+        #[cfg(feature = "login-item")]
+        return self.at_login;
+        #[cfg(not(feature = "login-item"))]
+        false
+    }
+
+    /// Nothing when an app with a status item runs already. Its window shows, unless the login
+    /// started this copy. Ask before the app opens a store or asks for a folder, because the
+    /// running copy holds them.
     pub(super) fn first(
         self,
         _plan: &exact_plan::Plan,
@@ -64,7 +84,7 @@ impl LaunchUrl {
     ) -> Result<Option<Self>, String> {
         #[cfg(feature = "tray")]
         if !_dev && api::status_item(_plan) {
-            let Some(launches) = super::tray::Launches::first(self.explicit())? else {
+            let Some(launches) = super::tray::Launches::first(&self)? else {
                 return Ok(None);
             };
             *self.launches.lock().unwrap() = launches;
@@ -263,17 +283,6 @@ fn verify_queries(
     check_surfaces(&app)
 }
 
-/// The arguments of a launch, without the one that says that the login made it.
-pub(super) fn launch_arguments(
-    #[cfg_attr(not(feature = "login-item"), allow(unused_mut))] mut args: Vec<OsString>,
-) -> Vec<OsString> {
-    #[cfg(feature = "login-item")]
-    if crate::providers::login::starts(&args) {
-        args.remove(0);
-    }
-    args
-}
-
 pub(super) fn package_for<const MOTION: bool>(
     provider: api::Provider,
 ) -> Result<Option<(Package, bool, LaunchUrl)>, String> {
@@ -287,7 +296,6 @@ fn package_at<const MOTION: bool>(
     args: Vec<OsString>,
     path: std::path::PathBuf,
 ) -> Result<Option<(Package, bool, LaunchUrl)>, String> {
-    let args = launch_arguments(args);
     let (entry, args) = LaunchUrl::split(&args)?;
     if args.len() == 1 && args[0] == "--protocol" {
         print_protocol(provider);

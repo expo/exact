@@ -8,6 +8,14 @@ use std::sync::Mutex;
 #[path = "account_tests/clipboard.rs"]
 mod clipboard;
 #[cfg(feature = "login-item")]
+#[path = "account_tests/login_setting.rs"]
+mod login_setting;
+#[cfg(all(
+    feature = "commands",
+    feature = "login-item",
+    feature = "tray",
+    not(feature = "clipboard")
+))]
 #[path = "account_tests/login.rs"]
 mod login;
 #[cfg(feature = "videos")]

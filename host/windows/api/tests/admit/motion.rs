@@ -522,3 +522,17 @@ component App:
         "{why:?}"
     );
 }
+
+#[test]
+fn visibility_fade_plays_on_desktop() {
+    let source = r#"keyframes fadeAway:
+  from opacity=1 visibility="visible"
+  to opacity=0 visibility="hidden"
+
+component App:
+  view:
+    column:
+      text "x" animation="fadeAway 600ms both"
+"#;
+    admit(&plan(source), &App::default()).unwrap();
+}

@@ -78,7 +78,7 @@ pub struct Linking {
 }
 
 pub fn links(plan: &Plan) -> exact_core_plan::Links {
-    // A prebuilt presenter links no clipboard, and `plan` has refused one there.
+    // A prebuilt presenter links no package, and `plan` has refused one there.
     #[cfg(feature = "providers")]
     let window = providers::links(plan);
     #[cfg(not(feature = "providers"))]
