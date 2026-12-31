@@ -703,6 +703,7 @@ extension SessionView {
     fades.apply(self, snapshot, updates)
     transitions.apply(self, snapshot)
     syncMacListShadows(self, snapshot, placementIds)
+    settleMacGlassUnions(self, revision, snapshot, touched, placementIds)
     landLabels?()
     applyScrollZoom(self, revision, snapshot, touched, placementIds)
     refreshSliderLists(self, snapshot, touched, !removed.isEmpty || !inertRoots.isEmpty)
@@ -1301,7 +1302,9 @@ extension SessionView {
           let ts: ExactSceneTextStyle? = snapshot.row(owner, .textstyle)
           let font = fonts.resolve(size: size, weight: ts?.weight ?? 0, slant: 0, numeric: 0)
           let hasBackdrop =
-            macosHasMaterial && control.subviews.first.map(isAppBackdropSubview) == true
+            macosHasMaterial
+            && (control.subviews.first.map(isAppBackdropSubview) == true
+              || macSharesGlass(snapshot, id))
           let bezel = faceSpec?.bezel
           let drawBezel = paint == nil && !hasBackdrop && bezel != .borderless
           let nativeDisabled = disabled && macButtonDrawsDisabled(snapshot, id)

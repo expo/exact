@@ -147,10 +147,11 @@ test "two":
     for reason in [
         "app.ts:3:1: declare grants",
         "`Date.now` in app at words.ts:2:",
-        "`new Function` in app at app.ts:5:",
+        // One bundler leaves out the `new`.
+        "Function` in app at app.ts:5:",
     ] {
         assert!(said[0].contains(reason), "{reason}: {}", said[0]);
-        assert!(!said[1].contains("new Function"), "{}", said[1]);
+        assert!(!said[1].contains("Function` in app"), "{}", said[1]);
     }
     // Only the page calls `shareFiles`.
     assert!(!said[0].contains("navigator"), "{}", said[0]);
@@ -175,7 +176,7 @@ test "two":
         r#"{"app":{"id":"dev.exact.near","name":"Near"}}"#,
     );
     let plain = run();
-    assert!(plain[0].contains("new Function"), "{plain:?}");
+    assert!(plain[0].contains("Function` in app"), "{plain:?}");
     assert!(!plain[0].contains("browser run"), "{plain:?}");
 
     // The full build can run an entry that the standalone compiler cannot admit.

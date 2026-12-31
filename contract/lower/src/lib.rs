@@ -901,12 +901,11 @@ fn lower_body<'a>(
         let Some(p) = &r.placeholder else { continue };
         // @ref LLP 1054.000.002 D3 — `empty(…)` rides the resource's row.
         if p.source == contract_types::placeholder::EMPTY {
-            let value = contract_types::placeholder::materialize(
+            let value = contract_types::placeholder::for_resource(
+                r,
                 &root_types.resources[i],
-                &p.args,
+                p,
                 &l.types.shapes,
-                &r.name,
-                p.span,
             )
             .map_err(|errors| LowerError {
                 id: errors[0].id,

@@ -316,41 +316,130 @@ fn a_page_reads_storage_and_upload_progress() {
     let Some(tools) = tools_or_skip() else {
         return;
     };
-    let app = tempfile::tempdir().unwrap();
     // The page keeps its own name beside the one that the build writes.
     let source = r#"import { uploadProgress } from 'exact:http';
 const __exact_web_storage = 0;
 export function countLetters(text: string) {
     return import.meta.storage.fs.directories.data.length + (uploadProgress()?.loaded ?? __exact_web_storage);
 }"#;
-    super::with_source(app.path(), source, |req| {
-        let bun = tools.clone().with_bundler(Path::new("bun")).unwrap();
-        for tools in [&tools, &bun] {
-            let files = exact_js_ts_build::bundle_app_sources(
-                tools,
-                app.path(),
-                "org.exact.storage",
-                &Default::default(),
-                &Default::default(),
-                req.contract_dts,
-                req.expected_sources,
-                &[],
-                false,
-                Some(Factory::Client),
-                None,
-                None,
-                |_| {},
-            )
-            .unwrap();
-            let script = r#"
+    let bun = tools.clone().with_bundler(Path::new("bun")).unwrap();
+    for tools in [&tools, &bun] {
+        let answer = page_answer(tools, &[("app.ts", source)]).unwrap();
+        assert_eq!(answer, "app:/data".len().to_string());
+    }
+}
+
+/// What the page's bundle of an app answers to `countLetters("")`, or the refusal.
+fn page_answer(tools: &Tools, files: &[(&str, &str)]) -> Result<String, String> {
+    let app = tempfile::tempdir().unwrap();
+    write(app.path(), files);
+    super::with_source(app.path(), files[0].1, |req| {
+        let files = exact_js_ts_build::bundle_app_sources(
+            tools,
+            app.path(),
+            "org.exact.page",
+            &Default::default(),
+            &Default::default(),
+            req.contract_dts,
+            req.expected_sources,
+            &[],
+            false,
+            Some(Factory::Client),
+            None,
+            None,
+            |_| {},
+        )
+        .map_err(|error| error.to_string())?;
+        let script = r#"
 const { create } = await import("./page.mjs");
 const app = await create({});
-process.stdout.write(String(app.countLetters("")));
-"#;
-            assert_eq!(
-                run_page(&files["index.mjs"], script),
-                "app:/data".len().to_string()
-            );
+process.stdout.write(String(app.countLetters("")));"#;
+        Ok(run_page(&files["index.mjs"], script))
+    })
+}
+
+#[test]
+fn a_page_gets_an_empty_module_for_what_a_package_turns_off() {
+    let Some(tools) = tools_or_skip() else {
+        return;
+    };
+    let files = |browser: &'static str| {
+        [
+            (
+                "app.ts",
+                "import { count } from \"old\";\nimport { off } from \"nested/lib/index.js\";\nexport function countLetters(text: string): number { return count + off + text.length; }\n",
+            ),
+            ("node_modules/old/package.json", browser),
+            ("node_modules/old/index.d.ts", "export const count: number;\n"),
+            (
+                "node_modules/old/index.js",
+                "import fs, { readFile } from \"fs\";\nimport list from \"./list\";\nimport { size } from \"./size.cjs\";\n\
+                 export const count = [fs.readFileSync, readFile, list.length].filter(x => x === undefined).length + size;\n",
+            ),
+            ("node_modules/old/list.js", "export default [];\n"),
+            (
+                "node_modules/old/size.cjs",
+                "if (typeof window === \"undefined\") exports.size = 4; else exports.size = 5;\nexports.fs = require(\"fs\");\n",
+            ),
+            // The inner package.json has no `browser`, so the outer one holds. `..` is its `main`.
+            (
+                "node_modules/nested/package.json",
+                r#"{"name":"nested","main":"./index.js","browser":{"fs":false,"./index.js":false}}"#,
+            ),
+            ("node_modules/nested/lib/index.d.ts", "export const off: number;\n"),
+            ("node_modules/nested/index.js", "module.exports = \"on\";\n"),
+            ("node_modules/nested/lib/package.json", r#"{"type":"module"}"#),
+            (
+                "node_modules/nested/lib/index.js",
+                "import fs from \"fs\";\nimport own from \"..\";\nexport const off = JSON.stringify([fs, own]) === \"[{},{}]\" ? 10 : 0;\n",
+            ),
+        ]
+    };
+    let off = r#"{"name":"old","type":"module","main":"index.js","types":"index.d.ts","browser":{"fs":false,"./list.js":false}}"#;
+    let on = r#"{"name":"old","type":"module","main":"index.js","types":"index.d.ts","browser":{"./list.js":false}}"#;
+    let bun = tools.clone().with_bundler(Path::new("bun")).unwrap();
+    for tools in [&tools, &bun] {
+        assert_eq!(page_answer(tools, &files(off)).unwrap(), "17");
+        // A module of Node that no entry turns off is still missing in a browser.
+        let why = page_answer(tools, &files(on)).unwrap_err();
+        assert!(why.contains("Could not resolve \"fs\""), "{why}");
+    }
+}
+
+#[test]
+fn a_file_that_is_half_commonjs_is_refused() {
+    let Some(tools) = tools_or_skip() else {
+        return;
+    };
+    let app = |store: &'static str| {
+        [
+            (
+                "app.ts",
+                "import { size } from \"./store.js\";\nexport function countLetters(text: string): number { return size() + text.length; }\n",
+            ),
+            ("store.js", store),
+            ("store.d.ts", "export function size(): number;\n"),
+        ]
+    };
+    let bun = tools.clone().with_bundler(Path::new("bun")).unwrap();
+    for tools in [&tools, &bun] {
+        for store in [
+            "const size = () => import.meta.storage.fs.directories.data.length;\nmodule.exports = { size };\n",
+            "const size = () => import.meta.storage.fs.directories.data.length;\nexports.size = size;\n",
+        ] {
+            let why = page_answer(tools, &app(store)).unwrap_err();
+            assert!(why.contains("store.js:2:1: ") && why.contains("`export`"), "{why}");
         }
-    });
+        // A library can look for CommonJS without the need for it, and `module` can be another name.
+        for store in [
+            "export const size = () => import.meta.storage.fs.directories.data.length;\n\
+             if (typeof module !== \"undefined\") module.exports = { size };\n",
+            "export const size = () => import.meta.storage.fs.directories.data.length;\n\
+             try { module.exports = { size }; } catch {}\n",
+            "export const size = () => import.meta.storage.fs.directories.data.length;\n\
+             export const hot = () => module.hot; // exports\n",
+        ] {
+            assert_eq!(page_answer(tools, &app(store)).unwrap(), "9");
+        }
+    }
 }

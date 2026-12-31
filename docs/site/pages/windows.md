@@ -104,11 +104,11 @@ component App:
         button "Close without saving" press=discard
 ```
 
-On macOS, put the listener in a standalone app with one window. The close button and ⌘W ask before hiding a window kept by `keepRunning` or a status item. Calling `hideWindow()` directly skips the question. ⌘Q and Quit from the Dock ask even when the window is hidden. A veto brings the window back.
+On macOS, put the listener in a standalone app with one window: `exact check macos` refuses it in an app with a collection, an account or a `workspace`, and in one that can open another window or calls `restartSession`. The close button and ⌘W ask before hiding a window kept by `keepRunning` or a status item. Calling `hideWindow()` directly skips the question. ⌘Q and Quit from the Dock ask even when the window is hidden. A veto brings the window back.
 
 To answer after a save on macOS, include both `close()` and `cancelClose()` in the app. Call `close()` on success to finish the original close or quit. Call `cancelClose()` when the person stays or the save fails. Every vetoed quit needs an answer, since macOS can be waiting to log out or restart. Without a call to `cancelClose()` in the app, a veto cancels Quit immediately and a later `close()` closes only the window.
 
-- Put the one listener on a root view outside any `if` or `for`. `exact check linux` refuses it elsewhere, and in an app with a collection, an account, reminders, live activities, live updates (`updates` with `mode` set to `live`), server regions or a game.
+- Put the one listener on a root view outside any `if` or `for`. `exact check macos` and `exact check linux` refuse it elsewhere, and `exact check linux` also refuses it in an app with a collection, an account, reminders, live activities, live updates (`updates` with `mode` set to `live`), server regions or a game.
 - On Linux, hiding the window to a status item does not ask. If the app keeps a hidden window, the window comes back.
 - A sign-out that closes other windows does not ask them.
 - On the web, the browser [asks the person itself](../../@main/web/INTERACTIONS.md).

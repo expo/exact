@@ -291,7 +291,7 @@ pub(super) struct Moves {
     #[cfg(feature = "surfaces")]
     pointing: std::cell::Cell<u8>,
     #[cfg(feature = "pointers")]
-    press: std::cell::Cell<Press>,
+    press: std::cell::RefCell<Press>,
 }
 
 #[cfg(feature = "pointers")]
@@ -316,10 +316,23 @@ impl Moves {
         new
     }
 
+    /// The speed of the pointer at a release.
+    #[cfg(feature = "pointers")]
+    pub(super) fn speed(&self, at: (i32, i32), dpi: u32) -> [f32; 2] {
+        self.press.borrow_mut().speed(at, dpi, sent())
+    }
+
     /// Start a new slot, so that a later move cannot overtake the message queued next.
     fn part(&self) {
         self.slot.take();
     }
+}
+
+/// When the message that this thread reads was posted, in the milliseconds of the system.
+#[cfg(feature = "pointers")]
+fn sent() -> u32 {
+    // SAFETY: It reads the state of this thread's queue.
+    unsafe { GetMessageTime() as u32 }
 }
 
 const CURSOR: u32 = WM_APP + 41;
@@ -426,6 +439,8 @@ pub(super) unsafe fn handle(port: &Port, message: u32, w: usize, l: isize) -> Op
         }
         WM_MOUSEMOVE => {
             #[cfg(feature = "pointers")]
+            let before = port.moved.press.borrow().dragged;
+            #[cfg(feature = "pointers")]
             const MK_LBUTTON: usize = 0x0001;
             let motion = Motion {
                 at: (x, y),
@@ -433,10 +448,9 @@ pub(super) unsafe fn handle(port: &Port, message: u32, w: usize, l: isize) -> Op
                 held: super::message_keys(),
                 #[cfg(feature = "pointers")]
                 button: if w & MK_LBUTTON != 0 {
-                    let mut press = port.moved.press.get();
-                    let button = press.travel((x, y), port.targets.look.dpi(hwnd), w);
-                    port.moved.press.set(press);
-                    button
+                    let dpi = port.targets.look.dpi(hwnd);
+                    let mut press = port.moved.press.borrow_mut();
+                    press.travel((x, y), dpi, w, sent())
                 } else {
                     crate::Button::Up.with_buttons(crate::turns::other_buttons(w))
                 },
@@ -447,6 +461,11 @@ pub(super) unsafe fn handle(port: &Port, message: u32, w: usize, l: isize) -> Op
                 if port.tx.try_send(event).is_err() {
                     slot.lock().unwrap().take();
                 }
+            }
+            // The first move of a drag decides its direction, so no later one replaces it.
+            #[cfg(feature = "pointers")]
+            if port.moved.press.borrow().dragged != before {
+                port.moved.part();
             }
             let mut track = TRACKMOUSEEVENT {
                 cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
@@ -460,17 +479,18 @@ pub(super) unsafe fn handle(port: &Port, message: u32, w: usize, l: isize) -> Op
             port.moved.part();
             #[cfg(feature = "pointers")]
             match message {
-                WM_LBUTTONDOWN => port.moved.press.set(Press {
-                    at: (x, y),
-                    dragged: false,
-                }),
+                WM_LBUTTONDOWN => {
+                    port.moved.press.replace(Press::new((x, y), sent()));
+                }
                 WM_LBUTTONUP => {
-                    let mut press = port.moved.press.get();
+                    let dpi = port.targets.look.dpi(hwnd);
+                    let mut press = port.moved.press.borrow_mut();
                     let before = press.dragged;
-                    let button = press.travel((x, y), port.targets.look.dpi(hwnd), w);
-                    port.moved.press.set(press);
+                    let button = press.travel((x, y), dpi, w, sent());
+                    let begins = press.dragged && !before;
+                    drop(press);
                     // The release can be the first message from its place.
-                    if press.dragged && !before {
+                    if begins {
                         post(Input::MouseMove(x, y, super::message_keys(), button));
                     }
                 }
@@ -660,12 +680,9 @@ mod tests {
                 [((68, 40), Down), ((68, 42), Dragged), ((60, 40), Dragged)],
             ),
         ] {
-            let mut press = Press {
-                at: (60, 40),
-                dragged: false,
-            };
+            let mut press = Press::new((60, 40), 0);
             for (place, button) in places {
-                assert_eq!(press.travel(place, dpi, 0), button, "{place:?} at {dpi}");
+                assert_eq!(press.travel(place, dpi, 0, 0), button, "{place:?} at {dpi}");
             }
         }
     }

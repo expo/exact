@@ -90,6 +90,7 @@ pub(super) fn split(
         });
     } else if resume.column == 1 && resume.after == Some(boundary) && f.size.height > Z {
         let id = ctx.arena.insert(Fragment {
+            provisional: Some(EstimateRevision::PART),
             size: LayoutSize {
                 height: Z,
                 ..f.size

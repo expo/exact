@@ -1,10 +1,12 @@
 //! Pin a provider and its dependencies in one publication asset, or in one directory if it has lazy
 //! imports.
+use super::bundler::{inputs, minify, read_graph, Entry, Job};
 use super::*;
+use exact_js_ts_build::Tools;
 use exact_module_schema::{local, local::rust::web, FieldDecl, ModuleSchema, Target, TypeRef};
 use oxc_ast::{ast::Expression, AstKind};
 use sha2::{Digest, Sha256};
-use std::{fs, process::Command};
+use std::fs;
 
 /// The module that gives a provider the address of a file in the app's `modules/web`.
 const MODULES: &str = "exact:modules";
@@ -168,69 +170,6 @@ pub(super) struct Bundle {
     pub runs_wasm: bool,
 }
 
-/// The bundler, for scripts of a browser.
-fn scripts(tools: &exact_js_ts_build::Tools, dir: &Path) -> Command {
-    let mut command = Command::new(tools.bundler());
-    command.current_dir(dir).env_remove("NODE_PATH").args([
-        "--format=esm",
-        "--platform=browser",
-        "--target=es2020",
-        "--charset=utf8",
-        "--log-level=error",
-        "--tsconfig-raw={}",
-    ]);
-    command
-}
-
-/// A bundler that runs in the app, whose `node_modules` hold its SDKs. A release takes the
-/// production code of a library, as `app.ts` does.
-fn bundler(tools: &exact_js_ts_build::Tools, app: &Path, release: bool) -> Command {
-    let mut command = scripts(tools, app);
-    command.arg("--bundle");
-    if release {
-        command.args([
-            "--minify-syntax",
-            "--define:process.env.NODE_ENV=\"production\"",
-        ]);
-    }
-    command
-}
-
-/// Minifies the files of a provider, each on its own. The publisher first reads the names and
-/// comments that the bundler wrote, so this is a pass after the bundle. Exports keep their names.
-fn minify(
-    tools: &exact_js_ts_build::Tools,
-    files: &mut BTreeMap<String, String>,
-) -> Result<(), String> {
-    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let mut command = scripts(tools, dir.path());
-    command.args(["--minify", "--outdir=out", "--out-extension:.js=.mjs"]);
-    for (name, text) in &*files {
-        fs::write(dir.path().join(name), text).map_err(|e| e.to_string())?;
-        command.arg(format!("./{name}"));
-    }
-    let result = command
-        .output()
-        .map_err(|e| exact_js_ts_build::cannot_start(tools.bundler(), e).to_string())?;
-    if !result.status.success() {
-        return Err(String::from_utf8_lossy(&result.stderr).into_owned());
-    }
-    for (name, text) in files {
-        *text = fs::read_to_string(dir.path().join("out").join(name)).map_err(|e| e.to_string())?;
-    }
-    Ok(())
-}
-
-fn read_graph(path: &Path) -> Result<Value, String> {
-    let text = fs::read(path).map_err(|e| e.to_string())?;
-    serde_json::from_slice(&text).map_err(|e| e.to_string())
-}
-
-fn inputs(graph: &Value) -> Result<impl Iterator<Item = &String>, &'static str> {
-    let files = graph["inputs"].as_object();
-    Ok(files.ok_or("missing provider inputs")?.keys())
-}
-
 fn outside(file: &str, name: &str) -> Refused {
     format!("{file}: dependency {name} is outside the app").into()
 }
@@ -239,7 +178,7 @@ fn outside(file: &str, name: &str) -> Refused {
 /// digest names. `file` is what an error calls the source. `rust` compiles the module that the source
 /// gets for `exact:rust`, and runs only if the source uses it.
 fn worker(
-    tools: &exact_js_ts_build::Tools,
+    tools: &Tools,
     app: &Path,
     release: bool,
     (folder, name): (&str, &str),
@@ -252,32 +191,29 @@ fn worker(
     fs::write(&input, source).map_err(|e| e.to_string())?;
     let out = dir.path().join("worker");
     let graph = dir.path().join("worker.json");
-    let mut command = bundler(tools, app, release);
-    if release {
-        command.arg("--minify");
-    }
     let made = RUST_DECODER.map(|name| dir.path().join(name));
+    let mut alias = Vec::new();
     if rust.is_some() {
         // Only the bundler knows whether a script uses the import, so it first gets an empty module.
         for (path, bytes) in made.iter().zip([super::rust::DECODER, ""]) {
             fs::write(path, bytes).map_err(|e| e.to_string())?;
         }
-        command.arg(format!("--alias:{}={}", web::IMPORT, made[0].display()));
+        alias.push((web::IMPORT, &*made[0]));
     }
+    let job = Job {
+        entry: Entry::Source(&input),
+        name,
+        wasm: "[name]",
+        alias,
+        external: None,
+        splitting: false,
+        minify: release,
+        out: &out,
+        graph: &graph,
+    };
+    job.run(tools, app, release)
+        .map_err(|e| e.app(|why| format!("{file}: {why}")))?;
     let made = made.map(|path| path.canonicalize().ok());
-    let result = command
-        .stdin(fs::File::open(input).map_err(|e| e.to_string())?)
-        .args(["--loader:.wasm=file", "--asset-names=[name]"])
-        .arg(format!("--entry-names={name}"))
-        .arg("--out-extension:.js=.mjs")
-        .arg(format!("--outdir={}", out.display()))
-        .arg(format!("--metafile={}", graph.display()))
-        .output()
-        .map_err(|e| exact_js_ts_build::cannot_start(tools.bundler(), e))?;
-    if !result.status.success() {
-        let why = String::from_utf8_lossy(&result.stderr);
-        return Err(format!("{file}: {why}").into());
-    }
     // The bundler names the files of a linked module by their real place.
     let own = file
         .split(' ')
@@ -285,14 +221,16 @@ fn worker(
         .and_then(|file| Path::new(file).parent());
     let own = own.and_then(|dir| app.join(dir).canonicalize().ok());
     let mut in_rust = false;
-    for name in inputs(&read_graph(&graph)?)?.filter(|name| *name != "<stdin>") {
+    for name in inputs(&read_graph(&graph)?)? {
         let path = app.join(name).canonicalize().map_err(|e| e.to_string())?;
         if !path.starts_with(app) && !own.as_ref().is_some_and(|dir| path.starts_with(dir)) {
             if !made.contains(&Some(path)) {
                 return Err(outside(file, name));
             }
             in_rust = true;
+            continue;
         }
+        exact_js_ts_build::refuse_mixed(name, &path).map_err(|e| e.to_string())?;
     }
     // The bundler names each input in a comment. The generated ones have a new path in each build.
     let mark = dir.path().file_name().unwrap().to_string_lossy();
@@ -321,7 +259,7 @@ fn worker(
 /// Publishes the scanner's decoder for browsers that have none. Returns its address as the provider
 /// spells it.
 fn decoder(
-    tools: &exact_js_ts_build::Tools,
+    tools: &Tools,
     app: &Path,
     release: bool,
     assets: &mut BTreeMap<String, Vec<u8>>,
@@ -366,7 +304,7 @@ pub(super) fn image_decoder(
     if let Some(other) = found.next() {
         return Err(format!("Keep one of {file} and {other}").into());
     }
-    let tools = crate::app_data::types::required_for_module(&app)
+    let tools = crate::app_data::types::required(&app)
         .map_err(|e| Refused::build(e, |e| format!("{pkg}: {e}")))?;
     let source = format!(
         "import {{decode}} from {};\n{}",
@@ -385,24 +323,6 @@ pub(super) fn image_decoder(
     let place = (crate::image_decoder::FILES, slug);
     let source = (&*source, &**file);
     worker(&tools, &app, release, place, source, Some(&rust), assets).map(Some)
-}
-
-/// Whether what `command` bundles uses `exact:rust`.
-fn imports_rust(
-    mut command: Command,
-    dir: &Path,
-    run: impl Fn(&mut Command) -> Result<(), Refused>,
-) -> Result<bool, Refused> {
-    let graph = dir.join("trial.json");
-    command
-        .arg(format!("--external:{}", web::IMPORT))
-        .arg(format!("--metafile={}", graph.display()))
-        .arg(format!("--outdir={}", dir.join("trial").display()));
-    run(&mut command)?;
-    let graph = read_graph(&graph)?;
-    let files = graph["inputs"].as_object().into_iter().flatten();
-    let mut imports = files.flat_map(|(_, file)| file["imports"].as_array().into_iter().flatten());
-    Ok(imports.any(|import| import["path"] == web::IMPORT))
 }
 
 pub(super) fn bundle(
@@ -434,7 +354,7 @@ pub(super) fn bundle(
     let mut workers = scanner && !schema.views.is_empty();
     let app = app.canonicalize().map_err(|e| e.to_string())?;
     let in_package = |e| Refused::build(e, |e| format!("{pkg}: {e}"));
-    let tools = crate::app_data::types::required_for_module(&app).map_err(in_package)?;
+    let tools = crate::app_data::types::required(&app).map_err(in_package)?;
     let release = !plan.facts.development;
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let meta = dir.path().join("graph.json");
@@ -442,23 +362,25 @@ pub(super) fn bundle(
     let modules = dir.path().join("modules.mjs");
     // This directory's random name occurs in no source of the app.
     let mark = dir.path().file_name().unwrap().to_string_lossy();
-    let run = |command: &mut Command, file: &str| {
-        let result = command
-            .output()
-            .map_err(|e| exact_js_ts_build::cannot_start(tools.bundler(), e))?;
-        if !result.status.success() {
-            let why = String::from_utf8_lossy(&result.stderr);
-            return Err(Refused::from(format!(
-                "{file}: {}",
-                name_helper(&why, &mark)
-            )));
-        }
-        Ok(())
+    let run = |job: &Job, file: &str| {
+        job.run(&tools, &app, release)
+            .map_err(|e| e.app(|why| format!("{file}: {}", name_helper(&why, &mark))))
     };
-    let mut command = bundler(&tools, &app, release);
     let rust = dir.path().join("rust.mjs");
+    let input = dir.path().join("standard.mjs");
     let mut module_in_rust = None;
     let mut in_rust = None;
+    let mut job = Job {
+        entry: Entry::Source(&input),
+        name: "index",
+        wasm: "[name]-[hash]",
+        alias: Vec::new(),
+        external: None,
+        splitting: false,
+        minify: false,
+        out: &output,
+        graph: &meta,
+    };
     let file = if standard {
         // Resolve the SDK inside the app without writing a provider into its source tree.
         let (source, file) = if scanner {
@@ -475,52 +397,50 @@ pub(super) fn bundle(
             let level = local::maps::Level::of(plan);
             (local::maps::web(level), format!("{} {hint}", local::MAPS))
         };
-        let input = dir.path().join("standard.mjs");
         fs::write(&input, source).map_err(|e| e.to_string())?;
-        command.stdin(fs::File::open(input).map_err(|e| e.to_string())?);
         file
     } else {
         let entry = &schema.slices[0]
             .adapter_sources(Target::Web)
             .ok_or("missing web provider")?[0];
-        let file = format!("modules/{slug}/{entry}");
-        fs::write(&modules, modules_source(&format!("{mark}/"))).map_err(|e| e.to_string())?;
-        let provide = |command: &mut Command| {
-            command
-                .arg(format!("./{file}"))
-                .args(["--splitting", "--loader:.wasm=file"])
-                .arg(format!("--alias:{MODULES}={}", modules.display()));
-        };
-        provide(&mut command);
-        // `web/image-decoder` can name the import for itself, and its Rust need not compile as a
-        // provider.
-        let mut trial = bundler(&tools, &app, release);
-        provide(&mut trial);
-        if web::imported(&app.join("modules").join(slug))?
-            && imports_rust(trial, dir.path(), |command| run(command, &file))?
-        {
-            let (module, source) = super::rust::provider(&schema, slug, &app)
-                .map_err(|why| format!("{pkg}: {why}"))?;
-            module_in_rust = Some(module);
-            fs::write(&rust, source).map_err(|e| e.to_string())?;
-            command.arg(format!("--alias:{}={}", web::IMPORT, rust.display()));
-        }
-        file
+        format!("modules/{slug}/{entry}")
     };
-    command
-        .arg(format!("--metafile={}", meta.display()))
-        .args(["--entry-names=index", "--out-extension:.js=.mjs"])
-        .arg(format!("--outdir={}", output.display()));
-    run(&mut command, &file)?;
+    if !standard {
+        fs::write(&modules, modules_source(&format!("{mark}/"))).map_err(|e| e.to_string())?;
+        job.entry = Entry::File(&file);
+        job.splitting = true;
+        job.alias.push((MODULES, &modules));
+        if web::imported(&app.join("modules").join(slug))? {
+            // `web/image-decoder` can name the import for itself, and its Rust need not compile as a
+            // provider.
+            let (trial, graph) = (dir.path().join("trial"), dir.path().join("trial.json"));
+            let trial = Job {
+                alias: job.alias.clone(),
+                external: Some(web::IMPORT),
+                out: &trial,
+                graph: &graph,
+                ..job
+            };
+            run(&trial, &file)?;
+            let graph = read_graph(&graph)?;
+            let files = graph["inputs"].as_object().into_iter().flatten();
+            let imports = files.flat_map(|(_, file)| file["imports"].as_array());
+            if imports.flatten().any(|i| i["path"] == web::IMPORT) {
+                let (module, source) = super::rust::provider(&schema, slug, &app)
+                    .map_err(|why| format!("{pkg}: {why}"))?;
+                module_in_rust = Some(module);
+                fs::write(&rust, source).map_err(|e| e.to_string())?;
+                job.alias.push((web::IMPORT, &rust));
+            }
+        }
+    }
+    run(&job, &file)?;
     let meta = read_graph(&meta)?;
     let mut generated = None;
     // The bundler names the files of a linked module by their real place.
     let module = app.join("modules").join(slug).canonicalize();
     let module = module.ok().filter(|_| !standard);
     for name in inputs(&meta)? {
-        if standard && name == "<stdin>" {
-            continue;
-        }
         let path = app.join(name).canonicalize().map_err(|e| e.to_string())?;
         if modules.canonicalize().is_ok_and(|modules| modules == path) {
             generated = Some(name);
@@ -535,6 +455,7 @@ pub(super) fn bundle(
         if !path.starts_with(&app) && !module.as_ref().is_some_and(|dir| path.starts_with(dir)) {
             return Err(outside(&file, name));
         }
+        exact_js_ts_build::refuse_mixed(name, &path).map_err(|e| e.to_string())?;
     }
     let outputs = meta["outputs"]
         .as_object()
@@ -619,9 +540,9 @@ pub(super) fn bundle(
     let api = provider_api(&schema);
     let entry = files.get_mut(split::ENTRY).unwrap();
     entry.push_str(&format!("\nexport const __exact = {api};\n"));
-    let finish = |files: &mut _| {
+    let finish = |files: &mut _| -> Result<(), Refused> {
         if release {
-            minify(&tools, files).map_err(|why| format!("{file}: {why}"))?;
+            minify(&tools, files).map_err(|e| e.app(|why| format!("{file}: {why}")))?;
         }
         Ok(())
     };
