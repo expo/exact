@@ -156,6 +156,21 @@ pub(super) fn tree(
         .regions_at(parent, arm)
         .filter(|(_, r)| crate::regions::included(plan, r.parent, r.arm))
     {
+        let selected = plan.route_arm(id as u32);
+        // The document already chose this arm. Keep its lexical scope and
+        // append its members in place without reading a condition at runtime.
+        if let Some(&n) = plan.baked_arms().get(&RegionsId(id as u32)) {
+            if let Some(arm) = region
+                .arms
+                .iter()
+                .nth(n)
+                .filter(|_| selected.is_none_or(|i| i == n))
+            {
+                let inner = scope.clone().in_arm(plan, arm);
+                rows.extend(tree(plan, None, Some(arm), &inner, membership)?);
+            }
+            continue;
+        }
         let v = scope.next(joined);
         let x = indexed.then(|| format!("x{}", v.trim_start_matches('v')));
         let mut arms = Vec::new();
@@ -176,11 +191,7 @@ pub(super) fn tree(
                 (depth == shell_depth).then(|| crate::resource::quote(plan.str(row.name)))
             });
         for (n, arm) in region.arms.iter().enumerate() {
-            if !plan.baked_arm(arm)
-                || plan
-                    .route_arm(id as u32)
-                    .is_some_and(|selected| selected != n)
-            {
+            if selected.is_some_and(|i| i != n) {
                 arms.push(None);
                 continue;
             }
@@ -202,10 +213,7 @@ pub(super) fn tree(
         if empty && (guard.is_some() || simple_guard(plan, region.subject)) {
             continue;
         }
-        let subject = match plan.baked_arms().get(&RegionsId(id as u32)) {
-            Some(&branch) => (branch == 0).to_string(),
-            None => lower(plan, region.subject, scope)?,
-        };
+        let subject = lower(plan, region.subject, scope)?;
         membership.codes.push(region.subject);
         let value = match region.kind {
             // Keep the subject for refusals and local ownership.
