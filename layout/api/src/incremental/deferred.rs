@@ -418,10 +418,13 @@ impl JobState {
             newer.reused = older.reused;
             return older.records;
         }
-        // With records from another pass below it, no single pass before it kept all of them.
-        if newer.below.is_empty() {
-            newer.reused = reused.as_slice().into();
-        }
+        // With records from another pass below it, no single pass before it kept all of them. A
+        // list from before those came in does not say so, and would let the next pass keep them.
+        newer.reused = if newer.below.is_empty() {
+            reused.as_slice().into()
+        } else {
+            Box::default()
+        };
         reused.small_sort();
         // Both lists are nearly in the order the layouts were made in, so the next one asked
         // for mostly stands just before the last.
@@ -695,6 +698,8 @@ impl<T: LayoutTree> Asking<'_, T> {
             }
             resize.below.retain(|rec| !rec.is_written());
             resize.records.retain(|rec| !rec.is_written());
+            // The list names places among these, and after a rollback the resize waits again.
+            resize.reused = Box::default();
         }
         waiting.small_sort_by_key(|resize| resize.of_turn);
         let active = self.state.txn.active;
