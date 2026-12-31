@@ -24,6 +24,7 @@ fn page(list: &[Drawing], looks: &[Look]) -> Page {
         scale: 1.,
         by: [0.; 2],
         looks,
+        lines: &[],
         colours: Colours::default(),
     };
     let (pictures, vectors) = (Pictures::default(), Vectors::default());
@@ -74,6 +75,7 @@ fn a_state_gives_a_picture_another_tint_and_no_other_colour() {
         scale: 1.,
         by: [0.; 2],
         looks: &looks,
+        lines: &[],
         colours: Colours::default(),
     };
     let (page, _) = lower_rest(&[drawing], &[], &known, &Vectors::default(), manner);

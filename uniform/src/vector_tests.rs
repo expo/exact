@@ -90,6 +90,7 @@ fn given(
         scale: 2.,
         by: [0.; 2],
         looks: &[],
+        lines: &[],
         colours: Colours {
             of: &|_, _, role, _| (role == 7).then_some([0x0a84ffff, 0x0040ddff]),
             all: false,

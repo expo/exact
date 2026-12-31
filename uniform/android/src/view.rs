@@ -1015,6 +1015,7 @@ impl View {
                 scale: look.scale,
                 by: look.by,
                 looks: &[],
+                lines: &[],
                 colours: Colours { of: &of, all },
             };
             lower_rest(&display, &clippers, pictures, vectors, manner)

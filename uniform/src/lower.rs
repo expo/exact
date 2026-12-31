@@ -1,6 +1,6 @@
 use crate::{
     Border, Change, Colours, Gradient, LetterKey, Look, Manner, Other, Outline, Pictures, QuickMap,
-    Shade, Shadow, To, Vectors,
+    Shade, Shadow, To, Use, Vectors,
     border::Pattern,
     picture::{Enlarged, Fit, RasterKey},
 };
@@ -688,6 +688,7 @@ pub fn lower(
         scale,
         by: [0.; 2],
         looks: &[],
+        lines: &[],
         colours: Colours::default(),
     };
     let (page, refused) = lower_some(list, clippers, pictures, vectors, manner, false);
@@ -964,6 +965,24 @@ fn draw(
         let of = (*patterns, decor, group);
         fills(rectangle, paint, of, manner, looks(), out, changes);
     }
+    let line = manner
+        .lines
+        .binary_search_by_key(&drawing.node, |line| line.row);
+    if let Ok(nth) = line {
+        let line = &manner.lines[nth];
+        let words = || {
+            let lines = lines.as_ref();
+            lines.map_or([0.; 2], |lines| crate::rows::beside(lines, rectangle.2))
+        };
+        let ends = line.ends.unwrap_or_else(words);
+        let own = manner.colours.pair(line.row, Use::Edge, 0, line.colours)?;
+        let colour = own[scheme as usize].to_be_bytes();
+        out.push_quad(Quad {
+            group,
+            colour,
+            ..under(line.is_in_gap, ends, rectangle, scale)
+        });
+    }
     if let Some(figure) = figure {
         let shape = padding_box(rectangle, &paint.unwrap_or_default(), scale);
         match &**figure {
@@ -1030,6 +1049,29 @@ fn draw(
         crate::shade::cast_text(out, first, &shadow, group, manner);
     }
     Ok(())
+}
+
+/// The line after a row, a point high and on whole pixels. It has no colour yet.
+fn under(
+    is_in_gap: bool,
+    ends: [f32; 2],
+    (x, y, width, height): exact_painted::Frame,
+    scale: f32,
+) -> Quad {
+    let high = scale.round().max(1.);
+    let foot = on_device(y + height, scale).round();
+    let bottom = if is_in_gap { foot + high } else { foot };
+    let [left, right] = [x + ends[0], x + width - ends[1]].map(|x| on_device(x, scale));
+    let edges = [left, bottom - high, right.max(left), bottom];
+    Quad {
+        outer: Shape {
+            edges,
+            ..Shape::default()
+        },
+        hole: Shape::default(),
+        group: 0,
+        colour: [0; 4],
+    }
 }
 
 /// The shadow of a box, if it shows: outside its border box, or inside its padding box.

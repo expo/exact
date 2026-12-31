@@ -578,6 +578,7 @@ fn what_a_blur_does_not_hold_is_named() {
         scale: 1.,
         by: [0.; 2],
         looks: &[],
+        lines: &[],
         colours: Default::default(),
     };
     let list = [

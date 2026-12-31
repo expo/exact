@@ -286,6 +286,7 @@ impl Uniform {
             links: &made.links,
             faded: &faded,
             looks: &looks,
+            lines: &[],
             posed: &made.turned,
             colours: Colours {
                 of: &colours(host, palette),

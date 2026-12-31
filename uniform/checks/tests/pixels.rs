@@ -806,6 +806,7 @@ fn each_colour_of_the_platforms_is_the_hosts() {
             scale: 1.,
             by: [0.; 2],
             looks: &[],
+            lines: &[],
             colours: Colours {
                 of: &of,
                 all: false,

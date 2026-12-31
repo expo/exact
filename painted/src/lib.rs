@@ -799,6 +799,11 @@ fn picture(_: &Snapshot, _: u32) -> Option<Picture> {
     None
 }
 
+/// Whether the node is an icon of a set, by its name.
+pub fn is_symbol(s: &Snapshot, node: u32) -> bool {
+    picture(s, node).is_some_and(|picture| picture.kind == 2)
+}
+
 /// Only the scene of a build whose app has vectors carries these.
 #[cfg(exact_vectors)]
 fn vector(s: &Snapshot, node: u32, kind: Kind) -> Option<Vector> {

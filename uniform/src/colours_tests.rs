@@ -19,6 +19,7 @@ fn page(list: &[Drawing], colours: Colours) -> (Page, Vec<String>) {
         scale: 1.,
         by: [0.; 2],
         looks: &[],
+        lines: &[],
         colours,
     };
     lower_rest(list, &[], &Pictures::default(), &Vectors::default(), manner)
@@ -211,6 +212,7 @@ fn the_words_of_an_element_have_both_its_colours() {
         scale: 1.,
         by: [0.; 2],
         looks: &[],
+        lines: &[],
         colours: Colours {
             of: &of,
             all: false,

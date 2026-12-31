@@ -7,8 +7,8 @@ use exact_uniform_linux as uniform;
 use gtk4::{gdk::prelude::*, ScrolledWindow};
 use std::{collections::HashSet, sync::Arc, time::Duration};
 use uniform::{
-    hovered, Colours, Layer, LayerMemory, Lines, Memory, Picture, Scheme, Shape, Shows, Sight,
-    Size, State, Use,
+    hovered, Colours, Layer, LayerMemory, Lines, Memory, Picture, RowLine, Scheme, Shape, Shows,
+    Sight, Size, State, Use,
 };
 pub(super) use uniform::{Look, Other};
 
@@ -105,7 +105,7 @@ impl Painter {
         (controls, reorder, dialog): (&[Control], &HashMap<u32, ReorderPart>, Option<u32>),
         rows: &[ImageNodeRow],
         cache: &raster::Cache,
-        palette: crate::paint::Palette,
+        (palette, bits): (crate::paint::Palette, Option<impl Fn(u32) -> u32>),
     ) -> Vec<Sheet> {
         let reader = &mut self.reader;
         let named = |source: &str| rows.iter().any(|row| row.source == source);
@@ -156,12 +156,15 @@ impl Painter {
         let looks = looks(scene, (companion, controls), (palette, colours));
         let page = (scene, companion);
         let moving = self.moving(page, (controls, reorder), (&layers, &over), &looks);
+        let line = worker::lines::colour(palette);
+        let lines = bits.and_then(|bits| Some(RowLine::of_scene(scene, [line?; 2], bits)));
         let known = uniform::Known {
             layers: &layers,
             moving: &moving.iter().map(|box_| box_.node).collect::<Vec<_>>(),
             links: &links.collect::<Vec<_>>(),
             faded: &[],
             looks: &looks,
+            lines: &lines.unwrap_or_default(),
             colours,
             posed: &[],
         };

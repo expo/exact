@@ -152,6 +152,7 @@ fn saved_decoder_replaces_the_uniform_raster_on_growth() {
         links: &[],
         faded: &[],
         looks: &[],
+        lines: &[],
         colours: Default::default(),
         posed: &[],
     };

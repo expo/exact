@@ -1,7 +1,7 @@
 //! Turns each scene of the engine into a page, for a window that knows its scene as the engine has it.
 use crate::{
-    Colours, Encoded, Face, Letter, LetterKey, Look, Manner, Page, Picture, Pictures, Scheme,
-    Texts, Vectors, lower_rest, mark_links,
+    Colours, Encoded, Face, Letter, LetterKey, Look, Manner, Page, Picture, Pictures, RowLine,
+    Scheme, Texts, Vectors, lower_rest, mark_links,
 };
 use exact_painted::{APART, Drawing, Part};
 use exact_scene::{Snapshot, exgl::ExglDocument};
@@ -71,6 +71,8 @@ pub struct Known<'a> {
     pub faded: &'a [(u32, f32)],
     /// What states change, in the order of the nodes.
     pub looks: &'a [Look],
+    /// Those under rows, in the order of the nodes.
+    pub lines: &'a [RowLine],
     pub colours: Colours<'a>,
     /// The boxes, in order, that transforms turn, scale or move. Each is a sheet of its own.
     pub posed: &'a [u32],
@@ -205,6 +207,7 @@ impl<P> Reader<P> {
             scale,
             by,
             looks: known.looks,
+            lines: known.lines,
             colours: known.colours,
         };
         let (page, refused) = lower_rest(
