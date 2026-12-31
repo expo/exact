@@ -157,7 +157,7 @@ typealias UniformFont =
       exact_uniform_fonts(view, session, uniformFont)
       if session != shared {
         shared = session
-        shareUniform(view, session)
+        shareUniform(view, session, snapshot.raw)
       }
     }
     if takes(revision.raw) { return }

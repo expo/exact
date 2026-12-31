@@ -760,6 +760,7 @@ pub(super) fn stamp_with<'a>(
         resident::Resident::validate(session, app)?;
     }
     if preview {
+        actor::check_preview(data_app, &manifest, &plan)?;
         manifest = resident::preview_manifest(&map)?;
         resident::check_manifest(&manifest)?;
     }

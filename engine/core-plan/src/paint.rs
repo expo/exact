@@ -97,6 +97,13 @@ pub fn session_ms(at: f64) -> Option<u32> {
     (at.abs() <= 9_007_199_254_740_992.).then(|| (at + 0.5_f64.copysign(at)) as i64 as u32)
 }
 
+/// The milliseconds from `start`, a [`session_ms`], to `now` on the session clock. Below zero
+/// before the start.
+pub fn since_start(now: f64, start: u32) -> f64 {
+    let whole = now as i64;
+    f64::from((whole as u32).wrapping_sub(start) as i32) + (now - whole as f64)
+}
+
 pub fn symbol_level(value: f32) -> u32 {
     if value < 0. {
         0

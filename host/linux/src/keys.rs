@@ -24,7 +24,7 @@ pub struct Held {
     pub control: bool,
     pub alt: bool,
     pub meta: bool,
-    /// Caps Lock and Num Lock at delivery, in bits 6 and 7 of the event flags.
+    /// Caps Lock and Num Lock in bits 6 and 7, plus Scroll Lock in bit 5 on Windows.
     pub locks: u8,
 }
 

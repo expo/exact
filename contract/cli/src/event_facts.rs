@@ -10,7 +10,10 @@ fn sends(target: &str, record: &str, field: &str) -> bool {
         return matches!(target, "macos" | "ios");
     }
     if field == r#"getModifierState("ScrollLock")"# {
-        return target == "android";
+        return matches!(target, "android" | "windows");
+    }
+    if field == "isTrusted" {
+        return target == "windows";
     }
     if field == "samples" {
         return target == "ios";
@@ -24,6 +27,7 @@ fn remedy(record: &str, field: &str) -> &'static str {
         ("KeyboardEvent", "target") => "Use `keydown` on the element itself and bind its name, as in `keydown=pressed(\"title\")`.",
         (_, "target") => "Put the handler on the element itself and bind its name, as in `press=choose(\"title\")`.",
         (_, "defaultPrevented") => "Set a state in the inner action and read it in this one.",
+        (_, "isTrusted") => "Omit the trust check. To identify a pointer press, read `pointerType`.",
         (_, "pointerType") => "To tell a key from a pointer, compare `detail` with 0.",
         (_, "movementX" | "movementY") => "Keep the last `clientX` and `clientY` in the state and subtract them.",
         (_, "samples") => "Use `offsetX` and `offsetY` for the latest point.",
@@ -57,7 +61,10 @@ pub(super) fn refusals(
         if !sends(target, record, field) {
             let hosts = match record {
                 "ClipboardEvent" => "macOS or iOS",
-                "PointerEvent" if field == r#"getModifierState("ScrollLock")"# => "web or Android",
+                "PointerEvent" if field == r#"getModifierState("ScrollLock")"# => {
+                    "web, Android or Windows"
+                }
+                "MouseEvent" if field == "isTrusted" => "web or Windows",
                 "PointerEvent" if field == "samples" => "web or iOS",
                 _ => "web, macOS, iOS, Android, Linux or Windows",
             };

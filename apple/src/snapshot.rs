@@ -6,6 +6,8 @@ use core::cell::{Cell, OnceCell, UnsafeCell};
 use exact_scene::{Authored, Entry, Font, Node, Role, Side, Snapshot, Table, Text};
 #[cfg(not(exact_core_no_std))]
 use std::collections::BTreeSet;
+#[cfg(all(exact_host_appkit, not(exact_core_no_std)))]
+pub mod ahead;
 #[derive(Default)]
 pub struct Held {
     pub(crate) scene: Snapshot,
@@ -23,6 +25,8 @@ pub struct Held {
     filled: Cell<Option<u64>>,
     name: String,
     error: Box<str>,
+    #[cfg(all(exact_host_appkit, not(exact_core_no_std)))]
+    ahead: ahead::Next,
 }
 /// # Safety
 /// A nonnull consumer must remain live and unchanged during the borrow.
@@ -307,7 +311,8 @@ pub unsafe extern "C" fn exact_snapshot_apply(raw: *mut c_void, revision: *const
         h.error = e.into();
         return false;
     }
-    match h.scene.apply_tracking_orders(r) {
+    let ahead = h.take_ahead(r);
+    match ahead.map_or_else(|| h.scene.apply_tracking_orders(r), Ok) {
         Ok(orders) => {
             // A fixed text leaf has no siblings, modals or navigation entries.
             if cfg!(exact_text_root) {
@@ -474,6 +479,24 @@ pub unsafe extern "C" fn exact_snapshot_scroll_extent_inset(
     width: *mut f32,
     height: *mut f32,
 ) {
+    let (w, h) = (*raw.cast::<Held>()).asked_extent(scroll, inset);
+    *width = w;
+    *height = h;
+}
+
+#[cfg(not(all(exact_host_appkit, not(exact_core_no_std))))]
+impl Held {
+    fn take_ahead(&mut self, _: &Revision) -> Option<(bool, bool)> {
+        None
+    }
+
+    fn asked_extent(&self, scroll: u32, inset: f32) -> (f32, f32) {
+        extent(&self.scene, scroll, inset)
+    }
+}
+
+/// What a scroller holds, inside its borders of `inset` points.
+fn extent(scene: &Snapshot, scroll: u32, inset: f32) -> (f32, f32) {
     fn walk(scene: &Snapshot, ids: &[u32], ox: f32, oy: f32) -> (f32, f32, f32, f32) {
         let mut min_x = 0.0f32;
         let mut min_y = 0.0f32;
@@ -524,8 +547,7 @@ pub unsafe extern "C" fn exact_snapshot_scroll_extent_inset(
         }
         (min_x, min_y, max_x, max_y)
     }
-    let scene = &(*raw.cast::<Held>()).scene;
-    let (w, h) = scene.item(scroll).map_or((0.0, 0.0), |item| {
+    scene.item(scroll).map_or((0.0, 0.0), |item| {
         let (w, h) = scene
             .row::<exact_scene::ScrollExtent>(scroll)
             .map_or((0., 0.), |(e, _)| (e.width, e.height));
@@ -540,9 +562,7 @@ pub unsafe extern "C" fn exact_snapshot_scroll_extent_inset(
             if w > 0. { inner(w) } else { x1 - x0 },
             if h > 0. { inner(h) } else { y1 - y0 },
         )
-    });
-    *width = w;
-    *height = h;
+    })
 }
 /// # Safety
 /// Consumer and count are live; elements are borrowed until next apply.
