@@ -162,6 +162,7 @@ fn installed() -> (Fixture, Installation) {
         entry: LaunchUrl::default(),
         hint_delays: Default::default(),
         uniform: false,
+        updated_ranges: false,
         installed: Default::default(),
         name: "Board".into(),
         online: false,

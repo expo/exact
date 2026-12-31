@@ -77,6 +77,14 @@ pub trait Calls {
         None
     }
 
+    /// The window opens, so reminders can show without a call.
+    #[cfg(feature = "reminders")]
+    fn begin(
+        &mut self,
+        #[cfg(feature = "reminder-clicks")] _opener: crate::providers::reminders::Opener,
+    ) {
+    }
+
     #[cfg(feature = "reminders")]
     fn flush_reminders(&mut self) {}
 

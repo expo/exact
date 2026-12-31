@@ -247,3 +247,56 @@ fn a_line_that_is_cut_in_its_middle_has_no_parts() {
         assert_eq!(placed.len(), parts, "{words} {every}");
     }
 }
+
+/// Two runs of 64 and 96.
+fn wednesdays(rules: &[(StylePropId, StyleValue)]) -> [(f32, f32); 2] {
+    let (mut session, root) = label_session_with(Square(true));
+    let text = label(&mut session, root, "", rules.iter().copied());
+    label(&mut session, text, "Wedn", []);
+    label(&mut session, text, "esdays", []);
+    let placed = session.run_fragments(text, &|_| true).unwrap();
+    let [first, second] = &placed[..] else {
+        panic!("{placed:?} {rules:?}")
+    };
+    [first, second].map(|(_, parts)| {
+        assert_eq!(parts.len(), 1, "{rules:?}");
+        (parts[0].x, parts[0].x + parts[0].width)
+    })
+}
+
+#[test]
+fn runs_follow_letters_that_are_moved_closer_together() {
+    use exact_core::style_ir::StylePropId as P;
+    let [nowrap, clip, ellipsis] = super::ellipsis::ONE_LINE;
+    let middle = (P::TEXT_OVERFLOW, StyleValue::Keyword(2));
+    let closer = (P::ALLOWS_TIGHTENING, StyleValue::Keyword(2));
+    let width = (P::WIDTH, StyleValue::Length(153 * 64));
+    let rtl = (P::DIRECTION, StyleValue::Direction(Direction::Rtl));
+    for cut in [ellipsis, middle] {
+        for rules in [&[][..], &[rtl]] {
+            let rules = [&[nowrap, clip, cut, closer, width][..], rules].concat();
+            let [first, second] = wednesdays(&rules);
+            // The fifth letter is four of the nine gaps along, which share the 7 that are too much.
+            let between = 64. - 7. * 4. / 9.;
+            let wanted = [(first.0, 0.), (first.1, between), (second.0, between)];
+            for (is, wanted) in wanted.into_iter().chain([(second.1, 153.)]) {
+                assert!((is - wanted).abs() < 0.02, "{is} not {wanted}: {rules:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn runs_follow_the_lines_of_a_text_that_is_a_flex_container() {
+    use exact_core::style_ir::StylePropId as P;
+    let flex = (P::DISPLAY, StyleValue::Display(CoreDisplay::Flex));
+    let width = (P::WIDTH, StyleValue::Length(200 * 64));
+    let justify = (P::JUSTIFY, StyleValue::Keyword(3));
+    let align = (P::TEXT_ALIGN, StyleValue::Keyword(2));
+    assert_eq!(wednesdays(&[width, align]), [(20., 84.), (84., 180.)]);
+    assert_eq!(
+        wednesdays(&[width, flex, justify]),
+        [(20., 84.), (84., 180.)]
+    );
+    assert_eq!(wednesdays(&[width, flex, align]), [(0., 64.), (64., 160.)]);
+}

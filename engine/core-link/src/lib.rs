@@ -161,7 +161,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         decoration_ink: exact_core_plan::decoration_ink(plan),
         numerals: plan
             .bindings
-            .iter()
+            .unique_iter()
             .any(|b| b.is_style(exact_kernel_style::StyleId::ContentTransition)),
         accent_roles: predicates::follows_accent(plan),
         theme_modes: changes_colours(plan),
@@ -267,7 +267,7 @@ fn calls_actions(plan: &Plan) -> bool {
 
 fn authored_swipes(plan: &Plan) -> bool {
     plan.bindings
-        .iter()
+        .unique_iter()
         .any(|b| exact_core_plan::swipes::authored_swipe_group(plan, &b))
 }
 
@@ -429,7 +429,7 @@ fn link_product<const EMIT: bool>(
     if dialogs
         || p.router.is_some()
         || p.bindings
-            .iter()
+            .unique_iter()
             .any(|b| exact_core_plan::out_of_flow_binding(&b))
     {
         out.push_str(exact_plan::code_links::OUT_OF_FLOW);
@@ -461,7 +461,7 @@ fn link_product<const EMIT: bool>(
     }
     if any
         || !p.keyframes.is_empty()
-        || p.bindings.iter().any(|b| {
+        || p.bindings.unique_iter().any(|b| {
             use exact_core_plan::BindingKey;
             b.style_id()
                 .and_then(|id| paint::field(id.name()))
@@ -569,7 +569,7 @@ fn link_product<const EMIT: bool>(
         out.push_str(exact_plan::code_links::FAMILY_HEADINGS);
     }
     if any
-        || p.bindings.iter().any(|b| {
+        || p.bindings.unique_iter().any(|b| {
             use exact_core_plan::BindingKey;
             b.style_id()
                 .and_then(style_operand)

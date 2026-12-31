@@ -453,7 +453,7 @@ export const sections: NavSection[] = [
         route: 'platformLinux',
         path: '/docs/platforms/linux',
         source: 'site/pages/platforms/linux.md',
-        description: 'Check an app against the Linux alpha, then run it in a GTK 4 window and package it for Debian.',
+        description: 'Check an app against the Linux alpha, then run it in a GTK 4 window, show reminders and package it for Debian.',
       },
       {
         route: 'platformWindows',

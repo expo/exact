@@ -840,7 +840,7 @@ async fn session(
     launch: impl FnOnce(text::Font, worker::Channels) -> Result<(), String> + Send + 'static,
 ) -> Result<(), String> {
     let dev = options.dev;
-    let failure_title = options.failure_title();
+    let (failure_title, font) = (options.failure_title(), options.font());
     #[cfg(feature = "world-trial")]
     let game = options.game;
     #[cfg(feature = "commands")]
@@ -1054,7 +1054,7 @@ async fn session(
         request();
         glib::Propagation::Stop
     });
-    let font = window_font(&window, &options);
+    let font = font(&window);
     #[cfg(feature = "activities")]
     let companion = options
         .activities
