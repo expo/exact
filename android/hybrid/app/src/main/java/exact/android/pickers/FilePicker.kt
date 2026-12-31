@@ -4,6 +4,9 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ContentResolver
 import android.content.Intent
+import android.os.Build
+import android.os.ext.SdkExtensions
+import android.provider.MediaStore
 import android.widget.Toast
 import java.io.File
 import java.io.IOException
@@ -68,6 +71,18 @@ private fun SceneState.canChoose(id: Int, generation: Int): Boolean {
     return node.generation == generation && !node.isDisabled && !node.inert
 }
 
+/** The photo picker for an `accept` of all pictures or all videos (LLP 1069.002 D1), where the system has one. */
+private fun FileAccept.photos(multiple: Boolean): Intent? {
+    val type = types.singleOrNull()
+    val media = type == "image/*" || type == "video/*"
+    val picker = Build.VERSION.SDK_INT >= 33 ||
+        Build.VERSION.SDK_INT >= 30 && SdkExtensions.getExtensionVersion(Build.VERSION_CODES.R) >= 2
+    if (!media || !picker) return null
+    val intent = Intent(MediaStore.ACTION_PICK_IMAGES).setType(type)
+    if (multiple) intent.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, MediaStore.getPickImagesMaxLimit())
+    return intent
+}
+
 private fun FileAccept.intent(multiple: Boolean): Intent {
     val offered = if (null in types || "*/*" in types) emptyList() else types.filterNotNull().distinct()
     val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
@@ -107,10 +122,16 @@ internal class FilePicker(
         val next = FileRequest(id, generation, FileAccept(input.accept), input.multiple, input.folder)
         request = next
         try {
-            val intent = if (FILE_FOLDERS && next.folder) {
-                Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-            } else next.accept.intent(next.multiple)
-            activity.startActivityForResult(intent, PICK_FILES)
+            if (FILE_FOLDERS && next.folder) {
+                activity.startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK_FILES)
+            } else {
+                val files = next.accept.intent(next.multiple)
+                try {
+                    activity.startActivityForResult(next.accept.photos(next.multiple) ?: files, PICK_FILES)
+                } catch (_: ActivityNotFoundException) {
+                    activity.startActivityForResult(files, PICK_FILES)
+                }
+            }
         } catch (_: ActivityNotFoundException) {
             request = null
             fail(next)

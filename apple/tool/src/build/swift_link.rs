@@ -623,7 +623,8 @@ pub(super) fn select_opt_in_hosts(
         hooks.file_picker && !hooks.file_folders,
         "scene/FileFoldersStub",
     );
-    hooks.file_photos = hooks.file_picker && (reloadable || exact_core_plan::photo_inputs(plan));
+    hooks.file_photos =
+        hooks.file_picker && (reloadable || exact_core_plan::photo_inputs(plan, true));
     sources.swift(hooks.file_photos, "scene/FilePhotos");
     hooks.file_error = file_listener(exact_plan::EventKind::Error);
     sources.swift(hooks.file_picker || hooks.file_drops, "scene/PickedFiles");

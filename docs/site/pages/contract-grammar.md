@@ -1228,7 +1228,9 @@ component Import:
       text status
 ```
 
-On iOS and macOS a computed list links the document picker. If a branch written directly in `accept` returns the literal `image/*` or `video/*`, as in `accept=(mode == "photo" ? "image/*" : ".csv, text/csv")`, it also links the system photo picker for that choice. A literal list or a reference such as `accept=kinds` uses only the document picker, even when `kinds` evaluates to `"image/*"`.
+On iOS and Android, `accept="image/*"` or `accept="video/*"` opens the photo picker. Any other list opens the files, so write `accept="image/*, .png"` to choose pictures from there. An Android phone without a photo picker opens the files.
+
+The kind can depend on state. Write the literal in a branch directly in `accept`, as in `accept=(mode == "photo" ? "image/*" : ".csv, text/csv")`. On iOS, a reference such as `accept=kinds` opens the files even when `kinds` is `"image/*"`. On macOS, `accept="image/*"` opens the files, and a branch as above opens the photos.
 
 On every host, `input type="file" webkitdirectory=true change=picked` lets a person choose a folder. The action receives every matching file at any depth, sorted by path in UTF-16 code unit order, so `Z.jpg` comes before `a.jpg`. In each `Picked`, `name` is the file name and `relativePath` starts with the chosen folder, as in `"photos/2026/a.jpg"`. For an ordinary file `relativePath` is empty.
 
