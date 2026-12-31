@@ -76,12 +76,14 @@ private func members(_ scene: Snapshot, _ root: UInt32) -> (controls: [Member], 
   _ host: SessionView, _ changed: Set<UInt32>, _ ancestors: Set<UInt32>, _ retired: Set<UInt32>?
 ) {
   guard let scene = host.snapshot else { return }
+  // A nil identifier would make the control inherit its parent's Tab stop.
+  func individualGroup(_ view: UIControl) -> String { String(describing: ObjectIdentifier(view)) }
   for id in retired.map(changed.union) ?? changed {
     if let view = host.views[id] as? UIControl,
       view.focusGroupIdentifier?.hasPrefix("exact.") == true,
       retired?.contains(id) == true || scene.keyGroupOwner(id) == nil
     {
-      view.focusGroupIdentifier = nil
+      view.focusGroupIdentifier = individualGroup(view)
       view.focusGroupPriority = .ignored
     }
   }
@@ -92,7 +94,7 @@ private func members(_ scene: Snapshot, _ root: UInt32) -> (controls: [Member], 
     var entering = !supplied && scene.role(root).pageToolbar
     for member in controls {
       guard let view = host.views[member.stop.id] as? UIControl else { continue }
-      view.focusGroupIdentifier = identifier
+      view.focusGroupIdentifier = identifier ?? individualGroup(view)
       if entering && host.focusCandidate(member.stop, scene) != nil {
         // Prefer the first authored button even when the row starts on the right.
         view.focusGroupPriority = UIFocusGroupPriority(

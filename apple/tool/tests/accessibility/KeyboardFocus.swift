@@ -100,6 +100,13 @@ extension AccessibilityChecks {
         failures.append("Expected only day \(chosen) to have Tab priority")
       }
     }
+    func individualStop(_ title: String, beside other: String? = nil) -> Bool {
+      guard let view = control(title), let group = view.focusGroupIdentifier,
+        !group.hasPrefix("exact."), view.focusGroupPriority == .ignored
+      else { return false }
+      guard let other else { return true }
+      return group != control(other)?.focusGroupIdentifier
+    }
     func pixel(_ item: UIControl, _ x: CGFloat, _ y: CGFloat? = nil) -> [UInt8] {
       window.layoutIfNeeded()
       CATransaction.flush()
@@ -185,7 +192,7 @@ extension AccessibilityChecks {
       press("Next")
     case 7:
       expect("Next")
-      if host.gridCommands != nil || control("Next")?.focusGroupIdentifier != nil {
+      if host.gridCommands != nil || !individualStop("Next") {
         failures.append("The toolbar with a key action lost its own Tab order")
       }
       let toolbar = scene.all.first { scene.role($0) == .toolbar && scene.name($0) == "Actions" }
@@ -234,7 +241,7 @@ extension AccessibilityChecks {
       press("Lose", key: " ")
     case 8:
       expect("Remain")
-      if control("Remain")?.focusGroupIdentifier != nil || host.gridCommands != nil {
+      if !individualStop("Remain", beside: "Skip") || host.gridCommands != nil {
         failures.append("Kept the Tab stop after the toolbar became a group")
       }
       priority("1", "3")
@@ -317,9 +324,7 @@ extension AccessibilityChecks {
       move(UIKeyCommand.inputLeftArrow, "5")
       move(UIKeyCommand.inputRightArrow, "4")
       move(UIKeyCommand.inputEnd, "6")
-      if !focus("Today") || host.gridCommands != nil
-        || control("Today")?.focusGroupIdentifier != nil
-      {
+      if !focus("Today") || host.gridCommands != nil || !individualStop("Today") {
         failures.append("The app's grid lost its own keys or Tab order")
       }
       for name in ["Visit", "Action"] where !focus(name) {
@@ -407,9 +412,7 @@ extension AccessibilityChecks {
       }
       press(name)
     case 16:
-      if control("Ungroup")?.focusGroupIdentifier != nil
-        || control("Ungroup")?.focusGroupPriority == .prioritized
-      {
+      if !individualStop("Ungroup", beside: "Disable") {
         failures.append("Kept the Tab group after the grid became a group")
       }
       press("Sheet")
@@ -470,8 +473,8 @@ extension AccessibilityChecks {
       if plain !== removedControl || plain.focusEffect == nil {
         failures.append("Expected the recycled card with the system ring")
       }
-      if plain.focusGroupIdentifier != nil || plain.focusGroupPriority != .ignored {
-        failures.append("The recycled card kept its toolbar group")
+      if !individualStop("Plain", beside: "Finish") {
+        failures.append("The recycled card needs its own Tab stop")
       }
       paint("Plain", [255, 0, 0])
       if !focus("Start") || !tab("Finish") { failures.append("Could not focus Finish") }
