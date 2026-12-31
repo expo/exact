@@ -36,11 +36,19 @@ pub(super) struct Taskbar {
     button: Button,
 }
 
+pub(super) unsafe fn detach(hwnd: HWND) {
+    RemovePropW(hwnd, COUNT);
+}
+
 impl Taskbar {
-    pub(super) unsafe fn new() -> Result<Self, String> {
+    pub(super) unsafe fn new(hwnd: HWND) -> Result<Self, String> {
         let created = RegisterWindowMessageW(w!("TaskbarButtonCreated"));
         if created == 0 {
             return Err(error("Registering TaskbarButtonCreated"));
+        }
+        // Explorer can run at a lower integrity level than the app.
+        if ChangeWindowMessageFilterEx(hwnd, created, MSGFLT_ALLOW, null_mut()) == 0 {
+            eprintln!("{}", error("Allowing TaskbarButtonCreated"));
         }
         Ok(Self {
             created,
@@ -48,11 +56,11 @@ impl Taskbar {
         })
     }
 
-    pub(super) unsafe fn handle(&self, hwnd: HWND, message: u32, w: WPARAM) {
+    pub(super) unsafe fn handle(&self, hwnd: HWND, message: u32, w: WPARAM) -> bool {
         let change = match message {
             WM_NCDESTROY => {
-                RemovePropW(hwnd, COUNT);
-                return;
+                detach(hwnd);
+                return false;
             }
             CHANGED if w <= i32::MAX as usize => {
                 publish(hwnd, w as u32);
@@ -61,7 +69,7 @@ impl Taskbar {
             m if m == self.created => Change::Created,
             WM_DPICHANGED | WM_DISPLAYCHANGE | WM_THEMECHANGED | WM_SETTINGCHANGE
             | WM_SYSCOLORCHANGE => Change::Appearance,
-            _ => return,
+            _ => return message == CHANGED,
         };
         let inherit = || {
             let count = windows_of(std::process::id())
@@ -77,6 +85,7 @@ impl Taskbar {
                 eprintln!("Windows could not update the taskbar badge: {reason}");
             }
         });
+        message == CHANGED
     }
 }
 

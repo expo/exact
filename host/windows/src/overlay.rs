@@ -177,3 +177,15 @@ mod tests {
         }
     }
 }
+
+#[test]
+fn maximized_windows_can_receive_the_first_taskbar_button_message() {
+    let pump = include_str!("win32.rs")
+        .split_once("unsafe fn pump<")
+        .unwrap()
+        .1;
+    let install = pump.find("SetWindowLongPtrW(hwnd, GWLP_USERDATA").unwrap();
+    let show = pump.find("ShowWindow(hwnd, SW_SHOWMAXIMIZED)").unwrap();
+    let measure = pump.find("client_size(hwnd)?").unwrap();
+    assert!(install < show && show < measure);
+}

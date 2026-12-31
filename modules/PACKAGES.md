@@ -212,8 +212,8 @@ one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
 `contract-ts-press`. Use a Contract resource for streams and reads such as
 `getSupportedFormats`, `exitReasons` and `hasDefinition`. Importing one in
 `app.ts` reports `contract-module-kind`. Views also stay in Contract. On iOS,
-Android, macOS, Linux and Windows, call `writeText` in Contract. On Linux, set the
-number on the icon in Contract. On iOS and macOS, start an audio recording
+Android, macOS, Linux and Windows, call `writeText` in Contract. On Linux and
+Windows, set the number on the icon in Contract. On iOS and macOS, start an audio recording
 there. Ask for permission to notify in Contract too: `scheduleLocal` with
 `requestPermission: true` needs a press. `tapUrl`, `at`, `daily`, `actions`,
 `sensitive`, `expiresIn` and `localOnly` are Contract options.

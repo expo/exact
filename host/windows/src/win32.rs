@@ -407,6 +407,10 @@ impl Drop for Port {
         // Free the chord first, while the window can still answer it.
         #[cfg(feature = "global-shortcuts")]
         drop(self.hotkey.take());
+        #[cfg(feature = "taskbar-badge")]
+        unsafe {
+            taskbar::detach(self.hwnd)
+        };
         unsafe { SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, 0) };
         #[cfg(feature = "button-access")]
         drop(self.access.take());
@@ -467,10 +471,6 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         None => false,
     };
     #[cfg(feature = "shell")]
-    if maximized && !hidden {
-        ShowWindow(hwnd, SW_SHOWMAXIMIZED);
-    }
-    #[cfg(feature = "shell")]
     let place = app.shell.as_ref().and_then(|s| s.kept());
     #[cfg(feature = "resident")]
     let framed =
@@ -518,7 +518,6 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     } else {
         None
     };
-    let size = client_size(hwnd)?;
     #[cfg(feature = "player")]
     if C::TEXT_EXPORT {
         targets.copies.lock().unwrap().playlist = app.calls.playlist_names().cloned();
@@ -535,7 +534,7 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     let mut app = app;
     let port = Box::new(Port {
         #[cfg(feature = "taskbar-badge")]
-        taskbar: taskbar::Taskbar::new()?,
+        taskbar: taskbar::Taskbar::new(hwnd)?,
         #[cfg(feature = "surfaces")]
         ime: Default::default(),
         #[cfg(feature = "shell")]
@@ -610,6 +609,12 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     if GetLastError() != 0 {
         return Err(error("SetWindowLongPtrW"));
     }
+    // Explorer can announce the taskbar button as soon as the window appears.
+    #[cfg(feature = "shell")]
+    if maximized && !hidden {
+        ShowWindow(hwnd, SW_SHOWMAXIMIZED);
+    }
+    let size = client_size(hwnd)?;
     #[cfg(feature = "tray")]
     if let Some(tray) = &port.tray {
         tray.listen(&port);
@@ -789,8 +794,8 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         return DefWindowProcW(hwnd, message, wparam, lparam);
     }
     #[cfg(feature = "taskbar-badge")]
-    if hwnd == (*sender).hwnd {
-        (*sender).taskbar.handle(hwnd, message, wparam);
+    if hwnd == (*sender).hwnd && (*sender).taskbar.handle(hwnd, message, wparam) {
+        return 0;
     }
     #[cfg(any(
         feature = "clipboard-image",
