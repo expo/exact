@@ -286,8 +286,13 @@ impl AppCode {
 
     pub fn drain_answers(&mut self) {
         for (mut slot, reply) in self.libraries.answers() {
-            if let (Some(answer), Reply::Called(result)) = (slot.answer.take(), reply) {
-                answer.complete_quiet(result);
+            let Some(answer) = slot.answer.take() else {
+                continue;
+            };
+            match reply {
+                Reply::Called(result) => answer.complete_quiet(result),
+                Reply::CalledTable(table) => answer.complete_table_quiet(table),
+                _ => {}
             }
         }
     }

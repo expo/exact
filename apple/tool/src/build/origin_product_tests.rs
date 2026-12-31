@@ -18,19 +18,19 @@ fn collection_archives_link_the_margin_reader_only_when_requested() {
 }
 
 #[test]
-fn only_a_translated_account_uses_the_session_clock_for_collection_languages() {
+fn only_an_account_that_reads_time_uses_the_session_clock_for_collections() {
     for piece in ["origin", "account-origin"] {
-        for localized in [false, true] {
+        for wall_clock in [false, true] {
             let flags = origin_product::target_flags(&CoreArchivePlan {
                 appkit_host: true,
-                localized,
+                wall_clock,
                 piece: piece.into(),
                 catalogue: "rust-native".into(),
                 ..Default::default()
             });
             assert_eq!(
                 flags.contains(&"exact_wall_clock"),
-                localized && piece == "account-origin"
+                wall_clock && piece == "account-origin"
             );
         }
     }
