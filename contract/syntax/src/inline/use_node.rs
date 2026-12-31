@@ -781,6 +781,7 @@ fn prepare_use<'a>(
                     "id".into(),
                     r.span,
                 ),
+                &r.shape,
                 super::routes::zero_expr_for_type(&r.shape, r.placeholder.as_ref(), file, r.span),
                 r.span,
             );
@@ -822,6 +823,12 @@ fn prepare_use<'a>(
                 ctx.refuse("syntax-child-request-place", format!(
                     "route resource `{}` owns one request per visit: declare it without `keep` or a second `for`", r.name
                 ), r.span);
+                continue;
+            }
+            if let Some(p) = r.placeholder.as_ref().filter(|p| p.source != "empty") {
+                ctx.refuse("syntax-child-request-place", format!(
+                    "`{}` on a route screen can show the answer of `{}` first only if `{}` is a declared `source` with one plain reply. Declare it, or write `else empty()`.", r.name, p.source, r.source
+                ), p.span);
                 continue;
             }
             ctx.visits
@@ -868,6 +875,7 @@ fn prepare_use<'a>(
                     "id".into(),
                     r.span,
                 ),
+                &r.shape,
                 fallback.clone(),
                 r.span,
             );
@@ -875,6 +883,7 @@ fn prepare_use<'a>(
                 &visits_expr,
                 &lifted_name,
                 Expr::Ident(visit_capture.clone(), r.span),
+                &r.shape,
                 fallback,
                 r.span,
             );
@@ -893,7 +902,7 @@ fn prepare_use<'a>(
         lifted_resources.row_operation = Some(Default::default());
         for r in &data_resources {
             let fallback = super::routes::zero_expr_for_type(&r.shape, None, file, r.span);
-            let answer = row.answer(&owned[&r.name], fallback, r.span);
+            let answer = row.answer(&owned[&r.name], &r.shape, fallback, r.span);
             child_subst.insert(r.name.clone(), answer.clone());
             captures.push((
                 Param {

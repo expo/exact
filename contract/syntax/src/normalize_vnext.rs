@@ -9,6 +9,7 @@
 //! - Resolves `style Child = Base with` inheritance (including `media`) across `file.styles`.
 //! - Expands local `fragment` calls before checking which styles are applied.
 //! - Binds applied media queries to a shared root viewport and folds rows in source order.
+//! - Splits a resource with a second source into two requests and their value.
 //! - Replaces `style: sizing?` props, and the styles that calls pass for them, by numbers.
 //! - Expands `style=[...]`, `list` `@section`s (`@grid`/`@empty`/`@sticky`/`@rows`),
 //!   validates `with style(...)` inherited properties (leaving `Node::WithStyle` for post-inlining lowering),
@@ -26,6 +27,7 @@ use crate::parser::SyntaxError;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod bind;
+mod fallback;
 mod outcome;
 pub(crate) mod sizing;
 mod view;
@@ -244,16 +246,23 @@ fn normalize_syntax(file: &mut File, whole: bool) -> Result<(), SyntaxError> {
     //    view normalization (`style=[...]`, `list` `@section`s, `with style` validation, `Empty`),
     //    pre-inlining `chrome` title/bar binding on single-root route components,
     //    gated resource `when` hoisting, and lexically hygienic `Outcome` lowering.
+    let mut optional = BTreeSet::new();
+    let declared = fallback::Declared {
+        sources: &file.sources,
+        shapes: &file.shapes,
+        fns: &file.fns,
+    };
     for comp in &mut file.components {
         normalize_component(
             comp,
+            (declared, &mut optional),
             vnext,
             &styles_map,
             &pairs,
-            &file.shapes,
             route_comps.contains(&comp.name),
         )?;
     }
+    fallback::copy_sources(&mut file.sources, &optional);
 
     crate::scope::fill_shape_field_defaults(file);
     declare_noops(file);
@@ -957,10 +966,10 @@ pub(super) fn merge_attrs(base: &[Attr], overrides: &[Attr]) -> Vec<Attr> {
 
 fn normalize_component(
     c: &mut Component,
+    (declared, optional): (fallback::Declared<'_>, &mut BTreeSet<String>),
     vnext: &VNextSyntax,
     styles: &BTreeMap<String, StyleDecl>,
     pairs: &ComponentPairs,
-    shapes: &[crate::ast::ShapeDecl],
     is_route: bool,
 ) -> Result<(), SyntaxError> {
     // 1. Resolve `TypeExpr::Infer` on resources from `source_shapes` or built-in host shapes (`LLP 1259.004`).
@@ -988,7 +997,7 @@ fn normalize_component(
     // 2. Normalize view nodes (`style=[...]`, `list` `@section`s, `with style` validation, `Empty`).
     c.view = normalize_view_nodes(&c.view, styles)?;
 
-    desugar_binds(c, pairs, shapes)?;
+    desugar_binds(c, pairs, declared.shapes)?;
 
     // 2b. Attach `chrome` `title`/`bar` on single-element route roots pre-inlining so dynamic
     //     references to props/state/resources get rewritten by `rewrite_component_outcomes` and
@@ -1041,7 +1050,9 @@ fn normalize_component(
 
     // 3. Hoist gated resource `when cond` into declaring component's `derives` (`__gate_<r>`),
     //    then run lexically hygienic `Outcome` rewriting (`.ok`/`.err`/`is`/match subjects).
-    rewrite_component_outcomes(c, shapes);
+    let requests = fallback::requests(c, declared);
+    rewrite_component_outcomes(c, declared.shapes, &requests);
+    fallback::split(c, &requests, optional);
 
     Ok(())
 }
