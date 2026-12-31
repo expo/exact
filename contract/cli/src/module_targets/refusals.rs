@@ -421,7 +421,7 @@ pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError
     } else if actions && !matches!(target, "ios" | "macos" | "linux" | "windows") {
         format!("Remove actions from scheduleLocal on {target}. iOS, macOS, Linux and Windows support local reminder buttons.")
     } else if target == "linux" && local::reminds_with(plan, local::REMINDER_REPLIES) {
-        "Set `placeholder=none` in each ReminderAction on linux, and open a page with a text field from the button. Linux desktops show buttons without a text field. iOS, macOS and Windows show one.".into()
+        "Set `placeholder=none` in each ReminderAction on linux, and open a page with a text field from the button. Only iOS, macOS and Windows put a text field in a reminder.".into()
     } else if actions && !clicks {
         "Bind notificationclick on the root to receive scheduleLocal actions.".into()
     } else if clicks

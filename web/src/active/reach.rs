@@ -234,6 +234,8 @@ fn reach(plan: &Plan, unread: Vec<Code>) -> Reached {
             let live = live_operations(plan, ops);
             result.router_reads(plan, router, &live);
             if live.len() != ops.len() {
+                // Lowering a skipped arm can still inline a row's `let`.
+                hidden.extend_from_slice(inputs);
                 // Resource inputs are already roots of this walk.
                 pending.extend(live.iter().filter_map(|i| match i.op {
                     Opcode::LoadDerive => Some(plan.derives[i.args[0] as usize].body),

@@ -127,6 +127,7 @@ uniform = [
     "artwork",
     "dialog-blur",
     "forms",
+    "motion",
     "display/drawn-elsewhere",
     "dep:exact-core-engine",
     "dep:exact-core-layout",

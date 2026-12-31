@@ -404,13 +404,7 @@ impl Report<'_> {
                 }
             }
             let plan = self.plan;
-            let uniform_exit = self.uniform && style == StyleId::ExitAnimation;
-            return self.lists(b, site, |text| {
-                if uniform_exit && text != "none" {
-                    return Some(format!("The uniform renderer plays no `{name}` on Windows. Remove `{name}` or omit `renderer` from app.json."));
-                }
-                animation(plan, text, on, style)
-            });
+            return self.lists(b, site, |text| animation(plan, text, on, style));
         }
         if style == StyleId::FontFamily {
             // A name the page computes can be any installed font.
