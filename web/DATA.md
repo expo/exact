@@ -127,7 +127,7 @@ export async function sendPart(path: string, start: number, end: number) {
 
 Call `sendPart` from a mutation. The browser sends bytes from `start` up to but excluding `end`. Omit `end` for the rest of the file or pass just the path for the whole file. The browser sets the length. Supply a `Content-Type` header if needed. After a failed part, repeat that call. To resume after reload, keep the upload ID and the first unacknowledged offset or ask the server for them.
 
-The web import supports file uploads and returns a browser `Response`. It sends no cookies. Grant `net.fetch self` for the page origin or name an exact HTTP or HTTPS origin per line. The browser follows redirects and replays the part on 307 and 308. Exact checks the initial and final origins. Use a trusted endpoint because the browser can send the body before Exact sees the final URL.
+The web import supports file uploads and returns a browser `Response`. It sends no cookies. While files are on their way, `uploadProgress()` from `exact:http` returns their `loaded` and `total` bytes. A file for the page's own origin adds to `total` alone, because the browser tells no progress for it. Grant `net.fetch self` for the page origin or name an exact HTTP or HTTPS origin per line. The browser follows redirects and replays the part on 307 and 308. Exact checks the initial and final origins. Use a trusted endpoint because the browser can send the body before Exact sees the final URL.
 
 #### Send the parts from Rust
 

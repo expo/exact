@@ -132,17 +132,23 @@ pub(crate) const FNS: Fns = Fns {
     },
 };
 
-/// Whether the region stands inside a row of another.
+/// Whether the region repeats over the router, whose rows are pages. A turn renders the
+/// parts of a page that a change reaches, so each page is a site and its lists are the root's.
+pub(in crate::state) fn pages(p: &Plan, region: u32) -> bool {
+    crate::code::route_loop(p, region).is_some()
+}
+
+/// Whether the region stands inside a row of another that does not repeat over the router.
 pub(in crate::state) fn in_row(p: &Plan, region: u32) -> bool {
     let around = |r: &u32| Some(p.arm(p.regions[*r as usize].arm?).region.0);
     core::iter::successors(around(&region), around)
-        .any(|r| p.regions[r as usize].kind == RegionKind::Each)
+        .any(|r| p.regions[r as usize].kind == RegionKind::Each && !pages(p, r))
 }
 
 /// Whether the root has a list, wherever its content places it.
 pub(in crate::state) fn has_lists(p: &Plan) -> bool {
     (0..p.regions.len() as u32)
-        .any(|r| p.regions[r as usize].kind == RegionKind::Each && !in_row(p, r))
+        .any(|r| p.regions[r as usize].kind == RegionKind::Each && !pages(p, r) && !in_row(p, r))
 }
 
 /// Whether the root keeps any list now.
@@ -180,7 +186,8 @@ fn render(
         found: Vec::new(),
         split: Some(split),
     };
-    let (nodes, live) = forest.render(p, scope, previous, writes, &mut Some(&mut nest))?;
+    let (mut nodes, live) = forest.render(p, scope, previous, writes, &mut Some(&mut nest))?;
+    crate::lists::cells::pad(program.program, &mut nodes);
     let lists = nest.found.into_iter().map(|at| List {
         counted: at.rows.size(None),
         at,
