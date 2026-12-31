@@ -1,6 +1,6 @@
 extension ExactMacAppDelegate {
   /// A slider, a progress bar, a switch and a select begin at the side at which their page's
-  /// lines begin, also in a left-to-right part of a right-to-left page.
+  /// lines begin, also in a left-to-right part of a right-to-left page. So do the words of a line.
   @MainActor func exerciseWindow() {
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
     guard let window, let host = sessionView else { fatalError("missing window") }
@@ -50,6 +50,7 @@ extension ExactMacAppDelegate {
     func slider(_ side: String) -> NSSlider { (view("\(side)-slider") as! SceneRangeView).slider }
     let controls = [
       "slider", "progress", "switch", "select", "chevron", "button-chevron", "pill-chevron",
+      "words",
     ]
     for control in controls {
       check(!beginsAtRight("ltr-\(control)"), "a \(control) begins at the right")

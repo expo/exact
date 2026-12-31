@@ -515,11 +515,13 @@ fn reminders_link_with_the_apps_name_and_icon() {
     );
     let source = |name: &str| String::from_utf8_lossy(&stage.files[name]).into_owned();
     assert!(manifest.contains(r#""reminders""#), "{manifest}");
+    assert!(manifest.contains(r#""toast-activation""#), "{manifest}");
     assert!(!manifest.contains("taskbar-badge"));
-    assert!(source("src/main.rs").contains("reminders::package()?"));
+    assert!(source("src/main.rs").contains("|active| Ok(vec![reminders::package(active)?"));
     let module = source("src/reminders/mod.rs");
     for part in [
         r#"ID: &str = "com.example.notes""#,
+        "Toasts::new(ID, NAME, ICON).with_activation(active)",
         r#"NAME: &str = "My \"Notes\"""#,
         r#"Some(include_bytes!("icon.png"))"#,
     ] {
@@ -534,7 +536,9 @@ fn reminders_link_with_the_apps_name_and_icon() {
     slices.sort();
     assert_eq!(slices, ["dismiss", "local"]);
 
-    let (stage, _) = link("com.example.notes", "", true);
+    let (stage, manifest) = link("com.example.notes", "", true);
+    assert!(!manifest.contains("toast-identity"));
+    assert!(!manifest.contains("toast-activation"));
     let module = String::from_utf8_lossy(&stage.files["src/reminders/mod.rs"]);
     assert!(module.contains(r#""com.example.notes-dev""#), "{module}");
     assert!(module.contains("ICON: Option<&[u8]> = None"), "{module}");
@@ -556,6 +560,21 @@ fn reminders_link_with_the_apps_name_and_icon() {
         "{module}"
     );
 
+    let dismiss = r#"use cancelLocal from "@exact/notifications"
+component App:
+  action clear:
+    cancelLocal(id="note-42")
+  view:
+    button "Clear" press=clear
+"#;
+    fs::write(root.join("app.contract"), dismiss).unwrap();
+    let (stage, manifest) = link("com.example.notes", "", false);
+    assert!(manifest.contains(r#""reminders""#));
+    assert!(!manifest.contains("toast-activation"));
+    assert!(manifest.contains("toast-identity"));
+    let module = String::from_utf8_lossy(&stage.files["src/reminders/mod.rs"]);
+    assert!(!module.contains("with_activation"));
+
     // Only an app with a time links the schedule, also beside a number on its icon.
     let timed = section.split("```contract\n").nth(2).unwrap();
     let timed = timed.split("```").next().unwrap();
@@ -568,7 +587,10 @@ fn reminders_link_with_the_apps_name_and_icon() {
         fs::write(root.join("app.contract"), source).unwrap();
         let (stage, _) = link("com.example.notes", "", false);
         let module = String::from_utf8_lossy(&stage.files["src/reminders/mod.rs"]);
-        let times = "package.with_times(Ahead(Toasts::new(ID, NAME, ICON)), LocalTime)";
+        assert!(
+            module.contains("Ahead(Toasts::new(ID, NAME, ICON).with_activation(active.clone()))")
+        );
+        let times = "package.with_times(ahead, LocalTime)";
         assert!(module.contains(times), "{module}");
     }
 
@@ -611,6 +633,8 @@ fn reminders_link_with_the_apps_name_and_icon() {
         fs::write(root.join("app.contract"), source).unwrap();
         let icons = r#""icons":[{"src":"icon.png"}],"#;
         let (stage, manifest) = link("com.example.notes", icons, false);
+        assert!(!manifest.contains("toast-activation"));
+        assert!(manifest.contains("toast-identity"));
         assert_eq!(manifest.contains("taskbar-badge"), counts);
         assert!(manifest.contains(r#""reminders""#), "{manifest}");
         let module = String::from_utf8_lossy(&stage.files["src/reminders/mod.rs"]);

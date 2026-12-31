@@ -270,6 +270,8 @@ fn padding_of_an_inline_element_alone_selects_the_room_beside_its_text() {
             assert_eq!(product.contains(marker), selected, "{source}");
         }
         assert_eq!(exact_core_link::archive_code(&plan).links(marker), selected);
+        let android = exact_core_link::emit_android(&plan).unwrap();
+        assert_eq!(android.contains(marker), selected, "{source}");
         assert!(!exact_core_link::emit(&plan).unwrap().contains(marker));
     }
 }

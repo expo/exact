@@ -5,7 +5,7 @@ const PLACE: &str =
     "Windows sends `paste` only from a `textarea` or a text `input`. Move it there. Password, search and `multiple` inputs keep the paste of Windows.";
 
 const FILES: &str =
-    "Windows brings no files with `paste` yet. Read `e.text` or `e.html`, let the person choose files with `input type=\"file\"`, or paste a picture with `readImage` from `@exact/clipboard`. An action that hands on the whole record reads its files too.";
+    "Windows brings no files with `paste` yet. Read `e.text` or `e.html`, let the person choose files with `input type=\"file\"`, or paste a picture with `readImage` of the clipboard package. An action that hands on the whole record reads its files too.";
 
 const ITEMS: &str =
     "Windows cannot read the `items` of a paste, which only the app that copied them has. Read the public text with `e.text`.";

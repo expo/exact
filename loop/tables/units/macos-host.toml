@@ -228,6 +228,7 @@ paths = [
     "apple/image-pipeline/EdgeBands.swift",
     "apple/image-pipeline/ImageArrival.swift",
     "apple/image-pipeline/ImageEdges.swift",
+    "apple/image-pipeline/ImageDecodeScheduler.swift",
     "apple/image-pipeline/ImagePixels.swift",
     "apple/image-pipeline/SourcePictures.swift",
     "apple/image-pipeline/SymbolVariant.swift",

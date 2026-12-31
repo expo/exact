@@ -877,7 +877,7 @@ unsafe fn message_keys() -> Held {
         meta: down(VK_LWIN) || down(VK_RWIN),
         locks: 0,
     };
-    crate::turns::with_locks(held, key(VK_CAPITAL), key(VK_NUMLOCK))
+    crate::turns::with_locks(held, key(VK_CAPITAL), key(VK_NUMLOCK), key(VK_SCROLL))
 }
 
 unsafe fn modifiers() -> Held {

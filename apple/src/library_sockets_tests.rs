@@ -10,7 +10,7 @@ use std::{
     ffi::CString,
     io::{BufRead, BufReader, Read, Write},
     net::{Ipv4Addr, TcpListener, TcpStream},
-    path::Path,
+    path::{Path, PathBuf},
     process::Command,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -23,15 +23,21 @@ use std::{
 const HANG: Duration = Duration::from_secs(60);
 
 fn load_swift_socket_hooks() -> ExactLibrarySocketsHooks {
-    static LOADED: std::sync::OnceLock<ExactLibrarySocketsHooks> = std::sync::OnceLock::new();
-    *LOADED.get_or_init(compile_and_load_swift_socket_hooks)
+    let sources = ["LibrarySockets.swift"];
+    let sym =
+        crate::swift_test_library::load("library-sockets", &sources, compile_swift_socket_hooks);
+    ExactLibrarySocketsHooks {
+        open: unsafe { std::mem::transmute(sym("test_ws_open")) },
+        connect: unsafe { std::mem::transmute(sym("test_ws_connect")) },
+        send: unsafe { std::mem::transmute(sym("test_ws_send")) },
+        read: unsafe { std::mem::transmute(sym("test_ws_read")) },
+        close_socket: unsafe { std::mem::transmute(sym("test_ws_close_socket")) },
+        drop_socket: unsafe { std::mem::transmute(sym("test_ws_drop_socket")) },
+        close_pool: unsafe { std::mem::transmute(sym("test_ws_close_pool")) },
+    }
 }
 
-fn compile_and_load_swift_socket_hooks() -> ExactLibrarySocketsHooks {
-    let dir =
-        std::env::temp_dir().join(format!("exact-library-sockets-test-{}", std::process::id(),));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+fn compile_swift_socket_hooks(dir: &Path, sources: &[PathBuf], dylib: &Path) {
     let header = dir.join("Bridge.h");
     std::fs::write(
         &header,
@@ -103,7 +109,6 @@ public func testWsClosePool(_ pool: UnsafeMutableRawPointer?) { closeLibrarySock
     )
     .unwrap();
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let dylib = dir.join("library_sockets.dylib");
     let cache = manifest.join("../target/swift-cache");
     let out = Command::new("xcrun")
         .args([
@@ -118,12 +123,9 @@ public func testWsClosePool(_ pool: UnsafeMutableRawPointer?) { closeLibrarySock
             cache.to_str().unwrap(),
             "-o",
             dylib.to_str().unwrap(),
-            manifest
-                .join("native-views/LibrarySockets.swift")
-                .to_str()
-                .unwrap(),
             bridge.to_str().unwrap(),
         ])
+        .args(sources)
         .output()
         .unwrap();
     assert!(
@@ -131,24 +133,6 @@ public func testWsClosePool(_ pool: UnsafeMutableRawPointer?) { closeLibrarySock
         "swiftc failed:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let path = CString::new(dylib.to_str().unwrap()).unwrap();
-    let handle = unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW) };
-    assert!(!handle.is_null(), "dlopen failed");
-    let sym = |name: &str| {
-        let c = CString::new(name).unwrap();
-        let ptr = unsafe { libc::dlsym(handle, c.as_ptr()) };
-        assert!(!ptr.is_null(), "missing symbol {name}");
-        ptr
-    };
-    ExactLibrarySocketsHooks {
-        open: unsafe { std::mem::transmute(sym("test_ws_open")) },
-        connect: unsafe { std::mem::transmute(sym("test_ws_connect")) },
-        send: unsafe { std::mem::transmute(sym("test_ws_send")) },
-        read: unsafe { std::mem::transmute(sym("test_ws_read")) },
-        close_socket: unsafe { std::mem::transmute(sym("test_ws_close_socket")) },
-        drop_socket: unsafe { std::mem::transmute(sym("test_ws_drop_socket")) },
-        close_pool: unsafe { std::mem::transmute(sym("test_ws_close_pool")) },
-    }
 }
 
 fn read_client_ws_frame(reader: &mut BufReader<TcpStream>) -> Option<(u8, Vec<u8>)> {
