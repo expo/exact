@@ -812,6 +812,8 @@ impl<
                     }
                     #[cfg(feature = "services")]
                     Mail::Sent(call, line) => self.publish(call, &line),
+                    #[cfg(feature = "script-worker")]
+                    Mail::Read(call, read) => self.show_read(call, read),
                     #[cfg(all(test, not(feature = "services")))]
                     Mail::Sent(call, line) => drop((call, line)),
                     Mail::Fetched(capability, reply) => self.deliver_fetch(capability, reply),

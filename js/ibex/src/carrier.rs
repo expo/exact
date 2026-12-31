@@ -242,7 +242,8 @@ impl IbexAppCarrier {
     }
 
     /// A call can read the streams of the app's modules. The host answers the requests that
-    /// [`LocalRequest`] describes.
+    /// [`LocalRequest`] describes. It also shows each value of the async iterator that a function
+    /// returns, which [`LocalCall::take_value`] gives.
     pub fn with_local_streams(self) -> Self {
         Self {
             streams: true,
