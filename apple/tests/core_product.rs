@@ -335,3 +335,40 @@ fn app_worker_opens_after_the_window_releases_the_only_plan_bytes() {
             .any(|(_, text)| text == "hi"));
     }
 }
+
+#[cfg(all(exact_app_library, not(exact_mac_store)))]
+#[test]
+fn library_worker_keeps_the_window_plan_without_source_bytes() {
+    use exact_apple_session::{exact_app_create, exact_app_destroy, mac_calls::*, retain_app};
+    use std::{
+        ffi::c_void,
+        ptr::{null, null_mut},
+        sync::Arc,
+    };
+    unsafe extern "C" fn notify(_: *mut c_void, _: bool) {}
+    unsafe extern "C" fn release(_: *mut c_void) {}
+    let bytes = contract::compile("component App:\n  view:\n    text \"hi\"\n")
+        .unwrap()
+        .encode();
+    unsafe {
+        let app = exact_app_create(bytes.as_ptr(), bytes.len());
+        assert!(!app.is_null());
+        let plan = Arc::downgrade(retain_app(app).unwrap().plan());
+        let raw = exact_mac_calls_start_in_app(
+            app,
+            null(),
+            0,
+            null(),
+            0,
+            null(),
+            null_mut(),
+            notify,
+            release,
+        );
+        exact_app_destroy(app);
+        assert!(!raw.is_null());
+        let kept = plan.upgrade();
+        exact_mac_calls_close(raw);
+        assert!(kept.is_some());
+    }
+}

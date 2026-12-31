@@ -9,8 +9,13 @@ public final class IbexCarrierHost: AppWorkerOwner, @unchecked Sendable {
   private var worker: AppWorker?
   private var app: (@MainActor () -> UnsafeMutableRawPointer?)?
 
+  // Delivery may replace a registered carrier before the screen attaches it.
+  private var replaced = false
+
   func useWindowPlan(_ current: @escaping @MainActor () -> UnsafeMutableRawPointer?) {
-    lock.withLock { app = current }
+    lock.withLock {
+      if !replaced { app = current }
+    }
   }
   private weak var owner: SessionView?
 
@@ -85,6 +90,7 @@ public final class IbexCarrierHost: AppWorkerOwner, @unchecked Sendable {
       lock.withLock {
         retired = worker
         worker = nil
+        replaced = true
         app = nil
         source = next
       }

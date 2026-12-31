@@ -1112,7 +1112,7 @@ pub unsafe extern "C" fn exact_mac_calls_start(
 /// # Safety
 /// As for [`exact_mac_calls_start`]. A non-null app must be live for this
 /// call and own the same release as the bytecode. A Core app with
-/// a script carrier supplies the plan itself and can omit the buffer.
+/// a script, library or store worker can omit the plan buffer.
 #[no_mangle]
 pub unsafe extern "C" fn exact_mac_calls_start_in_app(
     app: *mut c_void,
@@ -1130,9 +1130,18 @@ pub unsafe extern "C" fn exact_mac_calls_start_in_app(
         notify,
         release,
     };
-    #[cfg(all(exact_core_product, feature = "ibex-carrier"))]
-    let shared = crate::window::worker_plan(app);
-    #[cfg(not(all(exact_core_product, feature = "ibex-carrier")))]
+    #[cfg(all(
+        exact_core_product,
+        any(feature = "ibex-carrier", exact_app_library, exact_mac_store)
+    ))]
+    let shared = app
+        .cast::<crate::window::AppHandle>()
+        .as_ref()
+        .map(|handle| handle.plan().clone());
+    #[cfg(not(all(
+        exact_core_product,
+        any(feature = "ibex-carrier", exact_app_library, exact_mac_store)
+    )))]
     let shared: Option<exact_plan::input::PlanRef> = {
         let _ = app;
         None
