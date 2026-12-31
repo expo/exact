@@ -427,10 +427,13 @@ pub(crate) fn scroll_offsets(plan: &Plan) -> String {
     crate::page_scroll::select(plan, "page", source)
 }
 
-pub(crate) fn offsets(plan: &Plan) -> bool {
+pub(crate) fn bound_offset(binding: &exact_plan::BindingsRow) -> bool {
     use crate::grouped::is_prop;
-    plan.view_bindings()
-        .any(|b| is_prop(&b, PropId::ScrollTop) || is_prop(&b, PropId::ScrollLeft))
+    is_prop(binding, PropId::ScrollTop) || is_prop(binding, PropId::ScrollLeft)
+}
+
+pub(crate) fn offsets(plan: &Plan) -> bool {
+    plan.view_bindings().any(|b| bound_offset(&b))
 }
 
 fn state_attribute(node: &exact_plan::NodesRow, binding: &exact_plan::BindingsRow) -> bool {

@@ -406,8 +406,11 @@ fn subtree_static_pure(plan: &Plan, id: usize, allow_local_item: bool) -> bool {
     }
     crate::projection::nodes::plan_element(plan, &node)
         .is_ok_and(|(tag, _)| !matches!(tag.as_str(), "input" | "select" | "textarea" | "dialog"))
-        && crate::plan::bindings(plan, &node)
-            .all(|b| expr_pure_static(plan, b.expr, allow_local_item))
+        // Static markup cannot set even a literal scroll position.
+        && crate::plan::bindings(plan, &node).all(|b| {
+            !crate::projection::props::bound_offset(&b)
+                && expr_pure_static(plan, b.expr, allow_local_item)
+        })
         && children_static_pure(plan, Some(node_id), node.arm, allow_local_item)
 }
 

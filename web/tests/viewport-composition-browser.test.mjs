@@ -195,8 +195,78 @@ test('world and platform observations stay mounted alongside a declared fetch', 
   });
 }, 30000);
 
+for (const engine of ['chromium', 'firefox', 'webkit']) {
+  const check = async (page, url) => {
+    await page.goto(url);
+    const box = page.locator('#box');
+    const offsets = () => box.evaluate(node => [node.scrollLeft, node.scrollTop]);
+    const initial = await offsets();
+    await box.evaluate(node => node.scrollTo(46, 258));
+    await page.getByRole('button', {name:'Edit 0'}).click();
+    await page.getByText('Edit 1').waitFor();
+    expect([initial, await offsets()]).toEqual([[77, 132], [46, 258]]);
+  };
+  const box = `      scroll id="box" overflow="auto" width=200 height=80 scrollLeft=77 scrollTop=132:
+        row width=800 min-width=800 height=600:
+          text "Pages"`;
+  const edit = `  state count = 0
+  action edit:
+    count = count + 1`;
+  for (const large of [false, true]) test(`a passive scroller keeps the reader's position in ${engine} (large=${large})`, async () => {
+    // The first patch can skip passive rows at 48 nodes and wait for input at 24 KB.
+    let page = `component App:
+${edit}
+  view:
+    column:
+      button \`Edit \${count}\` press=edit
+${box}
+` + '      text "Pad"\n'.repeat(48);
+    if (large) page += `      text (count == 0 ? "Ready" : "${'x'.repeat(24000)}")\n`;
+    await publications(page, {}, check, {}, engine);
+  }, 60000);
+
+  test(`a text edit on a split route leaves the scroll box in place in ${engine}`, async () => {
+    await publications(`routes nav:
+  home "/" render=build
+    detail "/detail" render=request
+  notfound render=build
+component App:
+${edit}
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=\`\${top(nav).id}\` navigate=follow:
+${box}
+      if top(nav).name == "home":
+        button \`Edit \${count}\` press=edit
+        link "Detail" href="/detail"
+      else:
+        text "Detail"
+`, {}, check, {}, engine);
+  }, 60000);
+
+  for (const snapshot of [false, true]) test(`a page of links opens at its bound position in ${engine} (snapshot=${snapshot})`, async () => {
+    const manifest = snapshot ? {web:{url_states:['/', '/more'], snapshots:{}}} : {};
+    await publications(`routes nav:
+  home "/" render=build
+  more "/more" render=build
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column${snapshot ? '' : ' navigationKey="main" navigate=follow'}:
+      link "More" href="/more"
+${box}
+`, manifest, async (page, url) => {
+      await page.goto(url);
+      expect(await page.locator('#box').evaluate(n => [n.scrollLeft, n.scrollTop])).toEqual([77, 132]);
+    }, {}, engine);
+  }, 60000);
+}
+
 test('a new smooth scroller starts at its declared offsets, and later offsets slide together', async () => {
-  await publications(fixture('smooth-offset'), {}, async (page, url) => {
+  const source = fixture('smooth-offset') + '      text "Pad"\n'.repeat(48);
+  await publications(source, {}, async (page, url) => {
     page.setDefaultTimeout(5000);
     await page.goto(url);
     const press = id => page.evaluate(async id => {
@@ -206,6 +276,7 @@ test('a new smooth scroller starts at its declared offsets, and later offsets sl
       return [scrollLeft, scrollTop];
     }, id);
     const before = await page.getByTestId('pager').elementHandle();
+    expect(await before.evaluate(node => [node.scrollLeft, node.scrollTop])).toEqual([400, 300]);
     expect(await press('grow')).toEqual([400, 300]);
     expect(await before.evaluate(node => node.isConnected)).toBe(false);
     const [left, top] = await press('move');
