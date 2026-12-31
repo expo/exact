@@ -246,6 +246,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
             files.extend([
                 ("android/Recognition.kt".into(), include_str!("install/speech/Recognition.kt").into()),
                 ("android/AndroidManifest.xml".into(), include_str!("install/speech/AndroidManifest.xml").into()),
+                ("web/index.mjs".into(), include_str!("install/speech/index.mjs").into()),
             ]);
             files
         }

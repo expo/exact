@@ -66,7 +66,7 @@ fn half_a_step_goes_up_however_its_sum_was_rounded() {
 }
 
 #[test]
-fn an_outline_wound_twice_is_empty_by_the_even_odd_rule_alone() {
+fn each_rule_says_whether_an_outline_wound_twice_is_full() {
     let (outer, inner) = (
         outline(&[&square(0., 0., 3.)]),
         outline(&[&square(1., 1., 1.)]),
@@ -75,6 +75,7 @@ fn an_outline_wound_twice_is_empty_by_the_even_odd_rule_alone() {
     let middle = |rule| fill(&both, rule, ANYWHERE).unwrap().coverage[3..6].to_vec();
     assert_eq!(middle(Rule::NonZero), [255; 3]);
     assert_eq!(middle(Rule::EvenOdd), [255, 0, 255]);
+    assert_eq!(middle(Rule::AtLeast(2)), [0, 255, 0]);
 }
 
 fn random() -> impl FnMut() -> f64 {
@@ -103,7 +104,7 @@ fn crossing_outlines_cover_what_they_enclose() {
     }
     for points in shapes {
         let (corners, lines) = (points.len(), outline(&[&points]));
-        for rule in [Rule::NonZero, Rule::EvenOdd] {
+        for rule in [Rule::NonZero, Rule::EvenOdd, Rule::AtLeast(2)] {
             let mask = fill(&lines, rule, [0., 0., 9., 9.]).unwrap();
             for (i, &part) in mask.coverage.iter().enumerate() {
                 let x = mask.left + i as i32 % mask.width as i32;
@@ -117,6 +118,7 @@ fn crossing_outlines_cover_what_they_enclose() {
                     match rule {
                         Rule::NonZero => winding != 0,
                         Rule::EvenOdd => winding % 2 != 0,
+                        Rule::AtLeast(times) => winding.abs() >= times,
                     }
                 });
                 let (part, inside) = (f64::from(part) / 255., inside.count() as f64 / 1024.);

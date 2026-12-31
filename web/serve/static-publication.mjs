@@ -233,7 +233,7 @@ export function staticPublication(dist) {
   // A world whose build is not finished has only its marker.
   const worlds = [...files.keys()].some(file => /^worlds\/([0-9a-f]{64}\/worker\.mjs|ready\/[0-9a-f]{64}\.json)$/.test(file));
   if (localWorkers !== false && (localWorkers !== true || !worlds && (!holds('exact-pkg/local/')
-      || !holds('exact-app-modules/') && !holds('exact-pkg/barcode-scanner/')))) {
+      || !holds('exact-app-modules/') && !holds('exact-pkg/barcode-scanner/') && !holds('exact-pkg/image-decoder/')))) {
     throw Error('Invalid recorded local workers');
   }
   // The build records the policies of pages with server-driven views in a file of the site.

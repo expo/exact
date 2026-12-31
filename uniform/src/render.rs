@@ -84,16 +84,27 @@ impl Quad {
 }
 
 impl Image {
-    /// What enlarges it is in place of a hole's corners.
+    /// What enlarges it is in place of a hole's corners. A tinted one is drawn as the shadow inside a box
+    /// is, whose mask says too where nothing shows: here a cell is a pixel, and none repeats.
     fn quad(&self) -> Quad {
+        let corners = match (self.tint, self.enlarged) {
+            (Some(_), _) => {
+                let [width, height] = self.key.size;
+                Corners {
+                    x: [0.; 4],
+                    y: [1., 0., 0., (width + height * 4096) as f32],
+                }
+            }
+            (None, enlarged) => enlarged.map(|it| it.corners()).unwrap_or_default(),
+        };
         Quad {
             outer: self.shape,
             hole: Shape {
                 edges: [0.; 4],
-                corners: self.enlarged.map(|it| it.corners()).unwrap_or_default(),
+                corners,
             },
             group: self.group,
-            colour: [255; 4],
+            colour: self.tint.unwrap_or([255; 4]),
         }
     }
 }
