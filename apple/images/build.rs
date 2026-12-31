@@ -8,6 +8,7 @@ const CFGS: &[&str] = &[
     "exact_access_sets",
     "exact_advisory",
     "exact_app_calls",
+    "exact_backdrop_colour",
     "exact_apple_canvas",
     "exact_apple_markdown",
     "exact_apple_world",

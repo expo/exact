@@ -1,0 +1,15 @@
+source read() -> string:
+  url "https://fixture.example/read"
+source save() -> string:
+  method "POST"
+  url "https://fixture.example/save"
+component App:
+  resource item = read() else empty()
+  mutation saved as shape string
+  action save:
+    send saved = save()
+  view:
+    column:
+      button "Save" press=save testId="save"
+      text (match failure(item) { case some(f) => `${f.code}|${f.reason}|${f.message}`, case none => "" }) testId="read"
+      text (match failure(saved) { case some(f) => `${f.code}|${f.reason}|${f.message}`, case none => "" }) testId="write"

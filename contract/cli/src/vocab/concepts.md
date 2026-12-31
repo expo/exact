@@ -593,11 +593,10 @@ component App
         text "Set 2,500"
 ```
 
-- A number, string, bool or record of these, or an option or list of one. Changing a kept
-  record's fields starts it from its declared value. JSON over 256 KiB (web: 64 KiB) is not
-  saved (the log says so). Keep data that must survive in a source
-  (`contract vocab files-and-grants`). Only the root persists. A `reload` keeps
-  it; so does a drive with `--storage s1` (web: `--keep-storage` too).
+- Numbers, strings, bools, records, options and lists. Records read fields by name.
+  New fields use their default, `none` for options or `[]` for lists. Unreadable values
+  use the declared state. JSON over 256 KiB (web: 64 KiB) is not saved; the log says so.
+  A `reload` keeps it, as does a drive with `--storage s1` (web: `--keep-storage` too).
 - `forget units` in an action clears it.
 - `state open = false restore` keeps it with its window or tab; `forget` works there.
 
@@ -892,8 +891,8 @@ component App
 - For a status outside 200–299, a nonempty top-level string `reason` supplies both
   `code` and `reason`. Add `refusal "error"` to try `error` second, or a JSON Pointer such as
   `refusal "/error/code"` for a nested member. An `api` sets a default that a source can
-  override or clear with `refusal none`. Without a matching string, `code` is `"error"` and
-  `reason` is `""`.
+  override or clear with `refusal none`. Without a matching string, `reason` is `""`;
+  `code` is `"unknown"` for a mutation answered 502 or 504, otherwise `"error"`.
 - `live`, alone on a line, keeps a resource's answer up to date: Exact asks again about once a
   second, unseen unless the answer differs, and after each `send` over a declared source. Another
   `send` (a module's function, `app.ts`) asks only for what its mutation `refreshes`. A server that

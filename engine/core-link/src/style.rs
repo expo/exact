@@ -557,12 +557,14 @@ fn set(
             let matrix = match list {
                 Transform::Affine(list) => BoxMatrix::Affine(list.matrix().map(f32::to_bits)),
                 Transform::Tilt {
+                    about_x,
                     degrees,
                     perspective,
-                } => BoxMatrix::Tilt(
-                    degrees.to_bits(),
-                    perspective.map_or(0., |px| 1. / px.max(1.)).to_bits(),
-                ),
+                } => BoxMatrix::Tilt {
+                    about_x,
+                    degrees: degrees.to_bits(),
+                    inverse: perspective.map_or(0., |px| 1. / px.max(1.)).to_bits(),
+                },
             };
             Declaration::TransformList(
                 exact_core_plan::paint::BoxList {

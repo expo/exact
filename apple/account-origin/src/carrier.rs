@@ -21,7 +21,7 @@ pub struct Request {
     pub id: u64,
     pub picture: Option<exact_core_engine::Picture>,
     #[cfg(feature = "account-actor")]
-    pub peer: Option<std::net::SocketAddr>,
+    pub peers: Option<Arc<[std::net::SocketAddr]>>,
     #[cfg(feature = "account-actor")]
     pub stream: Option<(exact_auth_door::ActorBody, Box<dyn Send>)>,
     pub method: String,
@@ -323,7 +323,7 @@ impl TokenTransport for HostTransport {
             id: self.id,
             picture: None,
             #[cfg(feature = "account-actor")]
-            peer: None,
+            peers: None,
             #[cfg(feature = "account-actor")]
             stream: None,
             method: "POST".into(),
@@ -347,7 +347,7 @@ impl TokenTransport for HostTransport {
                 id: self.id + 1,
                 picture: None,
                 #[cfg(feature = "account-actor")]
-                peer: None,
+                peers: None,
                 #[cfg(feature = "account-actor")]
                 stream: None,
                 method: "GET".into(),

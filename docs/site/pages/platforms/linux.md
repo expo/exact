@@ -139,6 +139,7 @@ component App:
 - `exact check linux` refuses `ratechange` and every `controls` value except the literal `false`. Put Play, Pause and the speed on buttons that change `paused` and `playbackRate`.
 - A video hears `play`, `playing`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`. `fastSeek` and `currentTime` move it.
 - An app with a game or a drawing of its own Rust plays no video.
+- [`-exact-video-cuts`](#preview-a-list-of-cuts) joins several parts of one file.
 
 The app needs presenters with the `videos` feature, which need the development files of GStreamer. Install the core presenters again with it:
 
@@ -185,6 +186,29 @@ sudo apt install gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.
 ```
 
 Without `gstreamer1.0-libav`, GStreamer can choose OpenH264, which leaves out the last frame of a part. `ended` then comes half a second late.
+
+### Preview a list of cuts
+
+`-exact-video-cuts` plays several parts of one file as if they were one film, with no gap in the picture or the sound. This preview plays seconds 1–5 and 7–10. Trim shortens the second cut, and the new preview goes on close to where the old one was:
+
+```contract
+component App:
+  state cuts = "1:5,7:10"
+  state at = 0
+  state from = 0
+  action tick(second: number):
+    at = second
+  action trim:
+    from = at
+    cuts = "1:5,7:9"
+  view:
+    column:
+      video "assets/character.mp4" -exact-video-cuts=cuts currentTime=from autoplay=true timeupdate=tick width=320 height=180
+      button "Trim" press=trim
+      text `${at} s`
+```
+
+[Play video and audio](../../../@main/modules/BUILTINS.md#play-video-and-audio) has the rules for a list. On Linux the video must be a file of the app, written as a literal `src` or a choice of literals. `exact check linux` refuses a web address or a file named by data.
 
 ### Play a stream
 

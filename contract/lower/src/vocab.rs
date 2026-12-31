@@ -233,9 +233,9 @@ pub const COMPILE_ATTRS: &[CompileAttr] = &[
     },
     CompileAttr {
         name: crate::dataset::PAN_START,
-        accepts: r#""auto", or a side (left, right, top, bottom, inline-start, inline-end) and a positive length in px such as "inline-start 20px"; a literal or a choice between literals"#,
-        only: "an element with `pan` and no `gesture` on web, iOS, macOS or Android",
-        note: "The pan starts only if the finger or mouse lands inside the element's box, within that distance of that side. A drag that starts elsewhere calls none of its handlers and is left to a `pan` around the element. A pan that has started continues anywhere. With auto, the default, it can start at any point.",
+        accepts: r#""auto", "none", or a side (left, right, top, bottom, inline-start, inline-end) and a positive length in px such as "inline-start 20px"; a literal or a choice between literals"#,
+        only: "an element with `pan` and no `gesture` on web, iOS, macOS or Android. Use `none` on a layout box (such as a `row` or `column`), button or link inside it",
+        note: "The pan starts only if the finger or mouse lands inside the element's box, within that distance of that side. A drag that starts elsewhere calls none of its handlers and is left to a `pan` around the element. A pan that has started continues anywhere. With auto, the default, it can start at any point. A drag that starts on an element with none starts no `pan` around that element.",
     },
     CompileAttr {
         name: crate::dataset::FRAME_SIZING,
@@ -394,7 +394,7 @@ pub fn collection_edge_refusal(event: &str) -> String {
 
 /// What `transform` is on a box (LLP 1055.000 D5), printed by `contract
 /// vocab` and, with a clause naming the value's own fault, as the refusal.
-pub const BOX_TRANSFORM_REFUSAL: &str = "`transform` on a box is `none` or CSS's list of at most 8 2D functions, applied after the box's `translate`, `rotate` and `scale`: `translate`, `translateX`, `translateY`, `scale`, `scaleX`, `scaleY`, `rotate`, `skew`, `skewX`, `skewY` and `matrix`, in any order, as a literal or a choice between literals. Lengths take `px`, angles `deg`, `rad`, `grad` or `turn`, and commas separate arguments. A list of `translate`, `rotate` and `scale`, each at most once and in that order, is those properties (`transform=\"translate(0px, 25px)\"` is `translate=\"0px 25px\"`) and draws on every host. In `keyframes` it plays as those properties where nothing else transforms the box. The web, iOS, macOS, Android canvas boxes and Linux draw other 2D lists at rest, in `keyframes` and in transitions. On the web, iOS and macOS, a `row`, `column` or `box` can also choose between `none` and literal Y turns, as in `rotateY(6deg)` or `perspective(800px) rotateY(6deg)`";
+pub const BOX_TRANSFORM_REFUSAL: &str = "`transform` on a box is `none` or CSS's list of at most 8 2D functions, applied after the box's `translate`, `rotate` and `scale`: `translate`, `translateX`, `translateY`, `scale`, `scaleX`, `scaleY`, `rotate`, `skew`, `skewX`, `skewY` and `matrix`, in any order, as a literal or a choice between literals. Lengths take `px`, angles `deg`, `rad`, `grad` or `turn`, and commas separate arguments. A list of `translate`, `rotate` and `scale`, each at most once and in that order, is those properties (`transform=\"translate(0px, 25px)\"` is `translate=\"0px 25px\"`) and draws on every host. In `keyframes` it plays as those properties where nothing else transforms the box. The web, iOS, macOS, Android canvas boxes and Linux draw other 2D lists at rest, in `keyframes` and in transitions. On the web, iOS and macOS, a `row`, `column` or `box` can also choose between `none` and literal turns about X or Y, as in `rotateX(6deg)` or `perspective(800px) rotateY(6deg)`";
 
 /// Shared by the tag and attribute lookups (LLP 1115.000 D15).
 macro_rules! button_default {

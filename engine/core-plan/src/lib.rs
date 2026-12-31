@@ -1057,6 +1057,10 @@ impl Links {
             if key == "table.send_keys" {
                 return Some(Lower::Metadata);
             }
+            #[cfg(exact_skipped_lists)]
+            if key == "table.skipped_lists" {
+                return Some(Lower::Metadata);
+            }
             #[cfg(exact_time_zones)]
             if key == "table.time_zones" {
                 return Some(Lower::Metadata);

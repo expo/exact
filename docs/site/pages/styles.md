@@ -797,7 +797,7 @@ A part block styles a piece of an element that has no element of its own. Write 
 
 | Part | On | Rows |
 | --- | --- | --- |
-| `::placeholder` | A text field, not `input type="color"` | `color`, and `font-size` on the web |
+| `::placeholder` | A text field, not `input type="color"` | `color`, and `font-size` on the web and Android inputs |
 | `::selection` | Text | `color`, `background-color` |
 | `::slider-track`, `::slider-fill` | `input type="range"` | `background-color`, and the track's `height` |
 | `::slider-thumb` | `input type="range"` | `width`, `background-color`, `box-shadow`, and a `transition` of `box-shadow`. `:hover::slider-thumb` and `:active::slider-thumb` take `box-shadow`. |
@@ -826,7 +826,20 @@ A placeholder colour can follow state, such as `color=(invalid ? "#bc002d" : "#6
 
 This app passes `exact check` on the web, iOS, Android and macOS. Linux refuses `::selection`.
 
-On the web, set `font-size` in `::placeholder` on an `input` or `textarea`, directly or in a shared `style`. Use `font-size=16` to keep the hint at 16px while the entered text follows the reader’s body size. A relative size such as `"0.875rem"` or a text style such as `"-exact-footnote"` lets the hint scale too.
+On Android and the web, give a search hint a fixed size while the entered text follows the reader’s body size. Android accepts whole sizes from 1 to 127 on single-line text inputs, in density-independent pixels. Omit the size to use the editor’s font size.
+
+```contract
+component App:
+  state query = ""
+  action change(value: string):
+    query = value
+  view:
+    input value=query input=change placeholder="Search by title or author" aria-label="Search" font="-exact-body":
+      ::placeholder:
+        font-size=16
+```
+
+On the web, set `font-size` in `::placeholder` on an `input` or `textarea`, directly or in a shared `style`. A relative size such as `"0.875rem"` or a text style such as `"-exact-footnote"` lets the hint scale too.
 
 Use a length token with one value across app modes and platforms. A choice on the field can mix a number and a token, as in `font-size=(small ? 14 : "regular")`. If a shared style sets the hint size, `class=(small ? Compact : none)` restores the editor’s size when `small` is false. This button changes only the hint.
 
@@ -852,7 +865,7 @@ component App:
 
 | Part | Web | iOS | macOS | Android | Linux |
 | --- | --- | --- | --- | --- | --- |
-| `::placeholder` | Colour and size | Colour | Colour | Colour | Colour |
+| `::placeholder` | Colour and size | Colour | Colour | Colour and fixed input size | Colour |
 | `::selection` | Yes | Not yet | Not yet | Not yet | Refused |
 | `::slider-*` | Yes | Not yet | Not yet | All but `box-shadow` and `transition` | Refused |
 | `::backdrop` | Yes | Painted panels | Panel previews | Yes | The colour |
@@ -877,11 +890,20 @@ component App:
   view:
     column:
       button "Open" press=show
-      dialog id="editor" class=Editor aria-label="Edit draft" background-color="#ffffff":
-        input aria-label="Draft"
+      dialog id="editor" class=Editor aria-label="Edit draft" background-color="light-dark(#eeeeee, #111111)" width="14rem" min-height="10rem" padding=16:
+        input aria-label="Draft" placeholder="Draft"
+        button "Done" command="close" commandfor="editor"
 ```
 
 The backdrop follows the dialog’s colour scheme. Switching to dark changes the tint from 40% to 60% black while the field keeps focus and its draft. Set `color-scheme="dark"` on the dialog to keep the darker tint in both schemes.
+
+To match a system colour, replace the `background-color` line above with a platform colour or a token that names one.
+
+```text
+background-color="-exact-platform-color(ios systemTealColor, macos controlAccentColor, light-dark(#30b0c7, #40c8e0))"
+```
+
+The iOS panel uses the system teal. The macOS panel preview follows the system accent. Both update while the dialog stays open. The final pair supplies the colour on other hosts and when a named asset is missing. These colours are opaque. Use a translucent pair as in the first example to keep the page visible.
 
 On native hosts, open the dialog with `showModal()` or `command="show-modal"`.
 

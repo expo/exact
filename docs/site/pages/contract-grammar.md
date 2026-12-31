@@ -151,7 +151,7 @@ With `by platform` at the end of the line, a build for iOS reads `parts.ios.cont
 
 ```text
 type          = "type" NAME "=" "{" member-field { ( "," | ";" | NL ) member-field } [ "," ] "}" ;
-member-field  = NAME ":" type-expr [ where ] [ "=" field-default ] ;
+member-field  = NAME ":" type-expr [ where ] [ "skip" "invalid" ] [ "=" field-default ] ;
 field-default = [ "-" ] NUMBER | STRING | "true" | "false" | "none" | "[" "]" ;
 variant-field = NAME ":" type-expr ;
 enum          = "enum" NAME "=" ( cases | strings ) ;
@@ -238,10 +238,11 @@ A declaration in a component hides file-level `data` of the same name only in th
 ```text
 source      = "source" NAME "(" [ params ] ")"
               ( "->" type-expr | "as" ( "shape" type-expr | "remote" "X3RS" ) )
+              [ "skip" "invalid" ]
               block(source-line) ;
 api         = "api" NAME block( source-line | endpoint ) ;
 endpoint    = "source" NAME "(" [ params ] ")" ( "->" type-expr | "as" "shape" type-expr )
-              [ block( verb-line | source-line ) ] ;
+              [ "skip" "invalid" ] [ block( verb-line | source-line ) ] ;
 verb-line   = ( "get" | "post" | "patch" | "put" | "delete" ) STRING NL ;
 source-line = ( "url" STRING
               | "socket" NAME
@@ -1810,7 +1811,7 @@ Linux refuses the `::slider-track` in this example. Android draws the track 6 px
 
 | Part | Element | Rows | Hosts |
 | --- | --- | --- | --- |
-| `::placeholder` | `input`, `textarea` | `color`, `font-size` | Colour on all six, size on the web |
+| `::placeholder` | `input`, `textarea` | `color`, `font-size` | Colour on all six, size on the web and fixed sizes on Android text inputs |
 | `::selection` | A field, `text`, or a container | `color`, `background-color` | Web, iOS, macOS, Android (Android draws the selection of a `text` in the platform's color) |
 | `::backdrop` | `dialog` | `background-color`, `backdrop-filter` | Web, iOS painted panels, macOS panel previews, Android, Windows and Linux (colour only on Linux) |
 | `::slider-track` | A range `input` | `height`, `background-color` | Web, iOS, macOS, Android |
@@ -2179,7 +2180,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | --- | --- | --- | --- | --- |
 | `close`, `cancel` | `dialog` | | | All six |
 | `close` | `iframe` | | | macOS, Windows and Linux with a local document, `sandbox="allow-scripts"` and a `message` handler. Windows and Linux also with `navigate` in place of `message`. |
-| `toggle` | An element with `popover` | | `ToggleEvent` | Web, macOS |
+| `toggle` | An element with `popover` | | `ToggleEvent` | Web, macOS, Windows |
 | `toggle` | A `details` with `open` | | `ToggleEvent` | All five, Windows |
 | `toggle` | An `input type="search"` in a [route's `header`](navigation.md#put-controls-beside-the-search-field) | | `ToggleEvent` | iOS |
 | `toggle` | A row or card [with `delete`](interactions.md#know-when-a-row-shows-delete) | | `ToggleEvent` | iOS, Android, macOS |
@@ -3020,8 +3021,8 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `showModal(id)`, `close(id)` | Opens and closes a `dialog`. On iOS, `close(id)` also [ends the search](navigation.md#put-controls-beside-the-search-field) of a route's `header`. For a search field outside a `header`, or on any other host, use `blur()`. | All five, Windows |
-| `showPopover(id[, source=])`, `hidePopover(id)` | Opens and closes a popover. `source` is the ID of the element it opens beside. | Web, iOS, macOS |
-| `togglePopover(id[, source=])` | Opens a closed popover, or closes an open one. | Web, iOS, macOS |
+| `showPopover(id[, source=])`, `hidePopover(id)` | Opens and closes a popover. `source` is the ID of the element it opens beside. | Web, iOS, macOS, Windows |
+| `togglePopover(id[, source=])` | Opens a closed popover, or closes an open one. | Web, iOS, macOS, Windows |
 | `showPopover(id, source=, sourceRect=)`, `togglePopover(id, source=, sourceRect=)` | Points at a [rectangle in the source](interactions.md#popovers). Pass a `DOMRect` in points from the view's top left. | iOS, iPadOS, macOS |
 | `showPopover(id, source=, selectionStart=, selectionEnd=)` | Points at [words in a plain text field](interactions.md#popovers). Pass UTF-16 offsets. | iOS, iPadOS, macOS |
 | `openWindow(location[, reuse=])` | Opens a route in a window. It needs `routes`. | All five |

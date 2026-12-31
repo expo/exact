@@ -1668,6 +1668,22 @@ unknown field `…` on `redirect`
 a computed `…` in a call's style is a number; write a percentage or a keyword as a literal, or choose between literals: `cond ? "100%" : "50%"`
 ```
 
+### `syntax-skip-invalid`
+
+```contract
+type Post = { id: string skip invalid }
+source posts() -> Post[]:
+  url "https://a.test/posts"
+component App:
+  resource posts = posts() as shape Post[]
+  view:
+    text posts.length.toString()
+```
+
+```text
+1:26 [syntax-skip-invalid] `skip invalid` leaves items out of a list. Write it after a list type, as in `Post[] skip invalid`
+```
+
 ### `syntax-slashdash-placement`
 
 ```contract
@@ -6936,6 +6952,12 @@ the rows of `…` come from `…`; write to an origin collection
 
 ```text
 field `…` of shape `…` is `…`, which served collection `…` (at …) cannot hold: a served row holds a string, number or bool, or an option of one, in each field; an enum, an id, a nested record or a list is later work
+```
+
+### `lower-collection-skip-invalid`
+
+```text
+remove `skip invalid` from `source …()`: a collection deletes the stored rows that its reply leaves out
 ```
 
 ### `lower-collection-source`

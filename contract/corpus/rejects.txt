@@ -3378,6 +3378,15 @@ component Info:
   view:
     text "Info"
 ---
+== syntax-skip-invalid
+type Post = { id: string skip invalid }
+source posts() -> Post[]:
+  url "https://a.test/posts"
+component App:
+  resource posts = posts() as shape Post[]
+  view:
+    text posts.length.toString()
+---
 == syntax-slashdash-placement
 component A:
   derive x = 1 + /- 2

@@ -139,6 +139,8 @@ fn a_saved_plan_is_refused_for_the_looks_its_source_is() {
         ))
     };
     for (source, refused) in [
+        (app(r#"box transform="perspective(600px) rotateX(60deg)""#), "android linux windows"),
+        (app(r#"row transform=(on ? "rotateX(45deg)" : "perspective(800px) rotateY(-6deg)")"#), "android linux windows"),
         (app(r#"row transform=(on ? "rotateY(0.25turn)" : none)"#), "android linux windows"),
         (app(r#"box transform=(`${on}` == "rotateY(6deg)" ? "none" : "skewX(5deg)")"#), ""),
         (app(r#"box transform="rotateY(6deg)""#), "android linux windows"),
@@ -198,8 +200,12 @@ fn a_saved_backdrop_colour_is_not_read_from_the_data_of_the_app() {
 }
 
 #[test]
-fn y_turns_are_literal_box_choices() {
+fn tilts_are_literal_box_choices() {
     for view in [
+        r#"box transform="rotateX(5deg) rotateY(6deg)""#,
+        r#"box transform="rotateX(6deg)" transition="all 1s""#,
+        r#"svg transform="rotateX(6deg)""#,
+        r#"text "Tilt" transform="rotateX(5deg)""#,
         r#"view transform="rotateY(5deg)""#,
         r#"button "Tilt" transform="rotateY(5deg)""#,
         r#"svg transform="rotateY(5deg)""#,
@@ -291,6 +297,10 @@ fn ios_keeps_a_tilt_inside_the_box_a_gesture_moves() {
             Some("transformDragFor"),
         ),
         (
+            r#"row gesture="swipe(both, knee=64)" transform="rotateX(6deg)""#,
+            Some("gesture"),
+        ),
+        (
             r#"row gesture="swipe(both, knee=64)" transform="rotateY(6deg)""#,
             Some("gesture"),
         ),
@@ -320,7 +330,7 @@ fn ios_keeps_a_tilt_inside_the_box_a_gesture_moves() {
                 let errors = result.unwrap_err();
                 assert!(
                     errors.iter().any(|e| e.id == "lower-attr-value"
-                        && ["rotateY", owner, "inside"]
+                        && ["rotateX", "rotateY", owner, "inside"]
                             .iter()
                             .all(|name| e.message.contains(name))),
                     "{errors:?}"

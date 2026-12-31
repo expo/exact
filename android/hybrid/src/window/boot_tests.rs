@@ -1011,7 +1011,7 @@ component Options(shown: bool, setShown: action(bool)):
 }
 
 #[test]
-fn a_record_edited_through_a_binding_returns_only_under_the_same_fields() {
+fn a_record_edited_through_a_binding_returns_by_field_name() {
     let source = r#"type Game = { title: string, by: string }
 component App:
   state last = Game(title="none", by="nobody") persist
@@ -1037,7 +1037,7 @@ component Edit(shown: Game, setShown: action(Game)):
     let moved = open(&source.replace("title: string, by: string", "by: string, title: string"));
     assert_eq!(
         moved.engine().slot_by_name("last"),
-        Some(&game("nobody", "none"))
+        Some(&game("me", "one"))
     );
 }
 

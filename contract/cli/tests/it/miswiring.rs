@@ -508,6 +508,7 @@ fn a_replace_the_router_refuses_at_launch_is_named_with_its_repair() {
         // pushed before the press.
         ("a split", beside("            list\n              text \"Rows\"\n")),
         ("an outlet", outlet("")),
+        ("an outlet whose launch screen has a second route", outlet("\n  welcomeAgain \"/again\" Welcome")),
         ("an outlet with a guarded launch screen", outlet("\n    when ready else redirect habits")),
         ("a task that is refused", first_screen(LEAVE, WELCOME).replace("  action begin\n", "  task t mount\n    after(1, resume)\n  action resume\n    if welcomed\n      nav = replace(nav, path(\"habits\"))\n  action begin\n")),
     ] {

@@ -971,6 +971,10 @@ impl<
                     if let Some(dialogs) = &mut self.dialogs {
                         dialogs.closed.clear();
                     }
+                    #[cfg(feature = "status-item")]
+                    if self.tell_popovers()? {
+                        continue;
+                    }
                 }
                 let gone = |focus: u32| self.snapshot.item(focus).is_none();
                 if self.focus.is_some_and(gone) {

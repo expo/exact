@@ -985,6 +985,12 @@ impl IbexEngine {
         let gate = self.open_gate(target, export, false);
         let reply = self.invoke(exports, export, args_source, signature, refuse_shape, turn);
         drop(gate);
+        #[cfg(exact_skipped_lists)]
+        if let Some(shape) = signature.and_then(|signature| signature.result.as_ref()) {
+            for line in shape.take_skipped() {
+                host_state.borrow_mut().warn(&line);
+            }
+        }
         self.finish_turn();
         let outcome = reply.map(|reply| self.outcome(reply, &host_state));
         self.screened(outcome, |o| (&o.value_bytes, &o.console_lines))
