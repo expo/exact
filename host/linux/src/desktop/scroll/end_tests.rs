@@ -395,6 +395,51 @@ fn seeded_an_empty_list_that_follows_its_end_fills_there() {
     );
 }
 
+/// A frame that leaves the list as it is must not stop a scroll that has just left the end.
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_an_unrelated_frame_leaves_the_start_of_a_scroll_alone() {
+    let page = r#"component App
+  state first = 0
+  state ticks = 0
+  action slide
+    first = first + 5
+  action tick
+    ticks = ticks + 1
+  view
+    column width=300
+      row
+        button "Slide" press=slide
+        button "Tick" press=tick
+      text `Ticks ${ticks}`
+      list id="log" virtualized=true listStyle="none" height=120 estimated-item-height=30 scroll-start="end" scrollFollowEnd=true
+        for i in range(100) key=i + first
+          row height=30
+            text `Line ${i + first}`
+"#;
+    in_window(
+        "scroll::end_tests::seeded_an_unrelated_frame_leaves_the_start_of_a_scroll_alone",
+        contract::compile(page).unwrap(),
+        async {
+            let hand = Hand::opened("Line 99").await;
+            let port = port_of(&hand, "Line 99");
+            rests(&hand, &port, "Line 99", 90).await;
+            let axis = port.vadjustment();
+            let begun = axis.value() - 0.5;
+            axis.set_value(begun);
+            press(&hand, "Tick");
+            hand.shows("Ticks 1").await;
+            assert_eq!(axis.value(), begun);
+            // At the end, the list also follows when as many rows leave the start as arrive.
+            axis.set_value(axis.upper());
+            press(&hand, "Slide");
+            hand.shows("Line 104").await;
+            rests(&hand, &port, "Line 104", 90).await;
+            hand.0.close();
+        },
+    );
+}
+
 /// Nothing in this page reads the offset of a scroll.
 #[test]
 #[ignore = "requires an isolated X11 display with xdotool"]

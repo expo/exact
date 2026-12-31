@@ -730,18 +730,31 @@ fn a_list_follows_its_end_past_rows_that_it_has_not_shown() {
 #[test]
 fn a_sideways_scroll_that_nothing_reads_opens_at_its_end() {
     let page = r#"component App:
+  state count = 10
+  action set(n: number):
+    count = n
   view:
     column width=390:
+      row:
+        button "Few" press=set(2) testId="few"
+        button "Twelve" press=set(12) testId="twelve"
       scroll overflow-x="scroll" overflow-y="hidden" scroll-start="end" direction="DIRECTION" width=300 height=60:
         row:
-          for i in range(10) key=i:
+          for i in range(count) key=i:
             button `Week ${i}` testId=`week-${i}` width=100 height=40 flex-shrink=0
 "#;
     for (direction, x) in [("ltr", 200), ("rtl", 0)] {
-        let display = open(&page.replace("DIRECTION", direction));
-        let node = display.host.find("week-9").unwrap();
-        let shown = display.host.presented().unwrap();
-        let week = shown.controls.iter().find(|c| c.node == node).unwrap();
-        assert_eq!(week.rect.x, x, "{direction}");
+        let mut display = open(&page.replace("DIRECTION", direction));
+        let place = |display: &Display<Standard>, week: &str| {
+            let node = display.host.find(week).unwrap();
+            let shown = display.host.presented().unwrap();
+            let week = shown.controls.iter().find(|c| c.node == node).unwrap();
+            week.rect.x
+        };
+        assert_eq!(place(&display, "week-9"), x, "{direction}");
+        // Content that fits and then outgrows the box opens at its new end.
+        click(&mut display, "few");
+        click(&mut display, "twelve");
+        assert_eq!(place(&display, "week-11"), x, "{direction}");
     }
 }

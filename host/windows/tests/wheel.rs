@@ -408,6 +408,19 @@ fn a_display_that_does_not_scroll_sideways_refuses_a_strip() {
     assert!(message.contains("does not scroll sideways"), "{message}");
 }
 
+#[cfg(not(feature = "shell"))]
+#[test]
+fn a_display_that_does_not_scroll_sideways_refuses_a_scroll_that_opens_at_its_end() {
+    let page = r#"component App
+  view
+    scroll overflow-x="scroll" overflow-y="hidden" scroll-start="end" width=100 height=60
+      text "Week" width=300
+"#;
+    let refused = Display::boot(contract::compile(page).unwrap(), (180, 120), 96);
+    let message = refused.err().expect("a refusal");
+    assert!(message.contains("remove scroll-start"), "{message}");
+}
+
 #[test]
 fn a_list_draws_its_end_in_the_first_frame() {
     let end = r#"list scroll-start="end" scrollFollowEnd=true virtualized"#;

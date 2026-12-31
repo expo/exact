@@ -460,15 +460,24 @@ impl Scroll {
     }
 
     /// Where the axis goes with content that ends at `end`, or none if it stays. Its values count
-    /// from the left, so leftward content ends at 0.
-    fn next_end(&self, port: &worker::Port, axis: &Adjustment, end: f64) -> Option<f64> {
+    /// from the left, so leftward content ends at 0. A list follows its end only when that or its
+    /// rows moved (`shifted`). Any other frame would stop a scroll that has just left the end.
+    fn next_end(
+        &self,
+        port: &worker::Port,
+        axis: &Adjustment,
+        end: f64,
+        shifted: bool,
+    ) -> Option<f64> {
         let old = self.rows.end.replace(Some(end));
         let opens = port.end.opens
             && match port.rows {
                 Some(_) => !self.rows.opened.replace(true),
                 None => old.unwrap_or(0.) <= 0. && end > 0.,
             };
-        let follows = port.end.follows && old.is_some_and(|old| old - axis.value() < 1.);
+        let follows = port.end.follows
+            && (shifted || old != Some(end))
+            && old.is_some_and(|old| old - axis.value() < 1.);
         let end = if port.across && port.leftward {
             0.
         } else {
@@ -506,11 +515,13 @@ impl Scroll {
             (self.window.vadjustment(), port.extent.1)
         };
         let page = f64::from(port.end.page);
-        let end = self.next_end(port, &axis, (f64::from(extent) - page).max(0.));
         self.rows.local.set(false);
         self.rows.joins_press.set(port.joins_press);
         let next = port.rows.as_deref().copied();
         let old = self.rows.bounds.replace(next);
+        let shifted = old.map(|rows| rows.shift) != next.map(|rows| rows.shift);
+        let end = (f64::from(extent) - page).max(0.);
+        let end = self.next_end(port, &axis, end, shifted);
         if let Some(end) = end {
             if let Some(view) = self.window.child().and_downcast::<Viewport>() {
                 stop_kinetic(&view);
