@@ -200,6 +200,13 @@ impl Calls for Standard {
         }
     }
 
+    #[cfg(feature = "reminders")]
+    fn begin(&mut self, opener: exact_windows::modules::Opener) {
+        if let Some(modules) = &mut self.modules {
+            modules.begin(opener);
+        }
+    }
+
     #[cfg(any(feature = "reminders", feature = "taskbar-badge"))]
     fn flush_reminders(&mut self) {
         if let Some(modules) = &mut self.modules {
