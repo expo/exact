@@ -14,9 +14,22 @@ fn part(from: &str, to: &str) -> &'static str {
 /// The release editor with the setting above its sign-in.
 fn world() -> World {
     let mut world = World::local();
-    let calls = part("  resource login", "  action add:").replace("saved", "setting");
+    let mut calls = part("  resource login", "  action add:").replace("saved", "setting");
+    calls.push_str(
+        r#"  state later = false
+  mutation settings as shape bool
+  action schedule:
+    later = true
+  task timer when later:
+    after(60000, review)
+  action review:
+    later = false
+    send settings = openLoginItemSettings()
+"#,
+    );
     let shown = part("      if current(login):", "      button \"Add a note\"")
         .replace("press=toggle", "press=toggle testId=\"toggle\"");
+    let shown = shown + "      button \"Later\" press=schedule testId=\"later\"\n";
     let mut source = support::source(world.port, true);
     for (at, added) in [
         ("  action typeDraft(v: string):", calls),
@@ -29,7 +42,7 @@ fn world() -> World {
     let entry = dir.path().join("app.contract");
     std::fs::write(
         &entry,
-        part("use loginItem", "type Note").to_owned() + &source,
+        part("use loginItem", "type Note").replace("use ", "use openLoginItemSettings, ") + &source,
     )
     .unwrap();
     let manifest = support::root().join("apps/notes/release/app.json");
@@ -52,8 +65,22 @@ fn world() -> World {
 type Started = (u64, String, bool);
 
 impl App {
+    fn show_login_setting(&mut self) -> u64 {
+        let stream = self.begun(A, "loginItem", false);
+        assert!(self
+            .origin
+            .perform(stream, Operation::Sample(&setting("notRegistered"))));
+        self.settle();
+        stream
+    }
+
     fn started(&mut self, id: u64, activated: bool) -> Vec<Started> {
-        let taken = self.origin.take(self.views[&id], activated);
+        let released = if activated {
+            crate::modules::input_tickets(self.engine(id)).to_vec()
+        } else {
+            Vec::new()
+        };
+        let taken = self.origin.take(self.views[&id], &released);
         taken
             .into_iter()
             .filter_map(|notice| match notice {
@@ -151,10 +178,7 @@ fn each_window_has_the_login_setting_before_during_and_after_an_account() {
 fn a_press_keeps_its_call_while_another_process_holds_the_login() {
     let world = world();
     let mut app = App::launch(&world);
-    let stream = app.begun(A, "loginItem", false);
-    let sample = setting("notRegistered");
-    assert!(app.origin.perform(stream, Operation::Sample(&sample)));
-    app.settle();
+    app.show_login_setting();
     let backend = world.backend();
     let lease = exact_secrets::LeasedBackend::lease(&backend).unwrap();
     post(app.engine(A), "toggle", None);
@@ -164,4 +188,105 @@ fn a_press_keeps_its_call_while_another_process_holds_the_login() {
     drop(lease);
     app.settle();
     app.begun(A, "setLoginItem", true);
+}
+
+#[test]
+fn a_press_does_not_authorize_an_earlier_timer_in_the_same_window() {
+    let world = world();
+    let mut app = App::launch(&world);
+    app.show_login_setting();
+    app.press(A, "later");
+    let at = app.engine(A).timer_deadline().unwrap().0;
+    app.engine(A).clock_to(at);
+    post(app.engine(A), "toggle", None);
+    assert!(app.started(A, true).is_empty());
+    app.settle();
+    let calls = app.started(A, false);
+    let calls: Vec<_> = calls
+        .into_iter()
+        .map(|(_, name, active)| (name, active))
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            ("openLoginItemSettings".into(), false),
+            ("setLoginItem".into(), true)
+        ]
+    );
+}
+
+#[test]
+fn closing_a_window_drops_its_module_notices() {
+    let world = world();
+    let mut app = App::launch(&world);
+    let stream = app.show_login_setting();
+    post(app.engine(A), "toggle", None);
+    app.started(A, true);
+    app.settle();
+    app.close(A);
+    app.begun(B, "loginItem", false);
+    assert!(!app.origin.perform(stream, Operation::Live));
+    assert!(app.origin.providers.no_pending_notices());
+}
+
+#[test]
+fn only_appkit_passes_the_press_through_the_account_view() {
+    use crate::view::modules::exact_origin_modules_take;
+    use exact_engine_api::{Answered, Question, Verdict};
+    use exact_scene::{Acknowledgement, Target};
+    use std::ptr::NonNull;
+
+    unsafe extern "C" fn receive(
+        context: *mut c_void,
+        _: u64,
+        _: u64,
+        _: u64,
+        _: u64,
+        gesture: bool,
+        _: u32,
+        _: u32,
+        _: *const u8,
+        _: usize,
+        _: *const u8,
+        _: usize,
+    ) {
+        (*context.cast::<Vec<bool>>()).push(gesture);
+    }
+    extern "C" fn cancel(_: *mut c_void, _: u64) {}
+
+    let world = world();
+    let mut app = App::launch(&world);
+    let stream = app.begun(A, "loginItem", false);
+    assert!(app
+        .origin
+        .perform(stream, Operation::Sample(&setting("notRegistered"))));
+    let engine = app.engine(A);
+    let shown = engine.take_revision().unwrap().unwrap().header;
+    let ack = Acknowledgement::new(shown.session, shown.revision, shown.generation);
+    assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+    let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find {
+        test_id: "toggle".into(),
+    }) else {
+        panic!("the setting is missing");
+    };
+    let target = Target {
+        node,
+        revision: shown.revision,
+        generation: engine.engine().node_generation(node).unwrap(),
+    };
+    let mut gestures = Vec::<bool>::new();
+    let context = std::ptr::from_mut(&mut gestures).cast();
+    // Each view borrows the origin only until the host frees it.
+    unsafe {
+        let view = AccountOrigin::view_in(NonNull::from(&mut app.origin), A);
+        assert!(crate::exact_account_view_press(view, &target));
+        assert!(exact_account_view_run(view));
+        exact_origin_modules_take(view, context, true, receive, cancel);
+        exact_account_view_free(view);
+        app.settle();
+        let view = AccountOrigin::view_in(NonNull::from(&mut app.origin), A);
+        exact_origin_modules_take(view, context, false, receive, cancel);
+        exact_account_view_free(view);
+    }
+    assert_eq!(gestures, [cfg!(exact_host_appkit)]);
 }

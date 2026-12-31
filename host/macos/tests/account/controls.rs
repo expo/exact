@@ -77,13 +77,18 @@ fn with_login_setting(app: tempfile::TempDir) -> tempfile::TempDir {
     app
 }
 
-#[test]
-fn a_collection_links_the_login_setting() {
+fn login_notes() -> tempfile::TempDir {
     let notes = tempfile::tempdir().unwrap();
     let from = root().join("modules/packages/login-item/tests/notes");
     for name in ["app.contract", "app.json"] {
         fs::copy(from.join(name), notes.path().join(name)).unwrap();
     }
+    notes
+}
+
+#[test]
+fn a_collection_links_the_login_setting() {
+    let notes = login_notes();
     let account = with_login_setting(account_app("controls"));
     for app in [&notes, &account] {
         let presented = compile_presented_app(app.path(), None, false).unwrap();
@@ -100,7 +105,98 @@ fn a_collection_links_the_login_setting() {
             assert_eq!(swift.matches(&alias).count(), 1, "{op}");
         }
         assert!(!header.contains("exact_app_modules_"));
+        assert!(!header.contains("exact_origin_modules_retire"));
     }
+}
+
+#[test]
+fn a_login_setting_does_not_admit_other_providers() {
+    let notes = login_notes();
+    let dir = notes.path();
+    let manifest = dir.join("app.json");
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    let entry = dir.join("app.contract");
+    let source = fs::read_to_string(&entry).unwrap();
+    let module = dir.join("modules/one");
+    fs::create_dir_all(module.join("macos")).unwrap();
+    fs::write(
+        module.join("module.contract"),
+        "module:\n  read status() -> string\n",
+    )
+    .unwrap();
+    fs::write(
+        module.join("macos/One.swift"),
+        r#"import ExactAppModules
+import struct ExactModules.CallContext
+
+final class OneModule: ExactModule {
+  func status(context: CallContext, args: LocalOne_StatusArgs) async throws -> String {
+    "ready"
+  }
+}
+"#,
+    )
+    .unwrap();
+    json["packages"]
+        .as_array_mut()
+        .unwrap()
+        .push("local/one".into());
+    fs::write(&manifest, json.to_string()).unwrap();
+    let add = |import: &str, resource: &str| {
+        let mixed = source.replace(
+            "  resource login",
+            &format!("  resource {resource}\n  resource login"),
+        );
+        fs::write(&entry, format!("use {import}\n{mixed}")).unwrap();
+    };
+    add(
+        r#"status from "local/one""#,
+        "label = status() as shape string",
+    );
+    let (plan, map, origin, _) = compile_mapped_app(None, dir, None).unwrap();
+    assert!(origin.is_some());
+    let refusal = crate::admit::check_build_plan(&plan, dir, &map, true, false, false).unwrap_err();
+    assert!(
+        refusal[0].message.contains("app-owned Swift calls"),
+        "{refusal:?}"
+    );
+
+    json["packages"][1] = "@exact/clipboard".into();
+    json["grants"] = serde_json::json!(["clipboard.read"]);
+    fs::write(&manifest, json.to_string()).unwrap();
+    add(
+        r#"clipboardKinds, ClipboardKinds from "@exact/clipboard""#,
+        "kinds = clipboardKinds() as shape ClipboardKinds",
+    );
+    let error = compile_mapped_app(None, dir, None)
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        error.contains("clipboardKinds") && error.contains("without collections"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_collection_never_asks_a_standalone_session_about_document_edits() {
+    let notes = login_notes();
+    let dir = notes.path();
+    let manifest = dir.join("app.json");
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    json["host"]["macos"]["document"] =
+        serde_json::json!({"name":"Note","type":"dev.exact.login.note","extension":"note"});
+    fs::write(manifest, json.to_string()).unwrap();
+    let presented = compile_presented_app(dir, None, false).unwrap();
+    let mut config = MacosAppConfig::load(dir).unwrap();
+    let selected = presented.select(&mut config, false);
+    assert!(selected.origin && selected.document && selected.archive_plan.app_modules);
+    let (header, swift) = emit_links(&selected);
+    assert!(swift.contains("macModulesSettled"));
+    assert!(!header.contains("exact_app_modules_settled"));
+    assert!(!swift.contains("exact_app_modules_settled"));
 }
 
 #[test]

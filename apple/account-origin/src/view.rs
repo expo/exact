@@ -91,6 +91,8 @@ pub(crate) struct View {
     mount: u64,
     error: String,
     output: Vec<u8>,
+    #[cfg(all(feature = "account-modules", exact_host_appkit))]
+    released: Vec<exact_engine_api::Ticket>,
     #[cfg(feature = "windows")]
     window: exact_apple_session::window::WindowIo,
     /// The host's clock reading where the engine's session clock reads zero.
@@ -127,6 +129,8 @@ impl View {
             mount,
             error: String::new(),
             output: Vec::new(),
+            #[cfg(all(feature = "account-modules", exact_host_appkit))]
+            released: Vec::new(),
             #[cfg(feature = "windows")]
             window: Default::default(),
             base: 0.,
@@ -180,6 +184,15 @@ impl View {
 
     /// Forget every turn the engine recorded: the host reads none back.
     fn prune(&mut self) {
+        // AppKit reports activation just after running the input. A timer can have
+        // released other calls before that input in the same run.
+        #[cfg(all(feature = "account-modules", exact_host_appkit))]
+        {
+            self.released = self
+                .shown()
+                .map(|e| crate::modules::input_tickets(e).to_vec())
+                .unwrap_or_default();
+        }
         let _ = self.call(|engine| {
             engine.forget_turns(engine.next_turn_index());
             Ok(())
@@ -265,10 +278,14 @@ pub(crate) mod modules {
 
     entry!(exact_origin_modules_take(v, owner: *mut c_void, activated: bool, receive: Receive, cancel: Cancel) -> () {
         // UIKit shows the answer of a press beside its element, which the door does not keep.
-        let activated = activated && cfg!(exact_host_appkit);
+        #[cfg(exact_host_appkit)]
+        let released = std::mem::take(&mut v.released);
+        #[cfg(not(exact_host_appkit))]
+        let released = [];
+        let tickets = if activated { &released[..] } else { &[] };
         let mount = v.mount;
         if let Some(m) = v.modules() {
-            for notice in m.take(mount, activated) {
+            for notice in m.take(mount, tickets) {
                 notice.send(owner, receive, cancel);
             }
         }
@@ -285,6 +302,7 @@ pub(crate) mod modules {
         v.output.as_ptr()
     });
 
+    #[cfg(not(exact_host_appkit))]
     entry!(exact_origin_modules_retire(v, ticket: u64) -> bool {
         v.modules().is_some_and(|m| m.perform(ticket, Operation::Retire))
     });

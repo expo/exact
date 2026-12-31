@@ -6,7 +6,7 @@ use exact_auth_door::{AccountDoor, AccountEngine, DoorCapability, Phase, Unheld}
 use exact_engine_api::{Call, CallFailure, CallFailureKind, Engine, Reply, Ticket, Verdict};
 use exact_secrets::LeasedBackend;
 use exact_store_api::StoreDirectory;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 struct Request {
     cap: DoorCapability,
@@ -27,8 +27,8 @@ pub(crate) struct Providers {
     ready: Vec<(u64, u64)>,
     /// The door's generation at the last collection or press.
     generation: u64,
-    /// For each window, the ticket after the last one that a press made.
-    pressed: BTreeMap<u64, Ticket>,
+    /// Only the tickets issued by a press, until the door hands out its calls.
+    pressed: BTreeSet<(u64, Ticket)>,
 }
 
 impl Providers {
@@ -40,6 +40,18 @@ impl Providers {
             self.ready.clear();
             self.pressed.clear();
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn no_pending_notices(&self) -> bool {
+        self.ready.is_empty() && self.pressed.is_empty()
+    }
+
+    pub(crate) fn close(&mut self, window: u64) {
+        self.live
+            .retain(|_, request| request.cap.window() != window);
+        self.ready.retain(|&(id, _)| id != window);
+        self.pressed.retain(|&(id, _)| id != window);
     }
 
     pub(crate) fn collect<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows>(
@@ -74,7 +86,7 @@ impl Providers {
                 W::window(&W::asked(&call.capability)),
                 AccountEngine::info(call.capability.engine()).ticket,
             );
-            let gesture = (self.pressed.get(&window)).is_some_and(|end| ticket < *end)
+            let gesture = self.pressed.contains(&(window, ticket))
                 && (plan.mutations.iter()).any(|m| plan.str(m.name) == call.target);
             let (args, shape) = match wire(plan, row, &call.args) {
                 Ok(pair) => pair,
@@ -105,6 +117,23 @@ impl Providers {
             self.ready.push((window, self.next));
             false
         });
+        // A busy door withholds the whole batch. Otherwise discard even cancelled tickets.
+        if !door.contended() {
+            self.pressed.clear();
+        }
+    }
+}
+
+#[cfg(any(test, exact_host_appkit))]
+pub(crate) fn input_tickets(engine: &AccountEngine) -> &[Ticket] {
+    use exact_engine_api::Cause;
+    match engine.engine().latest_turn() {
+        Some(turn)
+            if turn.verdict == Verdict::Accepted && matches!(turn.cause, Cause::Event(_)) =>
+        {
+            &turn.released
+        }
+        _ => &[],
     }
 }
 
@@ -112,6 +141,7 @@ pub(crate) enum Operation<'a> {
     Live,
     Sample(&'a [u8]),
     Reply(bool, &'a [u8]),
+    #[cfg(not(exact_host_appkit))]
     Retire,
 }
 
@@ -119,7 +149,7 @@ pub(crate) trait Modules {
     fn registration(&mut self) -> Result<String, Unheld>;
     /// What the window that shows `mount` starts and cancels. `activated` allows the calls that
     /// a press has just made there.
-    fn take(&mut self, mount: u64, activated: bool) -> Vec<Notice>;
+    fn take(&mut self, mount: u64, activated: &[Ticket]) -> Vec<Notice>;
     fn issuer(&mut self, id: u64) -> Option<&str>;
     fn perform(&mut self, id: u64, op: Operation) -> bool;
 }
@@ -131,17 +161,16 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> Modules
         self.door.as_mut().ok_or(Unheld::Moved)?.call_registration()
     }
 
-    fn take(&mut self, mount: u64, activated: bool) -> Vec<Notice> {
+    fn take(&mut self, mount: u64, activated: &[Ticket]) -> Vec<Notice> {
         let window = self.window_of(mount);
-        if activated {
-            // The door takes these calls at its next pump, or once the store is free.
-            let next = self
-                .engine_for(mount)
-                .map(|engine| engine.engine().next_ticket());
-            if let (Ok(next), Some(door)) = (next, &self.door) {
-                self.providers.follow(door.generation());
-                self.providers.pressed.insert(window, next);
-            }
+        if !activated.is_empty() {
+            let Some(door) = &self.door else {
+                return Vec::new();
+            };
+            self.providers.follow(door.generation());
+            self.providers
+                .pressed
+                .extend(activated.iter().map(|&ticket| (window, ticket)));
         }
         if self.door.as_ref().is_some_and(|door| door.contended()) {
             return Vec::new();
@@ -217,21 +246,20 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> Modules
                 }
                 verdict
             }
-            Operation::Reply(..) | Operation::Retire => {
+            Operation::Reply(success, body) => {
                 let request = self.providers.live.remove(&id).unwrap();
-                let value = match op {
-                    Operation::Reply(success, body) => {
-                        provider_reply(success, body).and_then(|b| {
-                            decode_value(&request.shape, b)
-                                .map_err(|(kind, why)| CallFailure::new(kind, why))
-                        })
-                    }
-                    _ => Err(CallFailure::new(
-                        CallFailureKind::Unavailable,
-                        "The presentation ended",
-                    )),
-                };
+                let value = provider_reply(success, body).and_then(|b| {
+                    decode_value(&request.shape, b)
+                        .map_err(|(kind, why)| CallFailure::new(kind, why))
+                });
                 door.deliver(&request.cap, Reply::Called(value))
+            }
+            #[cfg(not(exact_host_appkit))]
+            Operation::Retire => {
+                let request = self.providers.live.remove(&id).unwrap();
+                let failure =
+                    CallFailure::new(CallFailureKind::Unavailable, "The presentation ended");
+                door.deliver(&request.cap, Reply::Called(Err(failure)))
             }
         };
         self.wake();

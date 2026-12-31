@@ -890,6 +890,8 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountOrigin<B, D
     /// saved.
     pub fn close_window(&mut self, id: u64) {
         self.shown.close(id);
+        #[cfg(feature = "account-modules")]
+        self.providers.close(id);
         #[cfg(feature = "app-sources")]
         if let Some(app) = &mut self.app {
             app.close(id);

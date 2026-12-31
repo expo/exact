@@ -166,8 +166,8 @@ pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut Str
     if !selected.document {
         return;
     }
-    // A worker counts pending Swift calls with its own turns.
-    let calls = selected.archive_plan.app_modules && !selected.worker_engine;
+    // Only a direct session can pass its handle to exact_app_modules_settled.
+    let calls = selected.archive_plan.app_modules && !selected.worker_engine && !selected.origin;
     swift_sources!(header; calls => ["bool exact_app_modules_settled(void *);\n"]);
     hooks! { swift, calls;
         @MainActor "macModulesSettled(_ host: SessionView) -> Bool" =>
