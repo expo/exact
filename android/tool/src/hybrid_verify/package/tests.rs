@@ -1134,7 +1134,12 @@ fn relink_writes_the_arabic_layout_flag() {
 fn align_hybrid_keeps_one_private_test_key_across_build_folders() {
     let sdk = Sdk::for_verification(None).unwrap();
     let root = tempfile::tempdir().unwrap();
-    let local = root.path().join("Local AppData");
+    let mut local = root.path().join("本地 AppData");
+    fs::create_dir(&local).unwrap();
+    // Volumes without ASCII short names still exercise signing and reuse.
+    if tool_path(&local).is_err() {
+        local = root.path().join("Local AppData");
+    }
     let key = local.join("exact").join("android").join("debug.keystore");
     let build = |name: &str| {
         let dir = root.path().join(name);
@@ -1201,4 +1206,119 @@ fn align_hybrid_keeps_one_private_test_key_across_build_folders() {
     assert!(error.contains(&key.display().to_string()), "{error}");
     assert!(SIGNING.take().is_empty());
     assert_eq!(fs::read(&key).unwrap(), original);
+}
+
+#[test]
+fn test_key_keeps_the_first_complete_key_when_builds_overlap() {
+    let root = tempfile::tempdir().unwrap();
+    let local = root.path();
+    let key = local.join("exact/android/debug.keystore");
+    let sign = |path: &Path| {
+        assert_eq!(fs::read(path).unwrap(), b"first");
+        Ok(path.to_owned())
+    };
+    let kept = with_test_key(
+        local,
+        |later| {
+            fs::write(later, b"later").unwrap();
+            assert!(!key.exists());
+            with_test_key(
+                local,
+                |first| {
+                    fs::write(first, b"first").unwrap();
+                    Ok(())
+                },
+                sign,
+            )?;
+            Ok(())
+        },
+        sign,
+    )
+    .unwrap();
+    assert_eq!(kept, tool_path(&key).unwrap());
+    assert_eq!(fs::read_dir(key.parent().unwrap()).unwrap().count(), 1);
+}
+
+fn refused_key(local: &Path) -> String {
+    with_test_key(
+        local,
+        |_| panic!("created a key"),
+        |_| panic!("signed an APK"),
+    )
+    .unwrap_err()
+}
+
+#[test]
+fn test_key_refuses_invalid_paths_before_signing() {
+    for local in ["", "relative"] {
+        let error = refused_key(Path::new(local));
+        assert!(
+            error.contains("Set LOCALAPPDATA") && error.contains("absolute"),
+            "{error}"
+        );
+    }
+    let root = tempfile::tempdir().unwrap();
+    let cache = root.path().join("exact/android");
+    let key = cache.join("debug.keystore");
+    fs::create_dir_all(&key).unwrap();
+    let error = refused_key(root.path());
+    assert!(
+        error.contains("debug.keystore") && error.contains("regular file"),
+        "{error}"
+    );
+    assert!(key.is_dir());
+
+    let blocked = root.path().join("blocked");
+    let cache = blocked.join("exact/android");
+    fs::create_dir_all(cache.parent().unwrap()).unwrap();
+    fs::write(&cache, b"file").unwrap();
+    assert!(refused_key(&blocked).contains("debug.keystore"));
+    assert_eq!(fs::read(cache).unwrap(), b"file");
+}
+
+#[test]
+#[cfg(unix)]
+fn test_key_refuses_links_before_writing_to_their_targets() {
+    use std::os::unix::fs::symlink;
+
+    for component in ["exact", "exact/android", "exact/android/debug.keystore"] {
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("elsewhere");
+        let link = root.path().join(component);
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        if !component.ends_with("keystore") {
+            fs::create_dir(&target).unwrap();
+        }
+        symlink(&target, &link).unwrap();
+        assert!(refused_key(root.path()).contains("debug.keystore"));
+        assert_eq!(fs::read_link(link).unwrap(), target);
+        assert!(!target.exists() || fs::read_dir(target).unwrap().next().is_none());
+    }
+}
+
+#[test]
+#[cfg(windows)]
+fn test_key_needs_no_permission_to_change_ownership() {
+    let root = tempfile::tempdir().unwrap();
+    assert!(Command::new("icacls.exe")
+        .arg(root.path())
+        .args(["/deny", "*S-1-1-0:(OI)(CI)(WO)"])
+        .status()
+        .unwrap()
+        .success());
+    with_test_key(
+        root.path(),
+        |key| {
+            let nested = key.parent().unwrap().join("nested");
+            fs::create_dir(&nested).unwrap();
+            fs::write(nested.join("file"), b"private").unwrap();
+            fs::write(key, b"key").unwrap();
+            Ok(())
+        },
+        |key| {
+            assert_eq!(fs::read(key).unwrap(), b"key");
+            Ok(key.to_owned())
+        },
+    )
+    .unwrap();
 }

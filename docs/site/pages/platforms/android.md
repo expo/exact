@@ -77,7 +77,9 @@ Exact keeps your Windows test key in `%LOCALAPPDATA%\exact\android\debug.keystor
 apksigner verify --print-certs .exact/build/android/app.apk
 ```
 
-If Exact refuses the key, restore the original file with access limited to your account. Exact leaves the file in place. If you lose the key or the installed app used a temporary key, back up the app’s data before uninstalling it. Android requires an uninstall to switch keys.
+Keep `exact` and `android` as ordinary folders under `%LOCALAPPDATA%`. Exact refuses links and junctions there. Your account must own the key file. In **Properties → Security → Advanced**, the file should have just one permission entry, granting your account at least Read access.
+
+If Exact refuses the key, it leaves the file in place. Check its permissions or restore the original file. If you lose the key or the installed app used a temporary key, back up the app’s data before uninstalling it. Android requires an uninstall to switch keys.
 
 To package an APK on Windows from a prepared Android host stage, pass `--host-pack <dir>` (Windows only, with `--profile direct` and without `--release`). The stage provides `unsigned.apk`, `unstripped/libexact_android.so` and either `dex/classes.dex`, `app-classes.jar` with `kotlin-stdlib.jar`, or `kotlin/ExactActivity.kt` (the Kotlin form needs `KOTLIN_HOME` and a JDK with `jar.exe`). Add `--link-resources` to relink the manifest, `app.plan` and bundled images for a plain Contract app with text or images after text or image edits; layout, style, action or minimum-SDK changes require restaging the host. An installed Windows toolchain with an `android-builder` part uses its prebuilt hosts for matching plain apps without local Rust or `KOTLIN_HOME`.
 

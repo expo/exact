@@ -682,7 +682,8 @@ pub(crate) fn keep_key(keystore: &Path, make: impl FnOnce(&Path) -> Result<()>) 
     let made = io(stage, "stage the development key")?;
     #[cfg(windows)]
     key_access::restrict(made.path(), true)?;
-    let key = made.path().join("development.p12");
+    // GetShortPathNameW needs the directory that exists before keytool runs.
+    let key = crate::sdk::tool_path(made.path())?.join("development.p12");
     make(&key)?;
     #[cfg(windows)]
     key_access::restrict(&key, false)?;

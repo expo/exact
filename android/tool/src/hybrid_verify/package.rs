@@ -90,20 +90,52 @@ pub(crate) fn package(
 const TEST_ALIAS: &str = "exact-android-test";
 
 fn sign_test_apk(sdk: &Sdk, dir: &Path, local: &Path) -> Result<PathBuf> {
+    with_test_key(
+        local,
+        |path| development_key(sdk, path, "10000", TEST_ALIAS),
+        |path| sign_aligned(sdk, dir, path, Some(TEST_ALIAS)),
+    )
+}
+
+// Hold each directory open while the signer uses the key by name.
+fn key_directory(path: &Path) -> Result<fs::File> {
+    io(fs::create_dir_all(path), "create Android key directory")?;
+    #[cfg(windows)]
+    {
+        crate::build::key_access::directory(path)
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        io(
+            fs::File::options()
+                .read(true)
+                .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+                .open(path),
+            "use a directory without links for the Android test key",
+        )
+    }
+}
+
+fn with_test_key(
+    local: &Path,
+    make: impl FnOnce(&Path) -> Result<()>,
+    sign: impl FnOnce(&Path) -> Result<PathBuf>,
+) -> Result<PathBuf> {
     if !local.is_absolute() {
         bail!("Set LOCALAPPDATA to your absolute local application data directory for the Android test key.");
     }
     #[cfg(windows)]
     let local = dunce::simplified(local);
-    let cache = local.join("exact").join("android");
+    let exact = local.join("exact");
+    let cache = exact.join("android");
     let key = cache.join("debug.keystore");
-    let sign = || {
+    let run = || {
+        let _exact = key_directory(&exact)?;
+        let _android = key_directory(&cache)?;
         match key.symlink_metadata() {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                io(fs::create_dir_all(&cache), "create Android key directory")?;
-                crate::build::keep_key(&key, |path| {
-                    development_key(sdk, &tool_path(path)?, "10000", TEST_ALIAS)
-                })?;
+                crate::build::keep_key(&key, make)?;
             }
             Err(e) => return Err(e.to_string()),
             Ok(_) => {}
@@ -118,9 +150,9 @@ fn sign_test_apk(sdk: &Sdk, dir: &Path, local: &Path) -> Result<PathBuf> {
                 bail!("Expected a private regular file.");
             }
         }
-        sign_aligned(sdk, dir, &tool_path(&key)?, Some(TEST_ALIAS))
+        sign(&tool_path(&key)?)
     };
-    sign().map_err(|e| {
+    run().map_err(|e| {
         format!(
             "Cannot sign with Android test key {}. Check the path or restore the original key. {e}",
             key.display()

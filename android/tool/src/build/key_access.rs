@@ -41,7 +41,7 @@ const SECURITY: u32 = OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
 /// single grant. Protect the finished file against changes in the cache's ACL.
 pub(super) fn restrict(path: &Path, directory: bool) -> Result<()> {
     let file = OpenOptions::new()
-        .access_mode(WRITE_DAC | WRITE_OWNER | READ_CONTROL | FILE_READ_ATTRIBUTES)
+        .access_mode(WRITE_DAC | READ_CONTROL | FILE_READ_ATTRIBUTES)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)
         .map_err(error)?;
@@ -49,7 +49,11 @@ pub(super) fn restrict(path: &Path, directory: bool) -> Result<()> {
     let sid = user_sid(&mut user)?;
     let mut storage = [0u64; 16];
     let acl = storage.as_mut_ptr().cast();
-    let flags = if directory { OBJECT_INHERIT_ACE } else { 0 };
+    let flags = if directory {
+        OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE
+    } else {
+        0
+    };
     // SAFETY: the aligned ACL buffer fits one full-size SID and both headers.
     // The handle, ACL and SID remain live for the synchronous calls.
     unsafe {
@@ -61,8 +65,8 @@ pub(super) fn restrict(path: &Path, directory: bool) -> Result<()> {
         let code = SetSecurityInfo(
             file.as_raw_handle(),
             SE_FILE_OBJECT,
-            SECURITY | PROTECTED_DACL_SECURITY_INFORMATION,
-            sid,
+            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+            null_mut(),
             null_mut(),
             acl,
             null_mut(),
@@ -74,12 +78,27 @@ pub(super) fn restrict(path: &Path, directory: bool) -> Result<()> {
     check(&file, sid)
 }
 
+/// Deny renames until the signer finishes, but allow other builds to stage files.
+pub(crate) fn directory(path: &Path) -> Result<File> {
+    let file = OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .map_err(error)?;
+    let meta = file.metadata().map_err(error)?;
+    if !meta.is_dir() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        bail!("Use a directory without links for the Android test key.");
+    }
+    Ok(file)
+}
+
 /// Keep writers and renames out while the signer opens the key by name.
 pub(crate) fn open(path: &Path) -> Result<File> {
     let file = OpenOptions::new()
         .read(true)
         .share_mode(FILE_SHARE_READ)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)
         .map_err(error)?;
     let meta = file.metadata().map_err(error)?;
@@ -116,6 +135,8 @@ fn check(file: &File, sid: PSID) -> Result<()> {
             && (*acl).AceCount == 1
             && GetAce(acl, 0, &mut entry) != 0
             && (*entry.cast::<ACE_HEADER>()).AceType as u32 == ACCESS_ALLOWED_ACE_TYPE
+            && (*entry.cast::<ACE_HEADER>()).AceFlags as u32 & INHERIT_ONLY_ACE == 0
+            && (*entry.cast::<ACCESS_ALLOWED_ACE>()).Mask & FILE_READ_DATA != 0
             && EqualSid(
                 addr_of_mut!((*entry.cast::<ACCESS_ALLOWED_ACE>()).SidStart).cast(),
                 sid,
