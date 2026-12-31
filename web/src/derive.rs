@@ -279,6 +279,14 @@ pub(crate) fn binding_inputs(
         && crate::expr::indexed(plan)
         && scope.frame_region(0).is_some();
     let rows = project || scope.pending_derives.is_some() && scope.frame_region(0).is_some();
+    // Only a projected reader knows the declaring frame of a nested choice.
+    let guard_item = !plan.facts.development
+        && !plan.facts.test_hooks
+        && scope.component_def.is_none()
+        && (rows
+            || scope
+                .frame_region(0)
+                .is_some_and(|r| scope.only_item_frame(r)));
     // Keep instruction adjacency while traversing conditional derives. Pulling
     // one here could evaluate an untaken branch and change its refusal boundary.
     let mut lexical = false;
@@ -287,6 +295,16 @@ pub(crate) fn binding_inputs(
     let expand = root.conditional || scope.component_def.is_some();
     let mut first = Some((code, 0, &root));
     while let Some((code, offset, body)) = first.take().or_else(|| pending.pop()) {
+        if guard_item && body.conditional && body.reads.len() == 2 {
+            if let Some((depth, id)) = direct::fallback_resource(plan, code) {
+                if let Some(item) = scope.item(plan, depth + u64::from(offset)) {
+                    let fallback = resource_input(plan, id);
+                    inputs.insert(format!("{item}===null&&{fallback}"));
+                    inputs.insert(item);
+                    continue;
+                }
+            }
+        }
         let index = |depth| {
             scope
                 .index(plan, depth + u64::from(offset))

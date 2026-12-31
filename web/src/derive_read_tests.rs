@@ -902,3 +902,50 @@ if (deriveCache.size) throw Error("unexpected cache entry");
         runtime(false, false, false),
     ));
 }
+
+#[test]
+fn row_fallback_inputs_follow_only_missing_items() {
+    let compiled = contract::compile(
+        r#"type Card = { title: string }
+component App:
+  resource latest = load() as shape Card else empty()
+  derive fallback = latest
+  state cards = [some(Card(title="A")), none]
+  view:
+    column:
+      for card, i in cards key=i:
+        let chosen = card ?? fallback
+        let label = i == 0 ? chosen.title : "Other"
+        text label
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.indexed.set(true).unwrap();
+    define(&plan, 2).unwrap();
+    let label = &plan.derives[2];
+    let mut scope = Scope::at_arm(&plan, label.owner);
+    scope.flat = true;
+    let inputs = printed_inputs(&plan, label.body, &scope, true)
+        .unwrap()
+        .values
+        .join(",");
+    crate::tests::run_js(&format!(
+        r#"{}{}
+let reads = 0, title = "B";
+const resources = [{{get value(){{reads++;return [title]}}}}];
+const row = ["A"], read = value => {{
+    const items = [value,0], k = "row";
+    return derived("outer",[{inputs}],()=>d2(k,items));
+}};
+if(read(row)!=="A" || reads) throw Error("read of an unused fallback");
+if(read(null)!=="B") throw Error("missing fallback");
+title = "C";
+if(read(null)!=="C" || read(row)!=="A") throw Error("stale label");
+"#,
+        prelude(&plan),
+        runtime(false, false, false),
+    ));
+}

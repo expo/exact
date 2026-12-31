@@ -7,11 +7,33 @@ use exact_plan::{Code, Opcode, Stdlib, TypeKind};
 // A present item has no dependency on the fallback. The fallback derive
 // tracks its own inputs when the item is absent.
 pub(super) fn item_or_derive(plan: &Plan, body: Code) -> bool {
+    item_fallback(plan, body).is_some_and(|(_, read)| read.op == Opcode::LoadDerive)
+}
+
+pub(super) fn fallback_resource(plan: &Plan, body: Code) -> Option<(u64, u32)> {
+    let (depth, mut read) = item_fallback(plan, body)?;
+    if read.op == Opcode::LoadDerive {
+        read = crate::plan::direct(plan, plan.derives[read.args[0] as usize].body)?;
+    }
+    (read.op == Opcode::LoadResource).then_some((depth, read.args[0] as u32))
+}
+
+fn item_fallback(plan: &Plan, body: Code) -> Option<(u64, Instruction)> {
     use Opcode::*;
-    instructions(plan.code(body)).map(|i| i.unwrap().op).eq([
-        LoadItem, JumpIfNone, Unwrap, BindLocal, LoadLocal, DropLocal, Jump, Pop, LoadDerive,
-        Return,
-    ])
+    let mut ops = instructions(plan.code(body)).map(Result::unwrap);
+    let mut take = |op| ops.next().filter(|i| i.op == op);
+    let item = take(LoadItem)?;
+    let missing = take(JumpIfNone)?;
+    take(Unwrap)?;
+    take(BindLocal)?;
+    take(LoadLocal).filter(|i| i.args[0] == 0)?;
+    take(DropLocal)?;
+    let done = take(Jump)?;
+    take(Pop).filter(|i| i.pc as u64 == missing.args[0])?;
+    let read = ops.next()?;
+    let end = ops.next()?;
+    (end.op == Return && end.pc as u64 == done.args[0] && ops.next().is_none())
+        .then_some((item.args[0], read))
 }
 
 // A short status test reads the same flags as its cache key.
