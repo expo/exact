@@ -222,12 +222,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 EventKind::Error,
                 Some(Value::str("playbackRate")),
             ),
+            AudioEvent::Play => self.companion_event(track.node, EventKind::Play, None),
+            AudioEvent::Pause => self.companion_event(track.node, EventKind::Pause, None),
+            AudioEvent::Seeked => self.companion_event(track.node, EventKind::Seeked, None),
             AudioEvent::Ended => self.companion_event(track.node, EventKind::Ended, None),
             AudioEvent::Error => {
                 self.companion_event(track.node, EventKind::Error, Some(Value::str("error")))
             }
-            AudioEvent::TimeUpdate(s) | AudioEvent::DurationChange(s) => {
+            AudioEvent::Playing(s) | AudioEvent::TimeUpdate(s) | AudioEvent::DurationChange(s) => {
                 let kind = match event {
+                    AudioEvent::Playing(_) if s >= 0.0 => EventKind::Playing,
                     AudioEvent::TimeUpdate(_) if s >= 0.0 => EventKind::Timeupdate,
                     AudioEvent::DurationChange(_) if s > 0.0 => EventKind::Durationchange,
                     _ => return Ok(()),
@@ -354,7 +358,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let columns = columns.as_deref();
             #[cfg(feature = "gtk-video")]
             if let Some(old) = previous.videos.get(&node_num) {
-                if VideoFacts::read(columns).as_ref() != Some(old) {
+                if VideoFacts::read(columns) != *old {
                     return true;
                 }
             }
@@ -1241,9 +1245,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             #[cfg(feature = "gtk-video")]
             if matches!(site_info, Some((exact_scene::Kind::Video, _))) {
-                companion
-                    .videos
-                    .extend(VideoFacts::read(columns).map(|facts| (node_num, facts)));
+                companion.videos.insert(node_num, VideoFacts::read(columns));
             }
             meta.role_log = row.properties.role() == Some(exact_scene::Role::Log as u32)
                 || row.properties.has_role_token("log");

@@ -97,15 +97,8 @@ pub fn typescript_exporting(
     )
     .unwrap();
     out.push_str("\nexport interface SourceMap {\n");
-    for row in &plan.sources {
+    for row in plan.app_sources() {
         let name = plan.str(row.name);
-        // Only sources implemented by the app belong in its data-module interface.
-        if exact_plan::host_owned_source(name)
-            || plan.module_named(name).is_some()
-            || plan.fetch_named(name).is_some()
-        {
-            continue;
-        }
         write!(out, "  {}: {{ args: [", quoted(name)).unwrap();
         for (i, param) in plan.source_params
             [row.params.start as usize..row.params.start as usize + row.params.len as usize]
@@ -330,15 +323,8 @@ fn tokens(plan: &Plan, exports: Option<&[String]>, out: &mut String) {
 /// arguments and answer, then each named shape those carry, as TypeScript types; comments only.
 fn summary(plan: &Plan, rust_sources: &[String], out: &mut String) {
     let sources: Vec<_> = plan
-        .sources
-        .iter()
-        .filter(|row| {
-            let name = plan.str(row.name);
-            !exact_plan::host_owned_source(name)
-                && plan.module_named(name).is_none()
-                && plan.fetch_named(name).is_none()
-                && !rust_sources.iter().any(|source| source == name)
-        })
+        .app_sources()
+        .filter(|row| !rust_sources.iter().any(|name| name == plan.str(row.name)))
         .collect();
     if sources.is_empty() {
         return;

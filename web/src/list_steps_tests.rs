@@ -129,7 +129,7 @@ fn the_page_and_the_native_hosts_share_one_limit() {
 fn an_uncounted_read_does_not_hide_the_limit_from_the_page() {
     let script = format!(
         r#"{}{}{}
-        const big=n=>$derive(true,run=>derived(0,'',[n],()=>$each(Array(n).fill(0),true,()=>true).length,0,run));
+        const big=n=>$derive(true,run=>derived('',[n],()=>$each(Array(n).fill(0),true,()=>true).length,0,run));
         const said=read=>{{try{{return read()}}catch(e){{return e.message.split(':')[0]}}}};
         for(const n of [65536,65537])console.log(said(()=>$uncounted(()=>big(n))),said(()=>big(n)),said(()=>$each([1],true,()=>true).length));"#,
         crate::expr::Helper::ListSteps.source(),
