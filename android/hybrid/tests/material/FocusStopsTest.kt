@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.os.Looper
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.KeyEvent.*
 import android.view.MotionEvent
@@ -15,6 +16,8 @@ import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import exact.android.images.ImageStore
 import java.nio.ByteBuffer
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -131,7 +134,8 @@ abstract class FocusStopCases {
 
     /** The window and then its views hear a key. */
     private fun press(key: Int, meta: Int = 0) {
-        for (event in listOf(ACTION_DOWN, ACTION_UP).map { KeyEvent(0, 0, it, key, 0, meta) }) {
+        val now = SystemClock.uptimeMillis()
+        for (event in listOf(ACTION_DOWN, ACTION_UP).map { KeyEvent(now, now, it, key, 0, meta) }) {
             scene.releaseKey(event)
             page.dispatchKeyEvent(event)
         }
@@ -186,6 +190,27 @@ abstract class FocusStopCases {
         scene.nodes.getValue(BOX).flags = KEYS or FLAG_DISABLED
         update()
         assertEquals("a disabled element keeps no focus", null, focused())
+    }
+
+    @Test fun tabEntersTheOnlyButtonInEitherDirection() {
+        scene.nodes.getValue(1).children = intArrayOf(SAVE)
+        for (id in listOf(FIRST, LAST)) fields.bindings.getValue(id).view.isFocusable = false
+        update()
+        for (direction in listOf(View.FOCUS_FORWARD, View.FOCUS_BACKWARD)) {
+            assertTrue(canvas.requestFocusFromTouch())
+            canvas.stops.leave()
+            assertEquals(null, focused())
+            assertEquals(SAVE, move(direction))
+            heard.clear()
+            press(KEYCODE_ENTER)
+            if (NATIVE_CONTROLS) {
+                val done = CountDownLatch(1)
+                checkNotNull(scene.focus.events).post { done.countDown() }
+                assertTrue(done.await(3, TimeUnit.SECONDS))
+                shadowOf(Looper.getMainLooper()).idle()
+            }
+            assertEquals(listOf("press $SAVE"), heard)
+        }
     }
 
     @Test fun tabEntersTheOnlyStopAfterItsNeighbourHides() {

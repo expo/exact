@@ -1280,7 +1280,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             let apple = apple && !sites::in_svg(&n);
             if !desktop_motion && visibility::fade(p, &b).is_some() {
                 let projected = if host == AndroidCanvas {
-                    links.carries_visibility()
+                    links.carries_visibility() && !sites::in_svg(&n)
                 } else {
                     apple
                         && links.columns.is_some_and(ColumnLink::projects_visibility)

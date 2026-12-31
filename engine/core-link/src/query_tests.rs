@@ -649,3 +649,27 @@ component Repro:
             .contains("visibility"));
     }
 }
+
+#[test]
+fn android_refuses_visibility_keyframes_inside_a_drawing() {
+    for part in [
+        r#"rect width=30 height=30 animation="hide 600ms both""#,
+        r#"g animation="hide 600ms both":
+          rect width=30 height=30"#,
+    ] {
+        let plan = contract::compile(&format!(
+            r#"keyframes hide:
+  from visibility="visible"
+  to visibility="hidden"
+component App:
+  view:
+    column:
+      svg width=48 height=48 viewBox="0 0 48 48":
+        {part}
+"#
+        ))
+        .unwrap();
+        let error = crate::emit_android(&plan).unwrap_err();
+        assert!(error.contains("value.style.animation"), "{part}: {error}");
+    }
+}

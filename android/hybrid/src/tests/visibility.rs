@@ -337,3 +337,69 @@ component App:
         assert!(session.next_deadline().is_none());
     }
 }
+
+#[test]
+#[cfg(all(exact_native, exact_android_canvas, exact_transforms))]
+fn visibility_keyframes_restart_on_remount_and_finish_on_reduced_motion() {
+    let plan = contract::compile(
+        r#"keyframes fadeAway:
+  from opacity=1 visibility="visible"
+  to opacity=0 visibility="hidden"
+
+component App:
+  state shown = true
+  action toggle:
+    shown = !shown
+  view:
+    column:
+      button "Toggle" press=toggle
+      if shown:
+        button "Tooltip" press=toggle animation="fadeAway 600ms both"
+"#,
+    )
+    .unwrap()
+    .encode();
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    for reduce in [false, true] {
+        let mut session =
+            Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+        session.set_test_clock_ms(0.);
+        session.take_and_acknowledge_delta().unwrap();
+        let root = session.roots()[0];
+        let toggle = session.snapshot().item(root).unwrap().children[0];
+        let old = session.next_deadline().unwrap();
+        assert_eq!(old.at_ms, 600.);
+        session.set_test_clock_ms(599.);
+        for mounted in [false, true] {
+            let scene = session.snapshot();
+            let generation = scene.item(toggle).unwrap().node.generation;
+            assert!(session.press(scene.header.revision, toggle, generation, 599));
+            session.take_and_acknowledge_delta().unwrap();
+            assert_eq!(
+                session.next_deadline().map(|d| d.at_ms),
+                mounted.then_some(1199.)
+            );
+        }
+        let tip = session.snapshot().item(root).unwrap().children[1];
+        session.set_test_clock_ms(600.);
+        assert_eq!(session.wake_deadline(old.token, 600), WakeOutcome::Ignored);
+        assert!(!session.snapshot().inert(tip));
+        if reduce {
+            session.set_test_clock_ms(899.);
+            assert!(session.set_reduced_motion(true, 899));
+        } else {
+            session.set_test_clock_ms(1198.);
+            session.run_due(1198);
+            assert!(!session.snapshot().inert(tip));
+            session.set_test_clock_ms(1199.);
+            session.run_due(1199);
+        }
+        session.take_and_acknowledge_delta().unwrap();
+        assert!(session.snapshot().inert(tip));
+        assert!(session.next_deadline().is_none());
+    }
+}
