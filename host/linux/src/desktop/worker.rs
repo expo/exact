@@ -345,10 +345,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         #[cfg(feature = "videos")]
         let mut seeks = Vec::new();
         #[cfg(feature = "videos")]
-        let videos = std::cell::OnceCell::new();
-        // The last visit of the screens that expired.
-        #[cfg(all(feature = "videos", feature = "account"))]
-        let mut retired = 0;
+        #[cfg_attr(not(feature = "signed-live"), expect(unused_mut))]
+        let mut videos = std::cell::OnceCell::new();
+        #[cfg(feature = "videos")]
+        let mut fence = video::Fence::default();
         #[cfg(feature = "surfaces")]
         let mut drawn = surface::Told::default();
         let mut hold = None;
@@ -479,7 +479,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     #[cfg(feature = "videos")]
                     {
                         seeks.clear();
-                        retired = visits.serial;
+                        fence.retire(visits.serial);
                     }
                     let blank = Frame {
                         size: (1, 1),
@@ -547,6 +547,12 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             #[cfg(feature = "signed-live")]
             if step != Step::None {
                 changed = true;
+                #[cfg(feature = "videos")]
+                match step {
+                    Step::Freeze => fence.freeze(),
+                    Step::Resume => queued.extend(fence.resume()),
+                    _ => {}
+                }
                 if step == Step::Replace {
                     // An update can bring the first read of the orientation.
                     let now = host.surface().engine.viewport_sample().preferences;
@@ -564,9 +570,17 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     hold = None;
                     last_positions = None;
                     edit = 0;
+                    #[cfg(feature = "videos")]
+                    {
+                        videos.take();
+                        seeks.clear();
+                        fence.retire(visits.serial);
+                    }
                 }
             }
-            let palette = appearance::resolve(host.surface().engine.app_scheme(), seen.system);
+            let engine = host.surface().engine;
+            let mut palette = appearance::resolve(engine.app_scheme(), seen.system);
+            palette.follows_system = !exact_core_plan::designs_accent(engine.plan());
             let due = |at| !cache.loads() || clock() >= at;
             if can_stage && pictures.0.is_some_and(due) {
                 changed = true;
@@ -793,7 +807,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 let sheets = {
                     let dialog = dialog.as_ref().map(|modal| modal.target.node);
                     let page = (scene, surface.view.companion);
-                    painter.read(page, (&controls, dialog), rows, &cache, palette)
+                    let bits = lines
+                        .as_ref()
+                        .map(|_| |node: u32| surface.engine.grouped_edges(node));
+                    let boxes = (&controls[..], &parts, dialog);
+                    painter.read(page, boxes, rows, &cache, (palette, bits))
                 };
                 if grouped == Some(lines::Rows::Computed) {
                     drawn_lines = lines;
@@ -1026,14 +1044,13 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     host.input(action)?;
                     continue;
                 }
-                // The next screen can give its video the same node and generation.
                 #[cfg(all(feature = "videos", feature = "account"))]
-                Action::Played(event) if event.target.visit <= retired || screen.expired() => {
-                    continue
-                }
+                Action::Played(_) if screen.expired() => continue,
                 #[cfg(feature = "videos")]
-                Action::Played(_) => {
-                    host.input(action)?;
+                Action::Played(event) => {
+                    if let Some(action) = fence.pass(event) {
+                        host.input(action)?;
+                    }
                     continue;
                 }
                 #[cfg(feature = "notifications")]

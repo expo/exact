@@ -939,10 +939,14 @@ fn refuse_sender(schema: &ModuleSchema) -> Result<(), String> {
 
 fn refuse_windows_grants(schema: &ModuleSchema) -> Result<(), String> {
     for grant in schema.slices.iter().flat_map(|slice| &slice.grants) {
+        if matches!(grant, GrantSpec::Capability { name } if name == crate::local::PROCESS_RUN) {
+            crate::local::check_program_arguments(schema)?;
+            continue;
+        }
         if !matches!(grant, GrantSpec::Capability { name } if name == "clipboard.write" || name.starts_with("device."))
         {
             return Err(format!(
-                "Windows gives a module only `clipboard.write` and `device` grants. {} requires {grant:?}",
+                "Windows gives a module only `clipboard.write`, `process.run` and `device` grants. {} requires {grant:?}",
                 schema.package_id
             ));
         }
