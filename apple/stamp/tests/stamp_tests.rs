@@ -971,6 +971,12 @@ fn seeded_host_abi_digest_and_commit_mismatches_are_refused() {
     let err = contract.admits_plan(&shared).unwrap_err();
     assert_eq!(err.code, "stamp.abi-mismatch");
     assert!(err.message.contains("code_shapes"), "{err}");
+    // Such a pack has to be built again whatever the app, as after any new optional table.
+    let mut older = build_host_pack(pack.path(), SdkTarget::Device, COMMIT_A, "core");
+    older.validate_schema_and_abi().unwrap();
+    older.plan_format_contract = contract;
+    let err = older.validate_schema_and_abi().unwrap_err();
+    assert_eq!(err.code, "stamp.abi-mismatch");
 }
 
 #[test]
