@@ -202,18 +202,35 @@ extension ExactMacAppDelegate {
     expect(" ArrowDown archive C", "a shortcut behind a key")
 
     // A context click beside the rows takes the selection.
-    func contextMenu() -> NSMenu {
-      check(host.triggerContextMenu(for: find("cards")!, at: .zero), "no context menu")
+    func contextMenu(_ target: String = "cards") -> NSMenu {
+      check(host.triggerContextMenu(for: find(target)!, at: .zero), "no context menu")
       until("the context menu") { menus.activeContextMenu != nil }
       return menus.activeContextMenu!
     }
     var menu = contextMenu()
     check(
-      menu.items.map(\.title) == ["Archive", "Copy Cards", "Cut Cards", "Flag"],
+      menu.items.map(\.title) == ["Archive", "Copy Cards", "Cut Cards", "Rename", "Flag"],
       "\(menu.items.map(\.title))")
     check(menu.items.allSatisfy(\.isEnabled), "a context menu with a selection")
-    menu.performActionForItem(at: 3)
+    menu.performActionForItem(at: 4)
     expect(" archive C", "the context menu of the list")
+    click("A", "A/Y/")
+    click("B", "A,B/Y/", .command)
+    click("C", "A,B,C/Y/", .command)
+    menu = contextMenu("D")
+    check(menu.items.first?.title == "Archive" && menu.item(withTitle: "Rename") != nil, "D alone")
+    check(menu.item(withTitle: "Flag")?.isEnabled == true, "Flag D")
+    menus.menuDidClose(menu)
+    check(text("selected") == "A,B,C/Y/", "dismissing preserves the selection")
+    menu = contextMenu("B")
+    check(menu.items.first?.title == "Archive 3 Items", "the opening count")
+    check(menu.item(withTitle: "Rename") == nil, "no group rename")
+    check(menu.item(withTitle: "Flag")?.isEnabled == false, "no group flag")
+    menu.performActionForItem(at: 0)
+    expect(" archive A+B+C", "the keys shown in the menu")
+    menu = contextMenu("D")
+    menu.performActionForItem(at: 0)
+    expect(" archive D", "the unselected row")
     check(host.performAccessiblePress(find("clear")!), "clear")
     until("no selection") { text("selected") == "/Y/" }
     menu = contextMenu()

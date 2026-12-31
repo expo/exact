@@ -1031,6 +1031,30 @@ const LIST_MENU: &str = r#"component App:
 "#;
 
 #[test]
+fn list_menu_binds_the_opening_separately_from_selection() {
+    let source = LIST_MENU
+        .replace("  state on", "  state targets: string[] = []\n  state on")
+        .replace("column role=", "column bind=targets role=")
+        .replace(
+            "button \"Archive\"",
+            "button `Archive ${targets.length}` disabled=(targets.length == 0)",
+        );
+    let plan = contract::compile(&source).unwrap();
+    for host in ["macos", "ios"] {
+        contract::check_plan_target(&plan, host, None, std::path::Path::new("app.contract"))
+            .unwrap();
+    }
+    for bad in [
+        source.replace("bind=targets", "bind=selected"),
+        source.replace("bind=targets", "bind=on"),
+        source.replace("contextPopover=\"actions\"", ""),
+    ] {
+        let error = contract::compile(&bad).unwrap_err();
+        assert!(error.message.contains("bind"), "{error}");
+    }
+}
+
+#[test]
 fn list_menu_selection_on_apple_hosts() {
     let path = std::path::Path::new("app.contract");
     let (plan, map) = contract::compile_path_source_mapped(path, LIST_MENU).unwrap();

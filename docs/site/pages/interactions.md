@@ -1653,18 +1653,22 @@ component Notes:
 
 The list keeps the focus, so a second Delete works when the action selects another row. Without a selection the menu item is disabled. Edit > Delete is in the menu only if a list of the app has `delete`. iOS accepts `delete` on a list and has no command that runs it. A `delete` on a row stays the swipe of that one row.
 
-On iOS and macOS, a context menu can act on the selected rows too. Name the menu in `contextPopover` on the list and give its button a `ListActionEvent` handler. In this example, hold B on iOS or right-click B on macOS to see `A,B,C`. Try D to see just `D`.
+On iOS and macOS, a context menu can act on the selected rows too. Name the menu in `contextPopover` on the list and give its button a `ListActionEvent` handler. Bind the menu to a separate `string[]` state to read the keys as it opens. Hold B on iOS or right-click B on macOS to see **Archive 3 Items**. Try D to see **Archive** and **Open**. Clear the selection and try C to see **Open** disabled.
 
 ```contract
 component App:
   state cards: string[4] = ["A", "B", "C", "D"]
   state selected: string[] = ["C", "A", "B"]
+  state targets: string[] = []
   state pending: string[4] = []
   state locked = false
   action toggleLock():
     locked = !locked
   action clear:
     selected = []
+  state opened = "-"
+  action openCard(e: ListActionEvent):
+    opened = e.keys.slice(0, 1).join(",")
   state saved = "-"
   action archive(e: ListActionEvent):
     saved = e.keys.slice(0, 4).join(",")
@@ -1676,16 +1680,20 @@ component App:
   view:
     column padding=24:
       text `Archived [${saved}]`
+      text `Opened [${opened}]`
       button "Lock" press=toggleLock
       button "Clear" press=clear
-      column id="actions" role="menu" popover="auto":
+      column id="actions" role="menu" popover="auto" bind=targets:
         button id="archive" disabled=locked press=archive -exact-menu="edit" popovertarget="actions" popovertargetaction="hide":
           image "symbol:sf/archivebox" alt=""
-          text "Archive"
+          text (targets.length > 1 ? `Archive ${targets.length} Items` : "Archive")
+        if targets.length == 1:
+          button "Open" disabled=(locked || targets.slice(0, 1).includes("C")) press=openCard popovertarget="actions" popovertargetaction="hide"
         button "Delete" id="delete" destructive=true disabled=locked press=ask popovertarget="actions" popovertargetaction="hide"
       list virtualized=true bind=selected contextPopover="actions" height=240 estimated-item-height=56:
         for card in cards key=card:
-          scroll width="100%" height=56 swipeContent="body" swipeLeading=SwipeActions(ids=["delete"]) swipeTrailing=SwipeActions(ids=["archive"]):
+          scroll width="100%" height=56 swipeContent="body" swipeLeading=SwipeActions(ids=["delete"]) swipeTrailing=SwipeActions(ids=["archiveRow"]):
+            button "Archive" id="archiveRow" disabled=locked press=archive width="5rem" flex-shrink=0
             row id="body" width="100%" height=56 flex-shrink=0 scroll-snap-align="start":
               text card
       dialog id="confirm" role="alertdialog" aria-label=`Delete ${pending.join(",")}?`:
@@ -1695,9 +1703,10 @@ component App:
 ```
 
 - Opening the menu on a selected row captures the selected keys in list order. Opening it on another row captures only that key and leaves the selection intact.
+- The menu writes `targets` before its items appear. Dismissal leaves the selection alone. The next opening replaces `targets`. Use `e.keys` in the action. It keeps the opening order even if the selection changes, skips rows that left the list and cancels the press if none remain.
 - Use string keys and give each list its own menu. Leave out `contextmenu` on the list and its rows. Write `contextPopover` on the list alone.
 - On iOS, the button names the menu it closes with `popovertarget` and `popovertargetaction="hide"`. A long press opens the menu on a row.
-- On iOS and macOS, swipe B to the left to reveal Archive, then tap it to see `B`. A swipe always acts on one row. Set `allowsFullSwipe=true` in `SwipeActions` to run Archive on a full swipe. Lock disables both the menu item and the swipe button.
+- On iOS and macOS, swipe B to the left to reveal Archive, then tap it to see `B`. A swipe always acts on one row, so give its Archive button a fixed title. The Delete button has the same title in both places, so the swipe can share it. Set `allowsFullSwipe=true` in `SwipeActions` to run Archive on a full swipe. Lock disables both the menu item and the swipe button.
 - VoiceOver offers each enabled menu button with a `ListActionEvent` handler once on the row. Delete uses the same keys as the context menu, even when you also offer it on a swipe. A separate swipe button keeps its own action. Ordinary commands and submenu openers stay in the menu.
 - Press Clear to empty the selection, then focus B with VoiceOver and choose Delete from the Actions rotor. The alert asks “Delete B?” once. Cancel returns to B. Confirming moves to C, or to the preceding row if you delete the last one. Save `e.keys` when you open the alert so the confirmation acts on the rows it names.
 - Put the `scroll` directly inside the list’s `for`. Each ID in `SwipeActions` names a button beside the content or, if none matches, a direct child of the list’s menu. Give that menu button a literal ID, a title, an optional symbol and a `ListActionEvent` handler. The web, Android, Linux and Windows do not support this bound list.

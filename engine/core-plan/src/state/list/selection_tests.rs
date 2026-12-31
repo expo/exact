@@ -1238,6 +1238,47 @@ fn press_menu(s: &mut Session) -> Option<String> {
 }
 
 #[test]
+fn list_menu_projects_keys_before_press_and_keeps_its_private_capture() {
+    let source = LIST_MENU
+        .replace(
+            "  state shown",
+            "  state targets: string[] = []\n  state shown",
+        )
+        .replace(
+            "column id=\"actions\"",
+            "column bind=targets id=\"actions\"",
+        )
+        .replace("    shown = false", "    targets = [\"D\"]");
+    let mut s = selection_session(&source);
+    for (key, flags) in [("A", 0), ("B", 1), ("C", 1)] {
+        select_row(&mut s, key, flags);
+    }
+    let group = Value::list(["A", "B", "C"].map(Value::str).to_vec());
+    open_menu(&mut s, "D");
+    assert_eq!(
+        s.slot(SlotsId(3)),
+        Some(&Value::list(vec![Value::str("D")]))
+    );
+    assert_eq!(s.slot(SlotsId(1)), Some(&group));
+    open_menu(&mut s, "B");
+    assert_eq!(s.slot(SlotsId(3)), Some(&group));
+    s.action(ActionsId(1), &[]).unwrap();
+    assert_eq!(press_menu(&mut s).as_deref(), Some(" A,B,C"));
+}
+
+#[test]
+fn list_menu_drops_only_departed_keys_in_opening_order() {
+    let source = LIST_MENU.replace("    shown = false", "    cards = [\"D\", \"C\", \"A\"]");
+    let mut s = selection_session(&source);
+    select_row(&mut s, "A", 0);
+    select_row(&mut s, "B", 1);
+    select_row(&mut s, "C", 1);
+    open_menu(&mut s, "B");
+    s.action(ActionsId(1), &[]).unwrap();
+    assert_eq!(press_menu(&mut s).as_deref(), Some(" A,C"));
+}
+
+#[test]
 fn a_list_menu_refuses_the_keys_of_a_replaced_list() {
     let mut s = selection_session(LIST_MENU);
     select_row(&mut s, "A", 0);

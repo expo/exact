@@ -18,6 +18,7 @@ pub(super) struct ListActions {
     /// Two copies of a component share their spans, so an element's copy is part of its key.
     pub captures: BTreeMap<(Span, u32), ActionsId>,
     swipe_items: BTreeMap<(Span, u32), Vec<SwipeButton>>,
+    pub targets: BTreeMap<(Span, u32), SlotsId>,
     pub buttons: BTreeMap<(Span, u32), SlotsId>,
     /// The copy of the element that is being lowered.
     pub instance: u32,
@@ -385,6 +386,39 @@ impl Lowerer<'_> {
             .unwrap_or_default()
     }
 
+    fn menu_targets(&mut self, menu: &Node) -> Result<Option<SlotsId>, LowerError> {
+        let Node::Element {
+            attrs, instance, ..
+        } = menu
+        else {
+            return Ok(None);
+        };
+        let Some(bind) = attrs.iter().find(|a| a.name == "bind") else {
+            return Ok(None);
+        };
+        let invalid = || LowerError {
+            id: "lower-attr-type",
+            message: "Give each menu its own `string[]` state for `bind`.".into(),
+            span: bind.span,
+        };
+        let Expr::Ident(name, _) = &bind.value else {
+            return Err(invalid());
+        };
+        let Some(&Ok(i)) = self.slot_names.get(name.as_str()) else {
+            return Err(invalid());
+        };
+        let target = self.slots[i];
+        let strings = self.ty_id(&Ty::List(Box::new(Ty::String)))?;
+        let targets = &mut self.list_actions.targets;
+        if self.b.plan().slot(target).ty != strings
+            || targets.values().any(|&other| other == target)
+        {
+            return Err(invalid());
+        }
+        targets.insert((bind.span, *instance), target);
+        Ok(Some(target))
+    }
+
     // Resolve the popover before lowering either sibling. The menu can precede its list.
     pub(super) fn list_menus(&mut self, view: &[Node], scope: &Scope) -> Result<(), LowerError> {
         if self.list_actions.actions.is_empty() {
@@ -505,8 +539,14 @@ impl Lowerer<'_> {
             let slot = self.b.slot(&title, ty, init);
             let mut capture = Asm::new();
             capture.load_param(0).store_slot(slot);
+            let mut writes = vec![slot];
+            if let Some(target) = self.menu_targets(menu)? {
+                // Project the opening without letting later state writes retarget a press.
+                capture.load_param(0).field(0).field(0).store_slot(target);
+                writes.push(target);
+            }
             let code = self.b.code(capture);
-            let action = self.b.action(&title, &[("@listMenu", ty)], &[slot], code);
+            let action = self.b.action(&title, &[("@listMenu", ty)], &writes, code);
             if let Some(sites) = &mut self.sites {
                 let site = || crate::Declared {
                     name: title.clone(),

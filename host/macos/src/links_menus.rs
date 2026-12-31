@@ -88,7 +88,7 @@ extension MacSidebarLists {
     set {}
   }
 }
-@inline(__always) func macListAllows(_: MacMenuHost, _: Snapshot, _: UInt32) -> Bool { true }
+@inline(__always) func macListAllows(_: MacMenuHost, _: Snapshot, _: UInt32, _ item: NSMenuItem) -> Bool { item.isEnabled }
 @inline(__always) func macListMenuEmpty(_: Snapshot, _: UInt32?, _: UInt32) -> Bool { false }
 @inline(__always) func pressMacMenuItem(_ menus: MacMenuHost, _ id: UInt32) { _ = menus.host?.performAccessiblePress(id) }
 @inline(__always) func pressMacBarItem(_: MacMenuHost, _: UInt32) -> Bool { false }
