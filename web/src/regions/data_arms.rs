@@ -264,7 +264,12 @@ impl RouteTargets {
                         self.direct.insert(id, route.into());
                     }
                 } else if super::route_name_guard(plan, row.subject, true).is_some() {
-                    self.possible.insert(id, names.clone());
+                    let mut possible = names.clone();
+                    // The one document of a client shell opens no other route to observe.
+                    if plan.facts.route_options.client_shell {
+                        possible.retain(|name| super::can_pass(plan, row.subject, name));
+                    }
+                    self.possible.insert(id, possible);
                 }
             }
         }

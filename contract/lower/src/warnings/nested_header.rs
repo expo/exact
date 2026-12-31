@@ -2,7 +2,7 @@
 //! child of a box that is the route's first child, as a screen component's root `column`
 //! holds it when the route column that uses the component is in the root file. iOS makes
 //! the bar only of the route's own first child (`exact_kernel_style::bars::header_shape`), so
-//! this header is drawn in the page as written.A header that draws itself
+//! this header is drawn in the page as written. A header that draws itself
 //! (`appearance="none"`) is not warned, here or as the route's first child (`no_bar`).
 
 use super::header_bar::{NOT_THE_BAR, OR_NO_BAR};
@@ -16,52 +16,43 @@ use contract_syntax::Node;
 /// else that gives its first child a meaning of its own.
 pub(super) const WRAPPERS: &[&str] = &["view", "box", "column", "row", "main", "article"];
 
-/// The `header` at the end of the route's chain of first children, past at
-/// least one box, with the tag of the box that is the route's first child.
-/// An `if`, `match`, `for`, use or slot on the way is given the benefit.
-pub(super) fn nested_header(children: &[Node], out: &mut Vec<LowerError>) {
-    let Some(Node::Element {
-        tag: outer,
-        attrs,
-        children,
-        ..
-    }) = super::after_metadata(children).first()
-    else {
-        return;
-    };
-    if !WRAPPERS.contains(&outer.as_str()) || hidden(attrs) {
-        return;
-    }
-    let mut at = children;
-    while let Some(
-        node @ Node::Element {
+/// The `header` at the end of a route's chain of first children, past at least one box. `outer`
+/// is the tag of the box that is the route's first child, and empty at the route itself.
+/// Each branch of an `if` or a `match` on the way can hold the first child, and so can what
+/// follows it, because a branch can be empty. A `for`, a use or a slot is given the benefit.
+pub(super) fn nested_header(children: &[Node], outer: &str, out: &mut Vec<LowerError>) {
+    for node in super::after_metadata(children) {
+        let Node::Element {
             tag,
             attrs,
             children,
             ..
-        },
-    ) = super::after_metadata(at).first()
-    {
+        } = node
+        else {
+            if !matches!(
+                node,
+                Node::When { .. } | Node::Match { .. } | Node::MatchArms { .. }
+            ) {
+                return;
+            }
+            node.child_lists()
+                .for_each(|branch| nested_header(branch, outer, out));
+            continue;
+        };
         if hidden(attrs) {
             return;
         }
-        if tag == "header" {
-            // A header that draws itself is no bar wherever it sits: moving
-            // it would project nothing.
-            if no_bar(attrs) {
-                return;
-            }
+        if tag == "header" && !outer.is_empty() && !no_bar(attrs) {
             out.push(LowerError {
                 id: "lower-header-nested",
                 message: format!("this `header` is not its route's first child (it is inside the `{outer}` that is), so on iOS it is not the navigation bar: {NOT_THE_BAR} Make it the route's first child: move the route's `navigationKey`, with its `navigationPresentation`, `navigationScroll` and the rest, onto the box that holds the header (a screen component's root), or move the header up{OR_NO_BAR} (`contract vocab navigation-stack`)"),
                 span: node.span(),
             });
-            return;
+        } else if WRAPPERS.contains(&tag.as_str()) {
+            let outer = if outer.is_empty() { tag } else { outer };
+            nested_header(children, outer, out);
         }
-        if !WRAPPERS.contains(&tag.as_str()) {
-            return;
-        }
-        at = children;
+        return;
     }
 }
 

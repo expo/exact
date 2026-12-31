@@ -892,7 +892,7 @@ extension MacTextBox {
         else r#"struct MacTextStyleExtra {
   let clamp: UInt32 = 0, overflow: UInt32 = 0, decoration: UInt32 = 0, numeric: UInt32 = 0
   let line_height_set: UInt32 = 0, slant: UInt32 = 0, whitespace: UInt32 = 0, family: UInt32 = 0
-  let spacing: Float = 0, line_height: Float = 0
+  let spacing: Float = 0, line_height: Float = 0, direction: UInt32 = 0
 }
 "#);
     hooks! { swift, selected.typography;

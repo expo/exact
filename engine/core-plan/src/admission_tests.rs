@@ -196,10 +196,10 @@ fn a_windows_display_moves_and_reads_a_scroller() {
 }
 
 #[test]
-fn a_windows_display_says_that_a_text_is_cut() {
+fn a_windows_display_says_that_a_text_is_cut_and_where_a_scroll_rests() {
     use native_tables::NativeTables;
     let plan = contract::compile(
-        "component App:\n  state cut = false\n  action check(truncated: bool):\n    cut = truncated\n  view:\n    text \"Meaning\" line-clamp=2 truncationchange=check\n",
+        "component App:\n  state cut = false\n  action check(truncated: bool):\n    cut = truncated\n  action settled:\n    cut = false\n  view:\n    scroll height=80 scroll-snap-type=\"y\" scrollsnapchange=settled:\n      text \"Meaning\" line-clamp=2 truncationchange=check\n",
     )
     .unwrap();
     for (native, tells) in [
@@ -220,8 +220,12 @@ fn a_windows_display_says_that_a_text_is_cut() {
         let admission = links
             .admit_on(AdmissionHost::Portable, &plan, |_, _| {})
             .unwrap();
-        let key = "handlers.event.truncationchange";
-        assert_eq!(!admission.missing.contains_key(key), tells);
+        for key in [
+            "handlers.event.truncationchange",
+            "handlers.event.scrollsnapchange",
+        ] {
+            assert_eq!(!admission.missing.contains_key(key), tells, "{key}");
+        }
     }
 }
 

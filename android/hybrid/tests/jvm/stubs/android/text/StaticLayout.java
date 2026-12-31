@@ -42,6 +42,10 @@ public class StaticLayout {
             return this;
         }
 
+        public Builder setTextDirection(TextDirectionHeuristic direction) {
+            return this;
+        }
+
         public Builder setUseLineSpacingFromFallbacks(boolean fallbacks) {
             return this;
         }
