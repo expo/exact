@@ -408,7 +408,7 @@ fn element_reference_examples_publish() {
     let markdown = guide();
     let manifest = blocks(&markdown, "json")[0];
     let rows = checked_site(manifest, list, false).unwrap();
-    contains(&rows.path().join("site"), "index.html", &["Save", "Bread"]).unwrap();
+    contains(&rows.path().join("site"), "index.html", &[">Save<", ">Bread<"]).unwrap();
     checked_site(manifest, label, false).unwrap();
     let section = checked_site(manifest, disclosure, false).unwrap();
     contains(
