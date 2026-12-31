@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     Manner, Pictures, Scheme, Vectors, lower_rest,
-    tests::{boxed, faded, run, written},
+    tests::{boxed, faded, pictures, run, written},
 };
 use exact_layout::FontStyle;
 use exact_painted::Drawing;
@@ -59,6 +59,28 @@ const CLEAR: u32 = 0;
 const RED: u32 = 0xff0000ff;
 const BLUE: u32 = 0x0000ffff;
 const GREY: u32 = 0x808080ff;
+
+#[test]
+fn a_state_gives_a_picture_another_tint_and_no_other_colour() {
+    let (drawing, photo) = pictures::tinted([BLUE, CLEAR]);
+    let known = pictures::having(&photo);
+    let looks = [
+        look(7, State::Over, 7, Other::Ink([RED, CLEAR])),
+        look(7, State::Held, 7, Other::Tint([GREY, CLEAR])),
+    ];
+    let manner = Manner {
+        scheme: Scheme::Light,
+        scale: 1.,
+        by: [0.; 2],
+        looks: &looks,
+    };
+    let (page, _) = lower_rest(&[drawing], &[], &known, &Vectors::default(), manner);
+    let tint = |state| {
+        let page = page.clone().while_in(&[(state, 7)]);
+        u32::from_be_bytes(page.images[0].tint.unwrap())
+    };
+    assert_eq!([State::Over, State::Held].map(tint), [BLUE, GREY]);
+}
 
 #[test]
 fn a_page_in_a_state_is_the_page_with_what_that_state_says() {

@@ -23,7 +23,8 @@
     "has_bg": 4,
     "has_ink": 8,
     "has_side_shift": 4,
-    "ink_side_shift": 8
+    "ink_side_shift": 8,
+    "tint_ink": 4096
   },
   "anim_flags": {
     "has_enter": 1,
