@@ -26,4 +26,4 @@ requires = [
     'root="${EXACT_TS_TOOLS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/exact/ts-tools/esbuild-0.28.2-tsc-7.0.2}"; test -x "$root/bin/esbuild" && { test -x "$root/lib/tsc" || test -x "$root/bin/tsc"; }',
 ]
 
-reason = "Chromium keeps the sign-in of `@exact/convex` across reloads, resets and tabs, in the guide's apps against a deployment and an account server played by the test."
+reason = "Chromium keeps the sign-in of `@exact/convex` across reloads, resets and tabs, using the guide's apps and a local stand-in for Convex Auth."

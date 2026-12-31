@@ -405,17 +405,15 @@ export interface __ActorReads {{ account: true; connection: true; messages: true
     write("app.ts", &kept);
     convex_product(app.path(), &dts, &sources, "CONVEX_ACCOUNT");
 
-    for store in ["keptInCookie", "keptInStorage"] {
-        let page = entry("Sign in to Convex")
-            .replace("convexAuth }", &format!("convexAuth, {store} }}"))
-            .replace(
-                "convexAuth(api.auth))",
-                &format!("convexAuth(api.auth), {store}(\"messages\"))"),
-            );
-        write("app.ts", &page);
-        let refusal = convex_build(app.path(), &dts, &sources).unwrap_err();
-        assert_eq!(refusal.message, exact_js_admit::CONVEX_KEPT_IN_PAGE);
-    }
+    let page = entry("Sign in to Convex")
+        .replace("convexAuth }", "convexAuth, keptInStorage }")
+        .replace(
+            "convexAuth(api.auth))",
+            "convexAuth(api.auth), keptInStorage(\"messages\"))",
+        );
+    write("app.ts", &page);
+    let refusal = convex_build(app.path(), &dts, &sources).unwrap_err();
+    assert_eq!(refusal.message, exact_js_admit::CONVEX_KEPT_IN_PAGE);
 
     write(
         "better-auth.ts",

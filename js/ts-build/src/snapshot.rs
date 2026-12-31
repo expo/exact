@@ -612,6 +612,9 @@ impl Stager<'_> {
         self.arena.reset();
         let refs = scan_module(&self.arena, &mut text, SourceType::ts())?;
         for (spec, _) in &refs.specifiers {
+            if crate::local::written(spec).is_some() {
+                continue;
+            }
             let (package, _) = split_package_specifier(spec);
             if !self.is_existing_dir(&Path::new("node_modules").join(package)) {
                 return Err(bundle_error(format!(
