@@ -1898,6 +1898,7 @@ dependencies = [
 name = "exact-apple-session"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "contract",
  "core-foundation",
  "core-foundation-sys",
@@ -2030,6 +2031,7 @@ dependencies = [
  "exact-engine-carrier",
  "exact-engine-origin",
  "exact-engine-slice",
+ "exact-forma",
  "exact-grants",
  "exact-image-api",
  "exact-js-api",

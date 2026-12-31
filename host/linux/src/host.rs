@@ -44,7 +44,11 @@ mod dialogs;
 mod fields;
 mod focus;
 pub(crate) use focus::displayed;
-#[cfg(all(feature = "status-item", feature = "kept-window"))]
+#[cfg(all(
+    feature = "status-item",
+    feature = "kept-window",
+    any(feature = "commands", feature = "toggles")
+))]
 pub(crate) use focus::opens_picker;
 mod follow;
 #[cfg(all(target_os = "linux", feature = "frames"))]
@@ -106,6 +110,8 @@ pub use window::turn;
 #[cfg(any(feature = "desktop", feature = "frames"))]
 pub(crate) use window::WindowFacts;
 
+#[cfg(feature = "slider")]
+pub use calls::SliderValue;
 #[cfg(feature = "pointer-events")]
 pub use mouse::{Button, DRAG};
 #[cfg(feature = "slider")]
@@ -826,6 +832,8 @@ impl<
                             self.engine.deliver(&capability, Reply::CalledTable(table));
                         }
                     }
+                    #[cfg(feature = "app-code")]
+                    Mail::Compiled(mail) => self.deliver_compiled(mail),
                     #[cfg(feature = "services")]
                     Mail::Sent(call, line) => self.publish(call, &line),
                     #[cfg(all(feature = "services", feature = "script-worker"))]
@@ -1222,6 +1230,18 @@ impl<
             || self.menus.hidden(&self.snapshot, &self.companion, node)
     }
 
+    /// As `inert`, for the picker of a control. The dialog of a file input opens also while its
+    /// `visibility` hides the input.
+    #[cfg(any(feature = "commands", feature = "toggles"))]
+    fn picker_inert(&self, node: u32) -> bool {
+        if self.kind(node) != Some(Kind::File) {
+            return self.inert(node);
+        }
+        self.navigation.buried(&self.snapshot, node)
+            || self.navigation.inert(&self.snapshot, &self.companion, node)
+            || self.menus.hidden(&self.snapshot, &self.companion, node)
+    }
+
     pub fn title(&self) -> Option<&str> {
         self.companion
             .nodes
@@ -1350,6 +1370,19 @@ impl<
     /// When the session next needs a wake, on the lent clock; none while no timer is armed.
     pub fn deadline(&mut self) -> Option<f64> {
         self.engine.armed_deadline().map(|arm| arm.time.at_ms)
+    }
+
+    /// Whether any compiled `latest-value` stream has a buffered sample waiting for the next frame.
+    #[cfg(feature = "app-code")]
+    pub fn has_pending_latest_streams(&self) -> bool {
+        self.calls.has_pending_latest_streams()
+    }
+
+    /// Flushes coalesced `latest-value` compiled stream samples on a display frame (LLP 1279 step 5c).
+    #[cfg(feature = "app-code")]
+    pub fn flush_latest_streams(&mut self) -> Result<(), String> {
+        self.calls.poll_frame();
+        self.settle()
     }
 
     /// The lent clock reads `now_ms`: run the timer that is due, if one is.

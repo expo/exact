@@ -1137,6 +1137,13 @@ fn stream_delivery_flags_follow_the_live_stream_kind() {
             stream != "lossless"
         );
         assert_eq!(omits(&core, "exact_no_shared_streams"), !links, "{stream}");
+        // A stream of compiled app code is known only when it opens, and stays open as an
+        // iterator of `app.ts` does.
+        core.app_services.streams = true;
+        assert!(!omits(&core, "exact_no_lossless_changes"));
+        assert!(omits(&core, "exact_data_actor"));
+        core.app_services.streams = false;
+        assert!(!omits(&core, "exact_data_actor"));
         core.development = true;
         assert!(!omits(&core, "exact_no_shared_streams"));
         assert!(!omits(&core, "exact_no_lossless_changes"));
@@ -1462,6 +1469,31 @@ fn only_paged_uikit_products_link_the_bundle_pointer() {
                 paged
             );
             assert_eq!(swift.contains("@_cdecl(\"exact_mac_bundled_plan\")"), paged);
+        }
+    }
+}
+
+#[test]
+fn only_large_ios_release_plans_build_the_reader_for_speed() {
+    let mut plan = contract::compile("component App\n  state n = 0\n  view\n    text n\n").unwrap();
+    let row = plan.bindings.iter().next().unwrap();
+    for (rows, development, speed) in [
+        (65535, false, false),
+        (65536, false, true),
+        (65536, true, false),
+    ] {
+        plan.bindings.to_mut().resize(rows, row);
+        let mut selected = Selected::for_build(&BuildAction::LinkOwn(Own::Core), development);
+        register(&mut selected, &plan, false, false, false, ("", ""));
+        for target in ["aarch64-apple-ios", "aarch64-apple-ios-sim"] {
+            let archive = selected.ios_plan(development, ("rust", target, "session"), false);
+            let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+            assert_eq!(
+                args.windows(2)
+                    .any(|pair| pair
+                        == ["--config", "profile.release.package.exact-plan.opt-level=3"]),
+                speed
+            );
         }
     }
 }

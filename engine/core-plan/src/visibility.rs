@@ -123,7 +123,7 @@ pub fn fade(_: &Plan, _: &BindingsRow) -> Option<f64> {
 pub fn fades(p: &Plan) -> bool {
     cfg!(exact_visibility_keyframes)
         && !p.keyframes.is_empty()
-        && p.bindings.iter().any(|b| fade(p, &b).is_some())
+        && p.bindings.unique_iter().any(|b| fade(p, &b).is_some())
 }
 
 pub(crate) fn owns_fade(p: &Plan, node: &NodesRow) -> bool {
@@ -227,7 +227,7 @@ pub fn apple_transition(
 
 /// Whether any binding of the plan sets it.
 pub fn declared(p: &Plan) -> bool {
-    p.bindings.iter().any(|b| declaration(&b))
+    p.bindings.unique_iter().any(|b| declaration(&b))
 }
 
 /// Scene projection of an admitted declaration. Admission checked the value and its owner.
