@@ -159,8 +159,8 @@ On Linux, Windows and the web, `app.ts` can also read a module’s stream with `
 
 On Linux, an app whose `app.ts` stands beside its own modules has these limits:
 
-- It cannot import `exact:http` or read `exactTime()` or `exactViewport()`.
-- It cannot have a collection, a Contract HTTP source, remote images, kept secrets, clipboard calls or a module that uses the camera.
+- It cannot read `exactTime()` or `exactViewport()`. Only an app with [`dataActor`](#keep-a-client-on-linux) can import `exact:http` or keep secrets.
+- It cannot have a collection, a Contract HTTP source, remote images, clipboard calls or a module that uses the camera.
 - An operation in `linux/lib.rs` cannot take or return `bytes`. One [in Rust for every host](../../@main/modules/AUTHORING.md#write-a-provider-in-rust) can.
 
 A [session actor](#share-typescript-state-across-calls) can also await a request from `exact:http`, or a request and the parts of its reply from [`exact:fetch`](#read-a-reply-as-it-arrives). Outside an actor, other promises in ibex must settle from work the call itself does. A promise still waiting at the end of the call fails with the code `"error"`.
@@ -288,6 +288,8 @@ If the feed above runs on your local network, grant its private address as well 
 export const grants = `net.websocket wss://feed.example.com
 net.websocket local-network`
 ```
+
+Web builds and macOS release builds refuse `net.websocket local-network`. On the web, remove that line: a page needs a grant only for the origin in the socket's URL. For a macOS release, replace that line with one `net.websocket wss://` grant for each private address that the name can lead to. Use the same port as in the grant for the name.
 
 In a function that `dataActor` does not name, `new WebSocket` throws a `ReferenceError`. To show a feed without code of your own, [declare the socket](../../@main/contract/reference/docs/recipes/socket-ticket.md) in `app.json`.
 
@@ -995,12 +997,12 @@ export function messages(channel: string) {
 - **`resume` exchanges the kept token for a new pair at launch,** and each exchange replaces the kept one. Without a network it waits, and `pending(resumed)` shows that. If the device cannot read the token, as on an iPhone before its first unlock, the app asks for the password.
 - **A sign-out removes the token.** So does a session that ended on the server.
 - **Open one window at a time.** Two windows would exchange the same token, and the server can end a session whose token is used twice.
-- **Try it on a Mac in a signed build.** An ad hoc build signs in but cannot reach the Keychain, so it keeps nothing and each sign-out fails. Build with `exact build macos --unsigned` and [sign the app with its profile](platforms/macos.md#keep-a-secret-on-the-mac). A release build refuses a session actor.
+- **Try it on a Mac in a signed build.** An ad hoc build signs in but cannot reach the Keychain, so it keeps nothing and each sign-out fails. Build with `exact build macos --unsigned` and [sign the app with its profile](platforms/macos.md#keep-a-secret-on-the-mac).
 - **The web build refuses `exact:secrets`,** because every script of a page can read what the page stores. Give a web app its own folder and [keep the sign-in there](#keep-the-convex-sign-in-on-the-web) in another way.
 
 ### Sign in to Convex with another service
 
-For a server other than Convex Auth, pass your own `signIn`, `refresh` and `signOut` in place of `convexAuth(api.auth)`. This one uses the HTTP routes of the [Better Auth component](https://www.convex.dev/components/better-auth) from iOS and macOS. Its session token takes the place of the refresh token.
+For a server other than Convex Auth, pass your own `signIn`, `refresh` and `signOut` in place of `convexAuth(api.auth)`. This one uses the HTTP routes of the [Better Auth component](https://www.convex.dev/components/better-auth) from Linux, iOS and macOS. Its session token takes the place of the refresh token.
 
 ```ts better-auth.ts
 import type { Auth } from "@exact/convex"
@@ -1332,7 +1334,7 @@ Without [`app-sources`](#keep-a-client-on-the-web), the web refuses each "No" wh
 
 For HTTP reads, use a Contract source with a `url`. In `exact dev ios`, a standalone iOS or macOS app without a collection, or an Android, Linux or Windows app, you can use `import { fetch } from "exact:http"` for a mutation. In an app with `dataActor`, the [session actor](#share-typescript-state-across-calls) can also use it to answer a resource. In `exact test`, [the test answers the request](testing.md#answer-a-request-from-typescript).
 
-On Linux, an app that imports `exact:http` can also have a [device collection](data.md#check-which-hosts-run-it) or a [declared stream](../../@main/web/DATA.md#follow-a-declared-stream), but not both. It cannot have an account, a document store, native modules or any other Contract HTTP source. Without a collection, an app with `app.ts` cannot read `exactTime()` or `exactViewport()` on Linux. The import needs [a presenter with an HTTP client](platforms/linux.md#install-the-tools).
+On Linux, an app that imports `exact:http` can also have a [device collection](data.md#check-which-hosts-run-it) or a [declared stream](../../@main/web/DATA.md#follow-a-declared-stream), but not both. It cannot have an account, a document store or any other Contract HTTP source, and it needs [`dataActor`](#keep-a-client-on-linux) to have native modules. Without a collection, an app with `app.ts` cannot read `exactTime()` or `exactViewport()` on Linux. The import needs [a presenter with an HTTP client](platforms/linux.md#install-the-tools).
 
 On Windows, an `app.ts` that imports `exact:http` cannot also call a native module. Call the module from an action in `app.contract`, or use a Contract HTTP source.
 
@@ -1420,7 +1422,7 @@ Check what the server applied and reconcile your app’s state before retrying. 
 
 ### Talk to a device on the local network
 
-Speakers, lamps and sensors at home often speak plain HTTP. Grant `net.fetch local-network` to reach them on iOS, macOS, Android, Linux and Windows. On iOS, macOS, Android and Linux, [`nearbyServices`](../../@main/modules/PACKAGES.md#exactlocal-network) finds the address and the port. An app on Linux cannot use `exact:http` beside `nearbyServices`, so it asks for the address in a text field or sends the request from an [app-owned module](../../@main/modules/AUTHORING.md).
+Speakers, lamps and sensors at home often speak plain HTTP. Grant `net.fetch local-network` to reach them on iOS, macOS, Android, Linux and Windows. On iOS, macOS, Android and Linux, [`nearbyServices`](../../@main/modules/PACKAGES.md#exactlocal-network) finds the address and the port. An app on Linux needs [`dataActor`](#keep-a-client-on-linux) to use `exact:http` beside `nearbyServices`. Without it, ask for the address in a text field or send the request from an [app-owned module](../../@main/modules/AUTHORING.md).
 
 ```ts
 import { fetch } from "exact:http";
@@ -1468,7 +1470,7 @@ export function sendPart(url: string, path: string, start: number, end: number):
 - To send a file that a person picked with [`input type="file"`](controls.md) on Android, iOS, macOS, Linux or Windows, pass the `path` of its `Picked` record and grant `fs.read app:/tmp`. On Linux and Windows the path works only in the window where the person picked the file. Closing the window ends access. On Linux, signing out does too.
 - `app.ts` cannot read the bytes of the file. If the server asks for its SHA-256, a module of the app computes it from the same `path`: see [Hash a picked file](../../@main/modules/AUTHORING.md#hash-a-picked-file).
 - On Android, a Kotlin [native module](../../@main/modules/AUTHORING.md) can also put a file where a request can read it. The [`documents` module](../../@main/modules/AUTHORING.md#edit-documents-in-place-on-android) does it for a file that the person picks: call `importDocument`. `app:/data/` is the folder `data` in the `filesDir` of the app, and `app:/cache/` and `app:/tmp/` are the folders `cache` and `tmp` in its `cacheDir`.
-- On Windows a [native module](platforms/windows.md) saves its files in `app:/data/modules/<name>/`. On Linux, send a picked file or one in `app:/data/`, which is the app's folder below `$XDG_DATA_HOME/exact`. An app that sends requests there cannot have a native module.
+- On Windows a [native module](platforms/windows.md) saves its files in `app:/data/modules/<name>/`. On Linux, send a picked file or one in `app:/data/`, which is the app's folder below `$XDG_DATA_HOME/exact`. An app that sends requests there needs [`dataActor`](#keep-a-client-on-linux) to have a native module.
 - A missing file, an ungranted path, a number that is not a whole number of bytes, or a range past the end of the file throws and sends nothing.
 - The file is opened once. Replacing it during the upload changes nothing. If the open file is cut short, the request fails.
 - `Content-Length` is the length of the part. Set `Content-Type` yourself if the server needs one.
@@ -1580,16 +1582,18 @@ In an app with no `app.ts` (and on iOS, no collection), `exact check ios --relea
 
 [Install the TypeScript tools](start.md#typescript-tools) in the cache. Exact looks for `exact/ts-tools/esbuild-0.28.2-tsc-7.0.2` under `$XDG_CACHE_HOME` and then `$HOME/.cache`. If you set `EXACT_TS_TOOLS_DIR`, Exact looks only there. Set it to the folder that holds `esbuild-0.28.2-tsc-7.0.2`, with `bin/exact-ts-build` beside it for Android.
 
-To check types with another program than the pinned `tsc`, set `EXACT_TS_CHECKER` to its path or to its name on `PATH`. `EXACT_TS_CHECKER=bun` runs `bun check` and needs Bun 1.4.5 or later. On Windows, a name finds only an `.exe` file. Set `EXACT_TS_BUNDLER=bun` to bundle `app.ts` with `bun build` instead of esbuild on every host and on the web. It needs Bun 1.4.5 or later, accepts only lowercase `bun` and looks it up on `PATH`. Each setting replaces only its own tool. For example, with Bun on `PATH`, you can run Words without installing either `tsc` or esbuild.
+To check types with another program than the pinned `tsc`, set `EXACT_TS_CHECKER` to its path or to its name on `PATH`. `EXACT_TS_CHECKER=bun` runs `bun check` and needs Bun 1.4.5 or later. On Windows, a name finds only an `.exe` file. Set `EXACT_TS_BUNDLER=bun` to bundle with Bun instead of esbuild: `app.ts` on every host, and on the web also the code of modules, such as a provider in `modules/<name>/web`, an `image-decoder`, or the map and barcode scanner that Exact supplies. It needs Bun 1.4.5 or later, accepts only lowercase `bun` and looks it up on `PATH`. Each setting replaces only its own tool. For example, with Bun on `PATH`, you can run Words without installing either `tsc` or esbuild.
 
 ```sh
 EXACT_TS_CHECKER=bun EXACT_TS_BUNDLER=bun target/debug/exact test words
 ```
 
-With Bun, two things differ:
+With Bun, four things differ:
 
 - Bun keeps modern syntax as you wrote it, such as `??=` and private fields. esbuild rewrites it for ES2020.
-- Bun cannot bundle the web code of a module: a provider in `modules/<name>/web`, its `image-decoder`, or the map and barcode scanner that Exact supplies. The build of such a web app stops and names the module. Unset `EXACT_TS_BUNDLER` for it.
+- In the web code of a module, Bun follows [`paths`](https://www.typescriptlang.org/tsconfig/#paths) in the app's `tsconfig.json`. esbuild ignores them there. Import by a relative path or a package name to get the same file from both.
+- In the web code of a module, Bun accepts an `await` outside a function. esbuild refuses it there.
+- In the web code of a module, Bun cannot import a file `with { type: "bytes" }`, and the build stops. Both bundlers accept `"text"` and `"json"`.
 
 A web build whose toolchain includes TypeScript uses that copy and ignores both variables.
 

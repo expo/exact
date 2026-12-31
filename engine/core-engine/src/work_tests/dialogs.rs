@@ -413,3 +413,43 @@ fn an_id_that_changes_with_its_test_id_is_found_later() {
         Some(answer.to_string())
     );
 }
+
+#[cfg(exact_invokers)]
+#[test]
+fn a_refused_href_keeps_accessibility_actions_and_recovers_its_shared_menu() {
+    let source = r#"routes nav:
+  home "/"
+  item "/item/:id"
+component App:
+  state id = ""
+  action change(value: string):
+    id = value
+  view:
+    column:
+      link "First" href=path("item", id) contextmenu=change("next") contextPopover="menu" testId="first" aria-actions="restore"
+      link "Second" href="/" contextmenu=change("next") contextPopover="menu"
+      column role="menu" popover="auto" id="menu":
+        button "Reset" press=change("") popovertarget="menu" popovertargetaction="hide"
+      button "Restore" press=change("next") testId="restore" id="restore"
+      button "Clear" press=change("") testId="clear"
+"#;
+    for (app, actions_present) in [
+        (source.to_owned(), true),
+        (source.replace(" aria-actions=\"restore\"", ""), false),
+    ] {
+        for actions in [&[][..], &["restore"], &["restore", "clear"]] {
+            let mut host = after(&app, actions);
+            let first = host.node("first");
+            assert_eq!(
+                host.scene.row::<exact_scene::ContextMenu>(first).is_some(),
+                actions.len() == 1
+            );
+            assert_eq!(
+                host.scene
+                    .row::<exact_scene::AccessActions>(first)
+                    .is_some(),
+                actions_present
+            );
+        }
+    }
+}
