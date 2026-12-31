@@ -182,6 +182,31 @@ source album(id: number) -> Album
   },routed.url);
 },60000);
 
+test('an embedded app that ends lets go of its pictures, also of one that loads',async()=>{
+  const out=join(root,'embedded');
+  const built=Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER),'--static-web','build',fixture,'--out',out,'--embed']);
+  expect(built.exitCode,built.stdout.toString().slice(0,1300)).toBe(0);
+  const server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:({url})=>{
+    if(url.endsWith('/index.js'))return new Response(Bun.file(join(out,'index.js')));
+    return new Response('<main></main>',{headers:{'Content-Type':'text/html'}});
+  }});
+  servers.push(server);
+  await visit(()=>picture,async page=>{
+    const mount=()=>page.evaluate(async()=>{
+      globalThis.app=(await import('/index.js')).mount(document.querySelector('main'));
+    });
+    await mount();
+    await page.waitForFunction(()=>live.size===13);
+    await page.evaluate(()=>app.destroy());
+    await page.waitForFunction(()=>live.size===0,null,{timeout:5000});
+    await page.evaluate(()=>{globalThis.holding=true;});
+    await mount();
+    await page.waitForFunction(()=>held.length===13);
+    await page.evaluate(()=>{app.destroy();for(const done of held)done();});
+    await page.waitForFunction(()=>live.size===0,null,{timeout:5000});
+  },server.url.href);
+},60000);
+
 test('a policy that names image origins takes `blob:` only for a source that answers an `Image`',async()=>{
   const named=text=>JSON.stringify({...JSON.parse(text),host:{web:{csp:{'img-src':['https://images.example']}}}});
   const pictures=variant('policy',{'app.json':named});

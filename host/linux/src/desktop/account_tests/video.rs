@@ -19,7 +19,7 @@ fn seeded_a_video_in_an_account_window_hears_and_moves() {
   action add:"#,
         )
         .replace(
-            r#"button "Add note" press=add testId="add""#,
+            r#"button "Add note" press=add disabled=(draft.trim() == "" || pending(added)) testId="add""#,
             r#"video "assets/character.mp4" id="hero" autoplay=true startTime=from endTime=5 ended=next playing=runs width=240 height=100
           button "Now" press=now
           text `At ${second}`"#,

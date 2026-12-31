@@ -91,7 +91,7 @@ impl SourceMap {
         {
             errors.push(Self::return_default_error(target, span));
         }
-        errors.extend(crate::module_targets::detent_change_refusal(
+        errors.extend(crate::module_targets::event_target_refusal(
             full,
             target,
             Some(map),

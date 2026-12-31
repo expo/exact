@@ -39,6 +39,7 @@ paths = [
     "apple/haptics/HapticCommands.swift",
     "apple/preview/PreviewDisplay.swift",
     "apple/reader/ReaderLinkGate.swift",
+    "apple/reader/ReaderPageGate.swift",
     "apple/reader/ReaderPlace.swift",
     "apple/reader/ReaderProvider.swift",
     "apple/reader/ReaderSelection.swift",

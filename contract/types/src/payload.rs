@@ -58,6 +58,7 @@ handlers! {
     // event names, for hold-to-record, LLP 1005 §3); the pointer moved over it or while
     // held (LLP 1056 §3 stage 3). Each may hand its action a `PointerEvent`.
     "pointerdown",
+    "pointerdowncapture",
     "pointerup",
     "pointercancel",
     "pointermove",
