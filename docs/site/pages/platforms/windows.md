@@ -747,7 +747,7 @@ An `image` can show a HEIC or AVIF still from the web, or one that the app's [ow
 
 An app with a [Rust decoder](#use-a-rust-crate) can also show these photos without the extensions and open photos from the package or a file input. If neither decoder can read the file, the image's place stays empty and its `error` action runs, so the page can show another picture or a text there. Screen readers still read the `alt`. The rest of the app goes on, and `exact dev windows` prints one line with the reason and the extensions.
 
-A photo from the web or the package can have 8 MiB and 16 megapixels. The Windows codec reduces its longer side to 1024 pixels. For packaged formats other than JPEG, PNG and WebP, the build requires a Rust library with `IMAGE_DECODER`. It checks the header of a packaged HEIC or AVIF, but only your decoder knows which formats it accepts.
+A photo from the web or the package can have 8 MiB and 16 megapixels. The Windows codec reduces its longer side to 1024 pixels. For packaged formats other than JPEG, PNG and WebP, `exact check windows` looks for a Rust provider and checks the header of a HEIC or AVIF. Only `exact build windows` can verify that a compiled provider exports `IMAGE_DECODER`. Your decoder decides which formats it accepts at run time. The clipboard still requires PNG, JPEG or WebP for `writeImage`.
 
 ## Show an HTML document
 
@@ -1016,7 +1016,7 @@ The same provider can open a photo directly from the server, the package or a fi
         image shot width=400 height=300 alt="Selection"
 ```
 
-Use the path in the same window. A worker asks the decoders in module name order, up to 8 MiB per file. The first answer wins. If all return `None`, Windows tries its codec. PNG, JPEG and WebP stay with the built-in readers. [Linux](linux.md#show-heic-and-avif-photos) tries the installed codec first. For a provider without this callback, save a PNG and return its address instead.
+Use the path in the same window. A worker asks the decoders in module name order, up to 8 MiB per file. The first answer wins. If all return `None`, Windows tries its codec. PNG, JPEG and WebP stay with the built-in readers. A chosen baseline JPEG can be up to 32 MiB. See [large photo limits](#show-large-photos). [Linux](linux.md#show-heic-and-avif-photos) tries the installed codec first. For a provider without this callback, save a PNG and return its address instead.
 
 The [`heic-rs`](https://crates.io/crates/heic-rs) crate is written in Rust and has the MIT or the Apache-2.0 license. Exact does not include it. Read the license of every crate that you ship.
 

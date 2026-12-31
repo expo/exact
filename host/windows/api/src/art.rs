@@ -150,27 +150,26 @@ impl Art {
                 }
             }
         }
-        // A picture also shown by an image has already met the display limits.
         #[cfg(feature = "modules")]
         {
             let mut remaining = 64 * MIB;
             for source in copy_sources(plan) {
-                if art.pictures.contains_key(source) {
-                    continue;
-                }
-                match picture_file(root, source, remaining) {
-                    Ok(Some(bytes)) => {
-                        if let Err(reason) = exact_linux_api::copied_raster(&bytes) {
-                            refusals.push(
-                                format!("`{source}`: writeImage failed with {reason}.").into(),
-                            );
-                        } else {
+                // A provider can display a format that writeImage cannot copy.
+                if !art.pictures.contains_key(source) {
+                    match picture_file(root, source, remaining) {
+                        Ok(Some(bytes)) => {
                             remaining -= bytes.len();
                             art.pictures.insert(source.into(), bytes);
                         }
+                        Ok(None) => continue,
+                        Err(message) => {
+                            refusals.push(format!("`{source}`: {message}").into());
+                            continue;
+                        }
                     }
-                    Ok(None) => {}
-                    Err(message) => refusals.push(format!("`{source}`: {message}").into()),
+                }
+                if let Err(reason) = exact_linux_api::copied_raster(&art.pictures[source]) {
+                    refusals.push(format!("`{source}`: writeImage failed with {reason}.").into());
                 }
             }
         }

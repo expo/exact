@@ -257,6 +257,14 @@ impl Detail {
         all.get(source).is_some_and(Drawn::wants)
     }
 
+    #[cfg(feature = "provider-images")]
+    pub(crate) fn has_thumbnail(&self, source: &str) -> bool {
+        let all = self.drawn.lock().unwrap();
+        all.get(source)
+            .and_then(|drawn| drawn.held)
+            .is_some_and(|held| held.pixels != Held::NONE)
+    }
+
     /// Whether the page holds a picture of `source` without pixels.
     #[cfg(feature = "own-pictures")]
     pub(crate) fn empty(&self, source: &str) -> bool {

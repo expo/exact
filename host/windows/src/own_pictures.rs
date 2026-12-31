@@ -33,11 +33,12 @@ impl Artwork {
     /// A selection shares one temporary file. Only the window keeps it alive.
     pub fn picked(&self, name: &str, copy: &Arc<std::fs::File>, span: std::ops::Range<u64>) {
         if let Some(decoders) = &self.decoders {
-            decoders
-                .1
-                .lock()
-                .unwrap()
-                .insert(name.into(), (Arc::downgrade(copy), span));
+            let mut picked = decoders.1.lock().unwrap();
+            // Sweep once per selection, even when a folder holds thousands of files.
+            if name.ends_with("/0") {
+                picked.retain(|_, (file, _)| file.strong_count() != 0);
+            }
+            picked.insert(name.into(), (Arc::downgrade(copy), span));
         }
     }
 
@@ -52,8 +53,8 @@ impl Artwork {
             .end
             .checked_sub(span.start)
             .ok_or("Invalid file range")?;
-        if size > 8 << 20 {
-            return Err("A chosen picture can have at most 8 MiB".into());
+        if size > MOST_BYTES {
+            return Err("A chosen picture can have at most 32 MiB".into());
         }
         let mut bytes = vec![0; size as usize];
         #[cfg(unix)]
@@ -413,4 +414,35 @@ fn saved_decoder_keeps_the_thumbnail_when_growth_fails() {
     let _thumbnail = files.ask(source).unwrap();
     ask(&mut files, (80, 60), true);
     assert!(!detail.wants(source));
+}
+
+#[cfg(all(test, feature = "provider-images"))]
+#[test]
+fn a_new_selection_forgets_released_copies() {
+    let mut art = Artwork::default();
+    art.decoders = Some(Default::default());
+    art.picked("old/0", &Arc::new(tempfile::tempfile().unwrap()), 0..1);
+    let copy = Arc::new(tempfile::tempfile().unwrap());
+    art.picked("new/0", &copy, 0..1);
+    art.picked("new/1", &copy, 1..2);
+    assert_eq!(art.decoders.unwrap().1.lock().unwrap().len(), 2);
+}
+
+#[cfg(all(test, feature = "provider-images"))]
+#[test]
+fn chosen_baseline_jpeg_uses_the_builtin_file_limit() {
+    use std::io::Write;
+    let mut art = Artwork::default();
+    art.decoders = Some(Default::default());
+    let mut file = tempfile::tempfile().unwrap();
+    file.write_all(&crate::tests::large::jpeg(80, 60)).unwrap();
+    let size = 9 << 20;
+    file.set_len(size).unwrap();
+    let copy = Arc::new(file);
+    let name = "app:/tmp/picked/1/0";
+    art.picked(name, &copy, 0..size);
+    let detail = Detail::default();
+    assert_eq!(read(&art, name, &detail).unwrap().natural, (80., 60.));
+    art.picked(name, &copy, 0..MOST_BYTES + 1);
+    assert!(art.selection(name).unwrap_err().contains("32 MiB"));
 }

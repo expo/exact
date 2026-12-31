@@ -252,6 +252,11 @@ pub(crate) fn pictures(
                 Ok(shown) => Ok(shown.natural),
                 Err(error) => {
                     eprintln!("Windows cannot show {source}: {error}");
+                    #[cfg(feature = "provider-images")]
+                    if ask && detail.has_thumbnail(source) {
+                        detail.holds(source, None);
+                        return None;
+                    }
                     Err(error.as_str().into())
                 }
             };
@@ -417,4 +422,40 @@ fn bounded((w, h): (u32, u32)) -> (u32, u32) {
         false => n.min(exact_windows_raster::LARGEST),
     };
     (side(w), side(h))
+}
+
+#[cfg(all(test, feature = "provider-images"))]
+#[test]
+fn failed_packaged_enlargement_keeps_the_thumbnail() {
+    let source = "assets/photo.jxl";
+    let mut art = Artwork::default();
+    art.pictures.insert(source.into(), b"custom".to_vec());
+    art.decoders.get_or_insert_with(Default::default).0.insert(
+        "photo".into(),
+        Arc::new(|_, target| {
+            if target != (40, 30) {
+                return Some(Err("cannot enlarge".into()));
+            }
+            let raster = exact_linux_api::Raster {
+                width: 1,
+                height: 1,
+                rgba: vec![255; 4],
+            };
+            Some(Ok((raster, (400, 300))))
+        }),
+    );
+    let (send, done) = std::sync::mpsc::channel();
+    let wake = Arc::new(move || send.send(()).unwrap());
+    let detail = Detail::default();
+    let (mut provide, mut painter) =
+        pictures(Arc::new(art), None, detail.clone(), Arc::downgrade(&wake));
+    for target in [(40, 30), (80, 60)] {
+        detail.request(source, target);
+        assert!(provide(source).is_none());
+        done.recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap();
+        assert_eq!(provide(source).is_some(), target == (40, 30));
+        assert_eq!(painter.outcome(source), Some(Ok((400., 300.))));
+        assert!(!painter.wants(source));
+    }
 }

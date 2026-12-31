@@ -1,5 +1,5 @@
 #[path = "../../linux/tests/photos/large.rs"]
-mod large;
+pub(crate) mod large;
 use super::{
     detail::{Cover, Detail, Held},
     picture::{still, Codec, Decode, Decodes, File},

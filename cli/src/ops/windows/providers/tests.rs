@@ -279,6 +279,19 @@ component App:
         .unwrap();
         super::super::compile(root, false)
     };
+    fs::write(
+        root.join("app.contract"),
+        format!("{page}      image \"assets/badge.png\" alt=\"Badge\"\n"),
+    )
+    .unwrap();
+    let package = super::super::compile(root, false).unwrap();
+    let (_, plan, _) = exact_windows_api::decode(&package.bytes, package.runner).unwrap();
+    fs::write(&file, b"custom").unwrap();
+    let errors = exact_windows_api::Art::collect_with(root, &plan, |_, _| true)
+        .err()
+        .expect("writeImage needs a built-in format even for a displayed picture");
+    assert!(errors.iter().any(|e| e.message.contains("writeImage")));
+    fs::copy(root.join("assets/other.png"), &file).unwrap();
     let unrelated = compile("assets/example.png").err();
     let mut bytes = Vec::new();
     png::Encoder::new(&mut bytes, 2500, 2000)
