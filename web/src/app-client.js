@@ -9,22 +9,10 @@ class $clientReader{
     this.iterator=iterator;
     this.signal=signal;
   }
-  getReader(i,seq){
-    const family=resources[i].family;
+  getReader(i){
     this.abort=()=>{
       $readers.delete(i);
       this.cancel().catch(()=>{});
-      // Let the reset finish. A changed or disabled resource already has a new sequence.
-      queueMicrotask(()=>{
-        const again=resources[i]?.seq===seq,list=resources[family],clear=list&&list.cleared!==this.signal;
-        if(!hidden&&(again||clear))turn(()=>{
-          if(again)forced.add(family??i);
-          if(!clear)return;
-          // The values can belong to the person who signed out, also those with new arguments.
-          list.cleared=this.signal;
-          for(const j of list.members)resources[j].value=list.initial();
-        });
-      });
     };
     this.signal.addEventListener('abort',this.abort);
     return this;
@@ -134,10 +122,59 @@ function $clientOpen(){
   return client;
 }
 function $clientEnd(){$client?.end();$client=null;}
-/*reset{*/// Before the committed turn sends, so that its own calls reach the next client. A field can take
-// back the reset of the turn around it, and then a visit from before it is still there.
+/*restart{*/// Invalidate the whole family if one member still depends on the client.
+function $clientRestart(readers=$readers){
+  for(const [i,row]of resources.entries()){
+    if(row.family!=null||!$clientSources.includes(row.source)||row.pageLimit)continue;
+    const rows=row.members??[i],open=rows.some(j=>readers.has(j));
+    if(!open&&!rows.some(j=>resources[j].pending))continue;
+    for(const j of rows){
+      const read=resources[j];
+      read.lastKey=read.signature=read.previousArgs=null;
+      // The gate of another resource can read `current` before this one asks again.
+      read.pending=read.enabled;
+      // The values can belong to the person who signed out.
+      if(open){
+        read.value=read.initial();
+        row.answered=null;
+      }
+    }
+  }
+}
+/*}else{*//*}restart*//*guards{*/// The other tab has signed out even if this one cannot change its history entry.
+function $clientFence(move){
+  /*restart{*/if(!$client)return turn(move);
+  const readers=new Set($readers.keys());
+  $clientEnd();
+  const leave=refused=>turn(()=>{$clientRestart(readers);move(refused);});
+  if(leave(false)==='CommitRefused')leave(true);
+  /*}else{*/$clientEnd();
+  turn(move);
+  /*}restart*/
+}
+/*}else{*//*}guards*//*reset{*/// A field can take back the reset of the turn around it, and then a visit from before it is still there.
+const $clientEnds=()=>$client&&$clientReset&&!(nav.tabs?.flatMap(([,stack])=>stack)??nav.stack).some(([id])=>id<$clientNext);
+/*restart{*/function $clientGates(saved){
+  if($clientEnds()){
+    /*blur{*/// The turn around this one has cleared the rows and asked again.
+    if(Array.isArray($clientReset))return;
+    if(!routeBlur.field)$clientReset=saved.resources;
+    /*}else{*//*}blur*/$clientRestart();
+  }/*blur{*/else if(Array.isArray(saved.client)){
+    // Blur restored a visit. Run its gates from the outer turn's committed reads.
+    for(const [i,row]of resources.entries()){
+      const before=saved.client[i];
+      // A reset does not clear pages, and a copy would lose their computed value.
+      if(row.pageLimit)continue;
+      if($clientSources.includes(before?.source))resources[i]={...before};
+      else if($clientSources.includes(row.source))resources[i]={free:row.family};
+    }
+    $clientReset=false;
+  }/*}else{*//*}blur*/
+}
+/*}else{*//*}restart*/// Before the committed turn sends, so that its own calls reach the next client.
 function $clientTurn(){
-  if($clientReset&&!(nav.tabs?.flatMap(([,stack])=>stack)??nav.stack).some(([id])=>id<$clientNext))$clientEnd();
+  if($clientEnds())$clientEnd();
   $clientReset=false;
   $clientNext=nav.next;
 }

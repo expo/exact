@@ -126,6 +126,10 @@ pub(in crate::desktop) fn work_session<const MOTION: bool, H: Http>(
     let links = api::providers::links(&plan);
     #[cfg(not(feature = "clipboard"))]
     let links = api::window_links(&plan);
+    #[cfg(all(feature = "providers", feature = "reads"))]
+    if let (Some(pictures), Some(files)) = (http.pictures(), &images.inputs.folder) {
+        pictures.ask_modules(files.decoder(api::SOURCE_PICTURE));
+    }
     let symbol_size = font.row;
     #[cfg(feature = "commands")]
     let Some(turn) = ticket.enter()?

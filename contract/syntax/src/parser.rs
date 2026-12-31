@@ -771,6 +771,12 @@ impl<'src> Parser<'src> {
                     if let Some(e) = self.continued_expression("syntax-expected-declaration") {
                         return e;
                     }
+                    if let TokenKind::Ident(w) = other {
+                        if matches!(w.as_ref(), "const" | "let" | "var") {
+                            let message = format!("found `{w}`: {}", names::CONSTANT);
+                            return self.err("syntax-expected-declaration", message);
+                        }
+                    }
                     return self.err(
                         "syntax-expected-declaration",
                         format!(

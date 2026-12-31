@@ -394,7 +394,11 @@ pub(super) fn show_providers(
     } = connect(&app, &plan, linked)?;
     calls.install_decoders(&mut app.images);
     let module_commands = api::module_commands(&app, &plan);
-    if module_commands && !cfg!(feature = "commands") {
+    let row = api::providers::WindowServices::for_app(&app, &plan);
+    let row_commands = row.is_some_and(|row| row.commands());
+    // A collection without reminders has `commands` in its row also when its plan needs none.
+    let needed = module_commands || row_commands && api::providers::reminders(&plan);
+    if needed && !cfg!(feature = "commands") {
         return Err("Linux module presenter lacks the required window commands".into());
     }
     #[cfg(all(feature = "notifications", feature = "tray"))]
@@ -438,8 +442,7 @@ pub(super) fn show_providers(
         (receiver, entry)
     };
     #[cfg(any(feature = "origin", feature = "commands"))]
-    let commands = module_commands
-        || api::providers::WindowServices::for_app(&app, &plan).is_some_and(|row| row.commands());
+    let commands = module_commands || row_commands;
     #[cfg(feature = "app-code")]
     #[cfg_attr(not(feature = "script"), allow(unused_variables))]
     let opened_app_code = if let Some((digest, path, code_http)) = app_code_lib {

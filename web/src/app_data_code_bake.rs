@@ -5,7 +5,7 @@ use super::{code, fold, resource_steps, rust_plan::known_at_entry};
 use crate::{active, diagnostic, plan as web_plan, provenance};
 use exact_data_seam::{request::Answer, DataError, DataSource, Store, Target};
 use exact_diag::Diagnostic;
-use exact_library_build::{build_host_libraries, Host, Language};
+use exact_library_build::{build_host_libraries, Language};
 use exact_library_session::{
     bake::{check_clock_reads, BakeError, Evaluator},
     load_dynamic_entry_named,
@@ -183,7 +183,6 @@ fn evaluate_and_fold(
     langs: &[Language],
     reads: &[exact_plan::bytecode::Instruction],
     mut selected: Vec<bool>,
-    strip_app_sources: bool,
     resolve: &mut crate::ResolveInput,
 ) -> EvalOutcome {
     let plans = if langs.iter().any(|l| l.needs_plans()) {
@@ -275,28 +274,15 @@ fn evaluate_and_fold(
     if !selected.iter().any(|&f| f) {
         return EvalOutcome::Folded(compiled.clone());
     }
-    let mut folded = match fold(PlanBuilder::from_plan(baked), reads, &selected) {
+    let folded = match fold(PlanBuilder::from_plan(baked), reads, &selected) {
         Ok(plan) => plan,
         Err(why) => return EvalOutcome::Error(why, None),
     };
-    if strip_app_sources {
-        let app_owned = |name| !exact_plan::host_owned_source(compiled.str(name));
-        if folded.resources.iter().any(|r| app_owned(r.source)) {
-            return EvalOutcome::Error(
-                "A compiled app source still needs a runtime provider".into(),
-                None,
-            );
-        }
-        folded.sources.retain(|s| !app_owned(s.name));
-        if let Err(why) = folded.validate() {
-            return EvalOutcome::Error(why.to_string(), None);
-        }
-    }
     EvalOutcome::Folded(folded)
 }
 
 /// Evaluates and folds build-time compiled app code answers on the build host for static web
-/// (`render=build` routes, `web.url_states` snapshots, and closed pure apps such as `duo-lab`).
+/// (`render=build` routes, `web.url_states` snapshots).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn specialize_build_time(
     compiled: &mut Plan,
@@ -459,7 +445,7 @@ pub(super) fn specialize_build_time(
         ));
     }
 
-    match evaluate_and_fold(compiled, app, langs, &reads, fixable, false, resolve) {
+    match evaluate_and_fold(compiled, app, langs, &reads, fixable, resolve) {
         EvalOutcome::Folded(folded) => {
             *compiled = folded;
             Ok(())
@@ -488,65 +474,6 @@ pub(super) fn specialize_build_time(
             },
             "Fix the error in compiled app code",
         ))),
-    }
-}
-
-/// Folds every app source in `plan` into constant derives when `app` has compiled app code
-/// (`app.rs`, `app.c`, `app.swift`) with pure, fixed build-time answers and no mutations, HTTP
-/// grants, or `app.ts` (used by iOS and Linux admission for static-data fixtures like `duo-lab`).
-/// Returns `Ok(None)` when the app has no compiled app code or needs a runtime carrier.
-pub fn fold_app_code(app: &Path, plan: &Plan) -> Result<Option<Plan>, String> {
-    if app.join("app.ts").is_file() || app.join("app.ibc").is_file() {
-        return Ok(None);
-    }
-    let Ok(found) = exact_library_build::detect_all_for(app, Host::Hostless) else {
-        return Ok(None);
-    };
-    if found.is_empty() {
-        return Ok(None);
-    }
-    let langs: Vec<Language> = found.into_iter().map(|(l, _)| l).collect();
-    if langs.contains(&Language::Swift) && !cfg!(target_os = "macos") {
-        return Ok(None);
-    }
-    let names = super::source_names(plan);
-    if names.is_empty()
-        || !plan.fetches.is_empty()
-        || !plan.modules.is_empty()
-        || !plan.mutations.is_empty()
-        || !plan.tools.is_empty()
-    {
-        return Ok(None);
-    }
-    if app.join("app.json").is_file() {
-        let manifest = contract::Manifest::read(app)?;
-        if exact_library_build::sends(&manifest.json) {
-            return Ok(None);
-        }
-    }
-    let offered: Vec<String> = exact_library_build::check_all_sources(app, &names)?
-        .into_iter()
-        .flat_map(|(_, srcs)| srcs)
-        .collect();
-    if !names.iter().all(|name| offered.iter().any(|s| s == name)) {
-        return Ok(None);
-    }
-    let reads = resource_steps(plan)?;
-    let set: BTreeSet<&str> = names.iter().map(String::as_str).collect();
-    let fixable = fixable_resources(plan, &reads, &set);
-    let all_fixable = plan
-        .resources
-        .iter()
-        .enumerate()
-        .all(|(i, row)| !set.contains(plan.str(row.source)) || fixable[i]);
-    if !all_fixable || !fixable.iter().any(|&f| f) {
-        return Ok(None);
-    }
-    let mut noop = |p: &Path| Ok(p.to_path_buf());
-    match evaluate_and_fold(plan, app, &langs, &reads, fixable, true, &mut noop) {
-        EvalOutcome::Folded(folded) => Ok(Some(folded)),
-        EvalOutcome::Impure(_) => Ok(None),
-        EvalOutcome::Error(why, _) => Err(why),
     }
 }
 

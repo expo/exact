@@ -894,6 +894,10 @@ pub(super) fn guarded_turn(
         enforce.push_str(&note_answers(plan, fence, forgets)?);
     }
     enforce.push_if(guards, "routeGuardEnforce();");
+    enforce.push_if(
+        crate::app_data::client::resets(plan) && crate::app_data::client::restarts(plan),
+        "$clientGates(saved);",
+    );
     // A guard can refuse a tab and start a reset itself.
     enforce.push_if(forgets && fence, "saved.forget||=routeFenceNext;");
     // One fact decides whether the page hears of a `reset` and whether a turn acts on it.
@@ -1020,7 +1024,7 @@ pub(super) fn push_host_style_schema(plan: &Plan, js: &mut String) {
                     .rfind(|(s, ..)| *s == id && !crate::provenance::site_css(*s))
                     .map(|&(_, c, _)| {
                         if name.replace('_', "-") == c {
-                            "true".into()
+                            "!0".into()
                         } else {
                             quote(c)
                         }

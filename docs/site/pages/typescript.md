@@ -155,7 +155,7 @@ An answer that does not have the declared type fails the call too. The code is `
 
 An `async` function works on every host. An `async` function can `await` an operation imported from an app-owned `local/<slug>` module (see [Build an app-owned module](../../@main/modules/AUTHORING.md)). On Windows, an `app.ts` that does so cannot import `exact:http`.
 
-On Linux and Windows, `app.ts` can also read a module’s stream with `for await`, including one that carries `bytes` (see [Read a stream in `app.ts`](../../@main/modules/AUTHORING.md#read-a-stream-in-appts)).
+On Linux, Windows and the web, `app.ts` can also read a module’s stream with `for await`, including one that carries `bytes` (see [Read a stream in `app.ts`](../../@main/modules/AUTHORING.md#read-a-stream-in-appts)).
 
 On Linux, an app whose `app.ts` stands beside its own modules has these limits:
 
@@ -167,7 +167,7 @@ A [session actor](#share-typescript-state-across-calls) can also await a request
 
 ## Share TypeScript state across calls
 
-For an app with a collection, a [single-window iOS or macOS account app](sign-in.md#keep-records-per-account) in development can share module state and await `fetch` from `exact:http`. The host adds credentials for the issuer origin, shares a token refresh across requests and clears the actor when the login changes. Timers, WebSockets and async iterators work in that actor too. Reading an HTTP response in parts with `exact:fetch` requires an app without a collection.
+For an app with a collection, a [single-window iOS or macOS account app](sign-in.md#keep-records-per-account) in development can share module state and await `fetch` from `exact:http`. The host adds credentials for the issuer origin, shares a token refresh across requests and clears the actor when the login changes. Timers, WebSockets and async iterators work in that actor too. Use [`exact:fetch`](#read-a-reply-as-it-arrives) to read an HTTP response in parts.
 
 The web, iOS and macOS support this declaration. **On iOS and macOS only development builds do. Their release builds refuse it.** For the web, run `exact dev web` or `exact build web`, and read [what differs there](#keep-a-client-on-the-web). With the CLI built from source on a Mac with Xcode, use `exact build ios` for the simulator or `exact build macos` for the Mac. For a device, `exact build ios --sdk device --unsigned` produces a bundle that you must sign separately. Installed host packs cannot include the actor.
 
@@ -348,9 +348,11 @@ resource list = messages("general") when account.state == "signed-in" as shape s
 
 Every reset discards the client, even when returning home for another reason. Calls sent in the same action as the reset run on the new client. Push and back keep the client. Each window has its own client. An unguarded reset affects only that window. In an app with route guards, a reset discards the client in every window.
 
-In standalone iOS and macOS development apps and in `exact test`, a reset discards pending replies from the old actor. A resource still waiting for an answer asks the new client again if it stays open, even if the first call was still queued. In a resource declared with `for`, one waiting item makes every item ask again. Pending mutations and pages of results fail without a retry. Calls outside the actor still deliver their replies.
+A reset discards pending replies from the old client. A resource still waiting for an answer asks the new client again if it stays open, even if the first call was still queued. In a resource declared with `for`, one waiting item makes every item ask again. Pending mutations and pages of results fail without a retry. Calls outside the actor still deliver their replies.
 
-A reset clears the last value of an active iterator even if its `when` condition becomes false in the same action. In a resource declared with `for`, one active iterator makes the reset clear every item and ask for each again.
+A reset clears the last value of an active iterator even if its `when` condition becomes false in the same action. For a live list, `current(list)` stays false until the new client answers. In a resource declared with `for`, one active iterator makes the reset clear every item and ask for each again.
+
+A single answer that has arrived, and the last value of an iterator that has finished, stay in the window that resets. If one belongs to the person who signs out, give the resource a `when` condition that becomes false in the same action, as `list` has above.
 
 In a standalone iOS or macOS window, use [`restartSession(path("login"))`](platforms/macos.md#check-the-window-lifetimes) after revoking the account to discard pending replies and replace the Swift providers. Clear any private values already displayed by your app. Closing the session or replacing code on reload, update or rollback also discards the client. A thrown error fails one call. A timeout or memory limit ends the actor and fails all its pending calls.
 
@@ -364,8 +366,6 @@ The limits, events and grants of timers and sockets are those above, with these 
 
 - When the person leaves the page, its sockets close. If the browser kept the page and shows it again, each open socket fires `error` and `close` with code 1006, so a client that connects again after a drop has one connection.
 - A hidden tab keeps its sockets. The browser can delay its timers.
-- A reset keeps the last value of a resource in the root component that has no `for`, until the new client answers. If it can show private data, hide it in the same action.
-- A resource waiting for a single answer during a reset, or an iterator whose first call is still running, fails with `[js:retired]`. Refresh it to ask again.
 - If `app.json` lists origins under [`host.web.csp.connect-src`](../../@main/contract/reference/APP-JSON.md#add-tags-to-every-page), the `net.websocket` origins join the list.
 - The build refuses `net.websocket local-network`, `auth` and `rust.module` beside `dataActor`.
 
@@ -447,9 +447,109 @@ component App:
 - **`client.live(query, args)` follows a query.** If the resource has another shape than the answer, pass a function that converts it, as in `client.live(api.todos.list, {}, (todos) => todos.map(({ _id, text }) => ({ id: _id, text })))`.
 - **`client.mutation(mutation, args)` ends once the lists on screen show the write.** The client sends a write again after a drop, under the same number, so Convex runs it once.
 - **`client.query` and `client.action`** ask once.
+- **For a long list or a file,** see [Load a Convex list page by page](#load-a-convex-list-page-by-page) and [Send a file to Convex](#send-a-file-to-convex).
 - **`client.connection()`** has the state of the connection. After a drop, `code` and `reason` say why it closed, as the server gave them. A lost network has code 1006 and no reason. The lists keep their last answers while the client connects again.
 
 On iOS and macOS, the client times its retries with the `clock` grant and draws its session ID with `crypto.random`. A function that `dataActor` does not name cannot call the client.
+
+#### Let Exact write the shapes
+
+You can leave out the declaration of `Connection` above. Keep its name in `as shape` and run these commands in the app folder. The check reports the missing declaration and `exact fix` writes it from the types that `app.ts` uses.
+
+```sh
+exact check web --json > check.json
+exact fix check.json
+```
+
+Here is a backend that keeps tasks.
+
+```ts convex/schema.ts
+import { defineSchema, defineTable } from "convex/server"
+import { v } from "convex/values"
+
+export default defineSchema({
+  tasks: defineTable({
+    text: v.string(),
+    kind: v.union(v.literal("home"), v.literal("work")),
+    done: v.boolean(),
+    due: v.optional(v.number()),
+  }),
+})
+```
+
+```ts convex/tasks.ts
+import { v } from "convex/values"
+import { mutation, query } from "./_generated/server"
+
+export const list = query({
+  args: {},
+  handler: (ctx) => ctx.db.query("tasks").take(50),
+})
+
+export const add = mutation({
+  args: { task: v.object({ text: v.string(), kind: v.union(v.literal("home"), v.literal("work")) }) },
+  handler: async (ctx, { task }) => { await ctx.db.insert("tasks", { ...task, done: false }) },
+})
+```
+
+In `dataActor.sources`, list `"tasks"` and `"add"`.
+
+```ts app.ts
+import { convex } from "@exact/convex"
+import type { FunctionArgs } from "convex/server"
+import { api } from "./convex/_generated/api"
+
+export const grants = `net.websocket wss://happy-animal-123.convex.cloud
+clock
+crypto.random`
+
+const client = convex(import.meta.env.CONVEX_URL)
+
+export const tasks = () => client.live(api.tasks.list, {})
+
+export async function add(task: FunctionArgs<typeof api.tasks.add>["task"]) {
+  await client.mutation(api.tasks.add, { task })
+  return "ok"
+}
+```
+
+You write the component. `exact fix` adds the two types above it.
+
+```contract app.contract
+type Task = {
+  _creationTime: number,
+  _id: string,
+  done: bool,
+  due: number? = none,
+  kind: enum<"home", "work">,
+  text: string,
+}
+
+type NewTask = { kind: enum<"home", "work">, text: string }
+
+component App:
+  resource list = tasks() as shape Task[] else empty()
+  mutation added as shape string
+  action water:
+    send added = add(NewTask(text="Water the plants", kind="home"))
+  view:
+    scroll width="100%" height="100%":
+      column:
+        for task in list key=task._id:
+          text task.text
+        button "Add" press=water
+```
+
+**When a result no longer fits its shape, `exact check` names the field.** Suppose the table's `text` becomes `title`. The check then fails with `` `Task` is old. In what `tasks` answers, `text` is now `title: string`. `` Run the two commands again, then change the places that read `task.text`. Compatible changes need no edit. For example, `due: number? = none` still works if the backend starts returning a number for every task.
+
+The check reads your local `convex` folder and does not contact the deployment. Run `npx convex dev` after changing the backend to keep `convex/_generated` up to date.
+
+- A document ID becomes a `string`, and a union of literals an `enum<…>`.
+- A field with `v.optional` gets the default `none`, because Convex leaves it out of the answer. A shape for an argument omits the field.
+- An object inside a record gets its own type, named after both, such as `TaskOwner` for the field `owner` of `Task`.
+- A result of type `[string, string]` fits `string[]`. An argument that requires exactly two strings needs a conversion in `app.ts`. For a read-only array in a result, return a mutable copy with `[...items]`.
+- Contract has no type for a `v.record`, `v.bytes`, `v.int64` or a union of objects. The check names such a field, as in `tasks.scores`. Convert it with a function as the third argument of `client.live`.
+- `exact fix` keeps a declaration that has a comment as it is. Change the fields that the check names yourself.
 
 #### Follow a list in each screen
 
@@ -486,6 +586,132 @@ component Chat:
         text message
       button "Send" press=post
 ```
+
+### Load a Convex list page by page
+
+`convexPages` follows a [paginated query](https://docs.convex.dev/database/pagination) of your deployment. Every loaded page stays live, and a message that arrives between two pages appears once. Here `messages.page` takes a channel and `paginationOpts`, and returns the result of `.paginate(paginationOpts)`. Start from the app above, and list `"messages"` and `"older"` in `dataActor.sources`.
+
+```ts app.ts
+import { convex, convexPages } from "@exact/convex"
+import { api } from "./convex/_generated/api"
+
+export const grants = `net.websocket wss://happy-animal-123.convex.cloud
+clock
+crypto.random`
+
+const client = convex(import.meta.env.CONVEX_URL)
+const pages = convexPages(client, api.messages.page, 20)
+
+export function messages(channel: string) {
+  return pages.live({ channel }, (rows) => rows.map(({ _id, body }) => ({ id: _id, body })))
+}
+
+export function older(channel: string) {
+  return pages.loadMore({ channel })
+}
+```
+
+```contract app.contract
+type Message = { id: string, body: string }
+type Messages = { results: Message[], status: string }
+
+component App:
+  state channel = "general"
+  resource list = messages(channel) as shape Messages else empty(results=[], status="LoadingMore")
+  mutation asked as shape bool
+  action more:
+    send asked = older(channel)
+  action again:
+    refresh list
+  view:
+    column:
+      list virtualized=true height=400 estimated-item-height=40 reachend=more:
+        for message in list.results key=message.id:
+          row min-height=40:
+            text message.body
+      if failed(list):
+        button "Try again" press=again
+      elif list.status == "LoadingMore":
+        text "Loading" role="status"
+      elif list.status == "Exhausted":
+        text "No older messages"
+```
+
+- **`convexPages(client, query, 20)` loads 20 rows a page.** The client can also be one with a [sign-in](#sign-in-to-convex).
+- **`live(args, show)` returns the rows of all loaded pages** in `results`, in the order of the query. `show` turns the rows into the shape of the resource. Leave it out if they have it already.
+- **`loadMore(args)` adds a page** to the lists on screen with the same arguments. It returns `false` and does nothing while a page is loading or at the end of the list, so `reachend` can call it at any time.
+- **`status` is `CanLoadMore`, `LoadingMore` or `Exhausted`.** Until the first page arrives, `pending(list)` is true.
+- **If a page fails, the list fails** and keeps its last rows. `refresh list` starts again at the first page. After a deployment changes the query, its cursors are no longer valid, and the list starts again by itself.
+
+### Send a file to Convex
+
+`convexUpload` asks a mutation for an [upload URL](https://docs.convex.dev/file-storage/upload-files), sends an app file there and returns its storage ID. Here `files.generateUploadUrl` returns `ctx.storage.generateUploadUrl()`, and `files.save` stores the ID in a document. In `dataActor.sources`, list `"attach"` and `"sent"`.
+
+```ts app.ts
+import { convex } from "@exact/convex"
+import { convexUpload } from "@exact/convex/upload"
+import { uploadProgress } from "exact:http"
+import { api } from "./convex/_generated/api"
+
+export const grants = `net.websocket wss://happy-animal-123.convex.cloud
+net.fetch https://happy-animal-123.convex.cloud
+fs.read app:/tmp
+fs.read app:/data
+clock
+crypto.random`
+
+const client = convex(import.meta.env.CONVEX_URL)
+
+export async function attach(path: string, type: string) {
+  const storageId = await convexUpload(client, api.files.generateUploadUrl, {}, { path, type })
+  await client.mutation(api.files.save, { storageId })
+  return "ok"
+}
+
+export function sent() {
+  const progress = uploadProgress()
+  return progress?.total ? Math.floor((100 * progress.loaded) / progress.total) : 0
+}
+
+/** Only a web page calls this. The other hosts keep a chosen file in app:/tmp themselves. */
+export async function pickFiles(files: File[]) {
+  return Promise.all(files.map(async (file) => {
+    const path = `app:/data/${crypto.randomUUID()}`
+    await import.meta.storage.fs.writeFile(path, file)
+    return { path, name: file.name, type: file.type, size: file.size }
+  }))
+}
+```
+
+```contract app.contract
+component App:
+  resource percent = sent() as shape number else empty()
+  mutation attached as shape string
+  action receive(files: Picked[]):
+    match first(files)
+      case some(file)
+        send attached = attach(file.path, file.type)
+      case none
+  action look:
+    refresh percent
+  task watch when pending(attached):
+    every(250, look)
+  view:
+    column gap=8 padding=16:
+      input type="file" accept="image/*" change=receive aria-label="Picture"
+      if pending(attached):
+        text `Sending ${percent}%` role="status"
+      elif failed(attached):
+        text "Could not send the picture." role="alert"
+      elif attached != none:
+        text "Sent" role="status"
+```
+
+- **The `net.fetch` grant names the origin of the upload URL,** which is the deployment’s. An `fs.read` grant covers the file. See [Send an app file](#send-an-app-file) for paths and limits.
+- **`attach` fails if Convex refuses the file** or the connection drops, and the mutation that keeps the ID does not run. Choose the file again or send the same path again. Each attempt gets a new URL, because one expires after an hour.
+- **`type` is the media type that Convex serves the file with.** Pass `""` if you do not know it.
+- **The second argument object goes to the mutation that returns the URL,** for one that checks who may send.
+- **On the web, `pickFiles` saves the chosen file in the browser** until the app removes it with `import.meta.storage.fs`.
 
 ### Sign in to Convex
 
@@ -534,7 +760,8 @@ component App:
   action exit:
     send left = signOut()
   action leave:
-    nav = reset(nav, path("home"))
+    if left == some(false):
+      nav = reset(nav, path("home"))
   view:
     column gap=8 padding=16:
       if connection.code != 0:
@@ -566,8 +793,9 @@ component App:
 - **The client asks for the next token 10 seconds before the current one expires** and sends it on the same connection. Convex Auth’s tokens last a minute by default. The lists stay subscribed. If Convex refuses a token, the client asks for a new one up to three times, then `refused` is `TOKEN_REFUSED`.
 - **`refused` is `SESSION_ENDED` when the server has ended the session.** The other words are those of Convex Auth, such as `INVALID_CREDENTIALS`. It is empty while someone is signed in.
 - **A sign-in fails after 15 seconds without an answer**, for example without a network, and `failed(entered)` shows it. A refresh waits until the network is back, so a long drop signs nobody out.
-- **`signIn`, `resume` and `signOut` return whether someone is signed in then.** Before that, `live`, `query`, `mutation` and `action` fail with `Sign in first`.
-- **Signing out closes the connection.** The `reset` in `then` also discards the last answers. Each window or tab has its own sign-in, unless you add [route guards](sign-in.md#show-screens-only-to-signed-in-people), whose reset ends it in all of them.
+- **`signIn` and `resume` return whether someone is signed in then.** Before that, `live`, `query`, `mutation` and `action` fail with `Sign in first`.
+- **You can sign in while `signOut` waits for the server.** The wait lasts up to 3 seconds. When it ends, `signOut` leaves the new sign-in alone. It returns `true` once the server has accepted the new password, even if the new connection is not ready yet. A reset would end that sign-in too, so `leave` resets only on `false`. While the new password is still being checked, `signOut` returns `false`. If your app can start a sign-in that early, do not reset while `pending(entered)` is true.
+- **Signing out closes the connection.** The `reset` in `then` also clears the live list. Each window or tab has its own sign-in, unless you add [route guards](sign-in.md#show-screens-only-to-signed-in-people), whose reset ends it in all of them.
 
 ### Keep the Convex sign-in on iOS and macOS
 
@@ -648,33 +876,66 @@ Pass `betterAuth` to `convexAccount`, and add `net.fetch https://happy-animal-12
 
 In a standalone iOS or macOS development app, a source that `dataActor` names can import `fetch` from `exact:fetch`. Its promise settles when the headers of the final response arrive, and the source then reads the body in parts. Use it for a chat reply that a server sends word by word.
 
-This example keeps the text so far in the module. Name both `ask` and `soFar` in `dataActor.sources`:
+Name `answer` in `dataActor.sources`. This source sends the question once and returns the text so far after each read. Each conversation has its own reader.
 
 ```ts
 import { fetch } from "exact:fetch"
 
 export const grants = "net.fetch https://api.example.test"
-let text = ""
 
-export async function ask(question: string): Promise<string> {
-  text = ""
-  const reply = await fetch("https://api.example.test/chat", { method: "POST", body: question })
-  if (reply.status !== 200) {
-    await reply.body.cancel()
-    throw new Error(`Status ${reply.status}`)
-  }
+export function answer(question: string): AsyncIterator<string> {
+  const pending = fetch("https://api.example.test/chat", {
+    method: "POST", body: question
+  }).then(async reply => {
+    if (reply.status !== 200) {
+      await reply.body.cancel()
+      throw new Error(`Status ${reply.status}`)
+    }
+    return reply.body.getReader()
+  })
   const decoder = new TextDecoder()
-  for await (const chunk of reply.body) text += decoder.decode(chunk, { stream: true })
-  text += decoder.decode()
-  return text
-}
-
-export function soFar(): string {
-  return text
+  let text = ""
+  let ended = false
+  return {
+    async next() {
+      if (ended) return { done: true as const, value: undefined }
+      const reader = await pending.catch(error => {
+        if (!ended) throw error
+        return undefined
+      })
+      if (!reader) return { done: true as const, value: undefined }
+      const part = await reader.read()
+      if (part.done) {
+        ended = true
+        text += decoder.decode()
+      } else {
+        text += decoder.decode(part.value, { stream: true })
+      }
+      return { done: false as const, value: text }
+    },
+    async return() {
+      ended = true
+      const reader = await pending.catch(() => undefined)
+      if (reader) await reader.cancel()
+      return { done: true as const, value: undefined }
+    }
+  }
 }
 ```
 
-In this example, each call to `soFar` returns one answer. To show the text while it grows, refresh a resource over `soFar` from an [`every` task](contract.md#timers). Send one question at a time, because two calls to `ask` would mix their replies in `text`. For a mutation named `answer`, put `disabled=pending(answer)` on the button that sends it.
+In an account app, put this resource on the page that shows the answer. Set `question` when the person sends it.
+
+```text
+resource reply = answer(question) when account.state == "signed-in" && question != "" as shape string else empty()
+```
+
+Show `text reply`. In an app without a login, omit the account condition.
+
+Start the request in the source or in `next()`, before the first `await`, so the account host can cancel it even before headers arrive. Leaving the page or replacing the question calls `return()`, which cancels the reader even during a read. Signing out or switching accounts clears the actor.
+
+The host adds the bearer only at the issuer origin and stops a response that echoes it. The account door handles a 401 challenge before releasing the reply. If the final status is 401, the body is empty.
+
+Have the server flush each part and send `X-Content-Type-Options: nosniff`. A client or proxy can otherwise buffer small writes. A read can combine several writes or split one in two.
 
 - Each part is a `Uint8Array` of up to 64 KiB. `{ stream: true }` keeps a UTF-8 character that is split between two parts whole.
 - A body takes one reader. In place of `for await`, you can call `reply.body.getReader()`, then `read()` and `cancel()` on the reader.
@@ -1005,7 +1266,7 @@ While an ordinary function sends a file, the other functions in `app.ts` wait fo
 
 In an app with `dataActor`, the other functions keep running. While `await fetch(…)` sends a file, `uploadProgress()` from `exact:http` returns `{ loaded, total }` in bytes of the part. When several files are on their way, it adds them up. Return it from another source of the actor, and refresh that resource from an [`every` task](contract.md#timers).
 
-In `exact test`, a [`pick` step](testing.md#steps) supplies the file, and `expect request` can compare the bytes that went out. `exact open` has no app files to send. On the web, [trusted TypeScript sources](../../@main/web/DATA.md) can save a picked `File` with `await import.meta.storage.fs.writeFile(path, file)` and use `await fetch(url, { method: "PUT", exactBodyFrom: { path, start, end } })` from `exact:http`. The web import returns a browser `Response`. It uploads files from `app:/data` and `app:/cache` and has no upload progress counter. In the same app, [a Rust source can send the part](../../@main/web/DATA.md#send-the-parts-from-rust) on the web.
+In `exact test`, a [`pick` step](testing.md#steps) supplies the file, and `expect request` can compare the bytes that went out. `exact open` has no app files to send. On the web, [trusted TypeScript sources](../../@main/web/DATA.md) can save a picked `File` with `await import.meta.storage.fs.writeFile(path, file)` and use `await fetch(url, { method: "PUT", exactBodyFrom: { path, start, end } })` from `exact:http`. The web import returns a browser `Response`. It uploads files from `app:/data` and `app:/cache`. `uploadProgress()` counts the bytes there too, but `loaded` leaves out a file for the page’s own origin. A page that imports it asks the server with a preflight request before each upload. In the same app, [a Rust source can send the part](../../@main/web/DATA.md#send-the-parts-from-rust) on the web.
 
 On iOS, macOS and the web, [crop a visitor photo](../../@main/modules/PACKAGES.md#accept-only-a-photo-of-a-whole-face) with `cropImage` from `@exact/vision`. Grant `fs.read app:/tmp/picked` in `app.ts` and pass the returned path to `exactBodyFrom` to send just the PNG crop.
 
