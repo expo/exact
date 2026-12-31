@@ -9,6 +9,9 @@ pub(crate) struct Picture {
     pub scene: Snapshot,
     pub companion: TerminalCompanion,
     pub effects: HashMap<u32, Effect>,
+    pub pictures: HashMap<String, crate::Picture>,
+    #[cfg(feature = "artwork")]
+    pub drawings: crate::host::artwork::Drawings,
 }
 
 pub(crate) struct Leaving {
@@ -53,29 +56,91 @@ impl Exits {
 
     pub(super) fn save(
         &mut self,
-        scene: &Snapshot,
-        companion: &TerminalCompanion,
+        view: &crate::paint::View<'_>,
         effects: &HashMap<u32, Effect>,
+        stale: bool,
     ) {
         if self.ready.is_empty() {
             self.picture = None;
-        } else if self
-            .picture
-            .as_ref()
-            .is_none_or(|p| p.scene.header.revision != scene.header.revision)
-        {
-            self.picture = Some(Arc::new(Picture {
-                scene: scene.clone(),
-                companion: companion.clone(),
-                effects: effects.clone(),
-            }));
-        } else if let Some(picture) = self.picture.as_mut().and_then(Arc::get_mut) {
-            picture.effects.clone_from(effects);
+            return;
         }
+        let same = self
+            .picture
+            .as_mut()
+            .filter(|p| p.scene.header.revision == view.snapshot.header.revision);
+        if let Some(picture) = same.and_then(Arc::get_mut) {
+            picture.effects.clone_from(effects);
+            if stale {
+                picture.capture(view, &self.ready);
+            }
+            return;
+        }
+        let mut picture = Picture {
+            scene: view.snapshot.clone(),
+            companion: view.companion.clone(),
+            effects: effects.clone(),
+            pictures: HashMap::new(),
+            #[cfg(feature = "artwork")]
+            drawings: Default::default(),
+        };
+        picture.capture(view, &self.ready);
+        self.picture = Some(Arc::new(picture));
     }
 
     pub(super) fn next(&self) -> Option<f64> {
         self.leaving.iter().map(|l| l.end).reduce(f64::min)
+    }
+}
+
+impl Picture {
+    // The decoder and the drawing tables forget a source when its last node goes.
+    // Keep only artwork inside a box that can leave.
+    fn capture(&mut self, view: &crate::paint::View<'_>, ready: &[(u64, Ready)]) {
+        self.pictures.clear();
+        #[cfg(feature = "artwork")]
+        let drawings = {
+            self.drawings.symbols.clear();
+            self.drawings.vectors.clear();
+            view.artwork.map(|(_, drawings)| drawings)
+        };
+        #[cfg(feature = "artwork")]
+        let empty = drawings.is_none_or(|d| d.symbols.is_empty() && d.vectors.is_empty());
+        #[cfg(not(feature = "artwork"))]
+        let empty = true;
+        if empty && view.pictures.is_empty() {
+            return;
+        }
+        let mut pending: Vec<_> = ready.iter().map(|(key, _)| *key as u32).collect();
+        while let Some(id) = pending.pop() {
+            let Some(item) = view.snapshot.item(id) else {
+                continue;
+            };
+            pending.extend(
+                item.children
+                    .iter()
+                    .filter(|&&child| name(view.companion, child).is_none()),
+            );
+            #[cfg(feature = "artwork")]
+            if let Some(drawings) = drawings {
+                if let Some(symbol) = drawings.symbols.get(&id) {
+                    self.drawings.symbols.insert(id, symbol.clone());
+                }
+                if let Some(parts) = drawings.vectors.get(&id) {
+                    self.drawings.vectors.insert(id, parts.clone());
+                }
+            }
+            let source = view
+                .companion
+                .node(id)
+                .and_then(|m| m.image_source.as_deref());
+            if let Some(source) = source {
+                if let Some(bitmap) = view.pictures.get(source) {
+                    self.pictures
+                        .entry(source.to_owned())
+                        .or_insert_with(|| bitmap.clone());
+                }
+            }
+        }
     }
 }
 
@@ -165,4 +230,40 @@ impl Motion {
         }
         Ok(redraw)
     }
+}
+
+#[test]
+fn a_whole_pixel_exit_needs_no_layer() {
+    let source = r#"keyframes leave:
+  to opacity=0 translate="100px 0"
+component App:
+  state shown = true
+  action hide:
+    shown = false
+  view:
+    column:
+      button "Hide" testId="hide" press=hide
+      if shown:
+        box width=20 height=20 -exact-exit-animation="leave 1s linear"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let mut motion = Motion::of(&plan, |_| Ok(())).unwrap().unwrap();
+    let mut host: Host = Host::boot_product(
+        plan,
+        "/",
+        (),
+        (),
+        (200, 100),
+        exact_linux_api::desktop_links(),
+    )
+    .unwrap();
+    host.frame().unwrap();
+    motion.follow(&host, (1., 1.)).unwrap();
+    host.press(host.find("hide").unwrap()).unwrap();
+    motion.follow(&host, (1., 1.)).unwrap();
+    motion.advance(500.).unwrap();
+    motion.follow(&host, (1., 1.)).unwrap();
+    let effect = motion.leaving()[0].effect;
+    assert!(effect.pose.is_none(), "{effect:?}");
+    assert_eq!((effect.dx, effect.opacity), (50, Some(0.5)));
 }

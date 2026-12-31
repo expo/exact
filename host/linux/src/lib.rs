@@ -140,3 +140,17 @@ fn end_at_once(animations: &mut exact_motion::Animations) {
         (animation.duration, animation.delay) = (0., 0.);
     }
 }
+
+/// The initial list keeps existing targets covered but starts no new transitions.
+#[cfg(any(test, all(target_os = "linux", feature = "desktop")))]
+fn desktop_transitions(
+    companion: &exact_core_engine::TerminalCompanion,
+    style: &exact_core_engine::MotionStyle,
+) -> Result<exact_motion::Transitions, String> {
+    use exact_motion::Transitions;
+    match style.transition.as_deref() {
+        None => Ok(Transitions::NONE),
+        Some(_) if companion.still_transitions() => Ok(Transitions::initial()),
+        Some(text) => Transitions::parse(text).map_err(|e| e.to_string()),
+    }
+}

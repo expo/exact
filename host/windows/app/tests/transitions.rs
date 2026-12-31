@@ -29,7 +29,10 @@ struct Window {
 
 impl Window {
     fn open(source: &str) -> Self {
-        let mut display = open(source);
+        Self::with_display(open(source))
+    }
+
+    fn with_display(mut display: Display) -> Self {
         let now = Rc::new(Cell::new(1e6));
         let clock = now.clone();
         display.motion_clock(move || clock.get());
@@ -873,4 +876,157 @@ component App:
     window.click("next");
     assert_eq!(pixel(&window.display, 125, 20), 0xffffff);
     assert_eq!(window.due(), None);
+}
+
+#[test]
+fn a_departing_box_keeps_its_icons_drawing_and_photo() {
+    let source = r##"keyframes leave:
+  to translate="100px 0"
+component App:
+  state shown = true
+  action hide:
+    shown = false
+  view:
+    column width=400 height=400 background-color="white":
+      if shown:
+        row -exact-exit-animation="leave 1s linear" align-items="start":
+          image "symbol:sf/star.fill" width=30 height=30 color="red" testId="star"
+          button width=40 height=40 testId="add" aria-label="Add":
+            image "symbol:sf/star.fill" -exact-tint-color="#008000"
+          svg width=24 height=24 viewBox="0 0 24 24" fill="blue" testId="drawing":
+            rect x=0 y=0 width=24 height=24
+          image "assets/sample.png" width=40 height=20 testId="photo"
+      button "Hide" testId="hide" press=hide position="absolute" top=300
+"##;
+    let mut window = Window::open(source);
+    let boxes = ["star", "add", "drawing", "photo"].map(|id| support::bounds(&window.display, id));
+    let ink = |window: &Window, shift| {
+        std::array::from_fn::<_, 4, _>(|i| {
+            let [x, y, w, h] = boxes[i];
+            let colors = support::colours(&window.display, [x + shift, y, w, h]);
+            colors
+                .into_iter()
+                .find(|(c, _)| *c == [RED, 0x008000, 0xff, RED][i])
+                .map_or(0, |(_, n)| n)
+        })
+    };
+    let seen = ink(&window, 0);
+    assert!(seen.iter().all(|n| *n > 0), "{seen:?}");
+    window.click("hide");
+    window.wait(500.);
+    assert_eq!(ink(&window, 50), seen);
+    window.wait(500.);
+    assert_eq!(ink(&window, 100), [0; 4]);
+}
+
+#[test]
+fn a_departing_box_covers_the_live_editor_until_its_last_frame() {
+    for change in [r#"translate="100px 0""#, r#"transform="skewX(10deg)""#] {
+        let source = format!(
+            r##"keyframes leave:
+  to {change}
+component App:
+  state shown = true
+  action hide:
+    shown = false
+  view:
+    column width=400 height=400 background-color="white":
+      input aria-label="Name" testId="field" position="absolute" left=100 top=50 width=200 height=30
+      if shown:
+        box position="absolute" left=120 top=40 width=40 height=60 background-color="red" -exact-exit-animation="leave 1s linear"
+      button "Hide" testId="hide" press=hide position="absolute" top=300
+"##
+        );
+        let mut window = Window::open(&source);
+        let covers = |window: &Window| window.display.forms().active.expect("the field").covers;
+        window.click("hide");
+        window.click("field");
+        window.wait(500.);
+        let x = if change.starts_with("translate") {
+            190
+        } else {
+            140
+        };
+        assert_eq!(pixel(&window.display, x, 60), RED);
+        assert_eq!(covers(&window).len(), 1, "{change}");
+        window.wait(500.);
+        assert_eq!(covers(&window), []);
+    }
+}
+
+#[test]
+fn a_still_update_keeps_an_unchanged_transition_and_keyframes_running() {
+    let source = r##"keyframes slide:
+  to translate="100px 0"
+component App:
+  state moving = false
+  state shifted = false
+  action start:
+    moving = true
+  action jump:
+    motion(transition="none")
+    shifted = true
+  view:
+    column width=400 height=400 background-color="white":
+      box width=20 height=20 background-color="red" translate=(moving ? "100px 0" : "0 0") transition="translate 1s linear"
+      box width=20 height=20 background-color="red" animation=(moving ? "slide 1s linear both" : "none")
+      box width=20 height=20 background-color="red" translate=(shifted ? "100px 0" : "0 0") transition="translate 1s linear"
+      button "Start" press=start testId="start"
+      button "Jump" press=jump testId="jump"
+"##;
+    let mut window = Window::open(source);
+    let left = |w: &Window| [10, 30, 50].map(|y| w.row(y, |c| c == RED).unwrap()[0]);
+    window.click("start");
+    window.wait(250.);
+    assert_eq!(left(&window), [25, 25, 0]);
+    window.click("jump");
+    assert_eq!(left(&window), [25, 25, 100]);
+    window.wait(500.);
+    assert_eq!(left(&window), [75, 75, 100]);
+}
+
+#[cfg(feature = "video")]
+#[test]
+fn a_departing_box_covers_native_windows_where_it_is_drawn() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../web/tests/fixtures/video-part");
+    for change in [r#"translate="200px 0""#, r#"transform="translateX(200px)""#] {
+        let source = format!(
+            r##"keyframes leave:
+  to {change}
+component App:
+  state shown = true
+  action hide:
+    shown = false
+  view:
+    column width=400 height=400:
+      iframe src="data:text/html,<p>Page" sandbox="" width=50 height=40 position="absolute" left=100 top=0
+      video "assets/numbers.mp4" width=50 height=40 position="absolute" left=100 top=50
+      if shown:
+        box position="absolute" left=0 top=0 width=40 height=100 background-color="red" -exact-exit-animation="leave 1s linear"
+      button "Hide" testId="hide" press=hide position="absolute" top=300
+"##
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut window = Window::with_display(support::launch(
+            &root,
+            Default::default(),
+            plan,
+            None,
+            || {},
+        ));
+        let covered = |window: &Window| {
+            let painted = window.display.host.presented().unwrap();
+            (
+                !painted.pages[0].above.is_empty(),
+                painted.video.unwrap().covered,
+            )
+        };
+        window.click("hide");
+        assert_eq!(covered(&window), (false, false));
+        window.wait(500.);
+        assert_eq!(covered(&window), (true, true), "{change}");
+        window.wait(500.);
+        assert_eq!(covered(&window), (false, false));
+    }
 }

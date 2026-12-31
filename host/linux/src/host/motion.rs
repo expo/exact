@@ -387,14 +387,13 @@ impl Motion {
             } else {
                 self.lists.remove(&key);
             }
-            let track = self.lists.get_mut(&key).map(|track| {
+            let list = self.lists.get_mut(&key).map(|track| {
                 if at_once {
                     track.snap();
                 }
                 track.present(&self.engine);
                 track.sample(&self.engine, key).matrix()
             });
-            let list = track.filter(|m| *m != IDENTITY);
             #[cfg(feature = "motion-ends")]
             if let Some(played) = played {
                 let after = self.tracks(key);
@@ -434,7 +433,7 @@ impl Motion {
         self.nodes = nodes;
         #[cfg(feature = "motion-ends")]
         if let Some(exits) = &mut self.exits {
-            exits.save(&host.snapshot, &host.companion, &effects);
+            exits.save(&host.view(), &effects, host.stale());
         }
         let moved = leaving || effects != self.effects;
         self.effects = effects;
@@ -463,6 +462,7 @@ fn sample_effect(
     let scale = sample(Property::Scale);
     let shift = [at.x + at.z * width / 100., at.y + at.w * height / 100.];
     let degrees = sample(Property::Rotate).x;
+    let list = list.filter(|m| *m != IDENTITY);
     let upright = scale.x == 1. && scale.y == 1. && degrees % 360. == 0. && list.is_none();
     let whole = steps(shift, density).filter(|_| upright);
     let pose = || {

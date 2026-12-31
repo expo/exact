@@ -480,7 +480,10 @@ pub struct View<'a> {
     /// The picture the app last gave for each image source.
     pub pictures: &'a HashMap<String, Picture>,
     #[cfg(feature = "artwork")]
-    pub artwork: Option<&'a crate::host::artwork::Artwork>,
+    pub artwork: Option<(
+        &'a crate::host::artwork::Artwork,
+        &'a crate::host::artwork::Drawings,
+    )>,
     /// The box that holds the topmost alert's buttons.
     #[cfg(feature = "dialogs")]
     pub actions: Option<u32>,
@@ -892,7 +895,7 @@ fn node<'scene, const HARDWARE: bool>(
         let (mut iw, mut ih) = (picture.width.into(), picture.height.into());
         // The file gives the size, which can have more pixels than the picture.
         #[cfg(feature = "artwork")]
-        if let Some((artwork, source)) = view.artwork.zip(source) {
+        if let Some(((artwork, _), source)) = view.artwork.zip(source) {
             if let Some(Ok((w, h))) = artwork.artist.borrow_mut().outcome(source) {
                 (iw, ih) = (w.into(), h.into());
             }

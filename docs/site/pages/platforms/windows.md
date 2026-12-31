@@ -625,7 +625,7 @@ component App:
 
 A change in the middle of a transition turns around from what the window shows. Write `transition` and `animation` as a literal or a choice of literals. With Animation effects off in the system's settings, the window shows the end at once. A window at rest draws no frames.
 
-To fade a message as it leaves, give it `-exact-exit-animation`. Toggle it back during the fade and the new message appears immediately while the old one finishes fading.
+With the default renderer, give a message `-exact-exit-animation` to fade it out. Its picture, including icons and images, stays over its siblings. The message leaves the layout and the accessibility tree at once and takes no more input. Press Toggle again during the fade and a new message appears while the old one finishes fading.
 
 ```contract
 keyframes leave:
@@ -642,7 +642,7 @@ component App:
         text "Update ready" -exact-exit-animation="leave 200ms ease-in both"
 ```
 
-The transform moves text, pictures, vectors, children and clips together. Presses and hover follow the drawn shape. For `translate` and `transform-origin`, use a literal or a choice of literals such as `translate=(open ? "12px 0" : "0 0")`. For a conditional rotation, test a boolean or compare a number in state, as in `rotate=(open ? 45 : 0)`. To turn inline text, transform the box around the paragraph. Keep text fields, sliders, `iframe`, `canvas`, `video`, scroll views, lists and sticky or fixed boxes outside the transformed box. For a dialog, transform a box inside it. A `dialog` itself can play `opacity` and `background-color` when it has a literal `background-color` that is not transparent.
+The transform moves text, pictures, vectors, children and clips together. Presses and hover follow the drawn shape. For `translate` and `transform-origin`, use a literal or a choice of literals such as `translate=(open ? "12px 0" : "0 0")`. For a conditional rotation, test a boolean or compare a number in state, as in `rotate=(open ? 45 : 0)`. To turn inline text, transform the box around the paragraph. Keep text fields, sliders, `iframe`, `canvas`, `video`, scroll views, lists and sticky or fixed boxes outside a box that transforms or plays an exit. For a dialog, transform a box inside it. A `dialog` itself can play `opacity` and `background-color` when it has a literal `background-color` that is not transparent.
 
 A field's Enter key, input method and undo work as in other Windows programs. Links to web addresses open in the person's browser. The window follows the system's light or dark setting until the app calls `setScheme`. The system's text size enlarges the whole page, and a contrast theme replaces the app's colors with the person's. A [run-time dial](../forma.md#let-a-person-change-a-dial) recolors text, fills, borders, drawings, tinted pictures, text fields and buttons. Screen readers can read the page and use its controls through UI Automation.
 

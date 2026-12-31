@@ -169,13 +169,7 @@ impl Motion {
         let follows = timeline.and_then(|t| Follow::read(scene, companion, node, t));
         let [x, y, across, down] = style.translate.map(f64::from);
         let [wide, high] = style.scale.map(f64::from);
-        let transitions = style.transition.map(|text| {
-            if companion.still_transitions() {
-                Ok(Transitions::initial())
-            } else {
-                Transitions::parse(&text)
-            }
-        });
+        let transitions = crate::desktop_transitions(companion, &style)?;
         let list = |text: Option<String>| {
             let Some(text) = text else {
                 return Ok(Animations::NONE);
@@ -199,10 +193,7 @@ impl Motion {
             degrees: style.degrees.into(),
             visible: style.visible,
             nest: None,
-            transitions: transitions
-                .transpose()
-                .map_err(|e| e.to_string())?
-                .unwrap_or(Transitions::NONE),
+            transitions,
             animations,
             around: None,
             exit,

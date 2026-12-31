@@ -365,12 +365,18 @@ impl Report<'_> {
             if let AdmissionSite::NodeBinding(id, _) = site {
                 let node = self.plan.node(id);
                 let around = exact_core_plan::ancestor_nodes(self.plan, node.parent, node.arm);
-                if self.moved.contains(&id) && self.run(on, &around) {
-                    return self.refuse("Windows cannot move inline text. Put `animation` on the box around the paragraph.".into(), Some(site));
+                if self.moved.get(&id) == Some(&style) && self.run(on, &around) {
+                    return self.refuse(format!("Windows cannot move inline text. Put `{name}` on the box around the paragraph."), Some(site));
                 }
             }
             let plan = self.plan;
-            return self.lists(b, site, |text| animation(plan, text, on));
+            let uniform_exit = self.uniform && style == StyleId::ExitAnimation;
+            return self.lists(b, site, |text| {
+                if uniform_exit && text != "none" {
+                    return Some(format!("The uniform renderer plays no `{name}` on Windows. Remove `{name}` or omit `renderer` from app.json."));
+                }
+                animation(plan, text, on, style)
+            });
         }
         if style == StyleId::FontFamily {
             // A name the page computes can be any installed font.
@@ -410,6 +416,9 @@ impl Report<'_> {
 }
 
 fn css(style: StyleId) -> String {
+    if style == StyleId::ExitAnimation {
+        return "-exact-exit-animation".into();
+    }
     let mut out = String::new();
     for ch in format!("{style:?}").chars() {
         if ch.is_ascii_uppercase() && !out.is_empty() {
@@ -445,19 +454,24 @@ fn transition(list: &str, on: NodeType, changes: impl Fn(StyleId) -> bool) -> Op
 }
 
 /// Why a window would not play an animation.
-fn animation(plan: &Plan, list: &str, on: NodeType) -> Option<String> {
+fn animation(plan: &Plan, list: &str, on: NodeType, style: StyleId) -> Option<String> {
     let Some(list) = named_animations(plan, list) else {
-        return Some(format!("Windows cannot read the `animation` `{list}`."));
+        return Some(format!(
+            "Windows cannot read `{}` set to `{list}`. Use a keyframes rule defined in the app.",
+            css(style)
+        ));
     };
     if list.0.is_empty() {
         return None;
     }
-    if on == NodeType::TextInput {
+    // The check for native controls inside a departing box includes the box itself.
+    let live = style == StyleId::Animation;
+    if live && on == NodeType::TextInput {
         return Some(unplayed("animation"));
     }
     list.0.iter().find_map(|animation| {
         let mut named = animation.keyframes.properties().into_iter();
-        if on == NodeType::WebView && named.clone().any(|p| p == Property::Opacity) {
+        if live && on == NodeType::WebView && named.clone().any(|p| p == Property::Opacity) {
             return Some("Windows plays no keyframes of `opacity` on an `iframe`, whose web view is a window over the page. Remove `animation` from it.".into());
         }
         let name = named.find(|p| !PLAYED.contains(p))?.name();
@@ -491,21 +505,24 @@ pub(super) fn fades_card(plan: &Plan, dialog: &NodesRow) -> bool {
     plays && !(!colors.is_empty() && colors.iter().all(shown))
 }
 
-/// Whether the keyframes of an element can move it, turn it or change its size.
-pub(super) fn moves(plan: &Plan, node: &NodesRow) -> bool {
+/// Which keyframes need a picture of the entire subtree.
+pub(super) fn moves(plan: &Plan, node: &NodesRow) -> Option<StyleId> {
     use Property::{Rotate, Scale, Translate};
-    let mut found = false;
+    let mut found = None;
     for b in node_bindings(plan, node)
         .filter(|b| b.is_style(StyleId::Animation) || b.is_style(StyleId::ExitAnimation))
     {
         binding_closed_values(plan, &b, |value| {
             let list = named_animations(plan, transition_text(&value)?)?;
-            found |= b.is_style(StyleId::ExitAnimation) && !list.0.is_empty()
-                || list.0.iter().any(|a| {
-                    a.keyframes.transforms().next().is_some()
-                        || (a.keyframes.properties().iter())
-                            .any(|p| matches!(p, Rotate | Scale | Translate))
-                });
+            if b.is_style(StyleId::ExitAnimation) && !list.0.is_empty() {
+                found = Some(StyleId::ExitAnimation);
+            } else if list.0.iter().any(|a| {
+                a.keyframes.transforms().next().is_some()
+                    || (a.keyframes.properties().iter())
+                        .any(|p| matches!(p, Rotate | Scale | Translate))
+            }) {
+                found.get_or_insert(StyleId::Animation);
+            }
             Some(())
         });
     }

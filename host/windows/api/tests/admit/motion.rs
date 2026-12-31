@@ -356,3 +356,53 @@ fn a_rule_for_less_motion_brings_the_program_that_hears_it() {
         Runner::Standard
     );
 }
+
+#[test]
+fn a_refused_exit_names_the_exit_and_its_remedy() {
+    let page = |element: &str| {
+        plan(&format!(
+        "keyframes leave:\n  to opacity=0\ncomponent App:\n  view:\n    column:\n      {element}\n"
+    ))
+    };
+    let exit = r#"-exact-exit-animation="leave 1s""#;
+    let mut invalid = page(&format!("row {exit}"));
+    let at = invalid
+        .strings
+        .iter()
+        .position(|s| s == "leave 1s")
+        .unwrap();
+    invalid.strings.set(at, "missing 1s");
+    let good = page(&format!("row {exit}"));
+    assert_eq!(admit(&good, &App::default()).unwrap(), Runner::Standard);
+    let uniform = App {
+        uniform: true,
+        ..App::default()
+    };
+    let checks = [
+        (
+            refused(&page(&format!("input aria-label=\"a\" {exit}"))),
+            "text field",
+        ),
+        (
+            refused(&page(&format!(
+                "row {exit}:\n        input aria-label=\"a\""
+            ))),
+            "outside",
+        ),
+        (
+            refused(&page(&format!("text:\n        text \"a\" {exit}"))),
+            "paragraph",
+        ),
+        (refused(&invalid), "missing 1s"),
+        (
+            admit(&good, &uniform).unwrap_err()[0].message.clone(),
+            "uniform",
+        ),
+    ];
+    assert!(
+        checks.iter().all(|(why, fix)| why.contains(fix)
+            && why.contains("`-exact-exit-animation`")
+            && !why.contains("`animation`")),
+        "{checks:#?}"
+    );
+}

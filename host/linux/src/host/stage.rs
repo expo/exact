@@ -1225,7 +1225,7 @@ impl<
             suggestions: Some(&self.engine),
             pictures: &self.given,
             #[cfg(feature = "artwork")]
-            artwork: self.artwork.as_deref(),
+            artwork: self.artwork.as_deref().map(|a| (a, &a.drawings)),
             #[cfg(feature = "dialogs")]
             actions: self.dialogs.as_ref().and_then(|d| d.actions),
             plan: self.engine.plan(),

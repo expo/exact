@@ -8,7 +8,7 @@ use exact_core_plan::{
 };
 use exact_plan::{BindingKind, BindingsRow, EventKind, NodesId, NodesRow, Plan, Value};
 use exact_schema::{NodeType, PropId, StyleId};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod family;
 mod menus;
@@ -392,8 +392,8 @@ struct Report<'a> {
     scales: bool,
     /// Something plays a transition or an animation, or waits for the end of one.
     moves: bool,
-    /// The elements that their keyframes move.
-    moved: BTreeSet<NodesId>,
+    /// The keyframes that require a painted subtree, including an exit that only fades.
+    moved: BTreeMap<NodesId, StyleId>,
     uniform: bool,
     menus: Menus<'a>,
     /// The ids that `interestfor` names, and the elements that have them.
@@ -475,8 +475,8 @@ impl Report<'_> {
         around.iter().any(presses).then_some(INNER_FOCUS)
     }
 
-    /// Name the element that cannot follow its transformed layer.
-    fn misplaced(&self, id: NodesId, kind: NodeType, node: &NodesRow) -> Option<&'static str> {
+    /// Explain why a native element cannot follow the picture of its box.
+    fn misplaced(&self, id: NodesId, kind: NodeType, node: &NodesRow) -> Option<String> {
         let dialog =
             |node: &NodesRow| literal(self.plan, node, PropId::SemanticTag) == Some("dialog");
         let leaves = |b: BindingsRow| {
@@ -504,14 +504,23 @@ impl Report<'_> {
         let mut cache = Default::default();
         let mounts: Mounts = Mounts::new(self.plan, &mut cache);
         let stop = |id, _, _| dialog(&self.plan.node(id));
-        mounts
-            .ancestors_until(Some(id), None, None, stop)
-            .into_iter()
-            .any(|id| {
-                self.moved.contains(&id)
-                    || exact_core_plan::presentation::transforms_box(self.plan, &self.plan.node(id))
-            })
-            .then_some(element)
+        let around = mounts.ancestors_until(Some(id), None, None, stop);
+        if around
+            .iter()
+            .any(|id| self.moved.get(id) == Some(&StyleId::ExitAnimation))
+        {
+            return Some(format!("Windows cannot keep {element} in an exit picture. Keep it outside the box with `-exact-exit-animation`, or remove that style."));
+        }
+        let transformed = around.into_iter().any(|id| {
+            self.moved.contains_key(&id)
+                || exact_core_plan::presentation::transforms_box(self.plan, &self.plan.node(id))
+        });
+        let where_to = if dialog(node) {
+            "inside the `dialog`"
+        } else {
+            "that does not contain it"
+        };
+        transformed.then(|| format!("Windows does not scale, turn or move {element}. Move `translate`, `rotate`, `scale`, `transform` or the `animation` that changes them to a box {where_to}."))
     }
 
     /// Whether a key can come to an element: it, or one inside it, can have the focus.
@@ -631,13 +640,8 @@ impl Report<'_> {
             }
         }
         if self.scales {
-            if let Some(element) = self.misplaced(id, kind, node) {
-                let where_to = if literal(self.plan, node, PropId::SemanticTag) == Some("dialog") {
-                    "inside the `dialog`"
-                } else {
-                    "that does not contain it"
-                };
-                self.refuse(format!("Windows does not scale, turn or move {element}. Move `translate`, `rotate`, `scale`, `transform`, `animation` or `-exact-exit-animation` to a box {where_to}."), Some(site));
+            if let Some(why) = self.misplaced(id, kind, node) {
+                self.refuse(why, Some(site));
             }
         }
         if literal(self.plan, node, PropId::SemanticTag) == Some("dialog")
@@ -972,9 +976,8 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         .filter(|(_, node)| hint(plan, node, &hints))
         .map(|(index, _)| NodesId(index as u32));
     let nodes = plan.nodes.iter().enumerate();
-    let moved: BTreeSet<_> = nodes
-        .filter(|(_, node)| styles::moves(plan, node))
-        .map(|(index, _)| NodesId(index as u32))
+    let moved: BTreeMap<_, _> = nodes
+        .filter_map(|(index, node)| Some((NodesId(index as u32), styles::moves(plan, &node)?)))
         .collect();
     let mut report = Report {
         plan,

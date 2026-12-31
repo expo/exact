@@ -507,6 +507,9 @@ pub(super) fn draw_exit<const HARDWARE: bool>(
     let old = View {
         snapshot: &picture.scene,
         companion: &picture.companion,
+        pictures: &picture.pictures,
+        #[cfg(feature = "artwork")]
+        artwork: view.artwork.map(|(art, _)| (art, &picture.drawings)),
         focus: None,
         caret: None,
         menus: None,
@@ -520,7 +523,18 @@ pub(super) fn draw_exit<const HARDWARE: bool>(
         };
         (effect, old.snapshot.row::<Paint>(node).map(|r| &r.0))
     };
-    let mut scratch = Painted::empty(std::mem::replace(&mut out.frame, Frame::new(0, 0, 0)));
+    // Paint over the live frame and its native windows, but keep every target local.
+    let mut swap_output = |scratch: &mut Painted| {
+        std::mem::swap(&mut out.frame, &mut scratch.frame);
+        #[cfg(feature = "native-fields")]
+        std::mem::swap(&mut out.covers, &mut scratch.covers);
+        #[cfg(feature = "pages")]
+        std::mem::swap(&mut out.pages, &mut scratch.pages);
+        #[cfg(feature = "desktop-video")]
+        std::mem::swap(&mut out.video, &mut scratch.video);
+    };
+    let mut scratch = Painted::empty(Frame::new(0, 0, 0));
+    swap_output(&mut scratch);
     node::<HARDWARE>(
         &old,
         &mut scratch,
@@ -535,5 +549,5 @@ pub(super) fn draw_exit<const HARDWARE: bool>(
         &[],
         None,
     );
-    out.frame = scratch.frame;
+    swap_output(&mut scratch);
 }
