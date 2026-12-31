@@ -918,17 +918,18 @@ function viewportShorter(unit,cursor){
 // pair, a row described but not placed. `viewportOpen` counts the patches that did not finish.
 // `viewportReset` then forgets what every node recorded and takes the marks out, so that the rows
 // are matched by key with the elements on the page. The undo can be refused too, so a turn also
-// starts with this check. A turn inside the patch of another leaves the nodes to a later turn.
+// starts with this check. A reset that fails leaves the count for that turn and does not keep the
+// undo from restoring the state. A turn inside the patch of another leaves the nodes to a later turn.
 // A new range forms at the cursor and takes the rows of its own that stand together there. The patch
 // moves in the others. It never moves the row that holds the focus, so a range with that row forms
 // around it.
 const RUNTIME: &str = r#"
 const viewportRegions=new Map(),viewportJournals=[];
 let viewportOpen=0;
-function viewportReset(turns){if(!viewportOpen||viewportJournals.length>turns)return;viewportOpen=0;const walk=document.createNodeIterator(r,129);for(let node;node=walk.nextNode();)node._viewportEdge?node.remove():node._row=node._rows=node._slots=null;}
+function viewportReset(i){if(viewportOpen&&!viewportJournals[i]){for(let node,walk=document.createNodeIterator(r,129);node=walk.nextNode();)node._viewportEdge?node.remove():node._rows=node._row=node._slots=null;viewportOpen=0;}}
 function viewportBegin(){viewportReset(0);viewportJournals.push(new Map());}
 function viewportRemember(identity,entry){const journal=viewportJournals.at(-1);if(journal&&!journal.has(identity))journal.set(identity,entry);}
-function viewportRollback(){viewportReset(1);for(const [identity,entry]of viewportJournals.at(-1)??[])entry?viewportRegions.set(identity,entry):viewportRegions.delete(identity);}
+function viewportRollback(){try{viewportReset(1)}catch{}for(const [identity,entry]of viewportJournals.at(-1)??[])entry?viewportRegions.set(identity,entry):viewportRegions.delete(identity);}
 function viewportEnd(){for(const change of viewportJournals.pop())viewportRemember(...change);}
 function viewportForget(identity){viewportRemember(identity,viewportRegions.get(identity));viewportRegions.delete(identity);}
 function viewportList(id,key,inputs,compute){const identity='viewport-list:'+id+'|'+key,old=viewportRegions.get(identity);if(old&&bindingCache.get(identity)!==old&&inputs.length===old.inputs.length&&inputs.every((value,i)=>cacheEqual(value,old.inputs[i])))bindingCache.set(identity,old);const value=kept('viewport-list:'+id,key,inputs,compute),entry=bindingCache.get(identity);if(entry!==old){viewportRemember(identity,old);viewportRegions.set(identity,entry);}return value;}

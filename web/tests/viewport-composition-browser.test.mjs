@@ -1297,9 +1297,13 @@ ${buttons.map(i => `      button "Go" press=go${i} testId="go${i}"\n`).join('')}
           text \`last \${x}\`
 `;
 })();
-test('a refused change of structure leaves each row once', async () => {
+test.each([
+  ['a page', ''],
+  // Its route runs a step between the last write of the patch and the removal of the elements that leave.
+  ['a page with routes', 'routes nav:\n  tab home "/"\n  tab other "/other"\n  notfound\n\n'],
+])('a refused change of structure leaves each row of %s once', async (_, routes) => {
   let refusals = 0;
-  await publications(structures, {}, async (page, url) => {
+  await publications(routes + structures, {}, async (page, url) => {
     const ready = () => page.waitForFunction(() => !!document.querySelector('[data-testid=go1]')?.onclick);
     // After the first load, the first change is refused while the page still has the published markup.
     let want;
@@ -1314,13 +1318,13 @@ test('a refused change of structure leaves each row once', async () => {
           `<${child.localName} ${child.style.fontWeight} ${child.ariaLabel}>${child.children.length ? show(child) : child.textContent}`).join('');
         want ??= buttons.map(button => (button.click(), show()));
         const doors = [[Node, 'insertBefore'], [Element, 'moveBefore'], [Node, 'textContent'], [Element, 'setAttribute'],
-          [Element, 'remove'], [CharacterData, 'data'], [HTMLElement, 'onclick'], [Document, 'createElement']]
+          [Element, 'remove'], [CharacterData, 'remove'], [CharacterData, 'data'], [HTMLElement, 'onclick'], [Document, 'createElement']]
           .map(([owner, name]) => [owner.prototype, name, Object.getOwnPropertyDescriptor(owner.prototype, name)])
           .filter(([, , door]) => door);
         let current = show(), refusals = 0;
         for (let i = 0; i < 120; i++) {
-          const go = below(buttons.length), lasting = next() < .25;
-          let left = below(1 + below(40)), refused;
+          const go = below(buttons.length), lasting = next() < .5;
+          let left = below(1 + below(80)), refused;
           // A walk moves the other rows around the one with the focus.
           const fields = body.querySelectorAll('input,button');
           if (next() < .5) fields[below(fields.length)]?.focus();

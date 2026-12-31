@@ -260,10 +260,10 @@ pub(crate) fn wire(
             "node!==parent.end&&!node._viewportEdge&&!node.dataset?.k",
             "node!==parent.end&&(gone.has(node)||!node._viewportEdge&&!node.dataset?.k)",
         )?;
-        // The removal is a part of the outermost patch.
+        // The patch stays open until its elements are gone. The work of a route in between can fail.
         hold.patch(
             "run();dropGone();",
-            "run();viewportOpen++;dropGone();viewportOpen--;",
+            "viewportOpen++;run();dropGone();viewportOpen--;",
         )?;
         hold.insert_str(0, HOLD_RANGE);
         hold.patch("/*remove*/", &format!("if(parent){retire}"))?;
