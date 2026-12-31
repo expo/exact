@@ -533,6 +533,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             styled && b.is_style(StyleId::FlexDirection) && sites::reverses_scroll(p, &b);
         c.node_check |= c.reverse_scroll
             || c.check_press_target
+            || (apple && cfg!(exact_visibility_motion) && visibility::timed_binding(p, &b))
             || c.refused_transition
             || c.svg_transition
             || c.refused_axis.is_some()
@@ -699,7 +700,14 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 site(row, &key);
                 a.count_str(&key, 1, true);
             };
-            lists::inspect::<SELECT>(p, node_id, links, target, &fixed_children, &mut record);
+            lists::inspect(
+                &opt_outs.mounts,
+                node_id,
+                links,
+                target,
+                &fixed_children,
+                &mut record,
+            );
         }
         let opt_out = opt_outs.for_node(n);
         if computed_appearance
@@ -1241,6 +1249,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                         }
                     });
                 }
+            }
+            if apple && !visibility::apple_transition(p, &n, &b, || apple_visibility(node_id)) {
+                mark(location, "value.style.transition", true);
             }
             if SELECT & links.property_mask & HIDDEN_TEXT != 0
                 && visibility::declaration(&b)

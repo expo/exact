@@ -6,7 +6,7 @@ use exact_game_asset::{catalogue, Model, Shelf};
 use exact_game_core::math::{Pose, Vec3};
 use exact_game_core::*;
 use exact_game_post::{Grade, Post, ViewPost};
-use exact_game_web::{GameSession, Refusal, Renderer, Uploads, WebGame};
+use exact_game_web::{Refusal, Renderer, Uploads, WebGame};
 
 /// The name that the app loads by and that the look draws by.
 pub const STAGE: Model = Model::named("stage");
@@ -75,8 +75,10 @@ mod hosted;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub use hosted::{apple_world, hosted, producers};
 
-/// Adds the producer that draws the place, and gives the page its places.
-pub fn places(session: &mut GameSession) -> Result<Uploads, Refusal> {
+/// Adds the producer that draws the place, and gives the host its places.
+pub fn places<V: exact_game_session::ViewStorage>(
+    session: &mut exact_game_session::Session<V>,
+) -> Result<Uploads, Refusal> {
     session.reserve(reserve)
 }
 

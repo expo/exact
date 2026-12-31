@@ -100,6 +100,9 @@ internal fun bundledFont(face: Int, size: Float): Font = Font.Builder(UniformSce
 
 internal fun uniformPage() = UniformPage()
 
+/** Stands for the pixels that the renderer has and the store of pictures let go of. */
+internal val GIVEN: Bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+
 /** A layer of tiles that the scroller [node] moves, or that none does, for 0. Or a box that moves, which is [node]. */
 private class Item(val at: Int, val node: Int, val moves: Boolean)
 

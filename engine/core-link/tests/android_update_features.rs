@@ -180,3 +180,24 @@ fn an_unrelated_listener_does_not_link_tab_keys() {
         .replace("role=\"tab\"", "role=\"tab\" keydown=hear");
     assert!(features_of(&member).iter().any(|f| f == "--has-key-routes"));
 }
+
+#[test]
+fn only_an_inline_frame_with_navigation_needs_the_form_observer() {
+    for (view, needed) in [
+        (r#"iframe "https://example.com/""#, false),
+        (r#"iframe "https://example.com/" navigate=went"#, false),
+        (r#"iframe "data:text/html,Hello""#, false),
+        (r#"iframe "data:text/html,Hello" navigate=went"#, true),
+        (r#"iframe src=last navigate=went"#, true),
+    ] {
+        let source = format!(
+            "component App\n  state last = \"data:text/html,Hello\"\n  action went(e: FrameNavigation)\n    last = e.destination\n  view\n    {view}\n"
+        );
+        let linked = features_of(&source);
+        assert_eq!(
+            linked.iter().any(|f| f == "--has-frame-forms"),
+            needed,
+            "{view}"
+        );
+    }
+}

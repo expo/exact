@@ -56,6 +56,21 @@ impl Sizes {
             .map(|(items, _)| items)
     }
 
+    // Release a discarded input before testing whether another reader
+    // still holds it. Map and filter have charged every item they kept.
+    pub(super) fn finish_list(&mut self, value: &Value, size: Size) {
+        if size.nodes >= 64
+            && self
+                .largest
+                .as_ref()
+                .is_none_or(|(held, _)| Items::strong_count(held) == 1)
+        {
+            if let Value::List(items) = value {
+                self.largest = Some((items.clone(), size));
+            }
+        }
+    }
+
     fn scalar(&mut self, v: &Value) -> Size {
         if let Value::Number(n) = v {
             self.saw_nan |= n.is_nan();
