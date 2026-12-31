@@ -149,7 +149,7 @@ component Drawer:
           button "Settings" press=toggle
 ```
 
-On Android, iOS and macOS, a tooltip can fade out once when it appears. The label keeps its place. At 600 ms it leaves the screen and the accessibility tree. With animations disabled it starts hidden.
+On Android, iOS and macOS, a tooltip can fade out once when it appears. To combine opacity and visibility on Android, use this two-stop forward fade with `both` fill. The label keeps its place but leaves the screen and the accessibility tree at 600 ms. With animations disabled it starts hidden.
 
 ```contract
 keyframes fadeAway:
@@ -161,8 +161,6 @@ component Repro:
     column:
       text "x" animation="fadeAway 600ms both"
 ```
-
-To combine opacity and visibility on Android, use just two stops and play one forward fade from visible to hidden with `both` fill. With `animation="fadeAway 600ms 100ms both"`, a button takes presses through 699 ms and hides at 700 ms. For a panel that can open again, use the transition above.
 
 On iOS and macOS, a tooltip can also fade in after a delay. With `both` fill it stays hidden during the delay. At 500 ms this label appears at half opacity. It reaches full opacity at 750 ms and drops to half opacity at 1000 ms. At 1250 ms it hides and leaves the accessibility tree. With Reduce Motion it starts hidden.
 
@@ -178,7 +176,7 @@ component App:
       text "Tooltip" animation="pulse 1s steps(2) 250ms both"
 ```
 
-On iOS and macOS, `steps(n, end)` divides each interval into its own steps. A reveal waits for the first jump toward visible. For a continuous fade use `linear` instead. To play the sequence backwards on the second pass, write `animation="pulse 1s linear 250ms 2 alternate both"`. On Android, omit the opacity values from all three stops to play this sequence with visibility alone.
+On iOS and macOS, `steps(n, end)` divides each interval into its own steps. A reveal waits for the first jump toward visible. For a continuous fade use `linear` instead. With `animation="pulse 1s linear 250ms 2 alternate both"` the second play runs backwards. On Android, omit the opacity values from all three stops to play this sequence with visibility alone.
 
 Set visibility at both ends and at every stop between them. With continuous easing a hidden stop hides the label at that instant. To keep it hidden for an interval, use two consecutive hidden stops.
 
