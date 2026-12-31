@@ -146,8 +146,9 @@ impl Guide {
             if !ends {
                 return gst::PadProbeReturn::Ok;
             }
+            let renditions = renditions(&String::from_utf8_lossy(&master));
             let mut stream = guide.stream.lock().unwrap();
-            stream.renditions = renditions(&String::from_utf8_lossy(&master));
+            stream.renditions = renditions;
             stream.demuxer = Some(demuxer.clone());
             stream.bound();
             if guide.best {

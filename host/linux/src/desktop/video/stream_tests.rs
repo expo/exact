@@ -475,9 +475,12 @@ fn seeded_a_stream_goes_no_higher_than_its_box_shows() {
             asks(&server, "1080p", &|heights| heights.contains(&1080));
         });
         all.spawn(|| {
-            // At double speed the demuxer takes half of the limit.
+            // The demuxer divides the limit by the speed, which it hears of after its first segments.
             let (server, _guide, _stream) = open((1920, 1080), 2.);
-            asks(&server, "1080p", &|heights| heights.contains(&1080));
+            asks(&server, "sharp end", &|_| {
+                let asked = server.asked.lock().unwrap();
+                asked.iter().any(|path| path.ends_with("/1080-11.ts"))
+            });
         });
     });
 }
