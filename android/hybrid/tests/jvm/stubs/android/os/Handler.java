@@ -33,6 +33,7 @@ public class Handler {
     }
 
     public final void removeCallbacks(Runnable r) {
+        posted.removeIf(task -> task == r);
         delayed.removeIf(message -> message.getKey() == r);
     }
 }

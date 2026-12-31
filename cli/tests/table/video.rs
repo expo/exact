@@ -798,7 +798,7 @@ fn windows_accepts_a_granted_feed_and_checks_every_literal() {
 #[test]
 fn video_cuts_refuse_remote_files() {
     let mut missed = Vec::new();
-    for host in ["ios", "macos"] {
+    for host in ["ios", "macos", "android", "linux"] {
         for prefix in ["", "src="] {
             let app = format!("component App:\n  view:\n    video {prefix}\"https://example.com/a.mp4\" -exact-video-cuts=\"1:5,7:10\"\n");
             let out = run(
@@ -850,7 +850,7 @@ fn shared_ios_names_video_cuts_beside_background_audio() {
 }
 
 #[test]
-fn video_cuts_need_a_standalone_apple_player() {
+fn video_cuts_play_on_apple_android_linux_and_web() {
     for host in ["ios", "macos", "android", "linux", "windows", "web"] {
         let out = run(
             &format!("exact check {host} --strict"),
@@ -860,14 +860,14 @@ fn video_cuts_need_a_standalone_apple_player() {
                 ("assets/character.mp4", include_bytes!("../../../web/tests/fixtures/video-part/assets/numbers.mp4")),
             ],
         ).0;
-        if matches!(host, "ios" | "macos") {
+        if matches!(host, "ios" | "macos" | "android" | "linux" | "web") {
             assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
         } else {
             assert_eq!(out.exit_code, 1);
             assert!(
                 out.findings
                     .iter()
-                    .any(|f| f.message.contains("-exact-video-cuts")),
+                    .any(|f| f.message.contains("Remove `-exact-video-cuts`")),
                 "{host}: {:?}",
                 out.findings
             );

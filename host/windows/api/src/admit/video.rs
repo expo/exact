@@ -1,14 +1,10 @@
-//! The package holds one movie file. Each mounted video can also play an address
-//! from a server that the app reads or that app.json grants (LLP 1042).
+//! The package holds the movie files that the plan names. A video can also play an
+//! address from a server that the app reads or that app.json grants (LLP 1042).
 use super::*;
-use exact_core_plan::{
-    clipboard_identity::{READ_IMAGE, WRITE_IMAGE},
-    native_tables,
-};
+use exact_core_plan::native_tables;
 use exact_grants::{origin_of, Grant, GrantSet, HttpMethod, Operation};
 
 pub struct Videos {
-    pub bundled: Option<String>,
     grants: GrantSet,
 }
 
@@ -61,18 +57,15 @@ fn names(plan: &Plan, node: &NodesRow) -> Result<Option<BTreeSet<String>>, &'sta
 }
 
 impl Videos {
-    /// Packaging needs the file even when another alternative is an idle address.
-    pub(crate) fn file(plan: &Plan) -> Option<String> {
+    /// Every file that a video can name, also beside an idle or remote alternative.
+    pub(crate) fn files(plan: &Plan) -> BTreeSet<String> {
         plan.nodes
             .iter()
             .filter(|n| n.node_type == NodeType::Video as u8)
-            .find_map(|node| {
-                names(plan, &node)
-                    .ok()
-                    .flatten()?
-                    .into_iter()
-                    .find(|name| name.starts_with("assets/"))
-            })
+            .filter_map(|node| names(plan, &node).ok().flatten())
+            .flatten()
+            .filter(|name| name.starts_with("assets/"))
+            .collect()
     }
 
     pub fn permits(&self, url: &str) -> bool {
@@ -101,18 +94,7 @@ impl Videos {
                     "Windows does not play an `audio` in a packaged app yet.",
                 ));
             }
-            if videos.is_none()
-                && plan
-                    .modules
-                    .iter()
-                    .any(|m| crate::art::is_clipboard(plan, &m, &[READ_IMAGE, WRITE_IMAGE]))
-            {
-                return Err(refusal(
-                    "Use a video without `readImage` or `writeImage` in the same Windows app.",
-                ));
-            }
             let all = videos.get_or_insert_with(|| Self {
-                bundled: None,
                 grants: grants(plan, app),
             });
             let bindings = || node.bindings.iter().map(|id| plan.binding(id));
@@ -153,12 +135,6 @@ impl Videos {
                 {
                     return Err(refusal(SOURCE));
                 }
-                if all.bundled.as_ref().is_some_and(|old| *old != name) {
-                    return Err(refusal(
-                        "Windows packages one MP4 file. Serve the other videos over HTTPS.",
-                    ));
-                }
-                all.bundled = Some(name);
             }
         }
         Ok(videos)

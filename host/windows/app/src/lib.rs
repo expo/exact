@@ -644,19 +644,16 @@ fn check_linked_for(
         video: exact_windows_api::Videos::read(&plan, &app)
             .map_err(|e| e.message)?
             .map(|videos| {
-                let mut snapshots = std::collections::HashMap::new();
-                if let Some(key) = &videos.bundled {
-                    snapshots.insert(
-                        key.clone(),
-                        exact_windows::AudioFile {
-                            mime: "video/mp4",
-                            bytes: _art.video.into_boxed_slice(),
-                        },
-                    );
-                }
-                let files = std::sync::Arc::new(snapshots);
+                let snapshot = |(key, bytes): (String, Vec<u8>)| {
+                    let file = exact_windows::AudioFile {
+                        mime: "video/mp4",
+                        bytes: bytes.into_boxed_slice(),
+                    };
+                    (key, file)
+                };
+                let files = _art.videos.into_iter().map(snapshot).collect();
                 exact_windows::MediaFiles::Online(
-                    files,
+                    std::sync::Arc::new(files),
                     std::sync::Arc::new(move |url| videos.permits(url)),
                 )
             }),

@@ -76,7 +76,7 @@ test('each row follows its own sends while the rows move and leave', () =>
     await shows('row-b', 'Idle');
     await click('Hide');
     await a.abort();
-    await shows('status', 'false [a:offline]');
+    await shows('status', 'false [a:unknown]');
     await click('All');
     await shows('row-a', 'Idle');
     await click('Archive a');
@@ -86,7 +86,7 @@ test('each row follows its own sends while the rows move and leave', () =>
     await shows('row-b', 'Idle');
     await reply(retry);
     await shows('row-a', 'Idle');
-    await shows('status', 'false [a:offline]');
+    await shows('status', 'false [a:unknown]');
   }), 60000);
 
 test('two sends of one key wait for the last, and failures keep their order', () =>
@@ -140,7 +140,7 @@ component Row(id: string):
     await reply(two);
     await shows('a', 'true true false');
     await one.abort();
-    await shows('a', 'false false false 1:offline');
+    await shows('a', 'false false false 1:unknown');
     await shows('b', 'false false false');
   }), 60000);
 
@@ -374,9 +374,9 @@ test('replies and failures of one parallel mutation keep the order of acceptance
     await click('Save b');
     const b = await next();
     await b.abort();
-    await shows('log', '[b!:offline]');
+    await shows('log', '[b!:unknown]');
     await revision(a, 42);
-    await shows('log', '[b!:offline][a!:42]');
+    await shows('log', '[b!:unknown][a!:42]');
   }), 60000);
 
 test('a repeated component receives the replies to its own sends, with no key', () =>

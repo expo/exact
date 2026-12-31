@@ -130,8 +130,13 @@ pub fn pads_runs(p: &Plan) -> bool {
 
 /// Whether an element inside a paragraph has a background or a border.
 pub fn inline_pills(p: &Plan) -> bool {
+    any_run(p, |node| pill(p, node))
+}
+
+/// Whether an element has a background or a border, now or later.
+pub fn pill(p: &Plan, node: &NodesRow) -> bool {
     use StyleId::*;
-    run_binds(p, |b| {
+    node_bindings(p, node).any(|b| {
         matches!(
             b.style_id(),
             Some(

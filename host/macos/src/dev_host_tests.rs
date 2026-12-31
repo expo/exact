@@ -410,6 +410,21 @@ fn the_shared_host_of_this_mac_skips_whole_program_optimization() {
 }
 
 #[test]
+fn only_an_app_with_a_glass_union_links_the_shared_glass() {
+    let source = include_str!("../../../apple/tool/tests/scene_admission/glass-union.contract");
+    let plain = include_str!("../../../apple/tool/tests/scene_admission/glass-pair.contract");
+    for (source, expected) in [(source, true), (plain, false)] {
+        let plan = contract::compile(source).unwrap();
+        let app = select_for_plan(&plan, &MacosAppConfig::defaults_for("Pages"), true);
+        assert_eq!(app.archive_plan.glass_unions, expected);
+        assert_eq!(
+            emit_links(&app).1.contains("class MacGlassUnionView"),
+            expected
+        );
+    }
+}
+
+#[test]
 fn only_lists_with_rotors_link_the_appkit_search_delegate() {
     let source = include_str!("../../../apps/apple-list/a-rotor.contract");
     let plain = source.replace(

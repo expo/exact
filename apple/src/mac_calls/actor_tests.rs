@@ -453,7 +453,7 @@ export function ordinary(step) { return step * 10 + (++count); }
         text.join("")
     };
     let pump = |s: &mut Session, w: &mut Worker| {
-        w.pump(s).unwrap();
+        w.pump(s, false).unwrap();
         while let Some(r) = s.take() {
             s.acknowledge_revision(Acknowledgement {
                 session: r.header.session,
@@ -928,7 +928,7 @@ export function notes() {
     .unwrap();
     let (mut session, mut worker, rx) = actor_worker(&plan, module.bytes);
     let receive = || assert!(!rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap());
-    worker.pump(&mut session).unwrap();
+    worker.pump(&mut session, false).unwrap();
     assert!(!worker.idle());
     // First reset with Open waiting, then with a value waiting, then during next().
     receive();
@@ -945,12 +945,12 @@ export function notes() {
                 .unwrap();
             receive();
         }
-        worker.pump(&mut session).unwrap();
+        worker.pump(&mut session, false).unwrap();
         if phase == 0 {
             // Wait until the replacement iterator has opened and returned a value.
             while worker.waiting != 1 || worker.issued.live_reads() == 0 {
                 receive();
-                worker.pump(&mut session).unwrap();
+                worker.pump(&mut session, false).unwrap();
             }
             receive();
             continue;
@@ -958,7 +958,7 @@ export function notes() {
         for wanted in ["row1", "row2"] {
             loop {
                 receive();
-                worker.pump(&mut session).unwrap();
+                worker.pump(&mut session, false).unwrap();
                 let node = read_node(&mut session, "line");
                 let Ok(Answered::Texts(text)) =
                     session.engine().unwrap().sync(Question::Text { node })
@@ -1035,7 +1035,7 @@ export function notes(room) {
         ("c", 2, "c2-b/false/false"),
     ] {
         press_read(&mut session, press);
-        worker.pump(&mut session).unwrap();
+        worker.pump(&mut session, false).unwrap();
         loop {
             let node = read_node(&mut session, "feed");
             let Ok(Answered::Texts(text)) = session.engine().unwrap().sync(Question::Text { node })
@@ -1047,7 +1047,7 @@ export function notes(room) {
             }
             let refused = rx.recv_timeout(std::time::Duration::from_secs(10));
             assert!(!refused.expect(press), "{press}: {text:?}");
-            worker.pump(&mut session).unwrap();
+            worker.pump(&mut session, false).unwrap();
         }
     }
 }
@@ -1118,11 +1118,11 @@ export function notes(mode) {
                 return;
             }
             receive();
-            w.pump(s).unwrap();
+            w.pump(s, false).unwrap();
         }
         panic!("did not settle {wanted}");
     };
-    worker.pump(&mut session).unwrap();
+    worker.pump(&mut session, false).unwrap();
     check(&mut session, &mut worker, 1, "a0/false/false");
     for (id, waiting, wanted) in [
         ("b", 1, "b1/false/false"),
@@ -1133,12 +1133,12 @@ export function notes(mode) {
         ("empty", 0, "bad3/false/true"),
     ] {
         press_read(&mut session, id);
-        worker.pump(&mut session).unwrap();
+        worker.pump(&mut session, false).unwrap();
         check(&mut session, &mut worker, waiting, wanted);
     }
     // End arrived after the pump checked its inbox. Revoke the ticket first.
     press_read(&mut session, "end");
-    worker.pump(&mut session).unwrap();
+    worker.pump(&mut session, false).unwrap();
     check(&mut session, &mut worker, 1, "end4/false/false");
     receive();
     press_read(&mut session, "reset");
@@ -1146,14 +1146,14 @@ export function notes(mode) {
         .issued
         .cancel_left(&session.engine().unwrap().engine, &worker.requests)
         .unwrap();
-    worker.pump(&mut session).unwrap();
+    worker.pump(&mut session, false).unwrap();
     check(&mut session, &mut worker, 0, "end0/false/false");
     // A one-shot result is already in the inbox when its actor retires.
     press_read(&mut session, "once");
-    worker.pump(&mut session).unwrap();
+    worker.pump(&mut session, false).unwrap();
     receive();
     press_read(&mut session, "reset");
-    worker.pump(&mut session).unwrap();
+    worker.pump(&mut session, false).unwrap();
     check(&mut session, &mut worker, 0, "single0/false/false");
 }
 
@@ -1213,17 +1213,17 @@ export function __exactLocalPump() { return false; }
         actor::Sources("notes\nadd"),
     )
     .unwrap();
-    worker.pump(&mut session).unwrap();
+    worker.pump(&mut session, false).unwrap();
     while !worker.idle() {
         rx.recv_timeout(limit).unwrap();
-        worker.pump(&mut session).unwrap();
+        worker.pump(&mut session, false).unwrap();
     }
     press_read(&mut session, "send");
-    worker.pump(&mut session).unwrap();
+    worker.pump(&mut session, false).unwrap();
     // The module call of the last timer follows both.
     worker.nested.recv_timeout(limit).unwrap();
     while read_status(&mut session) == "nothing" {
-        worker.pump(&mut session).unwrap();
+        worker.pump(&mut session, false).unwrap();
         if read_status(&mut session) == "nothing" {
             rx.recv_timeout(limit).unwrap();
         }
@@ -1278,13 +1278,13 @@ export function notes() {
         .attach_app(app.clone(), true, || {});
     let pump = |s: &mut Session, w: &mut Worker| {
         rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
-        w.pump(s).unwrap();
+        w.pump(s, false).unwrap();
     };
-    worker.pump(&mut session).unwrap();
+    worker.pump(&mut session, false).unwrap();
     pump(&mut session, &mut worker);
     assert_eq!(read_status(&mut session), "ready/false/false");
     press_read(&mut session, "listen");
-    worker.pump(&mut session).unwrap();
+    worker.pump(&mut session, false).unwrap();
     pump(&mut session, &mut worker); // Open
     pump(&mut session, &mut worker); // Value
     assert_eq!(app.auth_epoch(), 1);
@@ -1350,7 +1350,7 @@ fn reset_alone_retires_an_open_from_an_earlier_epoch() {
     )
     .unwrap();
     let (mut session, mut worker, _) = actor_worker(&plan, module.bytes);
-    worker.pump(&mut session).unwrap();
+    worker.pump(&mut session, false).unwrap();
     let open = worker
         .issued
         .reads

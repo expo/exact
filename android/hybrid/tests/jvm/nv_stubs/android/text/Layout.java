@@ -17,6 +17,7 @@ public abstract class Layout {
     private final TextPaint paint;
     private final ArrayList<Integer> starts = new ArrayList<>();
     public int drawsForTest;
+    public TextDirectionHeuristic directionForTest = TextDirectionHeuristics.FIRSTSTRONG_LTR;
 
     Layout(CharSequence source, TextPaint paint, int width) {
         this.source = source;

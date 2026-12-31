@@ -269,6 +269,79 @@ fn dev_server_streams_html_with_reload() {
 }
 
 #[test]
+fn a_preview_loads_only_in_a_frame_of_the_same_host() {
+    let dir = tempfile::tempdir().unwrap();
+    let page = format!("<head>{}</head><body></body>", exact_static_web::DEV_ORIGIN);
+    fs::write(dir.path().join("index.html"), page).unwrap();
+    fs::write(dir.path().join("exact-preview.x.mjs"), "previewPaths").unwrap();
+    let mut server = DevServer::bind(dir.path().into(), Some(0), true, false).unwrap();
+    let previews = server.serve_previews(dir.path()).unwrap().unwrap();
+    assert!(matches!(previews, PreviewOrigin::Port(_)));
+    *server.state.active.lock().unwrap() = Arc::new(ActiveState {
+        retained: vec![dir.path().into()],
+        previews: Some(previews),
+        ..ActiveState::default()
+    });
+    let port = server.preview_port.unwrap();
+    assert_ne!(port, server.port());
+
+    let ask = |port: u16, headers: &str| {
+        let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        write!(stream, "GET / HTTP/1.1\r\n{headers}\r\n").unwrap();
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).unwrap();
+        reply
+    };
+    let lan = Ipv4Addr::new(192, 168, 1, 20).to_string();
+    for host in ["localhost", "127.0.0.1", &lan] {
+        let page = ask(
+            server.port(),
+            &format!("Host: {host}:{}\r\n", server.port()),
+        );
+        assert!(
+            page.contains(&format!("<head>http://{host}:{port}</head>")),
+            "{page}"
+        );
+    }
+    for (at, site, dest, status) in [
+        (port, "same-site", "iframe", 200),
+        (port, "same-origin", "script", 200),
+        (port, "same-site", "script", 403),
+        (port, "cross-site", "iframe", 403),
+        (server.port(), "same-site", "iframe", 403),
+    ] {
+        let headers =
+            format!("Host: 127.0.0.1:{at}\r\nSec-Fetch-Site: {site}\r\nSec-Fetch-Dest: {dest}\r\n");
+        let reply = ask(at, &headers);
+        assert!(
+            reply.starts_with(&format!("HTTP/1.1 {status} ")),
+            "{site} {dest}: {reply}"
+        );
+    }
+}
+
+#[test]
+fn a_public_preview_origin_differs_from_the_page() {
+    let page = "https://gallery.example/";
+    assert_eq!(preview_origin_for(page, Some(" ")), Ok(None));
+    let origin = preview_origin_for(page, Some(" https://stories.example/ ")).unwrap();
+    assert_eq!(origin.as_deref(), Some("https://stories.example"));
+    for value in [
+        page,
+        "https://stories.example/v1",
+        "https://stories.example/?theme=dark",
+        "https://stories.example/#story",
+        "https://name:secret@stories.example/",
+        "https://stories.exam\nple/",
+        "file:///stories",
+        "stories",
+    ] {
+        let why = preview_origin_for(page, Some(value)).unwrap_err();
+        assert!(why.contains("EXACT_DEV_PREVIEW_URL"), "{value}: {why}");
+    }
+}
+
+#[test]
 fn an_image_outlives_a_build_that_changed_nothing() {
     let app = tempfile::tempdir().unwrap();
     let write = |path: &str, text: &str| fs::write(app.path().join(path), text).unwrap();
@@ -568,6 +641,83 @@ fn ios_revisions_serve_immutable_paired_plan_and_bytecode_and_refuse_unknown_rev
         resolve_request(&state, "/__exact_dev/ios/run-99/manifest.json"),
         Resolved::Inline(404, _, _)
     ));
+}
+
+#[test]
+fn ios_revision_keeps_native_overflow_and_menu_after_a_label_edit() {
+    use exact_schema::{NodeType, PropId};
+
+    let app = tempfile::tempdir().unwrap();
+    let mut compiler = contract::CompileSession::new();
+    for label in ["Before", "After"] {
+        let source = format!(
+            r#"component App:
+  state on = false
+  action turn:
+    on = !on
+  view:
+    main:
+      column overflow="auto" height=120 testId="feed":
+        text "{label}" height=480
+      button "Open" popovertarget="details"
+      column overflow="auto" role="menu" id="details" popover="auto" max-height=300 testId="menu":
+        button "Turn" press=turn popovertarget="details" popovertargetaction="hide"
+"#
+        );
+        fs::write(app.path().join("app.contract"), source).unwrap();
+        let revision = compile_ios_revision(&mut compiler, app.path(), label).unwrap();
+        let plan = exact_plan::Plan::decode(&revision.plan).unwrap();
+        for (id, expected) in [("feed", NodeType::ScrollView), ("menu", NodeType::View)] {
+            let node = plan
+                .nodes
+                .iter()
+                .find(|node| exact_core_plan::literal_text(&plan, node, PropId::TestId) == Some(id))
+                .unwrap();
+            assert_eq!(node.node_type, expected as u8, "{label} {id}");
+        }
+    }
+}
+
+#[test]
+fn ios_revision_refuses_a_manifest_that_requires_a_standalone_host() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        "component App:\n  view:\n    text \"Hello\"\n",
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"org.exact.health","name":"Health"},
+            "host":{"ios":{"minimumOS":"18.0"}},"frame_health":{"mode":"core"}}"#,
+    )
+    .unwrap();
+    assert!(
+        compile_ios_revision(&mut contract::CompileSession::new(), app.path(), "health").is_none()
+    );
+}
+
+#[test]
+fn ios_revision_matches_the_ordinary_plan_and_sites() {
+    for name in ["hello", "apple-text", "apple-list"] {
+        let app = exact_apple_tool::root().join("apps").join(name);
+        let entry = app.join("app.contract");
+        let contract::PortCompiled::Ordinary(mut plan, map) = contract::CompileSession::new()
+            .compile_path_ported_for_target(&entry, "ios")
+            .unwrap()
+        else {
+            panic!("{name} needs an ordinary plan");
+        };
+        exact_apple_tool::build::admit_ordinary(&mut plan, &map).unwrap();
+        let bytes = plan.encode();
+        let revision =
+            compile_ios_revision(&mut contract::CompileSession::new(), &app, name).unwrap();
+        assert!(revision.plan == bytes, "{name} plan");
+        assert!(
+            revision.sites == map.development_table(&bytes, &app).unwrap(),
+            "{name} sites"
+        );
+    }
 }
 
 #[test]

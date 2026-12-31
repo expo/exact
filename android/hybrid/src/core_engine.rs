@@ -172,6 +172,8 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "alpha on a video requires --cfg exact_video_alpha"
     } else if !cfg!(exact_video_start) && native_tables::video_start(plan) {
         "-exact-video-start requires --cfg exact_video_start"
+    } else if !cfg!(exact_video_cuts) && native_tables::video_cuts(plan) {
+        "-exact-video-cuts requires --cfg exact_video_cuts"
     } else if !cfg!(exact_video_part) && native_tables::video_parts(plan).next().is_some() {
         "startTime and endTime require --cfg exact_video_part"
     } else if !cfg!(all(exact_canvas_images, exact_video_poster))
@@ -193,6 +195,10 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "select requires --cfg exact_native --cfg exact_select_control"
     } else if !(native && cfg!(exact_android_toggles)) && exact_core_plan::needs_toggle(plan) {
         "a checkbox or switch requires --cfg exact_native --cfg exact_android_toggles"
+    } else if !(native && cfg!(any(exact_hint_size, not(target_os = "android"))))
+        && native_tables::hint_size(plan)
+    {
+        "a placeholder size requires --cfg exact_native --cfg exact_hint_size"
     } else if !(native && cfg!(exact_android_slider)) && exact_core_plan::needs_slider(plan) {
         "a range input requires --cfg exact_native --cfg exact_android_slider"
     } else if cfg!(target_os = "android")

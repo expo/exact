@@ -119,6 +119,7 @@ pub(super) fn open(
     let window = (cold_mount || census.native && node.node_type == NodeType::List)
         .then(|| crate::list_window::pitch(plan, site))
         .flatten()
+        .map(|w| w.of(node))
         .filter(|w| *live || w.complete(runner.collection(node.id)));
     // A scalar script never patches the list, so an empty one is published whole.
     let empty = census.split_regions
@@ -175,6 +176,9 @@ pub(super) fn open(
     };
     let (tag, namespace) = if crate::preview::managed(plan, &authored) {
         ("exact-preview", nodes::HTML)
+    } else if kind == NodeType::Pressable && props::has_prop(plan, site.0 as usize, PropId::Href) {
+        // A refused href can become valid on the next turn without replacing the node.
+        ("a", nodes::HTML)
     } else if kind == NodeType::Image
         && node
             .props
@@ -190,7 +194,7 @@ pub(super) fn open(
         nodes::element(kind, node.props).map_err(needs)?
     };
     let tag = match node.is_inline_run() {
-        true => nodes::inline_run(tag, node.props.str(PropId::Href).is_some()),
+        true => nodes::inline_run(tag, props::has_prop(plan, site.0 as usize, PropId::Href)),
         false => tag,
     };
     let row = row_markup
@@ -476,6 +480,7 @@ pub(super) fn open(
         attrs.push_str(" inert");
     }
     let implicit_role = match (node.node_type, tag) {
+        (NodeType::Text, "a") => Some("link"),
         (NodeType::TextInput, _) => Some("textbox"),
         (NodeType::Pressable, _) => Some(if pressable { "button" } else { "link" }),
         (NodeType::Control, "progress") => Some("progressbar"),

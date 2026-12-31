@@ -833,14 +833,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         event: EventKind,
         record: Value,
         writes: &mut Vec<Write>,
-    ) -> Verdict {
-        // The host already decided the navigation. Spend only this action's veto.
+    ) -> (Verdict, bool) {
+        // Spend only this action's veto. A remote Apple page waits for the result.
         let prior = self.session.as_mut().unwrap().drain_commands();
         let result = self.deliver_action(id, event, Some(record), writes);
         let session = self.session.as_mut().unwrap();
-        session.drain_named_commands("preventDefault");
+        let allowed = session.drain_named_commands("preventDefault").is_empty();
         session.restore_commands(prior);
-        result
+        (result, allowed)
     }
 
     #[cfg(exact_native)]
@@ -978,13 +978,32 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     else {
                         return Verdict::Dropped;
                     };
-                    let (event_kind, record) = kinds::reader_navigation(request, value);
+                    let Some((event_kind, record)) = kinds::reader_navigation(request, value)
+                    else {
+                        return Verdict::AppRefused;
+                    };
                     if session.handler(id, event_kind).is_none()
                         || !self.webview_source_matches(scene.header.session, target, source)
                     {
                         return Verdict::Dropped;
                     }
-                    return self.deliver_reader_action(id, event_kind, record, writes);
+                    let waiting = (request >> 63 != 0).then(|| source.to_owned());
+                    let (verdict, allow) =
+                        self.deliver_reader_action(id, event_kind, record, writes);
+                    if let Some(previous) = waiting {
+                        let allow = allow
+                            && verdict == Verdict::Accepted
+                            && self.document_source(id).as_deref() == Some(previous.as_str());
+                        #[cfg(all(exact_document_commands, not(exact_core_no_std)))]
+                        let allow = allow && !self.reloads_page(target.node);
+                        self.view.native_decision = NativeDecision::new(
+                            request,
+                            target.node,
+                            target.generation,
+                            u32::from(allow),
+                        );
+                    }
+                    return verdict;
                 }
                 let link_target = session
                     .reader()

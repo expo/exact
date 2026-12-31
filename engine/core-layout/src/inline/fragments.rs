@@ -2,6 +2,9 @@
 use super::*;
 use exact_core::{layout_seam::driver::RunFragment, style_ir::Direction};
 
+/// A text on a line: its baseline, left, right and number.
+type Part = (LayoutUnit, LayoutUnit, LayoutUnit, usize);
+
 impl CoreLayoutDriver {
     pub(super) fn fragments_of_runs(
         &self,
@@ -18,7 +21,7 @@ impl CoreLayoutDriver {
             Some(*end)
         });
         let ends: Vec<_> = ends.collect();
-        let width = line_box(meta).1;
+        let ([inset, _], width) = line_box(meta);
         // `moved` has the letters that are drawn elsewhere: where the paragraph has them, and how far.
         let (shown, cut, moved) = self.job.with_lines(lines, |lines| {
             let (shown, end) = (lines.last()?.source.end, *ends.last()?);
@@ -62,8 +65,16 @@ impl CoreLayoutDriver {
             let [top, _] = extent(&self.job.tree().text_style(child).font)?;
             texts.insert(child, (number, top));
         }
-        // The parts of the texts by their baseline, left and right, without hanging white space.
-        let mut parts = Vec::new();
+        #[cfg(exact_run_room)]
+        let (rooms, rtl) = (
+            self.text_runs.get(&paragraph)?,
+            meta.style.direction == Direction::Rtl,
+        );
+        // The parts of the texts by their baseline, left and right, without hanging white space. What
+        // stands beside a text is in them.
+        let mut parts: Vec<Part> = Vec::new();
+        // The texts from this number on go on where an ellipsis stands.
+        let mut whole = usize::MAX;
         let arena = self.job.arena();
         let fragment = arena.borrow(self.job.accepted_fragment(meta.key?)?);
         for placed in fragment.children.iter() {
@@ -71,8 +82,16 @@ impl CoreLayoutDriver {
             if let Some(&(number, top)) = texts.get(&part.node) {
                 let left = placed.offset.x + part.overflow.x;
                 let right = left + part.overflow.width;
+                let (mut left, mut right) = (place(left), place(right));
+                if cut {
+                    let edges = [inset, inset + width].map(LayoutUnit::from_raw);
+                    if left < edges[0] || right > edges[1] {
+                        whole = whole.min(number);
+                    }
+                    (left, right) = (left.max(edges[0]), right.min(edges[1]));
+                }
                 if left < right {
-                    parts.push((placed.offset.y - top, place(left), place(right), number));
+                    parts.push((placed.offset.y - top, left, right, number));
                 }
             }
         }
@@ -81,6 +100,23 @@ impl CoreLayoutDriver {
         let mut placed = PlacedRuns::new();
         for (run, range) in runs {
             let meta = self.nodes.find(&slot_key(*run))?;
+            #[cfg(exact_run_room)]
+            let (at, room) = {
+                let has = |text: &usize, side: usize| rooms[*text].room[side] > 0.;
+                let first = range.clone().find(|text| has(text, 0));
+                let last = range.clone().rfind(|text| has(text, 1));
+                (
+                    [
+                        first,
+                        last.filter(|text| *text < whole && ends[*text] <= shown),
+                    ],
+                    exact_core::layout_seam::run_room(meta.kind, &meta.style),
+                )
+            };
+            #[cfg(exact_run_room)]
+            for side in [0, 1] {
+                narrow(&mut parts, at[side], side, rtl, room[side][0]);
+            }
             let lang = self.language(meta.style.typography().language);
             let [top, bottom] = extent(&text_style(meta.kind, &meta.style, lang).font)?;
             let mut list: Vec<RunFragment> = Vec::new();
@@ -112,9 +148,37 @@ impl CoreLayoutDriver {
                 (0, list.len() - 1)
             };
             list[start].start = true;
-            list[end].end = ends[range.end - 1] <= shown;
+            list[end].end = range.end <= whole && ends[range.end - 1] <= shown;
             placed.push((*run, list));
+            #[cfg(exact_run_room)]
+            for side in [0, 1] {
+                narrow(&mut parts, at[side], side, rtl, room[side][1]);
+            }
         }
         Some(placed)
+    }
+}
+
+/// Takes what stands before a text from its first line (`side` 0), or what stands after it from its last
+/// (1), in the direction of the paragraph.
+#[cfg(exact_run_room)]
+fn narrow(parts: &mut [Part], text: Option<usize>, side: usize, rtl: bool, by: i32) {
+    let own = |part: &&mut Part| Some(part.3) == text;
+    let mut lines = parts.iter_mut().filter(own).map(|part| part.0);
+    let line = match side {
+        0 => lines.next(),
+        _ => lines.next_back(),
+    };
+    let mut line = parts
+        .iter_mut()
+        .filter(own)
+        .filter(|part| Some(part.0) == line);
+    let by = LayoutUnit::from_raw(by);
+    if (side == 0) != rtl {
+        let Some(part) = line.next() else { return };
+        part.1 = part.1 + by;
+    } else {
+        let Some(part) = line.next_back() else { return };
+        part.2 = part.2 - by;
     }
 }

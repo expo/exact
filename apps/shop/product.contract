@@ -59,7 +59,8 @@ component ProductScreen(detail: ProductDetail, busy: bool, add: action(string), 
                     )
           column(padding-top=20, padding-left=16, padding-right=16, gap=6):
             text(
-              detail.title, role="heading", aria-level=1, font-size="1.375rem", line-height="1.75rem",
+              detail.title, role="heading", aria-level=1, font-size="1.375rem",
+              line-height="1.75rem",
               font-weight=700, text-wrap="balance", testId="product-title"
             )
             row(gap=6, align-items="baseline"):
@@ -97,12 +98,15 @@ component ProductScreen(detail: ProductDetail, busy: bool, add: action(string), 
                       white-space="nowrap"
                     )
           column(padding-top=24, padding-left=16, padding-right=16, gap=8):
-            text("Description", role="heading", aria-level=2, font-size="0.9375rem", font-weight=600)
+            text(
+              "Description", role="heading", aria-level=2, font-size="0.9375rem", font-weight=600
+            )
             text(detail.description, font-size="0.9375rem", line-height="1.375rem", color="copy")
           if detail.recs.length > 0:
             column(padding-top=32):
               text(
-                "You may also like", role="heading", aria-level=2, font-size="1.0625rem", font-weight=700,
+                "You may also like", role="heading", aria-level=2, font-size="1.0625rem",
+                font-weight=700,
                 padding-left=16, padding-right=16, padding-bottom=12
               )
               scroll(overflow-x="auto", overflow-y="hidden"):
@@ -124,6 +128,10 @@ component ProductScreen(detail: ProductDetail, busy: bool, add: action(string), 
         button(
           press=addSelected, disabled=(busy || !available), testId="add-to-cart",
           appearance="none", height=52, border-radius=12, background-color="ink",
-          opacity=(busy || !available ? 0.6 : 1), display="flex", align-items="center", justify-content="center"
+          opacity=(busy || !available ? 0.6 : 1), display="flex", align-items="center",
+          justify-content="center"
         ):
-          text((available ? `Add to cart · ${selected.price}` : "Sold out"), font-size="1rem", font-weight=600, color="paper")
+          text(
+            (available ? `Add to cart · ${selected.price}` : "Sold out"), font-size="1rem",
+            font-weight=600, color="paper"
+          )

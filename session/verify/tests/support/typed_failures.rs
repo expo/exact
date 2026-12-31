@@ -3,8 +3,13 @@ use serde_json::{json, Value};
 use std::fs;
 use std::path::Path;
 
-const HTTP: [(&str, &str); 4] =
-    [("Timeout", "timeout"), ("Refused", "refused"), ("Status", "status"), ("Decode", "decode")];
+const HTTP: [(&str, &str); 5] = [
+    ("Unsent", "unsent"),
+    ("Timeout", "timeout"),
+    ("Refused", "refused"),
+    ("Status", "status"),
+    ("Decode", "decode"),
+];
 const CALL: [(&str, &str); 3] = [
     ("UnknownSource", "unknown-source"),
     ("BadArguments", "bad-arguments"),
@@ -98,17 +103,19 @@ fn seeded_a_different_failure_word_cannot_refute_the_fact() {
     if !cfg!(debug_assertions) || std::env::var_os("EXACT_VERIFY_TEST_BINARY").is_some() {
         return;
     }
-    let app = app("fetch", "Timeout", "wrong-failure-word");
-    let receipt =
-        run_seeded(&app.0, &["verify", "--depth", "0"], Some("request-wrong-failure-word"));
-    let claim = fact(&receipt, "requests");
-    assert_eq!(claim["verdict"], "unknown", "{claim}");
-    assert!(
-        claim["obligation"].as_str().unwrap().contains("wrong failure: Failed { kind: Network"),
-        "{claim}"
-    );
-    assert!(claim["counterexample"].is_null(), "{claim}");
-    println!("{claim}");
+    for kind in ["Timeout", "Unsent"] {
+        let app = app("fetch", kind, "wrong-failure-word");
+        let receipt =
+            run_seeded(&app.0, &["verify", "--depth", "0"], Some("request-wrong-failure-word"));
+        let claim = fact(&receipt, "requests");
+        assert_eq!(claim["verdict"], "unknown", "{claim}");
+        assert!(
+            claim["obligation"].as_str().unwrap().contains("wrong failure: Failed { kind: Network"),
+            "{claim}"
+        );
+        assert!(claim["counterexample"].is_null(), "{claim}");
+        println!("{claim}");
+    }
 }
 
 #[test]

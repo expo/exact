@@ -211,7 +211,7 @@ pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use exact_core_regions::mounted::EventError;
 pub use kinds::{kinds, native_controls, plan_uses_inline_controls, plan_uses_text_control};
 pub use mounts::{ancestor_nodes, leaf_test, ComponentCache, Mounts};
-pub use runs::{any_run, inline_pills, pads_runs, run_binds, run_images, symbol_runs};
+pub use runs::{any_run, inline_pills, pads_runs, pill, run_binds, run_images, symbol_runs};
 pub use sites::{
     alert_checkboxes, alert_icon, bound_overflow, bound_overflows, button_box, canvas_keyboard,
     clock_minutes, cuts_middle, disclosures, display_corner_test, enclosing_row, file_drop_filter,
@@ -267,7 +267,7 @@ pub use state::{
     NativeReport, NativeSnapshot, OwnerBlock, ReservedRegion, Session, TabGuardVerdict,
     TerminalCarry, ViewSample, WindowFeedback, MAX_CLOCK,
 };
-pub use state::{with_facts, CAPS_LOCK, NUM_LOCK, PLACEMENT_PIXEL, PLACES};
+pub use state::{with_facts, CAPS_LOCK, NUM_LOCK, PLACEMENT_PIXEL, PLACES, POINTER_SCROLL_LOCK};
 #[cfg(not(exact_core_product))]
 pub use state::{DevelopmentLaunch, OwnedState, RowKeys};
 
@@ -972,11 +972,9 @@ impl Links {
             }
             if host == AdmissionHost::Portable
                 && self.windows_display()
-                && key == "style.scroll_snap_stop"
+                && matches!(key, "style.scroll_snap_stop" | "style.animation_start_time")
             {
-                return Some(Lower::Style(
-                    exact_core::style_ir::StylePropId::SCROLL_SNAP_STOP,
-                ));
+                return support::lookup(key);
             }
             let windows_fields = host == AdmissionHost::Portable && self.windows_forms();
             if host == AdmissionHost::Portable
@@ -1006,6 +1004,7 @@ impl Links {
                         | "command.setRangeText"
                         | "command.format"
                         | "handlers.event.compositionstart"
+                        | "handlers.event.paste"
                 )
             {
                 return Some(Lower::Metadata);
@@ -1056,6 +1055,10 @@ impl Links {
             }
             #[cfg(exact_send_keys)]
             if key == "table.send_keys" {
+                return Some(Lower::Metadata);
+            }
+            #[cfg(exact_skipped_lists)]
+            if key == "table.skipped_lists" {
                 return Some(Lower::Metadata);
             }
             #[cfg(exact_time_zones)]

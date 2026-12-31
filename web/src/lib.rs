@@ -111,6 +111,7 @@ mod paint_edit;
 mod paint_ranges;
 pub(crate) mod plan;
 mod preview;
+pub use preview::{needs_dev_origin, DEV_ORIGIN};
 pub(crate) mod projection;
 pub(crate) mod provenance;
 mod read_atoms;
@@ -607,8 +608,13 @@ fn prepare_inner(
         collected.head_sources.connect(&app_module.fetch_origins);
     }
     plan.facts.data_symbols = projection::props::artwork::data_symbols(&plan);
-    let fonts = projection::styles::font_faces(&plan, &collected.fingerprints)
+    let mut fonts = projection::styles::font_faces(&plan, &collected.fingerprints)
         .map_err(input_error("Use a local font file in the assets directory"))?;
+    if census.embed.is_some() && !fonts.is_empty() {
+        embed_build::own_faces(&mut plan, &collected.fingerprints, &fonts)
+            .map_err(input_error("Use a local font file in the assets directory"))?;
+        fonts.clear();
+    }
     let mut assets = collected.files;
     let mut external_inputs = BTreeMap::new();
     for (name, value) in map.api_bases() {
@@ -718,7 +724,8 @@ fn prepare_inner(
     editable_inputs.retain(|name| !external_inputs.contains_key(provenance::key(name).as_ref()));
     inputs.extend(external_inputs);
     let literal_mode = !options.development && standalone && window_mode::bare(&plan).is_some();
-    let previews = preview::Previews::admit(&plan, manifest, map, app, standalone)?;
+    let previews =
+        preview::Previews::admit(&plan, manifest, map, app, standalone, census.dev_previews)?;
     let runtime = resource::Runtime {
         drag: height_drag::admit(&plan, map, app, snapshot.is_some())?,
         literal_mode,

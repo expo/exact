@@ -544,19 +544,45 @@ A platform's file can also `use` a package that the other files do not. List the
 
 To test a platform's own file, [run the tests as that platform](testing.md#run-the-tests-as-another-platform).
 
-**Share a glass background between two buttons.** On iOS 26 and macOS 26 or later, put the glass on the row around Previous and Next. Give More its own glass outside that row. Both gaps can then be the same size.
+## Share one glass shape between buttons
 
-```text
-row flex-direction=direction gap=space:
-  row flex-direction=direction gap=space backgroundMaterial="glass" border-radius=999 glassInteractive=true:
-    button "Previous" buttonStyle="plain" press=prev disabled=(at == 0) width="5.5rem" height=44
-    button "Next" buttonStyle="plain" press=next width="5.5rem" height=44
-  button "More" buttonStyle="glass" press=more width="5.5rem" height=44
+On iOS and macOS, give neighbouring glass buttons the same `-exact-glass-union` name. They then share one glass shape, and every other button keeps its own:
+
+```contract
+component App:
+  state at = 0
+  state stacked = false
+  action previous:
+    at = at - 1
+  action next:
+    at = at + 1
+  action turn:
+    stacked = !stacked
+  view:
+    column padding=24 align-items="flex-start":
+      row flex-direction=(stacked ? "column" : "row") gap=8:
+        button "Previous" buttonStyle="glass" -exact-glass-union="pages" press=previous disabled=(at == 0) width="5.5rem" height=44
+        if at < 9:
+          button "Next" buttonStyle="glass" -exact-glass-union="pages" press=next width="5.5rem" height=44
+        button "More" buttonStyle="glass" press=turn width="5.5rem" height=44
 ```
 
-Set `direction` to `"row"` or `"column"` and `space` to a gap in points, such as `8` or `12`. The two plain buttons keep separate actions. Disabling Previous leaves the background in place. Giving each button `buttonStyle="glass"` would draw another surface under each label.
+- The shape stays in one piece while Previous is disabled or pressed. When Next goes on the last page, the shape shrinks to Previous in one animated move.
+- The gap plays no part, so More stays apart at the same distance.
+- Each button keeps its own action, disabled look and VoiceOver element.
+- The name joins only children of the same element. Every row of a list can use `"pages"` again.
+- The name can be an expression. An empty name or `"none"` joins nothing.
+- The buttons need `buttonStyle="glass"` or `"clear-glass"`. The first one gives the shape its style, and its `border-radius` if it has one with `appearance="auto"`. Otherwise the shape is a capsule. On macOS a glass button on its own has 8-point corners, so give More `-exact-corner-style="capsule"` to match.
 
-On a container, `glassGroup=12` asks the system to blend nearby glass surfaces with a spacing of 12 points. It cannot select a pair by name. A native glass button can stay separate even within that spacing. On iOS 26.5, More stayed separate at both gaps when we added `glassGroup=12` to the outer row. Other hosts and earlier system versions do not provide this native glass effect.
+Before iOS 26 and macOS 26, the buttons share one blurred background. Other hosts refuse the attribute. For an app that also runs there, put the background on a row around the buttons instead:
+
+```text
+row gap=8 backgroundMaterial="glass" border-radius=999 glassInteractive=true:
+  button "Previous" buttonStyle="plain" press=previous disabled=(at == 0) width="5.5rem" height=44
+  button "Next" buttonStyle="plain" press=next width="5.5rem" height=44
+```
+
+On a container, `glassGroup=12` asks the system to blend nearby glass surfaces with a spacing of 12 points. It goes by distance and cannot select a pair by name.
 
 ## Publish a value to a web stylesheet
 
@@ -771,7 +797,7 @@ A part block styles a piece of an element that has no element of its own. Write 
 
 | Part | On | Rows |
 | --- | --- | --- |
-| `::placeholder` | A text field, not `input type="color"` | `color`, and `font-size` on the web |
+| `::placeholder` | A text field, not `input type="color"` | `color`, and `font-size` on the web and Android inputs |
 | `::selection` | Text | `color`, `background-color` |
 | `::slider-track`, `::slider-fill` | `input type="range"` | `background-color`, and the track's `height` |
 | `::slider-thumb` | `input type="range"` | `width`, `background-color`, `box-shadow`, and a `transition` of `box-shadow`. `:hover::slider-thumb` and `:active::slider-thumb` take `box-shadow`. |
@@ -800,7 +826,20 @@ A placeholder colour can follow state, such as `color=(invalid ? "#bc002d" : "#6
 
 This app passes `exact check` on the web, iOS, Android and macOS. Linux refuses `::selection`.
 
-On the web, set `font-size` in `::placeholder` on an `input` or `textarea`, directly or in a shared `style`. Use `font-size=16` to keep the hint at 16px while the entered text follows the reader’s body size. A relative size such as `"0.875rem"` or a text style such as `"-exact-footnote"` lets the hint scale too.
+On Android and the web, give a search hint a fixed size while the entered text follows the reader’s body size. Android accepts whole sizes from 1 to 127 on single-line text inputs, in density-independent pixels. Omit the size to use the editor’s font size.
+
+```contract
+component App:
+  state query = ""
+  action change(value: string):
+    query = value
+  view:
+    input value=query input=change placeholder="Search by title or author" aria-label="Search" font="-exact-body":
+      ::placeholder:
+        font-size=16
+```
+
+On the web, set `font-size` in `::placeholder` on an `input` or `textarea`, directly or in a shared `style`. A relative size such as `"0.875rem"` or a text style such as `"-exact-footnote"` lets the hint scale too.
 
 Use a length token with one value across app modes and platforms. A choice on the field can mix a number and a token, as in `font-size=(small ? 14 : "regular")`. If a shared style sets the hint size, `class=(small ? Compact : none)` restores the editor’s size when `small` is false. This button changes only the hint.
 
@@ -826,7 +865,7 @@ component App:
 
 | Part | Web | iOS | macOS | Android | Linux |
 | --- | --- | --- | --- | --- | --- |
-| `::placeholder` | Colour and size | Colour | Colour | Colour | Colour |
+| `::placeholder` | Colour and size | Colour | Colour | Colour and fixed input size | Colour |
 | `::selection` | Yes | Not yet | Not yet | Not yet | Refused |
 | `::slider-*` | Yes | Not yet | Not yet | All but `box-shadow` and `transition` | Refused |
 | `::backdrop` | Yes | Painted panels | Panel previews | Yes | The colour |
@@ -851,11 +890,20 @@ component App:
   view:
     column:
       button "Open" press=show
-      dialog id="editor" class=Editor aria-label="Edit draft" background-color="#ffffff":
-        input aria-label="Draft"
+      dialog id="editor" class=Editor aria-label="Edit draft" background-color="light-dark(#eeeeee, #111111)" width="14rem" min-height="10rem" padding=16:
+        input aria-label="Draft" placeholder="Draft"
+        button "Done" command="close" commandfor="editor"
 ```
 
 The backdrop follows the dialog’s colour scheme. Switching to dark changes the tint from 40% to 60% black while the field keeps focus and its draft. Set `color-scheme="dark"` on the dialog to keep the darker tint in both schemes.
+
+To match a system colour, replace the `background-color` line above with a platform colour or a token that names one.
+
+```text
+background-color="-exact-platform-color(ios systemTealColor, macos controlAccentColor, light-dark(#30b0c7, #40c8e0))"
+```
+
+The iOS panel uses the system teal. The macOS panel preview follows the system accent. Both update while the dialog stays open. The final pair supplies the colour on other hosts and when a named asset is missing. These colours are opaque. Use a translucent pair as in the first example to keep the page visible.
 
 On native hosts, open the dialog with `showModal()` or `command="show-modal"`.
 
@@ -902,7 +950,9 @@ A `text` with `press` needs a `role`. A `button` or `link` cannot go inside a `t
 | `border` | Yes | No | Yes | No |
 | `href`, or `press` with a `role` | Yes | Yes | No | Yes |
 
-`exact check` does not report the missing ones yet. On iOS, macOS and Linux, a percentage and the padding above and below an inner `text` have no effect. iOS and macOS draw only `solid` and `inset` borders there, and `exact check` refuses the others. Linux draws only `solid` borders, on any element, and `exact build linux` refuses the others. With the [uniform renderer](platforms/windows.md#before-you-ship) it also draws `dashed` and `dotted` borders on boxes, texts and buttons. To open a card beside a word under the pointer, see [Place a card beside the hovered element](interactions.md#place-a-card-beside-the-hovered-element). On Linux, put a `button` or `link` beside the paragraph.
+On Android and Windows, this padding makes room only where Exact breaks the lines itself: in every text of an Android app that justifies or balances one of its texts, and in an app with the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer). The background covers that room with the uniform renderer only.
+
+`exact check` does not report the missing ones yet. On iOS, macOS and Linux, a percentage and the padding above and below an inner `text` have no effect. iOS and macOS draw only `solid` and `inset` borders there, and `exact check` refuses the others. Linux draws only `solid` borders, on any element, and `exact build linux` refuses the others. With the [uniform renderer](platforms/windows.md#before-you-ship) it also draws `dashed` and `dotted` borders on boxes, texts and buttons. That renderer draws the `border` of an inner `text` on Android and Windows too. To open a card beside a word under the pointer, see [Place a card beside the hovered element](interactions.md#place-a-card-beside-the-hovered-element). On Linux, put a `button` or `link` beside the paragraph.
 
 A native app can wrap the whole paragraph by the `white-space` of the outer `text`, whatever an inner `text` says. A line can then break inside an inner `text` with `white-space="nowrap"`, which the web keeps together. Put a no-break space, `"\u{a0}"`, between words that must stay on one line.
 
@@ -1471,6 +1521,8 @@ Other versions and platforms differ:
 For an app that also runs where the attribute is refused, put the element in a component of its own. Write the attribute only in that component's iOS and macOS files, and load them with `by platform`, as in [Give a platform its own styles](#give-a-platform-its-own-styles).
 
 ## Foldables
+
+On an Android device whose two screens differ in density, folding or unfolding [recreates the activity](data.md#keep-a-value-with-its-window). Write `restore` on a root `state` that must stay, such as a search or a selection.
 
 `exactViewport()` reports how a foldable device is held. `devicePosture` is `"folded"` or `"continuous"`, and `horizontalViewportSegments` and `verticalViewportSegments` count the screen's segments on each axis. `env(viewport-segment-<side> x y)` reads an edge of the segment in column `x` and row `y`, counted from 0. `<side>` is `top`, `right`, `bottom`, `left`, `width` or `height`. For the numbers in Contract, declare `segments` as a list of records with `x`, `y`, `width` and `height`. The list is empty while the display is undivided. This app places its pane on the second of two side-by-side segments:
 

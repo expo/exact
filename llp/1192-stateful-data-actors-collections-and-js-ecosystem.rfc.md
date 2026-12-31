@@ -76,10 +76,12 @@ epoch before dispatch and the door checks it again at delivery, even after
 waiting for the store lease. A token refresh preserves the login and realm.
 On iOS and macOS, each new actor WebSocket resolves its name off the worker
 and checks every address against the module’s `net.websocket` grants before
-opening. One refusal ends the attempt. The transport dials the preferred
-checked address and uses the original name for TLS and the HTTP upgrade.
+opening. One grant refusal ends the attempt. The transport tries the checked
+addresses in the same order and at the same intervals as HTTP (LLP 1266.000).
+Only the first connection ready for the upgrade may send it. The others
+close before sending any HTTP headers. TLS and the upgrade use the original name.
 A close or reset during lookup cancels the opening. In an account app the
-door checks the login after lookup and keeps the address if it has to wait
+door checks the login after lookup and keeps the addresses if it has to wait
 for the lease. Check with `cargo test -p exact-apple-session --features data-actor --lib actor_tests::sockets`
 and `cargo test -p exact-macos --test socket_streams an_actor_waits`.
 
@@ -96,8 +98,8 @@ existing sockets alone. Only a bundle with a socket grant links the transport.
 
 The account worker can await a complete
 `exact:http` reply. Each hop needs its own `net.fetch` grant and uses the
-address checked by the HTTP carrier. The door removes the fragment before
-matching the issuer origin and sending the request. Only the account door
+addresses checked by the HTTP carrier, including on a token retry. The door
+removes the fragment before matching the issuer origin and sending the request. Only the account door
 may add the bearer, while signed in and for the issuer origin. A 401 uses the same
 refresh and single retry as a declared request. If a reply echoes the
 bearer, only a 401 status may pass through. The door checks the login,
@@ -135,10 +137,15 @@ check of `exact:http` with the `net.websocket` grants, and dials only an address
 passed. It needs `wss://`, except for a numeric loopback address under
 `exact dev linux`. `exact:secrets` keeps its values in
 the desktop keyring, in the namespace that the Rust data sources use. The actor has
-a presenter of its own, `exact-linux-script-actor`, so the other presenters link
-none of this. A collection, compiled app code, a Rust query worker, a document
-store, operations and views of packages, reminders, live activities, drags, signed updates and a
-drawing presenter have windows of other kinds, and the build refuses each by name.
+a presenter of its own, `exact-linux-script-actor`, and one for an app with a device
+collection, `exact-linux-origin-script-actor`, so the other presenters link none of
+this. Beside compiled app code or packages the build links the actor into the app's
+program. There the window hands each call to the part that owns its source. The
+packages answer both the actor and the other sources of `app.ts` through one gate,
+and a reset or the end of the window cancels what the actor asked of them. A live
+activity and a drawing presenter have windows that run no `app.ts`. The build refuses
+these by name, and signed updates, an account's collection, a Rust query worker, a
+document store and drags.
 
 `exact test` runs the actor too, on the one thread of the session's
 TypeScript functions. A test step plays the network, so a held request leaves
@@ -146,7 +153,8 @@ that thread free for other calls of the actor. `exact open` and `exact verify`
 refuse the declaration: they restore a session by replaying its journal, which
 does not record what the module kept.
 
-On the web, on Linux, in standalone iOS and macOS development apps and in
+On the web, on Linux, in standalone macOS apps, standalone iOS
+development apps and in
 `exact test`, a resource can read successive answers from an actor's async iterator
 (LLP 1209.001 D1). The wider wire protocol below remains unmeasured.
 LLP 1209.001 D1 specifies the supported operations and
@@ -220,21 +228,22 @@ Fix the shared actor contract in **`data/actor-api/`** (W3) and add a separate g
    - Admit `ArrayBuffer.isView(a) && a.constructor.name === "Uint8Array"` with the same local receiver and a literal comparison string. Preserve the property reads. Outside the stateless profile below, refuse the constructor as a value or a callee.
    - Apply app rules to unmapped code. When a refusal falls inside a generated helper in the unmapped bundle prefix, report the helper name and bundle line. If a call supplies an unproved record, include its mapped source location when available.
    - For standalone TypeScript, skip parsed type annotations before checking runtime expressions. An array type such as `unknown[]` performs no lookup. A `number` annotation cannot prove a key is numeric at runtime.
-   - Prove numeric indices, string code point results and finite choices of unrestricted names on the complete emitted module (LLP 1192.000). Shared builds, web, standalone entries, actors and build evaluation still require these proofs.
-   - Only for `node_modules` in parsed stateless bundles for iOS, Android, macOS and sessions without a host, admit unresolved computed members, object literal data properties, ordinary `.constructor` reads, explicit `constructor: value` data properties, the private compiler probe, the two guest data slots and, with the `crypto.random` grant, direct `Math.random()` calls under the bytecode profile of LLP 1192.001 D2. App code, generated helpers, methods, accessors and class elements keep shared admission. Preserve receiver, key and value checks, including direct code generation, module loading and grant checks. Keep constructor assignments, updates, deletion and destructuring refused.
+   - Prove numeric indices, string code point results and finite choices of unrestricted names on the complete emitted module (LLP 1192.000). Shared builds, standalone entries and build evaluation still require these proofs.
+   - In a fully parsed native bundle under LLP 1192.001 D2, admit unresolved computed members and object literal data properties in either origin. Preserve checks on receivers, keys, values, nested operations and grants. Only packages can use the additional rules for ordinary `.constructor` reads, explicit `constructor: value` data properties, the private compiler probe, guest data slots and direct `Math.random()` calls with the `crypto.random` grant. Keep constructor assignments, updates, deletion and destructuring refused.
+   - In those native builds, replace a deferred read of a browser global in either origin with a throw naming the global. This includes a static read such as `globalThis.document`. The complete module must show that the name is unbound and the read occurs in a function body. A bare `typeof window` probe remains intact. Keep the restrictions on spreads, writes to the binding, ungranted operations, `process`, `global` and dynamic access to `globalThis`.
    - Admit one static property read of a foreign host global as a false platform branch when it directly follows `&&`, or the `?` of a conditional, whose whole left operand or test is `typeof X` of the same name compared with `!==` or `!=` to `"undefined"`, with `===` or `==` to `"object"` or `"function"`, or with `<` to `"u"`, the bundler's short form. No native realm defines a foreign host global, so the comparison is false and the read never runs (`cargo test -p exact-js-ibex --test conformance_1209 seeded_no_native_realm_defines_a_foreign_host_global`). The comparison is the whole operand only at the start of the module or after `(`, `[`, `{`, `}`, `,`, `;`, `:`, `?`, `&&`, `=>`, `return`, an assignment, or the `)` that closes an `if`, `while` or `for` header. After any other token an operator can bind tighter and let the read run, as in `flag || typeof X !== "undefined" ? X.p : 0` and `!typeof X !== "undefined" && X.p`. Those reads, a call, a further member, a write, the members `constructor`, `eval`, `Function` and `require`, and every other read in the branch keep their rows in the table below. The guarded read may be the operand of `typeof`, as in `typeof X !== "undefined" && typeof X.p === "string"`.
    - For the table below, the body of a method, an accessor, a constructor and an arrow function is inside a function. A computed name, a `static` block and a field's own initializer are not: a class runs them where it stands or when it is built.
-   - In `node_modules`, a function called where it stands, as in `(() => window.name)()`, is no deferral: a throw there stops the app as it loads. Classify a read in it as top-level when loading the module is certain to reach it. A read behind a test, a loop, a `try` with a `catch` or an earlier `return` stays a lazy runtime trap, because a package may hold it behind a check this pass does not recognize. So does a read in an `async` function or a generator, which throws nothing where it is called.
+   - In either origin, a function called where it stands, as in `(() => window.name)()`, runs immediately. A throw there stops the app as it loads. Classify a read in it as top-level when loading the module is certain to reach it. A read behind a test, a loop, a `try` with a `catch` or an earlier `return` stays a lazy runtime trap, because a package may hold it behind a check this pass does not recognize. So does a read in an `async` function or a generator, which throws nothing where it is called.
    - A lazy runtime trap names the grant that would admit the call in the same build, and no grant when none would. Only the stateless profile admits `Math.random()`, so only its trap names `crypto.random` for that call.
    - A spread reads its operand. Refuse a foreign global directly after `...` in both origins, including inside a function.
-   - Treat `typeof X` as a probe only when `X` is a bare name. `typeof X.p` evaluates `X` and throws `ReferenceError` where `X` is absent, so for a foreign host global, `setTimeout`, `setInterval`, `setImmediate` and `XMLHttpRequest` it is a read of `X` (`cargo test -p exact-js-ibex --test conformance_1209 seeded_typeof_of_a_member_evaluates_an_absent_global`). In app-authored code that read is build-refused: the author can move the probe behind the guard above. In `node_modules`, `typeof X.p` with one static member and nothing after it is admitted as the lazy runtime trap at the top level as well as inside a function, because a package may hold the probe behind a test this pass does not recognize, such as an `if` block, where it never runs. Every other form (`typeof X.a.b`, `typeof X[k]`, `typeof X()`, `typeof X?.p`) and every read without `typeof` keeps its row in the table below.
+   - Treat `typeof X` as a probe only when `X` is a bare name. `typeof X.p` evaluates `X` and throws `ReferenceError` where `X` is absent, so for a foreign host global, `setTimeout`, `setInterval`, `setImmediate` and `XMLHttpRequest` it is a read of `X` (`cargo test -p exact-js-ibex --test conformance_1209 seeded_typeof_of_a_member_evaluates_an_absent_global`). In app code, apply the same rule as for a direct read. In `node_modules`, `typeof X.p` with one static member and nothing after it is admitted as the lazy runtime trap at the top level as well as inside a function, because a package may hold the probe behind a test this pass does not recognize, such as an `if` block, where it never runs. Every other form (`typeof X.a.b`, `typeof X[k]`, `typeof X()`, `typeof X?.p`) and every read without `typeof` keeps its row in the table below.
    - In native bundles and trusted browser sources, replace each direct read of `import.meta.env.NAME` with the public string declared through `app.json` or `undefined` when unset (LLP 1209.001 D1). Resolve the value once per build and share it with Contract API bases (LLP 1218.000 D4). Reject undeclared names, unused declarations and reads of the settings object. Native admission refuses any remaining `import.meta`. App logic has no module URL.
    - Enforce a **total classification table** aligned with `LLP 1172.005 E14` (`crypto.getRandomValues`/`randomUUID` and declared host grants work in both app and dependency code under host read-marking, `data/src/crypto.rs:156,183`):
 
 | Origin | Position | Recognized guarded probe (`typeof x`, `"k" in globalThis`, false platform branch) | Granted `E14` deterministic global (`crypto.getRandomValues`/`randomUUID`/`subtle.digest(...)`, granted clock/timers) | Ungranted nondeterminism (`Date.now` without grant, `Math.random`, `setInterval`) or foreign host global (`window`, `document`, `process`) | Residual / dynamic (`globalThis[expr]`, indirect `eval`, builtin import, unknown syntax) |
 |---|---|---|---|---|---|
 | **App-authored** | Top-level | Admitted (dead-stripped) | Bridged under host read-marking (`E14`) | **Build-refused** | **Build-refused** |
-| **App-authored** | Inside reachable function | Admitted (dead-stripped) | Bridged under host read-marking (`E14`) | **Build-refused** | **Build-refused** |
+| **App-authored** | Inside reachable function | Admitted (dead-stripped) | Bridged under host read-marking (`E14`) | **Build-refused**, except deferred browser reads in the native builds above (lazy runtime trap) | **Build-refused** |
 | **`node_modules`** | Top-level | Admitted (dead-stripped) | Bridged under declared grants (`E14`) | **Build-refused**, except the `typeof X.p` probe above (lazy runtime trap) | **Build-refused** |
 | **`node_modules`** | Inside function | Admitted (dead-stripped) | Bridged under declared grants (`E14`) | **Admitted as lazy runtime trap** (a `ReferenceError` that names the global) | **Build-refused** |
 
@@ -243,7 +252,7 @@ The stateless app carrier has no locale catalogue. Before emitting app bytecode,
 reject reads of the global and direct calls to `toLocaleString`, `toLocaleDateString`
 and `toLocaleTimeString`. Check constant string concatenations too. For a finite choice of literal keys proved under
 LLP 1192.000 D1, check each alternative. For a direct computed call
-in a confined package, require the provider if the key could name a
+in a confined bundle, require the provider if the key could name a
 formatter. Follow a local key to its initializer and inspect every
 element of a literal list. A reassignment, another use of the list or
 an unknown key leaves the provider required unless the receiver proves
@@ -251,7 +260,9 @@ a private table of arrows (LLP 1192.001 D3). A symbol returned by
 the unmodified global `Symbol` or `Symbol.for` cannot name a formatter.
 Follow calls through a statically named `call` or `apply`. Parentheses, optional chaining and
 erased TypeScript assertions preserve a direct call such as `n[k]!()`.
-Name the use and point to Contract's `formatNumber` and `formatDate`.
+Name the use. For `Intl.Locale` and `Intl.DisplayNames`, point to a direct
+function imported from `exact:app` (LLP 1279 D4). For formatting, point
+to Contract's `formatNumber` and `formatDate`.
 Apply the same rule to standalone test entries. A local binding
 named `Intl` and a bare `typeof Intl` probe need no catalogue. Reading
 `typeof Intl.NumberFormat` evaluates `Intl` and requires it.

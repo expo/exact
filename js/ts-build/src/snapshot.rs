@@ -17,6 +17,8 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+mod links;
+
 const MAX_STAGE_CACHE_ENTRIES: usize = 2_048;
 
 /// Keep the latest scan per file. A symlink can change the parser language
@@ -318,6 +320,7 @@ fn stage_inner(
         stage: stage.path().to_path_buf(),
         staged: HashSet::new(),
         checked_pkg_dirs: HashSet::new(),
+        members: HashMap::new(),
         json_cache: HashMap::new(),
         locals: BTreeMap::new(),
         work: CheckerWork {
@@ -371,6 +374,7 @@ struct Stager<'a> {
     stage: PathBuf,
     staged: HashSet<PathBuf>,
     checked_pkg_dirs: HashSet<PathBuf>,
+    members: HashMap<PathBuf, PathBuf>,
     json_cache: HashMap<PathBuf, Option<Value>>,
     locals: BTreeMap<String, bool>,
     work: CheckerWork,
@@ -508,7 +512,7 @@ impl Stager<'_> {
             )));
         };
         let canonical = source.canonicalize()?;
-        if !canonical.starts_with(root) {
+        if !canonical.starts_with(root) && !self.admits_link(rel, &canonical) {
             return Err(bundle_error(format!(
                 "input {} escapes its source root or forms a cycle",
                 source.display()

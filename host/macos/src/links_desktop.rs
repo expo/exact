@@ -523,10 +523,12 @@ struct TextLanguage: Hashable {}
         ),
     ));
     let reader = selected.text_selection && selected.native_hints;
-    swift_sources!(swift; selected.custom_fonts && (selected.growing_textarea || reader) => [
+    let reader_lines = selected.custom_fonts && reader;
+    swift_sources!(swift; selected.growing_textarea || reader_lines => [
+        optional(!selected.custom_fonts, include_str!("../../../apple/fonts/NormalBox.swift")),
         include_str!("../../../apple/fonts/LayoutLines.swift"),
         optional(selected.growing_textarea, include_str!("../../../apple/fonts/EditorLines.swift")),
-        optional(reader, concat!(
+        optional(reader_lines, concat!(
             include_str!("../../../apple/fonts/ReaderLayout.swift"),
             include_str!("../swift/ReaderMetrics.swift")
         ))
