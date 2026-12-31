@@ -44,8 +44,8 @@ struct Made {
     /// The nodes that the page leaves out, in order. `visibility` changes them between two revisions.
     apart: Vec<u32>,
     parts: Vec<u32>,
-    /// The nodes that are over what the host has painted, in order.
-    raised: Vec<u32>,
+    /// The nodes that are over what the host has painted, for each of its sheets, in order.
+    raised: Vec<Vec<u32>>,
     links: Vec<Links>,
     /// The boxes that are turned, and what motion shows of which nodes, both in order.
     turned: Vec<u32>,
@@ -163,13 +163,29 @@ impl Uniform {
         all.filter(|state| self.states.contains(state)).collect()
     }
 
-    /// A node shows something in a part of the page, which may hide all that is under it.
-    pub fn shows(&mut self, id: u32, kind: Kind, seen: Rect, hides: bool) {
+    /// A node shows something in a part of the page, which may hide all that is under it. Says whether the
+    /// host paints it on another sheet than the one that the frame has.
+    pub fn shows(&mut self, id: u32, kind: Kind, seen: Rect, hides: bool) -> bool {
         match kind {
             Kind::Canvas | Kind::Video | Kind::WebView => self.sheets.paint(seen),
             _ if kind.drawn_by_role() => self.sheets.paint(seen),
-            _ => self.sheets.show(id, seen, hides),
+            _ => {
+                self.sheets.show(id, seen, hides);
+                false
+            }
         }
+    }
+
+    /// The same for a box that a transform moves with all that is in it, of which the host may paint something.
+    #[cfg(feature = "scales")]
+    pub fn shows_posed(&mut self, id: u32, seen: Rect, paints: bool) -> bool {
+        self.sheets.show(id, seen, false);
+        paints && self.sheets.paint(seen)
+    }
+
+    /// Give the frame that sheet.
+    pub fn turn(&mut self, frame: &mut Frame) {
+        self.sheets.turn(frame);
     }
 
     /// Whether the renderer draws what this node shows.
@@ -294,7 +310,6 @@ impl Uniform {
         let mut turned: Vec<u32> = self.turned.poses.keys().copied().collect();
         turned.sort_unstable();
         let played = self.turned.played.iter();
-        let raised = sheets.iter().flat_map(|sheet| &sheet.raised);
         // A sticky box is raised with all that is in it.
         let whole = |node: u32| {
             let around = std::iter::successors(Some(node), |node| scene.parent(*node));
@@ -304,9 +319,16 @@ impl Uniform {
                 false => around.last().unwrap_or(node),
             }
         };
-        let mut raised: Vec<u32> = raised.map(|(node, _)| whole(*node)).collect();
-        raised.sort_unstable();
-        raised.dedup();
+        // One that several sheets would have over them is over the lowest.
+        let mut all = BTreeSet::new();
+        let raised = sheets.iter().map(|sheet| {
+            let nodes = sheet.raised.iter().map(|(node, _)| whole(*node));
+            let new: BTreeSet<u32> = nodes.filter(|node| !all.contains(node)).collect();
+            all.extend(&new);
+            new.into_iter().collect()
+        });
+        let raised = raised.collect();
+        let all: Vec<u32> = all.into_iter().collect();
         let mut apart = host.apart();
         apart.sort_unstable();
         let made = Made {
@@ -341,7 +363,7 @@ impl Uniform {
             looks: &looks,
             lines: &[],
             posed: &made.turned,
-            raised: &made.raised,
+            raised: &all,
             colours: Colours {
                 of: &colours(host, palette),
                 all: varies(host, palette),
@@ -353,37 +375,49 @@ impl Uniform {
             false => uniform::Scheme::Light,
         };
         let (reader, scale, now) = (&mut self.reader, self.scale, &self.turned);
-        let mut part = |top: Option<u32>, (x, y): (f32, f32), within, raised: bool| {
-            let frame = top.and_then(|top| scene.window_frame(top));
-            let [left, above] = frame.map_or([0.; 2], |(left, top, ..)| [left, top]);
-            let place = [left - x, above - y];
-            let ground = (top.is_none() && !raised).then(|| palette.canvas().to_be_bytes());
-            let sheet = match top.filter(|top| now.poses.contains_key(top)) {
-                Some(top) => {
-                    let mut played = now.played.iter().filter(|look| look.node == top);
-                    let own = played.find_map(Look::opacity).map(|(_, own)| own);
-                    let own = own.unwrap_or_else(|| opacity(top, None));
-                    Some(uniform::Sheet::of_posed(top, own))
+        // A part, or what of it is raised over a sheet: which one of those over it, and the nodes.
+        let mut part =
+            |top: Option<u32>, (x, y): (f32, f32), within, raised: Option<(u32, &[u32])>| {
+                let frame = top.and_then(|top| scene.window_frame(top));
+                let [left, above] = frame.map_or([0.; 2], |(left, top, ..)| [left, top]);
+                let place = [left - x, above - y];
+                let ground = top.is_none() && raised.is_none();
+                let ground = ground.then(|| palette.canvas().to_be_bytes());
+                let sheet = match top.filter(|top| now.poses.contains_key(top)) {
+                    Some(top) => {
+                        let mut played = now.played.iter().filter(|look| look.node == top);
+                        let own = played.find_map(Look::opacity).map(|(_, own)| own);
+                        let own = own.unwrap_or_else(|| opacity(top, None));
+                        Some(uniform::Sheet::of_posed(top, own))
+                    }
+                    None if !again => None,
+                    None => match raised {
+                        Some((_, raised)) => {
+                            let known = uniform::Known { raised, ..known };
+                            reader.read_raised(scene, top, &known, scheme, scale)
+                        }
+                        None => reader.read(scene, top, &known, scheme, scale),
+                    },
+                };
+                uniform::Part {
+                    name: match raised {
+                        Some((nth, _)) => !top.unwrap_or(PAGE) ^ nth << 24,
+                        None => top.unwrap_or(PAGE),
+                    },
+                    sheet,
+                    corner: place.map(|by| (by * scale).round() as i32),
+                    ground: ground.map(|[red, green, blue, _]| [red, green, blue]),
+                    within,
                 }
-                None if again && raised => reader.read_raised(scene, top, &known, scheme, scale),
-                None if again => reader.read(scene, top, &known, scheme, scale),
-                None => None,
             };
-            uniform::Part {
-                name: match raised {
-                    true => !top.unwrap_or(PAGE),
-                    false => top.unwrap_or(PAGE),
-                },
-                sheet,
-                corner: place.map(|by| (by * scale).round() as i32),
-                ground: ground.map(|[red, green, blue, _]| [red, green, blue]),
-                within,
-            }
-        };
         let across = |x: u32| (x as f32 * scale).round() as i32;
         let [right, bottom] = [width, height].map(|side| side as i32);
-        let storeys = sheets.into_iter().enumerate().map(|(at, sheet)| {
-            let mut parts = |raised| match at {
+        let boxes: Vec<_> = sheets.iter().map(|sheet| sheet.boxes.clone()).collect();
+        let storeys = sheets.into_iter().zip(&made.raised).enumerate();
+        let storeys = storeys.map(|(at, (sheet, raised))| {
+            // The storey that shows the boxes of this one.
+            let lowest = at - sheet.nth as usize;
+            let mut parts = |raised| match lowest {
                 0 => match sidebar {
                     // The host draws a line in the last pixels of the sidebar.
                     Some((aside, wide)) => {
@@ -397,7 +431,7 @@ impl Uniform {
                     None => vec![part(None, (0., 0.), None, raised)],
                 },
                 _ => {
-                    let boxes = sheet.boxes.iter();
+                    let boxes = boxes[lowest].iter();
                     let boxes = boxes.map(|(top, place)| part(Some(*top), *place, None, raised));
                     boxes.collect()
                 }
@@ -407,10 +441,13 @@ impl Uniform {
                     by: sheet.blur,
                     with: crate::backdrop::soften,
                 }),
-                parts: parts(false),
-                raised: match sheet.raised.is_empty() {
+                parts: match sheet.nth {
+                    0 => parts(None),
+                    _ => vec![],
+                },
+                raised: match raised.is_empty() {
                     true => vec![],
-                    false => parts(true),
+                    false => parts(Some((sheet.nth, raised))),
                 },
                 over: sheet.changes,
             }

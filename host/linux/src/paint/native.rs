@@ -164,9 +164,22 @@ pub trait Native {
     fn lift(&mut self, _frame: &mut Frame, _boxes: &[(u32, (f32, f32))]) {}
 
     /// Tells one that composes that a node shows something in this part of the page, and whether that hides all
-    /// that is under it.
+    /// that is under it. The delegate says whether the frame has to [turn](Self::turn) before the node is drawn.
     #[cfg(feature = "drawn-elsewhere")]
-    fn shows(&mut self, _id: u32, _kind: Kind, _seen: Rect, _hides: bool) {}
+    fn shows(&mut self, _id: u32, _kind: Kind, _seen: Rect, _hides: bool) -> bool {
+        false
+    }
+
+    /// As [`Self::shows`], for a box that is turned, scaled or moved with all that is in it. `_paints` is whether
+    /// the host paints some of that itself.
+    #[cfg(all(feature = "drawn-elsewhere", feature = "poses"))]
+    fn shows_posed(&mut self, _id: u32, _seen: Rect, _paints: bool) -> bool {
+        false
+    }
+
+    /// Gives the frame the pixels that the node of the last [`Self::shows`] is drawn on.
+    #[cfg(feature = "drawn-elsewhere")]
+    fn turn(&mut self, _frame: &mut Frame) {}
 
     /// Tells one that composes that a sticky box shows at `to`, and not at `from`, where its scroller has it. Both
     /// are how far its top is from the window's.
