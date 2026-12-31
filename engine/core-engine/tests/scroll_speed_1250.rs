@@ -890,7 +890,7 @@ fn native_scroll_range_reports_the_key_preserved_by_reachstart() {
 }
 
 #[test]
-fn native_scroll_range_distinguishes_a_jump_to_the_end_from_a_reading_row() {
+fn native_scroll_range_keeps_a_jump_on_target_when_rows_grow() {
     use exact_scene::Phase::{Changed, Completed};
     let source = VIRTUAL_LIST.replace(
         "row width=\"100%\" height=40",
@@ -916,12 +916,14 @@ fn native_scroll_range_distinguishes_a_jump_to_the_end_from_a_reading_row() {
             assert_eq!(report(&mut engine, list, &value, phase), Verdict::Accepted);
             (engine, list)
         };
-        let (engine, _) = jump(&listening);
-        let writes = engine.turns(0).pop().unwrap().writes;
-        assert_eq!(writes.len(), 1, "{writes:?}");
-        let shown = writes[0].value.parse::<f64>().unwrap();
+        let reported = |source: &str| {
+            let (engine, _) = jump(source);
+            let writes = engine.turns(0).pop().unwrap().writes;
+            assert_eq!(writes.len(), 1, "{writes:?}");
+            writes[0].value.parse::<f64>().unwrap()
+        };
+        assert_eq!(reported(&listening), offset);
         if cfg!(exact_host_appkit) && offset == 3000. {
-            assert_eq!(shown, offset);
             // Without a listener the window can settle beyond the reported clip.
             let (engine, list) = jump(&source);
             let window = engine.probe_window_position(list.node).unwrap();
@@ -932,8 +934,9 @@ fn native_scroll_range_distinguishes_a_jump_to_the_end_from_a_reading_row() {
                 window.maximum
             };
             assert_eq!(window.offset, goal);
-        } else {
-            assert!(shown > offset, "lost the row above {offset}");
+        } else if offset < 3000. {
+            let followed = listening.replace("list scroll=", "list scrollFollowEnd=true scroll=");
+            assert!(reported(&followed) > offset, "lost the row above {offset}");
         }
     }
 }

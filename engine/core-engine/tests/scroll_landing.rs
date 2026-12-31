@@ -2,8 +2,7 @@ use super::*;
 
 #[test]
 fn an_absolute_scroll_keeps_the_clip_when_new_rows_are_shorter() {
-    let source = VIRTUAL_LIST.replace("height=40\n", "height=(i == 73 ? 20 : 40)\n");
-    let (mut engine, node) = boot(&source);
+    let (mut engine, node) = boot(&short_row());
     scroll_and_take(&mut engine, node, ScrollMotion::Offset(2990.));
     let window = engine.probe_window_position(node).unwrap();
     assert_eq!((window.offset, window.maximum), (2980., 2980.));
@@ -54,4 +53,170 @@ fn absolute_jump_and_reverse_moves() {
             );
         }
     }
+}
+
+fn short_row() -> String {
+    VIRTUAL_LIST.replace("height=40\n", "height=(i == 73 ? 20 : 40)\n")
+}
+
+fn listening(on_scroll: &str) -> String {
+    short_row()
+        .replace(
+            "  view",
+            r#"  state log = ""
+  action moved(x: number, y: number, e: ScrollEvent)
+    log = `${log} ${y}/${e.scrollHeight}`
+  action done
+    log = `${log} end`
+  view"#,
+        )
+        .replace("  action done", &format!("{on_scroll}  action done"))
+        .replace("list id=", "list scroll=moved scrollend=done id=")
+        + "      text log testId=\"log\" height=0\n"
+}
+
+#[test]
+fn a_listener_sees_the_landing_once_before_the_reverse_moves() {
+    let source = listening("").replace(" scrollend=done", "");
+    let (mut engine, list) = boot(&source);
+    for motion in [
+        ScrollMotion::Offset(2990.),
+        ScrollMotion::Offset(2980.),
+        ScrollMotion::By(-115.),
+        ScrollMotion::By(-115.),
+    ] {
+        scroll_and_take(&mut engine, list, motion);
+    }
+    assert_eq!(
+        text_of(&mut engine, "log"),
+        " 2980/3180 2865/3180 2750/3180"
+    );
+    assert_eq!(engine.probe_window_position(list).unwrap().offset, 2750.);
+}
+
+#[test]
+fn a_completion_listener_alone_keeps_the_destination() {
+    let source = listening("").replace(" scroll=moved", "");
+    let (mut engine, list) = boot(&source);
+    scroll_and_take(&mut engine, list, ScrollMotion::Offset(2990.));
+    assert_eq!(engine.probe_window_position(list).unwrap().offset, 2980.);
+    if !cfg!(exact_native) {
+        assert_eq!(text_of(&mut engine, "log"), " end");
+    }
+}
+
+#[test]
+fn a_host_without_placement_reaches_the_measured_end() {
+    let (mut engine, list) = boot_report(&short_row());
+    assert_eq!(
+        report(&mut engine, list, "2990/3000", exact_scene::Phase::Changed),
+        Verdict::Accepted
+    );
+    let window = engine.probe_window_position(list.node).unwrap();
+    assert_eq!((window.offset, window.maximum), (2980., 2980.));
+}
+
+#[test]
+fn a_jump_during_a_scroll_reports_only_the_measured_landing() {
+    use exact_scene::Phase::{Changed, Completed};
+    for (start, jump, landed, expected) in [
+        (
+            "40/3000",
+            "2990/3000",
+            "2980/2980",
+            " 40/3200 2980/3180 end",
+        ),
+        (
+            "40/3000",
+            "3000/3000",
+            "2980/2980",
+            " 40/3200 2980/3180 end",
+        ),
+        // The host already reports part of the reduction.
+        (
+            "40/2995",
+            "2990/2995",
+            "2980/2980",
+            " 40/3195 2980/3180 end",
+        ),
+        // The host reserves another 84 points below the rows.
+        (
+            "40/3084",
+            "3074/3084",
+            "3064/3064",
+            " 40/3284 3064/3264 end",
+        ),
+    ] {
+        let (mut engine, mut list) = boot_report(&listening(""));
+        #[cfg(exact_native)]
+        engine.set_list_placement(true, 0.5);
+        engine.set_scroll_interactive(true);
+        for at in [start, jump, jump] {
+            assert_eq!(report(&mut engine, list, at, Changed), Verdict::Accepted);
+        }
+        let h = engine.take_revision().unwrap().unwrap().header;
+        assert_eq!(report(&mut engine, list, jump, Changed), Verdict::Accepted);
+        assert_eq!(
+            engine.acknowledge(Acknowledgement::new(h.session, h.revision, h.generation)),
+            Verdict::Accepted
+        );
+        list.revision = h.revision;
+        engine.set_scroll_interactive(false);
+        assert_eq!(
+            report(&mut engine, list, landed, Completed),
+            Verdict::Accepted
+        );
+        assert_eq!(text_of(&mut engine, "log"), expected);
+    }
+}
+
+#[test]
+fn a_scroll_handler_can_shorten_the_list_at_the_landing() {
+    use exact_scene::Phase::{Changed, Completed};
+    let source = listening("    if rows.length == 80\n      rows = range(60)\n");
+    let (mut engine, mut list) = boot_report(&source);
+    assert_eq!(
+        report(&mut engine, list, "2990", Changed),
+        Verdict::Accepted
+    );
+    let h = engine.take_revision().unwrap().unwrap().header;
+    assert_eq!(
+        engine.acknowledge(Acknowledgement::new(h.session, h.revision, h.generation)),
+        Verdict::Accepted
+    );
+    list.revision = h.revision;
+    assert_eq!(engine.list_rows(list.node).unwrap().count, 60);
+    // The host clamps the clip when it applies the shorter list.
+    for phase in [Changed, Completed] {
+        assert_eq!(
+            report(&mut engine, list, "2200/2200", phase),
+            Verdict::Accepted
+        );
+    }
+    assert_eq!(text_of(&mut engine, "log"), " 2980/3180 2200/2400 end");
+}
+
+#[cfg(all(exact_native, exact_host_appkit))]
+#[test]
+fn a_scroll_handler_can_move_again_from_the_landing() {
+    use exact_core_engine::HostCommand;
+    let source = listening("    if y == 2980\n      scrollBy(\"messages\", 0, -115)\n");
+    let (mut engine, list) = boot(&source);
+    let rev = scroll_and_take(&mut engine, list, ScrollMotion::Offset(2990.)).unwrap();
+    let h = rev.header;
+    let commands = engine.take_acknowledged_host_commands(Acknowledgement::new(
+        h.session,
+        h.revision,
+        h.generation,
+    ));
+    let [HostCommand::ScrollBy(node, [_, delta])] = commands.as_slice() else {
+        panic!("expected one scroll command, got {commands:?}");
+    };
+    assert_eq!((*node, f32::from_bits(*delta)), (list, -115.));
+    scroll_and_take(
+        &mut engine,
+        *node,
+        ScrollMotion::By(f32::from_bits(*delta).into()),
+    );
+    assert_eq!(text_of(&mut engine, "log"), " 2980/3180 2865/3180");
 }
