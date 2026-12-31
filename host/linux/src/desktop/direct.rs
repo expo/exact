@@ -23,6 +23,7 @@ mod momentum;
 #[cfg(test)]
 mod page_tests;
 mod paint;
+mod tabs;
 #[cfg(test)]
 mod tests;
 #[cfg(feature = "origin")]
@@ -157,6 +158,8 @@ struct Model {
     frame: Frame,
     held: Option<Hit>,
     focused: Option<Hit>,
+    /// While nothing has the focus: where Tab goes on from a control that has lost it.
+    start: Option<places::Place>,
     pending: Option<(Target, usize)>,
     handoff: Option<Arc<std::sync::OnceLock<Option<Target>>>>,
     keyboard: Option<keyboard::Keyboard>,
@@ -238,6 +241,7 @@ impl Model {
             ground: u32::MAX,
             ground_revision: 0,
             focused: None,
+            start: None,
             handoff: None,
             pending: None,
             keyboard: None,

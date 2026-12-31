@@ -23,6 +23,10 @@ pub(super) struct Moving {
     pub fades: Vec<(State, u32, f32)>,
     /// The player gives the widget that opacity.
     eased: bool,
+    /// How many times as large as its layout it is where it rests. Its tiles have that size.
+    pub grows: f32,
+    /// How far they have it from its place in the page, so that its corner is that of a pixel.
+    pub by: [f32; 2],
 }
 
 /// One, where the page has it and its sheet.
@@ -38,7 +42,17 @@ impl Painter {
         (layers, open): (&[u32], &[u32]),
         looks: &[Look],
     ) -> Vec<Moving> {
+        let scale = self.scale;
         let before = std::mem::take(&mut self.moved);
+        // The host takes away what a server's region has in it when the server's widgets come.
+        #[cfg(feature = "showcase")]
+        let stands_in = |c: &&Control| {
+            let around = scene.parent(c.target.node);
+            let mut regions = controls.iter().filter(|c| c.region.is_some());
+            regions.any(|region| Some(region.target.node) == around)
+        };
+        #[cfg(not(feature = "showcase"))]
+        let stands_in = |_: &&Control| false;
         let moves = |c: &&Control| {
             let motion = c.motion.as_deref();
             c.meta.has_gesture
@@ -48,11 +62,14 @@ impl Painter {
                 || motion.is_some_and(|motion| motion.moves(c.meta.opacity))
                 || motion.is_some() && before.contains(&(c.target.node, c.target.generation))
                 || matches!(reorder.get(&c.target.node), Some(ReorderPart::Row { .. }))
+                || stands_in(c)
         };
         let drawn = |c: &&Control| draws(c) && !layers.contains(&c.target.node);
         let moving = controls.iter().filter(drawn).filter(moves);
         let mut moving: HashSet<u32> = moving.map(|c| c.target.node).collect();
-        if moving.is_empty() {
+        let views = controls.iter().filter(|c| views::shows(c) || !draws(c));
+        let views: Vec<_> = views.map(|c| c.target.node).collect();
+        if moving.is_empty() && views.is_empty() {
             return vec![];
         }
         // What fades in the page is put together there, with nothing of a box that has its own tiles.
@@ -68,12 +85,19 @@ impl Painter {
         for node in moving.clone() {
             moving.extend(around(node).filter(fades));
         }
+        for node in views {
+            moving.extend(std::iter::once(node).chain(around(node)).filter(fades));
+        }
+        let grown = controls.iter().filter_map(|c| {
+            let grows = c.motion.as_ref()?.grows();
+            (grows > 1.).then_some((c.target.node, grows))
+        });
+        let grown: HashMap<u32, f32> = grown.collect();
         let own = controls.iter().filter(drawn);
         let own = own.filter(|c| moving.contains(&c.target.node)).take(MOST);
         let own = own.filter_map(|c| {
             let node = c.target.node;
-            let mut layer = std::iter::successors(scene.parent(node), |node| scene.parent(*node));
-            let within = layer.find(|node| layers.contains(node));
+            let within = layer_of(scene, node, layers);
             if within.is_some_and(|within| !open.contains(&within)) {
                 return None;
             }
@@ -85,6 +109,13 @@ impl Painter {
                 Other::Opacity(opacity) => Some((look.state, look.element, opacity)),
                 _ => None,
             });
+            let inside = std::iter::once(node).chain(around(node));
+            let grows: f32 = inside.filter_map(|node| grown.get(&node)).product();
+            let (left, top, ..) = scene.window_frame(node)?;
+            let by = |at: f32| {
+                let pixel = at * scale * grows;
+                (pixel.round() - pixel) / (scale * grows)
+            };
             Some(Moving {
                 node,
                 within,
@@ -93,6 +124,11 @@ impl Painter {
                 fades: fades.collect(),
                 eased: (c.motion.as_ref())
                     .is_some_and(|motion| motion.passes(exact_motion::Property::Opacity)),
+                grows,
+                by: match grows > 1. {
+                    true => [left, top].map(by),
+                    false => [0.; 2],
+                },
             })
         });
         own.collect()
@@ -103,7 +139,7 @@ impl Painter {
 pub(super) struct Part {
     pub surface: u32,
     moving: Moving,
-    /// Where the page has it.
+    /// Where its tiles have it.
     at: [f32; 2],
     widget: glib::WeakRef<Widget>,
     told: [glib::SignalHandlerId; 3],
@@ -192,7 +228,8 @@ impl Part {
     /// What a refresh has to draw of it for this window, or none if that is nothing.
     fn sight(&self, stage: &Stage, view: &uniform::View<File>, scale: f32) -> Option<Sight> {
         let widget = self.widget.upgrade().filter(|w| w.is_mapped())?;
-        let edges = view.extent(self.surface);
+        let (grows, edges) = (self.moving.grows, view.extent(self.surface));
+        let scale = scale * grows;
         let [left, top, right, bottom] = edges.map(|edge| edge as f32 / scale);
         let [wide, high] = [right - left, bottom - top];
         if wide <= 0. || high <= 0. {
@@ -205,14 +242,14 @@ impl Part {
         let window = Rect::new(0., 0., across, down);
         let near = window.inset_r(-across, -down);
         seen.intersection(&near)?;
-        let whole = wide <= WHOLE * across && high <= WHOLE * down;
+        let whole = wide * grows <= WHOLE * across && high * grows <= WHOLE * down;
         let mut shown = edges;
         if !whole {
             let seen = to.inverse()?.transform_bounds(&window);
             let start = [seen.x() + x, seen.y() + y].map(|side| (side * scale).floor() as i32);
             let sides = [seen.width(), seen.height()].map(|side| (side * scale).ceil() as i32);
             // What is not much wider than the window has the same tiles wherever it goes.
-            let from = usize::from(wide <= 2. * across);
+            let from = usize::from(wide * grows <= 2. * across);
             for axis in from..2 {
                 (shown[axis], shown[axis + 2]) = (start[axis], start[axis] + sides[axis]);
             }
@@ -252,7 +289,8 @@ impl Parts {
     ) {
         let mut before = std::mem::take(&mut self.shown);
         for (moving, (left, top, ..), sheet) in sheets {
-            let (node, at) = (moving.node, [left, top]);
+            let [across, down] = moving.by;
+            let (node, at) = (moving.node, [left + across, top + down]);
             let widget = widget(node);
             let same = |old: &Part| widget.as_ref().is_some_and(|widget| old.is_of(widget));
             let old = before.remove(&node);
@@ -304,8 +342,9 @@ impl Parts {
         self.shown.values().chain(&self.leaving)
     }
 
-    pub fn surfaces(&self) -> impl Iterator<Item = u32> + '_ {
-        self.all().map(|part| part.surface)
+    /// The surface of each, and how many times as large as in the page it is drawn.
+    pub fn surfaces(&self) -> impl Iterator<Item = (u32, f32)> + '_ {
+        self.all().map(|part| (part.surface, part.moving.grows))
     }
 
     /// Whether one of them is not where it was drawn, or shows otherwise.
@@ -349,9 +388,14 @@ impl Parts {
 pub(super) struct Brush<'a> {
     pub shared: &'a mut Shared,
     pub parts: &'a Parts,
+    pub views: &'a Views,
     pub states: &'a [(State, u32)],
     pub played: &'a [Look],
+    /// Of the window, and of the surface that is drawn.
+    pub window: f32,
     pub scale: f32,
+    /// How far that surface has everything from its place in the page.
+    pub by: [f32; 2],
 }
 
 impl Brush<'_> {
@@ -390,13 +434,34 @@ impl Brush<'_> {
         let [left, top] = part.at;
         snapshot.save();
         snapshot.translate(&Point::new(-left, -top));
-        self.draw(snapshot, part.surface, hollow);
+        self.own(snapshot, part, hollow);
         snapshot.restore();
+    }
+
+    fn own(&mut self, snapshot: &gtk4::Snapshot, part: &Part, hollow: bool) {
+        let own = (self.window * part.moving.grows, part.moving.by);
+        let around = (self.scale, self.by);
+        (self.scale, self.by) = own;
+        self.draw(snapshot, part.surface, hollow);
+        (self.scale, self.by) = around;
+    }
+
+    /// How far a place is from where the layout has it.
+    fn offset(&self, place: &Place) -> [f32; 2] {
+        std::array::from_fn(|axis| place.offset[axis] as f32 / self.scale + self.by[axis])
     }
 
     fn place(&mut self, snapshot: &gtk4::Snapshot, surface: u32, place: &Place) {
         let parts = self.parts;
-        let Some(part) = parts.in_place(surface, place.node) else {
+        let part = parts.in_place(surface, place.node);
+        let Some(part) = part.filter(|part| part.surface != surface) else {
+            let cuts = cut(snapshot, place.clip, place.round.as_ref(), self.scale);
+            snapshot.save();
+            let [right, down] = self.offset(place);
+            snapshot.translate(&Point::new(right, down));
+            self.views.show(snapshot, place.node);
+            snapshot.restore();
+            (0..cuts).for_each(|_| snapshot.pop());
             return;
         };
         let pose = part.pose(self.states, self.played);
@@ -408,10 +473,21 @@ impl Brush<'_> {
         let cuts = cut(snapshot, place.clip, place.round.as_ref(), self.scale);
         snapshot.save();
         let [a, b, c, d, x, y] = pose.to;
-        let [right, down] = place.offset.map(|by| by as f32 / self.scale);
-        snapshot.translate(&Point::new(right + x, down + y));
+        let [left, top] = part.at;
+        let [right, down] = self.offset(place);
+        let [across, below] = part.moving.by;
+        let mut to = [right + x - across, down + y - below];
+        let whole = self.window * part.moving.grows / self.scale;
+        let rests = [b, c] == [0.; 2] && [a, d].iter().all(|by| (by - whole).abs() < 1e-3);
+        if part.moving.grows > 1. && rests {
+            // The pixels of its tiles are those of the window.
+            for (to, at) in to.iter_mut().zip(part.at) {
+                let corner = (*to + at) * self.scale;
+                *to += (corner.round() - corner) / self.scale;
+            }
+        }
+        snapshot.translate(&Point::new(to[0], to[1]));
         if [a, b, c, d] != [1., 0., 0., 1.] {
-            let [left, top] = part.at;
             let at = gsk::Transform::new().translate(&Point::new(left, top));
             let at = motion::turned(at, [a, b, c, d, 0., 0.]);
             snapshot.transform(Some(&at.translate(&Point::new(-left, -top))));
@@ -419,7 +495,7 @@ impl Brush<'_> {
         if pose.opacity < 1. {
             snapshot.push_opacity(pose.opacity.into());
         }
-        self.draw(snapshot, part.surface, pose.hollow);
+        self.own(snapshot, part, pose.hollow);
         if pose.opacity < 1. {
             snapshot.pop();
         }

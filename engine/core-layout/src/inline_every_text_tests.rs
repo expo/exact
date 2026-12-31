@@ -1,6 +1,6 @@
 //! A shaper whose glyphs show every text leaves none to the host's paragraph.
 use super::{ellipsis::ONE_LINE, *};
-use exact_core::style_ir::{Direction, StylePropId as P, StyleValue as V};
+use exact_core::style_ir::{Direction, Language, StyleOperand, StylePropId as P, StyleValue as V};
 use exact_scene::exgl::ExglDocument;
 
 /// Each glyph is as wide as its font is large.
@@ -155,18 +155,220 @@ fn the_words_of_a_text_that_is_a_row_stand_as_its_item() {
     assert_eq!(stands, [(165. - 64.) / 2., half]);
 }
 
+/// The places are those of Chromium, for one line of 64 pixels, for a text that wraps, and for lines of 96
+/// and 48 pixels with a break between them.
 #[test]
-fn a_text_that_would_hyphenate_has_lines_of_glyphs() {
+fn the_lines_of_a_text_that_is_a_row_stay_together() {
+    use exact_core::style_ir::{Align, Display, FlexDirection};
+    let place = |rules: &[(P, V)]| {
+        ["aaaa", "aaaa aaaa aaaa", "aaaaaa\naaa"].map(|text| {
+            let kept = [(P::WHITE_SPACE, V::Keyword(3))];
+            let lines = shown(text, &[&kept, rules].concat()).lines;
+            let glyphs = lines.iter().map(|line| line.runs[0].glyphs[0].x);
+            assert!(glyphs.eq(lines.iter().map(|line| line.origin_x)));
+            let places = lines.iter().map(|line| line.origin_x);
+            places.collect::<Vec<_>>()
+        })
+    };
+    let flex = (P::DISPLAY, V::Display(Display::Flex));
+    let grid = (P::DISPLAY, V::Display(Display::Grid));
+    let justified = |code| (P::JUSTIFY, V::Keyword(code));
+    let aligned = |code| (P::TEXT_ALIGN, V::Keyword(code));
+    let column = (P::FLEX_DIRECTION, V::FlexDirection(FlexDirection::Column));
+    let reverse = (
+        P::FLEX_DIRECTION,
+        V::FlexDirection(FlexDirection::RowReverse),
+    );
+    let across = |align| (P::ALIGN, V::Align(align));
+    let start = [vec![0.], vec![0.; 2], vec![0.; 2]];
+    let centre = [vec![50.5], vec![0.; 2], vec![34.5; 2]];
+    let end = [vec![101.], vec![0.; 2], vec![69.; 2]];
+    assert_eq!(place(&[flex]), start);
+    assert_eq!(place(&[flex, justified(3)]), centre);
+    assert_eq!(place(&[flex, justified(5)]), end);
+    assert_eq!(place(&[flex, reverse]), end);
+    assert_eq!(place(&[flex, column]), start);
+    assert_eq!(place(&[flex, column, across(Align::Center)]), centre);
+    assert_eq!(place(&[flex, column, across(Align::FlexEnd)]), end);
+    assert_eq!(place(&[grid, justified(3)]), centre);
+    assert_eq!(place(&[grid, (P::JUSTIFY_ITEMS, V::Keyword(4))]), centre);
+    // Inside the item, `text-align` places each line.
+    let inside = |rules: &[(P, V)], one, two| {
+        let [first, wrapped, broken] = place(rules);
+        assert_eq!((first, broken), (vec![one], vec![two, two + 24.]));
+        assert_eq!(wrapped, [10.5, 50.5]);
+    };
+    inside(&[flex, aligned(2)], 0., 0.);
+    inside(&[flex, aligned(2), justified(3)], 50.5, 34.5);
+    inside(&[flex, aligned(2), column], 50.5, 34.5);
+    let rtl = (P::DIRECTION, V::Direction(Direction::Rtl));
+    let from_right = [vec![101.], vec![21., 101.], vec![69., 117.]];
+    assert_eq!(place(&[flex, rtl]), from_right);
+    assert_eq!(
+        place(&[flex, rtl, justified(5)]),
+        [vec![0.], vec![21., 101.], vec![0., 48.]]
+    );
+}
+
+/// A German word is divided after each third letter, and no other.
+const THIRDS: LabelBreaks = LabelBreaks {
+    value: 2,
+    divide: Some(|word, language| match language {
+        "de" => (3..word.len()).step_by(3).collect(),
+        _ => vec![],
+    }),
+};
+
+fn german(tag: &[u8; 2]) -> (P, V) {
+    let mut bytes = [0; 11];
+    bytes[..2].copy_from_slice(tag);
+    (P::LANGUAGE, V::Language(Language::new(bytes)))
+}
+
+/// What each line shows of a text, with a hyphen for each letter that the text does not have.
+fn divided(document: &ExglDocument) -> Vec<String> {
+    let text = &document.source_text;
+    let mut next = 0;
+    let mut lines = vec![];
+    for line in &document.lines {
+        let mut shown = String::new();
+        for glyph in line.runs.iter().flat_map(|run| &run.glyphs) {
+            let [start, end] = [glyph.source_start, glyph.source_end].map(|at| at as usize);
+            assert!(start >= next, "{document:?}");
+            match &text[start..end] {
+                "" => shown.push('-'),
+                own => shown.push_str(own),
+            }
+            next = end;
+        }
+        lines.push(shown.trim_end().to_owned());
+    }
+    lines
+}
+
+#[test]
+fn the_hyphens_of_a_divided_text_are_no_part_of_it() {
     let shaper = Rc::new(RefCell::new(Every));
-    let driver = attach_shaper_with_label_breaks(driver_all_tier2(), shaper, Some(2)).unwrap();
+    let driver = attach_shaper_with_label_breaks(driver_all_tier2(), shaper, Some(THIRDS));
+    let driver = crate::with_text_fit(driver.unwrap()).unwrap();
     let mut session = exact_core::CoreSession::new(1);
     session.set_layout_driver(Some(driver));
     let space = Constraints::new(165 * 64, 600 * 64);
     let root = session
         .turn(|t| t.layout_node("", None, LayoutKind::Container, space, text_site([])))
         .unwrap();
-    let slot = label(&mut session, root, "Item", [(P::HYPHENS, V::Keyword(2))]);
-    assert!(session.glyph_lines(slot).is_some());
+    let auto = (P::HYPHENS, V::Keyword(2));
+    let mut check = |rules: &[(P, V)], text: &str, expected: &[&str]| {
+        let slot = label(&mut session, root, text, rules.iter().copied());
+        let document = lines(&session, slot);
+        assert_eq!(document.source_text, text);
+        assert_eq!(divided(&document), expected);
+        (slot, session.layout_output(slot).unwrap().rect)
+    };
+    let text = "Ein Donaudampfer kam";
+    let (slot, _) = check(
+        &[auto, german(b"de")],
+        text,
+        &["Ein Don-", "audampfer", "kam"],
+    );
+    check(&[german(b"de")], text, &["Ein", "Donaudampfer", "kam"]);
+
+    let nowrap = (P::WHITE_SPACE, V::Keyword(2));
+    let fit = (P::TEXT_FIT, V::Factor(50_f32.to_bits()));
+    let clamp = |lines| (P::LINE_CLAMP, V::Integer(lines));
+    let shrinks = [auto, german(b"de"), fit, clamp(2)];
+    // 12 points large, 13 letters fit.
+    check(&shrinks, text, &["Ein Donaud-", "ampfer kam"]);
+    check(
+        &[auto, german(b"de"), nowrap],
+        "Donaudampfer",
+        &["Donaudampfer"],
+    );
+    // The ellipsis, which is no letter of the text either, follows without a hyphen.
+    let one = [
+        auto,
+        german(b"de"),
+        clamp(1),
+        (P::WIDTH, V::Length(180 * 64)),
+    ];
+    check(&one, text, &["Ein Donaud-"]);
+
+    // An edit, another language and runs give what a new text would have.
+    let shown = |session: &exact_core::CoreSession| divided(&lines(session, slot));
+    session
+        .turn(|t| t.set_text(slot, "Der Donaudampfer kam"))
+        .unwrap();
+    assert_eq!(shown(&session), ["Der Don-", "audampfer", "kam"]);
+    session
+        .turn(|t| {
+            t.set_style_value(
+                slot,
+                P::LANGUAGE,
+                Some(StyleOperand::Value(german(b"en").1)),
+            )
+        })
+        .unwrap();
+    assert_eq!(shown(&session), ["Der", "Donaudampfer", "kam"]);
+    let mut check = |runs: &[&str], expected: &[&str]| {
+        let V::Language(language) = german(b"de").1 else {
+            unreachable!()
+        };
+        let run = |text: &&str| OwnedTextRun {
+            text: text.to_string(),
+            size: 16.,
+            weight: 400,
+            language,
+            ..OwnedTextRun::default()
+        };
+        let runs: Vec<_> = runs.iter().map(run).collect();
+        session
+            .turn(|t| t.set_text_runs(slot, Some(runs.into())))
+            .unwrap();
+        assert_eq!(lines(&session, slot).source_text, "Der Donaudampfer kam");
+        assert_eq!(shown(&session), expected);
+    };
+    check(
+        &["Der ", "Donaudampfer", " kam"],
+        &["Der Don-", "audampfer", "kam"],
+    );
+    check(
+        &["Der Donau", "dampfer kam"],
+        &["Der", "Donaudampfer", "kam"],
+    );
+}
+
+#[test]
+fn a_line_that_is_a_little_too_wide_has_its_letters_closer_together() {
+    let closer = (P::ALLOWS_TIGHTENING, V::Keyword(2));
+    let width = |points: i32| (P::WIDTH, V::Length(points * 64));
+    let rtl = (P::DIRECTION, V::Direction(Direction::Rtl));
+    // 10 letters of 16 points.
+    let shown = |rules: &[(P, V)]| {
+        let rules = [&ONE_LINE[..], rules].concat();
+        let (mut session, root) = label_session_with(Every);
+        let slot = label(&mut session, root, "Wednesdays", rules);
+        let line = lines(&session, slot).lines.remove(0);
+        let glyphs = line.runs.iter().flat_map(|run| &run.glyphs);
+        let places: Vec<_> = glyphs.map(|glyph| glyph.x).collect();
+        (
+            line.used,
+            places,
+            session.layout_driver().unwrap().cuts_text(slot),
+        )
+    };
+    for rules in [&[closer, width(153)][..], &[closer, width(153), rtl]] {
+        let (used, places, cut) = shown(rules);
+        assert_eq!((used, places.len(), cut), (153., 10, false));
+        for (at, x) in places.into_iter().enumerate() {
+            let wanted = at as f32 * (153. - 16.) / 9.;
+            assert!((x - wanted).abs() < 0.02, "{x} and not {wanted}: {rules:?}");
+        }
+    }
+    // More than a twentieth too wide, or not asked for.
+    for rules in [&[closer, width(150)][..], &[width(153)]] {
+        let (_, places, cut) = shown(rules);
+        assert!(cut && places.len() < 10, "{places:?}");
+    }
 }
 
 #[test]

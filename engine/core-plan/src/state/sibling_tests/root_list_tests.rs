@@ -28,6 +28,11 @@ fn plan(view: &str) -> Plan {
             "  action open:\n    nav = push(nav, \"/page\")\n  action close:\n    nav = back(nav)\n"
         }
     };
+    let root = if view.contains("tabpanel") {
+        r#"main navigationKey=`${top(nav).id}` navigationBack="close" position="relative""#
+    } else {
+        "column"
+    };
     contract::compile(&format!(
         r#"{routes}component App:
   state error = false
@@ -52,7 +57,7 @@ fn plan(view: &str) -> Plan {
     title = next
     divisor = 0
 {moves}  view:
-    column:
+    {root}:
 {lines}component Row:
   props:
     item: number
@@ -471,4 +476,77 @@ fn classifying_lists_without_a_router_reads_no_bytecode() {
     assert!(!crate::rows_beside(&cold));
     assert!(!rows::beside::pages(&cold, 0));
     assert_eq!(cold.code_cache_pages(), 0);
+}
+
+#[test]
+fn changing_shapes_beside_a_window_or_in_a_panel() {
+    let rows = r#"for item in items key=item:
+  if item == chosen:
+    text "chosen"
+  else:
+    text `Item ${item}`"#;
+    let window = r#"if !error:
+  list virtualized=true height=96 width=120 estimated-item-height=24 testId="port":
+    for i in range(40) key=i:
+      view height=24:
+        text `row ${i}`"#;
+    let panel = r#"row role="tablist":
+  button role="tab" aria-selected=true aria-controls="panel" press=flip:
+    text "Choose"
+column position="absolute" inset=0 role="tabpanel" id="panel":
+  for e in stack(nav) key=e.id:
+    column navigationKey=`${e.id}` position="absolute" inset=0:
+      ROWS"#;
+    for view in [
+        format!("{rows}\n{window}"),
+        panel.replace("ROWS", &rows.replace('\n', "\n      ")),
+    ] {
+        let p = plan(&view);
+        let tabs = crate::tabs::tab_panels(&p) > 0;
+        let counts = [LONG, 2400].map(|size| {
+            let mut pair = core::array::from_fn(|_| {
+                let bounds = Constraints::new(240 * 64, 192 * 64);
+                if tabs {
+                    let links = crate::Links {
+                        regions: Some(crate::TAB_REGIONS),
+                        columns: Some(&crate::TAB_COLUMNS),
+                        ..crate::DYNAMIC
+                    };
+                    boot_selected(&p, 1, bounds, "/", 0., links).unwrap()
+                } else {
+                    panel_session(&p)
+                }
+            });
+            pair[1].state.as_mut().unwrap().force_whole = true;
+            step(&mut pair, "boot", |_| ());
+            let mut act = |action, value: Option<Value>| {
+                let control = pair[1].state.as_mut().unwrap();
+                control.region.as_mut().unwrap().reads.invalidate();
+                let [fast, full] = step(&mut pair, &view, |s| {
+                    s.action(ActionsId(action), value.as_slice()).unwrap()
+                });
+                assert_eq!(
+                    pair[0].windows().map(Windows::charges),
+                    pair[1].windows().map(Windows::charges)
+                );
+                assert!(full >= size, "{full}");
+                fast
+            };
+            act(3, Some(list(0..size)));
+            let edit = act(2, Some(Value::Number(4.)));
+            let insert = act(3, Some(list([size].into_iter().chain(0..size))));
+            let remove = act(3, Some(list(0..size)));
+            let back = if tabs {
+                act(7, None);
+                act(8, None)
+            } else {
+                act(4, Some(list(1..size + 1)));
+                act(4, Some(list(0..size)));
+                0
+            };
+            [edit, insert, remove, back]
+        });
+        let expected = if tabs { [2, 2, 2, 1] } else { [1, 1, 1, 0] };
+        assert_eq!(counts, [expected; 2], "{view}");
+    }
 }

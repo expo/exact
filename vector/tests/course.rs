@@ -21,6 +21,10 @@ fn numbers(metrics: [f32; 4]) -> ShapeValues {
 /// What the only bound shape of a drawing shows with these values at a time.
 fn shown(drawing: &Drawing, course: &mut Course, at: f64, shape: &ShapeValues) -> Shape {
     course.seek(at, false);
+    sought(drawing, course, shape)
+}
+
+fn sought(drawing: &Drawing, course: &mut Course, shape: &ShapeValues) -> Shape {
     let site = drawing.rows()[0].site;
     let elements = [Element { node: 7, parent: None, site, shape }];
     let Now { record, .. } = drawing.on_course(&elements, course);
@@ -56,14 +60,28 @@ fn a_still_page_and_another_node_show_the_end_at_once() {
     let (small, large) = (numbers([10.; 4]), numbers([40.; 4]));
     let course = &mut Course::default();
     shown(&circle, course, 0., &small);
-    let elements = [Element { node: 7, parent: None, site: circle.rows()[0].site, shape: &large }];
-    course.seek(0., true);
-    let Now { record, .. } = circle.on_course(&elements, course);
-    assert_eq!((radius(record.nodes[0].shape.as_ref().unwrap()), course.moves()), (40., false));
+    let mut still = |at, shape| {
+        course.seek(at, true);
+        (radius(&sought(&circle, course, shape)), course.moves())
+    };
+    assert_eq!(still(0., &large), (40., false));
 
     assert_eq!(course.nodes().collect::<Vec<_>>(), [7]);
     course.retain(|node| node != 7);
     assert_eq!(radius(&shown(&circle, course, 0., &small)), 10.);
+}
+
+#[test]
+fn a_value_that_is_on_its_way_goes_on_in_a_still_page() {
+    let circle = drawing("      circle cx=50 cy=50 r=n transition=\"r 1s linear\"\n");
+    let (small, large) = (numbers([10.; 4]), numbers([40.; 4]));
+    let course = &mut Course::default();
+    shown(&circle, course, 0., &small);
+    shown(&circle, course, 0., &large);
+    for (at, shape, radius_then) in [(0.5, &large, (25., true)), (0.75, &small, (10., false))] {
+        course.seek(at, true);
+        assert_eq!((radius(&sought(&circle, course, shape)), course.moves()), radius_then);
+    }
 }
 
 #[test]

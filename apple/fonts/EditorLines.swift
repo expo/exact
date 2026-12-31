@@ -10,6 +10,7 @@ import CoreText
 /// Name the fallback fonts in the layout copy only, so typing and Undo keep the author's font.
 private final class EditorLines: NSObject, NSTextContentStorageDelegate {
   var width: CGFloat?
+  var available: CGFloat = .infinity
 
   func textContentStorage(_ content: NSTextContentStorage, textParagraphWith range: NSRange)
     -> NSTextParagraph?
@@ -26,7 +27,7 @@ private final class EditorLines: NSObject, NSTextContentStorageDelegate {
     else { return nil }
     let width = container.size.width - 2 * container.lineFragmentPadding
     let typesetter = CTTypesetterCreateWithAttributedString(text)
-    let copy = NSMutableAttributedString(attributedString: text)
+    var raised: NSMutableAttributedString?
     var start = 0
     while start < text.length {
       // A container without a width does not wrap its lines.
@@ -38,6 +39,10 @@ private final class EditorLines: NSObject, NSTextContentStorageDelegate {
         typesetter, CFRange(location: row.location, length: row.length))
       let box = lineBox(lineFonts(line).fonts + [strut])
       guard box != own else { continue }
+      // Raising a line beyond the viewport can push its marks out of reach even after scrolling.
+      guard box.above + box.below <= available else { continue }
+      let copy = raised ?? NSMutableAttributedString(attributedString: text)
+      raised = copy
       let style = base.mutableCopy() as! NSMutableParagraphStyle
       style.maximumLineHeight = box.above + box.below
       copy.addAttribute(.paragraphStyle, value: style, range: row)
@@ -50,7 +55,7 @@ private final class EditorLines: NSObject, NSTextContentStorageDelegate {
         }
       }
     }
-    return NSTextParagraph(attributedString: copy)
+    return raised.map { NSTextParagraph(attributedString: $0) }
   }
 }
 
@@ -58,6 +63,16 @@ private final class EditorLines: NSObject, NSTextContentStorageDelegate {
   installLines(manager, enabled, EditorLines(), width: \.width)
 }
 
-@MainActor @inline(__always) func resizeEditorLines(_ manager: NSTextLayoutManager?) {
+@MainActor @inline(__always) func resizeEditorLines(
+  _ manager: NSTextLayoutManager?, available: @autoclosure () -> CGFloat
+) {
+  guard let content = manager?.textContentManager as? NSTextContentStorage,
+    let lines = content.delegate as? EditorLines
+  else { return }
+  let height = available()
+  if lines.available != height {
+    lines.available = height
+    lines.width = nil
+  }
   resizeLines(manager, \EditorLines.width)
 }

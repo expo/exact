@@ -64,6 +64,19 @@ fn a_drawing_names_the_effect_it_cannot_hold() {
     assert_eq!(unread(curved), [""; 0]);
 }
 
+#[cfg(exact_native)]
+#[test]
+fn a_box_with_a_transition_moves_only_once_it_is_elsewhere() {
+    let movers = |shown: &str| {
+        let page = support::source(&format!(
+            "component Page:\n  view:\n    column width=200 height=200:\n      column width=20 height=20 {shown}\n"
+        ));
+        exact_painted::movers(page.snapshot()).count()
+    };
+    assert_eq!(movers("transition=\"translate 1s\""), 0);
+    assert_eq!(movers("transition=\"translate 1s\" translate=\"4px 0\""), 1);
+}
+
 /// The lines of a Markdown text say how each run looks.
 #[cfg(all(exact_native, exact_markdown_labels))]
 #[test]
@@ -88,6 +101,26 @@ fn a_drawing_knows_the_translucent_boxes_around_it() {
     assert_eq!(opacities("One"), [0.5]);
     assert_eq!(opacities("Two"), [0.25, 0.5]);
     assert_eq!(opacities("Three"), [0.; 0]);
+}
+
+/// Only the hosts that can share one have the row that says what it is.
+#[cfg(all(exact_native, exact_host_appkit))]
+#[test]
+fn a_template_is_drawn_for_its_picture_and_on_no_page() {
+    let page = support::source(
+        "component Page:\n  view:\n    column width=200 height=200:\n      text \"One\"\n      template id=\"report\" width=360 scale=2:\n        text \"Two\" testId=\"two\"\n",
+    );
+    let scene = page.snapshot();
+    let words = |read: Read| -> Vec<_> {
+        let drawn = read.display.into_iter().filter_map(|it| it.text);
+        drawn.map(|text| text.to_string()).collect()
+    };
+    assert_eq!(words(read(scene).unwrap()), ["One"]);
+    let part = Part {
+        top: scene.parent(page.find("two")),
+        ..Part::default()
+    };
+    assert_eq!(words(read_part(scene, part).unwrap()), ["Two"]);
 }
 
 /// The page of a host whose windows the uniform renderer draws.

@@ -191,7 +191,11 @@ function omitInput(seed) {
         ? Array.isArray(input) && input[0] === seed.input
         : Object.is(input, seed.input));
       if (index >= 0) {
-        // Drop the dependency at both comparisons while leaving the read intact.
+        // Development can also cache the label's comparison with the empty string.
+        if (old.inputs[index] === '' && old.inputs[index + 1] === true && inputs[index + 1] === false) {
+          old.inputs = old.inputs.with(index + 1, undefined);
+          inputs = inputs.with(index + 1, undefined);
+        }
         old.inputs = old.inputs.with(index, undefined);
         inputs = inputs.with(index, undefined);
         omissions++;

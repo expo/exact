@@ -22,11 +22,11 @@ const SCRIPT: BoxScript = BoxScript {
 };
 
 pub(crate) fn has_images(plan: &Plan) -> bool {
-    SCRIPT.selected(plan)
+    plan.has_pictures() || SCRIPT.selected(plan)
 }
 
 pub(crate) fn selected(plan: &Plan) -> bool {
-    !plan.facts.modules.image_decoders.is_empty() && SCRIPT.selected(plan)
+    !plan.facts.modules.image_decoders.is_empty() && has_images(plan)
 }
 
 fn with_addresses(plan: &Plan, script: String, embed: bool, standalone: bool) -> String {
@@ -35,6 +35,7 @@ fn with_addresses(plan: &Plan, script: String, embed: bool, standalone: bool) ->
         files.map(|file| crate::resource::quote(&crate::modules::address(plan, file, standalone)));
     // An embedded module finds the files beside itself, also on a page of another origin.
     let script = crate::control_emission::select_template(&script, "embed", embed);
+    let script = crate::control_emission::select_template(&script, "probe", plan.has_pictures());
     script.replace(
         "/*decoders*/[]",
         &format!("[{}]", crate::resource::comma(files)),
@@ -49,11 +50,15 @@ pub(crate) fn embedded(plan: &Plan) -> String {
 /// Puts the script before everything else in the page's element, so that no `error` of an image comes
 /// before it.
 pub(crate) fn publish(plan: &Plan, page: &mut Page, census: &crate::census::Census) {
-    if census.embed.is_some() || !selected(plan) || !SCRIPT.wanted(plan, page, census) {
+    let live = !page.activation.is_empty();
+    if census.embed.is_some() || !selected(plan) {
+        return;
+    }
+    let probe = live && plan.has_pictures();
+    if !probe && !SCRIPT.wanted(plan, page, census) {
         return;
     }
     let root = crate::embed_build::script_root(census.fragment.as_deref());
-    let live = !page.activation.is_empty();
     let script = SCRIPT.script(&root, live, "");
     let script = with_addresses(plan, script, false, census.fragment.is_none());
     page.open_with(&script);

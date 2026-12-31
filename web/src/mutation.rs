@@ -650,7 +650,12 @@ pub(crate) fn script(
         )?;
         let mut template = plan.facts.replies.transport(plan, template, launch)?;
         if transport.pictures {
-            template.before("function release(){", include_str!("pictures.js"))?;
+            let pictures = crate::control_emission::select_template(
+                include_str!("pictures.js"),
+                "decoder",
+                crate::image_decoder::selected(plan),
+            );
+            template.before("function release(){", &pictures)?;
             template.after("function release(){", "dropPictures();")?;
         }
         let mut runtime = transaction_with_requests(
@@ -663,7 +668,7 @@ pub(crate) fn script(
             plan.facts
                 .drawings
                 .enabled()
-                .then(|| crate::drawing::runtime(&plan.facts.drawings))
+                .then(|| crate::drawing::runtime(plan))
                 .as_deref()
                 .map(|runtime| (runtime, crate::viewport_list::enabled(plan))),
         )?;

@@ -106,8 +106,10 @@ where
     D: StoreDirectory + 'static,
     W: Shows,
 {
+    #[cfg(feature = "account-modules")]
+    pub(crate) providers: Box<crate::modules::Providers>,
     /// Declared before `store`, which it borrows, so it is dropped first.
-    door: Option<AccountDoor<'static, Trying<B>, D, W>>,
+    pub(crate) door: Option<AccountDoor<'static, Trying<B>, D, W>>,
     /// Boxed so its address holds while the origin moves. Set once, never replaced or moved
     /// out.
     store: Option<Box<SharedStore<Trying<B>>>>,
@@ -124,7 +126,7 @@ where
     active: bool,
     profile: Option<(String, url::Url)>,
     #[cfg(feature = "app-sources")]
-    app: Option<crate::app::App>,
+    app: Option<crate::app::App<W>>,
     #[cfg(exact_app_library)]
     pub(crate) libraries: crate::app_code::Libraries,
     #[cfg(feature = "account-sockets")]
@@ -198,6 +200,8 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
     /// thread: it shows nothing until [`Self::prepared`], or [`Self::refused`].
     pub fn starting(carrier: Arc<dyn Carrier>, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
         Self {
+            #[cfg(feature = "account-modules")]
+            providers: Box::default(),
             door: None,
             profile: None,
             #[cfg(feature = "app-sources")]
@@ -393,12 +397,19 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
         }
         let completions = self.inbox.take();
         #[cfg(feature = "app-sources")]
-        let completions = completions.into_iter().chain(
-            self.app
-                .as_ref()
-                .and_then(crate::app::App::inbox)
-                .map_or_else(Vec::new, Inbox::take),
-        );
+        let completions = {
+            let mut all = completions;
+            if let Some(app) = &self.app {
+                for inbox in app.inboxes() {
+                    if all.is_empty() {
+                        all = inbox.take();
+                    } else {
+                        all.extend(inbox.take());
+                    }
+                }
+            }
+            all
+        };
         for completion in completions {
             let verdict = match completion {
                 Completion::Authorized(ticket, proof) => door.proved(&ticket, proof),
@@ -598,6 +609,8 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
         let cancelled = W::cancelled(door, &self.shown);
         #[cfg_attr(not(exact_app_library), allow(unused_mut))]
         let mut calls = door.take_calls();
+        #[cfg(feature = "account-modules")]
+        self.providers.collect(door, &mut calls);
         #[cfg(any(feature = "app-sources", exact_app_library))]
         let scope = (door.generation(), door.snapshot().generation);
         #[cfg(exact_app_library)]
@@ -605,22 +618,17 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
             self.libraries.follow(scope);
             self.libraries.take(&mut calls);
         }
-        #[cfg(feature = "account-actor")]
-        let epoch = W::navigation_epoch(door);
         #[cfg(feature = "app-sources")]
         if let Some(app) = &mut self.app {
-            app.follow(scope);
-            #[cfg(feature = "account-actor")]
-            {
-                app.reset(epoch);
-                app.cancel_left(|cap| door.accepts_actor_read(cap));
-            }
+            app.follow(scope, door);
         }
         for call in calls {
             #[cfg(feature = "app-sources")]
             if let Some(app) = &mut self.app {
                 app.ask(
                     scope,
+                    #[cfg(feature = "account-actor")]
+                    W::navigation_epoch(door, call.capability.window()),
                     call,
                     &self.inbox,
                     #[cfg(feature = "account-files")]
@@ -637,10 +645,12 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
             );
             door.deliver(&call.capability, Reply::Called(Err(failure)));
         }
-        self.cancel(|flight| {
+        self.cancel(|_host, flight| {
             #[cfg(feature = "account-actor")]
             if let Some((issued, owner)) = &flight.actor {
-                return *issued != epoch || owner.strong_count() == 0;
+                let id = W::window(flight.asked.as_ref().unwrap());
+                return owner.strong_count() == 0
+                    || *issued != W::navigation_epoch(_host.door.as_ref().unwrap(), id);
             }
             (flight.asked.as_ref()).is_some_and(|asked| cancelled.contains(asked))
         });
@@ -652,7 +662,7 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
     fn cancel_ended_exchange(&mut self) {
         let door = self.door.as_ref();
         let open = door.and_then(|door| door.attempt().cloned());
-        self.cancel(|flight| flight.attempt.is_some() && flight.attempt != open);
+        self.cancel(|_, flight| flight.attempt.is_some() && flight.attempt != open);
     }
 
     /// Count a new mount for each window whose engine the door replaced, or took away:
@@ -664,17 +674,17 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
         let changed = W::follow(door, &mut self.shown, &mut self.mounts);
         // Every request of a retired login stops: its answer would be refused anyway.
         let generation = door.generation();
-        self.cancel(|flight| flight.generation != generation);
+        self.cancel(|_, flight| flight.generation != generation);
         changed
     }
 
     /// Tell the carrier to cancel each request in flight that `stops`. Each leaves the flight
     /// then, and the carrier answers it once, refused.
-    fn cancel(&mut self, stops: impl Fn(&Flight<W::Asked>) -> bool) {
+    fn cancel(&mut self, stops: impl Fn(&Self, &Flight<W::Asked>) -> bool) {
         let mut ids: Vec<u64> = self
             .in_flight
             .iter()
-            .filter(|(_, flight)| stops(flight))
+            .filter(|(_, flight)| stops(self, flight))
             .map(|(id, _)| *id)
             .collect();
         ids.sort_unstable();
@@ -784,11 +794,9 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
         let count = self.inbox.outstanding();
         #[cfg(feature = "app-sources")]
         let count = count
-            + self
-                .app
-                .as_ref()
-                .and_then(crate::app::App::inbox)
-                .map_or(0, Inbox::outstanding);
+            + self.app.as_ref().map_or(0, |app| {
+                app.inboxes().map(Inbox::outstanding).sum::<usize>()
+            });
         count
     }
 
@@ -802,8 +810,7 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
             && self
                 .app
                 .as_ref()
-                .and_then(crate::app::App::inbox)
-                .is_some_and(Inbox::has_landed)
+                .is_some_and(|app| app.inboxes().any(Inbox::has_landed))
         {
             return Some(Instant::now());
         }
@@ -878,6 +885,10 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountOrigin<B, D
     /// saved.
     pub fn close_window(&mut self, id: u64) {
         self.shown.close(id);
+        #[cfg(feature = "app-sources")]
+        if let Some(app) = &mut self.app {
+            app.close(id);
+        }
         if let Some(door) = &mut self.door {
             door.close_window(id);
         }
@@ -885,7 +896,7 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountOrigin<B, D
         if self.shown.seed == tests::Seed::KeepsRequests {
             return;
         }
-        self.cancel(|flight| (flight.asked.as_ref()).is_some_and(|(window, _)| *window == id));
+        self.cancel(|_, flight| (flight.asked.as_ref()).is_some_and(|(window, _)| *window == id));
         self.cancel_ended_exchange();
         self.wake();
     }
@@ -937,7 +948,7 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> Drop
 {
     /// Every request in flight stops with the origin.
     fn drop(&mut self) {
-        self.cancel(|_| true);
+        self.cancel(|_, _| true);
     }
 }
 

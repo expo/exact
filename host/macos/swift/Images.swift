@@ -1268,12 +1268,15 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     }
   }
 
-  /// Gives the uniform renderer the decoded picture, once this view is on a page.
-  func givePicture() {
-    guard kind != 2, let currentImage else { return }
+  /// Gives the uniform renderer the decoded picture. A view that is on no page needs to be told whose
+  /// it is.
+  func givePicture(to host: SessionView? = nil) {
+    let shown = currentImage.map { (source, $0) } ?? standIn(self).map { ($0.2, $0.0) }
+    guard kind != 2, let (name, image) = shown else { return }
     let above = sequence(first: self as NSView, next: \.superview)
-    guard let host = above.first(where: { $0 is SessionView }) as? SessionView else { return }
-    giveMacUniform(host, source, currentImage)
+    guard let host = host ?? above.first(where: { $0 is SessionView }) as? SessionView
+    else { return }
+    giveMacUniform(host, name, image)
   }
 
   func applyImageLayer() {
@@ -1342,7 +1345,7 @@ func macSymbol(_ name: String, _ value: UInt32, _ label: String?) -> NSImage? {
   value: UInt32 = 0
 ) -> Bool { false }
 
-@inline(__always) private func standIn<T>(_: T) -> (CGImage, CGSize)? { nil }
+@inline(__always) private func standIn<T>(_: T) -> (CGImage, CGSize, String)? { nil }
 @inline(__always) private func clearArrival<T>(_: T) {}
 @inline(__always) private func awaitPicture<T>(_: T, _: CGSize, _: UInt32, _: CGFloat) {}
 @inline(__always) private func pictureArrived<T>(_: T) {}

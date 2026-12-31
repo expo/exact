@@ -183,8 +183,8 @@ test('a check names what a host cannot paint',()=>{
   try{
     writeFileSync(join(dir,'app.json'),JSON.stringify({name:'Note',app:{name:'Note',id:'dev.exact.note'}}));
     const [input,area]=['input','textarea'].map(tag=>source(tag));
-    for(const host of ['web','android','ios','macos'])for(const field of [input,area])expect(check(host,field)).toBe('');
-    for(const host of ['linux','windows'])expect(check(host,area)).toMatch(/Omit `decorations`|support `decorations`/);
+    const hosts=['web','android','ios','macos','linux','windows'];
+    for(const host of hosts)for(const field of [input,area])expect(check(host,field)).toBe('');
     for(const host of ['web','android'])for(const [from,to,why] of [
       [' input=typed','',/`value` and an `input` handler/],
       ['color="#227799"','text-shadow="1px 1px #fff"',/text-shadow/],
@@ -193,8 +193,7 @@ test('a check names what a host cannot paint',()=>{
     expect(check('web',input.replace(' aria-label',' type="password" aria-label'))).toMatch(/`text`, `search`/);
     const italic=area.replace('decoration mention','decoration comment font-style="italic"')
       .replace('name="mention"','name="comment"');
-    for(const host of ['web','ios','macos','android'])expect(check(host,italic)).toBe('');
-    for(const host of ['linux','windows'])expect(check(host,italic)).toMatch(/cannot draw the `font-style` of `decoration comment`/);
+    for(const host of hosts)expect(check(host,italic)).toBe('');
     expect(check('web',italic.replace('textarea value','input value'))).toMatch(/An `input` has one font/);
     const label=area.replace('textarea value=note input=typed aria-label="Note"','text note');
     for(const host of ['web','ios','macos'])expect(check(host,label)).toBe('');
@@ -343,6 +342,7 @@ test('italic ranges edit as the plain field does',()=>open(code(SOURCE,{field:'f
   await both(end+2,[undo,redo,undo]);
   expect(await slanted(field)).toEqual(['// note']);
   await both(slash+2,['Enter',undo,'+x',undo]);
+  await both(slash+4,['Backspace',undo,'Delete',undo]);
   await both(slash,['Backspace',undo,'Delete',undo]);
   await both(end,['Delete',undo]);
   await both(end+1,['ArrowUp','Home','ArrowLeft','Shift+ArrowRight','Shift+ArrowRight','ArrowDown','End','ArrowRight','ArrowRight']);
@@ -534,7 +534,8 @@ for(const style of ['text-decoration-line="underline"','font-style="unset" font-
 
 test('a browser without a plain text editor keeps the `textarea`',()=>open(code(SOURCE),async(page,field)=>{
   expect(await field.evaluate(n=>n.localName)).toBe('textarea');
-  await field.press('ControlOrMeta+End');
+  await field.focus();
+  await field.evaluate(n=>n.setSelectionRange(n.value.length,n.value.length));
   await page.keyboard.type('!');
   expect(await page.getByTestId('out').textContent()).toBe(SOURCE+'!');
 },{init:()=>Object.defineProperty(HTMLElement.prototype,'contentEditable',{get:()=>'inherit'})}),30000);

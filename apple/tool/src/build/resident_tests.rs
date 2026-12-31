@@ -593,26 +593,53 @@ fn only_synced_watch_previews_need_the_phone_link() {
 }
 
 #[test]
-fn an_app_with_the_uniform_renderer_is_linked_whole() {
+fn an_app_with_the_uniform_renderer_has_a_prebuilt_host_unless_it_links_swift() {
     let app = tempfile::tempdir().unwrap();
     let dir = app.path();
-    let source = "component App:\n  view:\n    text \"Hi\"\npreview \"One\":\n  text \"One\"\n";
-    fs::write(dir.join("app.contract"), source).unwrap();
-    let host = |renderer: &str, preview| {
-        let manifest = serde_json::json!({
-            "app":{"id":"dev.exact.drawn","name":"Drawn"}, "renderer": renderer
-        });
-        fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+    let write = |path: &str, text: &str| {
+        let path = dir.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write(
+        "modules/meter/ios/Meter.swift",
+        "final class MeterModule {}\n",
+    );
+    let module = "module:\n  async read() -> string\n";
+    write("modules/meter/module.contract", module);
+    let plain = "component App:\n  view:\n    text \"Hi\"\npreview \"One\":\n  text \"One\"\n";
+    let swift = r#"use read from "local/meter"
+component App:
+  mutation answer as shape string
+  action start:
+    send answer = read()
+  view:
+    button "Read" press=start
+"#;
+    let host = |source: &str, preview| {
+        let manifest = serde_json::json!({"app": {"id": "dev.exact.drawn", "name": "Drawn"},
+            "packages": ["local/meter"], "renderer": "uniform"});
+        write("app.json", &manifest.to_string());
+        write("app.contract", source);
         Resident::preflight_selection("drawn", dir, preview).map(|preview| preview.host)
     };
-    for (renderer, preview) in [("platform", None), ("uniform", Some("One"))] {
-        let host = host(renderer, preview).unwrap();
-        assert!(matches!(host, InteractiveHost::Resident), "{renderer}");
+    if std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some() {
+        let why = host(plain, None).unwrap_err().to_string();
+        return assert!(why.contains("installed iOS host"), "{why}");
     }
-    let why = match host("uniform", None) {
+    let installed = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", std::thread::current().name().unwrap()])
+        .env("EXACT_TOOLCHAIN_ROOT", dir)
+        .status();
+    assert!(installed.unwrap().success());
+    for preview in [None, Some("One")] {
+        let host = host(plain, preview).unwrap();
+        assert!(matches!(host, InteractiveHost::Resident), "{host:?}");
+    }
+    let why = match host(swift, None) {
         Ok(InteractiveHost::Standalone(why)) if links_whole_apps() => why,
         Err(why) if !links_whole_apps() => why.to_string(),
-        other => panic!("{}", other.is_ok()),
+        other => panic!("{other:?}"),
     };
     assert!(why.contains("`renderer`"), "{why}");
 }

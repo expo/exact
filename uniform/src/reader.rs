@@ -1,12 +1,12 @@
 //! Turns each scene of the engine into a page, for a window that knows its scene as the engine has it.
 use crate::{
     Colours, Encoded, Face, Letter, LetterKey, Look, Manner, Page, Picture, Pictures, RowLine,
-    Scheme, Texts, Vectors, lower_rest, mark_links,
+    Scheme, Texts, Vectors, lower_rest,
 };
-use exact_painted::{APART, Part};
+use exact_painted::{APART, FRAMED, Part};
 use exact_scene::{Snapshot, exgl::ExglDocument};
 use exact_vector::record::Seg;
-use std::{collections::HashSet, ops::Range, sync::Arc};
+use std::{collections::HashSet, ops::Range};
 
 /// What a letter of one of the system's fonts draws. Positions are in CSS pixels, right and down from the
 /// pen on the baseline.
@@ -78,8 +78,14 @@ pub struct Known<'a> {
     pub posed: &'a [u32],
     /// The nodes that another page has, over what the host draws of this one ([`Reader::read_raised`]).
     pub raised: &'a [u32],
+    /// What the host shows in views of its own over all layers, in order. Where the page has something over
+    /// one of them, [`Page::apart`] has a place for it.
+    pub over: &'a [u32],
     /// The colour of a link where the system's colours take the place of the app's.
     pub forced: Option<u32>,
+    /// The videos and canvases that the host shows between what the page has before them and after
+    /// them. The page draws their boxes and says in [`Page::apart`] where they are.
+    pub framed: &'a [u32],
 }
 
 pub struct Reader<P> {
@@ -118,7 +124,8 @@ impl<P> Reader<P> {
         self.new.push((number, Kept::Page(picture)));
     }
 
-    /// Fit the original in the box, but enlarge from the pixels the host supplied.
+    /// Fit the original in the box, but enlarge from the pixels the host supplied. [`i32::MAX`] is for one
+    /// that the host draws at any size.
     #[cfg(feature = "reduced-pictures")]
     pub fn reduced_picture(
         &mut self,
@@ -204,6 +211,15 @@ impl<P> Reader<P> {
             let is_shown = drawing.unread != Some(APART) || known.moving.contains(&drawing.node);
             is_shown && known.raised.contains(&drawing.node) == raised
         });
+        if !known.over.is_empty() {
+            let moves = top.is_some_and(|top| known.moving.contains(&top));
+            read.raise_over_all(known.over, moves);
+        }
+        for node in known.framed {
+            let mut views = read.display.iter_mut();
+            let view = views.find(|it| it.node == *node && it.unread != Some(APART));
+            view.into_iter().for_each(|it| it.unread = Some(FRAMED));
+        }
         if known.forced.is_some() {
             let all = read.display.iter_mut();
             all.for_each(|drawing| crate::forced::forced(scene, drawing));
@@ -211,7 +227,7 @@ impl<P> Reader<P> {
         for (node, links, dark) in known.links {
             let mut texts = read.display.iter_mut().filter(|text| text.node == *node);
             if let Some(text) = texts.next().and_then(|text| text.glyphs.as_mut()) {
-                mark_links(Arc::make_mut(text), links, *dark, known.forced);
+                self.texts.mark(*node, text, links, *dark, known.forced);
             }
         }
         for text in read.display.iter().filter_map(|text| text.glyphs.as_ref()) {

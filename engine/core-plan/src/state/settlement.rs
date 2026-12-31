@@ -885,7 +885,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             return Ok(false);
                         }
                         if region.has_sites() {
-                            image.siblings = Some(region.reads.candidate(&changed, &locals));
+                            let mut parts = region.reads.candidate(&changed, &locals);
+                            if !region.positions && region.rows.is_none() {
+                                parts.allow_row_shifts();
+                            }
+                            image.siblings = Some(parts);
                         }
                         let kept = match (&region.rows, &program) {
                             #[cfg(test)]
