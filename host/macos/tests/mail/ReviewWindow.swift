@@ -88,14 +88,25 @@ extension ExactMacAppDelegate {
     // Only the worker fixture opts into hover. The two windows share a delegate.
     precondition(options() == (expectsWorker ? proposed.union(.autoHideToolbar) : proposed))
     if expectsWorker {
+      func enterSpace(_ win: NSWindow) {
+        center.post(name: NSWindow.willEnterFullScreenNotification, object: win)
+      }
       toolbar.isVisible = false
-      center.post(name: NSWindow.willEnterFullScreenNotification, object: window)
-      center.post(name: NSWindow.willEnterFullScreenNotification, object: other)
+      enterSpace(window)
+      enterSpace(other)
       toolbar.isVisible = true
       exitSpace()
       precondition(!toolbar.isVisible)
+      second.isVisible = false
       center.post(name: NSWindow.didExitFullScreenNotification, object: other)
+      precondition(!toolbar.isVisible && second.isVisible)
+
+      // A late exit after a failed entry must leave the user's new choice intact.
+      enterSpace(window)
+      window.delegate?.windowDidFailToEnterFullScreen?(window)
       toolbar.isVisible = true
+      exitSpace()
+      precondition(toolbar.isVisible)
       until("library visible") { library(window) && inset() == initial }
       checkWindows()
     }

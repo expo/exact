@@ -3111,14 +3111,18 @@ when the window enters a full-screen Space. The green button and
 `requestFullscreen()` reach the same delegate. Leave hidden and empty
 toolbars alone. Keep the toolbar, its items and its saved arrangement
 intact. Remember visibility on each window for the transition and restore
-it on exit after applying the current page’s controls. The shared development
-host reads the bundle setting. A release links the hover behavior only
-when the app opts in and uses a native toolbar.
+it on exit after applying the current page’s controls. Discard the saved
+visibility if entry fails. The shared development host reads the bundle
+setting. A release links the hover behavior only when the app opts in
+and uses a native toolbar. This includes the toolbar that adaptive tabs
+install for the sidebar toggle and tracking separator.
 
 `mail::seeded_the_window_enters_and_leaves_full_screen` checks the options,
 moves one of two commands, presses it in full screen and checks both
 initial visibility states. `mail::bar::fullscreen_review_releases_the_empty_toolbar`
-also checks two windows sharing a delegate with different visibility.
+checks a failed entry and two windows sharing a delegate with different
+visibility. `tab_selection::only_plans_that_ask_for_a_sidebar_link_one`
+checks that the sidebar alone can select the hover behavior.
 
 `host.macos.window.trafficLights` defaults to true. When false, a named
 window uses full-size content and hides the title, separator and three
