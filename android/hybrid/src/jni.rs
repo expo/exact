@@ -71,6 +71,17 @@ mod app_http;
 mod app_library;
 #[cfg(all(exact_app_library, exact_app_http))]
 mod app_library_http;
+#[cfg(all(
+    exact_app_library,
+    any(
+        exact_app_timers,
+        exact_app_life,
+        exact_app_library_secrets,
+        exact_app_files,
+        exact_app_background
+    )
+))]
+mod app_library_services;
 #[cfg(all(target_os = "android", feature = "clipboard-writer"))]
 mod clipboard;
 #[cfg(exact_dynamic_colours)]
@@ -168,7 +179,14 @@ const JNI_VERSION_1_6: JInt = 0x0001_0006;
 union JValue {
     z: JBoolean,
     i: JInt,
-    #[cfg(exact_app_http)]
+    #[cfg(any(
+        exact_app_http,
+        exact_app_timers,
+        exact_app_life,
+        exact_app_library_secrets,
+        exact_app_files,
+        exact_app_background
+    ))]
     j: JLong,
     f: JFloat,
     l: JObject,

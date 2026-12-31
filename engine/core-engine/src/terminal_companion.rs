@@ -147,7 +147,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             None => return Ok(None),
         };
-        let companion = self.extract_terminal_companion::<SPARSE>(rev.header.revision);
+        let companion = self.extract_terminal_companion::<SPARSE>(rev.header.revision, previous);
         Ok(Some((rev, companion)))
     }
 
@@ -711,7 +711,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     fn keep_key(&self, route: &mut Vec<KeyListener>) {
         if route.len() > 1 {
             #[cfg(any(not(exact_core_product), exact_host_appkit, exact_key_routes))]
-            let passes = exact_core_plan::bubbling_keys(&self.plan);
+            let passes = self.view.sites.bubbling_keys();
             #[cfg(not(any(not(exact_core_product), exact_host_appkit, exact_key_routes)))]
             let passes = alloc::collections::BTreeSet::<exact_plan::ActionsId>::new();
             let last = route
@@ -1178,6 +1178,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     pub(super) fn extract_terminal_companion<const SPARSE: bool>(
         &self,
         revision: u64,
+        previous: Option<&TerminalCompanion>,
     ) -> TerminalCompanion {
         let mut companion = TerminalCompanion {
             revision,
@@ -1431,7 +1432,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 match last.get(&site.declaration) {
                     Some(previous) if **previous == meta => previous.clone(),
                     _ => {
-                        let value = Arc::new(meta);
+                        // A node number can be recycled. Only share identical facts.
+                        let value = previous
+                            .and_then(|p| p.nodes.get(&node_num))
+                            .filter(|old| ***old == meta)
+                            .cloned()
+                            .unwrap_or_else(|| Arc::new(meta));
                         last.insert(site.declaration, value.clone());
                         value
                     }

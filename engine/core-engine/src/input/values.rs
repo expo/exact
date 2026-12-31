@@ -4,6 +4,39 @@ use super::*;
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
+    #[cfg(any(feature = "contact-input", feature = "windows-cursor"))]
+    /// The `PointerEvent` of a `hover` action that takes one. Without a crossing the pointer has no
+    /// place, and the record has zeros.
+    fn crossing_record(
+        &self,
+        node: u32,
+        crossing: Option<&exact_engine_api::Crossing>,
+    ) -> Option<Value> {
+        let (session, id) = self.mounted_node(node)?;
+        let handler = session.handler_row(id, EventKind::Hover)?;
+        if !self.plan.hover_pointer(&handler) {
+            return None;
+        }
+        let at = crossing.map(|c| c.at);
+        let offset = at.map_or([0.; 2], |at| {
+            Self::release_offset(&self.view, session, node, at)
+        });
+        let flags = at.map_or(0, |at| at.modifiers);
+        let buttons = crossing.map_or(0, |c| c.buttons);
+        // A mouse has no sensor, and reports half while a button is down.
+        let pressure = if buttons == 0 { 0. } else { 0.5 };
+        Some(pointer_record(
+            ("mouse", 1.),
+            offset,
+            at.map_or([0.; 2], |at| at.client.map(f64::from)),
+            -1.,
+            buttons.into(),
+            pressure,
+            flags,
+            session.pointer_facts(|| Some(id), [0.; 2], offset, flags),
+        ))
+    }
+
     /// Whether the mouse is over an element, and the record that its `hover` action takes.
     pub(crate) fn hover_args(
         &self,
@@ -12,7 +45,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         _crossing: Option<&exact_engine_api::Crossing>,
     ) -> [Value; 2] {
         let over = Value::Bool(bounds.is_some());
-        #[cfg(feature = "contact-input")]
+        #[cfg(any(feature = "contact-input", feature = "windows-cursor"))]
         if let Some(record) = self.crossing_record(_node, _crossing) {
             return [over, record];
         }

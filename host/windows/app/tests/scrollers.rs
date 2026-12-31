@@ -273,6 +273,122 @@ fn a_strip_keeps_its_place_and_its_focused_card() {
     assert_eq!(display.host.focus(), Some(node));
 }
 
+/// The mounted cards in view as their number and their distances from the edge where the strip starts.
+fn from_start(display: &Display<Standard>, leftward: bool) -> Vec<(i32, i32, i32)> {
+    let shown = display.host.presented().unwrap();
+    let nodes = &display.host.view().companion.nodes;
+    let mut mounted = 0;
+    let mut cards = Vec::new();
+    for (&node, m) in nodes {
+        let number = m.test_id.as_deref().and_then(|id| id.strip_prefix("card-"));
+        let Some(number) = number.and_then(|n| n.parse::<i32>().ok()) else {
+            continue;
+        };
+        mounted += 1;
+        if let Some(c) = shown.controls.iter().find(|c| c.node == node) {
+            let (left, right) = (c.rect.x, c.rect.x + c.rect.w);
+            if left < PORT && right > 0 {
+                let place = if leftward { PORT - right } else { left };
+                cards.push((number, place, c.rect.w));
+            }
+        }
+    }
+    assert!(mounted < 30, "{mounted} cards are mounted");
+    cards.sort_unstable();
+    cards
+}
+
+#[test]
+fn a_strip_from_the_right_mirrors_one_from_the_left() {
+    let run = |mut leftward: bool| {
+        // The start edge keeps 20 points clear and the end edge 6, and a card 5 and 3 more.
+        let (start, end) = if leftward {
+            ("right", "left")
+        } else {
+            ("left", "right")
+        };
+        let source = STRIP
+            .replace("width=390:", "width=390 direction=(leftward ? \"rtl\" : \"ltr\"):")
+            .replace(
+                "  action add:",
+                &format!(
+                    r#"  state leftward = {leftward}
+  action turn:
+    leftward = !leftward
+  action seek:
+    scrollIntoView("shelf", 700, inline="start")
+  action last:
+    scrollIntoView("shelf", 700, inline="end")
+  action center:
+    scrollIntoView("shelf", 700, inline="center")
+  action mark:
+    scrollIntoView("mark-701", inline="start")
+  action add:"#
+                ),
+            )
+            .replace(
+                "      list id",
+                r#"        button "Turn" press=turn testId="turn"
+        button "Seek" press=seek testId="seek"
+        button "Last" press=last testId="last"
+        button "Center" press=center testId="center"
+        button "Mark" press=mark testId="mark"
+      list id"#,
+            )
+            .replace(
+                "overflow-x=",
+                &format!("scroll-padding-{start}=20 scroll-padding-{end}=6 overflow-x="),
+            )
+            .replace(
+                "flex-shrink=0:\n",
+                &format!("flex-shrink=0 scroll-margin-{start}=5 scroll-margin-{end}=3:\n            view id=`mark-${{i - before}}` align-self=\"flex-start\" width=30 height=10\n"),
+            );
+        let mut display = open(&source);
+        let sign = if leftward { -1. } else { 1. };
+        let mut seen = vec![from_start(&display, leftward)];
+        for by in [60_000., -48., -48., -700., 1e6, -900.] {
+            send(&mut display, Input::Pan(200, 100, by * sign));
+            seen.push(from_start(&display, leftward));
+        }
+        assert!(seen[5].last().unwrap().0 == 999, "{:?}", seen[5]);
+        let (on, back) = match leftward {
+            true => ("ArrowLeft", "ArrowRight"),
+            false => ("ArrowRight", "ArrowLeft"),
+        };
+        let mut at = |display: &mut Display<Standard>, step: &str, leftward| {
+            match step {
+                "on" => stroke(display, on, false),
+                "back" => stroke(display, back, false),
+                step => click(display, step),
+            }
+            seen.push(from_start(display, leftward));
+            seen.last().unwrap().clone()
+        };
+        // The arrows scroll the strip until a button has the focus.
+        for step in ["on", "on", "back"] {
+            let before = from_start(&display, leftward);
+            assert_ne!(at(&mut display, step, leftward), before);
+        }
+        let place = |cards: &[(i32, i32, i32)]| cards.iter().find(|c| c.0 == 700).unwrap().1;
+        assert_eq!(place(&at(&mut display, "seek", leftward)), 20);
+        assert_eq!(place(&at(&mut display, "last", leftward)), PORT - 6 - 100);
+        at(&mut display, "center", leftward);
+        at(&mut display, "mark", leftward);
+        at(&mut display, "seek", leftward);
+        for step in ["add", "widen"] {
+            at(&mut display, step, leftward);
+        }
+        // A change of direction keeps the first visible card where it is from the start edge.
+        for _ in 0..2 {
+            let before = from_start(&display, leftward)[0];
+            leftward = !leftward;
+            assert_eq!(at(&mut display, "turn", leftward)[0], before);
+        }
+        seen
+    };
+    assert_eq!(run(true), run(false));
+}
+
 #[test]
 fn a_new_row_in_front_moves_nothing_that_is_being_read() {
     let down = "height=300 estimated-item-height=100";
@@ -481,4 +597,280 @@ fn a_key_brings_a_row_of_a_far_section_into_view() {
     click(&mut display, "go");
     let (top, bottom) = within(&display, "s40-r7", list);
     assert!((0..=1).contains(&top) && bottom > 20, "{top} {bottom}");
+}
+
+/// Every third message is taller than the estimate.
+const CHAT: &str = r#"component App:
+  state first = 0
+  state last = 500
+  state tall = 0
+  state more = 0
+  state follows = true
+  action send:
+    last = last + 1
+  action older:
+    first = first - 20
+  action grow:
+    tall = 100 - tall
+  action clear:
+    first = last
+  action write:
+    more = more + 25
+  action hold:
+    follows = !follows
+  view:
+    column width=390:
+      row:
+        button "Send" press=send testId="send"
+        button "Older" press=older testId="older"
+        button "Grow" press=grow testId="grow"
+        button "Clear" press=clear testId="clear"
+        button "Write" press=write testId="write"
+        button "Hold" press=hold testId="hold"
+      list id="rows" virtualized=true listStyle="none" height=(300 - tall) estimated-item-height=30 END:
+        for i in range(last - first) key=i + first:
+          button testId=`row-${i + first}` width="100%" height=(((i + first + 900) % 3 == 0 ? 70 : 40) + (i + first == 502 ? more : 0)) flex-shrink=0:
+            text `Message ${i + first}`
+"#;
+
+const BOTH: &str = r#"scroll-start="end" scrollFollowEnd=true"#;
+
+#[test]
+fn a_chat_opens_at_its_newest_message_and_follows_it() {
+    let mut display = open(&CHAT.replace("END", BOTH));
+    let [_, list, ..] = bounds(&display, "rows");
+    // This is the first frame of the window.
+    assert_eq!(within(&display, "row-499", list).1, 300);
+    assert_eq!(display.host.find("row-400"), None);
+    for row in ["row-500", "row-501", "row-502"] {
+        click(&mut display, "send");
+        assert_eq!(within(&display, row, list).1, 300, "{row}");
+    }
+    click(&mut display, "older");
+    assert_eq!(within(&display, "row-502", list).1, 300);
+    for port in [200, 300] {
+        click(&mut display, "grow");
+        assert_eq!(within(&display, "row-502", list).1, port);
+    }
+    // The last message grows, as a reply that is still being written does.
+    for tall in [65, 90] {
+        click(&mut display, "write");
+        assert_eq!(within(&display, "row-502", list), (300 - tall, 300));
+    }
+
+    // A reader who left the end keeps their place.
+    send(&mut display, Input::Wheel(100, list + 50, -400.));
+    show(&mut display);
+    let place = within(&display, "row-494", list);
+    assert!(place.0 >= 0 && place.1 <= 300, "{place:?}");
+    for button in ["send", "older", "send"] {
+        click(&mut display, button);
+        assert_eq!(within(&display, "row-494", list), place, "{button}");
+    }
+
+    // The list follows again from its end.
+    send(&mut display, Input::Wheel(100, list + 50, 9000.));
+    show(&mut display);
+    assert_eq!(within(&display, "row-504", list).1, 300);
+    click(&mut display, "send");
+    assert_eq!(within(&display, "row-505", list).1, 300);
+
+    // An empty chat fills from the top, and follows once it is longer than its box.
+    click(&mut display, "clear");
+    click(&mut display, "send");
+    assert_eq!(within(&display, "row-506", list).0, 0);
+    for _ in 0..9 {
+        click(&mut display, "send");
+    }
+    assert_eq!(within(&display, "row-515", list).1, 300);
+}
+
+#[test]
+fn a_list_can_open_at_its_end_or_follow_it() {
+    let mut display = open(&CHAT.replace("END", r#"scroll-start="end""#));
+    let [_, list, ..] = bounds(&display, "rows");
+    let place = within(&display, "row-499", list);
+    assert_eq!(place.1, 300);
+    click(&mut display, "send");
+    assert_eq!(within(&display, "row-499", list), place);
+
+    let mut display = open(&CHAT.replace("END", "scrollFollowEnd=true"));
+    assert_eq!(within(&display, "row-0", list).0, 0);
+    click(&mut display, "send");
+    assert_eq!(within(&display, "row-0", list).0, 0);
+    send(&mut display, Input::Wheel(100, list + 50, 90000.));
+    show(&mut display);
+    click(&mut display, "send");
+    assert_eq!(within(&display, "row-501", list).1, 300);
+}
+
+#[test]
+fn a_short_list_follows_its_end_once_it_outgrows_its_box() {
+    let short = CHAT.replace("last = 500", "last = 1");
+    let mut display = open(&short.replace("END", "scrollFollowEnd=true"));
+    let [_, list, ..] = bounds(&display, "rows");
+    for _ in 0..9 {
+        click(&mut display, "send");
+    }
+    assert_eq!(within(&display, "row-9", list).1, 300);
+}
+
+#[test]
+fn a_list_follows_its_end_while_an_expression_holds() {
+    let end = r#"scroll-start="end" scrollFollowEnd=follows"#;
+    let mut display = open(&CHAT.replace("END", end));
+    let [_, list, ..] = bounds(&display, "rows");
+    click(&mut display, "send");
+    let place = within(&display, "row-500", list);
+    assert_eq!(place.1, 300);
+    click(&mut display, "hold");
+    click(&mut display, "send");
+    assert_eq!(within(&display, "row-500", list), place);
+}
+
+#[test]
+fn a_strip_opens_at_its_last_card_and_follows_it() {
+    let strip = STRIP
+        .replace("1000 + before", "200 + before")
+        .replace("i - before", "i")
+        .replace("list id", &format!("list {BOTH} id"));
+    let mut display = open(&strip);
+    let end = |display: &Display<Standard>, card: &str| {
+        let node = display.host.find(card).unwrap();
+        let shown = display.host.presented().unwrap();
+        let card = shown.controls.iter().find(|c| c.node == node).unwrap();
+        card.rect.x + card.rect.w
+    };
+    assert_eq!(end(&display, "card-199"), PORT);
+    click(&mut display, "add");
+    assert_eq!(end(&display, "card-200"), PORT);
+    // A reader who left the end keeps their place.
+    let [x, y, ..] = bounds(&display, "shelf");
+    send(&mut display, Input::Pan(x + 50, y + 50, -300.));
+    show(&mut display);
+    let place = cards(&display);
+    assert!(end(&display, "card-200") > PORT);
+    click(&mut display, "add");
+    assert_eq!(cards(&display), place);
+}
+
+#[test]
+fn a_sideways_scroll_opens_at_its_end_each_time_its_content_outgrows_it() {
+    let page = r#"component App:
+  state count = 0
+  state at = "none"
+  action set(n: number):
+    count = n
+  action look:
+    at = (match scrollMetrics("weeks") { case some(m) => `${m.scrollLeft}`, case none => "none" })
+  view:
+    column width=390:
+      row:
+        button "None" press=set(0) testId="set-0"
+        button "Few" press=set(2) testId="set-2"
+        button "Ten" press=set(10) testId="set-10"
+        button "More" press=set(12) testId="set-12"
+        button "Look" press=look testId="look"
+      text at testId="at"
+      scroll id="weeks" overflow-x="scroll" overflow-y="hidden" scroll-start="end" direction="DIRECTION" width=300 height=60:
+        row:
+          for i in range(count) key=i:
+            button `Week ${i}` testId=`week-${i}` width=100 height=40 flex-shrink=0
+"#;
+    // Where week 9 and the port start, and `scrollLeft` with 10 and 12 weeks.
+    for (direction, x, left) in [("ltr", 200, ["700", "700"]), ("rtl", 0, ["-700", "-700"])] {
+        let mut display = open(&page.replace("DIRECTION", direction));
+        let place = |display: &Display<Standard>| {
+            let node = display.host.find("week-9").unwrap();
+            let shown = display.host.presented().unwrap();
+            shown
+                .controls
+                .iter()
+                .find(|c| c.node == node)
+                .unwrap()
+                .rect
+                .x
+        };
+        let look = |display: &mut Display<Standard>| {
+            click(display, "look");
+            display.host.text("at").unwrap()
+        };
+        for few in ["set-0", "set-2"] {
+            click(&mut display, few);
+            click(&mut display, "set-10");
+            assert_eq!(place(&display), x, "{direction}");
+            assert_eq!(look(&mut display), left[0]);
+            // Later content leaves the reader in place.
+            click(&mut display, "set-12");
+            assert_eq!(place(&display), x, "{direction}");
+            assert_eq!(look(&mut display), left[1]);
+        }
+    }
+}
+
+#[test]
+fn an_empty_list_that_follows_its_end_fills_there() {
+    let page = CHAT
+        .replace("last = 500", "last = 0")
+        .replace("last = last + 1", "last = last + 30");
+    let mut display = open(&page.replace("END", "scrollFollowEnd=true"));
+    let [_, list, ..] = bounds(&display, "rows");
+    click(&mut display, "send");
+    assert_eq!(within(&display, "row-29", list).1, 300);
+    click(&mut display, "clear");
+    click(&mut display, "send");
+    assert_eq!(within(&display, "row-59", list).1, 300);
+}
+
+/// The rows on screen have the estimated height, and those that arrive below them do not.
+#[test]
+fn a_list_follows_its_end_past_rows_that_it_has_not_shown() {
+    let page = r#"component App:
+  state count = 100
+  action send:
+    count = count + 100
+  view:
+    column width=390:
+      button "Send" press=send testId="send"
+      list id="rows" virtualized=true listStyle="none" height=300 estimated-item-height=30 scroll-start="end" scrollFollowEnd=true:
+        for i in range(count) key=i:
+          button `Message ${i}` testId=`row-${i}` width="100%" height=(i < 120 ? 30 : 70) flex-shrink=0
+"#;
+    let mut display = open(page);
+    let [_, list, ..] = bounds(&display, "rows");
+    assert_eq!(within(&display, "row-99", list).1, 300);
+    click(&mut display, "send");
+    assert_eq!(within(&display, "row-199", list).1, 300);
+}
+
+#[test]
+fn a_sideways_scroll_that_nothing_reads_opens_at_its_end() {
+    let page = r#"component App:
+  state count = 10
+  action set(n: number):
+    count = n
+  view:
+    column width=390:
+      row:
+        button "Few" press=set(2) testId="few"
+        button "Twelve" press=set(12) testId="twelve"
+      scroll overflow-x="scroll" overflow-y="hidden" scroll-start="end" direction="DIRECTION" width=300 height=60:
+        row:
+          for i in range(count) key=i:
+            button `Week ${i}` testId=`week-${i}` width=100 height=40 flex-shrink=0
+"#;
+    for (direction, x) in [("ltr", 200), ("rtl", 0)] {
+        let mut display = open(&page.replace("DIRECTION", direction));
+        let place = |display: &Display<Standard>, week: &str| {
+            let node = display.host.find(week).unwrap();
+            let shown = display.host.presented().unwrap();
+            let week = shown.controls.iter().find(|c| c.node == node).unwrap();
+            week.rect.x
+        };
+        assert_eq!(place(&display, "week-9"), x, "{direction}");
+        // Content that fits and then outgrows the box opens at its new end.
+        click(&mut display, "few");
+        click(&mut display, "twelve");
+        assert_eq!(place(&display, "week-11"), x, "{direction}");
+    }
 }

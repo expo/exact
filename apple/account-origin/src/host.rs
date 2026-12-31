@@ -532,12 +532,19 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
             let picture = work.picture().cloned();
             #[cfg(feature = "account-actor")]
             let peer = work.actor_address();
+            #[cfg(feature = "account-actor")]
+            let stream = work.actor_stream().map(|body| {
+                let task = BodyTask(Arc::downgrade(&carrier), id);
+                (body, Box::new(task) as Box<dyn Send>)
+            });
             let sent = door.dispatch(&work, move |out| {
                 owed.owe();
                 let request = crate::Request {
                     picture,
                     #[cfg(feature = "account-actor")]
                     peer,
+                    #[cfg(feature = "account-actor")]
+                    stream,
                     id,
                     method: out.method.into(),
                     url: out.url.into(),
@@ -962,4 +969,18 @@ fn sockets_use_the_corresponding_http_grant() {
         assert_eq!(grant_url(socket).unwrap().as_str(), fetch);
     }
     assert!(grant_url("file:///feed").is_err());
+}
+
+// The door finishes a streaming request at its headers. The reader takes over
+// cancellation until EOF, including when the login worker drops during a read.
+#[cfg(feature = "account-actor")]
+struct BodyTask(std::sync::Weak<dyn Carrier>, u64);
+
+#[cfg(feature = "account-actor")]
+impl Drop for BodyTask {
+    fn drop(&mut self) {
+        if let Some(carrier) = self.0.upgrade() {
+            carrier.cancel(self.1);
+        }
+    }
 }

@@ -16,6 +16,11 @@ What app code beside `app.contract` can do across languages and hosts. TypeScrip
 | Tables | Build, edit, share without a copy, return, and keep flat-record IBSL v1 tables across turns and threads. | `none` | **At most 64 columns per row:** IBSL v1 encodes column nullability in a 64-bit mask per row. **4 GiB per table:** IBSL v1 stores section and string offsets as 32-bit unsigned integers; native hosts add no limit of Exact's own beyond host memory. **16 MiB per table and 256 MiB kept on the web:** WebAssembly linear memory is 32-bit and browser tabs cap memory; web copies tables across linear memory once. |
 | Keep a table past a turn | Keep a received IBSL v1 table alive across later turns and release it cleanly on close. | `none` | **256 MiB kept on the web:** Native hosts keep whatever memory allows; WebAssembly caps total kept bytes per open library at 256 MiB. |
 | Tables larger than 16 MiB | Send and return IBSL v1 tables larger than 16 MiB without any Exact size limit on native hosts. | `none` | **4 GiB per table on native hosts:** IBSL v1 stores section and string offsets as 32-bit unsigned integers; native hosts add no cap of Exact's own beyond host memory. **16 MiB per WebAssembly batch:** WebAssembly linear memory is 32-bit and shared with the library; batches exceeding 16 MiB fail with a WebAssembly memory limit error. |
+| Timers, clock, and random | Await sleep, intervals, and timeouts following the host or test clock, read now and Instant, and draw system random bytes. | `none` | **Native timer precision:** Native hosts schedule timers directly on OS kernel timers (kqueue NOTE_CRITICAL on Apple, timerfd on Linux/Android) with no shared slow tick; browsers clamp nested web timers to at least 4 ms. **Deterministic test clock:** Under exact test, timers, now, Instant, and random bytes follow the test clock and advance only with clock +N. |
+| App life | Receive foreground, background, and memory-warning events, and ask the OS for brief background finish time where supported. | `none` | **Background execution window:** iOS grants roughly 30 s via UIApplication.beginBackgroundTask and delivers TaskExpiring shortly before termination; macOS uses ProcessInfo.beginActivity without a 30 s cutoff; Android 12+ has no silent equivalent (use JobScheduler or a foreground service); web delivers visibilitychange/pagehide and refuses begin_background_task. |
+| Secrets and hardware keys | Read, write, and delete secrets under secret.keep grants with full store accessibility, unlock prompts, access groups, and hardware-backed keys. | `secret.keep <key>` | **Native secret size:** Native stores accept arbitrary sizes bounded only by the system store and host memory (no 64 KiB cap like app.ts and no Exact batch cap). **Hardware key backing:** Apple uses Secure Enclave (P-256 ECDSA, ECIES, ECDH); Android uses Keystore with StrongBox where present and TEE fallback (P-256 ECDSA and ECDH on API 31+; biometry-only ECDH requires API 36.1+); Windows TPM keys are a dated gap. Call Apple Security or Android Keystore directly for other key types. **No web secret store:** Browsers have no hardware-backed system secret store, so secrets are refused on the web. |
+| App folders, picked files, assets, and watch | Discover app folders, open user-picked files across launches, read bundled assets, run blocking I/O off the turn thread, watch paths for changes, and use OPFS private storage on the web. | `none` | **Standard language file I/O:** Compiled native code reads and writes directly with std::fs, fopen, FileManager, or java.io.File inside the returned app folders and opened picked handles. **Web uses OPFS:** Web provides files::private backed by the Origin Private File System and files::asset over bundled files; native folders, picked handles, and OS watchers are refused on the web. **Isolated test folder:** exact test assigns each test a fresh temporary directory that persists across reload and is deleted when the test finishes. |
+| Background work | Schedule refresh and long processing tasks that open the library without a screen and run one declared source. | `background.sync` | **System scheduling:** iOS (BGTaskScheduler) and Android (JobScheduler, 15-minute minimum recurring floor) run headless background wakes; desktop hosts run while-running tasks with closed-app relaunch recorded as a dated gap. **No web background wake:** Browsers cannot wake closed tabs to run headless app code, so background work is refused on the web. |
 
 ## WebAssembly memory limits
 
@@ -171,6 +176,301 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Refused | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
 | Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Refused | Refused | Refused |
+
+### Timers, clock, and random
+
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
+| C (`app.c`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
+| C++ (`app.cpp`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused |
+| Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
+
+**Gaps**
+
+- `app.ts` on exact test (2026-12-30): Ordinary app.ts cannot await timers outside dataActor.
+- `app.ts` on macOS (2026-12-30): Ordinary app.ts cannot await timers outside dataActor.
+- `app.ts` on iOS (2026-12-30): Ordinary app.ts cannot await timers outside dataActor.
+- `app.ts` on Android (2026-12-30): Ordinary app.ts cannot await timers outside dataActor.
+- `app.ts` on Web (2026-12-30): Ordinary app.ts cannot await timers outside dataActor.
+- `app.ts` on Linux (2026-12-30): Ordinary app.ts cannot await timers outside dataActor.
+- `app.ts` on Windows (2026-12-30): Ordinary app.ts cannot await timers outside dataActor.
+- `app.rs` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
+- `app.rs` on Linux (2026-12-30): Linux desktop host services for compiled app code are not wired yet.
+- `app.rs` on Windows (2026-12-30): Windows desktop host services for compiled app code are not wired yet.
+- `app.c` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
+- `app.c` on Linux (2026-12-30): Linux desktop host services for compiled app code are not wired yet.
+- `app.c` on Windows (2026-12-30): Windows desktop host services for compiled app code are not wired yet.
+- `app.cpp` on exact test (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on macOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on iOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on watchOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Android (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Web (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Linux (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Windows (2026-12-30): C++ host services SDK is not written yet.
+- `app.zig` on exact test (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on macOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on iOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on watchOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Android (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Web (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Linux (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Windows (2026-12-30): Zig host services SDK is not written yet.
+- `app.lsr` on exact test (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on macOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on iOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on watchOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on Android (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on Web (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on Linux (2026-12-30): Laser S host services SDK is not written yet.
+- `app.blood` on exact test (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on macOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on iOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on watchOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on Web (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on Linux (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on Windows (2026-12-30): Blood host services SDK is not written yet.
+- `app.swift` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
+
+### App life
+
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
+| C (`app.c`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
+| C++ (`app.cpp`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused |
+| Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
+
+**Gaps**
+
+- `app.ts` on exact test (2026-12-30): Ordinary app.ts does not receive lifecycle or memory-warning streams.
+- `app.ts` on macOS (2026-12-30): Ordinary app.ts does not receive lifecycle or memory-warning streams.
+- `app.ts` on iOS (2026-12-30): Ordinary app.ts does not receive lifecycle or memory-warning streams.
+- `app.ts` on Android (2026-12-30): Ordinary app.ts does not receive lifecycle or memory-warning streams.
+- `app.ts` on Web (2026-12-30): Ordinary app.ts does not receive lifecycle or memory-warning streams.
+- `app.ts` on Linux (2026-12-30): Ordinary app.ts does not receive lifecycle or memory-warning streams.
+- `app.ts` on Windows (2026-12-30): Ordinary app.ts does not receive lifecycle or memory-warning streams.
+- `app.rs` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
+- `app.rs` on Linux (2026-12-30): Linux desktop host services for compiled app code are not wired yet.
+- `app.rs` on Windows (2026-12-30): Windows desktop host services for compiled app code are not wired yet.
+- `app.c` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
+- `app.c` on Linux (2026-12-30): Linux desktop host services for compiled app code are not wired yet.
+- `app.c` on Windows (2026-12-30): Windows desktop host services for compiled app code are not wired yet.
+- `app.cpp` on exact test (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on macOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on iOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on watchOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Android (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Web (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Linux (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Windows (2026-12-30): C++ host services SDK is not written yet.
+- `app.zig` on exact test (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on macOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on iOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on watchOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Android (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Web (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Linux (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Windows (2026-12-30): Zig host services SDK is not written yet.
+- `app.lsr` on exact test (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on macOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on iOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on watchOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on Android (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on Web (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on Linux (2026-12-30): Laser S host services SDK is not written yet.
+- `app.blood` on exact test (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on macOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on iOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on watchOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on Web (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on Linux (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on Windows (2026-12-30): Blood host services SDK is not written yet.
+- `app.swift` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
+
+### Secrets and hardware keys
+
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| C (`app.c`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| C++ (`app.cpp`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused |
+| Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Refused | Refused | Refused |
+
+**Gaps**
+
+- `app.ts` on exact test (2026-12-30): app.ts exact:secret is capped at 64 KiB and does not expose accessibility, unlock prompts, access groups, or hardware keys.
+- `app.ts` on macOS (2026-12-30): app.ts exact:secret is capped at 64 KiB and does not expose accessibility, unlock prompts, access groups, or hardware keys.
+- `app.ts` on iOS (2026-12-30): app.ts exact:secret is capped at 64 KiB and does not expose accessibility, unlock prompts, access groups, or hardware keys.
+- `app.ts` on Android (2026-12-30): app.ts exact:secret is capped at 64 KiB and does not expose accessibility, unlock prompts, access groups, or hardware keys.
+- `app.ts` on Linux (2026-12-30): app.ts exact:secret is capped at 64 KiB and does not expose hardware keys.
+- `app.ts` on Windows (2026-12-30): app.ts exact:secret is capped at 64 KiB and does not expose TPM hardware keys.
+- `app.rs` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
+- `app.rs` on Linux (2026-12-30): Linux desktop host services for compiled app code are not wired yet.
+- `app.rs` on Windows (2026-12-30): Windows desktop host services and TPM hardware keys are not wired yet.
+- `app.c` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
+- `app.c` on Linux (2026-12-30): Linux desktop host services for compiled app code are not wired yet.
+- `app.c` on Windows (2026-12-30): Windows desktop host services and TPM hardware keys are not wired yet.
+- `app.cpp` on exact test (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on macOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on iOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on watchOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Android (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Linux (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Windows (2026-12-30): C++ host services SDK is not written yet.
+- `app.zig` on exact test (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on macOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on iOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on watchOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Android (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Linux (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Windows (2026-12-30): Zig host services SDK is not written yet.
+- `app.lsr` on exact test (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on macOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on iOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on watchOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on Android (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on Linux (2026-12-30): Laser S host services SDK is not written yet.
+- `app.blood` on exact test (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on macOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on iOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on watchOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on Linux (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on Windows (2026-12-30): Blood host services SDK is not written yet.
+- `app.swift` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
+
+### App folders, picked files, assets, and watch
+
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
+| C (`app.c`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
+| C++ (`app.cpp`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused |
+| Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
+
+**Gaps**
+
+- `app.ts` on exact test (2026-12-30): Ordinary app.ts has no native folder paths, security-scoped picked files, or OS file watchers.
+- `app.ts` on macOS (2026-12-30): Ordinary app.ts has no native folder paths, security-scoped picked files, or OS file watchers.
+- `app.ts` on iOS (2026-12-30): Ordinary app.ts has no native folder paths, security-scoped picked files, or OS file watchers.
+- `app.ts` on Android (2026-12-30): Ordinary app.ts has no native folder paths, security-scoped picked files, or OS file watchers.
+- `app.ts` on Web (2026-12-30): Ordinary app.ts does not expose OPFS private files or bundled assets.
+- `app.ts` on Linux (2026-12-30): Ordinary app.ts has no native folder paths or OS file watchers.
+- `app.ts` on Windows (2026-12-30): Ordinary app.ts has no native folder paths or OS file watchers.
+- `app.rs` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
+- `app.rs` on Linux (2026-12-30): Linux desktop host services for compiled app code are not wired yet.
+- `app.rs` on Windows (2026-12-30): Windows desktop host services for compiled app code are not wired yet.
+- `app.c` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
+- `app.c` on Linux (2026-12-30): Linux desktop host services for compiled app code are not wired yet.
+- `app.c` on Windows (2026-12-30): Windows desktop host services for compiled app code are not wired yet.
+- `app.cpp` on exact test (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on macOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on iOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on watchOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Android (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Web (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Linux (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Windows (2026-12-30): C++ host services SDK is not written yet.
+- `app.zig` on exact test (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on macOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on iOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on watchOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Android (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Web (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Linux (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Windows (2026-12-30): Zig host services SDK is not written yet.
+- `app.lsr` on exact test (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on macOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on iOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on watchOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on Android (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on Web (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on Linux (2026-12-30): Laser S host services SDK is not written yet.
+- `app.blood` on exact test (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on macOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on iOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on watchOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on Web (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on Linux (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on Windows (2026-12-30): Blood host services SDK is not written yet.
+- `app.swift` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
+
+### Background work
+
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| C (`app.c`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| C++ (`app.cpp`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused |
+| Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Refused | Refused | Refused |
+
+**Gaps**
+
+- `app.ts` on exact test (2026-12-30): app.ts uses @exact/background module actions rather than compiled headless background sources.
+- `app.ts` on macOS (2026-12-30): app.ts uses @exact/background module actions rather than compiled headless background sources.
+- `app.ts` on iOS (2026-12-30): app.ts uses @exact/background module actions rather than compiled headless background sources.
+- `app.ts` on Android (2026-12-30): app.ts uses @exact/background module actions rather than compiled headless background sources.
+- `app.ts` on Linux (2026-12-30): app.ts uses @exact/background module actions rather than compiled headless background sources.
+- `app.ts` on Windows (2026-12-30): app.ts uses @exact/background module actions rather than compiled headless background sources.
+- `app.rs` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
+- `app.rs` on Linux (2026-12-30): Linux desktop host services and closed-app background relaunch are not wired yet.
+- `app.rs` on Windows (2026-12-30): Windows desktop host services and closed-app background relaunch are not wired yet.
+- `app.c` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
+- `app.c` on Linux (2026-12-30): Linux desktop host services and closed-app background relaunch are not wired yet.
+- `app.c` on Windows (2026-12-30): Windows desktop host services and closed-app background relaunch are not wired yet.
+- `app.cpp` on exact test (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on macOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on iOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on watchOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Android (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Linux (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Windows (2026-12-30): C++ host services SDK is not written yet.
+- `app.zig` on exact test (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on macOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on iOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on watchOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Android (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Linux (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Windows (2026-12-30): Zig host services SDK is not written yet.
+- `app.lsr` on exact test (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on macOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on iOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on watchOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on Android (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on Linux (2026-12-30): Laser S host services SDK is not written yet.
+- `app.blood` on exact test (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on macOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on iOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on watchOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on Linux (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on Windows (2026-12-30): Blood host services SDK is not written yet.
+- `app.swift` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 
 ## Minimum OS requirements
 

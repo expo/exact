@@ -10,11 +10,11 @@ use exact_js_ibex::IbexAppCarrier;
 use std::sync::Arc;
 #[cfg(exact_live_queries)]
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Mutex,
+    atomic::{AtomicBool, Ordering},
 };
 use std::{
-    ffi::{c_char, c_void, CStr},
+    ffi::{CStr, c_char, c_void},
     slice,
     sync::mpsc,
     thread,
@@ -524,7 +524,7 @@ impl Worker {
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    return Err("Mac app worker stopped".into())
+                    return Err("Mac app worker stopped".into());
                 }
             };
         }
@@ -828,6 +828,51 @@ pub unsafe extern "C" fn exact_library_http_install(
         close,
     });
     true
+}
+
+/// Installs per-session Apple Step 5a services (timers, app life, Keychain/Enclave LAContext,
+/// folders/picker/leases, and background scheduling) for compiled app code (LLP 1279 step 5).
+/// Returns an opaque thread-safe `LifePusher` pointer released with `exact_library_life_free`.
+///
+/// # Safety
+/// The owner exclusively borrows a live worker before installing libraries. `host` is a retained
+/// Swift `ExactLibraryServicesHost` pointer released once via `hooks.release_host`.
+#[cfg(all(
+    exact_app_library,
+    any(
+        exact_app_timers,
+        exact_app_life,
+        exact_app_library_secrets,
+        exact_app_files,
+        exact_app_background
+    )
+))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_library_services_install(
+    raw: *mut c_void,
+    host: *mut c_void,
+    hooks: *const crate::library_services::bridge::ExactAppleServicesHooks,
+    folders: *const crate::library_services::bridge::ExactAppleFolders,
+    access_group: *const u8,
+    access_group_len: usize,
+) -> *mut c_void {
+    let (Some(worker), Some(hooks)) = (raw.cast::<Worker>().as_ref(), hooks.as_ref()) else {
+        if !host.is_null() {
+            if let Some(hooks) = hooks.as_ref() {
+                (hooks.release_host)(host);
+            }
+        }
+        return std::ptr::null_mut();
+    };
+    let config = crate::library_services::bridge::config_from_swift(
+        host,
+        *hooks,
+        folders,
+        access_group,
+        access_group_len,
+    );
+    let pusher = worker.libraries.install_services(config);
+    Box::into_raw(Box::new(pusher)).cast()
 }
 
 /// Let the sender that is installed next send app files.
@@ -1169,6 +1214,8 @@ pub unsafe extern "C" fn exact_mac_calls_close(raw: *mut c_void) {
         worker.http.retain(|_| false);
         #[cfg(exact_app_secrets)]
         worker.unlocks.revoke_all();
+        #[cfg(exact_app_library)]
+        worker.libraries.clear_life_targets();
         drop(worker);
     }
 }

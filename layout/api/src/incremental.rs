@@ -82,6 +82,7 @@ pub(crate) enum TxnUndo {
         key: NodeKey,
         snapshot: Box<crate::style::NodeFieldsSnapshot>,
     },
+    RootSize(crate::style::RootSize),
     TextField {
         key: NodeKey,
         field: crate::style::TextFieldUndo,
@@ -285,6 +286,9 @@ pub(crate) struct TxnState {
     /// The fragments of the last turn, if a rollback undid it.
     #[cfg(debug_assertions)]
     pub(crate) undone: Option<core::ops::Range<FragmentId>>,
+    /// The lengths of `forgotten` and `edited` before the turn.
+    #[cfg(debug_assertions)]
+    notes: [usize; 2],
     /// Frames of this turn recorded what they asked while the fast run around them waits.
     pub(crate) framed: bool,
     /// The boxes handed over in the turn, each with a layout it got and the run that made that,
@@ -700,7 +704,10 @@ impl LayoutJob {
         self.cancel();
         self.settle();
         #[cfg(debug_assertions)]
-        self.assert_no_undone_layout();
+        {
+            self.assert_no_undone_layout();
+            self.state.txn.notes = [self.state.forgotten.len(), self.state.edited.len()];
+        }
         self.state.refused = None;
         self.state.txn.run_before = self.state.pass_serial;
         self.state.txn.active = true;
@@ -864,6 +871,31 @@ impl LayoutJob {
 
     pub fn txn_set_style(&mut self, key: NodeKey, style: BoxStyle) {
         self.txn_set_shared_style(key, alloc::rc::Rc::new(style));
+    }
+
+    /// As [`Self::txn_set_style`] for a root of which only the size changes, in pixels before and
+    /// after. The rest of its style is neither compared nor copied. `false` changes nothing: the
+    /// caller then sets a whole style. The resizes that wait are recorded when the next one is laid
+    /// out, as where only the root's space changes.
+    #[must_use]
+    pub fn txn_resize_root(&mut self, key: NodeKey, size: [f32; 2]) -> bool {
+        in_turn!(self, "txn_resize_root");
+        let size = size.map(crate::style::LengthValue::Px);
+        if !self.tree.resizes_in_place(key, size) {
+            return false;
+        }
+        if self.tree.style(key).size == size {
+            return true;
+        }
+        self.ensure_txn_turn();
+        // What resumes from a bookmark does not ask for which size of the box it was made.
+        self.state.bookmarks.remove(&self.state.arena, &key);
+        let before = self.tree.resize_root(key, size);
+        if self.state.txn.saves_fields(key) {
+            self.state.txn.undo.push(TxnUndo::RootSize(before));
+        }
+        self.state.txn.mark_dirty(key);
+        true
     }
 
     /// As [`Self::txn_set_style`], the box sharing a style other boxes may hold.

@@ -23,6 +23,14 @@ pub struct AbiConst {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AbiSubEnum {
+    pub rust_mod: &'static str,
+    pub js_prefix: &'static str,
+    pub kt_prefix: &'static str,
+    pub items: &'static [AbiConst],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LanguageRow {
     pub id: &'static str,
     pub label: &'static str,
@@ -161,6 +169,16 @@ pub fn render_rust_abi_constants() -> String {
         }
         out.push_str("}\n");
     }
+    for group in ABI_SUB_ENUMS {
+        writeln!(out, "\npub mod {} {{", group.rust_mod).unwrap();
+        for c in group.items {
+            if !c.doc.is_empty() {
+                writeln!(out, "    /// {}", c.doc).unwrap();
+            }
+            writeln!(out, "    pub const {}: u8 = {};", c.name, c.value).unwrap();
+        }
+        out.push_str("}\n");
+    }
     out
 }
 
@@ -183,7 +201,10 @@ pub fn render_c_header_constants() -> String {
         .unwrap();
     }
     out.push_str("#endif\n");
-    for rows in [ABI_EXPORTS, ABI_EVENTS, ABI_WORK, ABI_VALUE_TAGS] {
+    for rows in [ABI_EXPORTS, ABI_EVENTS, ABI_WORK, ABI_VALUE_TAGS]
+        .into_iter()
+        .chain(ABI_SUB_ENUMS.iter().map(|g| g.items))
+    {
         out.push_str("\nenum {\n");
         for (i, c) in rows.iter().enumerate() {
             let comma = if i + 1 < rows.len() { "," } else { "" };
@@ -217,7 +238,10 @@ pub fn render_js_constants() -> String {
         ("EVENT", ABI_EVENTS),
         ("WORK", ABI_WORK),
         ("TAG", ABI_VALUE_TAGS),
-    ] {
+    ]
+    .into_iter()
+    .chain(ABI_SUB_ENUMS.iter().map(|g| (g.js_prefix, g.items)))
+    {
         for c in rows {
             writeln!(out, "const {prefix}_{} = {};", c.name, c.value).unwrap();
         }
@@ -247,7 +271,10 @@ pub fn render_kotlin_abi() -> String {
         ("EVENT", ABI_EVENTS),
         ("WORK", ABI_WORK),
         ("TAG", ABI_VALUE_TAGS),
-    ] {
+    ]
+    .into_iter()
+    .chain(ABI_SUB_ENUMS.iter().map(|g| (g.kt_prefix, g.items)))
+    {
         out.push('\n');
         for c in rows {
             writeln!(out, "    const val {prefix}_{} = {}", c.name, c.value).unwrap();

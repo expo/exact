@@ -872,6 +872,32 @@ fn local_checks_and_builds_warn_once_for_an_svg_icon_and_fail_under_strict() {
 }
 
 #[test]
+fn gles_fallback_is_available_only_in_direct_apks() {
+    let run = |command, enabled| {
+        let manifest = json!({
+            "app": {"id":"org.example.cup","name":"Cup"},
+            "worlds": {"world":"chronobounce"},
+            "host": {"android":{"glesFallback":enabled}}
+        });
+        run_with_manifest(command, Some(manifest))
+    };
+    assert_eq!(run("check android", true).exit_code, 0);
+    for command in [
+        "check android --profile play",
+        "build android --release --profile PlAy --plan",
+    ] {
+        assert_eq!(run(command, false).exit_code, 0);
+        let out = run(command, true);
+        assert_eq!(out.exit_code, 1, "{command}: {:?}", out.findings);
+        assert!(out
+            .findings
+            .iter()
+            .any(|d| d.message.contains("host.android.glesFallback")
+                && d.message.contains("direct APK")));
+    }
+}
+
+#[test]
 fn a_play_export_uses_its_own_icon() {
     for command in [
         "release android --strict",
@@ -1370,13 +1396,16 @@ component App:
       button "Show" press=show
 "#,
     );
-    for host in ["macos", "ios"] {
-        refuses(&format!("check {host}"), "`showFile`");
-        refuses(&format!("build {host} --plan"), "`showFile`");
+    for cmd in ["check macos", "build macos --plan"] {
+        refuses(cmd, "`showFile`");
     }
     if cfg!(target_os = "macos") {
         refuses("build macos", "`showFile`");
-        refuses("build ios --sdk simulator", "`showFile`");
+    }
+    // The window of an iOS app keeps its own features beside a shader canvas.
+    for cmd in ["check ios", "build ios --plan"] {
+        let out = run(cmd);
+        assert_eq!(out.exit_code, 0, "{cmd}: {:?}", out.findings);
     }
 }
 

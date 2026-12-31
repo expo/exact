@@ -40,6 +40,14 @@ func closeAppTransport(_ host: SessionView) {{
             "(host.transportStorage as? MacTransportHost)?.probeMetrics()", "nil";
     }
     swift.push_str("func openAppSession(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ url: String) -> Bool {\n");
+    if selected.origin
+        && selected.account.is_none()
+        && selected.multi_window
+        && selected.window_name
+    {
+        header.push_str("void exact_origin_view_unnamed(void *);\n");
+        swift.push_str("  if !host.isPrimaryWindow { exact_origin_view_unnamed(session) }\n");
+    }
     swift_sources!(swift; selected.transport => ["  if (host.transportStorage as? MacTransportHost)?.open(location: url) == true { return true }\n"]);
     swift.push_str("  return Array(url.utf8).withUnsafeBufferPointer { exact_session_open(session, $0.baseAddress, $0.count) }\n}\n");
 

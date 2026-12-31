@@ -1,6 +1,9 @@
 use super::*;
 
-pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<Option<Product>> {
+pub(super) fn link(
+    inputs: BuildInputs<'_>,
+    mut action: BuildAction<'_>,
+) -> Result<Option<Product>> {
     let BuildInputs {
         options,
         app,
@@ -195,10 +198,21 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
     let hooks = if let Some(((plan, map), bytes, vector_data)) = compiled {
         let vectors = vector_data.is_some();
         let vector_acceptance = vectors && development && app.starts_with("apple-vectors");
-        publication::stage_vectors(&bundle, vector_data.as_deref())?;
+        if let BuildAction::Embed { swift, .. } = &mut action {
+            let documents = reader::uikit_documents(&plan, app_dir).map_err(Failure::check)?;
+            swift.resources = EmbeddedSwift::bundle_resources(&plan, Some(&map), documents)
+                .map_err(Failure::check)?;
+            if let Some(data) = vector_data {
+                swift.resources.insert(exact_delivery::VECTORS.into(), data);
+            }
+        } else {
+            publication::stage_vectors(&bundle, vector_data.as_deref())?;
+            reader::stage(&plan, app_dir, &bundle)?;
+            exact_apple_stamp::drag_files::stage_ios_file_reads(&bundle, &plan, &map)
+                .map_err(Failure::check)?;
+        }
         exact_module_schema::local::check_apple_client(&plan, &manifest.json, &identifier)
             .map_err(Failure::check)?;
-        reader::stage(&plan, app_dir, &bundle)?;
         if vectors {
             sources.push(root().join("apple/vectors/Host.swift"));
             sources.swift(vector_acceptance, "tool/tests/vectors/Checks");
@@ -217,8 +231,6 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         )?;
         hooks.images = images;
         hooks.image_events = image_events;
-        exact_apple_stamp::drag_files::stage_ios_file_reads(&bundle, &plan, &map)
-            .map_err(Failure::check)?;
         hooks.select_plan_readers(&plan, &own, simulator_checks);
         let accessibility_fixture = hooks.select_fixtures(app, options, is_resident, &mut sources);
         hooks.sdui = selection::sdui(&plan);
@@ -705,6 +717,15 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             ibex_carrier,
             app_code,
             app_code_loaded: app_code && simulator && development,
+            app_services: own.config.app_services.any(),
+            app_group: manifest
+                .json
+                .pointer("/host/ios/appGroups/0")
+                .and_then(|v| {
+                    v.as_str()
+                        .or_else(|| v.get("id").and_then(|id| id.as_str()))
+                })
+                .map(str::to_owned),
             secret_unlocks: own.config.app_secrets && own.packages.local_auth(),
             rust_queries: own.config.queries.is_some(),
             app_http,
@@ -1140,7 +1161,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             app_bytecode.as_deref(),
             own.packages.launches(),
         )?;
-        if app_http && !hooks.background_tasks.is_empty() {
+        if app_http && !hooks.background_tasks.is_empty() && hooks.ibex_carrier {
             header += http_links::WAKE_HTTP_HEADER;
             sources.swift(true, "background/WakeHTTP");
         }
@@ -1197,6 +1218,10 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         own.link_companions(app_dir, &manifest, &plan, &mut registry, &mut sources)?;
         let haptic_commands = own.select_haptic_commands(&plan, &hooks);
         let prefix = haptics::action_prefix(origin.as_ref(), selected_inputs, worker_engine);
+        if hooks.animation_start {
+            header += &format!("double {prefix}clock_origin(void *);\n");
+            registry += &format!("let animationClockOrigin = {prefix}clock_origin\n");
+        }
         if own.config.uikit.delivery_check {
             if worker_engine || canvas {
                 header += "size_t exact_apple_check_update(const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);\n";
@@ -1283,12 +1308,15 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         registry += world::motion_stub(&app_worlds);
         motion::link(
             &hooks,
-            &own.config,
+            &own,
             companion,
             &mut header,
             &mut registry,
             &mut sources,
         );
+        let uikit = &own.config.uikit;
+        let vector_flags = (embedded && hooks.vectors)
+            .then(|| vectors::reader(uikit, &hooks, false, &mut sources, &mut registry));
         fs::write(out.join("Links.h"), header).map_err(|e| e.to_string())?;
         fs::write(out.join("Links.swift"), registry).map_err(|e| e.to_string())?;
         sources.push(out.join("Links.swift"));
@@ -1304,7 +1332,11 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         hooks.attach_window_sources(&mut sources);
         link_moments(&out, &mut sources).map_err(|e| e.to_string())?;
         if let BuildAction::Embed { swift, .. } = action {
+            own.config.catalogue = catalogue;
             swift.finish(&out, &own, &hooks, &flags, captured_inputs, sources)?;
+            swift.defines.extend(
+                swift_flags::selected(vector_flags.into_iter().flatten()).map(str::to_owned),
+            );
             return Ok(None);
         }
         if development {
@@ -1323,7 +1355,8 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
                 || images::declared(&manifest)
                 || own.packages.writes_clipboard_image()
                 || selection::drag_assets(&plan)
-                || exact_module_schema::local::maps::has_layers(&plan),
+                || exact_module_schema::local::maps::has_layers(&plan)
+                || own.config.app_services.files,
         )?;
         given.omit_shader_sources(&bundle)?;
         haptics.stage(&bundle)?;

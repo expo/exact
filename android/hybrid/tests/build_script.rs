@@ -269,6 +269,7 @@ echo "app$rustflags""#
         "text_line_ink",
         "scroll_clip",
         "hover_look",
+        "key_routes",
     ] {
         let [plain, with] = [0, 1].map(|value| run(name, value));
         let flag = format!("--cfg exact_{name}");
@@ -1045,6 +1046,7 @@ has_text_language=0
 has_text_line_ink=0
 has_scroll_clip=0
 has_hover_look=0
+has_key_routes=0
 has_atoms=0
 has_atom_press=0
 has_field_decorations=0
@@ -1425,5 +1427,52 @@ cat "$stage/jni.map"
                 );
             }
         }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn gles_fallback_checks_the_second_bake_before_exporting_its_pin() {
+    let stage = tempfile::tempdir().unwrap();
+    std::fs::create_dir(stage.path().join("assets")).unwrap();
+    std::fs::write(
+        stage.path().join("world-table.meta"),
+        "world_baker=shaders\n",
+    )
+    .unwrap();
+    let script = r#"
+set -eu
+world_game=cup world_crate=cup vulkan_optional=1
+cargo() {
+    while [ "$1" != --contract ]; do shift; done
+    printf abc > "$3"
+    if [ "$2" = vulkan ]; then
+        printf 'renderer=baked\nbundle_sha256=abc\nmanifest_sha256=def\n' > "$5"
+    else
+        test "$2" = gles
+        printf '%s\n' "$meta" > "$5"
+    fi
+}
+. ./bake-world.sh
+sh -c 'test "$EXACT_GLES_BUNDLE_SHA256" = "$pin"'
+"#;
+    let pin = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    let valid = format!("renderer=baked\nbundle_sha256={pin}\nmanifest_sha256={pin}");
+    for meta in [
+        valid.clone(),
+        valid.replace("baked", "none"),
+        valid.replace("manifest_sha256", "missing"),
+        valid.replace("bundle_sha256=b", "bundle_sha256=c"),
+    ] {
+        let output = std::process::Command::new("sh")
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .args(["-c", script])
+            .env("stage", stage.path())
+            .env("pin", pin)
+            .env("meta", &meta)
+            .env_remove("EXACT_GLES_BUNDLE_SHA256")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.success(), meta == valid, "{meta}: {output:?}");
     }
 }

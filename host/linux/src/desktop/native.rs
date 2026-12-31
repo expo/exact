@@ -419,6 +419,12 @@ fn selection_keys(button: &Button) {
         }
         let current = keys.widget().unwrap();
         let parent = current.parent().unwrap();
+        if current.accessible_role() == Ar::Radio
+            && std::iter::successors(Some(parent.clone()), WidgetExt::parent)
+                .any(|w| w.accessible_role() == Ar::RadioGroup)
+        {
+            return glib::Propagation::Proceed;
+        }
         let mut next = current.clone();
         loop {
             let sibling = if forward {
@@ -705,7 +711,7 @@ impl Native {
                 view.upcast()
             }
             #[cfg(feature = "videos")]
-            Kind::Video => video::View::new(tx.clone()).upcast(),
+            Kind::Video => video::View::new(tx.clone(), mounts.rates.clone()).upcast(),
             #[cfg(feature = "canvas-trial")]
             Kind::Canvas => {
                 let layer = gtk4::Overlay::new();

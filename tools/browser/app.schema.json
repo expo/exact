@@ -2524,6 +2524,11 @@
               "x-hint": "Set host.android.targetSdkVersion to 36 or 37.",
               "description": "Android app behavior to opt into. Use 36 with @exact/local-network."
             },
+            "glesFallback": {
+              "type": "boolean",
+              "default": false,
+              "description": "In a direct APK with an embedded game, try OpenGL ES 3.1 if Vulkan cannot open a device."
+            },
             "minSdkVersion": {
               "type": "integer",
               "minimum": 29,

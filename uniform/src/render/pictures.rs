@@ -33,9 +33,9 @@ impl Renderer {
     pub fn give(&mut self, key: RasterKey, pixels: Bytes) {
         assert_eq!(
             pixels.len() as u64,
-            key.size.map(u64::from).iter().product::<u64>() * 4
+            key.pixels() as u64 * key.depth() as u64
         );
-        let opaque = pixels.opaque || is_opaque(pixels.as_chunks::<4>().0);
+        let opaque = !key.is_mask() && (pixels.opaque || is_opaque(pixels.as_chunks::<4>().0));
         self.add_picture(key, New::Bytes(pixels, 0), opaque);
     }
 
@@ -166,7 +166,7 @@ impl Renderer {
         let bytes: usize = new
             .iter()
             .filter(|(_, key)| written(key))
-            .map(|(_, key)| key.pixels() as usize * 4)
+            .map(|(_, key)| key.pixels() as usize * key.depth())
             .sum();
         // What the rest of the frame writes fits too, so that the pictures are not copied again.
         let room = frame.bytes.len() + bytes.min(most) + REST;
@@ -189,7 +189,11 @@ impl Renderer {
                 None => continue,
             };
             let [width, height] = key.size;
-            let row = width as usize * 4;
+            let row = width as usize * key.depth();
+            let format = match key.is_mask() {
+                true => Format::R8Unorm,
+                false => Format::Rgba8Unorm,
+            };
             let room = (end - frame.bytes.len()) / row;
             let rows = room.max(usize::from(frame.bytes.is_empty()));
             let to = height.min(from.saturating_add(rows.try_into().unwrap_or(height)));
@@ -205,16 +209,9 @@ impl Renderer {
                     height: to - from,
                 };
                 let texture = Handle::new(index, 1);
-                let write = Command::WriteTexture(texture, region, bytes, width * 4, 0);
+                let write = Command::WriteTexture(texture, region, bytes, row as u32, 0);
                 if from == 0 {
-                    self.create_texture(
-                        frame,
-                        index,
-                        key.size,
-                        Format::Rgba8Unorm,
-                        WRITTEN,
-                        Some(write),
-                    );
+                    self.create_texture(frame, index, key.size, format, WRITTEN, Some(write));
                 } else {
                     frame.commands.push(write);
                 }

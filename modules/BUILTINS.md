@@ -28,7 +28,7 @@ nothing.
 | `saveFile` | With an app module | No | No | Text only | No | Text only |
 | `setScheme` | Yes | Yes | Yes | Yes | Yes | Yes |
 | [`setLocale`](../contract/reference/docs/contract-grammar.md#formatting-by-locale) | Live standalone pages | Yes | Yes | Yes | Yes | Yes |
-| `haptic` | Yes | Yes | Yes | Yes | Accepted | No |
+| `haptic` | Yes | Yes | Yes | Yes | Accepted | Accepted |
 | `wakelock` attribute | No | Yes | Yes | Yes | No | No |
 | [`screencapture`](#keep-a-screen-out-of-screenshots) attribute | No | No | Yes | No | No | No |
 | [`screenbrightness`](#set-the-brightness-of-the-screen) attribute | No | Yes | Yes | No | No | No |
@@ -927,8 +927,7 @@ reminders and `app.ts`. With Rust queries it can have no reminders, `app.ts` or
 requests or remote images. It can also have a `collection`, but then no HTTP
 requests of its own, remote images or `local/*` modules. `exact check linux`
 refuses `copyText` beside motion, `openWindow`, live activities,
-signed updates and games. Beside reminders it also refuses controls such as
-`select` or a checkbox, and beside reminders or a collection `exactPage()`.
+signed updates and games, and `exactPage()` in an app with a `collection`.
 
 On the web, `copyText` in a
 [`copy` action](../docs/site/pages/contract-grammar.md#clipboard) sets the
@@ -1071,6 +1070,8 @@ component App:
 `"selection"`, `"impact"` (same as `"impact-medium"`), `"impact-light"`,
 `"impact-medium"`, `"impact-heavy"`, `"impact-soft"`, `"impact-rigid"`,
 `"success"`, `"warning"` or `"error"`.
+
+Linux and Windows accept the command without playing feedback.
 
 On the web, the command calls `navigator.vibrate` if the browser has it.
 Selection and impacts request one pulse, success and warning request two,
