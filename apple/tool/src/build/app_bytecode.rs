@@ -59,15 +59,11 @@ pub fn admit_kept(host: &str, bytes: &[u8], reserved: &Reservations) -> Result<(
     exact_js_ts_build::unapplied_policy(host, kept).map_or(Ok(()), Err)
 }
 
-/// Both Apple account workers return one complete in-memory response per request.
-pub fn admit_account_actor(dir: &Path, bytes: &[u8]) -> Result<(), String> {
+pub fn admit_account_actor(bytes: &[u8]) -> Result<(), String> {
     reject_if!(super::app_secrets(Some(bytes)) =>
-        "An account dataActor cannot load `exact:secrets`. The account keeps the login and adds it to requests of exact:http. Remove the import.");
-    if super::app_upload(Some(bytes))
-        || super::app_download(Some(bytes))
-        || calls::imports_reader(dir)
-    {
-        return Err("An account dataActor cannot stream a response with exact:fetch or transfer files. Use fetch from exact:http with an in-memory body.".into());
+        "An account dataActor cannot load `exact:secrets`. The account keeps the login and adds it to requests at the issuer origin. Remove the import.");
+    if super::app_upload(Some(bytes)) || super::app_download(Some(bytes)) {
+        return Err("An account dataActor cannot transfer files. Remove exactBodyFrom and exactBodyTo and use an in-memory body.".into());
     }
     Ok(())
 }
@@ -149,7 +145,7 @@ pub(super) fn resolve_for_host(
         )?;
         admit_kept(store, &bytes, &reserved).map_err(|why| format!("app.ts: {why}"))?;
         if map.collection_source().is_some() && !actor.is_empty() {
-            admit_account_actor(dir, &bytes)?;
+            admit_account_actor(&bytes)?;
         }
         return Ok(Some(bytes));
     }

@@ -684,6 +684,8 @@ struct Data<
     due: mutations::Deadlines,
     // Sends are numbered when sent, so a concluded failure orders against replies.
     sent: u64,
+    #[cfg(any(not(exact_core_product), exact_push_wakes))]
+    reply_roots: Option<Box<BTreeMap<u64, u64>>>,
     refresh_writers: Vec<usize>,
     #[cfg(all(test, debug_assertions))]
     refresh_reads: core::cell::Cell<usize>,
@@ -1072,11 +1074,17 @@ impl<
             self.events.cancelled.push(ticket);
         }
         if SENDS {
+            #[cfg(any(not(exact_core_product), exact_push_wakes))]
+            let changed = !prepared.mutations.is_empty();
             for (index, mutation) in prepared.mutations {
                 if OWNERS != 0 && !mutation.needs_observer() {
                     self.observers.remove(index);
                 }
                 self.install_row(index, mutation, now);
+            }
+            #[cfg(any(not(exact_core_product), exact_push_wakes))]
+            if changed {
+                self.update_wakes(None);
             }
         }
         for (index, count) in prepared.refresh_writers {
