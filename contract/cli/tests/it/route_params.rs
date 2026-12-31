@@ -521,3 +521,122 @@ component App:
         );
     }
 }
+
+/// `path()` accepts declared unit enum values, checks string literals against the
+/// enum's variants at compile time, and keeps runtime validation for dynamic strings.
+#[test]
+fn path_checks_enum_literals_and_keeps_dynamic_checks_at_navigation() {
+    use crate::exact_runner::{DataError, DataSource, Kernel, Runner, Value};
+    use exact_kernel_style::PropId;
+
+    struct NoData;
+    impl DataSource for NoData {
+        fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
+            Err(DataError::UnknownSource(source.into()))
+        }
+    }
+
+    let program = |extra_action: &str| {
+        format!(
+            r#"enum Locale = Ja | Fr
+enum Other = De
+
+routes nav:
+  home "/" Home
+  help "/:lang: Locale/help" ?alt: Locale = Ja Help
+  notfound NotFound
+
+component App:
+  state loc: Locale = Locale.Ja
+  state other: Other = Other.De
+  action goVariant:
+    nav = push(nav, path("help", Locale.Ja, alt=Locale.Fr))
+  action goState:
+    nav = push(nav, path("help", loc, alt="Ja"))
+  action goDynamic(s: string):
+    nav = push(nav, path("help", s))
+  action goDynamicQuery(s: string):
+    nav = push(nav, path("help", Locale.Ja, alt=s))
+  {extra_action}
+  view:
+    column:
+      outlet
+
+component Home:
+  view:
+    text "Home" testId="screen"
+
+component Help(lang: string, alt: string):
+  view:
+    text `${{lang}}:${{alt}}` testId="screen"
+
+component NotFound:
+  view:
+    text "404" testId="screen"
+"#
+        )
+    };
+
+    for (call, expects) in [
+        (r#"path("help", "De")"#, "\"De\""),
+        (r#"path("help", Locale.Ja, alt="De")"#, "\"De\""),
+        (r#"path("help", Other.De)"#, "given `Other`"),
+        (r#"path("help", other)"#, "given `Other`"),
+        (r#"path("help", Locale.Ja, alt=Other.De)"#, "given `Other`"),
+    ] {
+        let src = program(&format!("action bad:\n    nav = push(nav, {call})"));
+        let all = refusals(&src);
+        assert!(
+            matches!(all.as_slice(), [(id, msg)] if id == "type-argument" && msg.contains(expects)),
+            "{call}: expected type-argument containing {expects}, got {all:?}"
+        );
+    }
+
+    let plan = contract::compile(&program("")).unwrap();
+    let mut r = Runner::boot(
+        plan,
+        NoData,
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let screen_text = |r: &Runner<NoData>| {
+        let k = r.kernel();
+        let keys = k.find_by_test_id("screen");
+        let key = *keys.last().expect("screen node");
+        k.node_by_key(key)
+            .unwrap()
+            .props
+            .str(PropId::Text)
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(screen_text(&r), "Home");
+
+    r.act("goVariant", vec![]).unwrap();
+    assert_eq!(screen_text(&r), "Ja:Fr");
+
+    r.act("goState", vec![]).unwrap();
+    assert_eq!(screen_text(&r), "Ja:Ja");
+
+    r.act("goDynamic", vec![Value::str("Fr")]).unwrap();
+    assert_eq!(screen_text(&r), "Fr:Ja");
+
+    let err = r.act("goDynamic", vec![Value::str("De")]).unwrap_err();
+    assert!(
+        err.contains("RouterRefused"),
+        "expected runtime enum refusal for path param, got: {err}"
+    );
+    assert_eq!(screen_text(&r), "Fr:Ja");
+
+    r.act("goDynamicQuery", vec![Value::str("Fr")]).unwrap();
+    assert_eq!(screen_text(&r), "Ja:Fr");
+
+    let err = r.act("goDynamicQuery", vec![Value::str("De")]).unwrap_err();
+    assert!(
+        err.contains("RouterRefused"),
+        "expected runtime enum refusal for query param, got: {err}"
+    );
+    assert_eq!(screen_text(&r), "Ja:Fr");
+}

@@ -238,3 +238,51 @@ pub fn expand_absolute_path<'a>(
     };
     path_parts(args, span, scope, shapes, table, name, 0)
 }
+
+fn literal_string(mut expr: &Expr) -> Option<&str> {
+    while let Expr::Typed(inner, ..) = expr {
+        expr = inner;
+    }
+    match expr {
+        Expr::Str(value, _) => Some(value.as_str()),
+        _ => None,
+    }
+}
+
+pub(super) fn check_route_value(
+    kind: &RouteParamKindAst,
+    arg: &Expr,
+    arg_ty: &Ty,
+    shapes: &Shapes,
+    label: impl FnOnce() -> String,
+) -> Result<(), TypeError> {
+    if !super::accepts_route_value(kind, arg_ty) {
+        let message = match kind {
+            RouteParamKindAst::Text => {
+                format!("`path()` expects a string, number, or `Id<T>`, given `{arg_ty}`")
+            }
+            _ => format!("{} expects `{kind}`, given `{arg_ty}`", label()),
+        };
+        return err("type-argument", message, arg.span());
+    }
+    if let (RouteParamKindAst::Enum(ename), Some(raw)) = (kind, literal_string(arg)) {
+        if let Some(variants) = shapes.tagged_enums.get(ename) {
+            if !variants.iter().any(|(v, _)| v == raw) {
+                let allowed = variants
+                    .iter()
+                    .map(|(v, _)| v.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return err(
+                    "type-argument",
+                    format!(
+                        "{} expects a variant of `{ename}` ({allowed}), given {raw:?}",
+                        label()
+                    ),
+                    arg.span(),
+                );
+            }
+        }
+    }
+    Ok(())
+}

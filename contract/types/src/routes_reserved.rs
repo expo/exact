@@ -220,6 +220,7 @@ fn constant(value: &Expr) -> Option<Constant> {
         Expr::Number(n, _) => Some(Number(*n)),
         Expr::Str(s, _) => Some(Text(s.clone())),
         Expr::Bool(b, _) => Some(Text(b.to_string())),
+        Expr::EnumVariant { variant, args, .. } if args.is_empty() => Some(Text(variant.clone())),
         Expr::Unary(UnOp::Neg, n, _) => match constant(n)? {
             Number(n) => Some(Number(-n)),
             _ => None,
