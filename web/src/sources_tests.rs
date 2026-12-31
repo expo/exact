@@ -191,6 +191,9 @@ component App:
     let compiled = contract::compile(source).unwrap();
     let plan = crate::plan::Plan::new(&compiled);
     plan.facts.covered_regions.set(true);
+    let helpers = super::helpers(&plan);
+    assert!(helpers.contains("function $scalar("));
+    assert!(!helpers.contains("function $record("));
     let turn = crate::mutation::plan_transaction(&plan);
     let wired = super::wire(&plan, turn, &Default::default(), false, false).unwrap();
     let turn = wired.split_once("function turn(body,retry){").unwrap().1;
