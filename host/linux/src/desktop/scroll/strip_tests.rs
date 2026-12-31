@@ -257,6 +257,17 @@ fn swipe_a_pager(stop: &'static str, name: &'static str) {
             glib::timeout_future(std::time::Duration::from_millis(600)).await;
             assert!(axis.value() >= f64::from(3 * PORT), "{}", axis.value());
         }
+        if always {
+            // A turn back before the pause is a swipe of its own, from the card that it leaves.
+            let resting = axis.value();
+            glib::timeout_future(2 * crate::snap::QUIET).await;
+            let there = ["click", "--repeat", "10", "--delay", "8", "7"];
+            let back = ["click", "--repeat", "12", "--delay", "8", "6"];
+            hand.over(port.upcast_ref(), 0.5, &[&there[..], &back[..]].concat())
+                .await;
+            rests(&hand, &port, 1, 0, PORT).await;
+            assert_eq!(axis.value(), resting);
+        }
         // A turn that ends in momentum, which GTK runs from a speed in turns per second.
         let resting = || {
             let mut cards = built(port.upcast_ref()).into_iter();

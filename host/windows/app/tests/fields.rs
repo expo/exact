@@ -361,7 +361,7 @@ fn a_field_reports_its_focus_once_as_the_window_leaves_and_returns() {
       text log testId="log"
 "#,
     );
-    let mut heard = |window: &mut Window, new: &str| {
+    let heard = |window: &mut Window, new: &str| {
         window.send(Input::Expose);
         window.send(Input::Expose);
         let log = window.display.host.text("log").unwrap_or_default();
@@ -426,6 +426,40 @@ fn a_focus_event_names_the_element_on_the_other_side() {
     }
     let log = window.display.host.text("log").unwrap();
     assert_eq!(log.trim(), "a<- a>b b<a b>go a<go a>- a<-");
+}
+
+#[test]
+fn a_blur_that_moves_the_focus_on_passes_the_field_it_was_going_to() {
+    for (then, to, heard) in [
+        ("focus(\"c\")", Some("c"), "a> c<a"),
+        ("blur()", None, "a>"),
+    ] {
+        let mut window = Window::open(&format!(
+            r#"component App:
+  state log = ""
+  action left(e: FocusEvent):
+    log = `${{log}}${{e.target}}> `
+  action entered(e: FocusEvent):
+    log = `${{log}}${{e.target}}<${{e.relatedTarget ?? "-"}} `
+  action on(e: FocusEvent):
+    log = `${{e.target}}> `
+    {then}
+  view:
+    column width=300:
+      input id="a" testId="a" blur=on aria-label="A" width=200 height=32
+      input id="b" testId="b" focus=entered blur=left aria-label="B" width=200 height=32
+      input id="c" testId="c" focus=entered blur=left aria-label="C" width=200 height=32
+      text log testId="log"
+"#
+        ));
+        window.click("a");
+        window.click("b");
+        window.send(Input::Expose);
+        let log = window.display.host.text("log").unwrap();
+        assert_eq!(log.trim(), heard, "{then}");
+        let to = to.map(|name| window.node(name));
+        assert_eq!(window.display.host.focus(), to, "{then}");
+    }
 }
 
 #[test]

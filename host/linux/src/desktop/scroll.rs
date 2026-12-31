@@ -417,7 +417,9 @@ impl Scroll {
                 if !snap.borrow()[i].is_empty() && !(i == 1 && live.local.get()) {
                     let turned = (wheels.iter().filter_map(|c| c.upgrade()))
                         .any(|c| c.current_event().is_some());
-                    if turned && swipes[i].get().is_none() {
+                    // A turn back starts another swipe.
+                    let back = |begin| (from - begin) * (axis.value() - from) < 0.;
+                    if turned && swipes[i].get().is_none_or(back) {
                         swipes[i].set(Some(from));
                     }
                     if let Some(begin) = swipes[i].get() {
@@ -427,7 +429,9 @@ impl Scroll {
                             if !turned {
                                 end_momentum(port.clone(), swipes.clone());
                             }
-                            // This runs again for the stop, and does the rest there.
+                            // This runs again for the stop, and does the rest there. The way to
+                            // the stop is no turn back.
+                            last.set(stop);
                             return axis.set_value(stop);
                         }
                     }

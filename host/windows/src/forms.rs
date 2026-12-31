@@ -227,6 +227,8 @@ impl Forms {
                 let other = now.filter(|_| !self.away);
                 host.editor_focus(old, false, other)?;
                 self.was = Some((old.node, old.generation)).filter(|_| !self.away);
+                // The app can have moved the focus on.
+                continue;
             }
             if let Some((node, generation)) = next {
                 self.serial += 1;

@@ -1430,7 +1430,7 @@ component Pages:
 
 - The web, iOS, macOS, Android, Linux and Windows accept the attribute.
 - On macOS, the trackpad can carry the rail past a card during momentum. When momentum ends, the rail settles on the first marked card it crossed.
-- On Linux and Windows, a turn of the mouse wheel or a swipe on the touchpad stops at the first marked card. The next turn counts after a pause of 120 milliseconds.
+- On Linux and Windows, a turn of the mouse wheel or a swipe on the touchpad stops at the first marked card. The next turn in the same direction counts after a pause of 120 milliseconds, and a turn back counts at once. Inside a marked card that is longer than the scroller, turns go on to its end.
 - `scrollBy` stops at the first marked card on Linux and Windows, as in Chromium. `scrollIntoView` goes to its element, past any cards between.
 - Chromium applies the attribute to a finger and to `scrollBy`, but not to the mouse wheel.
 

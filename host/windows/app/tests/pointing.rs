@@ -194,6 +194,69 @@ fn a_swipe_ends_at_the_first_card_that_stops_it() {
 }
 
 #[test]
+fn a_swipe_stays_in_the_pane_whose_last_card_stopped_it() {
+    use exact_linux::bars::Axis;
+    use std::time::Duration;
+    let mut display = open(
+        r#"component App:
+  view:
+    scroll testId="page" width=200 height=200:
+      column width=200:
+        scroll testId="cards" width=200 height=100 scroll-snap-type="y mandatory":
+          for i in range(2) key=i:
+            view height=100 scroll-snap-align="start" scroll-snap-stop="always"
+        box width=200 height=600
+"#,
+    );
+    let at = |display: &Display<()>| {
+        ["cards", "page"].map(|name| {
+            let node = display.host.find(name).unwrap();
+            display.host.extent(node, Axis::Down).unwrap().0
+        })
+    };
+    for _ in 0..3 {
+        send(&mut display, Wheel(20, 20, 48.));
+    }
+    assert_eq!(at(&display), [100., 0.]);
+    // The next swipe finds no room in the cards and moves the page.
+    std::thread::sleep(2 * Duration::from_millis(120));
+    send(&mut display, Wheel(20, 20, 48.));
+    assert_eq!(at(&display), [100., 48.]);
+}
+
+#[test]
+fn a_swipe_goes_on_inside_a_card_longer_than_the_pane() {
+    use exact_linux::bars::Axis;
+    use std::time::{Duration, Instant};
+    let mut display = open(
+        r#"component App:
+  view:
+    scroll testId="cards" width=200 height=200 scroll-snap-type="y mandatory":
+      for i in range(3) key=i:
+        view height=500 scroll-snap-align="start" scroll-snap-stop="always"
+"#,
+    );
+    let start = Instant::now();
+    let swipe = |display: &mut Display<()>, second: u64, by: f32, turns: u32| {
+        for turn in 0..turns {
+            let now = start + Duration::from_secs(second) + turn * Duration::from_millis(16);
+            display
+                .host
+                .wheel_turn_at(20., 20., Axis::Down, by, now)
+                .unwrap();
+        }
+        let node = display.host.find("cards").unwrap();
+        display.host.extent(node, Axis::Down).unwrap().0
+    };
+    assert_eq!(swipe(&mut display, 1, 50., 4), 200.);
+    // The next card begins at 500, and stops the swipe there.
+    assert_eq!(swipe(&mut display, 2, 50., 12), 500.);
+    assert_eq!(swipe(&mut display, 3, 50., 4), 700.);
+    // Back over the start of this card, to the end of the one before.
+    assert_eq!(swipe(&mut display, 4, -50., 12), 300.);
+}
+
+#[test]
 fn seeded_sideways_travel_starts_at_the_visible_position_after_a_resize() {
     let strip = STRIP.replace(r#" scroll-snap-type="x mandatory""#, "");
     let mut display = open(&strip.replace("width=200", r#"width="100%""#));

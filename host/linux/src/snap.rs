@@ -61,13 +61,14 @@ impl Stops {
             .unwrap_or(wanted)
     }
 
-    /// Whether an element with `scroll-snap-stop="always"` rests at `value`.
+    /// Whether a move from `from` to `to` came to rest at an element with
+    /// `scroll-snap-stop="always"`. A move inside one that is longer than the port did not.
     #[cfg(feature = "pointing")]
-    pub fn stops_at(&self, value: f64, page: f64, upper: f64) -> bool {
+    pub fn stopped(&self, from: f64, to: f64, page: f64, upper: f64) -> bool {
         let mut marked = self.areas.iter().filter(|area| area.always);
         marked.any(|area| {
-            self.rest(area, value, page, upper)
-                .is_some_and(|at| (at - value).abs() <= 0.5)
+            self.rest(area, from, page, upper)
+                .is_some_and(|at| (at - from).abs() > 0.5 && (at - to).abs() <= 0.5)
         })
     }
 

@@ -381,12 +381,17 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         })
     }
 
-    /// Whether an element with `scroll-snap-stop="always"` rests where the pane is now.
-    fn stopped(&self, node: u32, axis: Axis) -> bool {
+    /// Whether the way from `from` ended at an element with `scroll-snap-stop="always"`.
+    fn stopped(&self, node: u32, axis: Axis, from: f32) -> bool {
         let stops = &stops(&self.snapshot, &self.companion, node)[axis as usize];
         self.extent(node, axis).is_some_and(|(at, most, page)| {
-            stops.stops_at(at.into(), page.into(), (most + page).into())
+            stops.stopped(from.into(), at.into(), page.into(), (most + page).into())
         })
+    }
+
+    /// Whether the last turn of the wheel stopped at such an element. The next one can belong to it.
+    pub(super) fn stopped_swipe(&self) -> bool {
+        self.pointing.held.is_some()
     }
 
     /// Where `by` takes a scroller on one axis, if it moves that way.
@@ -503,11 +508,12 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
                 self.pointing.turned = Some((node, axis, sum));
                 return Ok(());
             }
+            let from = self.extent(node, axis).map_or(0., |(at, ..)| at);
             match kept {
                 Some(_) => self.travel(node, axis, sum),
                 None => self.place(node, axis, wanted),
             }
-            self.pointing.held = self.stopped(node, axis).then_some(Swipe {
+            self.pointing.held = self.stopped(node, axis, from).then_some(Swipe {
                 node,
                 axis,
                 forward: by > 0.,
