@@ -93,6 +93,7 @@ fn tab_stop_publications() {
             "local-recovery",
             include_str!("focus-recovery.contract").into(),
         ),
+        ("local-confirm", CONFIRM.into()),
         ("local-widgets", include_str!("widgets.contract").into()),
         ("local-keyed-widgets", KEYED_WIDGETS.into()),
         ("local-wrapped-tabs", WRAPPED_TABS.into()),
@@ -714,3 +715,33 @@ fn authored(mixed: bool) -> String {
     }
     source
 }
+
+const CONFIRM: &str = r#"component App:
+  state tools: string[4] = ["Bold", "Italic", "Underline", "Code"]
+  state pending: string? = none
+  action ask(tool: string):
+    pending = some(tool)
+  action drop:
+    tools = tools.filter(tool => some(tool) != pending)
+  action remove:
+    drop()
+    close("confirm")
+  action finish:
+    remove()
+    focus("after")
+  view:
+    column:
+      row role="toolbar" aria-label="Formatting":
+        for tool in tools key=tool:
+          button tool press=ask(tool) testId=tool
+      column role="grid" aria-label="Tools":
+        row role="row":
+          for tool in tools key=tool:
+            button tool role="gridcell" press=ask(tool) testId=`cell-${tool}`
+      button "After" id="after" testId="after"
+      dialog id="confirm" bind=pending aria-label="Remove this tool?":
+        button "Remove" press=remove testId="remove"
+        button "Keep" commandfor="confirm" command="close" testId="keep"
+        button "Remove and stay" press=drop testId="drop"
+        button "Finish" press=finish testId="finish"
+"#;
