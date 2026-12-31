@@ -108,9 +108,9 @@ private final class TestTap: Tap, @unchecked Sendable {
     return format
   }
   func run(_ sink: Consumers) throws {
+    duringSetup?()
     if denied { try check(-1, "start capture. Check System Audio Recording access") }
     self.sink = sink
-    duringSetup?()
   }
   func disconnect() -> OSStatus {
     disconnects.withLock { $0 += 1 }

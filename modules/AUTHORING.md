@@ -331,12 +331,16 @@ call fails or the user declines.
   `source` (`"process"`), `pid` and `state`. Replace the displayed text
   on each update because the recognizer revises earlier words.
   **Finish** calls `stopProcessListening()` and waits up to five seconds
-  for the final words. Save the result before starting another take.
+  for the final words. If the recognizer times out, you get the latest
+  text. Save the result before starting another take.
 
-  The state goes from `idle` through `starting` to `listening`. Start can
-  fail if the language is unavailable or access is denied. Check Speech
-  Recognition and System Audio Recording in System Settings. A take ends
-  with `finished`, `failed`, `process-exited` or `output-changed`. After a
+  The state goes from `idle` through `starting` to `listening`. **Caption**
+  can fail if the language is unavailable or access is denied. Check Speech
+  Recognition and System Audio Recording in System Settings. If the tap
+  fails to open while **Finish** is waiting, both calls report the error.
+  Pressing **Finish** again returns the transcript with state `failed`.
+
+  A take ends with `finished`, `failed`, `process-exited` or `output-changed`. After a
   default output change, finish any recording and close the meter before
   starting on the new output. A recognizer can finish on its own. Start
   again for the next utterance.

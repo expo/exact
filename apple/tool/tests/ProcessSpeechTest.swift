@@ -12,7 +12,20 @@ struct ProcessTranscript: Sendable {
   let state: String
 }
 
+extension ProcessInput {
+  var signal: DispatchSourceUserDataAdd { ready }
+}
+
 extension ProcessSpeechModule {
+  var signal: DispatchSourceUserDataAdd { input!.signal }
+  var stopCount: Int { waiting.count }
+  func listen(_ locale: String = "en-US") async throws {
+    _ = try await startProcessListening(
+      context: .init(), args: .init(pid: Double(getppid()), locale: locale))
+  }
+  func stop() -> Task<ProcessTranscript, Error> {
+    Task { try await stopProcessListening(context: .init(), args: .init()) }
+  }
   var task: SFSpeechRecognitionTask? { recognition }
   func changeOutput() {
     var address = outputAddress
@@ -22,7 +35,144 @@ extension ProcessSpeechModule {
 
 extension CheckRecording {
   @MainActor @available(macOS 14.2, *)
+  static func captionSetup() async throws {
+    let module = ProcessSpeechModule()
+    defer { module.destroy() }
+    let tap = TestTap()
+    module.recorder = ProcessRecorder(tap: tap)
+    for (locale, message) in [
+      ("tlh", "On-device speech is unavailable for this locale."),
+      ("en-US", "Allow Speech Recognition in System Settings."),
+    ] {
+      do {
+        try await SFSpeechRecognizer.permission.withValue(.denied) {
+          try await module.listen(locale)
+        }
+        fatalError("Listened without authorization")
+      } catch ModuleCallError.declaredRefusal(let reason) {
+        precondition(reason == message && tap.starts == 0)
+      }
+    }
+    for denied in [true, false] {
+      tap.denied = denied
+      let entered = OSAllocatedUnfairLock(initialState: false)
+      let resume = DispatchSemaphore(value: 0)
+      tap.duringSetup = {
+        entered.withLock { $0 = true }
+        precondition(resume.wait(timeout: .now() + 20) == .success)
+      }
+      let start = Task { try await module.listen() }
+      await wait { entered.withLock { $0 } }
+      let stop = module.stop()
+      await wait { module.stopCount == 1 }
+      resume.signal()
+      if denied {
+        guard case .failure(ModuleCallError.declaredRefusal(let reason)) = await start.result,
+          case .failure(ModuleCallError.declaredRefusal(let other)) = await stop.result
+        else { fatalError("Start and Finish must both report a failed tap") }
+        precondition(reason == other && reason.contains("System Audio Recording"))
+        let last = try await module.stop().value
+        precondition(last.state == "failed")
+      } else {
+        guard case .failure(is CancellationError) = await start.result else { fatalError() }
+        let last = try await stop.value
+        precondition(last.state == "finished")
+      }
+      precondition(tap.stops == tap.starts && module.task == nil)
+    }
+  }
+
+  @MainActor @available(macOS 14.2, *)
+  static func finalWords() async throws {
+    let module = ProcessSpeechModule()
+    defer { module.destroy() }
+    let tap = TestTap()
+    module.recorder = ProcessRecorder(tap: tap)
+    try await module.listen()
+    let take = module.task!
+    let signal = module.signal
+    let first = module.stop()
+    let second = module.stop()
+    await wait { take.request.ended && module.stopCount == 2 }
+    first.cancel()
+    await wait { module.stopCount != 2 }
+    guard case .failure(is CancellationError) = await first.result else { fatalError() }
+    precondition(!take.cancelled, "Another caller is waiting for the final words")
+    second.cancel()
+    await wait { take.cancelled }
+    guard case .failure(is CancellationError) = await second.result else { fatalError() }
+    precondition(signal.isCancelled && tap.stops == 1)
+
+    module.limit = .milliseconds(1)
+    try await module.listen()
+    let next = module.task!
+    take.send(Words(formattedString: "stale", isFinal: true), nil)
+    next.send(Words(formattedString: "last partial"), nil)
+    let stop = module.stop()
+    await wait { next.cancelled }
+    let result = try await stop.value
+    precondition(next.request.ended && result.text == "last partial" && tap.stops == 2)
+  }
+
+  @MainActor @available(macOS 14.2, *)
+  static func threeConsumers() async throws {
+    let pid = Double(getppid())
+    let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!
+    let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1)!
+    buffer.frameLength = 1
+    buffer.floatChannelData![0][0] = 0.5
+    buffer.floatChannelData![1][0] = 0
+    enum Consumer { case meter, file, speech }
+    let orders: [[Consumer]] = [
+      [.file, .meter, .speech], [.file, .speech, .meter],
+      [.speech, .meter, .file], [.meter, .file, .speech],
+    ]
+    for order in orders {
+      let module = ProcessSpeechModule()
+      defer { module.destroy() }
+      let tap = TestTap()
+      module.recorder = ProcessRecorder(tap: tap)
+      _ = try await module.openProcessAudio(context: .init(), args: .init(pid: pid))
+      try await module.listen()
+      _ = try await module.startProcessRecording(context: .init(), args: .init(pid: pid))
+      let task = module.task!
+      for (index, consumer) in order.enumerated() {
+        precondition(tap.starts == 1 && tap.stops == 0)
+        tap.sink!.append(buffer.audioBufferList)
+        if order[index...].contains(.speech) {
+          await wait { task.request.samples.count == index + 1 }
+          precondition(task.request.samples.last == 0.25)
+        }
+        let level = try await module.readProcessAudio(context: .init(), args: .init())
+        if order[index...].contains(.meter) {
+          precondition(level.state == "live" && level.peak == 0.5)
+        } else {
+          precondition(level.state == "closed")
+        }
+        switch consumer {
+        case .meter:
+          _ = try await module.closeProcessAudio(context: .init(), args: .init())
+        case .speech:
+          let stop = module.stop()
+          await wait { task.request.ended }
+          task.send(Words(formattedString: "done", isFinal: true), nil)
+          _ = try await stop.value
+        case .file:
+          let file = try await module.recorder.stop()
+          defer { try? FileManager.default.removeItem(at: file.url) }
+          let saved = try AVAudioFile(forReading: file.url)
+          precondition(saved.length == index + 1)
+        }
+      }
+      precondition(tap.stops == 1)
+    }
+  }
+
+  @MainActor @available(macOS 14.2, *)
   static func captions() async throws {
+    try await captionSetup()
+    try await finalWords()
+    try await threeConsumers()
     let mic = SpeechModule()
     _ = try await mic.startListening(context: .init(), args: .init())
     let local = mic.take!
@@ -52,6 +202,8 @@ extension CheckRecording {
         precondition(!tap.denied)
       } catch ModuleCallError.declaredRefusal(let reason) {
         precondition(tap.denied && reason.contains("System Audio Recording") && tap.stops == 1)
+        let failed = try await module.stop().value
+        precondition(failed.state == "failed")
         module.destroy()
         continue
       }

@@ -61,11 +61,14 @@ struct Words {
   init?(locale: Locale) { if locale.identifier == "tlh" { return nil } }
   let isAvailable = true
   let supportsOnDeviceRecognition = true
+  nonisolated static let permission = TaskLocal<SFSpeechRecognizerAuthorizationStatus>(
+    wrappedValue: .authorized)
   nonisolated static func requestAuthorization(
     _ reply: @escaping (SFSpeechRecognizerAuthorizationStatus) -> Void
   ) {
     nonisolated(unsafe) let reply = reply
-    DispatchQueue.global().async { reply(.authorized) }
+    let answer = permission.get()
+    DispatchQueue.global().async { reply(answer) }
   }
   func recognitionTask(
     with request: SFSpeechAudioBufferRecognitionRequest,

@@ -19,6 +19,8 @@ private final class ProcessInput: ProcessListener, @unchecked Sendable {
     ready.activate()
   }
 
+  deinit { ready.cancel() }
+
   func exited() { exit() }
 
   func configure(_ description: AudioStreamBasicDescription) throws {
@@ -77,8 +79,8 @@ final class ProcessSpeechModule: SystemAudioModule {
   private var ending: String?
   private var finalReceived = false
   private var timeout: Task<Void, Never>?
-  private var waiting = [CheckedContinuation<ProcessTranscript, Error>]()
-  private var failure: Error?
+  private var waiting = [UUID: CheckedContinuation<ProcessTranscript, Error>]()
+  private var teardownError: Error?
 
   private func publish(_ state: String, text: String? = nil) {
     transcript = ProcessTranscript(
@@ -144,17 +146,20 @@ final class ProcessSpeechModule: SystemAudioModule {
         &address, .main, changed), "observe the default output")
     route = changed
     self.input = input
-    failure = nil
+    teardownError = nil
     transcript = ProcessTranscript(source: "process", pid: args.pid, text: "", state: "starting")
     do {
       try await recorder.listen(pid, input)
       try checkLive()
-      guard generation == take, ending == nil else { throw CancellationError() }
+      guard generation == take else { throw CancellationError() }
     } catch {
-      // Stop can retire this start while it waits for the recorder actor.
       try? await recorder.detach(input)
-      if generation == take && ending == nil { finish("failed", error: error) }
+      if generation == take { finish("failed", error: error) }
       throw error
+    }
+    if let ending {
+      detach(input, state: ending)
+      throw CancellationError()
     }
     let request = SFSpeechAudioBufferRecognitionRequest()
     request.requiresOnDeviceRecognition = true
@@ -186,11 +191,20 @@ final class ProcessSpeechModule: SystemAudioModule {
     try checkLive()
     guard input != nil else {
       if starting { generation += 1 }
-      if let failure { throw failure }
+      if let teardownError { throw teardownError }
       return transcript
     }
     end("finished")
-    let result = try await withCheckedThrowingContinuation { waiting.append($0) }
+    let id = UUID()
+    let result = try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { waiting[id] = $0 }
+    } onCancel: {
+      Task { @MainActor in
+        guard let stop = self.waiting.removeValue(forKey: id) else { return }
+        stop.resume(throwing: CancellationError())
+        if self.waiting.isEmpty { self.end("finished", final: true) }
+      }
+    }
     try Task.checkCancellation()
     return result
   }
@@ -206,25 +220,31 @@ final class ProcessSpeechModule: SystemAudioModule {
     if state == "output-changed" || state == "process-exited" {
       publish(state)
     }
+    // During setup, Start must report a refused tap to every pending Stop.
+    if request != nil { detach(input, state: state) }
+  }
+
+  private func detach(_ input: ProcessInput, state: String) {
     let take = generation
     Task {
       do {
         try await recorder.detach(input)
       } catch {
         guard generation == take else { return }
-        failure = error
+        teardownError = error
       }
       guard generation == take else { return }
       if let request {
         input.drain(into: request)
         self.request = nil
         request.endAudio()
+        guard generation == take else { return }
       }
       if finalReceived || recognition == nil {
         finish(state)
       } else {
         timeout = Task {
-          try? await Task.sleep(for: .milliseconds(5000))
+          try? await Task.sleep(for: .seconds(5))
           if generation == take { finish(state) }
         }
       }
@@ -247,10 +267,13 @@ final class ProcessSpeechModule: SystemAudioModule {
     recognition = nil
     ending = nil
     finalReceived = false
-    failure = error ?? failure
     publish(state)
-    for stop in waiting {
-      if let failure { stop.resume(throwing: failure) } else { stop.resume(returning: transcript) }
+    for stop in waiting.values {
+      if let error = error ?? teardownError {
+        stop.resume(throwing: error)
+      } else {
+        stop.resume(returning: transcript)
+      }
     }
     waiting.removeAll()
   }
