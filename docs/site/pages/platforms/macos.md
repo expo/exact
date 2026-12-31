@@ -661,7 +661,7 @@ Run the executable in a built app with these flags to press, type and resize wit
 
 If a flag that starts with `--exact-` is misspelled, the app names the nearest one on stderr and exits with status 1. When it cannot write the report or the picture, or runs with `--exact-background` and cannot open its page, it says why on stderr and exits with status 1.
 
-AppKit can leave a module's native view blank in a page picture, such as a web view that has just loaded. To supply the picture yourself, [override `ExactNativeInstance.snapshot` in the view's Swift class](../../../@main/modules/AUTHORING.md#fit-a-short-html-note-to-the-pane-on-ios-and-macos). Both `--exact-snapshot-png` and the `snapshot` command of the [control socket](#capture-and-measure-a-hidden-window) use it, except with `"scope":"window"`.
+AppKit can leave a module's native view blank in a page picture, such as a web view that has just loaded, and it always leaves out [the video of an `AVPlayerLayer`](../../../@main/modules/AUTHORING.md#show-a-video-in-a-picture-of-a-mac-page). To supply the picture yourself, [override `ExactNativeInstance.snapshot` in the view's Swift class](../../../@main/modules/AUTHORING.md#fit-a-short-html-note-to-the-pane-on-ios-and-macos). Both `--exact-snapshot-png` and the `snapshot` command of the [control socket](#capture-and-measure-a-hidden-window) use it, except with `"scope":"window"`.
 
 The socket asks only the views already mounted. All views together have two seconds to answer. A view that replies with `nil` or misses the deadline keeps AppKit's drawing.
 
@@ -708,7 +708,7 @@ Separate the steps with `;`. The pages of other tabs and the pages under the top
 | `bench-press:<testId>:<count>` | Presses it 1 to 5000 times and times each press. |
 | `wait:<milliseconds>` | Waits for that long. |
 | `wait-for:<testId>:<milliseconds>` | Waits until the element is in sight, for 1 to 60000 milliseconds at most. |
-| `type:<testId>:<text>` | Replaces the text of a field that a person can edit. The text cannot contain `;`. |
+| `type:<testId>:<text>` | Replaces the text of a field that a person can edit. `maxlength` cuts the text, as it cuts a paste. The text cannot contain `;`. |
 | `submit:<testId>` | Submits a field, as Enter does. |
 | `focus:<testId>`, `blur:<testId>` | Moves the focus to the element, or away from the element that has it. |
 | `select:<testId>:<value>`, `range:<testId>:<number>`, `toggle:<testId>` | Changes a menu of options, a slider, or a checkbox or switch. |

@@ -318,6 +318,13 @@ fn bar_setters_follow_each_request() {
             true,
             false,
         ),
+        (
+            with(r#"toolbarPlacement="center""#)
+                .replace("header:", r#"header toolbarPlacement="browser":"#),
+            false,
+            false,
+            true,
+        ),
         (with(r#"toolbarPlacement="overflow""#), false, false, true),
         (
             with(r#"toolbarPlacement="pinned-trailing""#),

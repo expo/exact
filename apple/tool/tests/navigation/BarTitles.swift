@@ -53,6 +53,37 @@ private final class PushNavigation: UINavigationController {
 }
 
 extension ChromeBarItemsMain {
+  static func checkCenter(_ session: SessionView, _ snap: Snapshot, _ bar: UINavigationItem) {
+    snap.store.texts[(UInt64(SceneTable.chrome.rawValue) << 32) | 20] = "Draft"
+    snap.chromeItems[22]?.flags = 1 | 3 << 23
+    snap.chromeItems[23]?.flags = 3 | 3 << 23
+    for mode: UInt32 in [3, 4] {
+      snap.chromes[20]?.title_mode = mode
+      session.applyNavigationChrome(changed: true, coverage: [21])
+      let view = session.navigation[1]!.view!
+      for width: CGFloat in [834, 375, 834] {
+        view.frame.size.width = width
+        view.layoutIfNeeded()
+        check(bar.centerItemGroups.count == 2, "resize dropped a center action")
+      }
+      let center = bar.centerItemGroups.flatMap(\.barButtonItems)
+      check(bar.style == (mode == 3 ? .editor : .browser), "lost navigation style")
+      check(
+        bar.title == "Draft" && center.map(\.title) == ["Undo", "Done"] && !center[1].isEnabled
+          && bar.anchor(for: center[0]) === center[0]
+          && bar.rightBarButtonItems?.compactMap(\.title) == ["Share", "Archive"],
+        "lost center actions")
+      center[0].primaryAction?.performWithSender(nil, target: nil)
+      check(session.pressed.map(\.0) == [22], "center action must fire once")
+      session.pressed.removeAll()
+    }
+    snap.chromes[20]?.title_mode = 0
+    snap.chromeItems[22]?.flags = 1 | 2 << 21
+    snap.chromeItems[23]?.flags = 1
+    session.applyNavigationChrome(changed: true, coverage: [21])
+    check(bar.style == .navigator && bar.centerItemGroups.isEmpty, "stale center actions")
+  }
+
   static func checkRouteChanges(_ session: SessionView, _ snap: Snapshot, _ item: UINavigationItem)
   {
     func projected(_ subtitle: String) -> Bool {

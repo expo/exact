@@ -578,6 +578,27 @@ fn a_swiped_picker_returns_nothing_and_opens_again_as_a_new_visit() {
 }
 
 #[test]
+fn browser_header_takes_precedence_over_a_large_title() {
+    let host = presented(
+        r#"routes nav:
+  home "/"
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header toolbarPlacement="browser":
+            h1 "Library"
+"#,
+    );
+    let (entry, _) = host.scene.entries().into_iter().next().unwrap();
+    assert_eq!(
+        host.scene.row::<Chrome>(entry.node).unwrap().0.title_mode,
+        4
+    );
+}
+
+#[test]
 fn bar_axis_changes_without_replacing_the_action() {
     let mut host = presented(
         r#"routes nav:
@@ -590,13 +611,21 @@ component App:
     main navigationKey=`${top(nav).id}`:
       for e in stack(nav) key=e.id:
         column navigationKey=`${e.id}`:
-          header:
+          header toolbarPlacement="editor":
             h2 "Review"
+            button "Bold" testId="bold" toolbarPlacement="center" press=play
             button "12 of 40" testId="count" press=play toolbarPlacement="pinned-trailing" -exact-bar-axis="horizontal-only" -exact-visibility-priority=(reset ? "standard" : "high")
             button "Archive" testId="archive" disabled=true toolbarPlacement="overflow" press=play
           row role="toolbar" toolbarPlacement="bottom":
             button "Play" testId="play" press=play -exact-bar-axis=(reset ? "automatic" : "vertical-preferred") -exact-visibility-priority="low"
 "#,
+    );
+    let bold = host.node("bold");
+    let item = host.scene.row::<ChromeItem>(bold).unwrap().0;
+    assert_eq!(item.flags >> 23 & 3, 3);
+    assert_eq!(
+        host.scene.row::<Chrome>(item.route).unwrap().0.title_mode,
+        3
     );
     let archive = host.node("archive");
     let flags = host.scene.row::<ChromeItem>(archive).unwrap().0.flags;

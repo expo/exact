@@ -60,6 +60,33 @@ component App:
 }
 
 #[test]
+fn only_an_app_that_resets_clears_the_answers_of_its_guards() {
+    const CLEARS: &str = "row.pending=true;row.failed=false;";
+    for (out, clears) in [("reset", true), ("go", false)] {
+        let source = r#"type Session = { signedIn: bool }
+source load() -> Session:
+  url "https://session.example/now"
+routes nav:
+  home "/" render=client
+    account "/account" render=client:
+      when session.signedIn else redirect login
+    login "/login" render=client
+component App:
+  resource session = load() as shape Session else empty()
+  action out:
+    nav = OUT(nav, "/login")
+  view:
+    button "Sign out" press=out
+"#;
+        let plan = contract::compile(&source.replace("OUT", out)).unwrap();
+        let hooks = std::collections::BTreeMap::from(
+            guarded_turn(&crate::plan::Plan::new(&plan), false, "").unwrap(),
+        );
+        assert_eq!(hooks["/*guard.enforce*/"].contains(CLEARS), clears, "{out}");
+    }
+}
+
+#[test]
 fn host_text_reads_keep_the_route_frame_without_touching_the_cache() {
     let host = include_str!("host-dev.js")
         .split_once("function hostProperty")

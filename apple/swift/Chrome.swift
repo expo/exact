@@ -141,9 +141,16 @@ struct BarGroup: Equatable {
   _: some UINavigationItem, _: (UInt32) -> [(UIBarButtonItem, String)]
 ) -> UInt32 { 0 }
 
+@MainActor @inline(__always) private func usesCustomCenter(_: some UINavigationItem) -> Bool {
+  false
+}
+
 @MainActor @inline(__always) private func centerContains(
   _: some UINavigationItem, _: UIBarButtonItem
 ) -> Bool { false }
+
+@MainActor private func applyHeaderStyle<T>(_: T, _: UInt32) {}
+@MainActor private func installCenterActions<T>(_: T, _: [UIBarButtonItem]) {}
 
 extension UINavigationItem {
   // Read either representation in outside-edge order. Assign only for flat presentation.
@@ -166,7 +173,13 @@ extension UINavigationItem {
   }
 
   func anchor(for item: UIBarButtonItem) -> UIBarButtonItem? {
-    if centerContains(self, item) { return item }
+    if usesCustomCenter(self) {
+      if centerContains(self, item) { return item }
+    } else if barPlacementMask != 0,
+      centerItemGroups.contains(where: { $0.barButtonItems.contains(item) })
+    {
+      return item
+    }
     for group in leadingItemGroups + trailingItemGroups {
       if group.barButtonItems.contains(item) {
         return group.isDisplayingRepresentativeItem ? group.representativeItem : item
@@ -777,6 +790,12 @@ extension SessionView {
       }
     #endif
     let hasHeader = chrome.map { $0.bar != 2 && $0.header != 0 } ?? false
+    // A change of header can release the editor even when the next bar has no items.
+    defer {
+      if !usesCustomCenter(bar) {
+        applyHeaderStyle(bar, hasHeader ? chrome?.title_mode ?? 0 : 0)
+      }
+    }
     let toolbar = bottomToolbar(routeNode, chrome, in: s)
     let projecting = hasHeader || backKey != nil || toolbar != nil
     var rows: [(UInt32, ChromeBarItemKey)] = []
@@ -936,18 +955,19 @@ extension SessionView {
         showToolbar(nav, controller, animated: false)
       }
     }
+    let custom = installBarCustomization(bar) { flag in
+      (sig.leading + sig.trailing).compactMap { key in
+        guard key.flags & flag != 0, let item = makeBarItem(key) else { return nil }
+        return (item, key.spec)
+      }
+    }
     if barPlacementMask != 0 {
       let commands = sig.leading + sig.trailing
       func placed(_ value: UInt32) -> [UIBarButtonItem] {
         commands.compactMap { $0.flags & barPlacementMask == value << 23 ? makeBarItem($0) : nil }
       }
       installBarPlacements(bar, placed(1), placed(2))
-    }
-    let custom = installBarCustomization(bar) { flag in
-      (sig.leading + sig.trailing).compactMap { key in
-        guard key.flags & flag != 0, let item = makeBarItem(key) else { return nil }
-        return (item, key.spec)
-      }
+      if custom == 0 { installCenterActions(bar, placed(3)) }
     }
     func ordinary(_ key: ChromeBarItemKey) -> UIBarButtonItem? {
       key.flags & (barPlacementMask | custom) == 0 ? makeBarItem(key) : nil

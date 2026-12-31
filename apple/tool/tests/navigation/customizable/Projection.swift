@@ -78,6 +78,17 @@ extension ChromeBarItemsMain {
       nav.view.layoutIfNeeded()
       check(bar.anchor(for: printItem) == nil, "absent button still anchors an action")
     }
+    var browser = header
+    browser.title_mode = 4
+    scene.chromeItems[22]?.flags = 1 | 3 << 23
+    scene.chromeItems[23]?.flags = 1
+    host.applyChromeBarItems(page, routeNode: 20, chrome: browser, in: scene)
+    check(
+      bar.style == .browser && bar.customizationIdentifier == nil
+        && bar.centerItemGroups.flatMap(\.barButtonItems).map(\.title) == ["Share"],
+      "browser inherited a customized center")
+    project("editor")
+    check(bar.style == .editor && bar.centerItemGroups.count == 2, "retained a fixed center")
     host.applyChromeBarItems(page, routeNode: 20, chrome: nil, in: scene)
     check(
       bar.centerItemGroups.isEmpty && bar.style == .navigator && bar.customizationIdentifier == nil,

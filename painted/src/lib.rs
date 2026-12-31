@@ -272,6 +272,10 @@ pub struct Part<'a> {
     /// The tops, in order, of other parts that this one shows in their places itself, turned, scaled or
     /// moved. The list has [`POSED`] in the place of each, with its own opacity.
     pub posed: &'a [u32],
+    /// Where the view of each part shows the `backgroundMaterial` of its top: the parts that have one and
+    /// stay in their place on the page. The page around such a part has its shadow, because UIKit's view
+    /// cuts off what is outside of the box. None where no view shows a material.
+    pub materials: Option<&'a [u32]>,
     /// Nodes in order, each with its opacity. Only the scene of a native host says this itself.
     pub faded: &'a [(u32, f32)],
     /// Nodes in order whose opacity can change while the page is shown. They count as translucent where
@@ -410,9 +414,51 @@ impl Accum<'_> {
         })
     }
 
+    /// The shadow of a box that is one of [`Part::materials`].
+    fn shadow_of_view(&mut self, s: &Snapshot, node: u32, mut within: Inside) {
+        let (Some(item), (Some(mut decor), _)) = (s.item(node), decor(s, node)) else {
+            return;
+        };
+        decor.shadows.retain(|shadow| !shadow.inset);
+        if decor.shadows.is_empty() {
+            return;
+        }
+        let (paint, faded) = (s.row::<Paint>(node), self.faded(s, node));
+        let (x, y) = (within.place.0 + item.node.x, within.place.1 + item.node.y);
+        let rectangle = (x, y, item.node.width, item.node.height);
+        if let Some(rest) = inset(s, node, rectangle) {
+            within.cut(node, rest);
+        }
+        self.display.push(Drawing {
+            rectangle,
+            paint: paint.map(|(paint, _)| Paint {
+                node,
+                top_left_x: paint.top_left_x,
+                top_left_y: paint.top_left_y,
+                top_right_x: paint.top_right_x,
+                top_right_y: paint.top_right_y,
+                bottom_right_x: paint.bottom_right_x,
+                bottom_right_y: paint.bottom_right_y,
+                bottom_left_x: paint.bottom_left_x,
+                bottom_left_y: paint.bottom_left_y,
+                ..Paint::default()
+            }),
+            decor: Some(Box::new(Decor {
+                shadows: decor.shadows,
+                ..Decor::default()
+            })),
+            unread: None,
+            clip: within.clip.map_or(Clip::Unclipped, Clip::Rectangle),
+            ..Drawing::apart(node, within.clipper, faded, APART)
+        });
+    }
+
     /// Whether the page draws nothing for the node and what is in it.
-    fn omits(&mut self, s: &Snapshot, node: u32) -> bool {
+    fn omits(&mut self, s: &Snapshot, node: u32, within: Inside) -> bool {
         if self.part.apart.contains(&node) {
+            if self.part.materials.is_some_and(|all| all.contains(&node)) {
+                self.shadow_of_view(s, node, within);
+            }
             // The view of that part fades it by its own opacity.
             let around = self.part.around(s, node).next();
             let faded = around.and_then(|around| self.faded(s, around));
@@ -440,7 +486,7 @@ impl Accum<'_> {
 
     /// Reads the node and what is in it, in the order of painting.
     fn read(&mut self, s: &Snapshot, node: u32, mut within: Inside) -> Result<(), String> {
-        if self.omits(s, node) {
+        if self.omits(s, node, within) {
             return Ok(());
         }
         let item = s.item(node).ok_or("missing node; publish the node")?;
@@ -516,6 +562,16 @@ impl Accum<'_> {
         if let Some(lines) = lines.filter(|lines| !lines.is_empty()) {
             decor.get_or_insert_default().lines = lines;
         }
+        let paint = s.row::<Paint>(node).map(|(r, _)| *r);
+        let paint = match self.part.materials.filter(|_| self.part.top == Some(node)) {
+            None => material(s, node, paint),
+            Some(all) => {
+                if let Some(decor) = decor.as_mut().filter(|_| all.contains(&node)) {
+                    decor.shadows.retain(|shadow| shadow.inset);
+                }
+                paint
+            }
+        };
         if !casts.is_empty() {
             self.casts.insert(node, casts);
         }
@@ -523,7 +579,7 @@ impl Accum<'_> {
         self.display.push(Drawing {
             node,
             rectangle,
-            paint: s.row::<Paint>(node).map(|(r, _)| *r),
+            paint,
             patterns: s.row::<BorderPattern>(node).map_or(0, |(r, _)| {
                 // The bits above the four sides mark the accent colour.
                 r.styles & ((1 << BorderPattern::ACCENT_SHIFT) - 1)
@@ -714,7 +770,6 @@ fn native_effect(s: &Snapshot, part: Part, node: u32) -> Option<&'static str> {
             !own && s.row::<KeyframeAnim>(node).is_some(),
             "an animation",
         ),
-        (s.row::<Material>(node).is_some(), "a material"),
         (
             !own && s.row::<Transform>(node).is_some_and(|(row, _)| moved(row)),
             "a transform",
@@ -732,6 +787,55 @@ fn moved(row: &exact_scene::Transform) -> bool {
     #[cfg(exact_box_transforms)]
     let moved = moved || row.has_list != 0;
     moved
+}
+
+/// What a box shows of its `backgroundMaterial` where no view has it: a colour that lets what is behind it
+/// through, and a thin line around it. A background or a border of its own is drawn instead.
+#[cfg(exact_native)]
+fn material(s: &Snapshot, node: u32, paint: Option<Paint>) -> Option<Paint> {
+    let Some((row, _)) = s.row::<exact_scene::Material>(node) else {
+        return paint;
+    };
+    if roles(s, node).background != 0 {
+        return paint;
+    }
+    let name = (row.material as usize).checked_sub(1);
+    let name = name.and_then(|nth| exact_schema::MATERIALS.get(nth));
+    let Some(known) = name.and_then(|name| exact_schema::material(name)) else {
+        return paint;
+    };
+    let mut paint = paint.unwrap_or(Paint {
+        node,
+        ..Paint::default()
+    });
+    let mut lines = [0x0000_001f, 0xffff_ff2e];
+    let backgrounds = [&mut paint.background_light, &mut paint.background_dark];
+    let tints = [(row.tint_light, known.light), (row.tint_dark, known.dark)];
+    for ((background, (tint, own)), line) in backgrounds.into_iter().zip(tints).zip(&mut lines) {
+        let is_tinted = row.tinted != 0 && tint & 255 != 0;
+        let fill = if is_tinted {
+            tint
+        } else {
+            u32::from_be_bytes(own)
+        };
+        match *background & 255 == 0 && fill & 255 != 0 {
+            true => *background = fill,
+            false => *line = 0,
+        }
+    }
+    if lines != [0; 2] && [paint.top, paint.right, paint.bottom, paint.left] == [0.; 4] {
+        let [light, dark] = lines;
+        (paint.top, paint.top_light, paint.top_dark) = (0.5, light, dark);
+        (paint.right, paint.right_light, paint.right_dark) = (0.5, light, dark);
+        (paint.bottom, paint.bottom_light, paint.bottom_dark) = (0.5, light, dark);
+        (paint.left, paint.left_light, paint.left_dark) = (0.5, light, dark);
+    }
+    Some(paint)
+}
+
+#[cfg(not(exact_native))]
+fn material(_: &Snapshot, _: u32, paint: Option<Paint>) -> Option<Paint> {
+    paint
 }
 
 #[cfg(any(exact_native, exact_box_paint))]

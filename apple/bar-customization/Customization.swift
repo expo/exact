@@ -5,6 +5,10 @@ private var groupKey: UnsafeRawPointer {
   unsafeBitCast(UIBarButtonItemGroup.self, to: UnsafeRawPointer.self)
 }
 
+@MainActor func usesCustomCenter(_ bar: UINavigationItem) -> Bool {
+  objc_getAssociatedObject(bar, groupKey) != nil
+}
+
 @MainActor func centerContains(_ bar: UINavigationItem, _ item: UIBarButtonItem) -> Bool {
   guard let group = item.buttonGroup, !item.isHidden, !group.isHidden,
     bar.centerItemGroups.contains(group),
@@ -27,14 +31,20 @@ private var groupKey: UnsafeRawPointer {
   }
   let current = bar.centerItemGroups
   guard let scope = items.first?.scope else {
-    if current.contains(where: { objc_getAssociatedObject($0, groupKey) != nil }) {
-      bar.centerItemGroups = []
+    if let saved = objc_getAssociatedObject(bar, groupKey) as? Int,
+      let style = UINavigationItem.ItemStyle(rawValue: saved)
+    {
+      bar.centerItemGroups = current.filter { !($0.barButtonItems.first is ProjectedBarButton) }
       bar.customizationIdentifier = nil
-      bar.style = .navigator
+      bar.style = style
+      objc_setAssociatedObject(bar, groupKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
     return 0
   }
 
+  if !usesCustomCenter(bar) {
+    objc_setAssociatedObject(bar, groupKey, bar.style.rawValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  }
   if bar.style != .editor { bar.style = .editor }
   var previous: [String: UIBarButtonItemGroup] = [:]
   if bar.customizationIdentifier == scope {
@@ -44,7 +54,8 @@ private var groupKey: UnsafeRawPointer {
   } else {
     bar.customizationIdentifier = scope
   }
-  let groups = items.map { item in
+  var groups = current.filter { !($0.barButtonItems.first is ProjectedBarButton) }
+  groups += items.map { item in
     if let group = previous[item.key] {
       if group.barButtonItems.first !== item.button { group.barButtonItems = [item.button] }
       return group

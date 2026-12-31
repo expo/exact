@@ -227,15 +227,15 @@ impl ViewFunctions {
     }
 
     pub fn read(&mut self, plan: &Plan, scope: &crate::expr::Scope, expr: &str) -> String {
-        self.read_with(plan, scope, "", expr)
+        self.read_body(plan, scope, "", &format!("return {expr}"))
     }
 
-    pub fn read_with(
+    pub fn read_body(
         &mut self,
         plan: &Plan,
         scope: &crate::expr::Scope,
         flag: &str,
-        expr: &str,
+        body: &str,
     ) -> String {
         let env = environment(plan, scope);
         let params = match env.as_slice() {
@@ -243,7 +243,7 @@ impl ViewFunctions {
             [one] => format!("{one},k"),
             _ => format!("[{}],k", env.join(",")),
         };
-        self.declare(&format!("{params}{flag}"), &format!("return {expr}"))
+        self.declare(&format!("{params}{flag}"), body)
     }
 
     pub fn retained(&mut self) -> &'static str {
