@@ -8,11 +8,12 @@ const reason=error=>String(error?.message??error);
 const decoders=/*decoders*/[].map(address=>{
   let worker,/*embed{*/own,/*}else{*//*}embed*/turn=Promise.resolve();
   const end=()=>{worker?.terminate();worker=null;};
+  /*embed{*/const free=()=>{end();URL.revokeObjectURL(own);};/*}else{*//*}embed*/
   function start(){
     /*embed{*/const url=new URL(address,import.meta.url);
     if(url.origin!==location.origin){
       // A browser starts no worker from another origin, but a worker of the page can import one.
-      // WebKit can read this address after the constructor returns, so it stays.
+      // WebKit can read this address after the constructor returns, so it stays until the app ends.
       own??=URL.createObjectURL(new Blob(['import '+JSON.stringify(url.href)],{type:'text/javascript'}));
       return new Worker(own,{type:'module'});
     }
@@ -46,7 +47,7 @@ const decoders=/*decoders*/[].map(address=>{
     if(data?.error!==undefined)throw Error(data.error);
     return data;
   }
-  return {end,read(asked,signal){
+  return {/*embed{*/free,/*}else{*//*}embed*/read(asked,signal){
     const answer=turn.then(()=>send(asked,signal));
     turn=answer.then(()=>{},()=>{});
     return answer;
@@ -121,7 +122,7 @@ function put(image,{url,picture:{width,height,natural}}){
   if(width<natural.width){
     // These pixels also change with the page's zoom. WebKit does not know them.
     try{boxes.observe(image,{box:'device-pixel-content-box'});}catch{boxes.observe(image);}
-  }
+  }else boxes.unobserve(image);
 }
 async function read(job){
   const {signal}=job,known=job.picture;
@@ -170,7 +171,7 @@ function grow(image){
   const {width,natural}=job.picture,sides=box(image),fit=getComputedStyle(image).objectFit;
   const scales=[sides[0]/natural.width,sides[1]/natural.height];
   const scale=fit==='none'?devicePixelRatio:Math[fit==='contain'||fit==='scale-down'?'min':'max'](...scales);
-  if(width<Math.min(1,scale)*natural.width&&sides.some((side,i)=>side>job.asked[i]))read(job);
+  if(width<Math.min(1,scale)*natural.width&&sides.some((side,i)=>Math.min(8192,side)>job.asked[i]))read(job);
 }
 const boxes=new ResizeObserver(entries=>{for(const {target} of entries)grow(target)});
 function show(image){

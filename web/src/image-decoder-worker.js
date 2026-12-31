@@ -22,9 +22,10 @@ function draw(image, width, height) {
 }
 // Not every browser has to read the order of the bytes, the alpha and the direction of the rows.
 const reads = (async () => {
-  const wanted = [200, 100, 50, 255, 0, 0, 0, 0];
-  const image = await createImageBitmap(bitmap(Uint8ClampedArray.from(wanted), 1, 2));
-  return draw(image, 1, 2).pixels().every((value, i) => value === wanted[i]);
+  const wanted = [200, 100, 50, 255, 200, 100, 50, 128, 0, 0, 0, 0];
+  const image = await createImageBitmap(bitmap(Uint8ClampedArray.from(wanted), 1, 3));
+  // The canvas multiplies a colour by its alpha and rounds it.
+  return draw(image, 1, 3).pixels().every((value, i) => Math.abs(value - wanted[i]) < 3);
 })().catch(() => false);
 async function picture(file, box) {
   const made = await decode(new Uint8Array(await file.arrayBuffer()), box);

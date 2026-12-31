@@ -18,16 +18,15 @@ async function builtin(formats) {
   } catch {}
 }
 
-let own;
+const { href, origin } = new URL('@decoder', import.meta.url);
+// A browser starts no worker from another origin, but a worker of the page can import one.
+// WebKit can read this address after the constructor returns, so it stays.
+const script = origin === location.origin
+  ? href
+  : URL.createObjectURL(new Blob([`import ${JSON.stringify(href)}`], { type: 'text/javascript' }));
 // Every other browser loads the decoder, which reads in a worker.
 function decoder(formats) {
-  const { href, origin } = new URL('@decoder', import.meta.url);
-  if (origin !== location.origin) {
-    // A browser starts no worker from another origin, but a worker of the page can import one.
-    // WebKit can read this address after the constructor returns, so it stays.
-    own ??= URL.createObjectURL(new Blob([`import ${JSON.stringify(href)}`], { type: 'text/javascript' }));
-  }
-  const worker = new Worker(own ?? href, { type: 'module' });
+  const worker = new Worker(script, { type: 'module' });
   let answer, failed;
   const fail = () => {
     failed = Error('The code reader did not load.');
