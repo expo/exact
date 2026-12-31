@@ -14,6 +14,7 @@ import exact.modules.exact_age_range.playFailure
 import kotlin.coroutines.*
 
 fun main() {
+    check(GeneratedLocalCalls().presentation("local/@exact/age-range", "requestPlayAgeSignals") != null)
     val activity = Activity()
     val context = ExactModuleContext(androidContext = activity)
     val fake = activity.manager

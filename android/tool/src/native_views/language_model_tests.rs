@@ -519,7 +519,7 @@ fn write_app(app: &Path, maps: bool, push: bool, keys: Option<&str>) {
     write_packages(app, true, maps, push, keys);
 }
 
-fn write_packages(app: &Path, model: bool, maps: bool, push: bool, keys: Option<&str>) {
+pub(super) fn write_packages(app: &Path, model: bool, maps: bool, push: bool, keys: Option<&str>) {
     write_readers(app, model, maps, push, keys, false);
 }
 

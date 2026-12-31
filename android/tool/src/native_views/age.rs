@@ -1,5 +1,5 @@
 //! Play Age Signals for Android (LLP 1172.008.000 §3.7).
-use super::{language_model, local, push, push::Credentials, vision};
+use super::{language_model, local, maps, push, push::Credentials, vision};
 pub(super) use local::age_range::PACKAGE_ID as ID;
 
 macro_rules! source {
@@ -22,7 +22,8 @@ pub(super) fn project(
     let shared = vision::faces(plan)
         || language_model::provider(plan).is_some()
         || push::used(plan)
-        || matches!(credentials, Some(Credentials::Signal | Credentials::Google));
+        || maps::used(plan)
+        || credentials.is_some();
     let (properties, lock) = if shared {
         ("sharedPlayServices=true", source!("shared.lockfile"))
     } else {

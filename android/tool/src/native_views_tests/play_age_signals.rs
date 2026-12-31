@@ -17,13 +17,25 @@ fn only_link_when_called_and_share_play_services() {
     ) {
         return;
     }
-    let dir = tempfile::tempdir().unwrap();
-    let app = dir.path().join("app");
-    std::fs::create_dir(&app).unwrap();
-    let account = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../modules/packages/passkeys/tests/details");
-    let mut manifest: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(account.join("app.json")).unwrap()).unwrap();
+    for (maps, keys) in [
+        (false, Some("signal")),
+        (false, Some("immediate")),
+        (true, None),
+        (true, Some("immediate")),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        super::language_model::write_packages(&app, false, maps, false, keys);
+        if keys == Some("signal") {
+            check_stage(&app, &dir.path().join("without"), false);
+        }
+        add_age_request(&app);
+        check_stage(&app, &dir.path().join("with"), true);
+    }
+}
+
+fn add_age_request(app: &std::path::Path) {
+    let mut manifest = crate::hybrid_verify::app_config(app).unwrap();
     manifest["packages"]
         .as_array_mut()
         .unwrap()
@@ -33,7 +45,7 @@ fn only_link_when_called_and_share_play_services() {
         .unwrap()
         .push("device.age-range".into());
     std::fs::write(app.join("app.json"), manifest.to_string()).unwrap();
-    let entry = std::fs::read_to_string(account.join("app.contract")).unwrap();
+    let entry = std::fs::read_to_string(app.join("app.contract")).unwrap();
     let with_age = format!(
         r#"use requestPlayAgeSignals, PlayAgeSignals from "@exact/age-range"
 {entry}"#
@@ -47,11 +59,13 @@ fn only_link_when_called_and_share_play_services() {
     )
     .replace("    column:", "    column:\n      button \"Age\" press=ask");
     std::fs::write(app.join("app.contract"), with_age).unwrap();
-    for (fixture, used) in [(&account, false), (&app, true)] {
-        let out = dir.path().join(used.to_string());
-        stage_package(fixture, &out);
-        let jars = std::fs::read_to_string(out.join("ExactLibraries.json")).unwrap();
-        assert_eq!(jars.contains("com.google.android.play:age-signals"), used);
-        assert_eq!(out.join("PlayAge.kt").exists(), used);
-    }
+}
+
+fn check_stage(app: &std::path::Path, out: &std::path::Path, used: bool) {
+    stage_package(app, out);
+    let jars = std::fs::read_to_string(out.join("ExactLibraries.json")).unwrap();
+    assert_eq!(jars.contains("com.google.android.play:age-signals"), used);
+    assert_eq!(out.join("PlayAge.kt").exists(), used);
+    assert!(jars.contains("com.google.android.gms:play-services-tasks"));
+    assert!(!jars.contains("com.google.mlkit:"));
 }

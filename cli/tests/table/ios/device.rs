@@ -235,7 +235,7 @@ fn age_range_checks_are_reads_and_only_a_press_can_request_sharing() {
 }
 
 #[test]
-fn play_age_signals_require_android_and_the_age_grant() {
+fn play_age_signals_require_android_a_press_and_the_age_grant() {
     let manifest = include_str!("../../../../modules/packages/age-range/tests/play/app.json");
     let files = [
         ("app.json", manifest.as_bytes()),
@@ -258,6 +258,18 @@ fn play_age_signals_require_android_and_the_age_grant() {
         out.findings
             .iter()
             .any(|f| f.message.contains("requestPlayAgeSignals") && f.message.contains("Android")),
+        "{:?}",
+        out.findings
+    );
+    let read = br#"use requestPlayAgeSignals, PlayAgeSignals from "@exact/age-range"
+component App:
+  resource answer = requestPlayAgeSignals(mandatoryOnly=true) as shape PlayAgeSignals
+  view:
+    text "Age"
+"#;
+    let (out, _) = run("exact check android", &[files[0], ("app.contract", read)]);
+    assert!(
+        finding(&out, "[contract-module-kind]").is_some(),
         "{:?}",
         out.findings
     );
