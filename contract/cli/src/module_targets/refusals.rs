@@ -429,16 +429,7 @@ pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError
 
 /// The remedy for a call on a host that answers other calls of its package or slice.
 pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Option<String> {
-    use local::clipboard::{CHANGES, HAS_WEB_URL, READ_TEXT, WRITE_HTML, WRITE_URL};
-    if (package, operation, target)
-        == (
-            local::media::PACKAGE_ID,
-            local::media::MUTE_VIDEO,
-            "android",
-        )
-    {
-        return Some(format!("`{operation}` from `{package}` is not available on `android` yet. It works on iOS, macOS and the web. On `android`, `startVideoRecording` records with sound from start to end."));
-    }
+    use local::clipboard::{CHANGES, HAS_WEB_URL};
     if package == local::background::PACKAGE_ID
         && local::background::CALLS.contains(&operation)
         && matches!(target, "macos" | "android" | "linux" | "windows")
@@ -452,24 +443,16 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
         return Some(local::clipboard_items_refusal(target));
     }
     let paste = match target {
-        "windows" => "let a person paste into a text field",
-        "android" | "web" => "always show the button that pastes, and call `readText` from it",
-        "linux" => "follow `clipboardKinds`, which tells whether there is text to paste",
+        "web" => "always show the button that pastes, and call `readText` from it",
+        "android" | "linux" | "windows" => {
+            "follow `clipboardKinds`, which tells whether there is text to paste"
+        }
         // iOS and macOS answer every call.
         _ => return None,
     };
-    let copy = match target {
-        "windows" => "copy the text with `copyText`",
-        _ => "copy the text with `writeText`",
-    };
-    let (hosts, instead) = match (operation, target) {
-        (WRITE_HTML, "android" | "linux" | "web") => return None,
-        (WRITE_URL, "linux" | "web") | (CHANGES, "linux") => return None,
-        (HAS_WEB_URL, _) => ("iOS and macOS", paste),
-        (READ_TEXT, "windows") => ("iOS, macOS, Android, Linux and the web", paste),
-        (WRITE_HTML, _) => ("iOS, macOS, Android, Linux and the web", copy),
-        (WRITE_URL, _) => ("iOS, macOS, Linux and the web", copy),
-        (CHANGES, _) => ("iOS, macOS and Linux", paste),
+    let hosts = match (operation, target) {
+        (HAS_WEB_URL, _) => "iOS and macOS",
+        (CHANGES, "web") => "iOS, macOS, Android, Linux and Windows",
         _ => return None,
     };
     let yet = match target {
@@ -478,7 +461,7 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
         _ => " yet",
     };
     Some(format!(
-        "`{operation}` from `@exact/clipboard` is not available on `{target}`{yet}. It works on {hosts}. On `{target}`, {instead}."
+        "`{operation}` from `@exact/clipboard` is not available on `{target}`{yet}. It works on {hosts}. On `{target}`, {paste}."
     ))
 }
 
@@ -491,8 +474,24 @@ pub(crate) fn option_refusals<'a>(
     let calls = plan.modules.iter().filter_map(move |row| {
         if target == "ios"
             || local::provider_interface(plan.str(row.package)) != CLIPBOARD
-            || !local::passes(plan.str(row.substitute), EXPIRES_IN)
         {
+            return None;
+        }
+        let passed = |option| local::passes(plan.str(row.substitute), option);
+        if target == "windows" {
+            let options = local::CLIPBOARD_OPTIONS
+                .into_iter()
+                .filter(|&option| passed(option))
+                .collect::<Vec<_>>()
+                .join("`, `");
+            if options.is_empty() {
+                return None;
+            }
+            let call = plan.str(row.declared);
+            let name = plan.str(plan.source(row.source).name);
+            return Some((name, format!("Remove `{options}` from `{call}` on Windows. Only copy content that may stay in clipboard history.")));
+        }
+        if !passed(EXPIRES_IN) {
             return None;
         }
         let why = match target {
@@ -554,15 +553,22 @@ pub(crate) fn drag_file_refusals(target: &str, sites: &contract_lower::Sites) ->
         }
         .into()
     };
-    if target == "android" {
-        let message = "`android` does not start drags yet, so `files` in a `DataTransfer` has no effect there. Remove the drag, or use it in an iOS, macOS or Linux entry.";
-        // A component that the app uses twice has two lists in one place.
+    let mut errors = Vec::new();
+    if !matches!(target, "ios" | "macos") {
+        // A component used twice has two lists at one source location.
         let lists = BTreeSet::from_iter(&sites.drag_files);
-        let lists = lists.into_iter();
-        return lists.map(|&span| refusal(span, message.into())).collect();
-    }
-    if !matches!(target, "ios" | "macos" | "linux") {
-        return Vec::new();
+        errors.extend(lists.into_iter().filter_map(|&(span, field)| {
+            let message = match (target, field) {
+                ("linux", Some(key)) => format!("`linux` cannot drag `files` with `{key}`. Remove `{key}` from the Linux entry."),
+                (_, Some(key)) => format!("`{target}` cannot drag `files` with `{key}`. Use this drag only in the iOS and macOS entries."),
+                ("android", None) => "`android` does not start drags yet, so `files` in a `DataTransfer` has no effect there. Remove the drag, or use it in an iOS, macOS or Linux entry.".into(),
+                _ => return None,
+            };
+            Some(refusal(span, message))
+        }));
+        if target != "linux" {
+            return errors;
+        }
     }
     let dragged = |path: &contract_lower::DragPath| {
         let text = path.text.as_str();
@@ -600,16 +606,14 @@ pub(crate) fn drag_file_refusals(target: &str, sites: &contract_lower::Sites) ->
     };
     let refused = sites.drag_paths.iter().filter(|path| !dragged(path));
     let refused: BTreeMap<_, _> = refused.map(|path| (path.span, path)).collect();
-    refused
-        .into_values()
-        .map(|path| {
-            let rest = if path.whole { "" } else { "…" };
-            refusal(
-                path.span,
-                format!("`{target}` cannot drag `{}{rest}`. {works}", path.text),
-            )
-        })
-        .collect()
+    errors.extend(refused.into_values().map(|path| {
+        let rest = if path.whole { "" } else { "…" };
+        refusal(
+            path.span,
+            format!("`{target}` cannot drag `{}{rest}`. {works}", path.text),
+        )
+    }));
+    errors
 }
 
 pub(crate) fn max_zoom_refusal(target: &str, span: Span) -> Option<CompileError> {

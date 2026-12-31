@@ -1913,6 +1913,34 @@ component App:
   For 東京に東京 with a span on each 東 and 京, choose 京 4 to send the
   second 京’s ID to `activated`.
 
+For writing practice, give `hiddenSpans` the span IDs to leave blank.
+Each blank keeps the width of its answer and sends the same ID to
+`activated`. Copy and VoiceOver use `placeholder` once per hidden span
+(default `□`). VoiceOver also gives the span’s position in the action
+name. Choose a placeholder in the learner’s language.
+
+```contract
+derive quiz = [
+  ReadingRun(id="today", base="今日", reading=some("きょう"), spans=[
+    ReadingSpan(id="first", start=0, end=1),
+    ReadingSpan(id="second", start=1, end=2),
+  ]),
+  ReadingRun(id="read", base="読む", reading=none, spans=[
+    ReadingSpan(id="verb", start=0, end=1),
+  ]),
+]
+state blanks: string[] = ["first", "second", "verb"]
+action showFirst:
+  blanks = ["second", "verb"]
+view:
+  column:
+    reading-text runs=quiz revealed=["today"] hiddenSpans=blanks placeholder="空欄" activated=openPart width="100%" min-height=1
+    button "Show first" press=showFirst
+```
+
+Here `きょう` stays over both positions when the first blank becomes 今.
+Only 読 has a span in 読む, so む stays visible.
+
 Keep each character in one run, including any combining marks.
 Split a word where its reading ends. For 食べる, put 食 with the reading
 た in one run and べる in the next. A valid change to `runs` replaces the
@@ -2702,7 +2730,9 @@ must be listed. An import used only for its type brings in no provider.
   Android. Give each command target a literal `id`. Call
   `meter-view.focus(target="first")` from an action after mounting
   `meter-view id="first" label="Meter" height=60`. The view owns cleanup.
-  Commands targeting a hidden or retired instance can fail.
+  Commands targeting a hidden or retired instance can fail. On Android, a
+  command fails while its view is scrolled off the screen or covered, and
+  `adb logcat -s Exact:W` shows `View command target is gone`.
 - On iOS, macOS, Android, Linux and the web, a command can answer its caller.
   Declare the type before `once`, as in `command undo() -> UndoResult once`,
   and [send it to a mutation](#get-the-answer-of-a-view-command). On tvOS, send
@@ -5843,6 +5873,9 @@ Explicit width and height work across hosts. When its preferred size
 changes, a widget can call `events.intrinsicSize(width, height)` on Android,
 with positive dimensions in dp, or `events.intrinsicSize(size)` on iOS and
 macOS, with a `CGSize` in points. The host ignores stale mount updates.
+A widget can report a size from its constructor on, in Swift after
+`super.init(events: events)`, until `destroy()`. Of the sizes that it reports
+while the host creates it, the host uses the last, once the widget is in place.
 
 A widget that reports no size and gets none is 0 high on the native hosts, so
 nothing shows. To fill the space that is left with `flex=1`, give the `column`

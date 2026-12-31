@@ -3739,7 +3739,16 @@
         "ios": {
           "$ref": "#/$defs/codeHostOverride"
         },
+        "watchos": {
+          "$ref": "#/$defs/codeHostOverride"
+        },
         "android": {
+          "$ref": "#/$defs/codeHostOverride"
+        },
+        "linux": {
+          "$ref": "#/$defs/codeHostOverride"
+        },
+        "windows": {
           "$ref": "#/$defs/codeHostOverride"
         },
         "web": {

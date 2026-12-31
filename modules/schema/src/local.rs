@@ -774,7 +774,7 @@ pub fn reminds_with(plan: &exact_plan::Plan, option: &str) -> bool {
 }
 
 pub const PUSH_MESSAGE_REFUSAL: &str =
-    "Remove pushmessage or build a standalone iOS app with one window to receive silent pushes.";
+    "Remove pushmessage or build a standalone iOS app with one window to handle silent pushes and push button replies.";
 pub const PUSH_MESSAGE: &str = "pushmessage";
 pub const NOTIFICATION_CLICK: &str = "notificationclick";
 
@@ -1042,14 +1042,17 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         (bluetooth::PACKAGE_ID, "core", _) | (sensors::PACKAGE_ID, "core", sensors::HINGE) => {
             matches!(target, "ios" | "android")
         }
-        (media::PACKAGE_ID, media::VIDEO, media::MUTE_VIDEO) => matches!(target, "ios" | "macos"),
         (language_model::PACKAGE_ID, language_model::DOWNLOAD, _)
         | (media::PACKAGE_ID, media::STILL, media::STILL_PHOTO) => target == "android",
         (media::PACKAGE_ID, media::CAMERA, media::PHOTO) => {
             matches!(target, "ios" | "android")
         }
         (media::PACKAGE_ID, media::AUDIO, media::START | media::STOP | media::LEVEL)
-        | (media::PACKAGE_ID, media::VIDEO, media::START_VIDEO | media::STOP_VIDEO)
+        | (
+            media::PACKAGE_ID,
+            media::VIDEO,
+            media::START_VIDEO | media::STOP_VIDEO | media::MUTE_VIDEO,
+        )
         | (media::PACKAGE_ID, media::PLAYBACK, media::PLAYBACK_LEVEL)
         | (browser::PACKAGE_ID, browser::CORE, browser::OPEN)
         | (device::PACKAGE_ID, device::CORE, _)
@@ -1069,21 +1072,17 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         | (location::PACKAGE_ID, location::CORE, location::POSITION | location::PERMISSION) => {
             matches!(target, "ios" | "android")
         }
-        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::READ_TEXT | clipboard::WRITE_PNG) => {
+        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_PNG) => {
             matches!(target, "ios" | "macos" | "android" | "linux")
         }
         (device::PACKAGE_ID, device::PIN, device::REQUEST_PIN_WIDGET) => target == "android",
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_TEXT) => {
             matches!(target, "ios" | "macos" | "android")
         }
-        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_HTML) => {
-            matches!(target, "ios" | "macos" | "android" | "linux")
-        }
         (clipboard::PACKAGE_ID, clipboard::LINK, clipboard::WRITE_URL)
-        | (clipboard::PACKAGE_ID, clipboard::KINDS, clipboard::CHANGES) => {
-            matches!(target, "ios" | "macos" | "linux")
-        }
-        (clipboard::PACKAGE_ID, clipboard::IMAGE, clipboard::WRITE_IMAGE)
+        | (clipboard::PACKAGE_ID, clipboard::KINDS, clipboard::CHANGES)
+        | (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::READ_TEXT | clipboard::WRITE_HTML)
+        | (clipboard::PACKAGE_ID, clipboard::IMAGE, clipboard::WRITE_IMAGE)
         | (clipboard::PACKAGE_ID, clipboard::PASTE, clipboard::READ_IMAGE) => {
             matches!(target, "ios" | "macos" | "android" | "linux" | "windows")
         }

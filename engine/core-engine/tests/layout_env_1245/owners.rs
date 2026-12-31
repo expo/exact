@@ -323,7 +323,8 @@ component App
             view aspect-ratio="1" testId="square"
         view padding-left="var(--exact-safe-area-inset-left, 0px)" testId="padded"
           text "wwww wwww wwww wwww wwww wwww wwww wwww wwww wwww wwww wwww wwww wwww" testId="words"
-      view position="absolute" top="var(--exact-safe-area-inset-top, 0px)"
+      view position="absolute" top=0
+        view position="relative" top="var(--exact-safe-area-inset-top, 0px)"
 "#,
     );
     let sample = |width, left, top| {
@@ -386,7 +387,8 @@ component App
           text "wwww"
       view padding-left="var(--exact-safe-area-inset-left, 0px)" testId="padded"
         text "wwww wwww wwww wwww"
-      view position="absolute" top="var(--exact-safe-area-inset-top, 0px)"
+      view position="absolute" top=0
+        view position="relative" top="var(--exact-safe-area-inset-top, 0px)"
       button "Change" testId="change" position="absolute" press=change
 "#,
     );

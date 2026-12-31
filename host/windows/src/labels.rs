@@ -693,7 +693,19 @@ impl Labels {
             return Ok(None);
         }
         unsafe {
-            let edges = layout.GetOverhangMetrics()?;
+            let mut edges = layout.GetOverhangMetrics()?;
+            // DirectWrite excludes decorations from glyph ink. Include the text
+            // bounds before scaling so the raster margin stays in device pixels.
+            if face.decoration != 0 || label.runs.iter().any(|run| run.decoration != 0) {
+                let mut text = DWRITE_TEXT_METRICS::default();
+                layout.GetMetrics(&mut text)?;
+                edges.top = edges.top.max(-text.top);
+                edges.left = edges.left.max(-text.left);
+                edges.bottom = edges.bottom.max(text.top + text.height - text.layoutHeight);
+                edges.right = edges
+                    .right
+                    .max(text.left + text.widthIncludingTrailingWhitespace - text.layoutWidth);
+            }
             let edge = |v: f32| -(v.ceil() as i32) - 2;
             let ink = rect.inset([
                 edge(edges.top * sy + above),

@@ -22,17 +22,8 @@ pub(super) fn mutation_tables(plan: &Plan, js: &mut String) {
     js.push_str("];");
 }
 
-/// The row writer's care for split dividers and for nodes that retire.
-pub(super) fn retained_rows(
-    plan: &Plan,
-    dom: &mut String,
-    row_hooks: &RowHooks,
-    split: bool,
-    retire: bool,
-) -> Checked<()> {
-    if split && crate::routes::split::has_resizable(plan) {
-        crate::routes::split::keep_rails(dom, crate::viewport_list::enabled(plan))?;
-    }
+/// A button can first acquire a press when the window reuses its row.
+pub(super) fn press_door(dom: &mut String, row_hooks: &RowHooks, retire: bool) -> Checked<()> {
     let shared_door = row_hooks.text_input && row_hooks.control_dispatch == Some(true);
     if shared_door {
         dom.patch(
@@ -45,6 +36,21 @@ pub(super) fn retained_rows(
             "r.contains(node)&&!node._retired&&node._press?",
         )?;
     }
+    Ok(())
+}
+
+/// The row writer's care for split dividers and for nodes that retire.
+pub(super) fn retained_rows(
+    plan: &Plan,
+    dom: &mut String,
+    row_hooks: &RowHooks,
+    split: bool,
+    retire: bool,
+) -> Checked<()> {
+    if split && crate::routes::split::has_resizable(plan) {
+        crate::routes::split::keep_rails(dom, crate::viewport_list::enabled(plan))?;
+    }
+    press_door(dom, row_hooks, retire)?;
     if retire {
         let anchor = "if(row.text!==undefined){";
         let drop_child = row_hooks.drop_child();

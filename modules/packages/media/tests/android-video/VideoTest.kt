@@ -62,9 +62,9 @@ private fun choices() {
     )) same(nearest(offered, 30.0, asked)?.second, size, "the size for $asked")
 }
 
-private class Clip(val width: Long?, val height: Long?, val rate: Double?, val bytes: Long?, val path: String?, val lasts: Long)
+internal class Clip(val width: Long?, val height: Long?, val rate: Double?, val bytes: Long?, val path: String?, val lasts: Long)
 
-private class App {
+internal class App {
     val activity = Activity()
     val context = ExactModuleContext(androidContext = activity)
     val calls = GeneratedLocalCalls()

@@ -1,5 +1,6 @@
 //! What the window last presented on the private desktop.
-use exact_session::cli::web_test::Problem;
+use contract_syntax::Step;
+use exact_session::cli::{web_test::Problem, WindowsInput};
 use serde::Deserialize;
 use std::{
     fs, io,
@@ -13,6 +14,11 @@ type Edges = [i32; 4];
 #[derive(Clone, Deserialize)]
 pub(super) struct Target {
     id: String,
+    pub node: u32,
+    pub focused: bool,
+    pub disabled: bool,
+    pub editable: bool,
+    canvas: bool,
     point: (i32, i32),
     pub text: String,
     /// The box of each fragment, and the part of it that the page shows.
@@ -31,10 +37,11 @@ enum Cover {
 #[derive(Clone, Deserialize)]
 pub(super) struct Frame {
     pub window: usize,
-    /// None after the window discarded a tap.
-    pub buttons: Option<usize>,
+    /// Number of input transitions presented, or None if the window discarded one.
+    pub delivered: Option<usize>,
     /// The message that asks for a still window, and the request that the window now answers.
     pub hold: u32,
+    pub keyboard: u32,
     pub held: Option<usize>,
     /// Another number once the page has changed or has a message for the window about a field.
     pub version: u64,
@@ -65,6 +72,166 @@ pub(super) fn point(targets: &[Target], id: &str) -> Result<(i32, i32), String> 
         return Err(format!("{id:?} is outside the pointer range."));
     }
     Ok((x, y))
+}
+
+/// Only typing can acquire focus. An explicit key press must find it there.
+pub(super) fn ready(
+    frame: &Frame,
+    id: &str,
+    input: &WindowsInput<'_>,
+    tapped: bool,
+) -> Result<bool, String> {
+    let t = target(&frame.targets, id)?;
+    if let WindowsInput::Drag(Step::Drag { from, to, .. }) = input {
+        place(frame, id, *from)?;
+        if let Some((name, offset)) = to {
+            place(frame, name, *offset)?;
+        }
+    }
+    if t.canvas && matches!(input, WindowsInput::Type(_, true)) {
+        return Err(format!(
+            "Omit `append` for {id:?}. A canvas receives text at its cursor."
+        ));
+    }
+    let edit = matches!(input, WindowsInput::Type(..));
+    let key = matches!(input, WindowsInput::Key { phase, .. } if *phase != Some("up"));
+    if (edit || key) && t.disabled {
+        return Err(format!("{id:?} is disabled."));
+    }
+    if edit && !t.editable {
+        return Err(format!(
+            "Use a writable field or a canvas with inputmode=\"text\" for {id:?}."
+        ));
+    }
+    if !t.focused && (key || tapped) {
+        return Err(format!("{id:?} does not have keyboard focus."));
+    }
+    Ok(edit && !t.focused)
+}
+
+/// Each transition waits for a presentation before the next one can be sent.
+#[derive(Debug, PartialEq)]
+pub(super) enum Event<'a> {
+    Down(isize),
+    Move(isize),
+    Up(isize),
+    Edit(u32, &'a str, bool),
+    Key(u32, isize),
+}
+
+fn packed(x: i32, y: i32) -> isize {
+    (x & 0xffff | y << 16) as isize
+}
+
+type Point = (f64, f64);
+
+fn place(frame: &Frame, id: &str, at: Option<Point>) -> Result<Point, String> {
+    let Some((x, y)) = at else {
+        let (x, y) = point(&frame.targets, id)?;
+        return Ok((x.into(), y.into()));
+    };
+    let target = target(&frame.targets, id)?;
+    let Some(&([left, top, ..], [l, t, r, b])) = target.boxes.first() else {
+        return Err(format!("No visible box for {id:?}."));
+    };
+    let (x, y) = (x + f64::from(left), y + f64::from(top));
+    if !(f64::from(l)..f64::from(r)).contains(&x) || !(f64::from(t)..f64::from(b)).contains(&y) {
+        return Err(format!("Choose a visible point inside {id:?}."));
+    }
+    Ok((x * f64::from(frame.scale.0), y * f64::from(frame.scale.1)))
+}
+
+fn position((x, y): Point) -> Result<isize, Problem> {
+    let valid = |n: f64| (-32768. ..=32767.).contains(&n.round());
+    if !valid(x) || !valid(y) {
+        return Err(Problem::Failed(
+            "The drag leaves the Windows pointer range.".into(),
+        ));
+    }
+    Ok(packed(x.round() as i32, y.round() as i32))
+}
+
+pub(super) fn drive<'a>(
+    frame: &Frame,
+    id: &str,
+    input: WindowsInput<'a>,
+    mut send: impl FnMut(Event<'a>) -> Result<(), Problem>,
+) -> Result<(), Problem> {
+    let t = target(&frame.targets, id).map_err(Problem::Failed)?;
+    let pause = |ms: Option<f64>| {
+        if let Some(ms) = ms {
+            std::thread::sleep(Duration::from_secs_f64(ms / 1000.));
+        }
+    };
+    match input {
+        WindowsInput::Tap => {
+            let (x, y) = point(&frame.targets, id).map_err(Problem::Failed)?;
+            send(Event::Down(packed(x, y)))?;
+            send(Event::Up(packed(x, y)))
+        }
+        WindowsInput::Type(text, append) => send(Event::Edit(t.node, text, append)),
+        WindowsInput::Key {
+            code,
+            phase,
+            duration,
+        } => {
+            let key = code as isize;
+            if phase != Some("up") {
+                send(Event::Key(t.node, key))?;
+                pause(duration);
+            }
+            if phase != Some("down") {
+                send(Event::Key(t.node, -key))?;
+            }
+            Ok(())
+        }
+        WindowsInput::Drag(Step::Drag {
+            from,
+            to,
+            dx,
+            dy,
+            press,
+            over,
+            hold,
+            path,
+            ..
+        }) => {
+            let mut at = place(frame, id, *from).map_err(Problem::Failed)?;
+            let mut moves = Vec::new();
+            let legs = std::iter::once((*dx, *dy, *over, *hold))
+                .chain(path.iter().map(|leg| (leg.dx, leg.dy, leg.over, leg.hold)));
+            let mut end = at;
+            for (index, (dx, dy, over, hold)) in legs.enumerate() {
+                end = if let Some((name, offset)) = to.as_ref().filter(|_| index == 0) {
+                    place(frame, name, *offset).map_err(Problem::Failed)?
+                } else {
+                    (
+                        end.0 + dx * f64::from(frame.scale.0),
+                        end.1 + dy * f64::from(frame.scale.1),
+                    )
+                };
+                position(end)?;
+                moves.push((end, over.unwrap_or(0.), hold));
+            }
+            send(Event::Down(position(at)?))?;
+            pause(*press);
+            for (next, ms, hold) in moves {
+                let start = Instant::now();
+                let count = (ms / 16.).ceil().max(1.) as u32;
+                for i in 1..=count {
+                    let part = f64::from(i) / f64::from(count);
+                    let due = Duration::from_secs_f64(ms * part / 1000.);
+                    std::thread::sleep(due.saturating_sub(start.elapsed()));
+                    let xy = (at.0 + part * (next.0 - at.0), at.1 + part * (next.1 - at.1));
+                    send(Event::Move(position(xy)?))?;
+                }
+                pause(hold);
+                at = next;
+            }
+            send(Event::Up(position(at)?))
+        }
+        WindowsInput::Drag(_) => unreachable!("only admitted drags"),
+    }
 }
 
 /// A part of the client area, in physical pixels.
@@ -215,10 +382,10 @@ mod tests {
 
     fn frame(change: impl FnOnce(&mut serde_json::Value)) -> Frame {
         let mut frame = serde_json::json!({
-            "window": 1, "buttons": 0, "hold": 2, "held": null, "version": 3, "bitmap": true,
+            "window": 1, "delivered": 0, "hold": 2, "keyboard": 4, "held": null, "version": 3, "bitmap": true,
             "scale": [1.0, 1.0],
             "targets": [{
-                "id": "meter", "point": [184, 64], "text": "",
+                "id": "meter", "node": 42, "focused": true, "disabled": false, "editable": true, "canvas": true, "point": [184, 64], "text": "",
                 "boxes": [[[24, 40, 344, 88], [24, 40, 344, 88]]],
             }],
             "passwords": [],
@@ -232,6 +399,11 @@ mod tests {
     fn only_one_painted_target_in_pointer_range_can_receive_a_tap() {
         let row = |x, y| Target {
             id: "meter".into(),
+            node: 42,
+            focused: false,
+            disabled: false,
+            editable: false,
+            canvas: false,
             point: (x, y),
             text: String::new(),
             boxes: Vec::new(),
@@ -243,6 +415,116 @@ mod tests {
         for bad in [row(-1, 0), row(0, 32768)] {
             assert!(point(&[bad], "meter").unwrap_err().contains("range"));
         }
+    }
+
+    #[test]
+    fn typing_acquires_focus_once_and_a_shortcut_never_moves_it() {
+        let type_text = WindowsInput::Type("ink", false);
+        let key = WindowsInput::Key {
+            code: 13,
+            phase: None,
+            duration: None,
+        };
+        let unfocused = frame(|f| f["targets"][0]["focused"] = false.into());
+        assert_eq!(ready(&unfocused, "meter", &type_text, false), Ok(true));
+        assert!(ready(&unfocused, "meter", &type_text, true).is_err());
+        assert!(ready(&unfocused, "meter", &key, false).is_err());
+        assert!(
+            ready(&unfocused, "meter", &WindowsInput::Type("ink", true), false)
+                .unwrap_err()
+                .contains("append")
+        );
+        for (name, value) in [("disabled", true), ("editable", false)] {
+            let refused = frame(|f| f["targets"][0][name] = value.into());
+            assert!(ready(&refused, "meter", &type_text, false).is_err());
+        }
+    }
+
+    #[test]
+    fn a_drag_waits_until_both_ends_are_visible_in_one_frame() {
+        let file = contract_syntax::parse(
+            r#"test "drop":
+  tap "meter" drag to "bin" from 12 16
+"#,
+        )
+        .unwrap();
+        let drag = WindowsInput::Drag(&file.tests[0].steps[0]);
+        let mut shown = frame(|_| ());
+        assert!(ready(&shown, "meter", &drag, false)
+            .unwrap_err()
+            .contains("bin"));
+        let mut bin = shown.targets[0].clone();
+        bin.id = "bin".into();
+        bin.node += 1;
+        bin.point = (80, 96);
+        shown.targets.push(bin);
+        let boxes = std::mem::take(&mut shown.targets[0].boxes);
+        assert!(ready(&shown, "meter", &drag, false).is_err());
+        shown.targets[0].boxes = boxes;
+        shown.targets[0].boxes[0].1[0] = 37;
+        assert!(ready(&shown, "meter", &drag, false)
+            .unwrap_err()
+            .contains("meter"));
+        shown.targets[0].boxes[0].1[0] = 36;
+        assert_eq!(ready(&shown, "meter", &drag, false), Ok(false));
+        let mut events = Vec::new();
+        assert!(drive(&shown, "meter", drag, |event| {
+            events.push(event);
+            Ok(())
+        })
+        .is_ok());
+        assert_eq!(events.last(), Some(&Event::Up(packed(80, 96))));
+    }
+
+    #[test]
+    fn the_window_receives_each_transition_in_order() {
+        let frame = frame(|f| f["scale"] = serde_json::json!([1.5, 1.5]));
+        let file = contract_syntax::parse(
+            r#"test "crop":
+  tap "meter" drag 24 -8 from 12 16 mouse
+  tap "meter" drag 10 0 from 350 0
+"#,
+        )
+        .unwrap();
+        let drag = |i: usize| WindowsInput::Drag(&file.tests[0].steps[i]);
+        let mut events = Vec::new();
+        for input in [
+            WindowsInput::Type("手", false),
+            WindowsInput::Key {
+                code: 13,
+                phase: None,
+                duration: None,
+            },
+            drag(0),
+        ] {
+            assert!(drive(&frame, "meter", input, |event| {
+                events.push(event);
+                Ok(())
+            })
+            .is_ok());
+        }
+        assert_eq!(
+            events,
+            [
+                Event::Edit(42, "手", false),
+                Event::Key(42, 13),
+                Event::Key(42, -13),
+                Event::Down(54 + (84 << 16)),
+                Event::Move(90 + (72 << 16)),
+                Event::Up(90 + (72 << 16)),
+            ]
+        );
+        assert!(drive(&frame, "meter", drag(1), |_| panic!("pressed outside")).is_err());
+        let mut sent = 0;
+        let result = drive(&frame, "meter", drag(0), |event| {
+            sent += 1;
+            match event {
+                Event::Move(_) => Err(Problem::Incomplete("no frame".into())),
+                _ => Ok(()),
+            }
+        });
+        assert!(result.is_err());
+        assert_eq!(sent, 2);
     }
 
     /// The crop of a case, or `drawing`, or why there is none.
