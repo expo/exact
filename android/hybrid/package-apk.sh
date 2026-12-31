@@ -181,6 +181,15 @@ if [ "$app_code_dev" = 1 ]; then set -- "$@" --debug-mode; fi
 host_tool exact-android-tool check-hybrid-entries "$stage/unsigned.apk"
 "$build_tools/zipalign" -f -P 16 4 "$stage/unsigned.apk" "$stage/aligned.apk"
 
+# Another build can write the same key at this moment. The first one stays.
+share_key() {
+    mkdir -p "$(dirname -- "$2")"
+    copy=$(mktemp "$2.XXXXXX")
+    cp "$1" "$copy"
+    mv -n "$copy" "$2" 2>/dev/null || true
+    rm -f "$copy"
+}
+
 keystore="$storage/debug.keystore"
 key_alias=exact
 store_pass=pass:android
@@ -190,11 +199,18 @@ if [ "$own_key" = 1 ]; then
     key_alias=$EXACT_STORE_ALIAS
     store_pass=env:EXACT_STORE_PASSWORD
     key_pass=env:EXACT_KEY_PASSWORD
-elif [ ! -f "$keystore" ]; then
-    keytool -genkeypair -v -keystore "$stage/debug.keystore" -storepass android -keypass android \
-        -alias exact -keyalg RSA -keysize 2048 -validity 10000 \
-        -dname "CN=Exact,O=Exact,C=US" >/dev/null 2>&1
-    mv -n "$stage/debug.keystore" "$keystore" 2>/dev/null || true
+else
+    # Android refuses an update that another key signed, so every checkout takes the same test key.
+    # A checkout that already has a key keeps it, because apps that it signed are installed.
+    shared="${XDG_CACHE_HOME:-$HOME/.cache}/exact/android/debug.keystore"
+    if [ ! -f "$keystore" ] && [ ! -f "$shared" ]; then
+        keytool -genkeypair -v -keystore "$stage/debug.keystore" -storepass android -keypass android \
+            -alias exact -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Exact,O=Exact,C=US" >/dev/null 2>&1
+        share_key "$stage/debug.keystore" "$shared"
+    fi
+    [ -f "$shared" ] || share_key "$keystore" "$shared"
+    [ -f "$keystore" ] || share_key "$shared" "$keystore"
 fi
 
 echo "[5/6] Signing staged APK (v2/v3 only)..." >&3

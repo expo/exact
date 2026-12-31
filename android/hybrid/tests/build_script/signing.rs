@@ -5,7 +5,7 @@ fn an_apk_is_signed_with_the_key_of_the_app_unless_it_is_a_development_build() {
     let start = checks.find("require_signing_key() {").unwrap();
     let (check, _) = checks[start..].split_once("require_ndk()").unwrap();
     let package = include_str!("../../package-apk.sh");
-    let start = package.find("keystore=\"$storage").unwrap();
+    let start = package.find("share_key() {").unwrap();
     let (sign, _) = package[start..].split_once("echo \"[6/6]").unwrap();
     let probe = format!(
         r#"set -eu
@@ -38,6 +38,7 @@ echo compiling
         let output = std::process::Command::new("/bin/sh")
             .args(["-c", &probe, "sh", development, play])
             .arg(dir.path())
+            .env("XDG_CACHE_HOME", dir.path().join("cache"))
             .env_remove("EXACT_STORE_KEYSTORE")
             .env_remove("EXACT_STORE_ALIAS")
             .env_remove("EXACT_STORE_PASSWORD")
@@ -99,4 +100,48 @@ echo compiling
             "{text}"
         );
     }
+}
+
+/// Android refuses an update that another key signed, and a clone or worktree is only a folder.
+#[cfg(unix)]
+#[test]
+fn a_new_checkout_signs_with_the_test_key_of_the_first_one() {
+    use std::os::unix::fs::PermissionsExt;
+    let package = include_str!("../../package-apk.sh");
+    let start = package.find("share_key() {").unwrap();
+    let (sign, _) = package[start..].split_once("echo \"[5/6]").unwrap();
+    let probe = format!("set -eu\nown_key=0 stage=$1/stage storage=$1\nPATH=\"$2:$PATH\"\n{sign}");
+    let dir = tempfile::tempdir().unwrap();
+    let keytool = dir.path().join("keytool");
+    // Each key that it makes is another one.
+    let made = r#"#!/bin/sh
+while [ "$1" != -keystore ]; do shift; done
+echo made >> "$(dirname "$0")/count"
+cat "$(dirname "$0")/count" > "$2"
+"#;
+    std::fs::write(&keytool, made).unwrap();
+    std::fs::set_permissions(&keytool, PermissionsExt::from_mode(0o755)).unwrap();
+    let key = |home: &str, checkout: &str| {
+        let checkout = dir.path().join(checkout);
+        std::fs::create_dir_all(checkout.join("stage")).unwrap();
+        let output = std::process::Command::new("/bin/sh")
+            .args(["-c", &probe, "sh"])
+            .args([&checkout, dir.path()])
+            .env("XDG_CACHE_HOME", dir.path().join(home))
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stderr}");
+        std::fs::read_to_string(checkout.join("debug.keystore")).unwrap()
+    };
+    assert_eq!(key("home", "first"), "made\n");
+    assert_eq!(key("home", "second"), "made\n");
+    // A checkout from before the shared key keeps its own, which becomes the shared one.
+    let old = dir.path().join("old");
+    std::fs::create_dir(&old).unwrap();
+    std::fs::write(old.join("debug.keystore"), "old").unwrap();
+    assert_eq!(key("home", "old"), "old");
+    assert_eq!(key("home", "third"), "made\n");
+    assert_eq!(key("other", "old"), "old");
+    assert_eq!(key("other", "fourth"), "old");
 }
