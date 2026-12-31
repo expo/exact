@@ -675,6 +675,19 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
                 && modifiers() == Held::default()
                 && resident::escape(&port.targets.look, hwnd, msg.lParam & (1 << 30) != 0) => {}
             _ => {
+                #[cfg(all(feature = "authored-tests", feature = "forms"))]
+                if msg.hwnd == hwnd
+                    && matches!(msg.message, WM_LBUTTONDOWN | WM_MOUSEMOVE | WM_LBUTTONUP)
+                {
+                    if let Some(sent) = port.children.forms.as_ref().and_then(|editor| {
+                        editor.test_pointer(&port, msg.message, msg.wParam, msg.lParam)
+                    }) {
+                        if let Err(e) = sent {
+                            break Err(e.to_string());
+                        }
+                        continue;
+                    }
+                }
                 #[cfg(feature = "fields")]
                 match port.field_key(&msg) {
                     Ok(true) => continue,

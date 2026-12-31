@@ -234,7 +234,7 @@ pub(super) fn engine<C: crate::Sources>(
             done.recv().map_err(|_| "presenter stopped")?
         };
         #[cfg(feature = "authored-tests")]
-        let (mut delivered, mut hold) = (Some(0), None);
+        let (mut delivered, mut hold, mut dragging) = (Some(0), None, false);
         let mut input = targets.capture(Input::Tick);
         let mut pending = None;
         let mut minimized = false;
@@ -340,13 +340,8 @@ pub(super) fn engine<C: crate::Sources>(
                 player.expose();
             }
             #[cfg(feature = "authored-tests")]
-            if observations::pointer(&input.input) {
-                let accepted = display.view.accept_for::<C>(&input);
-                delivered = if accepted.as_ref().is_some_and(observations::pointer) {
-                    delivered.map(|n| n + 1)
-                } else {
-                    None
-                };
+            {
+                delivered = crate::authored::observe(&display, &input, delivered, &mut dragging);
             }
             let running = if cfg!(feature = "quads") {
                 let animation = app.animation.as_mut().map(|a| (a, start.elapsed()));

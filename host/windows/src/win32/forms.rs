@@ -247,6 +247,31 @@ impl Editor {
         }))
     }
 
+    /// The driver posts to the parent even when the editor holds the mouse.
+    /// Dispatch once to the child and count the presentation after its handlers return.
+    #[cfg(feature = "authored-tests")]
+    pub unsafe fn test_pointer(
+        &self,
+        port: &Port,
+        msg: u32,
+        w: usize,
+        l: isize,
+    ) -> Option<Result<()>> {
+        let open = self.current()?;
+        let at = (l as i16 as i32, (l >> 16) as i16 as i32);
+        let hwnd = open.control.hwnd;
+        match msg {
+            WM_LBUTTONDOWN if open.active.borrow().takes(at) => (),
+            WM_MOUSEMOVE if w & 1 != 0 && GetCapture() == hwnd => (),
+            WM_LBUTTONUP if GetCapture() == hwnd => (),
+            _ => return None,
+        }
+        SendMessageW(hwnd, msg, Some(WPARAM(w)), Some(open.local(at)));
+        let mut event = port.targets.capture(crate::Input::Tick);
+        event.request = Some(super::observations::Request::Delivered);
+        Some(port.post_field(event))
+    }
+
     #[cfg(feature = "authored-tests")]
     pub unsafe fn type_text(
         &self,
@@ -713,11 +738,15 @@ impl Active {
 }
 
 impl Open {
-    /// Repeat a press that landed beside the text, so that a drag selects too.
-    unsafe fn press(&self, (x, y): (i32, i32)) {
+    fn local(&self, (x, y): (i32, i32)) -> LPARAM {
         let area = self.control.area.get();
         let (x, y) = (x - area.left, y - area.top);
-        let at = LPARAM(((y as u16 as u32) << 16 | x as u16 as u32) as isize);
+        LPARAM(((y as u16 as u32) << 16 | x as u16 as u32) as isize)
+    }
+
+    /// Repeat a press that landed beside the text, so that a drag selects too.
+    unsafe fn press(&self, at: (i32, i32)) {
+        let at = self.local(at);
         const MK_SHIFT: usize = 4;
         let held = usize::from(GetKeyState(VK_SHIFT.0.into()) < 0) * MK_SHIFT;
         let hwnd = self.control.hwnd;

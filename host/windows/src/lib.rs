@@ -183,6 +183,8 @@ pub use reads::Host;
 pub use sources::Sources;
 #[cfg(feature = "surfaces")]
 pub use sources::SurfaceLibrary;
+#[cfg(all(feature = "authored-tests", any(windows, test)))]
+mod authored;
 #[cfg(feature = "web-pictures")]
 mod detail;
 #[cfg(all(test, feature = "web-pictures"))]

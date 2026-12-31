@@ -917,6 +917,12 @@ fn seeded_windows_screenshot_has_the_native_field_until_it_closes() {
   expect text "status" == "Closed"
   remember screenshot "blank" at 0 0 size 200 32 as blank
   expect screenshot "stage" at 0 0 size 200 32 matches blank
+test "drag the selection":
+  type "field" "Ink"
+  tap "field"
+  tap "field" drag 180 0 from 2 16 mouse
+  type "field" key "Backspace"
+  expect text "echo" == ""
 test "still open":
   tap "field"
   remember screenshot "blank" at 0 0 size 200 32 as blank
@@ -938,7 +944,7 @@ test "outside":
     );
     assert_eq!(output.status.code(), Some(1), "{text}");
     assert!(
-        text.contains("3 tests, 2 failed")
+        text.contains("4 tests, 2 failed")
             && text.contains("still open")
             && text.contains("Keep the whole screenshot region")
             && !text.contains("unknown"),

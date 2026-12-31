@@ -3,18 +3,6 @@ use display::{frame::Grid, Rect};
 use exact_scene::Kind;
 use std::{fs, path::PathBuf};
 
-// A stale press or release becomes Cancel or Lift before dispatch.
-pub(super) fn pointer(event: &crate::Input) -> bool {
-    use crate::Input;
-    match event {
-        Input::Down(..) | Input::Up(..) | Input::MouseUp(..) => true,
-        #[cfg(feature = "pointers")]
-        Input::MouseDown(..)
-        | Input::MouseMove(_, _, _, crate::Button::Down | crate::Button::Dragged) => true,
-        _ => false,
-    }
-}
-
 /// Asks for a still window. `wparam` numbers the request.
 pub(super) const HOLD: u32 = super::WM_APP + 0x700;
 pub(super) const KEYBOARD: u32 = HOLD + 1;
@@ -90,13 +78,11 @@ pub(super) unsafe fn keyboard(port: &super::Port, node: u32, code: isize) -> Req
         return Request::Refused;
     }
     let scan = MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC_EX);
-    let extended = u32::from(scan >> 8 == 0xe0);
-    let flags = if down { 0 } else { 3 << 30 };
     let msg = MSG {
         hwnd,
         message: if down { WM_KEYDOWN } else { WM_KEYUP },
         wParam: vk,
-        lParam: (1 | (scan & 255) << 16 | extended << 24 | flags) as isize,
+        lParam: crate::authored::key_flags(scan, down),
         ..Default::default()
     };
     #[cfg(feature = "fields")]
@@ -175,14 +161,7 @@ pub(super) fn publish<C: crate::Sources>(
             continue;
         }
         let flags = item.map_or(0, |i| i.node.flags);
-        let editable = match kind {
-            Some(Kind::Field) => flags & exact_scene::flag::EDITABLE != 0,
-            Some(Kind::Canvas) => meta
-                .and_then(|m| m.preferences.as_ref())
-                .and_then(|p| p.input_mode.as_deref())
-                .is_some_and(|m| m.eq_ignore_ascii_case("text")),
-            _ => false,
-        };
+        let editable = crate::authored::editable(kind, flags, meta);
         seen.insert(place.node, targets.len());
         targets.push(serde_json::json!({
             "id": id,

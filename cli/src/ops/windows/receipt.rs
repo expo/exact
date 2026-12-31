@@ -81,6 +81,13 @@ pub(super) fn ready(
     tapped: bool,
 ) -> Result<bool, String> {
     let t = target(&frame.targets, id)?;
+    if let WindowsInput::Drag(Step::Drag {
+        to: Some((name, offset)),
+        ..
+    }) = input
+    {
+        place(frame, name, *offset)?;
+    }
     let edit = matches!(input, WindowsInput::Type(..));
     let key = matches!(input, WindowsInput::Key { phase, .. } if *phase != Some("up"));
     if (edit || key) && t.disabled {
@@ -418,6 +425,34 @@ mod tests {
             let refused = frame(|f| f["targets"][0][name] = value.into());
             assert!(ready(&refused, "meter", &type_text, false).is_err());
         }
+    }
+
+    #[test]
+    fn a_drag_waits_until_both_ends_are_visible_in_one_frame() {
+        let file = contract_syntax::parse(
+            r#"test "drop":
+  tap "meter" drag to "bin"
+"#,
+        )
+        .unwrap();
+        let drag = WindowsInput::Drag(&file.tests[0].steps[0]);
+        let mut shown = frame(|_| ());
+        assert!(ready(&shown, "meter", &drag, false)
+            .unwrap_err()
+            .contains("bin"));
+        let mut bin = shown.targets[0].clone();
+        bin.id = "bin".into();
+        bin.node += 1;
+        bin.point = (80, 96);
+        shown.targets.push(bin);
+        assert_eq!(ready(&shown, "meter", &drag, false), Ok(false));
+        let mut events = Vec::new();
+        assert!(drive(&shown, "meter", drag, |event| {
+            events.push(event);
+            Ok(())
+        })
+        .is_ok());
+        assert_eq!(events.last(), Some(&Event::Up(packed(80, 96))));
     }
 
     #[test]
