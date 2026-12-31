@@ -457,13 +457,13 @@ names. Use `exact test` without a browser or device for both secret steps.
 
 If `exact verify` reports `requests` as unknown and asks for a named
 failure view, give each failed call its own visible message and test ID.
-In release Notes, add these two guards inside the outer `column`, before
-the sign-in button. The verifier can then replay each failure and check
-that its message appears.
+The release Notes editor uses these guards before the sign-in button.
+The verifier replays each failure and checks that its message appears.
 
 ```text
 if failed(account):
   text "Account unavailable" role="status" testId="account-failed"
+  button "Retry" press=retryAccount testId="retry-account"
 if failed(signInAttempt):
   text "Sign-in unavailable" role="status" testId="sign-in-failed"
 ```
