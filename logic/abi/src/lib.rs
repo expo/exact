@@ -373,6 +373,7 @@ fn encode_outcome(w: &mut Writer, outcome: &Outcome) {
                 // deadline across this seam (below), so it never sees one.
                 FailureKind::Timeout => 9,
                 FailureKind::NotFound => 10,
+                FailureKind::Unsent => 13,
             });
             w.string(message);
         }
@@ -431,6 +432,7 @@ fn read_outcome(r: &mut Reader<'_>) -> Result<Outcome, String> {
         4 => FailureKind::Aborted,
         9 => FailureKind::Timeout,
         10 => FailureKind::NotFound,
+        13 => FailureKind::Unsent,
         _ => return Err("invalid outcome tag".into()),
     };
     Ok(Outcome::Failed {

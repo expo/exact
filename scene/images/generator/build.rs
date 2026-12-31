@@ -632,6 +632,8 @@ fn main() {
         "sdui",
         "text_language",
         "inset_clip",
+        "apple_backdrop",
+        "backdrop_colour",
         "mac_meter",
         "shared_labels",
         "route_motion",
@@ -736,6 +738,9 @@ fn main() {
     }
     if !optional::named("focus_look") {
         omit(&mut table, &["tables"], "focus_look");
+    }
+    if !optional::named("backdrop_colour") {
+        omit(&mut table, &["tables"], "backdrop_colour");
     }
     if !optional::named("shared_labels") {
         omit(&mut table, &["tables"], "shared_labels");

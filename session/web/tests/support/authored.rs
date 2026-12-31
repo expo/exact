@@ -639,3 +639,51 @@ fn a_missing_file_answers_404() {
     let closed = web.send(Record::Close).result;
     assert!(matches!(closed, Ok(Answered::Closed)), "{closed:?}");
 }
+
+#[test]
+fn scripted_network_failures_bypass_the_browser_network() {
+    let source = include_str!("../../helper.mjs");
+    let source = source
+        .split("async function answerRequest(")
+        .nth(1)
+        .unwrap();
+    let source = "async function answerRequest(".to_owned()
+        + source.split("async function readPosition(").next().unwrap();
+    let script = r#"
+const source=await Bun.stdin.text();
+async function check(source){
+ const exactRequests={url:()=> 'https://fixture.example/write',send:(_,failure)=>{
+  if(!failure)throw Error('scripted failure reached the network');
+  if(failure.kind!=='Network')throw Error('scripted kind changed');
+ }};
+ const evaluate=async code=>new Function('exactRequests',`return ${code}`)(exactRequests);
+ const run=new Function('evaluate','call','cdp','page',source+';return answerRequest;');
+ const answer=run(evaluate,async()=>{}, {listeners:[]}, 1);
+ await answer({ticket:1,reply:{Failed:{kind:'Network',message:'fetch failed (driver fault): https://fixture.example/write'}}});
+}
+await check(source);
+const seed=source.replace('if(failure){','if(failure&&failure.kind!==\"Network\"){');
+if(seed===source)throw Error('missing seed');
+try{await check(seed);}catch{process.exit(0);}
+throw Error('network seed escaped');
+"#;
+    use std::io::Write;
+    let mut child = std::process::Command::new("bun")
+        .args(["-e", script])
+        .stdin(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(source.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
