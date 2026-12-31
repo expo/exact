@@ -799,6 +799,7 @@ fn seeded_list_item_joins_with_its_pressable() {
     child.meta.has_gesture = false;
     child.meta.popover = Some(Box::new(exact_core_engine::terminal_menus::Popover {
         panel: None,
+        system_menu: false,
         site: 1,
         target: None,
         hide: false,

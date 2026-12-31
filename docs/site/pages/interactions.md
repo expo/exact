@@ -700,7 +700,7 @@ component Card:
       text `Deck: ${deck}`
 ```
 
-Submenus work on the web, iOS, macOS and Linux. On iOS the item takes one text label after an optional `symbol:` image and no subtitle, and a submenu cannot open another. When a page button opens an iOS menu, an open submenu shows changes to its items and closes if its opener becomes disabled.
+Submenus work on the web, iOS, macOS, Linux and [Windows](platforms/windows.md#open-a-menu-from-a-button). In a Windows menu, omit the image and use a text label for **Move to deck**. On iOS the item takes one text label after an optional `symbol:` image and no subtitle, and a submenu cannot open another. When a page button opens an iOS menu, an open submenu shows changes to its items and closes if its opener becomes disabled.
 
 In a native menu on iOS or macOS, you can also put independent action buttons directly in a `row role="group" aria-label="Text size"`. The row becomes a submenu named **Text size**. On macOS this works in context menus, at the top level of a status item menu, in menus opened from the menu bar and in a page button’s native pull-down.
 
@@ -941,7 +941,7 @@ component App:
         button "Archive" press=archive popovertarget="details" popovertargetaction="hide" testId="archive"
 ```
 
-This app passes `exact check` on the web, iOS, macOS and Android. Linux refuses every popover that is not a `role="menu"`.
+This app passes `exact check` on the web, iOS, macOS, Android and [Windows](platforms/windows.md#open-a-menu-from-a-button). Linux refuses every popover that is not a `role="menu"`.
 
 The rows share one panel, which sits outside the loop. The button's `press` action runs as the panel opens, so it can choose what the panel shows. iOS needs this shape: it refuses a panel inside a `for` or an `if`, one with a computed `id`, and `popover="hint"`.
 
@@ -1017,9 +1017,9 @@ component App:
 - `togglePopover` does not take the offsets.
 - The web, Android, Linux and Windows refuse the offsets. On the web, keep `source` and leave the offsets out. On Android, open the panel from a button with `popovertarget`.
 
-**Appearance.** Without a `background`, `border` or `box-shadow` of its own, the panel gets the platform's look: the browser's default, a bubble with an arrow on iOS, an `NSPopover` on macOS, and a rounded panel on Android. Set your own to replace it. On iOS and iPadOS, a `manual` popover with a background stays where the layout puts it, which suits a banner. A banner cannot take `sourceRect`. Remove the background from the popover itself to give it an arrow.
+**Appearance.** Without a `background`, `border` or `box-shadow` of its own, the panel gets the platform's look: the browser's default, a bubble with an arrow on iOS, an `NSPopover` on macOS, and a rounded panel on Android and Windows. Set your own to replace it. On iOS and iPadOS, a `manual` popover with a background stays where the layout puts it, which suits a banner. A banner cannot take `sourceRect`. Remove the background from the popover itself to give it an arrow.
 
-**Anchor a calendar to the whole field.** Give the field an `anchor-name` and use the same `position-anchor` on the popover. The button still opens and closes it. This works on the web, iOS, macOS and Android, and for menus on Linux and [Windows](platforms/windows.md#open-a-menu-from-a-button).
+**Anchor a calendar to the whole field.** Give the field an `anchor-name` and use the same `position-anchor` on the popover. The button still opens and closes it. This works on the web, iOS, macOS, Android and [Windows](platforms/windows.md#open-a-menu-from-a-button), and for menus on Linux.
 
 ```contract
 component App:
@@ -1033,7 +1033,7 @@ component App:
         text "Calendar"
 ```
 
-Use one literal name starting with `--` on each side. The compiler checks that the name exists. Inside a `for`, wrap each field and its popover in one row or column. The popover looks there first, then outside that iteration. If the named box is off screen when the calendar opens, the button takes its place. On iOS, macOS, Linux and Android, an open popover also moves to the button when the box leaves the page. If the button does not show either, an Apple or Android panel moves to the middle of the window. An iOS menu always opens from its button, because UIKit chooses its place. On macOS, a page button’s [native pull-down](#open-a-submenu) also ignores `position-anchor`. It opens below the button, or above it if there is too little room below. Development builds for the web log a missing anchor.
+Use one literal name starting with `--` on each side. The compiler checks that the name exists. Inside a `for`, wrap each field and its popover in one row or column. The popover looks there first, then outside that iteration. A Windows panel follows the named box and closes when the box leaves view. On other hosts and for a Windows menu, the button takes the place of a box that is off screen when the calendar opens. On iOS, macOS, Linux and Android, an open popover also moves to the button when the box leaves the page. If the button does not show either, an Apple or Android panel moves to the middle of the window. An iOS menu always opens from its button, because UIKit chooses its place. On macOS, a page button’s [native pull-down](#open-a-submenu) also ignores `position-anchor`. It opens below the button, or above it if there is too little room below. Development builds for the web log a missing anchor.
 
 On iOS, add `navigationDetent="auto"` to a named popover to let it open as a standard sheet in a compact window. For example, write `column id="word" popover="auto" position-area="inline-end" navigationDetent="auto":` for a definition. When the window widens, the same definition returns to its anchor. To choose the sheet heights, use `navigationDetent="medium large"`. For a palette that should stay a popover at every width, omit `navigationDetent` and anchor it to the whole element.
 

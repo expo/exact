@@ -148,6 +148,8 @@ fn seeded_a_menu_stands_at_its_named_box_and_then_at_its_button() {
     let mut display = open(PAGE);
     let [x, y, w, h] = bounds(&display, "open");
     let menu = press_open(&mut display);
+    let first = menu.clone();
+    assert!(!menu.replaces(&first));
     let field = menu.beside.unwrap();
     assert_eq!((field.w, field.h, field.x), (300, 60, x));
     assert!(field.y + field.h < y);
@@ -161,6 +163,7 @@ fn seeded_a_menu_stands_at_its_named_box_and_then_at_its_button() {
     show(&mut display);
     let menu = display.popover().unwrap();
     let [x, y, w, h] = bounds(&display, "open");
+    assert!(menu.replaces(&first));
     let beside = menu.beside.unwrap();
     assert_eq!([beside.x, beside.y, beside.w, beside.h], [x, y, w, h]);
     assert_eq!(menu.down, (y + h, Edge::Near));
@@ -443,22 +446,47 @@ fn a_panel_edits_and_returns_focus_when_dismissed() {
 
 #[test]
 fn a_panel_follows_its_anchor_and_scrolls_its_own_contents() {
-    let source = PANEL.replace("      row anchor", "      scroll height=380 width=340 testId=\"page\":\n        box height=280\n        row anchor")
-        .replace("        text \"Start", "          text \"Start")
-        .replace("        button \"Choose\"", "          button \"Choose\"")
-        .replace("      column id", "        box height=500\n      column id")
-        .replace("        input bind", "        scroll height=80 testId=\"list\":\n          image \"assets/sample.png\" width=80 height=40 aria-label=\"Photo\" testId=\"photo\"\n          box height=180\n        input bind");
-    let mut d = open(&source);
+    let source = r#"component App:
+  state date = ""
+  view:
+    column padding=20:
+      scroll height=380 width=340:
+        box height=280
+        row anchor-name="--field" height=50 width=300:
+          text "Start date"
+          button "Choose" popovertarget="calendar" testId="pick"
+        box height=500
+      column id="calendar" popover="auto" position-anchor="--field" width=240 padding=12 testId="panel":
+        scroll height=80 testId="list":
+          image "assets/sample.png" width=80 height=40 aria-label="Photo"
+          box height=180
+        input bind=date aria-label="Date" testId="date"
+"#;
+    let mut d = open(source);
     click(&mut d, "pick");
-    let (x, y) = middle(&d, "date");
-    assert!(y < 300);
+    let panel = |d: &Display<Standard>| {
+        let id = d.host.find("panel");
+        d.host
+            .presented()
+            .unwrap()
+            .controls
+            .iter()
+            .find(|c| Some(c.node) == id)
+            .unwrap()
+            .rect
+    };
+    let first = panel(&d);
+    assert_eq!((first.x, first.y + first.h), (20, 300));
+    assert_eq!(pixel(&d, first.x + 18, first.y + 22), 0x0000ff);
+    let (x, _) = middle(&d, "date");
     send(&mut d, Input::Wheel(30, 60, 200.));
     let (after_x, after_y) = middle(&d, "date");
     assert_eq!(x, after_x);
-    assert!(after_y > 150 && after_y < 400);
+    assert_eq!(panel(&d).y, 150);
     send(&mut d, Input::Wheel(30, 60, 30.));
     assert_eq!(middle(&d, "date"), (x, after_y - 30));
     send(&mut d, Input::Wheel(50, 150, 30.));
+    assert_eq!(pixel(&d, 38, 142), 0xffffff);
     assert_eq!(
         d.host
             .presented()
@@ -511,6 +539,10 @@ fn only_a_live_submenu_choice_acts() {
     for (choice, expected) in [("locked", "Count 0"), ("save", "Count 1")] {
         let shown = press_open(&mut d);
         assert_eq!(rows(&shown), ["More", "Pin"]);
+        let more = shown.menu.rows[0].as_ref().unwrap();
+        let child = shown.menu.child(more.node).unwrap();
+        assert_eq!(child.rows.len(), 2);
+        assert!(!child.rows[1].as_ref().unwrap().enabled);
         let node = d.host.find(choice).unwrap();
         let picked = Some((node, d.host.snapshot().item(node).unwrap().node.generation));
         for _ in 0..2 {
@@ -519,5 +551,72 @@ fn only_a_live_submenu_choice_acts() {
             assert_eq!(said(&d), expected);
             assert_eq!(d.host.focus(), d.host.find("open"));
         }
+    }
+}
+
+#[test]
+fn a_panel_moves_with_layout_and_closes_when_its_named_box_leaves() {
+    let source = r##"component App:
+  state shifted = false
+  state present = true
+  action move:
+    shifted = true
+  action drop:
+    present = false
+  view:
+    column background-color="#a10000" height=400:
+      button "Choose" popovertarget="calendar" testId="pick" height=40
+      if shifted:
+        box height=52
+      if present:
+        box anchor-name="--field" height=40 width=200
+      column id="calendar" popover="auto" position-anchor="--field" padding=12 width=220 testId="panel":
+        button "Move" press=move testId="move"
+        button "Remove field" press=drop testId="drop"
+"##;
+    let mut d = open(source);
+    let watch = d.targets().watch();
+    let reads_move = || watch.tree().items.iter().any(|e| e.name == "Move");
+    show(&mut d);
+    assert!(!reads_move());
+    for key in ["Tab", "Enter", "Tab"] {
+        send(&mut d, Input::Stroke(key, Held::default(), false));
+    }
+    assert_eq!(d.host.focus(), d.host.find("move"));
+    assert!(reads_move());
+    assert_eq!(pixel(&d, 20, 85), 0xffffff);
+    let (x, y) = middle(&d, "move");
+    click(&mut d, "move");
+    assert_eq!(middle(&d, "move"), (x, y + 52));
+    assert_eq!(pixel(&d, 20, 85), 0xa10000);
+    click(&mut d, "drop");
+    assert!(!visible(&d, "move"));
+    assert!(!reads_move());
+    assert_eq!(d.host.focus(), d.host.find("pick"));
+}
+
+#[test]
+fn opening_a_system_menu_leaves_a_manual_panel_in_place() {
+    let source = r#"component App:
+  view:
+    column align-items="start":
+      button "Filter" popovertarget="filter" testId="pick"
+      column id="filter" popover="manual" width=160 padding=12:
+        button "Order" popovertarget="order" testId="order"
+      button "Tools" popovertarget="order" testId="tools" margin-top=200
+      column id="order" popover="auto" role="menu":
+        button "Newest" testId="new"
+"#;
+    let mut d = open(source);
+    click(&mut d, "pick");
+    for name in ["order", "tools"] {
+        click(&mut d, name);
+        let menu = d.popover().unwrap();
+        assert_eq!(rows(&menu), ["Newest"]);
+        assert!(visible(&d, "order"));
+        assert!(!visible(&d, "new"));
+        close(&mut d, &menu, None);
+        assert!(visible(&d, "order"));
+        assert_eq!(d.host.focus(), d.host.find(name));
     }
 }

@@ -1,4 +1,4 @@
-//! Mounted automatic popovers. Each window owns one stack (LLP 1231.000 D27).
+//! Mounted popovers. Each window owns one stack (LLP 1231.000 D27).
 use crate::TerminalCompanion;
 use exact_scene::{flag, Snapshot};
 use std::collections::HashMap;
@@ -6,6 +6,7 @@ use std::collections::HashMap;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Panel {
     pub manual: bool,
+    pub anchored: bool,
     pub default_surface: bool,
 }
 
@@ -13,6 +14,7 @@ pub struct Panel {
 pub struct Popover {
     /// A panel drawn with the page's controls, in a window with system menus.
     pub panel: Option<Panel>,
+    pub system_menu: bool,
     pub site: u32,
     pub target: Option<String>,
     pub hide: bool,
@@ -117,6 +119,12 @@ impl TerminalCompanion {
     /// The box that the `position-anchor` of this menu names.
     pub fn anchor(&self, menu: u32) -> Option<u32> {
         self.nodes.get(&menu)?.popover.as_ref()?.anchor
+    }
+
+    pub fn system_menu(&self, node: u32) -> bool {
+        self.node(node)
+            .and_then(|m| m.popover.as_ref())
+            .is_some_and(|p| p.system_menu)
     }
 
     pub fn panel(&self, node: u32) -> Option<&Panel> {
@@ -427,8 +435,13 @@ impl Menus {
 
     /// Apply a button's command and report whether the menu stack changed.
     pub fn activate(&mut self, binding: Binding) -> bool {
+        self.activate_above(binding, 0)
+    }
+
+    /// Leave the first `base` panels in place when a page button opens another layer.
+    pub fn activate_above(&mut self, binding: Binding, base: usize) -> bool {
         let depth = match binding.parent {
-            None => 0,
+            None => base,
             Some(parent) => {
                 let Some(i) = self.stack.iter().position(|b| b.root.node == parent) else {
                     return false;

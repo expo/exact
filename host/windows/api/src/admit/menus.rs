@@ -175,12 +175,7 @@ impl Report<'_> {
                 _ if shared(id) => Some(SHARED),
                 _ if nested && !submenu => Some(NESTED),
                 _ if system && menus.opens(plan, node) => None,
-                _ if panel
-                    && !submenu
-                    && id.is_some_and(|id| {
-                        !menus.icons.contains(id) && (menus.page.contains(id) || menus.computed)
-                    }) =>
-                {
+                _ if panel && !submenu && !menus.icon(plan, node) && menus.opens(plan, node) => {
                     None
                 }
                 _ => Some(POPOVER),

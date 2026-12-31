@@ -21,12 +21,19 @@ impl Opened {
             .find(|c| c.binding.opener.node == opener)
     }
 
-    fn takes(&self, node: u32, generation: u32) -> bool {
-        self.rows
+    fn command(&self, node: u32, generation: u32) -> Option<&Self> {
+        if self
+            .rows
             .iter()
             .flatten()
-            .any(|r| r.takes(node, generation) && self.child(node).is_none())
-            || self.children.iter().any(|c| c.takes(node, generation))
+            .any(|r| r.takes(node, generation))
+            && self.child(node).is_none()
+        {
+            return Some(self);
+        }
+        self.children
+            .iter()
+            .find_map(|c| c.command(node, generation))
     }
 }
 
@@ -49,18 +56,26 @@ impl<
             })
     }
 
-    /// Whether a menu of the system shows what a button opens, so that no frame paints it.
-    pub(super) fn leaves_menus(&self) -> bool {
-        cfg!(feature = "status-item") && self.engine.windows_forms()
-    }
-
-    pub(super) fn system_menu(&self) -> bool {
-        self.leaves_menus()
-            && self
-                .menus
-                .stack
-                .last()
-                .is_some_and(|b| self.companion.panel(b.root.node).is_none())
+    pub(super) fn activate_menu(&mut self, binding: exact_core_engine::terminal_menus::Binding) {
+        if binding.hide && self.companion.panel(binding.root.node).is_some() {
+            if let Some(depth) = self.menus.stack.iter().position(|b| b.root == binding.root) {
+                self.dismiss_menu(depth);
+            }
+            return;
+        }
+        let base = self
+            .menus
+            .stack
+            .iter()
+            .take_while(|b| {
+                b.root != binding.root
+                    && self.companion.panel(b.root.node).is_some_and(|p| p.manual)
+            })
+            .count();
+        if self.menus.activate_above(binding, base) {
+            self.project_panes();
+            self.stale = true;
+        }
     }
 
     /// A press outside keeps its own target. The opener itself toggles on release.
@@ -82,7 +97,7 @@ impl<
         });
         if !inside {
             let focus = self.focus;
-            self.dismiss_menu(0);
+            self.dismiss_menu(self.menus.stack.len() - 1);
             if focus.is_some() {
                 self.set_focus(focus);
             }
@@ -93,16 +108,15 @@ impl<
     /// back cannot reopen it.
     #[cfg(feature = "status-item")]
     pub fn settle_panel(&mut self) {
-        let Some(open) = self.menus.stack.last() else {
-            return;
-        };
-        let root = open.root.node;
-        if self.companion.panel(root).is_some()
-            && self
-                .presented()
-                .is_some_and(|p| !p.controls.iter().any(|c| c.node == root))
-        {
-            self.dismiss_menu(0);
+        let missing = self.menus.stack.iter().position(|b| {
+            let root = b.root.node;
+            self.companion.panel(root).is_some()
+                && self
+                    .presented()
+                    .is_some_and(|p| !p.controls.iter().any(|c| c.node == root))
+        });
+        if let Some(depth) = missing {
+            self.dismiss_menu(depth);
         }
     }
 
@@ -116,14 +130,8 @@ impl<
     #[cfg(feature = "status-item")]
     pub fn unfolds(&self, node: u32) -> Option<bool> {
         let popover = self.companion.node(node)?.popover.as_ref()?;
-        let opens = popover.target.is_some() && !popover.hide && self.leaves_menus();
+        let opens = popover.target.is_some() && !popover.hide && self.engine.windows_forms();
         opens.then(|| self.menus.stack.iter().any(|b| b.opener.node == node))
-    }
-
-    pub(super) fn fold_panel(&mut self, node: u32) {
-        if let Some(depth) = self.menus.stack.iter().position(|b| b.root.node == node) {
-            self.dismiss_menu(depth);
-        }
     }
 
     /// Close the menu of this button, if it is open.
@@ -138,7 +146,11 @@ impl<
     /// The menu for the system to show now.
     #[cfg(feature = "status-item")]
     pub fn opened_menu(&self) -> Option<Opened> {
-        let binding = self.menus.stack.last().filter(|_| self.system_menu())?;
+        let binding = self
+            .menus
+            .stack
+            .last()
+            .filter(|b| self.companion.system_menu(b.root.node))?;
         self.read_menu(
             binding.clone(),
             &mut Vec::new(),
@@ -156,7 +168,7 @@ impl<
         remaining: &mut usize,
     ) -> Option<Opened> {
         let root = binding.root.node;
-        if path.contains(&root) || path.len() >= 32 || !self.displayed(root) {
+        if path.contains(&root) || path.len() >= 32 {
             return None;
         }
         let page = status::Page {
@@ -164,7 +176,9 @@ impl<
             companion: &self.companion,
         };
         let mut rows = Vec::new();
-        page.rows(root, &mut rows);
+        if self.displayed(root) {
+            page.rows(root, &mut rows);
+        }
         *remaining = remaining.checked_sub(rows.len())?;
         path.push(root);
         let mut children = Vec::new();
@@ -178,7 +192,7 @@ impl<
             }
             let child = self
                 .menu_binding(row.node)
-                .filter(|b| self.companion.panel(b.root.node).is_none())
+                .filter(|b| self.companion.system_menu(b.root.node))
                 .and_then(|b| self.read_menu(b, path, remaining));
             match child {
                 Some(menu) if menu.rows.iter().any(Option::is_some) => children.push(menu),
@@ -201,12 +215,12 @@ impl<
         let Some(menu) = self.opened_menu().filter(|menu| menu.serial == serial) else {
             return Ok(());
         };
-        if let Some((node, generation)) =
-            picked.filter(|&(node, generation)| menu.takes(node, generation))
-        {
+        if let Some((node, owner)) = picked.and_then(|(node, generation)| {
+            menu.command(node, generation).map(|owner| (node, owner))
+        }) {
             // Only the system opens a submenu. Its live rows, like those of a status
             // item, are never pressable on the page.
-            if menu.children.iter().any(|c| c.takes(node, generation)) {
+            if owner.binding.root != menu.binding.root {
                 self.run(node, Event::Press { node })?;
             } else {
                 self.press(node)?;
@@ -214,7 +228,7 @@ impl<
         }
         // The action or the row can have closed it.
         if self.menus.serial == serial {
-            self.dismiss_menu(0);
+            self.dismiss_menu(self.menus.stack.len() - 1);
         }
         Ok(())
     }

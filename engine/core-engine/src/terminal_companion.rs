@@ -1159,35 +1159,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 if site.declaration != exact_core_plan::lists::VIEW {
                     let declaration = self.plan.node(exact_plan::NodesId(site.declaration));
                     if carried {
-                        if let Some((target, hide)) = menu_action(columns) {
-                            let panel = target.is_none()
-                                && self.windows_forms()
-                                && !row.properties.has_role_token("menu");
-                            meta.popover = Some(Box::new(terminal_menus::Popover {
-                                panel: panel.then(|| terminal_menus::Panel {
-                                    manual: text(columns, PropId::Popover).as_deref()
-                                        == Some("manual"),
-                                    default_surface: carried_bool(columns, PropId::DefaultSurface),
-                                }),
-                                site: site.declaration,
-                                target,
-                                hide,
-                                anchor: None,
-                                area: declaration
-                                    .bindings
-                                    .iter()
-                                    .find_map(|id| {
-                                        let b = self.plan.binding(id);
-                                        if !b.is_style(exact_schema::StyleId::PositionArea) {
-                                            return None;
-                                        }
-                                        exact_schema::PositionArea::from_name(
-                                            b.direct_text(&self.plan)?.trim(),
-                                        )
-                                    })
-                                    .unwrap_or_default(),
-                            }));
-                        }
+                        meta.popover = popover(
+                            &self.plan,
+                            site.declaration,
+                            row,
+                            columns,
+                            self.windows_forms(),
+                        );
                         meta.has_gesture = meta.dataset.is_some()
                             && exact_core_plan::presentation::has_gesture(&self.plan, &declaration);
                     }

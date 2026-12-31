@@ -4,7 +4,7 @@
 use super::*;
 use crate::popover::{Edge, Shown};
 use display::Rect;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// The engine has another menu to show, or none.
 pub(super) const CHANGED: u32 = WM_APP + 56;
@@ -15,9 +15,9 @@ pub(crate) struct Slot(Mutex<State>);
 
 #[derive(Default)]
 struct State {
-    next: Option<Shown>,
-    /// The number of the menu on the display, and that of the last one that closed.
-    open: Option<u64>,
+    next: Option<Arc<Shown>>,
+    /// The menu on the display and the number of the last one that closed.
+    open: Option<Arc<Shown>>,
     closed: u64,
 }
 
@@ -36,10 +36,10 @@ pub(super) fn publish<C: crate::Sources>(
     let shown = display.settle_popover(minimized)?;
     let slot = display.view.targets.popover.clone();
     let mut state = slot.0.lock().unwrap();
-    if state.next == shown {
+    if state.next.as_deref() == shown.as_ref() {
         return Ok(());
     }
-    state.next = shown;
+    state.next = shown.map(Arc::new);
     drop(state);
     match unsafe { PostMessageW(handle as HWND, CHANGED, 0, 0) } {
         0 => Err(error("posting a menu")),
@@ -56,34 +56,49 @@ pub(super) unsafe fn show(
 ) -> Option<Message> {
     let shown = {
         let mut state = targets.popover.0.lock().unwrap();
-        let next = state.next.as_ref().map(|next| next.menu.serial);
-        if let Some(open) = state.open {
+        if let Some(open) = &state.open {
+            let changed = state.next.as_ref() != Some(open);
             drop(state);
-            // The loop of the open menu brought this message here.
-            if next != Some(open) {
+            // TrackPopupMenuEx has its own message loop. End it to move the menu.
+            if changed {
                 EndMenu();
             }
             return None;
         }
-        let shown = state.next.clone().filter(|_| next != Some(state.closed))?;
-        state.open = next;
+        let shown = state
+            .next
+            .clone()
+            .filter(|n| n.menu.serial != state.closed)?;
+        state.open = Some(shown.clone());
         shown
     };
     // The menu loop dispatches window messages. It must own no locks.
-    let row = track(hwnd, &shown).and_then(|at| shown.menu.rows.get(at)?.as_ref());
+    let row = track(hwnd, &shown);
     let serial = shown.menu.serial;
-    let waits = {
+    let (waits, moved) = {
         let mut state = targets.popover.0.lock().unwrap();
-        (state.open, state.closed) = (None, serial);
-        state.next.as_ref().is_some_and(|n| n.menu.serial != serial)
+        state.open = None;
+        let next = state.next.as_deref();
+        let moved = row.is_none() && next.is_some_and(|n| n.replaces(&shown));
+        let waits = moved || next.is_some_and(|n| n.menu.serial != serial);
+        if !moved {
+            state.closed = serial;
+        }
+        (waits, moved)
     };
     if waits {
         PostMessageW(hwnd, CHANGED, 0, 0);
     }
+    if moved {
+        return None;
+    }
+    if row.is_none() {
+        pass_over(hwnd, shown.opener);
+    }
     let mut message = targets.capture(Input::Tick);
     message.popover = Some(Closed {
         serial,
-        picked: row.map(|row| (row.node, row.generation)),
+        picked: row,
     });
     if row.is_some() && foreground() {
         message.press = Some(targets.copies.lock().unwrap().interval());
@@ -91,8 +106,8 @@ pub(super) unsafe fn show(
     Some(message)
 }
 
-/// The place of the row that the person picks.
-unsafe fn track(hwnd: HWND, shown: &Shown) -> Option<usize> {
+/// The node and generation of the chosen command.
+unsafe fn track(hwnd: HWND, shown: &Shown) -> Option<(u32, u32)> {
     let focus = GetFocus();
     if focus != hwnd && IsChild(hwnd, focus) == 0 {
         return None;
@@ -102,7 +117,8 @@ unsafe fn track(hwnd: HWND, shown: &Shown) -> Option<usize> {
         return None;
     }
     let popup = menu::Popup::new()?;
-    popup.fill(&shown.menu.rows)?;
+    let mut choices = Vec::new();
+    popup.commands(&shown.menu, &mut choices)?;
     let on_screen = |r: Rect| RECT {
         left: origin.x + r.x,
         top: origin.y + r.y,
@@ -121,10 +137,9 @@ unsafe fn track(hwnd: HWND, shown: &Shown) -> Option<usize> {
         hwnd,
         keep.as_ref().map_or(null(), |keep| keep),
     );
-    if command == 0 {
-        pass_over(hwnd, shown.opener);
-    }
-    usize::try_from(command).ok()?.checked_sub(1)
+    choices
+        .get(usize::try_from(command).ok()?.checked_sub(1)?)
+        .copied()
 }
 
 /// How the system lays the menu against its point.

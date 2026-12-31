@@ -175,14 +175,7 @@ impl<
                 };
                 binding = next;
             }
-            if binding.hide && self.companion.panel(binding.root.node).is_some() {
-                self.fold_panel(binding.root.node);
-                return Ok(());
-            }
-            if self.menus.activate(binding) {
-                self.project_panes();
-                self.stale = true;
-            }
+            self.activate_menu(binding);
             return Ok(());
         }
         self.run(node, event)

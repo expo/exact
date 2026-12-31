@@ -65,9 +65,13 @@ fn seeded_a_button_in_the_page_opens_a_menu_of_the_system() {
         admit(&plan(PAGE), &App::default()).unwrap(),
         Runner::Standard
     );
+    let panel = PAGE.replace("role=\"menu\"", "role=\"dialog\" aria-label=\"Actions\"");
+    for mode in ["auto", "manual"] {
+        let panel = plan(&panel.replace("auto", mode));
+        assert_eq!(admit(&panel, &App::default()).unwrap(), Runner::Standard);
+    }
     let row = "button \"Save\" press=save";
     for (from, to, reason) in [
-        ("role=\"menu\"", "role=\"dialog\"", "give a panel an `id`"),
         (
             "popover=\"auto\"",
             "popover=\"manual\"",

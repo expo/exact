@@ -152,7 +152,12 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
     }
     let spare = previous.and_then(|old| old.rows.as_ref());
     let controls = spare.map(|run| std::mem::take(&mut *run.spare.lock().unwrap()));
-    let menus = || view.menus.into_iter().flat_map(|m| m.layers());
+    let menus = || {
+        view.menus
+            .into_iter()
+            .flat_map(|m| m.layers())
+            .filter(|b| !cfg!(feature = "status-item") || !view.companion.system_menu(b.root.node))
+    };
     let named = menus().filter_map(|m| view.companion.anchor(m.root.node));
     let mut out = Painted::empty(frame);
     out.controls = controls.unwrap_or_default();
@@ -326,7 +331,7 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
             let named = view.companion.anchor(id);
             let named = named.and_then(|named| out.anchors.iter().find(|b| b.0 == named));
             let asked = asked.or(named.filter(|b| !b.2.is_empty()).map(|b| b.1));
-            if panel.is_some() && named.is_some() && asked.is_none() {
+            if panel.is_some_and(|p| p.anchored) && asked.is_none() {
                 break;
             }
             let r = match asked.or_else(|| Some(button()?.rect)) {

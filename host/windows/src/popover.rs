@@ -27,6 +27,13 @@ pub struct Shown {
     pub sideways: bool,
 }
 
+impl Shown {
+    /// The same opening needs a fresh system menu after a move or a change of rows.
+    pub fn replaces(&self, shown: &Self) -> bool {
+        self.menu.serial == shown.menu.serial && self != shown
+    }
+}
+
 impl<C: Sources> Display<C> {
     /// The menu to show at its button, or at the box that it names while that shows. None when it
     /// has only lines, or when neither shows, as with a button that is scrolled away.
