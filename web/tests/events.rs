@@ -633,9 +633,7 @@ fn runner_state(r: &core_engine::TestRunner<Held>) -> String {
 
 const EVENT_SOURCE: &str = include_str!("../../apps/web-fixture/events/app.contract");
 
-#[test]
-fn capture_and_hold_ship_independently() {
-    let source = r#"component App:
+const CAPTURE_ONLY: &str = r#"component App:
   state name = ""
   action heard(e: PointerEvent):
     name = e.target
@@ -643,6 +641,10 @@ fn capture_and_hold_ship_independently() {
     column pointerdowncapture=heard:
       text name
 "#;
+
+#[test]
+fn capture_and_hold_ship_independently() {
+    let source = CAPTURE_ONLY;
     let capture = published_html(source);
     let down = published_html(&source.replace("pointerdowncapture", "pointerdown"));
     assert!(capture.contains("DownCapture"));
@@ -780,6 +782,7 @@ fn cases() -> serde_json::Value {
     for source in [
         include_str!("fixtures/gestures-extra.contract"),
         include_str!("fixtures/pointer-rows.contract"),
+        CAPTURE_ONLY,
         include_str!("fixtures/selection-popover.contract"),
         include_str!("fixtures/atom-press.contract"),
         include_str!("fixtures/snap-change.contract"),
