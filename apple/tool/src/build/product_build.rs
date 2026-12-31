@@ -141,6 +141,7 @@ pub(super) fn link(
     own.config.clipboard_writer |=
         (dynamic_core && !own.module_host) || resident.is_some_and(|recipe| recipe.live);
     own.config.sounds |= resident.is_some_and(|recipe| recipe.live);
+    own.config.uniform |= resident.is_some_and(|recipe| recipe.uniform);
     let mut typography = reloadable;
     let mut catalogue = String::new();
     let mut piece = "session";
@@ -1467,6 +1468,7 @@ pub(super) fn link(
                 &out,
                 options,
                 (&catalogue, target, piece),
+                resident,
                 &minimum_os,
             )?,
             two_contacts: !contact_surfaces.is_empty(),

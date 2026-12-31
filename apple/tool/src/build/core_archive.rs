@@ -426,6 +426,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_scroll_zoom"),
         (true, "exact_image_fade"),
         (true, "exact_pane_choice"),
+        (true, "exact_visible_visits"),
         (true, "exact_leave_reply"),
         (true, "exact_wall_clock"),
         (true, "exact_page"),
@@ -747,6 +748,7 @@ pub struct CoreArchivePlan {
     pub mac_split_resize: bool,
     /// The app shows and hides the first column of a split.
     pub pane_choice: bool,
+    pub visible_visits: bool,
     pub confirm_leave: bool,
     pub mac_replacements: bool,
     pub mac_focus: bool,
@@ -1081,6 +1083,7 @@ pub fn core_archive_recipe(
 pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static str> {
     let mac = plan.appkit_host;
     cfgs([
+        (plan.visible_visits, "exact_visible_visits"),
         (plan.uikit.widget_values, "exact_widget_values"),
         (plan.uikit.tile_reorder, "exact_tile_reorder"),
         (plan.link_drags, "exact_link_drags"),

@@ -964,6 +964,13 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         menus: Menus::read(plan),
         hints,
     };
+    if exact_core_plan::host_facts::navigation_reader(plan).is_some() {
+        report.refuse(
+            format!("Windows {}", exact_core_plan::host_facts::NAVIGATION_REMEDY),
+            None,
+        );
+        return Err(report.refusals);
+    }
     #[cfg(feature = "video")]
     let video = match video::Videos::read(plan, app) {
         Ok(source) => source.is_some(),

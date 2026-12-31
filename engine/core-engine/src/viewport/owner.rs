@@ -219,9 +219,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         exact_core_plan::SCROLL_METRICS && self.admitted.used().contains_key("stdlib.scrollMetrics")
     }
 
-    /// Whether an action can ask at any time what a scroller shows, so that the host reports
-    /// each movement.
-    pub(crate) fn reads_offsets(&self) -> bool {
+    /// Whether a reader needs each movement of this scroller.
+    pub(crate) fn reads_offsets(&self, _node: u32) -> bool {
+        #[cfg(exact_visible_visits)]
+        if self.scrolls_pane(_node) {
+            return true;
+        }
         self.reads_scroll_metrics() || self.reads_places()
     }
 

@@ -488,7 +488,7 @@ impl Accum<'_> {
         }
         let list = if layer(s, node) && self.part.top != Some(node) {
             &mut self.layers
-        } else if hidden(s, node) {
+        } else if hidden(s, node) || template(s, node) && self.part.top != Some(node) {
             &mut self.hidden
         } else {
             return false;
@@ -773,6 +773,17 @@ fn layer(s: &Snapshot, node: u32) -> bool {
 fn layer(_: &Snapshot, _: u32) -> bool {
     false
 }
+
+/// Whether the node is a share's `template`, which is on no page. `share` asks for it as a part.
+#[cfg(exact_native)]
+fn template(s: &Snapshot, node: u32) -> bool {
+    let row = s.row::<exact_scene::Site>(node);
+    let edges = row.map_or(256, |(site, _)| site.grouped_edges);
+    edges & 256 == 0 && edges >> 14 & 3 != 0
+}
+
+#[cfg(not(exact_native))]
+use layer as template;
 
 /// Whether the node and what is in it have no boxes. The layout gives none to the shapes of an
 /// `svg` either, and those are drawn.

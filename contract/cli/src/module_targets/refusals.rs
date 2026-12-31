@@ -713,6 +713,50 @@ pub(crate) fn list_selection_refusal(target: &str, span: Span) -> CompileError {
     }.into()
 }
 
+pub(crate) fn visible_visits_refusal(
+    plan: &Plan,
+    target: &str,
+    map: Option<&SourceMap>,
+) -> Option<CompileError> {
+    use exact_core_plan::host_facts;
+    if target == "web" {
+        return None;
+    }
+    let id = host_facts::navigation_reader(plan)?;
+    // The navigation root owns the back action. Only a visit ID can match a scene entry.
+    let mut root = false;
+    let mut pane = false;
+    for node in plan.nodes.iter() {
+        let has = |prop| exact_core_plan::node_bindings(plan, &node).any(|b| b.is_prop(prop));
+        if has(PropId::NavigationKey) {
+            if has(PropId::NavigationBack) {
+                root = true;
+            } else {
+                pane |= exact_core_plan::literal_text(plan, &node, PropId::NavigationKey)
+                    .is_none_or(|key| key.parse::<u64>().is_ok());
+            }
+        }
+    }
+    let message = if !matches!(target, "ios" | "macos") {
+        format!("{target} {}", host_facts::NAVIGATION_REMEDY)
+    } else if plan.router.is_none() || !root || !pane {
+        format!("On {target}, `exact.navigation` needs a routed pane. Use an `outlet` or give the root a `navigationKey` and bind each pane’s `navigationKey` to its visit ID.")
+    } else if !host_facts::validate_surface_record(
+        plan,
+        host_facts::NAVIGATION_SURFACE,
+        r#"{"entries":[{"id":"0","interactive":true,"width":320}]}"#,
+    ) {
+        "The shape of `exact.navigation` does not match its record. Declare `entries` as a list of `{ id: string, interactive: bool, width: number }`.".into()
+    } else {
+        return None;
+    };
+    let span = map
+        .and_then(|m| m.resource_source(id))
+        .map(|(_, span)| span)
+        .unwrap_or_default();
+    Some(name_error("route-split-target", message, span))
+}
+
 /// Only the Apple hosts hide a split's pane and hear the system hide it.
 pub(crate) fn pane_choice_refusal(target: &str, name: &str, span: Span) -> Option<CompileError> {
     let read = if can_read_split(target) {

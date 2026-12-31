@@ -616,6 +616,22 @@ fn string(mut env: EnvUnowned, text: Option<&String>) -> jstring {
     .resolve::<LogErrorAndDefault>()
 }
 
+/// Says what time it is, in milliseconds, before each refresh in an app whose drawings can have a
+/// transition. With `still`, one that changes is at its end at once.
+///
+/// # Safety
+/// The view is open.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_exact_android_UniformNative_course(
+    _: EnvUnowned,
+    _: JClass,
+    view: jlong,
+    now: jlong,
+    still: jboolean,
+) {
+    unsafe { held(view) }.course(now as f64 / 1000., still);
+}
+
 /// Plans and draws what the page for 0, or the open dialog `top`, shows at a revision. Gives 1 if it is
 /// to be called again for the next refresh, and with that 2 if [`Java_exact_android_UniformNative_missing`]
 /// has a picture and 4 if [`Java_exact_android_UniformNative_gone`] has textures. `moves` has four numbers
