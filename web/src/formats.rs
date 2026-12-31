@@ -248,18 +248,31 @@ pub(crate) fn record(plan: &Plan, row: &LocalesRow) -> Map<String, Value> {
     record.page
 }
 
-/// `$names(l)` gives the record of the language `l`. The page has only that of its base, and
-/// reads another from the file of that language (`texts::assets`).
-pub(crate) fn names(plan: &Plan) -> String {
-    let base = plan.locales.first();
-    let base = base.map(|row| record(plan, row)).unwrap_or_default();
-    let read = if crate::texts::loads(plan) {
-        format!("l=>$texts[l][{}]??$baseNames", quote(crate::texts::FORMATS))
-    } else {
-        "()=>$baseNames".into()
+/// The key of the format record in the file of a language. It names the formats that the record
+/// serves, so an open page does not read the record of a later publication with other formats.
+/// No message key starts with U+001F.
+pub(crate) fn key(plan: &Plan) -> String {
+    let base = plan.locales.first().map(|row| record(plan, row));
+    let formats = format!("{:?}{}", used(plan), json!(base));
+    let digest = crate::chunk_api::digest(formats.as_bytes());
+    format!("\u{1f}{}", &digest[..8])
+}
+
+/// `$names[l]`: what the formats of this app take from the record of the language `l`. The page
+/// has only that of its base, and reads another from the file of that language (`texts::assets`).
+pub(crate) fn table(plan: &Plan) -> String {
+    let Some(row) = plan.locales.first() else {
+        return "const $names={};".into();
     };
-    format!(
-        "const $baseNames=JSON.parse({}),$names={read};",
-        quote(&serde_json::to_string(&base).unwrap())
-    )
+    let base = record(plan, row);
+    if crate::texts::loads(plan) {
+        format!(
+            "const $names=new Proxy(JSON.parse({}),{{get:(base,l)=>$texts[l]?.[{}]??base}});",
+            quote(&json!(base).to_string()),
+            quote(&key(plan)),
+        )
+    } else {
+        let names = json!({ plan.str(row.name): base });
+        format!("const $names=JSON.parse({});", quote(&names.to_string()))
+    }
 }

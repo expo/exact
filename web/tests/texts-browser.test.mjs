@@ -1392,6 +1392,9 @@ component App:
   });
 }, 60000);
 
+import {languageFileTests} from './text-files.mjs';
+languageFileTests(build, publish, localized, texts, () => ({browser, work}));
+
 import {directionTests} from './text-direction.mjs';
 directionTests(fixture, build, publish, localized, greetings, spoken, shows, picker, texts, () => ({browser, work}));
 

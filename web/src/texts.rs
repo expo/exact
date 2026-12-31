@@ -11,9 +11,6 @@ use std::collections::BTreeMap;
 
 const DIR: &str = "exact-texts";
 
-/// The key of the format record in a language's file. No message key starts with this character.
-pub(crate) const FORMATS: &str = "\u{1f}";
-
 // A language change updates formats and translations together.
 // A single format locale never needs a language change.
 pub(crate) fn writes(plan: &Plan) -> impl Iterator<Item = u32> {
@@ -201,12 +198,12 @@ pub(crate) fn assets(plan: &Plan, assets: &mut BTreeMap<String, Vec<u8>>) {
     if !files(plan) {
         return;
     }
-    let formats = !crate::formats::used(plan).is_empty();
+    let formats = (!crate::formats::used(plan).is_empty()).then(|| crate::formats::key(plan));
     for row in plan.locales.iter().skip(1) {
         let name = format!("{DIR}/{}.json", plan.str(row.name));
         let mut table = table(plan, row);
-        if formats {
-            table.insert(FORMATS, crate::formats::record(plan, row).into());
+        if let Some(key) = &formats {
+            table.insert(key, crate::formats::record(plan, row).into());
         }
         assets.insert(name, serde_json::to_vec(&table).unwrap());
     }
@@ -406,15 +403,15 @@ pub(crate) fn runtime(plan: &Plan, census: &Census) -> Result<String, String> {
         } else {
             (stale, format!("{staged}turn(()=>{write});"))
         };
-        // A catalog is always an object. A null entry marks its pending
-        // fetch until it completes or a failure makes the tag retryable.
+        // An entry is a promise until its file arrives. A continuation takes over a pending
+        // one (`continued`). A failure leaves no entry, so the tag can be tried again.
         js.push_str(&format!("let $wanted;async function $textsSelect(){{if(hidden||!r.isConnected)return;{lookup}const l=$wanted=resolved;"));
         if files(plan) {
             js.push_str(&format!(concat!(
-                "if($texts[l]===null)return;if(!$texts[l]){{$texts[l]=null;",
-                "try{{const res=await fetch('/{dir}/'+l+'.json');",
-                "if(!res.ok)throw Error(res.status);$texts[l]=await res.json();}}",
-                "catch(error){{delete $texts[l];console.error('Exact texts did not load',l,error);return;}}}}"
+                "if(!$texts[l]||$texts[l] instanceof Promise){{",
+                "$texts[l]??=fetch('/{dir}/'+l+'.json').then(res=>{{if(!res.ok)throw Error(res.status);return res.json();}})",
+                ".catch(error=>console.error('Exact texts did not load',l,error));",
+                "if(!($texts[l]=await $texts[l]))return;}}"
             ), dir = DIR));
         }
         js.push_str(&format!(
@@ -444,8 +441,8 @@ pub(crate) fn runtime(plan: &Plan, census: &Census) -> Result<String, String> {
 const FIRST_SELECT: &str = "queueMicrotask($textsSelect);";
 
 /// The edits of a continuation to this `runtime`, which starts at `start` in the script. Its first
-/// view reads the language that the document has loaded. It requests a table that the document still
-/// waits for, but only once it runs, since a continuation can be replaced before.
+/// view reads the language that the document has loaded, and it waits for a file that the document
+/// has requested. It selects only once it runs, since a continuation can be replaced before.
 pub(crate) fn continued(plan: &Plan, runtime: &str, start: usize) -> impl Iterator<Item = Edit> {
     let select = runtime.find(FIRST_SELECT).map(|at| {
         let later = format!(
@@ -454,7 +451,7 @@ pub(crate) fn continued(plan: &Plan, runtime: &str, start: usize) -> impl Iterat
         );
         Edit::at(start + at, FIRST_SELECT, later)
     });
-    let loaded = "for(const l in regionState.texts)$texts[l]=regionState.texts[l]||undefined;";
+    let loaded = "Object.assign($texts,regionState.texts);";
     let end = start + runtime.len();
     let texts = files(plan).then(|| Edit::at(end, "", loaded.into()));
     select.into_iter().chain(texts)

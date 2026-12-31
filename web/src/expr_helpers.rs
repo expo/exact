@@ -233,27 +233,27 @@ helpers! {
     ),
     Month => "if(style==='month')return month;if(style==='month-short')return month.slice(0,3);",
     FullDate => "if(style==='full')return ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][d.getUTCDay()]+', '+month+' '+d.getUTCDate()+', '+year;",
-    // `formats::names` prints this one.
+    // `formats::table` prints this one.
     Names => "",
     DateName => concat!(
         "function $dateName(v,o,s,l){const key=$date(v,o,'iso');if(!key)return '';",
-        "const d=new Date(key);return $names(l)[s][s[0]==='m'?d.getUTCMonth():d.getUTCDay()]}",
+        "const d=new Date(key);return $names[l][s][s[0]==='m'?d.getUTCMonth():d.getUTCDay()]}",
     ),
     Fill => include_str!("local-fill.js"),
     LocalDate => concat!(
-        "function $localDate(v,o,s,l){const key=$date(v,o,'iso'),all=$names(l),[form,...names]=all[s];",
+        "function $localDate(v,o,s,l){const key=$date(v,o,'iso'),all=$names[l],[form,...names]=all[s];",
         "return key&&$fill(all,form,names,Date.parse(key))}",
     ),
     LocalRange => concat!(
         "function $localRange(a,b,s,l){const from=$date(a,0,'iso'),to=$date(b,0,'iso');if(!from||!to)return '';",
-        "const same=n=>from.slice(0,n)===to.slice(0,n),all=$names(l),[form,...names]=all[s];",
+        "const same=n=>from.slice(0,n)===to.slice(0,n),all=$names[l],[form,...names]=all[s];",
         "const pair=!same(10)&&all.ranges[s][same(7)?0:same(4)?1:2]||['',form];",
         "return pair.map((form,i)=>$fill(all,form,names,Date.parse(i?to:from))).join('')}",
     ),
     LocalTime => concat!(
         "const $wall=(t,o)=>{const w=Math.trunc(t)+o*6e4;",
         "return Math.abs(o)<=1080&&w>=-621355968e5&&w<=253402300799999?Math.floor(w):NaN};",
-        "function $localTime(t,o,s,l){const w=$wall(t,o),all=$names(l),[form,...periods]=all.times[s];",
+        "function $localTime(t,o,s,l){const w=$wall(t,o),all=$names[l],[form,...periods]=all.times[s];",
         "return w===w?$fill(all,form,[],w,periods):''}",
     ),
     LocalDay => include_str!("local-day.js"),
@@ -268,7 +268,7 @@ helpers! {
         "const $localForm=(x,letters,[other,words],l)=>{const n=Math.abs(x);",
         "return (words?.[n%1?'':letters[n<200?n:100+n%100]]??other).replace('{#}',()=>$localNumber(x,'decimal','',l))};",
     ),
-    LocalFileSize => "const $localFileSize=(n,l)=>$bytes(n,(x,i)=>$localForm(x,$names(l).file[0],$names(l).file[i+1],l));",
+    LocalFileSize => "const $localFileSize=(n,l)=>$bytes(n,(x,i)=>$localForm(x,$names[l].file[0],$names[l].file[i+1],l));",
     Elapsed => include_str!("duration.js"),
     Duration => concat!(
         "const $duration=(ms,style,units)=>$elapsed(ms,units,(parts,minus)=>(minus?'-':'')+parts.map(([n,i])=>",
@@ -284,7 +284,7 @@ helpers! {
     ),
     LocalRelativeTime => concat!(
         "const $localRelativeTime=(ms,unit,l)=>$relative(ms,unit,(n,i,name,past)=>{",
-        "const [letters,now,...forms]=$names(l).relative;",
+        "const [letters,now,...forms]=$names[l].relative;",
         "return $localForm(n,letters,n?forms[i+(past?6:0)]:now,l)});",
     ),
     Day => include_str!("format-day.js"),
@@ -526,7 +526,7 @@ impl Helpers {
                     ));
                     definitions.push_str(helper.source());
                 }
-                Names => definitions.push_str(&crate::formats::names(plan)),
+                Names => definitions.push_str(&crate::formats::table(plan)),
                 Month | FullDate => {
                     use crate::events::Template;
                     definitions.before("if(style==='month-year')", helper.source())?;

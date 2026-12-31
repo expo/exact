@@ -60,7 +60,7 @@ fn number_helpers_print_the_runners_en_us_formats() {
     let (_temp, request) = fixture(DECIMAL_COUNTER);
     add_format_locales(&request);
     let plan = contract::compile_path(&request.app.join("app.contract")).unwrap();
-    let names = crate::formats::names(&crate::plan::Plan::new(&plan));
+    let names = crate::formats::table(&crate::plan::Plan::new(&plan));
     let helpers = [
         Helper::LocalNumber,
         Helper::Decimal,

@@ -254,7 +254,7 @@ pub(super) fn load_tables(
         }
     }
     // An arm of `key` is stored under `key`, U+001F and the arm's name. The web keeps format
-    // data under U+001F alone.
+    // data under keys that begin with U+001F.
     for (locale, table) in &tables {
         for key in table.keys() {
             let stem = key.split_once('\u{1f}').map(|(stem, _)| stem);

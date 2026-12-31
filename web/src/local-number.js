@@ -1,7 +1,7 @@
 const $localFormats=new Map();
 function $localNumber(n,style,detail,l){
   if(!Number.isFinite(n))return '';
-  const all=$names(l),spec=all.numbers[style+detail];
+  const all=$names[l],spec=all.numbers[style+detail];
   const [signs,least,most,[point,comma,sizes],compact,plurals]=spec;
   let format=$localFormats.get(spec);
   if(!format){
