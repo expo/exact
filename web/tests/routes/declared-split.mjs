@@ -186,6 +186,7 @@ export function declaredSplitTests({ test, afterAll }) {
     assert.equal(await separator.getAttribute('aria-valuenow'), '300', 'hover after capture loss leaves the split in place');
     await check(true);
     assert.equal((await page.locator('[data-route-split-empty]').boundingBox()).x, 300);
+    assert.equal(await list.evaluate(node => getComputedStyle(node).getPropertyValue('--exact-detail-offset')), '');
     await resizeAndPaint(page, 699);
     await check(false);
     await list.click();
