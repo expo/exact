@@ -341,8 +341,13 @@ private final class Session {
       else {
         throw WatchRefusal("Cannot start watch app code worker.")
       }
+      #if WATCH_APP_HTTP && WATCH_IBEX
+        guard installIbexHTTP(calls) != nil else {
+          throw WatchRefusal("Cannot install watch HTTP sender.")
+        }
+      #endif
       worker = calls
-      #if WATCH_APP_HTTP
+      #if WATCH_APP_HTTP && !WATCH_IBEX
         guard installLibraryHTTP(calls) else {
           throw WatchRefusal("Cannot install watch HTTP pool.")
         }
