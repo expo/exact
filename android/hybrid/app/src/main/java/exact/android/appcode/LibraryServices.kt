@@ -330,8 +330,10 @@ internal class AndroidPromptController(
 
 /**
  * Arbitrary-size native secret store in `noBackupFilesDir/exact.app.secrets`, sealed with
- * Android Keystore AES-256-GCM keys (non-interactive) or RSA-2048 OAEP DEK wrapping with
- * `BiometricPrompt` custom prompt words for `UserPresence` / `Biometry*` / `DevicePasscode`.
+ * AES-256-GCM under a random key for each secret. An Android Keystore key wraps that key: AES-GCM
+ * (non-interactive), or RSA-2048 OAEP with `BiometricPrompt` custom prompt words for
+ * `UserPresence` / `Biometry*` / `DevicePasscode`. The secret itself stays out of the security
+ * hardware, which takes tens of milliseconds for 80 KB.
  */
 internal class AndroidNativeSecrets(
     context: Context,
@@ -419,23 +421,20 @@ internal class AndroidNativeSecrets(
     fun write(key: String, value: ByteArray, accessible: Int, unlockPolicy: Int) {
         val whenUnlocked = accessible >= 2
         val blob = if (unlockPolicy == 0) {
-            val aes = getOrCreateAesKey(aesAlias(whenUnlocked), whenUnlocked)
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, aes)
-            cipher.updateAAD(key.toByteArray(StandardCharsets.UTF_8))
-            val sealed = cipher.iv + cipher.doFinal(value)
-            byteArrayOf(1, if (whenUnlocked) 1 else 0) + sealed
+            val name = key.toByteArray(StandardCharsets.UTF_8)
+            val dek = ByteArray(DEK_BYTES).also { rng.nextBytes(it) }
+            val wrapped = seal(getOrCreateAesKey(aesAlias(whenUnlocked), whenUnlocked), name, dek)
+            byteArrayOf(1, if (whenUnlocked) 1 else 0) +
+                wrapped + seal(SecretKeySpec(dek, "AES"), name, value)
         } else {
             val entry = getOrCreateRsaWrapKey(unlockPolicy)
-            val dek = ByteArray(32).also { rng.nextBytes(it) }
+            val dek = ByteArray(DEK_BYTES).also { rng.nextBytes(it) }
             val oaep = OAEPParameterSpec("SHA-256", "MGF1", MGF1ParameterSpec.SHA1, PSource.PSpecified.DEFAULT)
             val wrap = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding")
             wrap.init(Cipher.ENCRYPT_MODE, entry.certificate.publicKey, oaep)
             val wrapped = wrap.doFinal(dek)
-            val dataCipher = Cipher.getInstance("AES/GCM/NoPadding")
-            dataCipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(dek, "AES"))
-            dataCipher.updateAAD(key.toByteArray(StandardCharsets.UTF_8))
-            val sealed = dataCipher.iv + dataCipher.doFinal(value)
+            val sealed =
+                seal(SecretKeySpec(dek, "AES"), key.toByteArray(StandardCharsets.UTF_8), value)
             val out = ByteArrayOutputStream(4 + wrapped.size + sealed.size)
             out.write(2)
             out.write(unlockPolicy)
@@ -468,14 +467,14 @@ internal class AndroidNativeSecrets(
         if (raw.size < 2) return null
         return when (raw[0].toInt()) {
             1 -> {
-                if (raw.size < 2 + 12 + 16) return null
+                val dataOff = 2 + SEALED_DEK_BYTES
+                if (raw.size < dataOff + SEAL_BYTES) return null
                 val whenUnlocked = raw[1].toInt() == 1
                 val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
                 val aes = ks.getKey(aesAlias(whenUnlocked), null) as? SecretKey ?: return null
-                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-                cipher.init(Cipher.DECRYPT_MODE, aes, GCMParameterSpec(128, raw, 2, 12))
-                cipher.updateAAD(key.toByteArray(StandardCharsets.UTF_8))
-                cipher.doFinal(raw, 14, raw.size - 14)
+                val name = key.toByteArray(StandardCharsets.UTF_8)
+                val dek = open(aes, name, raw, 2, dataOff)
+                open(SecretKeySpec(dek, "AES"), name, raw, dataOff, raw.size)
             }
             2 -> {
                 if (raw.size < 4 + 12 + 16) return null
@@ -483,7 +482,7 @@ internal class AndroidNativeSecrets(
                 val effectivePolicy = if (unlockPolicy != 0) unlockPolicy else storedPolicy
                 val wrappedLen = (raw[2].toInt() and 0xFF) or ((raw[3].toInt() and 0xFF) shl 8)
                 val dataOff = 4 + wrappedLen
-                if (dataOff + 12 + 16 > raw.size) return null
+                if (dataOff + SEAL_BYTES > raw.size) return null
                 val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
                 val entry = ks.getEntry(rsaAlias(storedPolicy), null) as? KeyStore.PrivateKeyEntry
                     ?: return null
@@ -504,10 +503,13 @@ internal class AndroidNativeSecrets(
                     unwrap.init(Cipher.DECRYPT_MODE, entry.privateKey, oaep)
                     unwrap.doFinal(raw, 4, wrappedLen)
                 }
-                val dataCipher = Cipher.getInstance("AES/GCM/NoPadding")
-                dataCipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(dek, "AES"), GCMParameterSpec(128, raw, dataOff, 12))
-                dataCipher.updateAAD(key.toByteArray(StandardCharsets.UTF_8))
-                dataCipher.doFinal(raw, dataOff + 12, raw.size - (dataOff + 12))
+                open(
+                    SecretKeySpec(dek, "AES"),
+                    key.toByteArray(StandardCharsets.UTF_8),
+                    raw,
+                    dataOff,
+                    raw.size,
+                )
             }
             else -> null
         }
@@ -515,6 +517,27 @@ internal class AndroidNativeSecrets(
 
     fun delete(key: String) {
         fileFor(key).delete()
+    }
+
+    private fun seal(key: SecretKey, name: ByteArray, plain: ByteArray): ByteArray {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        cipher.updateAAD(name)
+        return cipher.iv + cipher.doFinal(plain)
+    }
+
+    private fun open(key: SecretKey, name: ByteArray, raw: ByteArray, from: Int, to: Int): ByteArray {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, raw, from, NONCE_BYTES))
+        cipher.updateAAD(name)
+        return cipher.doFinal(raw, from + NONCE_BYTES, to - from - NONCE_BYTES)
+    }
+
+    private companion object {
+        const val DEK_BYTES = 32
+        const val NONCE_BYTES = 12
+        const val SEAL_BYTES = NONCE_BYTES + 16
+        const val SEALED_DEK_BYTES = DEK_BYTES + SEAL_BYTES
     }
 }
 

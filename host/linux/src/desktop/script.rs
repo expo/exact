@@ -360,6 +360,17 @@ impl<C: Clone> CollectionCalls<C> {
                         }
                     }
                 }
+                // `exact build` refuses app.ts that reads a stream beside a collection.
+                #[cfg(all(feature = "providers", feature = "script-worker"))]
+                Mail::Read(id, _) => {
+                    self.worker.cancel(id);
+                    let why =
+                        "A window with a collection shows one answer of a function".to_owned();
+                    let failure = CallFailure::new(CallFailureKind::Unavailable, why);
+                    if let Some(capability) = self.pending.remove(&id) {
+                        deliver(&capability, Arrived::Reply(Reply::Called(Err(failure))));
+                    }
+                }
                 _ => unreachable!("only application calls use this mailbox"),
             }
         }

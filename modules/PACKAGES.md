@@ -8,12 +8,12 @@ before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
 
 Beside them, `@exact/convex` is a TypeScript package for
-[live Convex queries and sign-in](../docs/site/pages/typescript.md#use-convex).
+[live Convex queries, sign-in, paged lists and file uploads](../docs/site/pages/typescript.md#use-convex).
 Import it in `app.ts` and leave it out of `packages`.
 
 ## Where packages run
 
-On **iOS, Android, macOS and Linux**, Contract can call
+On all six hosts, Contract can call
 `writeText(text=value)` from `@exact/clipboard` as a statement. Check the
 [clipboard limits by host](#clipboard-limits-by-host).
 
@@ -24,14 +24,14 @@ a host that cannot link these providers.
 - Standalone iOS, Android and macOS apps without collections can call
   [`openBrowser`](#exactin-app-browser) from a button press.
 - Standalone iOS, macOS and Android apps without collections can record
-  audio and read the level with [`@exact/media`](#exactmedia). On iOS
-  and [Android](#record-video-on-android), these apps can also record
-  video with sound.
-- Standalone iOS, macOS and Android apps without collections, and Linux
+  audio and read the level with [`@exact/media`](#exactmedia). On iOS,
+  macOS and [Android](#record-video-on-android), these apps can also
+  record video with sound.
+- Standalone iOS, macOS and Android apps without collections, and Linux and Windows
   apps, can read the clipboard's text with
   [`readText`](#exactclipboard), copy HTML with `writeHtml`,
   copy addresses with `writeUrl` and report changes with `clipboardKinds`.
-  These apps and Windows apps can copy a picture with `writeImage` and [paste one](#paste-a-picture)
+  These apps can copy a picture with `writeImage` and [paste one](#paste-a-picture)
   with `readImage`. Android can also mark a copy
   as sensitive, and iOS can let one expire.
 - Standalone iOS and Android apps without collections can read the device's
@@ -71,8 +71,8 @@ a host that cannot link these providers.
   faces in still pictures with [`@exact/vision`](#exactvision). Standalone
   Android apps without collections can find faces with `detectFaces`. On iOS,
   macOS, Android and the web you can [upload a crop](#accept-only-a-photo-of-a-whole-face).
-- Standalone iOS and Android apps without collections, and web apps, can read
-  the [level of a playing sound](#show-the-level-of-a-playing-sound).
+- Standalone iOS, macOS and Android apps without collections, and web apps,
+  can read the [level of a playing sound](#show-the-level-of-a-playing-sound).
   On iOS, the player requires an app without Canvas drawers or
   `worlds`.
 - Standalone iOS, macOS and Android apps without collections, and web apps,
@@ -102,13 +102,15 @@ draws the [map](#exactmaps). Set `config["@exact/maps"].styleUrl` in
 `app.json` on both hosts. On the web, also install the `maplibre-gl` npm
 package.
 
-On **Windows**, a Contract action can [copy a picture](#copy-a-picture-by-its-address)
-with `writeImage`, a button press can [paste one](#paste-a-picture) with `readImage`,
-and apps can [open at login](#exactlogin-item) with `@exact/login-item`.
+On **Windows**, a Contract action can [paste text at the selection](#exactclipboard),
+[copy HTML or an address](#copy-html-or-an-address) or [copy a picture](#copy-a-picture-by-its-address)
+with `writeImage`. A button press can [paste one](#paste-a-picture) with `readImage`,
+and standalone apps without collections can [open at login](#exactlogin-item) with `@exact/login-item`.
 `appIcon()` reports that the app keeps its original icon. A call to
 `setAppIcon` fails because Windows keeps the icon fixed.
 `scheduleLocal` and `cancelLocal` [show and remove a reminder](../docs/site/pages/platforms/windows.md#show-a-reminder)
-while the app runs.
+while the app runs. A Contract action can also
+[show a number on the taskbar button](#show-a-number-on-the-apps-icon).
 
 For other device features, check the [built-ins](BUILTINS.md) or supply
 an [app-owned module](AUTHORING.md) for each target. The built-ins table
@@ -130,7 +132,7 @@ Check each package's entry for browser requirements.
 | [`@exact/app-icon`](#exactapp-icon) | Let a person choose the app's icon on standalone iOS or Android | `appIcon()` reports `available = false`. `setAppIcon` fails. |
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync on iOS | Refused |
-| [`@exact/vision`](#exactvision) | Crop a picture, read barcodes and text, or find faces | `cropImage` |
+| [`@exact/vision`](#exactvision) | Crop or resize a picture, read barcodes and text, or find faces | `cropImage`, `resizeImage` |
 | [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | `barcode-scanner`, `getSupportedFormats` |
 | [`@exact/bluetooth`](#exactbluetooth) | Find nearby Bluetooth LE devices and exchange packets | Refused |
 | [`@exact/calls`](#exactcalls) | Receive calls on iOS even when the app is closed | Refused |
@@ -210,8 +212,8 @@ one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
 `contract-ts-press`. Use a Contract resource for streams and reads such as
 `getSupportedFormats`, `exitReasons` and `hasDefinition`. Importing one in
 `app.ts` reports `contract-module-kind`. Views also stay in Contract. On iOS,
-Android, macOS and Linux, call `writeText` in Contract. On Linux, set the
-number on the icon in Contract. On iOS and macOS, start an audio recording
+Android, macOS, Linux and Windows, call `writeText` in Contract. On Linux and
+Windows, set the number on the icon in Contract. On iOS and macOS, start an audio recording
 there. Ask for permission to notify in Contract too: `scheduleLocal` with
 `requestPermission: true` needs a press. `tapUrl`, `at`, `daily`, `actions`,
 `sensitive`, `expiresIn` and `localOnly` are Contract options.
@@ -522,8 +524,8 @@ scope a standard package grant to an origin.
 ### `@exact/vision`
 
 Add `"packages": ["@exact/vision"]` to `app.json`. iOS and macOS support all
-four calls. The web supports `cropImage`. Android supports `cropImage` and
-`detectFaces`. Only `detectFaces` bundles the offline ML Kit detector.
+five calls. The web supports `cropImage` and `resizeImage`. Android supports
+those two and `detectFaces`. Only `detectFaces` bundles the offline ML Kit detector.
 Grant read access to the file or its folder, for example
 `"grants": ["fs.read app:/data/visitor.jpg"]` or `"grants": ["fs.read app:/data"]`.
 On iOS, macOS and the web you can also pass the `id` from `pickMedia`.
@@ -538,6 +540,7 @@ requires a new binary.
 | `detectBarcodes` | `image: string`, optional `formats: string[]` | `DetectedBarcodes` |
 | `detectFaces` | `image: string`, optional `maxDetectedFaces: int` | `DetectedFaces` |
 | `detectText` | `image: string` | `DetectedText` |
+| `resizeImage` | `image: string`, optional `crop: VisionBox`, `maxSide: int`, `maxBytes: int`, `quality: number` | `ResizedImage` |
 
 ```contract
 use detectBarcodes, DetectedBarcodes, detectText, DetectedText from "@exact/vision"
@@ -571,6 +574,42 @@ one that cannot be decoded gives `InvalidStateError`. Android also gives
 `InvalidStateError` for pictures over 128 megapixels. A path outside the
 read grants gives `NotAllowedError`. Omit `maxDetectedFaces` or pass a positive
 count. Zero and negative counts give `invalidArgument`.
+
+#### Make a photo small enough to upload
+
+`resizeImage` writes a JPEG copy of a picture and returns its `path`, `size` in bytes,
+`width` and `height`. Use it for every photo that leaves the device, even a
+small one: a phone photo can hold the place where it was taken, and the copy
+holds none of the original's metadata.
+
+```contract
+use resizeImage, ResizedImage from "@exact/vision"
+
+component SendPhoto(photo: string):
+  mutation small as shape ResizedImage then upload
+  mutation status as shape number
+
+  action prepare:
+    send small = resizeImage(image=photo, maxSide=2048, maxBytes=2000000)
+  action upload:
+    send status = sendPhoto(small?.path ?? "")
+
+  view:
+    button "Send photo" press=prepare
+```
+
+Write `sendPhoto` as [for a crop](#accept-only-a-photo-of-a-whole-face), with
+`"Content-Type": "image/jpeg"`. The copy lasts as long as the session.
+
+The copy is upright, in sRGB, with white behind transparent parts. It is never larger
+than the original picture in pixels. `maxSide` limits its longer side: 2048 if you omit it, and at
+most 4096. `quality` goes from 0 to 1 and is 0.9 if you omit it. With `maxBytes`, the call lowers
+the quality to 0.75 and then the size until the file fits, and gives
+`OperationError` if it cannot. To send part of a photo, pass a `crop`
+measured like the boxes of the detectors. A number out of range gives `invalidArgument`.
+
+The web refuses pictures over 64 megapixels with `InvalidStateError`, and HEIC
+photos in a browser that cannot show them.
 
 #### Accept only a photo of a whole face
 
@@ -942,16 +981,11 @@ a second subscription gets `busy`. See
 
 ### `@exact/clipboard`
 
-The web, iOS, Android, macOS and Linux accept `writeText` as a statement.
-Windows refuses it. Use the [`copyText` built-in](BUILTINS.md#copy-text)
-with the `clipboard.write` grant on Windows.
-
-Every host except Windows supports `readText`. On Windows, let a person
-paste into a text field. To receive what a person pastes into a field, use its
+All six hosts support `readText`, `writeText`, `writeHtml` and `writeUrl`. To receive what
+a person pastes into a field, use its
 [`paste` event](BUILTINS.md#read-the-html-of-a-paste), which needs no grant.
 
-Every host except Windows supports `writeHtml` and `writeUrl`. iOS, macOS,
-Android and Linux support `clipboardKinds`.
+On every host except the web, use `clipboardKinds` to decide when to show Paste.
 All six hosts support `writeImage` and [`readImage`](#paste-a-picture).
 When a call is unavailable, `exact check` suggests an alternative. On iOS and Android, an app with collections can use
 only `writeText`. Omit the options on iOS. On Android, only `localOnly` may
@@ -1005,6 +1039,36 @@ component App:
       button "Paste an address" press=paste
       text (failed(pasted) ? "Could not read the clipboard" : address)
 ```
+
+On Windows, add `@exact/clipboard` to `packages` and `clipboard.read` to
+`grants` in `app.json`. Select a word in the field and press Paste to replace
+it in one edit. If the clipboard changes before the press and has no text,
+the selection stays intact.
+
+```contract
+use readText, ClipboardText, clipboardKinds, ClipboardKinds from "@exact/clipboard"
+
+component App:
+  state note = "Milk"
+  resource kinds = clipboardKinds() as shape ClipboardKinds
+  mutation pasted as shape ClipboardText then insert
+  derive clip = match pasted { case some(c) => c.text ?? "", case none => "" }
+  action paste:
+    send pasted = readText()
+  action insert:
+    if clip != "":
+      setRangeText("note", clip)
+  view:
+    column:
+      textarea id="note" bind=note aria-label="Note"
+      if kinds.text:
+        button "Paste" press=paste
+      if failed(pasted):
+        text "Could not read the clipboard"
+```
+
+Keep the window active until the paste finishes. A busy clipboard or an owner
+that takes longer than five seconds to supply the text gives `UNAVAILABLE`.
 
 A menu command is a press too. On macOS this one works while no field has
 the focus:
@@ -1298,15 +1362,21 @@ out. The HTML keeps `ruby`, `rt` and `rp` without their attributes. Its text
 omits the contents of `rt` and `rp`, so `<ruby>日<rt>ひ</rt></ruby>` pastes
 as `日`.
 
+On Windows, the sanitized HTML must fit in 64 MiB. The plain alternative
+must fit in 8,388,608 UTF-16 code units,
+including both characters of each Windows line break and the final zero.
+A longer copy fails with `PAYLOAD_TOO_LARGE`. An embedded zero fails with
+`INVALID_TEXT`. Either failure leaves the previous copy in place.
+
 `writeUrl` writes an absolute address, such as `https://example.org/a` or
 `mailto:ada@example.org`. A plain-text field gets the address. With a
-`title`, formatted text on Android, Linux and the web gets a link that shows the
+`title`, formatted text on Android, Linux, Windows and the web gets a link that shows the
 title, for `http`, `https` and `mailto` addresses. Android also uses the title
-as the clip label and offers the address as `text/uri-list`. On iOS, macOS and Linux,
+as the clip label and offers the address as `text/uri-list`. On iOS, macOS, Linux and Windows,
 apps that take addresses, such as browsers, also get it as one. On iOS and
 macOS the title goes with that address, as its `public.url-name`. The call
 fails for an address without a scheme, or with a space in it. The code is
-`invalidArgument` on iOS and macOS, and `INVALID_URL` on Android, Linux and the web.
+`invalidArgument` on iOS and macOS, and `INVALID_URL` on Android, Linux, Windows and the web.
 
 On Linux and the web, the writes of a Contract action run in order, and the
 last successful one stays on the clipboard. For example, `writeHtml` then
@@ -1339,7 +1409,11 @@ window.
 
 #### Keep a copy short or private
 
-`writeText` and `writeHtml` take three options.
+On Windows, call `writeText` and `writeHtml` without options. The compiler
+refuses `sensitive`, `localOnly` and `expiresIn`. Only copy content that may
+stay in clipboard history.
+
+On the other hosts, `writeText` and `writeHtml` take three options.
 
 | Option | iOS | macOS | Android | Linux and the web |
 |---|---|---|---|---|
@@ -1427,12 +1501,13 @@ component App:
 The answer is true for text that starts with, or contains, an address, also
 without `https://`, and for a copied link that has no text. A `mailto:`
 address counts too. The clipboard can change before the person chooses to
-paste, so check the text that `readText` returns. On Windows and the web,
-always offer to paste.
+paste, so check the text that `readText` returns. On the web, always offer to paste.
 
-On iOS, macOS, Android and Linux, `clipboardKinds` tells an app what the clipboard
+On iOS, macOS, Android, Linux and Windows, `clipboardKinds` tells an app what the clipboard
 holds without reading its contents or asking for permission. Its four flags
-are `text`, `url`, `html` and `image`. A copied file sets `url` on Linux, iOS
+are `text`, `url`, `html` and `image`. On Windows, an empty string still sets
+`text`, so check the result of `readText` before replacing a selection.
+A copied file sets `url` on Linux, Windows, iOS
 and macOS. On iOS and macOS its name does not count as text, even beside a picture.
 
 Android checks the clip description when the window gains focus and whenever
@@ -1442,7 +1517,7 @@ address copied as plain text sets only `text`. The app receives neither the
 label nor the contents, and Android shows no paste notice.
 
 The values update when the app becomes active. While it is active, they
-follow the clipboard on Linux, and on iOS they follow what the app itself
+follow the clipboard on Linux and Windows, and on iOS they follow what the app itself
 copies. macOS does not report a change, so there they also update when a menu
 opens. When a copy with `expiresIn` runs out while the app stays in front,
 the flags keep their values until the app next becomes active or copies.
@@ -2822,29 +2897,38 @@ The web camera stops when another route covers the view, it scrolls off
 screen, has no area, inherits `visibility: hidden`, or the page is hidden.
 A shutter press after a refusal retries the camera.
 
-On Android and the web, `settingschange` reports the picture size and
-nominal frame rate each time the preview opens a camera. The web sends
-another report when the video changes size. Android keeps the same
-preview buffer and reports a change of rate when recording starts or
-stops. Resizing the view alone crops or scales the same picture.
-Omit the handler on iOS.
+On Android and the web, set `frameRate` to the preview rate you prefer
+in frames per second. Omit it for the camera default. Android chooses the
+nearest upper limit available at the preview size and prefers the highest
+minimum on a tie. The web asks the browser for an ideal rate. You can
+change the rate while the preview runs. During recording, the recorder
+chooses the rate. The latest preview request takes effect when it stops.
+
+`settingschange` reports the picture size and nominal rate when the camera
+opens and when the rate changes. The web also reports video size changes.
+Resizing the view alone crops or scales the same picture. Omit both
+`frameRate` and `settingschange` on iOS.
 
 ```contract
 use Viewfinder as camera-view, CameraReport, CameraFormat from "@exact/media"
 
 component App:
   state formats: CameraFormat[] = []
+  state rate = 60
   state front = false
   state status = "Waiting for camera"
   action turn:
     front = !front
+  action changeRate:
+    rate = rate == 60 ? 24 : 60
   action describe(info: CameraReport):
     formats = info.capabilities.formats
     status = `${info.settings.width} × ${info.settings.height}, ${info.settings.frameRate ?? 0} fps, maximum ${info.capabilities.frameRate?.max ?? 0} fps`
   view:
     scroll width="100%" height="100%":
-      camera-view facingMode=(front ? "user" : "environment") settingschange=describe width=320 height=240
+      camera-view facingMode=(front ? "user" : "environment") frameRate=rate settingschange=describe width=320 height=240
       text status
+      button "Switch between 24 and 60 fps" press=changeRate
       button "Turn" press=turn
       for mode, i in formats.slice(0, 512).filter(f => f.width == 1280 && f.height == 720) key=i:
         text `1280 × 720 at ${mode.frameRate.min}–${mode.frameRate.max} fps`
@@ -3199,10 +3283,11 @@ apps without collections support `scheduleLocal` and `cancelLocal`, and Android
 [push through Firebase](#push-on-android). Linux also supports device-local
 collections and an optional `app.ts` worker. Omit `app.ibc`, `rust.module.package`,
 `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity
-calls such as `startActivity`. Linux reminder windows also exclude command
-controls such as checkboxes and shortcuts, `exactPage`, network requests, remote
-images and other native modules or views. They can use the
-[clipboard](#exactclipboard).
+calls such as `startActivity`. Linux reminder windows also exclude `openWindow`,
+network requests, remote images, other native modules or views and, with a
+collection, `exactPage`. They can use the [clipboard](#exactclipboard),
+[`decorations`](../docs/site/pages/contract-grammar.md#decorations), pointer events
+and controls such as `select` and checkboxes.
 Standalone iOS apps without
 collections or Canvas drawers in `data/` support `scheduleLocal`, `cancelLocal`,
 `notificationSettings` and registration with Apple Push Notification service (APNs).
@@ -3237,8 +3322,8 @@ what Windows needs and what a click does after the app ends.
 | `subscribePush` | none | `PushSubscription` | `notifications.push` |
 | `unsubscribePush` | none | none | `notifications.push` |
 | `notificationSettings` | none (iOS, macOS and Android) | `NotificationSettings` | `notifications.deliver` |
-| `setAppBadge` | `count: int` (iOS, macOS, Linux and the web) | none | `notifications.deliver` |
-| `clearAppBadge` | none (iOS, macOS, Linux and the web) | none | `notifications.deliver` |
+| `setAppBadge` | `count: int` (iOS, macOS, Linux, Windows and the web) | none | `notifications.deliver` |
+| `clearAppBadge` | none (iOS, macOS, Linux, Windows and the web) | none | `notifications.deliver` |
 
 Read `notificationStatus()` without a prompt. Its `state` is `"prompt"` before a
 decision, `"granted"` when the app may notify and `"denied"` when it may not.
@@ -3691,10 +3776,11 @@ component App:
 | iOS | The first call with a count above zero asks for permission to notify, so make it after a press. The system asks once for alerts, sounds and badges together. The number stays when the app ends. |
 | macOS | The Dock shows the number while the app runs. No permission is needed. |
 | Linux | The number shows while the app runs, and no permission is needed. An [icon in the panel](../docs/site/pages/platforms/linux.md#put-an-icon-in-the-panel) asks for attention, carries a digit or, from 10, a dot, and adds the number to its title. The task bar of KDE Plasma and the docks that read the [launcher API](https://wiki.ubuntu.com/Unity/LauncherAPI), such as that of Ubuntu, show the number on an app that is installed with its desktop file. Elsewhere the call succeeds and nothing shows. |
+| Windows | A Contract action sets the number on the taskbar button while the app runs. Above 99 the button shows `99+` and the screen reader description keeps the full count. Windows hides [overlays](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-itaskbarlist3-setoverlayicon) on small taskbar buttons. |
 | Web | An installed app shows the number where the browser has the [Badging API](https://developer.mozilla.org/en-US/docs/Web/API/Navigator/setAppBadge#browser_compatibility): Chrome and Edge on macOS and Windows, and Safari on macOS and iOS. Safari on iOS needs permission to notify. Elsewhere, as in Firefox, a call from Contract does nothing, and one from `app.ts` fails with `Unavailable`. |
 
 `exact check` refuses both calls on Android, where a launcher shows a
-[badge for active notifications](https://developer.android.com/develop/ui/views/notifications/badges), and on Windows. An app that also ships there
+[badge for active notifications](https://developer.android.com/develop/ui/views/notifications/badges). An app that also ships there
 makes them [on the other platforms only](#call-a-package-on-some-platforms-only).
 
 A refused permission fails the call with `PermissionDenied`. `app.ts` can catch
@@ -5163,8 +5249,10 @@ from `a.zip` and ignores their late replies.
 - The reader asks for pictures when the chapter opens. In a frame with a
   height, add `loading="lazy"` to an `<img>` further down to ask for it when
   the person scrolls near it.
-- A picture embedded as a `data:` address does not show in the macOS reader.
-  Serve it through the provider too.
+- A PNG, JPEG, WebP or GIF embedded as a `data:` address also shows, without
+  a call to the provider.
+- An SVG shows neither from the provider nor from a `data:` address. Save it
+  as a PNG.
 
 Android, Linux, Windows and the web refuse `fetch=` on an `iframe`. In an
 app that also runs there, put this `iframe` under

@@ -11,8 +11,8 @@ use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-const PKG: &str = "dev.exact.phonecheck";
-const ACTIVITY: &str = "dev.exact.phonecheck/exact.android.ExactActivity";
+const PKG: &str = "dev.exact.appcode";
+const ACTIVITY: &str = "dev.exact.appcode/exact.android.ExactActivity";
 const DUMP_PATH: &str = "/sdcard/exact-phone-check-ui.xml";
 
 fn repo_root() -> PathBuf {
@@ -101,7 +101,7 @@ impl OwnedEmulator {
 
         let home = PathBuf::from(std::env::var_os("HOME").expect("HOME"));
         let avd_root = home.join(".android/avd");
-        fs::create_dir_all(&avd_root).expect("create android avd directory");
+        fs::create_dir_all(&avd_root).expect("create Android AVD directory");
         let name = format!("exact_phone_check_{}", std::process::id());
         let avd_ini = avd_root.join(format!("{name}.ini"));
         let avd_dir = avd_root.join(format!("{name}.avd"));
@@ -546,7 +546,8 @@ fn ensure_apk(root: &Path) -> PathBuf {
     }
     let out_dir = apk.parent().unwrap();
     fs::create_dir_all(out_dir).expect("create target/phone-check/android");
-    let exact = root.join("target/debug/exact");
+    let exact = std::env::var_os("EXACT_BIN")
+        .expect("EXACT_BIN names the exact command, or EXACT_PHONE_CHECK_APK the APK it built");
     let status = Command::new(&exact)
         .current_dir(root.join("app-library/phone-check"))
         .args(["build", "android", "--release", "--out"])

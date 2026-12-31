@@ -359,6 +359,8 @@ typedef struct exact_work_item_ {
     uint8_t *body;
     size_t body_len;
     bool has_body;
+    uint8_t *tail;
+    size_t tail_len;
     bool has_timeout;
     uint64_t timeout_ms;
     exact_slab_buf_ *owned_table;
@@ -408,6 +410,8 @@ typedef struct {
     exact_dispatch_fn_ dispatch;
 } exact_hooks_;
 
+struct exact_svc_state_;
+
 struct exact_runtime {
     exact_shared_ *shared;
     exact_hooks_ hooks;
@@ -419,6 +423,7 @@ struct exact_runtime {
     uint64_t next_req;
     exact_call *calls;
     exact_pending_req_ *reqs;
+    struct exact_svc_state_ *svc;
     exact_work_item_ *work_head;
     exact_work_item_ *work_tail;
     exact_arena_node_ *arena;
@@ -780,10 +785,13 @@ static inline void exact_work_free_(exact_work_item_ *d) {
     exact_buf_free(&d->record);
     exact_buf_free(&d->suffix);
     free(d->body);
+    free(d->tail);
     exact_slab_buf_release_(d->owned_table);
     exact_held_release_(d->held_table);
     free(d);
 }
+
+#include "exact_services.h"
 
 static inline void exact_rt_drop_call_(exact_runtime *rt, uint64_t call_id) {
     for (exact_work_item_ **p = &rt->work_head; *p; ) {
@@ -808,6 +816,7 @@ static inline void exact_rt_drop_call_(exact_runtime *rt, uint64_t call_id) {
             p = &(*p)->next;
         }
     }
+    exact_svc_drop_call_(rt, call_id);
     exact_call *c = exact_call_find_(rt, call_id);
     if (c) exact_call_unlink_(rt, c, true);
 }
@@ -818,6 +827,32 @@ static inline bool exact_f64_to_u64_(double v, uint64_t *out) {
     if ((double)u != v) return false;
     *out = u;
     return true;
+}
+
+static inline size_t exact_out_alloc_view_(exact_runtime *rt, size_t *view_cap) {
+    if (rt->out_view_count == *view_cap) {
+        *view_cap = *view_cap ? *view_cap * 2u : 8u;
+        rt->out_views = (exact_view *)realloc(rt->out_views, *view_cap * sizeof(exact_view));
+        rt->out_bodies = (uint8_t **)realloc(rt->out_bodies, *view_cap * sizeof(uint8_t *));
+        rt->out_slabs = (exact_slab_buf_ **)realloc(rt->out_slabs, *view_cap * sizeof(exact_slab_buf_ *));
+        if (!rt->out_views || !rt->out_bodies || !rt->out_slabs) abort();
+    }
+    return rt->out_view_count++;
+}
+
+static inline void exact_out_push_body_(
+    exact_runtime *rt, exact_work_item_ *item, size_t *view_cap, size_t *body_bytes
+) {
+    size_t place = exact_out_alloc_view_(rt, view_cap);
+    rt->out_views[place].handle = 0;
+    rt->out_views[place].bytes.data = item->body;
+    rt->out_views[place].bytes.length = item->body_len;
+    rt->out_bodies[place] = item->body;
+    rt->out_slabs[place] = NULL;
+    item->body = NULL;
+    *body_bytes += item->body_len;
+    exact_val_w_some(&rt->out_records);
+    exact_val_w_f64(&rt->out_records, (double)place);
 }
 
 static inline int32_t exact_turn_bad_(exact_runtime *rt) {
@@ -1010,10 +1045,14 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
             }
         } else {
             size_t ev_start = r.pos;
-            for (uint32_t f = 1u; f < fields; f++) {
-                if (!exact_val_r_skip(&r)) return exact_turn_bad_(rt);
+            int handled = exact_svc_handle_event_(rt, events, kind, fields, &r);
+            if (handled < 0) return exact_turn_bad_(rt);
+            if (handled == 0) {
+                for (uint32_t f = 1u; f < fields; f++) {
+                    if (!exact_val_r_skip(&r)) return exact_turn_bad_(rt);
+                }
             }
-            if (rt->on_event) {
+            if (handled != 1 && rt->on_event) {
                 exact_val_r ev_r = { r.data + ev_start, r.pos - ev_start, 0u };
                 rt->on_event(rt->app, rt, kind, &ev_r, fields, events);
             }
@@ -1050,8 +1089,9 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
 
     while (rt->work_head) {
         exact_work_item_ *item = rt->work_head;
-        size_t extra_rec = item->record.len + item->suffix.len
-            + (item->kind == EXACT_SEND ? 20u
+        size_t extra_rec = item->record.len + item->suffix.len + item->tail_len
+            + ((item->kind == EXACT_SEND || item->kind == EXACT_SECRET || item->kind == EXACT_FILE)
+                ? 20u
                 : (item->kind == EXACT_ANSWER_VIEW ? 9u
                     : (item->kind == 0u && item->has_body ? 10u : 0u)));
         size_t extra_body = item->has_body ? item->body_len : 0u;
@@ -1105,23 +1145,7 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
         exact_buf_append(&rt->out_records, item->record.data, item->record.len);
         if (item->kind == EXACT_SEND) {
             if (item->has_body) {
-                if (rt->out_view_count == view_cap) {
-                    view_cap = view_cap ? view_cap * 2u : 8u;
-                    rt->out_views = (exact_view *)realloc(rt->out_views, view_cap * sizeof(exact_view));
-                    rt->out_bodies = (uint8_t **)realloc(rt->out_bodies, view_cap * sizeof(uint8_t *));
-                    rt->out_slabs = (exact_slab_buf_ **)realloc(rt->out_slabs, view_cap * sizeof(exact_slab_buf_ *));
-                    if (!rt->out_views || !rt->out_bodies || !rt->out_slabs) abort();
-                }
-                size_t place = rt->out_view_count++;
-                rt->out_views[place].handle = 0;
-                rt->out_views[place].bytes.data = item->body;
-                rt->out_views[place].bytes.length = item->body_len;
-                rt->out_bodies[place] = item->body;
-                rt->out_slabs[place] = NULL;
-                item->body = NULL;
-                body_bytes += item->body_len;
-                exact_val_w_some(&rt->out_records);
-                exact_val_w_f64(&rt->out_records, (double)place);
+                exact_out_push_body_(rt, item, &view_cap, &body_bytes);
             } else {
                 exact_val_w_none(&rt->out_records);
             }
@@ -1131,15 +1155,17 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
             } else {
                 exact_val_w_none(&rt->out_records);
             }
-        } else if (item->kind == EXACT_ANSWER_VIEW && item->owned_table) {
-            if (rt->out_view_count == view_cap) {
-                view_cap = view_cap ? view_cap * 2u : 8u;
-                rt->out_views = (exact_view *)realloc(rt->out_views, view_cap * sizeof(exact_view));
-                rt->out_bodies = (uint8_t **)realloc(rt->out_bodies, view_cap * sizeof(uint8_t *));
-                rt->out_slabs = (exact_slab_buf_ **)realloc(rt->out_slabs, view_cap * sizeof(exact_slab_buf_ *));
-                if (!rt->out_views || !rt->out_bodies || !rt->out_slabs) abort();
+        } else if (item->kind == EXACT_SECRET || item->kind == EXACT_FILE) {
+            if (item->has_body) {
+                exact_out_push_body_(rt, item, &view_cap, &body_bytes);
+            } else {
+                exact_val_w_none(&rt->out_records);
             }
-            size_t place = rt->out_view_count++;
+            if (item->tail && item->tail_len > 0) {
+                exact_buf_append(&rt->out_records, item->tail, item->tail_len);
+            }
+        } else if (item->kind == EXACT_ANSWER_VIEW && item->owned_table) {
+            size_t place = exact_out_alloc_view_(rt, &view_cap);
             exact_slab_buf_ *buf = item->owned_table;
             item->owned_table = NULL;
             rt->out_bodies[place] = NULL;
@@ -1159,23 +1185,7 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
             exact_val_w_f64(&rt->out_records, (double)place);
         } else if (item->kind == 0u) {
             if (item->has_body) {
-                if (rt->out_view_count == view_cap) {
-                    view_cap = view_cap ? view_cap * 2u : 8u;
-                    rt->out_views = (exact_view *)realloc(rt->out_views, view_cap * sizeof(exact_view));
-                    rt->out_bodies = (uint8_t **)realloc(rt->out_bodies, view_cap * sizeof(uint8_t *));
-                    rt->out_slabs = (exact_slab_buf_ **)realloc(rt->out_slabs, view_cap * sizeof(exact_slab_buf_ *));
-                    if (!rt->out_views || !rt->out_bodies || !rt->out_slabs) abort();
-                }
-                size_t place = rt->out_view_count++;
-                rt->out_views[place].handle = 0;
-                rt->out_views[place].bytes.data = item->body;
-                rt->out_views[place].bytes.length = item->body_len;
-                rt->out_bodies[place] = item->body;
-                rt->out_slabs[place] = NULL;
-                item->body = NULL;
-                body_bytes += item->body_len;
-                exact_val_w_some(&rt->out_records);
-                exact_val_w_f64(&rt->out_records, (double)place);
+                exact_out_push_body_(rt, item, &view_cap, &body_bytes);
             }
             if (item->suffix.len > 0u) {
                 exact_buf_append(&rt->out_records, item->suffix.data, item->suffix.len);
@@ -1295,6 +1305,7 @@ static inline void exact_rt_close_(void *raw) {
         if (p->on_drop) p->on_drop(p->userdata);
         free(p);
     }
+    exact_svc_close_(rt);
     while (rt->calls) exact_call_unlink_(rt, rt->calls, true);
     while (rt->work_head) {
         exact_work_item_ *w = rt->work_head;

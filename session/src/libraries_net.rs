@@ -38,12 +38,14 @@ use std::sync::{
 pub(crate) type HopKey = (u64, u64);
 
 pub(crate) struct PendingHop {
+    pub owner: usize,
     pub hop_key: HopKey,
     pub req: HopRequest,
     pub body_bytes: Vec<u8>,
 }
 
 struct LiveHop {
+    owner: usize,
     on_event: OnHopEvent,
     dest: HopDest,
     tag: u64,
@@ -58,6 +60,7 @@ struct StreamBodyCollector {
 }
 
 struct ActiveStream {
+    owner: usize,
     on_event: OnHopEvent,
     tag: u64,
     start_ms: f64,
@@ -104,7 +107,7 @@ impl HttpInbox {
         })
     }
 
-    pub fn parked_call_ids(&self, now_ms: f64) -> Vec<u64> {
+    pub fn parked_call_ids(&self, now_ms: f64) -> Vec<(usize, u64)> {
         let mut out = Vec::new();
         for s in self.streams.values() {
             if s.tag == abi::SESSION {
@@ -112,7 +115,7 @@ impl HttpInbox {
             }
             if let Some((at, _)) = s.events.get(s.next) {
                 if s.start_ms + f64::from(*at) > now_ms && s.credits > 0 {
-                    out.push(s.tag);
+                    out.push((s.owner, s.tag));
                 }
             }
         }
@@ -220,6 +223,7 @@ impl HttpInbox {
                             self.streams.insert(
                                 key,
                                 ActiveStream {
+                                    owner: live.owner,
                                     on_event: live.on_event,
                                     tag: live.tag,
                                     start_ms: now_ms,
@@ -332,6 +336,7 @@ fn classify_test_error(msg: &str) -> NetErrorKind {
 
 /// Asynchronous test streaming HTTP client used by hostless `exact test`.
 pub(crate) struct TestClient {
+    pub owner: usize,
     pub client_id: u64,
     pub inbox: Arc<Mutex<HttpInbox>>,
     pub owned: Mutex<BTreeSet<u64>>,
@@ -352,6 +357,7 @@ impl AsyncHttpClient for TestClient {
                     inbox.live.insert(
                         key,
                         LiveHop {
+                            owner: self.owner,
                             on_event: on_event.clone(),
                             dest,
                             tag,
@@ -386,6 +392,7 @@ impl AsyncHttpClient for TestClient {
                         inbox.live.insert(
                             key,
                             LiveHop {
+                                owner: self.owner,
                                 on_event,
                                 dest,
                                 tag,
@@ -394,6 +401,7 @@ impl AsyncHttpClient for TestClient {
                             },
                         );
                         inbox.incoming.push_back(PendingHop {
+                            owner: self.owner,
                             hop_key: key,
                             req,
                             body_bytes,
@@ -427,6 +435,7 @@ impl AsyncHttpClient for TestClient {
                     inbox.live.insert(
                         key,
                         LiveHop {
+                            owner: self.owner,
                             on_event,
                             dest,
                             tag,
@@ -435,6 +444,7 @@ impl AsyncHttpClient for TestClient {
                         },
                     );
                     inbox.incoming.push_back(PendingHop {
+                        owner: self.owner,
                         hop_key: key,
                         req,
                         body_bytes,
@@ -489,6 +499,7 @@ impl AsyncHttpClient for TestClient {
                     if eof {
                         let done = live.stream_body.take().unwrap();
                         finish_pending = Some(PendingHop {
+                            owner: live.owner,
                             hop_key: key,
                             req: done.req,
                             body_bytes: done.bytes,

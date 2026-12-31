@@ -154,7 +154,7 @@ pub(crate) struct Scope {
     shift: u32,
 }
 
-/// A printed value: its script, whether it is a number, string or bool,
+/// A printed value: its script, whether it is a number, string, bool or null,
 /// whether it is an option, a failure record, and its value when the build
 /// knows it.
 #[derive(Clone, Default)]
@@ -261,6 +261,33 @@ fn entry(js: String, scalar: bool) -> Entry {
         js,
         scalar,
         ..Entry::default()
+    }
+}
+
+/// A store or the second of two literal suffixes can consume a checked join
+/// directly. Keep a computed pair available to share across choice arms.
+fn consumes_concat(
+    next: &[exact_plan::bytecode::Instruction],
+    args: &[Entry],
+    scope: &Scope,
+    call: Option<usize>,
+    join: Option<usize>,
+    callback: Option<usize>,
+) -> bool {
+    match next {
+        [store, ..] if store.op == Opcode::StoreSlot => true,
+        [suffix, outer, ..] if suffix.op == Opcode::Str && outer.op == Opcode::Concat => {
+            !scope.page
+                && scope.budget.is_none()
+                && !scope.string_choices
+                && args[1].const_literal
+                && !args[0].js.starts_with("$concat(")
+                && [call, join, callback]
+                    .into_iter()
+                    .flatten()
+                    .all(|end| outer.pc < end)
+        }
+        _ => false,
     }
 }
 

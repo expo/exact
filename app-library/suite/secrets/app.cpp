@@ -1,10 +1,10 @@
-// C++20 gap stub for `secrets` (LLP 1279 D1, step 5).
+// C++20 gap program for `secrets` (LLP 1279 step 5).
 #include "exact_types.hpp"
 
-struct App {
-    exact::Task<std::string> secretOp(std::string /*op*/) {
-        co_return exact::Error::code("E_UNSUPPORTED", "secrets gap in C++");
+struct SecretsApp {
+    exact::Task<std::string> secretOp(std::string) {
+        co_return std::string("unsupported");
     }
 };
 
-EXACT_EXPORT(App, secretOp);
+EXACT_EXPORT(SecretsApp, secretOp);

@@ -253,6 +253,24 @@ struct Local {
     value: Option<Value>,
 }
 
+/// The first side of a live choice can drop an outer local or hide its value
+/// inside a shared call. The second side needs just that suffix restored.
+#[derive(Default)]
+struct SavedLocals {
+    prefix: usize,
+    tail: Vec<Local>,
+}
+
+impl SavedLocals {
+    fn preserve_from(&mut self, locals: &[Local], at: usize) {
+        if at < self.prefix {
+            self.tail
+                .extend(locals[at..self.prefix].iter().rev().cloned());
+            self.prefix = at;
+        }
+    }
+}
+
 /// A local as the body binds it. One that nothing reads is left out.
 struct Bound {
     outer: Option<usize>,
@@ -281,6 +299,7 @@ struct Body {
     labels: usize,
     stack: Vec<Entry>,
     locals: Vec<Local>,
+    saved: SavedLocals,
     /// For each instruction, the first item written for it and after it.
     places: Vec<usize>,
     /// Where each noted call ends, and its start.
@@ -330,6 +349,7 @@ impl Body {
             labels: 0,
             stack: Vec::new(),
             locals: Vec::new(),
+            saved: SavedLocals::default(),
             places: vec![0; ops.len()],
             ends: BTreeSet::new(),
             known: BTreeSet::new(),
@@ -385,6 +405,7 @@ impl Body {
     /// Reach the instruction `at`, which ends the calls that began at `from` or later.
     fn arrive(&mut self, at: usize, from: usize) {
         while let Some((_, id, value)) = self.hidden.pop_if(|(end, ..)| *end <= at) {
+            self.saved.preserve_from(&self.locals, id);
             self.locals[id].value = Some(value);
         }
         self.end_calls(at, from);
@@ -399,6 +420,7 @@ impl Body {
             .take_while(|call| call.range.start == at)
         {
             for &id in &call.params {
+                self.saved.preserve_from(&self.locals, id);
                 if let Some(value) = self.locals[id].value.take() {
                     self.hidden.push((call.range.end, id, value));
                 }
@@ -482,6 +504,17 @@ impl Body {
                 let first = test(&values[0]);
                 first.filter(|_| values.iter().all(|value| test(value) == first))
             }
+            // A plain read cannot refuse. If either answer gives the same
+            // boolean, as in flag && false, the page need not read the flag.
+            Entry::Live(Some(0))
+                if i.op == Opcode::JumpIfFalse
+                    && matches!(&self.ops[at + 1..end], [yes, jump, no]
+                        if jump.op == Opcode::Jump && yes.op == Opcode::Bool && no.op == Opcode::Bool
+                            && yes.args[0] == no.args[0]) =>
+            {
+                self.items.fill_with(|| Item::Gone);
+                Some(true)
+            }
             Entry::Live(_) => None,
         };
         if let Some(taken) = taken {
@@ -504,8 +537,10 @@ impl Body {
         // An arm consumes only operands from base up. Dropping a local can
         // also clear the plain-read marker on the operand just below base.
         let keep = base.saturating_sub(1);
-        let saved = self.stack[keep..].to_vec();
-        let held = self.locals.clone();
+        let below = base.checked_sub(1).map(|i| self.stack[i].clone());
+        let option = self.stack.get(base).cloned();
+        let outer = std::mem::take(&mut self.saved);
+        self.saved.prefix = self.locals.len();
         let first_inner = self.bounds.len();
         self.run(cx, at + 1..jump, base)?;
         self.arrive(jump, 0);
@@ -513,19 +548,22 @@ impl Body {
         self.push(Item::Label(otherwise));
         let stack = self.stack.len();
         self.stack.truncate(keep);
-        self.stack.extend(saved);
-        let locals = std::mem::replace(&mut self.locals, held);
+        self.stack.extend(below);
+        self.stack.extend(option);
+        // Binding IDs increase. An outer binding on top identifies an
+        // unchanged prefix, including its depth, on both sides.
+        let top = |locals: &[Local]| locals.last().map(|local| local.bound);
+        let left = top(&self.locals);
+        left.is_none_or(|id| id < first_inner).then_some(())?;
+        let held = std::mem::replace(&mut self.saved, outer);
+        self.locals.truncate(held.prefix);
+        self.locals.extend(held.tail.into_iter().rev());
         self.run(cx, other..end, base)?;
         self.end_calls(end, other);
         self.push(Item::Label(done));
-        // Locals are a stack and binding IDs increase. If the top predates
-        // the choice, the whole stack is a prefix of the original one.
-        let outer = |locals: &[Local]| locals.last().is_none_or(|local| local.bound < first_inner);
         let level = [base, base + 1].contains(&stack)
             && stack == self.stack.len()
-            && locals.len() == self.locals.len()
-            && outer(&locals)
-            && outer(&self.locals);
+            && left == top(&self.locals);
         level.then_some(())?;
         if let Some(value) = self.stack.get_mut(base) {
             *value = Entry::Live(None);
@@ -633,6 +671,8 @@ impl Body {
             }
             DropLocal => {
                 let item = self.push(Item::Drop);
+                self.saved
+                    .preserve_from(&self.locals, self.locals.len().checked_sub(1)?);
                 let bound = self.locals.pop()?.bound;
                 self.bounds[bound].steps.push(item);
                 if let Some(Entry::Live(start)) = self.stack.last_mut() {

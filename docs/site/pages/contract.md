@@ -349,6 +349,20 @@ component App:
 
 `T[]` is a list of `T`. `T[N]` is a list of at most `N` items, which the compiler uses to bound the work on that list (see [evaluation limits](#evaluation-limits)). Contract has no `xs[i]`: `xs.at(i)` gives an option, and `xs.at(-1)` is the last item. A list is a value, so a method returns a new list and never changes the list it reads.
 
+Contract has no `const`. Write a list or another value that never changes as `data`, above the components:
+
+```contract
+data cities: string[] = ["Rome", "Oslo"]
+
+component App:
+  view:
+    column:
+      for city in cities key=city:
+        text city
+```
+
+After `=` comes a [constant value](contract-grammar.md#data). For a calculated one, write a `fn` without parameters.
+
 ## Expressions and functions
 
 ### Operators
@@ -868,7 +882,7 @@ component Panel(title: string):
         children
 ```
 
-A web page holds the body of `Panel` once for both uses. A use gets a copy of its own when its content has a row with `delete=`, a `section`, a `list virtualized=true`, or a component that has state and is copied itself. A component directly in a `list` is copied unless the list has `listStyle="none"`. In iOS, macOS, Android, Linux and Windows builds, every use of a component that scrolls its `children` is a copy.
+A build for any platform holds the body of `Panel` once for both uses. A use gets a copy of its own when its content has a row with `delete=`, a `section`, a `list virtualized=true`, or a component that has state and is copied itself. A component directly in a `list` is copied unless the list has `listStyle="none"`. A native build also copies a component that has `children` in two places, if they are rows with the platform's look in only one of them, or if they are in different elements of the same `list`. If one of the places scrolls, it copies a use whose content has an element with a `position`, unless both places are directly in a `list` or a `scroll` and both or neither have a fixed height.
 
 ### Let a disclosure decide when to show its body
 
@@ -1012,7 +1026,7 @@ A router is a value. An action moves to another screen by assigning a new router
 | `open(nav, location)` | Opens `location` in the tab that declares its route. |
 | `select(nav, tab)` | Shows a tab. |
 
-Use `reset` when a person signs in or out. In an app without `partition account`, it deletes every answer that a resource with [`keep`](contract-grammar.md#resources-and-mutations) stored. A `keep` resource that the same action refreshes can store its new answer.
+Use `reset` when a person signs in or out. In an app without `partition account`, it deletes every answer that a resource with [`keep`](contract-grammar.md#resources-and-mutations) stored. A `keep` resource that the same action refreshes can store its new answer. `reset` does not stop a mutation of the root, so [set it to `none`](sign-in.md#drop-the-answer-to-a-write-at-sign-out) in the sign-out.
 
 `reset` also ends every visit. On the web, an older page that loads again after it opens as a new visit with empty fields. That includes a draft that the same person has in another tab.
 
@@ -1087,12 +1101,23 @@ type Reply = {
 
 api store:
   url "https://api.example.com"
+  refusal "error"
   source items() -> Item[]:
     get "/items"
     pointer "/data"
   source add(name: string) -> Reply:
     post "/items"
     body json
+
+fn why(failure: Failure?) -> string = match failure {
+  case none => "",
+  case some(f) => match f.code {
+    case "offline" => "No connection to the server. Check your network and try again.",
+    case "timeout" => "The server took too long to answer. Try again.",
+    case "not_available" => "This is not available right now.",
+    case _ => f.reason != "" ? `The server refused this (${f.reason}).` : `This did not work (${f.code}). Try again later.`,
+  },
+}
 
 component App:
   state name = ""
@@ -1110,16 +1135,18 @@ component App:
       input(value=name, input=edit, aria-label="Name")
       button(failed(added) ? "Try again" : "Add", press=save, disabled=pending(added))
       if failed(added):
-        text("We could not confirm that this was saved.", role="alert", aria-live="assertive")
+        text(`We could not confirm that this was saved. ${why(failure(added))}`, role="alert", aria-live="assertive")
       if current(items):
         for i in items key=i.id:
           text(i.name)
       elif pending(items):
         text("Loading…")
       if failed(items):
-        text("Could not load the items.")
+        text(`Could not load the items. ${why(failure(items))}`)
         button("Load again", press=reload)
 ```
+
+Copy `why` into your app, and add a `case` for each code that your server sends. `failed(added)` alone does not say whether the network or the server is at fault, so one sentence for every failure hides the reason from the person and from you. `refusal "error"` makes the server's own code, as in `{"error":"not_available"}`, the `code` and the `reason`. Exact has [six codes of its own](#limit-how-long-a-request-may-take).
 
 A write can get no answer, for example without a connection. `failed(added)` is then true until the next send, and [the action in a mutation's `then`](#send-a-mutation) does not run. Show success only from a reply, and leave the button usable so that a person can send the write again.
 
@@ -1130,7 +1157,7 @@ A write can get no answer, for example without a connection. `failed(added)` is 
 
 To switch servers without editing Contract, add `"env": ["API_BASE_URL"]` to `app.json` and replace the store’s `url` line with `url "{env:API_BASE_URL}"`. Set `API_BASE_URL=https://staging.example/v1` in `.env.local`. Then `get "/items"` requests `https://staging.example/v1/items` and grants access to `https://staging.example`. If you declare `app App uses [...]`, include `http("https://staging.example")` and any other origin you intend to build for.
 
-`exact check` and every build look first in the process environment, then in `.env.local` and `.env` beside `app.json`. Supply the whole HTTP(S) base, including any path prefix, in the setting. Keep arguments in the endpoint path. The value ships with the app and stays fixed until you rebuild. Keep secrets out of it and leave `launch` off.
+`exact check` and every build look first in the process environment, then in the [variant](../../@main/contract/reference/APP-JSON.md#install-a-development-build-beside-the-app) being built, then in `.env.local` and `.env` beside `app.json`. Supply the whole HTTP(S) base, including any path prefix, in the setting. Keep arguments in the endpoint path. The value ships with the app and stays fixed until you rebuild. Keep secrets out of it and leave `launch` off.
 
 ### Read a resource
 
@@ -1337,7 +1364,7 @@ component App:
 - **Tell an ended session from a lost connection.** This server answers 401 with `{"error": "signed_out"}`. The line `refusal "error"` makes that text the `code` that `ended` reads. Ask every resource for it, because the session can end after `opened` was answered. Without `ended` the screen would tell a person who is signed out that the server cannot be reached.
 - A person who loses access while the device has no connection still sees the stored rows, at every launch, until a request reaches the server. Then an answer 401 or 403 to any request with `keep` deletes all stored answers. Do not use `keep` for rows that nobody may see after they lose access.
 - **Put a `when` on a request that the server refuses for some people,** if the resource says `keep`. Each 401 or 403 to it would delete the other stored answers too.
-- **The server can turn `keep` off without a message.** An answer with `Cache-Control: no-store` or `Vary: *` is not stored, and it deletes the one before it. If a launch without a connection shows nothing, look at this header first. If the web page and the server have different origins, the server must name `Vary` in `Access-Control-Expose-Headers`, and `ETag` too for a [`live`](#hold-a-live-request) source. Otherwise the page cannot read them.
+- **The server can turn `keep` off.** An answer with `Cache-Control: no-store` or `Vary: *` is not stored, and it deletes the one before it. The app gets the answer as usual, so nothing on the screen tells. On iOS, macOS and Android, the log of a development build names the source and the header, once for each. A release build says nothing. If a launch without a connection shows no rows, look at this header first. If the web page and the server have different origins, the server must name `Vary` in `Access-Control-Expose-Headers`, and `ETag` too for a [`live`](#hold-a-live-request) source. Otherwise the page cannot read them.
 - **Give every error a status other than 2xx.** An error with status 200 that fits the declared type is an answer like any other, so it replaces the good rows on the device. If the server has to answer so, let it send `no-store`, which deletes the rows and stores nothing.
 - Rows and a `persist` token are stored as plain text, on the web in `localStorage`. A web setting with the scope `window` stays in its tab, so an answer that was asked with one is not stored. An answer that was asked only with a value from that answer is stored.
 - An answer longer than 256 KiB is not stored, and it deletes the one before it. All of them together can take 512 KiB. Past that, the web drops the oldest ones.
@@ -1769,6 +1796,7 @@ The clauses of a mutation go under it in this order: `queue` or `parallel`, `ref
   ```
 
   A generated client can write the limit after a field, as in `title: string, // 1 to 120 bytes.`. `exact check` then names each field whose typed text can pass that limit (`lower-byte-bound`).
+- **Hold a write until what it sends is there.** A resource can wait with `when opened.scope != ""`, but a `send` cannot. A person who presses before `opened` has answered sends an empty `scope`, and the server refuses it. Disable the button until then: `disabled=(opened.scope == "" || pending(saved))`.
 - The mutation keeps its last reply while a new request is in flight. Test `pending(saved)` before an action or a timer reads the reply.
 - By default, a second `send` replaces the request that is in flight, and one path through an action can send that mutation only once (`analyze-send-twice`). `mutation saved as shape Reply queue` sends requests one at a time in order, and `mutation saved as shape Reply parallel` runs sends together without cancelling earlier ones; both are exempt from `analyze-send-twice`. A `queue` keeps the sends that wait in memory only: they are lost when the app quits or its page closes. Keep a write that must not be lost in a [`persist`](data.md#save-a-small-value) state until the server has it, as [Send text as a person types](data.md#send-text-as-a-person-types) does.
 - When several rows send one `parallel` mutation, add a key to each send: `send archived = archive(id) key=id`. `pending(archived, id)` is then true only for the rows that are waiting, and `on failed(e, id):` receives the key of the send that failed. The key is not part of the request.

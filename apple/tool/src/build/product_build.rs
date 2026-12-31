@@ -720,14 +720,7 @@ pub(super) fn link(
             app_services: own.config.app_services.any(),
             app_library_sockets: own.config.app_services.sockets,
             app_library_transfers: own.config.app_services.transfers,
-            app_group: manifest
-                .json
-                .pointer("/host/ios/appGroups/0")
-                .and_then(|v| {
-                    v.as_str()
-                        .or_else(|| v.get("id").and_then(|id| id.as_str()))
-                })
-                .map(str::to_owned),
+            app_group: swift_hooks::app_group_id(&manifest.json),
             secret_unlocks: own.config.app_secrets && own.packages.local_auth(),
             rust_queries: own.config.queries.is_some(),
             app_http,
@@ -1220,6 +1213,10 @@ pub(super) fn link(
         own.link_companions(app_dir, &manifest, &plan, &mut registry, &mut sources)?;
         let haptic_commands = own.select_haptic_commands(&plan, &hooks);
         let prefix = haptics::action_prefix(origin.as_ref(), selected_inputs, worker_engine);
+        if hooks.animation_start {
+            header += &format!("double {prefix}clock_origin(void *);\n");
+            registry += &format!("let animationClockOrigin = {prefix}clock_origin\n");
+        }
         if own.config.uikit.delivery_check {
             if worker_engine || canvas {
                 header += "size_t exact_apple_check_update(const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);\n";

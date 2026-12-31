@@ -253,6 +253,7 @@ impl SwiftHooks {
         );
         if reloadable || exact_apple_stamp::gesture::needs_reorder(plan) {
             sources.group("motion", &["AppleReorder", "ReorderGesture"]);
+            sources.swift(!self.transform, "transform/PanDirections");
             sources.swift(
                 reloadable || exact_core_plan::lists::uses_tile_reorder(plan),
                 "motion/ReorderTiles",

@@ -1,4 +1,4 @@
-// Blood gap stub for `background` (LLP 1279 D1, step 5).
+// Blood gap program for `background` (LLP 1279 step 5).
 namespace app
 
 pub const EXACT_SOURCES: str = "scheduleWork, readWork, cancelWork, bgTick"
@@ -12,17 +12,17 @@ pub fn app_init() -> App {
 }
 
 pub fn scheduleWork(mut app: App, call: exact.Call) needs { exact.Host } {
-    exact.fail(call, "E_UNSUPPORTED", "background gap in Blood")
+    exact_types.answer_scheduleWork(call, "unsupported")
 }
 
 pub fn readWork(mut app: App, call: exact.Call) needs { exact.Host } {
-    exact.fail(call, "E_UNSUPPORTED", "background gap in Blood")
+    exact_types.answer_readWork(call, "unsupported")
 }
 
 pub fn cancelWork(mut app: App, call: exact.Call) needs { exact.Host } {
-    exact.fail(call, "E_UNSUPPORTED", "background gap in Blood")
+    exact_types.answer_cancelWork(call, "unsupported")
 }
 
 pub fn bgTick(mut app: App, call: exact.Call) needs { exact.Host } {
-    exact.fail(call, "E_UNSUPPORTED", "background gap in Blood")
+    exact_types.answer_bgTick(call, "unsupported")
 }

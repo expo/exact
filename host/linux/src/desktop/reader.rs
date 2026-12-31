@@ -1,6 +1,6 @@
 //! The pages of each `iframe`, in web views of WebKitGTK (LLP 1231.000 D20).
 use super::{api, backend::Surface, entry, Action};
-use crate::host::asks::{Ask, Told};
+use crate::host::asks::{self, Ask, Told};
 use exact_core_engine::CoreEngine;
 use exact_core_plan::{handles, node_bindings, vocab::PropId, BindingKey, FRAME_EVENTS};
 use exact_plan::{EventKind, NodesId};
@@ -730,7 +730,11 @@ const POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src dat
 async fn start(webkit: Rc<WebKit>, owner: &Weak<Load>, page: Page) -> Option<()> {
     let app = owner.upgrade()?.app.clone();
     match page {
-        Page::Document { html, scripts, .. } => {
+        Page::Document {
+            html,
+            scripts,
+            links,
+        } => {
             let policy = format!(
                 "{POLICY} {}",
                 if scripts { "'unsafe-inline'" } else { "'none'" }
@@ -741,13 +745,17 @@ async fn start(webkit: Rc<WebKit>, owner: &Weak<Load>, page: Page) -> Option<()>
             if scripts {
                 listen(&webkit, &content, owner, "null", false)?;
             }
+            let forms = links.then(asks::Forms::new);
+            if let Some(forms) = forms {
+                webkit.add_script(&content, &forms.script(""), WORLD);
+            }
             let network = app.network(&webkit, false)?;
             let guest = Guest {
                 scripts,
                 ..Guest::new(network, &content, &policy)
             };
             let view = prepare(&webkit, owner, guest)?;
-            navigation(&webkit, &view, owner, "about:blank".into());
+            navigation(&webkit, &view, owner, "about:blank".into(), forms);
             view.set_can_focus(scripts);
             // Standards mode keeps body metrics independent of the old viewport.
             webkit.load_html(
@@ -770,7 +778,7 @@ async fn start(webkit: Rc<WebKit>, owner: &Weak<Load>, page: Page) -> Option<()>
             let view = prepare(&webkit, owner, guest)?;
             let load = owner.upgrade()?;
             load.watch(&webkit, &view, content);
-            navigation(&webkit, &view, owner, String::new());
+            navigation(&webkit, &view, owner, String::new(), None);
             webkit.load(&view, &load.site.asked());
         }
         #[cfg(feature = "guest-trial")]
@@ -953,7 +961,13 @@ fn secure(address: &str) -> bool {
 
 /// The page stays at its own address. A link that the person presses opens in their browser when
 /// it leads elsewhere.
-fn navigation(webkit: &Rc<WebKit>, view: &Widget, owner: &Weak<Load>, expected: String) {
+fn navigation(
+    webkit: &Rc<WebKit>,
+    view: &Widget,
+    owner: &Weak<Load>,
+    expected: String,
+    forms: Option<asks::Forms>,
+) {
     let first = Cell::new(true);
     let (webkit, owner) = (webkit.clone(), owner.clone());
     let (opens, window) = (webkit.clone(), owner.clone());
@@ -1010,10 +1024,17 @@ fn navigation(webkit: &Rc<WebKit>, view: &Widget, owner: &Weak<Load>, expected: 
             return allow(false);
         }
         let web = origin(&step.address).is_some();
+        if step.gesture && !step.link {
+            if let Some(form) = forms.and_then(|f| f.sent(&step.address)) {
+                load.presses(form);
+                return allow(false);
+            }
+        }
         if step.gesture && step.link && web && !(load.web() && home(&step.address)) {
-            match load.page {
-                Some(Page::Document { links: true, .. }) => load.presses(step.address),
-                _ => (load.app.browse)(&step.address),
+            if forms.is_some() {
+                load.presses(step.address);
+            } else {
+                (load.app.browse)(&step.address);
             }
             return allow(false);
         }
@@ -1051,6 +1072,9 @@ fn open(load: &Load, step: &webkit::Step) {
     }
 }
 
+/// The scripts of the host run apart from those of the page.
+const WORLD: &str = "exact.page";
+
 const LISTENER: &str = r#"
 (() => {
     if (location.origin !== 'ORIGIN' || (SECURE && !isSecureContext)) return;
@@ -1083,7 +1107,6 @@ fn listen(
     origin: &str,
     secure: bool,
 ) -> Option<()> {
-    const WORLD: &str = "exact.page";
     let current = |owner: &Weak<Load>| {
         let load = owner.upgrade()?;
         (!load.failed.get() && !load.closed.get()).then_some(load)

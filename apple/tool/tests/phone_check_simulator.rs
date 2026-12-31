@@ -71,7 +71,7 @@ fn trigger_lldb_bg_refresh(pid: u32) -> Result<String, String> {
             "-p",
             &pid.to_string(),
             "-o",
-            r#"e -l objc -- (id)CFStringCreateWithCString(0, "dev.exact.phonecheck.refresh", 0x08000100)"#,
+            r#"e -l objc -- (id)CFStringCreateWithCString(0, "dev.exact.appcode.refresh", 0x08000100)"#,
             "-o",
             r#"e -l objc -- ((id (*)(id, SEL))objc_msgSend)((id)objc_getClass("BGTaskScheduler"), (SEL)sel_registerName("sharedScheduler"))"#,
             "-o",
@@ -189,7 +189,7 @@ fn phone_check_runs_every_service_on_ios_simulator() {
         device.install(&product).expect("install Phone Check.app");
 
         let data_container = PathBuf::from(
-            simctl(&["get_app_container", &udid, "dev.exact.phonecheck", "data"])
+            simctl(&["get_app_container", &udid, "dev.exact.appcode", "data"])
                 .expect("get_app_container")
                 .trim(),
         );
@@ -243,7 +243,7 @@ fn phone_check_runs_every_service_on_ios_simulator() {
                     did_bg = true;
                     let bg_log =
                         container_bg.join("Library/Application Support/private/bg-log.txt");
-                    if let Some(pid) = find_simulator_app_pid(&udid_bg, "dev.exact.phonecheck") {
+                    if let Some(pid) = find_simulator_app_pid(&udid_bg, "dev.exact.appcode") {
                         match trigger_lldb_bg_refresh(pid) {
                             Ok(out) => eprintln!("LLDB BG wake output:\n{out}"),
                             Err(err) => eprintln!("LLDB BG wake error: {err}"),

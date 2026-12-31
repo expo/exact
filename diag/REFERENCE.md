@@ -54,7 +54,7 @@ Its record:
   error[cli.unknown-verb] usage: The verb is not in the operation table
     [cli.unknown-verb] `verison` is not a verb
     at        command:1:7 (bytes 6..13)
-    expected  one of: help, version, ops, explain, fix, cache, governs, open, press, type, back, show, select, deselect, requests, answer, wait, provenance, lookup, inspect, set-token, set-style, undo, reopen, style, close, record, why, scroll, clock, studio declare, studio select, studio deselect, studio input, studio edit, studio tick, studio show, checkpoint, leases, handles, test, verify, update, dev, fmt, lsp, check, setup, release, build, keys, sign, push, symbolicate, migrate, feedback, module
+    expected  one of: help, version, ops, explain, fix, cache, governs, open, press, type, back, show, select, deselect, requests, answer, wait, provenance, lookup, inspect, set-token, set-style, undo, reopen, style, close, record, why, scroll, clock, studio declare, studio select, studio deselect, studio input, studio edit, studio tick, studio show, checkpoint, leases, handles, test, verify, update, dev, fmt, lsp, check, setup, release, swift, build, keys, sign, push, symbolicate, migrate, feedback, module
     actual    `verison`
     lost      Nothing ran.
     fix       Did you mean `version`?: exact version [possibly wrong: read it first]
@@ -2333,7 +2333,7 @@ Its record:
     [build.android-refused] local/scan -> reader.aar!/proguard.txt: unsupported Android library contribution. Use a library without consumer shrinker rules.
   local/scan -> reader.aar!/AndroidManifest.xml: missing approval for android.permission.CAMERA. Approve it in app.json android.permissions or use a library without it.
     lost      No new Android APK was published.
-    fix       Retry after resolving the build errors: exact build android --json [a step to complete]
+    fix       Do what the message says, then build again: exact build android --json [a step to complete]
     doc       diag/REFERENCE.md#build.android-refused
 
 It has no machine-applicable fix: its fixes are steps to complete.

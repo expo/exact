@@ -1,7 +1,7 @@
 //! One frame that shows a page and the boxes in it that have pages of their own, each in its place
 //! among what the page draws (LLP 1172.023.007 D17).
 use crate::{
-    RasterKey,
+    Page, Posed, RasterKey,
     again::Again,
     copy::{Copier, Pull},
     lower::{Placed, base, placed_in},
@@ -23,7 +23,8 @@ struct Drawn {
 pub struct Whole {
     size: Size,
     frame: Frame,
-    clear: [u8; 3],
+    /// Red, green, blue and alpha, premultiplied.
+    clear: [u8; 4],
     /// What is drawn in each box of the frame: in all of it, or in those around what is copied.
     drawn: Vec<([i32; 4], Drawn)>,
     /// The scroller that is stretched, what is drawn of it, and how much of `drawn` is under it.
@@ -38,11 +39,20 @@ pub struct Whole {
 
 impl Whole {
     /// A frame of a size over `background`, in the memory that `page` has for one.
-    pub fn new(size: Size, background: [u8; 3], page: &mut Tiles) -> Self {
+    pub fn new(size: Size, [red, green, blue]: [u8; 3], page: &mut Tiles) -> Self {
+        let clear = [red, green, blue, 255];
+        Self {
+            clear,
+            ..Self::clear(size, page.renderer.memory())
+        }
+    }
+
+    /// A frame of a size over nothing, which is drawn after what `frame` has.
+    pub fn clear(size: Size, frame: Frame) -> Self {
         Self {
             size,
-            frame: page.renderer.memory(),
-            clear: background,
+            frame,
+            clear: [0; 4],
             drawn: vec![(all(size), Drawn::default())],
             pull: None,
             again: None,
@@ -50,6 +60,11 @@ impl Whole {
             under: 0,
             holds: false,
         }
+    }
+
+    /// What is done before anything of it is drawn.
+    pub fn frame(&mut self) -> &mut Frame {
+        &mut self.frame
     }
 
     /// Stretches the content of a scroller that is pulled past its end.
@@ -115,8 +130,8 @@ impl Whole {
             drawn.commands.extend(copy);
             drawn.reads.push(from);
         }
-        let [red, green, blue] = self.clear.map(|part| f32::from(part) / 255.);
-        pass(&mut frame, target, [red, green, blue, 1.], drawn);
+        let clear = self.clear.map(|part| f32::from(part) / 255.);
+        pass(&mut frame, target, clear, drawn);
         frame
     }
 }
@@ -180,6 +195,26 @@ pub struct Spans {
 impl Spans {
     pub fn holds(&self, part: usize) -> bool {
         self.held.contains(&part)
+    }
+}
+
+impl Page {
+    /// How far a turned box of the page is moved, and what of the screen it can show in, when the page is
+    /// placed as [`Tiles::places`] says.
+    pub fn place(
+        &self,
+        posed: &Posed,
+        at: [i32; 2],
+        clip: [i32; 4],
+        scrolled: impl Fn(u32) -> [i32; 2],
+    ) -> ([i32; 2], [i32; 4]) {
+        let placed = placed_in(&self.groups, base(at, clip), scrolled);
+        let Placed { offset, clip, .. } = placed[self.images[posed.image].group as usize];
+        let clip = std::array::from_fn(|edge| match edge {
+            0 | 1 => clip[edge].floor() as i32,
+            _ => clip[edge].ceil() as i32,
+        });
+        (offset.map(|by| by as i32), clip)
     }
 }
 
@@ -307,7 +342,8 @@ impl Tiles {
                 *drawn = Drawn::default();
             }
             whole.held = Drawn::default();
-            whole.clear = colour;
+            let [red, green, blue] = colour;
+            whole.clear = [red, green, blue, 255];
         }
         for shown in spans.draws.extract_if(.., |shown| shown.over == over) {
             whole.add(&self.renderer, &shown.draws, shown.held);

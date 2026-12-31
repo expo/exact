@@ -579,7 +579,10 @@ fn reject_loose_swift(app: &Path, directory: &Path, unused: bool) -> Result<()> 
                 reject_loose_swift(app, &path, unused)?;
             }
         } else if path.extension().and_then(|s| s.to_str()) == Some("swift") {
-            if directory == app && name == app_code::Language::Swift.file_name() {
+            if directory == app
+                && (name == app_code::Language::Swift.file_name()
+                    || app.join(app_code::Language::Swift.file_name()).is_file())
+            {
                 continue;
             }
             return Err(format!("prebuilt iOS development host cannot load app-owned Swift `{}`; supply a native development extension or remove that input", path.strip_prefix(app).map_err(|e| e.to_string())?.display()).into());
@@ -695,6 +698,7 @@ fn inspect(
         classify::unlinked_delivery(plan),
         classify::unlinked_split_reader(plan).filter(|_| !canvas.drawers.is_empty()),
         classify::unlinked_pane_choice(plan),
+        classify::unlinked_inspector_width(plan),
         classify::unlinked_sidebar(plan),
         classify::unlinked_reader(plan),
     ];

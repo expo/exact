@@ -1,5 +1,6 @@
 //! Service usage detection and pre-build grant/setting checks for compiled app code
-//! (`app.rs`, `app.c`, `app.swift`, `app.kt`) (`LLP 1279 step 5`, `P9`).
+//! (`app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`, `app.swift`, `app.kt`)
+//! (`LLP 1279 step 5`, `P9`).
 
 use crate::{
     capabilities, detect_all, keeps_secrets, opens_sockets, sends, sources, Host, Language,
@@ -158,7 +159,8 @@ fn has_code_pattern(haystack: &str, needle: &str) -> bool {
         return false;
     }
     let check_start = is_ident_byte(n[0]);
-    let check_end = is_ident_byte(n[n.len() - 1]);
+    // A trailing `_` denotes an identifier prefix (such as `exact_secret_` or `EXACT_FILE_`).
+    let check_end = is_ident_byte(n[n.len() - 1]) && n[n.len() - 1] != b'_';
     let mut start = 0;
     while let Some(rel) = haystack[start..].find(needle) {
         let pos = start + rel;
@@ -251,6 +253,8 @@ fn compiled_code_text(app: &Path) -> Option<String> {
         return None;
     }
     let mut code = String::new();
+    let mut has_rust = false;
+    let mut has_c = false;
     for (lang, entry) in entries {
         let nested_block = !matches!(lang, Language::C | Language::Cpp);
         if let Ok(raw) = fs::read_to_string(&entry) {
@@ -258,10 +262,16 @@ fn compiled_code_text(app: &Path) -> Option<String> {
             code.push_str(&strip_comments_and_strings_for(&raw, nested_block));
         }
         if lang == Language::Rust {
-            collect_rust_sources(app, app, &mut code);
+            has_rust = true;
         } else if matches!(lang, Language::C | Language::Cpp) {
-            collect_c_sources(app, app, &mut code);
+            has_c = true;
         }
+    }
+    if has_rust {
+        collect_rust_sources(app, app, &mut code);
+    }
+    if has_c {
+        collect_c_sources(app, app, &mut code);
     }
     Some(code)
 }
@@ -417,6 +427,8 @@ fn uses_timers_code(code: &str) -> bool {
             "randomBytes(",
             "EXACT_TIMER_SET",
             "EXACT_TIMER_CLEAR",
+            "exact_timer_",
+            "exact_clock(",
             "TIMER_SET",
             "TIMER_CLEAR",
         ],
@@ -436,6 +448,8 @@ fn uses_life_code(code: &str) -> bool {
             "endBackgroundTask(",
             "Life.",
             "EXACT_LIFE",
+            "EXACT_LIFE_",
+            "exact_life_",
             "LIFE_BEGIN_TASK",
             "LIFE_END_TASK",
         ],
@@ -450,6 +464,8 @@ fn uses_secrets_code(code: &str) -> bool {
             "secrets::",
             "Secrets.",
             "EXACT_SECRET",
+            "EXACT_SECRET_",
+            "exact_secret_",
             "SECRET_READ",
             "SECRET_WRITE",
             "SECRET_DELETE",
@@ -468,6 +484,8 @@ fn uses_files_code(code: &str) -> bool {
             "blocking(",
             "Files.",
             "EXACT_FILE",
+            "EXACT_FILE_",
+            "exact_file_",
             "FILE_DIRS",
             "FILE_ASSET",
             "FILE_PRIVATE",
@@ -485,6 +503,8 @@ fn uses_background_api(code: &str) -> bool {
             "background::",
             "Background.",
             "EXACT_BG",
+            "EXACT_BG_",
+            "exact_bg_",
             "BG_REGISTER",
             "BG_REQUEST",
             "BG_UNREGISTER",
@@ -503,6 +523,7 @@ fn schedules_background_tasks(code: &str) -> bool {
             "Background.request(",
             "EXACT_BG_REGISTER",
             "EXACT_BG_REQUEST",
+            "exact_bg_send(",
             "BG_REGISTER",
             "BG_REQUEST",
         ],
@@ -701,148 +722,5 @@ pub fn check_service_grants(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn check_service_grants_names_every_missing_grant_and_setting() {
-        let dir = tempfile::tempdir().unwrap();
-        let write_rs = |body: &str| {
-            fs::write(
-                dir.path().join("app.rs"),
-                format!("exact_app::export!(A: run);\n{body}\n"),
-            )
-            .unwrap();
-        };
-        let empty = serde_json::json!({});
-
-        // Missing net.fetch
-        write_rs("async fn f() { let _ = exact_app::http::get(\"https://a.test\").send().await; }");
-        let err = check_service_grants(dir.path(), &empty, None).unwrap_err();
-        assert!(err.contains("net.fetch"), "{err}");
-        let with_fetch = serde_json::json!({ "grants": ["net.fetch https://a.test"] });
-        check_service_grants(dir.path(), &with_fetch, Some(Host::Ios)).unwrap();
-
-        // Missing secret.keep + Web refusal
-        write_rs("async fn f() { let _ = exact_app::secrets::read(\"tok\").await; }");
-        let err = check_service_grants(dir.path(), &empty, Some(Host::Android)).unwrap_err();
-        assert!(err.contains("secret.keep"), "{err}");
-        let web_err = check_service_grants(dir.path(), &empty, Some(Host::Web)).unwrap_err();
-        assert!(web_err.to_lowercase().contains("web"), "{web_err}");
-        let with_secret = serde_json::json!({ "grants": ["secret.keep tok"] });
-        check_service_grants(dir.path(), &with_secret, Some(Host::Ios)).unwrap();
-
-        // Missing NSFaceIDUsageDescription on iOS for biometric unlock
-        write_rs(
-            "async fn f() { let o = exact_app::secrets::Options::new().unlock(exact_app::secrets::UnlockPolicy::UserPresence); let _ = exact_app::secrets::read_with(\"tok\", &o).await; }",
-        );
-        let err = check_service_grants(dir.path(), &with_secret, Some(Host::Ios)).unwrap_err();
-        assert!(
-            err.contains("apple.permissions.NSFaceIDUsageDescription"),
-            "{err}"
-        );
-        check_service_grants(dir.path(), &with_secret, Some(Host::Android)).unwrap();
-        let with_face = serde_json::json!({
-            "grants": ["secret.keep tok"],
-            "apple": { "permissions": { "NSFaceIDUsageDescription": "Unlock secret" } }
-        });
-        check_service_grants(dir.path(), &with_face, Some(Host::Ios)).unwrap();
-
-        // Missing host.ios.keychainGroups for shared access group
-        write_rs(
-            "async fn f() { let o = exact_app::secrets::Options::new().access_group(\"TEAM.shared\"); let _ = exact_app::secrets::read_with(\"tok\", &o).await; }",
-        );
-        let err = check_service_grants(dir.path(), &with_secret, Some(Host::Ios)).unwrap_err();
-        assert!(err.contains("host.ios.keychainGroups"), "{err}");
-        let with_kc = serde_json::json!({
-            "grants": ["secret.keep tok"],
-            "host": { "ios": { "keychainGroups": ["org.example.shared"] } }
-        });
-        check_service_grants(dir.path(), &with_kc, Some(Host::Ios)).unwrap();
-
-        // Missing host.ios.appGroups / host.macos.appGroups when reading dirs.shared
-        write_rs(
-            "async fn f() { let d = exact_app::files::dirs().await.unwrap(); let _ = d.shared; }",
-        );
-        let ios_err = check_service_grants(dir.path(), &empty, Some(Host::Ios)).unwrap_err();
-        assert!(ios_err.contains("host.ios.appGroups"), "{ios_err}");
-        let mac_err = check_service_grants(dir.path(), &empty, Some(Host::Macos)).unwrap_err();
-        assert!(mac_err.contains("host.macos.appGroups"), "{mac_err}");
-        let with_groups = serde_json::json!({
-            "host": {
-                "ios": { "appGroups": ["group.org.example.shared"] },
-                "macos": { "appGroups": ["TEAM.group.org.example.shared"] }
-            }
-        });
-        check_service_grants(dir.path(), &with_groups, Some(Host::Ios)).unwrap();
-        check_service_grants(dir.path(), &with_groups, Some(Host::Macos)).unwrap();
-
-        // Missing background.sync, missing background_tasks on iOS/Android, and Web refusal
-        write_rs(
-            "async fn f() { let _ = exact_app::background::register(\"sync\", &exact_app::background::TaskSpec::refresh(\"tick\")).await; }",
-        );
-        let err = check_service_grants(dir.path(), &empty, None).unwrap_err();
-        assert!(err.contains("background.sync"), "{err}");
-        let web_err = check_service_grants(dir.path(), &empty, Some(Host::Web)).unwrap_err();
-        assert!(web_err.to_lowercase().contains("web"), "{web_err}");
-        let bg_grant_only = serde_json::json!({ "grants": ["background.sync"] });
-        check_service_grants(dir.path(), &bg_grant_only, None).unwrap();
-        for host in [Host::Ios, Host::Android] {
-            let err = check_service_grants(dir.path(), &bg_grant_only, Some(host)).unwrap_err();
-            assert!(err.contains("background_tasks"), "{host:?}: {err}");
-        }
-        let bg_full = serde_json::json!({
-            "grants": ["background.sync"],
-            "background_tasks": [{ "id": "sync", "kind": "refresh", "handler": "tick" }]
-        });
-        check_service_grants(dir.path(), &bg_full, Some(Host::Ios)).unwrap();
-        check_service_grants(dir.path(), &bg_full, Some(Host::Android)).unwrap();
-    }
-
-    #[test]
-    fn services_need_detects_transfers_ignores_non_src_dirs_and_handles_c_comments() {
-        let dir = tempfile::tempdir().unwrap();
-        let empty = serde_json::json!({});
-
-        // Unrelated directory outside `src/` must not trigger service detection.
-        fs::create_dir_all(dir.path().join("other")).unwrap();
-        fs::write(
-            dir.path().join("other/unused.rs"),
-            "fn f() { let _ = exact_app::http::background_download(\"u\", \"p\"); }",
-        )
-        .unwrap();
-        fs::write(dir.path().join("app.rs"), "exact_app::export!(A: ping);\n").unwrap();
-        let need = services_need(dir.path(), &empty);
-        assert!(!need.transfers);
-
-        // Inside `src/`, background transfer calls set `need.transfers`.
-        fs::create_dir_all(dir.path().join("src")).unwrap();
-        fs::write(
-            dir.path().join("src/dl.rs"),
-            "async fn f() { let _ = exact_app::http::forget_background_transfer(\"id\").await; }",
-        )
-        .unwrap();
-        let need = services_need(dir.path(), &empty);
-        assert!(need.transfers);
-
-        // C non-nested block comment: `/* /* */` ends at the first `*/`, so real code after it is seen.
-        let c_dir = tempfile::tempdir().unwrap();
-        fs::write(
-            c_dir.path().join("app.c"),
-            "/* /* */ void f(void) { exact_http_get(\"https://a.test\"); }\n",
-        )
-        .unwrap();
-        let err = check_service_grants(c_dir.path(), &empty, None).unwrap_err();
-        assert!(err.contains("net.fetch"), "{err}");
-
-        // Triple-quoted strings and Rust `cr#"..."#` strings are stripped.
-        assert!(
-            !strip_comments_and_strings_for("let s = cr#\"http::get(\"x\")\"#;", true)
-                .contains("http::get")
-        );
-        assert!(
-            !strip_comments_and_strings_for("let s = \"\"\"http::get(\"x\")\"\"\";", true)
-                .contains("http::get")
-        );
-    }
-}
+#[path = "services_tests.rs"]
+mod tests;

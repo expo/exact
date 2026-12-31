@@ -61,6 +61,10 @@ ${more}      column testId="order":
           ${rows}
 `;
 const pick = '  state picked = ""\n  action pick(name: string):\n    picked = name\n';
+const viewport = (row, actions = '') => 'type Facts = { width: number }\n' + list(row, {
+  actions:actions + '  resource window = exactViewport() as shape Facts\n  derive wide = window.width > 600\n',
+  more:'      text (wide ? "wide" : "narrow")\n',
+});
 const filler = Array.from({length:60}, (_, i) => `      text "Line ${i}"\n`).join('');
 // Each source gets another form of the patcher; \`has\` is text of that form alone.
 const forms = {
@@ -96,9 +100,7 @@ component App:
       for word in found key=word:
         text word testId="row"
 `, has:'remainingRows'},
-  viewport:{source:'type Facts = { width: number }\n' + list('button (picked == name ? name + "!" : name) press=pick(name) testId="row"', {
-    actions:pick + '  resource window = exactViewport() as shape Facts\n  derive wide = window.width > 600\n',
-    more:'      text (wide ? "wide" : "narrow")\n'}), has:'viewportOld'},
+  viewport:{source:viewport('button (picked == name ? name + "!" : name) press=pick(name) testId="row"', pick), has:'viewportOld'},
   answer:{source:`source load() -> string[]:
   url "https://rows.example/rows.json"
 
@@ -233,6 +235,7 @@ component Pane(name: string):
   const buttons = list('button name appearance="none" press=last');
   const fixed = shared.replace('in order key', 'in ["a", "b"] key');
   const sources = {
+    viewportText:viewport('text name testId="row"'),
     frames, ranges, shared, linked, reply, fading, pressed, buttons, fixed, states:states(origin), plain, address, roles,
     ...Object.fromEntries(Object.entries(forms).map(([name, form]) => [name, form.source])),
   };
@@ -358,8 +361,27 @@ for (const engine of engines) test(`${engine} keeps a frame and open popover whe
 }, 60000);
 
 test('only rows that can move browser state need moveBefore', () => {
-  for (const name of ['plain', 'buttons', 'fixed', 'answer', 'viewport']) expect(pages[name].includes('moveBefore'), name).toBe(false);
-  for (const name of ['shared', 'linked', 'reply', 'fading', 'pressed']) expect(pages[name].includes('moveBefore'), name).toBe(true);
+  for (const name of ['plain', 'buttons', 'fixed', 'answer', 'viewportText']) expect(pages[name].includes('moveBefore'), name).toBe(false);
+  for (const name of ['shared', 'linked', 'reply', 'fading', 'pressed', 'viewport']) expect(pages[name].includes('moveBefore'), name).toBe(true);
+});
+
+test('a pressed viewport button stays active when it moves', async () => {
+  for (const name of ['viewport', seed('viewport', ['p.moveBefore(n,b)', 'p.insertBefore(n,b)'])]) {
+    await open('chromium', name, async page => {
+      const row = page.getByTestId('row').first();
+      // A focused row stays in place while its siblings move around it.
+      await row.evaluate(button => button.addEventListener('mousedown', e => e.preventDefault()));
+      await row.hover();
+      await page.mouse.down();
+      const state = await row.evaluate(button => {
+        const pressed = button.matches(':active');
+        at('last').click();
+        return [pressed, at('order').textContent, button.matches(':active')];
+      });
+      await page.mouse.up();
+      expect(state).toEqual([true, 'bcda', name === 'viewport']);
+    });
+  }
 });
 
 for (const engine of engines) test(`${engine} moves scroll boxes in shared components, on navigation and on refresh`, async () => {

@@ -52,6 +52,7 @@ pub use linux::{linux_access, LinuxAccess};
 mod parse;
 mod release;
 pub mod rust;
+pub mod variant;
 #[cfg(test)]
 use release::release_for;
 pub use release::{
@@ -709,8 +710,7 @@ impl ModuleSchema {
             "status" | "permission" => "Use iOS, macOS, Android or the web to check or request permission. Linux and Windows show a reminder without a prompt.",
             "settings" => "Remove notificationSettings() or use iOS, macOS or Android.",
             "dismiss" => "Remove cancelLocal() on the web. iOS, macOS, Android, Linux and Windows support it.",
-            "badge" if row.target == Target::Android => "Android has no call that sets the number on an icon. A launcher counts the notifications.",
-            "badge" => "Use iOS, macOS, Linux or the web to set the number on an icon.",
+            "badge" => "Android has no call that sets the number on an icon. A launcher counts the notifications.",
             "push" => "Use iOS, Android or the web for push registration.",
             "events" => "Remove pushEvents() or use Android or the web.",
             "show" => SHOW_REFUSAL,
@@ -1059,7 +1059,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         | (device::PACKAGE_ID, device::EXITS, device::EXIT_REASONS)
         | (local_auth::PACKAGE_ID, local_auth::CORE, _)
         | (photos::PACKAGE_ID, photos::PICKER, photos::PICK_MEDIA)
-        | (vision::PACKAGE_ID, "faces" | "crop", _)
+        | (vision::PACKAGE_ID, "faces" | "crop" | "resize", _)
         | (language_model::PACKAGE_ID, _, _)
         | (passkeys::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos" | "android")
@@ -1072,21 +1072,17 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         | (location::PACKAGE_ID, location::CORE, location::POSITION | location::PERMISSION) => {
             matches!(target, "ios" | "android")
         }
-        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::READ_TEXT | clipboard::WRITE_PNG) => {
+        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_PNG) => {
             matches!(target, "ios" | "macos" | "android" | "linux")
         }
         (device::PACKAGE_ID, device::PIN, device::REQUEST_PIN_WIDGET) => target == "android",
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_TEXT) => {
             matches!(target, "ios" | "macos" | "android")
         }
-        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_HTML) => {
-            matches!(target, "ios" | "macos" | "android" | "linux")
-        }
         (clipboard::PACKAGE_ID, clipboard::LINK, clipboard::WRITE_URL)
-        | (clipboard::PACKAGE_ID, clipboard::KINDS, clipboard::CHANGES) => {
-            matches!(target, "ios" | "macos" | "android" | "linux")
-        }
-        (clipboard::PACKAGE_ID, clipboard::IMAGE, clipboard::WRITE_IMAGE)
+        | (clipboard::PACKAGE_ID, clipboard::KINDS, clipboard::CHANGES)
+        | (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::READ_TEXT | clipboard::WRITE_HTML)
+        | (clipboard::PACKAGE_ID, clipboard::IMAGE, clipboard::WRITE_IMAGE)
         | (clipboard::PACKAGE_ID, clipboard::PASTE, clipboard::READ_IMAGE) => {
             matches!(target, "ios" | "macos" | "android" | "linux" | "windows")
         }
@@ -1115,7 +1111,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
             matches!(target, "ios" | "macos" | "android")
         }
         (NOTIFICATIONS, slice, name) if slice == BADGE.0 && BADGE.1.contains(&name) => {
-            matches!(target, "ios" | "macos" | "linux")
+            matches!(target, "ios" | "macos" | "linux" | "windows")
         }
         _ => false,
     }

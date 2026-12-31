@@ -82,6 +82,7 @@ pub(crate) enum TxnUndo {
         key: NodeKey,
         snapshot: Box<crate::style::NodeFieldsSnapshot>,
     },
+    RootSize(crate::style::RootSize),
     TextField {
         key: NodeKey,
         field: crate::style::TextFieldUndo,
@@ -235,6 +236,8 @@ pub(crate) struct TxnState {
     pub(crate) flushed_since_turn: bool,
     pub(crate) dirty: Chunked<NodeKey>,
     other_dirty: bool,
+    /// Whether a text with lines of its own changed, which has no source.
+    new_lines: bool,
     pub(crate) dirty_set: NodeMarks,
     pub(crate) undo: Chunked<TxnUndo>,
     pub(crate) observed_saved: NodeMarks,
@@ -426,6 +429,7 @@ impl TxnState {
         self.undo.settle();
         self.dirty.settle();
         self.other_dirty = false;
+        self.new_lines = false;
         self.removed_on_commit.clear();
         release_empty(&mut self.removed_on_commit);
         release_empty(&mut self.retired);
@@ -872,6 +876,31 @@ impl LayoutJob {
         self.txn_set_shared_style(key, alloc::rc::Rc::new(style));
     }
 
+    /// As [`Self::txn_set_style`] for a root of which only the size changes, in pixels before and
+    /// after. The rest of its style is neither compared nor copied. `false` changes nothing: the
+    /// caller then sets a whole style. The resizes that wait are recorded when the next one is laid
+    /// out, as where only the root's space changes.
+    #[must_use]
+    pub fn txn_resize_root(&mut self, key: NodeKey, size: [f32; 2]) -> bool {
+        in_turn!(self, "txn_resize_root");
+        let size = size.map(crate::style::LengthValue::Px);
+        if !self.tree.resizes_in_place(key, size) {
+            return false;
+        }
+        if self.tree.style(key).size == size {
+            return true;
+        }
+        self.ensure_txn_turn();
+        // What resumes from a bookmark does not ask for which size of the box it was made.
+        self.state.bookmarks.remove(&self.state.arena, &key);
+        let before = self.tree.resize_root(key, size);
+        if self.state.txn.saves_fields(key) {
+            self.state.txn.undo.push(TxnUndo::RootSize(before));
+        }
+        self.state.txn.mark_dirty(key);
+        true
+    }
+
     /// As [`Self::txn_set_style`], the box sharing a style other boxes may hold.
     pub fn txn_set_shared_style(&mut self, key: NodeKey, style: alloc::rc::Rc<BoxStyle>) {
         if *self.tree.style(key) == *style {
@@ -1071,10 +1100,24 @@ impl LayoutJob {
                 old_epoch: self.tree.epoch(key),
             });
         }
+        // Words in place of others, in a box of nothing else, are what another source is for a
+        // text that a host measures. Beside other boxes they can become an item or stop being one.
+        let words = |text: &str| !text.trim().is_empty();
+        let replaced = self.state.txn.active
+            && !self.state.txn.inserted(key)
+            && self.tree.children(key).is_empty()
+            && self.tree.style(key).display.child_solver() == Solver::Block
+            && words(&text)
+            && words(self.tree.text(key));
         let txn = &mut self.state.txn;
         self.tree
             .set_text_inner(key, text, Some(&mut |anc| txn.mark_dirty(anc)));
-        self.state.txn.mark_dirty(key);
+        if replaced {
+            txn.new_lines = true;
+            txn.queue(key);
+        } else {
+            txn.mark_dirty(key);
+        }
     }
 
     pub fn txn_reparent(&mut self, key: NodeKey, parent: NodeKey, index: usize) {

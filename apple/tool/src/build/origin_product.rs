@@ -483,6 +483,7 @@ pub(super) fn command(
             "-list-selection",
             "exact_list_selection",
         ),
+        (selected.list_primary, "-list-primary", "exact_list_primary"),
     ] {
         if needed {
             directory.as_mut_os_string().push(suffix);

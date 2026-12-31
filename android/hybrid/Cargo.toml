@@ -31,8 +31,10 @@ tier2-text = ["dep:exact-text-android", "dep:exact-layout"]
 # The uniform renderer draws the page, so layout measures its font (LLP 1172.023.007 D4).
 uniform = ["tier2-text", "dep:exact-uniform-text"]
 ibex-carrier = ["exact-core-engine/ibex-carrier", "dep:exact-js-api", "dep:exact-js-ibex"]
+data-actor = ["ibex-carrier", "app-modules", "dep:sha2"]
 
 [dependencies]
+sha2 = { version = "0.10", optional = true }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard", optional = true }
 exact-uniform-text = { path = "../../uniform/text", optional = true }
 exact-text-android = { path = "../../text/android", optional = true }
@@ -294,6 +296,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_android_keyframes)',
   'cfg(exact_android_drag_timelines)',
   'cfg(exact_android_canvas)',
+  'cfg(exact_android_pointer_facts)',
   'cfg(exact_android_world)',
   'cfg(exact_android_diagnostics)',
   'cfg(exact_list_reveals)',
@@ -305,7 +308,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_no_gestures)',
   'cfg(exact_no_markdown)',
   'cfg(exact_text_root)',
-  'cfg(exact_android_frames)', 'cfg(exact_field_commands)', 'cfg(exact_set_range_text)', 'cfg(exact_event_facts)', 'cfg(exact_focus_pairs)',
+  'cfg(exact_android_frame_forms)', 'cfg(exact_android_frames)', 'cfg(exact_field_commands)', 'cfg(exact_set_range_text)', 'cfg(exact_event_facts)', 'cfg(exact_focus_pairs)',
   'cfg(exact_hrefs)',
   'cfg(exact_press_detail)',
   'cfg(exact_swipe_rows)',

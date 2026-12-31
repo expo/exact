@@ -255,8 +255,12 @@ fn diagnostic<'a>(
         };
         let file = resolved.strip_prefix(stage).expect("staged checker input");
         // The package is no file of the app, and only the `convex` below it varies.
-        if file.strip_prefix("node_modules") == Ok(Path::new("@exact/convex.ts")) {
-            messages.push(format!("@exact/convex({line},{col}) TS{message}"));
+        let package = file.with_extension("");
+        let package = package.strip_prefix("node_modules").ok();
+        if let Some(id) =
+            (package.and_then(Path::to_str)).filter(|id| crate::local::written(id).is_some())
+        {
+            messages.push(format!("{id}({line},{col}) TS{message}"));
             misfit = true;
             continue;
         }
@@ -270,7 +274,7 @@ fn diagnostic<'a>(
                     || message.contains("AsyncGenerator<")
             }) {
                 messages.push(format!(
-                    "Check `{name}`. Only dataActor sources used exclusively for resources without pages can return an async iterator. Yield its declared shape or return one result."
+                    "Check `{name}`. Only dataActor sources used exclusively for resources without pages can return an async iterator. On Linux and Windows, in an app.ts that reads a module's stream, so can a source used exclusively for resources without pages and `for`. Yield its declared shape or return one result."
                 ));
             }
             let (line, col) = export_position(source, name.map(String::as_str));

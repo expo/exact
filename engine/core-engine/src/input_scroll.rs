@@ -285,6 +285,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         session.list_shift(id)
     }
 
+    /// The first and last rows that a list with `keep-mounted` mounts for its port.
+    #[cfg(not(exact_core_no_std))]
+    pub fn port_rows(&self, node: u32) -> Option<[u32; 2]> {
+        let (session, id) = self.mounted_node(node)?;
+        let [first, last] = session
+            .port_rows(id)?
+            .map(|row| self.view.numbers.held(row));
+        first.zip(last).map(Into::into)
+    }
+
     /// Whether a display goes to the end of this list, or of this sideways scroll once its content
     /// is wider than its box.
     #[cfg(not(exact_core_no_std))]
@@ -313,6 +323,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         let (slot, row, edges) = self.session.as_ref()?.row_edges(name, key, outer)?;
         Some((self.view.numbers.held(slot)?, row, edges))
+    }
+
+    /// The furthest offset and the content width of a strip that starts at the right.
+    pub fn leftward_strip(&self, node: u32) -> Option<[f64; 2]> {
+        let (session, id) = self.mounted_node(node)?;
+        if !session.strip_leftward(id) {
+            return None;
+        }
+        let (_, most) = session.window_position(id)?;
+        Some([
+            most,
+            most + f64::from(session.core().scroll_port(id)?.width),
+        ])
     }
 
     /// The lists on the screens under the open one.
@@ -447,18 +470,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         id: exact_core::SlotId,
     ) -> [f64; 2] {
         if let Some((at, end)) = session.observed_window_position(id) {
-            return if session.lists_across(id) {
-                [
-                    if session.strip_leftward(id) {
-                        end - at
-                    } else {
-                        at
-                    },
-                    0.,
-                ]
-            } else {
-                [0., at]
-            };
+            if !session.lists_across(id) {
+                return [0., at];
+            }
+            if !session.strip_leftward(id) {
+                return [at, 0.];
+            }
+            // Before the first report the index holds estimates, and the frames are laid out.
+            let laid_out = session.core().scroll_port(id);
+            return [
+                laid_out.map_or(end, |port| port.horizontal_maximum) - at,
+                0.,
+            ];
         }
         let offset = numbers.scroll_offset(id);
         let core = session.core();
@@ -687,18 +710,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if const { SELECT & exact_core_plan::WINDOWS != 0 } {
             let remeasures = session.window_remeasures(id);
             if let Some((offset, maximum)) = session.observed_window_position(id) {
-                let mut at = apply(offset, maximum)?;
-                let axis = if session.lists_across(id) {
-                    // Host clip coordinates start at the left. Window offsets start at the first key.
-                    let left = session.strip_leftward(id);
-                    if left {
-                        if let Some(limit) = native_maximum {
-                            at = limit - at;
-                        }
+                let across = session.lists_across(id);
+                let left = across && session.strip_leftward(id);
+                // Hosts count from the left edge. A window counts from its first key.
+                let travel = |offset: f64, maximum: f64| match motion {
+                    ScrollMotion::Offset(_) if left => {
+                        Ok(native_maximum.unwrap_or(maximum) - apply(offset, maximum)?)
                     }
-                    Along::Row { left }
-                } else {
-                    Along::Column
+                    ScrollMotion::By(_) if left => Ok(2. * offset - apply(offset, maximum)?),
+                    _ => apply(offset, maximum),
+                };
+                let mut at = travel(offset, maximum)?;
+                let axis = match across {
+                    true => Along::Row { left },
+                    false => Along::Column,
                 };
                 #[cfg(exact_native)]
                 let reported = at;
@@ -739,6 +764,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let places = self.view.places_lists.is_some();
                 #[cfg(not(exact_native))]
                 let places = false;
+                // An absolute command has no host range. Preserve its full
+                // request in case measuring the destination grows the list.
+                let clip = at.clamp(0., native_maximum.unwrap_or(f64::MAX));
+                let jump = || match native_range {
+                    Some(_) => places && native.is_none(),
+                    None => {
+                        matches!(motion, ScrollMotion::Offset(_))
+                            && !self.reads_offsets()
+                            && session.handler(id, Scroll).is_none()
+                            && session.handler(id, Scrollend).is_none()
+                    }
+                };
                 let target = match native_range {
                     Some((limit, completed))
                         if cfg!(exact_host_appkit)
@@ -750,17 +787,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         WindowTarget::NativeEnd { completed }
                     }
                     Some(_) if cfg!(exact_host_appkit) && !places => WindowTarget::NativeClip,
-                    Some((limit, _))
-                        if places
-                            && native.is_none()
-                            && !remeasures
-                            && matches!(axis, Along::Column)
-                            && session.jumps_past_rows(
-                                id,
-                                at.clamp(0., limit.min(maximum)) - offset.min(maximum),
-                            ) =>
+                    _ if !remeasures
+                        && matches!(axis, Along::Column)
+                        && jump()
+                        && session.jumps_past_rows(id, clip.min(maximum) - offset.min(maximum)) =>
                     {
-                        WindowTarget::NativeJump(at.clamp(0., limit))
+                        WindowTarget::NativeJump(clip)
                     }
                     _ if matches!(motion, ScrollMotion::End) => WindowTarget::End,
                     _ => WindowTarget::Anchor,
@@ -794,7 +826,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         .ok_or(Verdict::AppRefused)?;
                     maximum = measured;
                     if native_maximum.is_none() {
-                        at = apply(offset, maximum)?;
+                        at = travel(offset, maximum)?;
                     } else if !at.is_finite() {
                         return Err(Verdict::AppRefused);
                     }

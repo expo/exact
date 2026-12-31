@@ -135,6 +135,16 @@ pub(crate) enum ObservedEntry {
     Allows(Solver, alloc::rc::Rc<IntrinsicAnswer>),
 }
 
+/// Whether a box of this style in a container of `parent` leaves its answers to the boxes around it,
+/// as the words of an inline box stand in their lines.
+#[inline]
+pub(super) fn has_no_record(parent: Solver, s: &BoxStyle) -> bool {
+    s.display == Display::Contents
+        || (s.display == Display::Inline
+            && !matches!(s.position, Position::Absolute | Position::Fixed)
+            && !matches!(parent, Solver::Flex | Solver::Grid))
+}
+
 /// Whether the widths `now`, or other limits, are within `limits`.
 pub(crate) fn within(now: MinMaxSizes, limits: MinMaxSizes) -> bool {
     now.min_content <= limits.min_content && now.max_content >= limits.max_content
@@ -841,7 +851,8 @@ impl crate::job::JobState {
             return None;
         }
         let obs = self.caches.observation(&node).filter(|o| o.standing != 0)?;
-        let parent = obs.parent()?;
+        // The box that asked can have been removed since, and this one moved to another.
+        let parent = obs.parent().filter(|&parent| tree.contains(parent))?;
         self.joins(
             node,
             &Caller {
@@ -1092,12 +1103,6 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
         if let FrameAnswer::Layout(id) = answer {
             self.assert_not_forgotten(node, id);
         }
-        let style_ineligible = |ps: Solver, s: &BoxStyle| {
-            s.display == Display::Contents
-                || (s.display == Display::Inline
-                    && !matches!(s.position, Position::Absolute | Position::Fixed)
-                    && !matches!(ps, Solver::Flex | Solver::Grid))
-        };
         // Fast path for unchanged siblings during a parent re-run: match questions in order
         // and advance `(parent_epoch, parent_run)` via `TxnUndo::ObservedHeader` once all
         // match, avoiding `ObservedNode` cloning and arena refcount churn.
@@ -1111,7 +1116,7 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
                 } = caller;
                 if !caller.measuring
                     && parent_solver != Solver::Columns
-                    && !style_ineligible(parent_solver, self.tree.style(node))
+                    && !has_no_record(parent_solver, self.tree.style(node))
                 {
                     let serial_unchanged = match (kind, answer) {
                         (CacheInput::Box(CacheKind::Layout, _, _), FrameAnswer::Layout(frag)) => {
@@ -1353,7 +1358,7 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
                 let style = tree.style(node);
                 if reads == Reads::More
                     || parent_solver == Solver::Columns
-                    || style_ineligible(parent_solver, style)
+                    || has_no_record(parent_solver, style)
                 {
                     obs.miss(false);
                 }

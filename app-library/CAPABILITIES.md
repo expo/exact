@@ -50,8 +50,20 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
-| Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Swift (`app.swift`) | Works | Works | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
+| Kotlin (`app.kt`) | Works | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) |
+
+**Gaps**
+
+- `app.swift` on Android (2026-12-31): Android cannot build app.swift yet: the official Swift 6.4.4 Android SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc) and adds 8.31 MB stripped / 2.81 MB APK-deflated per ABI for the minimum Swift + Concurrency runtime alone (62.48 MB stripped / 22.89 MB deflated with Foundation and ICU). Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.ts on Android.
+- `app.swift` on Web (2026-12-31): The web cannot build app.swift yet: the official Swift 6.4.4 WebAssembly SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc), standard wasm32-unknown-wasip1 links 11 MB libswiftCore.a plus 1.1 MB libswift_Concurrency.a and 3.9 MB libc/libc++, and Embedded Swift forbids untyped throws and existential protocols used by ExactApp. Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on the web.
+- `app.swift` on Linux (2026-12-31): Linux cannot build app.swift yet: Linux ships no system Swift runtime, so standalone releases must bundle Swift runtime libraries (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux.
+- `app.swift` on Windows (2026-12-31): Windows cannot build app.swift yet: Windows ships no system Swift runtime, so standalone releases must bundle Swift runtime DLLs (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows.
+- `app.kt` on macOS (2026-12-31): macOS cannot build app.kt yet: Kotlin/Native 2.5.0 compiled a 1-source library to 550 KB stripped with 3.9–4.2 ms warm dlopen and 0.16 ms first turn, but took 11.4 s unoptimized and 15.6 s optimized per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on macOS.
+- `app.kt` on iOS (2026-12-31): iOS cannot build app.kt yet: Kotlin/Native 2.5.0 produced a 1.30 MB static archive for ios_simulator_arm64, but took 12.3–15.6 s per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on iOS.
+- `app.kt` on watchOS (2026-12-31): watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS.
+- `app.kt` on Linux (2026-12-31): Linux cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + Linux sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux.
+- `app.kt` on Windows (2026-12-31): Windows cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + MinGW sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows.
 
 ### Answer an action
 
@@ -64,8 +76,20 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
-| Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Swift (`app.swift`) | Works | Works | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
+| Kotlin (`app.kt`) | Works | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) |
+
+**Gaps**
+
+- `app.swift` on Android (2026-12-31): Android cannot build app.swift yet: the official Swift 6.4.4 Android SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc) and adds 8.31 MB stripped / 2.81 MB APK-deflated per ABI for the minimum Swift + Concurrency runtime alone (62.48 MB stripped / 22.89 MB deflated with Foundation and ICU). Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.ts on Android.
+- `app.swift` on Web (2026-12-31): The web cannot build app.swift yet: the official Swift 6.4.4 WebAssembly SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc), standard wasm32-unknown-wasip1 links 11 MB libswiftCore.a plus 1.1 MB libswift_Concurrency.a and 3.9 MB libc/libc++, and Embedded Swift forbids untyped throws and existential protocols used by ExactApp. Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on the web.
+- `app.swift` on Linux (2026-12-31): Linux cannot build app.swift yet: Linux ships no system Swift runtime, so standalone releases must bundle Swift runtime libraries (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux.
+- `app.swift` on Windows (2026-12-31): Windows cannot build app.swift yet: Windows ships no system Swift runtime, so standalone releases must bundle Swift runtime DLLs (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows.
+- `app.kt` on macOS (2026-12-31): macOS cannot build app.kt yet: Kotlin/Native 2.5.0 compiled a 1-source library to 550 KB stripped with 3.9–4.2 ms warm dlopen and 0.16 ms first turn, but took 11.4 s unoptimized and 15.6 s optimized per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on macOS.
+- `app.kt` on iOS (2026-12-31): iOS cannot build app.kt yet: Kotlin/Native 2.5.0 produced a 1.30 MB static archive for ios_simulator_arm64, but took 12.3–15.6 s per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on iOS.
+- `app.kt` on watchOS (2026-12-31): watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS.
+- `app.kt` on Linux (2026-12-31): Linux cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + Linux sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux.
+- `app.kt` on Windows (2026-12-31): Windows cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + MinGW sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows.
 
 ### Several calls waiting
 
@@ -78,8 +102,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
-| Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Swift (`app.swift`) | Works | Works | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
+| Kotlin (`app.kt`) | Works | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) |
 
 **Gaps**
 
@@ -90,6 +114,15 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Web (2026-12-30): Ordinary app.ts on the web cannot call fetch without modules app-sources or dataActor.
 - `app.ts` on Linux (2026-12-30): Linux runs app.ts calls one at a time on one worker thread.
 - `app.ts` on Windows (2026-12-30): Windows runs app.ts calls one at a time on one worker thread.
+- `app.swift` on Android (2026-12-31): Android cannot build app.swift yet: the official Swift 6.4.4 Android SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc) and adds 8.31 MB stripped / 2.81 MB APK-deflated per ABI for the minimum Swift + Concurrency runtime alone (62.48 MB stripped / 22.89 MB deflated with Foundation and ICU). Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.ts on Android.
+- `app.swift` on Web (2026-12-31): The web cannot build app.swift yet: the official Swift 6.4.4 WebAssembly SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc), standard wasm32-unknown-wasip1 links 11 MB libswiftCore.a plus 1.1 MB libswift_Concurrency.a and 3.9 MB libc/libc++, and Embedded Swift forbids untyped throws and existential protocols used by ExactApp. Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on the web.
+- `app.swift` on Linux (2026-12-31): Linux cannot build app.swift yet: Linux ships no system Swift runtime, so standalone releases must bundle Swift runtime libraries (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux.
+- `app.swift` on Windows (2026-12-31): Windows cannot build app.swift yet: Windows ships no system Swift runtime, so standalone releases must bundle Swift runtime DLLs (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows.
+- `app.kt` on macOS (2026-12-31): macOS cannot build app.kt yet: Kotlin/Native 2.5.0 compiled a 1-source library to 550 KB stripped with 3.9–4.2 ms warm dlopen and 0.16 ms first turn, but took 11.4 s unoptimized and 15.6 s optimized per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on macOS.
+- `app.kt` on iOS (2026-12-31): iOS cannot build app.kt yet: Kotlin/Native 2.5.0 produced a 1.30 MB static archive for ios_simulator_arm64, but took 12.3–15.6 s per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on iOS.
+- `app.kt` on watchOS (2026-12-31): watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS.
+- `app.kt` on Linux (2026-12-31): Linux cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + Linux sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux.
+- `app.kt` on Windows (2026-12-31): Windows cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + MinGW sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows.
 
 ### Send HTTP
 
@@ -102,8 +135,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
-| Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Swift (`app.swift`) | Works | Works | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
+| Kotlin (`app.kt`) | Works | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) |
 
 **Gaps**
 
@@ -114,6 +147,15 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Web (2026-12-30): Ordinary app.ts on the web requires modules app-sources or dataActor to send HTTP.
 - `app.ts` on Linux (2026-12-30): Ordinary app.ts on Linux can send exact:http only from a sent mutation, not from a resource.
 - `app.ts` on Windows (2026-12-30): Ordinary app.ts on Windows can send exact:http only from a sent mutation, not from a resource.
+- `app.swift` on Android (2026-12-31): Android cannot build app.swift yet: the official Swift 6.4.4 Android SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc) and adds 8.31 MB stripped / 2.81 MB APK-deflated per ABI for the minimum Swift + Concurrency runtime alone (62.48 MB stripped / 22.89 MB deflated with Foundation and ICU). Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.ts on Android.
+- `app.swift` on Web (2026-12-31): The web cannot build app.swift yet: the official Swift 6.4.4 WebAssembly SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc), standard wasm32-unknown-wasip1 links 11 MB libswiftCore.a plus 1.1 MB libswift_Concurrency.a and 3.9 MB libc/libc++, and Embedded Swift forbids untyped throws and existential protocols used by ExactApp. Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on the web.
+- `app.swift` on Linux (2026-12-31): Linux cannot build app.swift yet: Linux ships no system Swift runtime, so standalone releases must bundle Swift runtime libraries (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux.
+- `app.swift` on Windows (2026-12-31): Windows cannot build app.swift yet: Windows ships no system Swift runtime, so standalone releases must bundle Swift runtime DLLs (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows.
+- `app.kt` on macOS (2026-12-31): macOS cannot build app.kt yet: Kotlin/Native 2.5.0 compiled a 1-source library to 550 KB stripped with 3.9–4.2 ms warm dlopen and 0.16 ms first turn, but took 11.4 s unoptimized and 15.6 s optimized per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on macOS.
+- `app.kt` on iOS (2026-12-31): iOS cannot build app.kt yet: Kotlin/Native 2.5.0 produced a 1.30 MB static archive for ios_simulator_arm64, but took 12.3–15.6 s per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on iOS.
+- `app.kt` on watchOS (2026-12-31): watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS.
+- `app.kt` on Linux (2026-12-31): Linux cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + Linux sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux.
+- `app.kt` on Windows (2026-12-31): Windows cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + MinGW sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows.
 
 ### Direct functions
 
@@ -126,8 +168,19 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Works | Works | Works | Refused | Works | Works | Works | Works |
 | Laser S (`app.lsr`) | Works | Works | Works | Refused | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Refused | Refused | Works | Works | Works |
-| Swift (`app.swift`) | Refused | Refused | Refused | Refused | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Refused | Refused | Refused | Refused |
+| Swift (`app.swift`) | Works | Works | Works | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
+| Kotlin (`app.kt`) | Works | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) |
+
+**Gaps**
+
+- `app.swift` on Android (2026-12-31): Android cannot build app.swift yet: the official Swift 6.4.4 Android SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc) and adds 8.31 MB stripped / 2.81 MB APK-deflated per ABI for the minimum Swift + Concurrency runtime alone (62.48 MB stripped / 22.89 MB deflated with Foundation and ICU). Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.ts on Android.
+- `app.swift` on Web (2026-12-31): The web cannot build app.swift yet: the official Swift 6.4.4 WebAssembly SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc), standard wasm32-unknown-wasip1 links 11 MB libswiftCore.a plus 1.1 MB libswift_Concurrency.a and 3.9 MB libc/libc++, and Embedded Swift forbids untyped throws and existential protocols used by ExactApp. Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on the web.
+- `app.swift` on Linux (2026-12-31): Linux cannot build app.swift yet: Linux ships no system Swift runtime, so standalone releases must bundle Swift runtime libraries (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux.
+- `app.swift` on Windows (2026-12-31): Windows cannot build app.swift yet: Windows ships no system Swift runtime, so standalone releases must bundle Swift runtime DLLs (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows.
+- `app.kt` on macOS (2026-12-31): macOS cannot build app.kt yet: Kotlin/Native 2.5.0 compiled a 1-source library to 550 KB stripped with 3.9–4.2 ms warm dlopen and 0.16 ms first turn, but took 11.4 s unoptimized and 15.6 s optimized per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on macOS.
+- `app.kt` on iOS (2026-12-31): iOS cannot build app.kt yet: Kotlin/Native 2.5.0 produced a 1.30 MB static archive for ios_simulator_arm64, but took 12.3–15.6 s per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on iOS.
+- `app.kt` on Linux (2026-12-31): Linux cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + Linux sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux.
+- `app.kt` on Windows (2026-12-31): Windows cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + MinGW sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows.
 
 ### Tables
 
@@ -140,8 +193,20 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
-| Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Swift (`app.swift`) | Works | Works | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
+| Kotlin (`app.kt`) | Works | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) |
+
+**Gaps**
+
+- `app.swift` on Android (2026-12-31): Android cannot build app.swift yet: the official Swift 6.4.4 Android SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc) and adds 8.31 MB stripped / 2.81 MB APK-deflated per ABI for the minimum Swift + Concurrency runtime alone (62.48 MB stripped / 22.89 MB deflated with Foundation and ICU). Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.ts on Android.
+- `app.swift` on Web (2026-12-31): The web cannot build app.swift yet: the official Swift 6.4.4 WebAssembly SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc), standard wasm32-unknown-wasip1 links 11 MB libswiftCore.a plus 1.1 MB libswift_Concurrency.a and 3.9 MB libc/libc++, and Embedded Swift forbids untyped throws and existential protocols used by ExactApp. Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on the web.
+- `app.swift` on Linux (2026-12-31): Linux cannot build app.swift yet: Linux ships no system Swift runtime, so standalone releases must bundle Swift runtime libraries (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux.
+- `app.swift` on Windows (2026-12-31): Windows cannot build app.swift yet: Windows ships no system Swift runtime, so standalone releases must bundle Swift runtime DLLs (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows.
+- `app.kt` on macOS (2026-12-31): macOS cannot build app.kt yet: Kotlin/Native 2.5.0 compiled a 1-source library to 550 KB stripped with 3.9–4.2 ms warm dlopen and 0.16 ms first turn, but took 11.4 s unoptimized and 15.6 s optimized per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on macOS.
+- `app.kt` on iOS (2026-12-31): iOS cannot build app.kt yet: Kotlin/Native 2.5.0 produced a 1.30 MB static archive for ios_simulator_arm64, but took 12.3–15.6 s per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on iOS.
+- `app.kt` on watchOS (2026-12-31): watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS.
+- `app.kt` on Linux (2026-12-31): Linux cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + Linux sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux.
+- `app.kt` on Windows (2026-12-31): Windows cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + MinGW sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows.
 
 ### Keep a table past a turn
 
@@ -154,8 +219,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
-| Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Swift (`app.swift`) | Works | Works | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
+| Kotlin (`app.kt`) | Works | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) |
 
 **Gaps**
 
@@ -167,6 +232,15 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Web (2026-12-30): Ordinary app.ts forbids top-level mutable state on the web outside dataActor.
 - `app.ts` on Linux (2026-12-30): Ordinary app.ts keeps no state between calls on Linux outside dataActor.
 - `app.ts` on Windows (2026-12-30): Ordinary app.ts keeps no state between calls on Windows outside dataActor.
+- `app.swift` on Android (2026-12-31): Android cannot build app.swift yet: the official Swift 6.4.4 Android SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc) and adds 8.31 MB stripped / 2.81 MB APK-deflated per ABI for the minimum Swift + Concurrency runtime alone (62.48 MB stripped / 22.89 MB deflated with Foundation and ICU). Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.ts on Android.
+- `app.swift` on Web (2026-12-31): The web cannot build app.swift yet: the official Swift 6.4.4 WebAssembly SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc), standard wasm32-unknown-wasip1 links 11 MB libswiftCore.a plus 1.1 MB libswift_Concurrency.a and 3.9 MB libc/libc++, and Embedded Swift forbids untyped throws and existential protocols used by ExactApp. Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on the web.
+- `app.swift` on Linux (2026-12-31): Linux cannot build app.swift yet: Linux ships no system Swift runtime, so standalone releases must bundle Swift runtime libraries (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux.
+- `app.swift` on Windows (2026-12-31): Windows cannot build app.swift yet: Windows ships no system Swift runtime, so standalone releases must bundle Swift runtime DLLs (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows.
+- `app.kt` on macOS (2026-12-31): macOS cannot build app.kt yet: Kotlin/Native 2.5.0 compiled a 1-source library to 550 KB stripped with 3.9–4.2 ms warm dlopen and 0.16 ms first turn, but took 11.4 s unoptimized and 15.6 s optimized per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on macOS.
+- `app.kt` on iOS (2026-12-31): iOS cannot build app.kt yet: Kotlin/Native 2.5.0 produced a 1.30 MB static archive for ios_simulator_arm64, but took 12.3–15.6 s per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on iOS.
+- `app.kt` on watchOS (2026-12-31): watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS.
+- `app.kt` on Linux (2026-12-31): Linux cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + Linux sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux.
+- `app.kt` on Windows (2026-12-31): Windows cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + MinGW sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows.
 
 ### Tables larger than 16 MiB
 
@@ -179,8 +253,20 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Works | Works | Works | Works | Works | Refused | Works | Works |
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Refused | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Refused | Works | Works |
-| Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Refused | Refused | Refused |
+| Swift (`app.swift`) | Works | Works | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
+| Kotlin (`app.kt`) | Works | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Works | Refused | Gap (2026-12-31) | Gap (2026-12-31) |
+
+**Gaps**
+
+- `app.swift` on Android (2026-12-31): Android cannot build app.swift yet: the official Swift 6.4.4 Android SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc) and adds 8.31 MB stripped / 2.81 MB APK-deflated per ABI for the minimum Swift + Concurrency runtime alone (62.48 MB stripped / 22.89 MB deflated with Foundation and ICU). Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.ts on Android.
+- `app.swift` on Web (2026-12-31): The web cannot build app.swift yet: the official Swift 6.4.4 WebAssembly SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc), standard wasm32-unknown-wasip1 links 11 MB libswiftCore.a plus 1.1 MB libswift_Concurrency.a and 3.9 MB libc/libc++, and Embedded Swift forbids untyped throws and existential protocols used by ExactApp. Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on the web.
+- `app.swift` on Linux (2026-12-31): Linux cannot build app.swift yet: Linux ships no system Swift runtime, so standalone releases must bundle Swift runtime libraries (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux.
+- `app.swift` on Windows (2026-12-31): Windows cannot build app.swift yet: Windows ships no system Swift runtime, so standalone releases must bundle Swift runtime DLLs (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows.
+- `app.kt` on macOS (2026-12-31): macOS cannot build app.kt yet: Kotlin/Native 2.5.0 compiled a 1-source library to 550 KB stripped with 3.9–4.2 ms warm dlopen and 0.16 ms first turn, but took 11.4 s unoptimized and 15.6 s optimized per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on macOS.
+- `app.kt` on iOS (2026-12-31): iOS cannot build app.kt yet: Kotlin/Native 2.5.0 produced a 1.30 MB static archive for ios_simulator_arm64, but took 12.3–15.6 s per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on iOS.
+- `app.kt` on watchOS (2026-12-31): watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS.
+- `app.kt` on Linux (2026-12-31): Linux cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + Linux sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux.
+- `app.kt` on Windows (2026-12-31): Windows cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + MinGW sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows.
 
 ### Timers, clock, and random
 
@@ -193,8 +279,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused |
 | Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Swift (`app.swift`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Gap (2026-12-31) | Refused | Refused | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused |
 
 **Gaps**
 
@@ -211,37 +297,43 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.c` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 - `app.c` on Linux (2026-12-30): Linux desktop host services for compiled app code are not wired yet.
 - `app.c` on Windows (2026-12-30): Windows desktop host services for compiled app code are not wired yet.
-- `app.cpp` on exact test (2026-12-30): C++ helper for timers, clock, and random is not written yet; use app.rs or app.c.
-- `app.cpp` on macOS (2026-12-30): C++ helper for timers, clock, and random is not written yet; use app.rs or app.c.
-- `app.cpp` on iOS (2026-12-30): C++ helper for timers, clock, and random is not written yet; use app.rs or app.c.
-- `app.cpp` on watchOS (2026-12-30): C++ helper for timers, clock, and random is not written yet; use app.rs or app.c.
-- `app.cpp` on Android (2026-12-30): C++ helper for timers, clock, and random is not written yet; use app.rs or app.c.
-- `app.cpp` on Web (2026-12-30): C++ helper for timers, clock, and random is not written yet; use app.rs or app.c.
-- `app.cpp` on Linux (2026-12-30): C++ helper for timers, clock, and random is not written yet; use app.rs or app.c.
-- `app.cpp` on Windows (2026-12-30): C++ helper for timers, clock, and random is not written yet; use app.rs or app.c.
-- `app.zig` on exact test (2026-12-30): Zig helper for timers, clock, and random is not written yet; use app.rs or app.c.
-- `app.zig` on macOS (2026-12-30): Zig helper for timers, clock, and random is not written yet; use app.rs or app.c.
-- `app.zig` on iOS (2026-12-30): Zig helper for timers, clock, and random is not written yet; use app.rs or app.c.
-- `app.zig` on watchOS (2026-12-30): Zig helper for timers, clock, and random is not written yet; use app.rs or app.c.
-- `app.zig` on Android (2026-12-30): Zig helper for timers, clock, and random is not written yet; use app.rs or app.c.
-- `app.zig` on Web (2026-12-30): Zig helper for timers, clock, and random is not written yet; use app.rs or app.c.
-- `app.zig` on Linux (2026-12-30): Zig helper for timers, clock, and random is not written yet; use app.rs or app.c.
-- `app.zig` on Windows (2026-12-30): Zig helper for timers, clock, and random is not written yet; use app.rs or app.c.
-- `app.lsr` on exact test (2026-12-30): Laser S helper for timers, clock, and random is not written yet; use app.rs or app.c.
-- `app.lsr` on macOS (2026-12-30): Laser S helper for timers, clock, and random is not written yet; use app.rs or app.c.
-- `app.lsr` on iOS (2026-12-30): Laser S helper for timers, clock, and random is not written yet; use app.rs or app.c.
-- `app.lsr` on watchOS (2026-12-30): Laser S helper for timers, clock, and random is not written yet; use app.rs or app.c.
-- `app.lsr` on Android (2026-12-30): Laser S helper for timers, clock, and random is not written yet; use app.rs or app.c.
-- `app.lsr` on Web (2026-12-30): Laser S helper for timers, clock, and random is not written yet; use app.rs or app.c.
-- `app.lsr` on Linux (2026-12-30): Laser S helper for timers, clock, and random is not written yet; use app.rs or app.c.
-- `app.blood` on exact test (2026-12-30): Blood helper for timers, clock, and random is not written yet; use app.rs or app.c.
-- `app.blood` on macOS (2026-12-30): Blood helper for timers, clock, and random is not written yet; use app.rs or app.c.
-- `app.blood` on iOS (2026-12-30): Blood helper for timers, clock, and random is not written yet; use app.rs or app.c.
-- `app.blood` on watchOS (2026-12-30): Blood helper for timers, clock, and random is not written yet; use app.rs or app.c.
-- `app.blood` on Web (2026-12-30): Blood helper for timers, clock, and random is not written yet; use app.rs or app.c.
-- `app.blood` on Linux (2026-12-30): Blood helper for timers, clock, and random is not written yet; use app.rs or app.c.
-- `app.blood` on Windows (2026-12-30): Blood helper for timers, clock, and random is not written yet; use app.rs or app.c.
-- `app.swift` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
+- `app.cpp` on exact test (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on macOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on iOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on watchOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Android (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Web (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Linux (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Windows (2026-12-30): C++ host services SDK is not written yet.
+- `app.zig` on exact test (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on macOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on iOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on watchOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Android (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Web (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Linux (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Windows (2026-12-30): Zig host services SDK is not written yet.
+- `app.lsr` on exact test (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on macOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on iOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on watchOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on Android (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on Web (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on Linux (2026-12-30): Laser S host services SDK is not written yet.
+- `app.blood` on exact test (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on macOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on iOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on watchOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on Web (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on Linux (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on Windows (2026-12-30): Blood host services SDK is not written yet.
+- `app.swift` on exact test (2026-12-31): Swift host services SDK is not finished yet.
+- `app.swift` on macOS (2026-12-31): Swift host services SDK is not finished yet.
+- `app.swift` on iOS (2026-12-31): Swift host services SDK is not finished yet.
+- `app.swift` on watchOS (2026-12-31): Swift host services SDK is not finished yet.
+- `app.kt` on exact test (2026-12-31): Kotlin host services SDK is not finished yet.
+- `app.kt` on Android (2026-12-31): Kotlin host services SDK is not finished yet.
+- `app.kt` on Web (2026-12-31): Kotlin host services SDK is not finished yet.
 
 ### App life
 
@@ -254,8 +346,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused |
 | Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Swift (`app.swift`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Gap (2026-12-31) | Refused | Refused | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused |
 
 **Gaps**
 
@@ -272,37 +364,43 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.c` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 - `app.c` on Linux (2026-12-30): Linux desktop host services for compiled app code are not wired yet.
 - `app.c` on Windows (2026-12-30): Windows desktop host services for compiled app code are not wired yet.
-- `app.cpp` on exact test (2026-12-30): C++ helper for app life events is not written yet; use app.rs or app.c.
-- `app.cpp` on macOS (2026-12-30): C++ helper for app life events is not written yet; use app.rs or app.c.
-- `app.cpp` on iOS (2026-12-30): C++ helper for app life events is not written yet; use app.rs or app.c.
-- `app.cpp` on watchOS (2026-12-30): C++ helper for app life events is not written yet; use app.rs or app.c.
-- `app.cpp` on Android (2026-12-30): C++ helper for app life events is not written yet; use app.rs or app.c.
-- `app.cpp` on Web (2026-12-30): C++ helper for app life events is not written yet; use app.rs or app.c.
-- `app.cpp` on Linux (2026-12-30): C++ helper for app life events is not written yet; use app.rs or app.c.
-- `app.cpp` on Windows (2026-12-30): C++ helper for app life events is not written yet; use app.rs or app.c.
-- `app.zig` on exact test (2026-12-30): Zig helper for app life events is not written yet; use app.rs or app.c.
-- `app.zig` on macOS (2026-12-30): Zig helper for app life events is not written yet; use app.rs or app.c.
-- `app.zig` on iOS (2026-12-30): Zig helper for app life events is not written yet; use app.rs or app.c.
-- `app.zig` on watchOS (2026-12-30): Zig helper for app life events is not written yet; use app.rs or app.c.
-- `app.zig` on Android (2026-12-30): Zig helper for app life events is not written yet; use app.rs or app.c.
-- `app.zig` on Web (2026-12-30): Zig helper for app life events is not written yet; use app.rs or app.c.
-- `app.zig` on Linux (2026-12-30): Zig helper for app life events is not written yet; use app.rs or app.c.
-- `app.zig` on Windows (2026-12-30): Zig helper for app life events is not written yet; use app.rs or app.c.
-- `app.lsr` on exact test (2026-12-30): Laser S helper for app life events is not written yet; use app.rs or app.c.
-- `app.lsr` on macOS (2026-12-30): Laser S helper for app life events is not written yet; use app.rs or app.c.
-- `app.lsr` on iOS (2026-12-30): Laser S helper for app life events is not written yet; use app.rs or app.c.
-- `app.lsr` on watchOS (2026-12-30): Laser S helper for app life events is not written yet; use app.rs or app.c.
-- `app.lsr` on Android (2026-12-30): Laser S helper for app life events is not written yet; use app.rs or app.c.
-- `app.lsr` on Web (2026-12-30): Laser S helper for app life events is not written yet; use app.rs or app.c.
-- `app.lsr` on Linux (2026-12-30): Laser S helper for app life events is not written yet; use app.rs or app.c.
-- `app.blood` on exact test (2026-12-30): Blood helper for app life events is not written yet; use app.rs or app.c.
-- `app.blood` on macOS (2026-12-30): Blood helper for app life events is not written yet; use app.rs or app.c.
-- `app.blood` on iOS (2026-12-30): Blood helper for app life events is not written yet; use app.rs or app.c.
-- `app.blood` on watchOS (2026-12-30): Blood helper for app life events is not written yet; use app.rs or app.c.
-- `app.blood` on Web (2026-12-30): Blood helper for app life events is not written yet; use app.rs or app.c.
-- `app.blood` on Linux (2026-12-30): Blood helper for app life events is not written yet; use app.rs or app.c.
-- `app.blood` on Windows (2026-12-30): Blood helper for app life events is not written yet; use app.rs or app.c.
-- `app.swift` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
+- `app.cpp` on exact test (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on macOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on iOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on watchOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Android (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Web (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Linux (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Windows (2026-12-30): C++ host services SDK is not written yet.
+- `app.zig` on exact test (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on macOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on iOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on watchOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Android (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Web (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Linux (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Windows (2026-12-30): Zig host services SDK is not written yet.
+- `app.lsr` on exact test (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on macOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on iOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on watchOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on Android (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on Web (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on Linux (2026-12-30): Laser S host services SDK is not written yet.
+- `app.blood` on exact test (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on macOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on iOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on watchOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on Web (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on Linux (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on Windows (2026-12-30): Blood host services SDK is not written yet.
+- `app.swift` on exact test (2026-12-31): Swift host services SDK is not finished yet.
+- `app.swift` on macOS (2026-12-31): Swift host services SDK is not finished yet.
+- `app.swift` on iOS (2026-12-31): Swift host services SDK is not finished yet.
+- `app.swift` on watchOS (2026-12-31): Swift host services SDK is not finished yet.
+- `app.kt` on exact test (2026-12-31): Kotlin host services SDK is not finished yet.
+- `app.kt` on Android (2026-12-31): Kotlin host services SDK is not finished yet.
+- `app.kt` on Web (2026-12-31): Kotlin host services SDK is not finished yet.
 
 ### Secrets and hardware keys
 
@@ -315,8 +413,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
 | Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused |
 | Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Refused | Refused | Refused |
+| Swift (`app.swift`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Gap (2026-12-31) | Refused | Refused | Refused | Gap (2026-12-31) | Refused | Refused | Refused |
 
 **Gaps**
 
@@ -332,33 +430,38 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.c` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 - `app.c` on Linux (2026-12-30): Linux desktop host services for compiled app code are not wired yet.
 - `app.c` on Windows (2026-12-30): Windows desktop host services and TPM hardware keys are not wired yet.
-- `app.cpp` on exact test (2026-12-30): C++ helper for secrets and hardware keys is not written yet; use app.rs or app.c.
-- `app.cpp` on macOS (2026-12-30): C++ helper for secrets and hardware keys is not written yet; use app.rs or app.c.
-- `app.cpp` on iOS (2026-12-30): C++ helper for secrets and hardware keys is not written yet; use app.rs or app.c.
-- `app.cpp` on watchOS (2026-12-30): C++ helper for secrets and hardware keys is not written yet; use app.rs or app.c.
-- `app.cpp` on Android (2026-12-30): C++ helper for secrets and hardware keys is not written yet; use app.rs or app.c.
-- `app.cpp` on Linux (2026-12-30): C++ helper for secrets and hardware keys is not written yet; use app.rs or app.c.
-- `app.cpp` on Windows (2026-12-30): C++ helper for secrets and hardware keys is not written yet; use app.rs or app.c.
-- `app.zig` on exact test (2026-12-30): Zig helper for secrets and hardware keys is not written yet; use app.rs or app.c.
-- `app.zig` on macOS (2026-12-30): Zig helper for secrets and hardware keys is not written yet; use app.rs or app.c.
-- `app.zig` on iOS (2026-12-30): Zig helper for secrets and hardware keys is not written yet; use app.rs or app.c.
-- `app.zig` on watchOS (2026-12-30): Zig helper for secrets and hardware keys is not written yet; use app.rs or app.c.
-- `app.zig` on Android (2026-12-30): Zig helper for secrets and hardware keys is not written yet; use app.rs or app.c.
-- `app.zig` on Linux (2026-12-30): Zig helper for secrets and hardware keys is not written yet; use app.rs or app.c.
-- `app.zig` on Windows (2026-12-30): Zig helper for secrets and hardware keys is not written yet; use app.rs or app.c.
-- `app.lsr` on exact test (2026-12-30): Laser S helper for secrets and hardware keys is not written yet; use app.rs or app.c.
-- `app.lsr` on macOS (2026-12-30): Laser S helper for secrets and hardware keys is not written yet; use app.rs or app.c.
-- `app.lsr` on iOS (2026-12-30): Laser S helper for secrets and hardware keys is not written yet; use app.rs or app.c.
-- `app.lsr` on watchOS (2026-12-30): Laser S helper for secrets and hardware keys is not written yet; use app.rs or app.c.
-- `app.lsr` on Android (2026-12-30): Laser S helper for secrets and hardware keys is not written yet; use app.rs or app.c.
-- `app.lsr` on Linux (2026-12-30): Laser S helper for secrets and hardware keys is not written yet; use app.rs or app.c.
-- `app.blood` on exact test (2026-12-30): Blood helper for secrets and hardware keys is not written yet; use app.rs or app.c.
-- `app.blood` on macOS (2026-12-30): Blood helper for secrets and hardware keys is not written yet; use app.rs or app.c.
-- `app.blood` on iOS (2026-12-30): Blood helper for secrets and hardware keys is not written yet; use app.rs or app.c.
-- `app.blood` on watchOS (2026-12-30): Blood helper for secrets and hardware keys is not written yet; use app.rs or app.c.
-- `app.blood` on Linux (2026-12-30): Blood helper for secrets and hardware keys is not written yet; use app.rs or app.c.
-- `app.blood` on Windows (2026-12-30): Blood helper for secrets and hardware keys is not written yet; use app.rs or app.c.
-- `app.swift` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
+- `app.cpp` on exact test (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on macOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on iOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on watchOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Android (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Linux (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Windows (2026-12-30): C++ host services SDK is not written yet.
+- `app.zig` on exact test (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on macOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on iOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on watchOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Android (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Linux (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Windows (2026-12-30): Zig host services SDK is not written yet.
+- `app.lsr` on exact test (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on macOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on iOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on watchOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on Android (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on Linux (2026-12-30): Laser S host services SDK is not written yet.
+- `app.blood` on exact test (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on macOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on iOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on watchOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on Linux (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on Windows (2026-12-30): Blood host services SDK is not written yet.
+- `app.swift` on exact test (2026-12-31): Swift host services SDK is not finished yet.
+- `app.swift` on macOS (2026-12-31): Swift host services SDK is not finished yet.
+- `app.swift` on iOS (2026-12-31): Swift host services SDK is not finished yet.
+- `app.swift` on watchOS (2026-12-31): Swift host services SDK is not finished yet.
+- `app.kt` on exact test (2026-12-31): Kotlin host services SDK is not finished yet.
+- `app.kt` on Android (2026-12-31): Kotlin host services SDK is not finished yet.
 
 ### App folders, picked files, assets, and watch
 
@@ -371,8 +474,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused |
 | Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Swift (`app.swift`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Gap (2026-12-31) | Refused | Refused | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused |
 
 **Gaps**
 
@@ -389,37 +492,43 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.c` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 - `app.c` on Linux (2026-12-30): Linux desktop host services for compiled app code are not wired yet.
 - `app.c` on Windows (2026-12-30): Windows desktop host services for compiled app code are not wired yet.
-- `app.cpp` on exact test (2026-12-30): C++ helper for app files and watchers is not written yet; use app.rs or app.c.
-- `app.cpp` on macOS (2026-12-30): C++ helper for app files and watchers is not written yet; use app.rs or app.c.
-- `app.cpp` on iOS (2026-12-30): C++ helper for app files and watchers is not written yet; use app.rs or app.c.
-- `app.cpp` on watchOS (2026-12-30): C++ helper for app files and watchers is not written yet; use app.rs or app.c.
-- `app.cpp` on Android (2026-12-30): C++ helper for app files and watchers is not written yet; use app.rs or app.c.
-- `app.cpp` on Web (2026-12-30): C++ helper for app files and watchers is not written yet; use app.rs or app.c.
-- `app.cpp` on Linux (2026-12-30): C++ helper for app files and watchers is not written yet; use app.rs or app.c.
-- `app.cpp` on Windows (2026-12-30): C++ helper for app files and watchers is not written yet; use app.rs or app.c.
-- `app.zig` on exact test (2026-12-30): Zig helper for app files and watchers is not written yet; use app.rs or app.c.
-- `app.zig` on macOS (2026-12-30): Zig helper for app files and watchers is not written yet; use app.rs or app.c.
-- `app.zig` on iOS (2026-12-30): Zig helper for app files and watchers is not written yet; use app.rs or app.c.
-- `app.zig` on watchOS (2026-12-30): Zig helper for app files and watchers is not written yet; use app.rs or app.c.
-- `app.zig` on Android (2026-12-30): Zig helper for app files and watchers is not written yet; use app.rs or app.c.
-- `app.zig` on Web (2026-12-30): Zig helper for app files and watchers is not written yet; use app.rs or app.c.
-- `app.zig` on Linux (2026-12-30): Zig helper for app files and watchers is not written yet; use app.rs or app.c.
-- `app.zig` on Windows (2026-12-30): Zig helper for app files and watchers is not written yet; use app.rs or app.c.
-- `app.lsr` on exact test (2026-12-30): Laser S helper for app files and watchers is not written yet; use app.rs or app.c.
-- `app.lsr` on macOS (2026-12-30): Laser S helper for app files and watchers is not written yet; use app.rs or app.c.
-- `app.lsr` on iOS (2026-12-30): Laser S helper for app files and watchers is not written yet; use app.rs or app.c.
-- `app.lsr` on watchOS (2026-12-30): Laser S helper for app files and watchers is not written yet; use app.rs or app.c.
-- `app.lsr` on Android (2026-12-30): Laser S helper for app files and watchers is not written yet; use app.rs or app.c.
-- `app.lsr` on Web (2026-12-30): Laser S helper for app files and watchers is not written yet; use app.rs or app.c.
-- `app.lsr` on Linux (2026-12-30): Laser S helper for app files and watchers is not written yet; use app.rs or app.c.
-- `app.blood` on exact test (2026-12-30): Blood helper for app files and watchers is not written yet; use app.rs or app.c.
-- `app.blood` on macOS (2026-12-30): Blood helper for app files and watchers is not written yet; use app.rs or app.c.
-- `app.blood` on iOS (2026-12-30): Blood helper for app files and watchers is not written yet; use app.rs or app.c.
-- `app.blood` on watchOS (2026-12-30): Blood helper for app files and watchers is not written yet; use app.rs or app.c.
-- `app.blood` on Web (2026-12-30): Blood helper for app files and watchers is not written yet; use app.rs or app.c.
-- `app.blood` on Linux (2026-12-30): Blood helper for app files and watchers is not written yet; use app.rs or app.c.
-- `app.blood` on Windows (2026-12-30): Blood helper for app files and watchers is not written yet; use app.rs or app.c.
-- `app.swift` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
+- `app.cpp` on exact test (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on macOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on iOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on watchOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Android (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Web (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Linux (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Windows (2026-12-30): C++ host services SDK is not written yet.
+- `app.zig` on exact test (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on macOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on iOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on watchOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Android (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Web (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Linux (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Windows (2026-12-30): Zig host services SDK is not written yet.
+- `app.lsr` on exact test (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on macOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on iOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on watchOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on Android (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on Web (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on Linux (2026-12-30): Laser S host services SDK is not written yet.
+- `app.blood` on exact test (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on macOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on iOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on watchOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on Web (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on Linux (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on Windows (2026-12-30): Blood host services SDK is not written yet.
+- `app.swift` on exact test (2026-12-31): Swift host services SDK is not finished yet.
+- `app.swift` on macOS (2026-12-31): Swift host services SDK is not finished yet.
+- `app.swift` on iOS (2026-12-31): Swift host services SDK is not finished yet.
+- `app.swift` on watchOS (2026-12-31): Swift host services SDK is not finished yet.
+- `app.kt` on exact test (2026-12-31): Kotlin host services SDK is not finished yet.
+- `app.kt` on Android (2026-12-31): Kotlin host services SDK is not finished yet.
+- `app.kt` on Web (2026-12-31): Kotlin host services SDK is not finished yet.
 
 ### Background work
 
@@ -432,8 +541,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
 | Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused |
 | Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Refused | Refused | Refused |
+| Swift (`app.swift`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Gap (2026-12-31) | Refused | Refused | Refused | Gap (2026-12-31) | Refused | Refused | Refused |
 
 **Gaps**
 
@@ -449,33 +558,38 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.c` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 - `app.c` on Linux (2026-12-30): Linux desktop host services and closed-app background relaunch are not wired yet.
 - `app.c` on Windows (2026-12-30): Windows desktop host services and closed-app background relaunch are not wired yet.
-- `app.cpp` on exact test (2026-12-30): C++ helper for background tasks is not written yet; use app.rs or app.c.
-- `app.cpp` on macOS (2026-12-30): C++ helper for background tasks is not written yet; use app.rs or app.c.
-- `app.cpp` on iOS (2026-12-30): C++ helper for background tasks is not written yet; use app.rs or app.c.
-- `app.cpp` on watchOS (2026-12-30): C++ helper for background tasks is not written yet; use app.rs or app.c.
-- `app.cpp` on Android (2026-12-30): C++ helper for background tasks is not written yet; use app.rs or app.c.
-- `app.cpp` on Linux (2026-12-30): C++ helper for background tasks is not written yet; use app.rs or app.c.
-- `app.cpp` on Windows (2026-12-30): C++ helper for background tasks is not written yet; use app.rs or app.c.
-- `app.zig` on exact test (2026-12-30): Zig helper for background tasks is not written yet; use app.rs or app.c.
-- `app.zig` on macOS (2026-12-30): Zig helper for background tasks is not written yet; use app.rs or app.c.
-- `app.zig` on iOS (2026-12-30): Zig helper for background tasks is not written yet; use app.rs or app.c.
-- `app.zig` on watchOS (2026-12-30): Zig helper for background tasks is not written yet; use app.rs or app.c.
-- `app.zig` on Android (2026-12-30): Zig helper for background tasks is not written yet; use app.rs or app.c.
-- `app.zig` on Linux (2026-12-30): Zig helper for background tasks is not written yet; use app.rs or app.c.
-- `app.zig` on Windows (2026-12-30): Zig helper for background tasks is not written yet; use app.rs or app.c.
-- `app.lsr` on exact test (2026-12-30): Laser S helper for background tasks is not written yet; use app.rs or app.c.
-- `app.lsr` on macOS (2026-12-30): Laser S helper for background tasks is not written yet; use app.rs or app.c.
-- `app.lsr` on iOS (2026-12-30): Laser S helper for background tasks is not written yet; use app.rs or app.c.
-- `app.lsr` on watchOS (2026-12-30): Laser S helper for background tasks is not written yet; use app.rs or app.c.
-- `app.lsr` on Android (2026-12-30): Laser S helper for background tasks is not written yet; use app.rs or app.c.
-- `app.lsr` on Linux (2026-12-30): Laser S helper for background tasks is not written yet; use app.rs or app.c.
-- `app.blood` on exact test (2026-12-30): Blood helper for background tasks is not written yet; use app.rs or app.c.
-- `app.blood` on macOS (2026-12-30): Blood helper for background tasks is not written yet; use app.rs or app.c.
-- `app.blood` on iOS (2026-12-30): Blood helper for background tasks is not written yet; use app.rs or app.c.
-- `app.blood` on watchOS (2026-12-30): Blood helper for background tasks is not written yet; use app.rs or app.c.
-- `app.blood` on Linux (2026-12-30): Blood helper for background tasks is not written yet; use app.rs or app.c.
-- `app.blood` on Windows (2026-12-30): Blood helper for background tasks is not written yet; use app.rs or app.c.
-- `app.swift` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
+- `app.cpp` on exact test (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on macOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on iOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on watchOS (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Android (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Linux (2026-12-30): C++ host services SDK is not written yet.
+- `app.cpp` on Windows (2026-12-30): C++ host services SDK is not written yet.
+- `app.zig` on exact test (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on macOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on iOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on watchOS (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Android (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Linux (2026-12-30): Zig host services SDK is not written yet.
+- `app.zig` on Windows (2026-12-30): Zig host services SDK is not written yet.
+- `app.lsr` on exact test (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on macOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on iOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on watchOS (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on Android (2026-12-30): Laser S host services SDK is not written yet.
+- `app.lsr` on Linux (2026-12-30): Laser S host services SDK is not written yet.
+- `app.blood` on exact test (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on macOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on iOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on watchOS (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on Linux (2026-12-30): Blood host services SDK is not written yet.
+- `app.blood` on Windows (2026-12-30): Blood host services SDK is not written yet.
+- `app.swift` on exact test (2026-12-31): Swift host services SDK is not finished yet.
+- `app.swift` on macOS (2026-12-31): Swift host services SDK is not finished yet.
+- `app.swift` on iOS (2026-12-31): Swift host services SDK is not finished yet.
+- `app.swift` on watchOS (2026-12-31): Swift host services SDK is not finished yet.
+- `app.kt` on exact test (2026-12-31): Kotlin host services SDK is not finished yet.
+- `app.kt` on Android (2026-12-31): Kotlin host services SDK is not finished yet.
 
 ### HTTP replies in parts
 
@@ -779,6 +893,6 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 
 | Language | Host | Minimum | Refusal |
 | --- | --- | --- | --- |
-| `app.swift` | macOS | 15.0 | app.swift requires macOS 15.0 or later; set host.macos.minimumOS to "15.0" or later in app.json. |
-| `app.swift` | iOS | 18.0 | app.swift requires iOS 18.0 or later; set host.ios.minimumOS to "18.0" or later in app.json. |
+| `app.swift` | macOS | 14.0 | app.swift requires macOS 14.0 or later; set host.macos.minimumOS to "14.0" or later in app.json. |
+| `app.swift` | iOS | 16.0 | app.swift requires iOS 16.0 or later; set host.ios.minimumOS to "16.0" or later in app.json. |
 | `app.swift` | watchOS | 26.0 | app.swift on watchOS requires watchOS 26.0 or later. |

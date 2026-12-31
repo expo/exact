@@ -152,7 +152,7 @@ impl HostlessLibraries {
         )?);
 
         let expected = built.sources.join("\n");
-        let make_client: Arc<MakeClient> = {
+        let make_client_for = |owner: usize| -> Arc<MakeClient> {
             let inbox = inbox.clone();
             let wake = wake.clone();
             Arc::new(move || {
@@ -161,6 +161,7 @@ impl HostlessLibraries {
                     .unwrap_or_else(|e| e.into_inner())
                     .alloc_client_id();
                 Ok(Arc::new(TestClient {
+                    owner,
                     client_id,
                     inbox: inbox.clone(),
                     owned: Mutex::default(),
@@ -169,14 +170,17 @@ impl HostlessLibraries {
             })
         };
         let transfers =
-            TestTransferBackend::open(services.transfer_store_dir(), make_client.clone());
+            TestTransferBackend::open(services.transfer_store_dir(), make_client_for(0));
         let file_root = Some(services.private_root());
         let services_c = services.clone();
         let ws_hub_c = ws_hub.clone();
+        let mut next_owner = 0usize;
         libraries.install_loaded_all(&built.entries, &built.grants, &expected, |grants| {
+            let owner = next_owner;
+            next_owner += 1;
             let (make_net, closes) = Network::new_with_options(
                 grants,
-                make_client.clone(),
+                make_client_for(owner),
                 file_root.clone(),
                 Some(transfers.clone()),
             )?;
@@ -187,7 +191,7 @@ impl HostlessLibraries {
             let make = move |replies: exact_library_session::Replies| {
                 let net = make_net(replies.clone());
                 let (bundle, ws_closes) = services
-                    .wrap(net, replies, ws_hub)
+                    .wrap(owner, net, replies, ws_hub)
                     .expect("valid test service grants");
                 *ws_closes_keep.lock().unwrap_or_else(|e| e.into_inner()) = Some(ws_closes);
                 bundle
@@ -373,6 +377,7 @@ impl HostlessLibraries {
     fn drain_requests(&mut self, door: &mut dyn Door, faults: Option<&Faults>) -> bool {
         let mut moved = false;
         while let Some(PendingHop {
+            owner,
             hop_key,
             req,
             body_bytes,
@@ -384,7 +389,7 @@ impl HostlessLibraries {
             let (ticket, capability, target) = if req.tag == abi::SESSION {
                 (None, session_capability(), String::new())
             } else {
-                let Some(call) = self.libraries.cap_for_call(req.tag).cloned() else {
+                let Some(call) = self.libraries.cap_for_call(owner, req.tag).cloned() else {
                     let _ = self
                         .inbox
                         .lock()
@@ -470,18 +475,18 @@ impl HostlessLibraries {
             .values()
             .filter_map(|held| held.ticket)
             .collect();
-        for call_id in self.services.timer_parked_call_ids() {
-            if let Some(call) = self.libraries.cap_for_call(call_id) {
+        for (owner, call_id) in self.services.timer_parked_call_ids() {
+            if let Some(call) = self.libraries.cap_for_call(owner, call_id) {
                 parked.insert(call.issued.capability.ticket);
             }
         }
-        for call_id in self
+        for (owner, call_id) in self
             .inbox
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .parked_call_ids(self.now_ms)
         {
-            if let Some(call) = self.libraries.cap_for_call(call_id) {
+            if let Some(call) = self.libraries.cap_for_call(owner, call_id) {
                 parked.insert(call.issued.capability.ticket);
             }
         }
@@ -491,8 +496,8 @@ impl HostlessLibraries {
             .unwrap_or_else(|e| e.into_inner())
             .has_clock_waiter(self.now_ms)
         {
-            for call_id in self.libraries.iter_active_call_ids() {
-                if let Some(call) = self.libraries.cap_for_call(call_id) {
+            for (owner, call_id) in self.libraries.iter_active_call_ids() {
+                if let Some(call) = self.libraries.cap_for_call(owner, call_id) {
                     parked.insert(call.issued.capability.ticket);
                 }
             }

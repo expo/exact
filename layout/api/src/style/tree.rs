@@ -261,7 +261,7 @@ impl LayoutTree for SimpleTree {
         if k.is_anonymous_text() {
             return &[];
         }
-        &self.node(k).children
+        self.node(k).children()
     }
     #[inline]
     fn parent(&self, k: NodeKey) -> Option<NodeKey> {
@@ -366,7 +366,7 @@ impl LayoutTree for SimpleTree {
         } else {
             NodeInfo {
                 style: &n.style,
-                children: &n.children,
+                children: n.children(),
                 deps: &n.deps,
                 hints: n.hints,
                 epoch: n.epoch,

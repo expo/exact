@@ -155,7 +155,7 @@ An answer that does not have the declared type fails the call too. The code is `
 
 An `async` function works on every host. An `async` function can `await` an operation imported from an app-owned `local/<slug>` module (see [Build an app-owned module](../../@main/modules/AUTHORING.md)). On Windows, an `app.ts` that does so cannot import `exact:http`.
 
-On Linux and Windows, `app.ts` can also read a module’s stream with `for await`, including one that carries `bytes` (see [Read a stream in `app.ts`](../../@main/modules/AUTHORING.md#read-a-stream-in-appts)).
+On Linux, Windows and the web, `app.ts` can also read a module’s stream with `for await`, including one that carries `bytes` (see [Read a stream in `app.ts`](../../@main/modules/AUTHORING.md#read-a-stream-in-appts)). On Linux and Windows, an async generator there can [show each value while the loop runs](../../@main/modules/AUTHORING.md#show-each-value-while-the-loop-runs).
 
 On Linux, an app whose `app.ts` stands beside its own modules has these limits:
 
@@ -348,9 +348,11 @@ resource list = messages("general") when account.state == "signed-in" as shape s
 
 Every reset discards the client, even when returning home for another reason. Calls sent in the same action as the reset run on the new client. Push and back keep the client. Each window has its own client. An unguarded reset affects only that window. In an app with route guards, a reset discards the client in every window.
 
-In standalone iOS and macOS development apps and in `exact test`, a reset discards pending replies from the old actor. A resource still waiting for an answer asks the new client again if it stays open, even if the first call was still queued. In a resource declared with `for`, one waiting item makes every item ask again. Pending mutations and pages of results fail without a retry. Calls outside the actor still deliver their replies.
+A reset discards pending replies from the old client. A resource still waiting for an answer asks the new client again if it stays open, even if the first call was still queued. In a resource declared with `for`, one waiting item makes every item ask again. Pending mutations and pages of results fail without a retry. Calls outside the actor still deliver their replies.
 
-A reset clears the last value of an active iterator even if its `when` condition becomes false in the same action. In a resource declared with `for`, one active iterator makes the reset clear every item and ask for each again.
+A reset clears the last value of an active iterator even if its `when` condition becomes false in the same action. For a live list, `current(list)` stays false until the new client answers. In a resource declared with `for`, one active iterator makes the reset clear every item and ask for each again.
+
+A single answer that has arrived, and the last value of an iterator that has finished, stay in the window that resets. If one belongs to the person who signs out, give the resource a `when` condition that becomes false in the same action, as `list` has above.
 
 In a standalone iOS or macOS window, use [`restartSession(path("login"))`](platforms/macos.md#check-the-window-lifetimes) after revoking the account to discard pending replies and replace the Swift providers. Clear any private values already displayed by your app. Closing the session or replacing code on reload, update or rollback also discards the client. A thrown error fails one call. A timeout or memory limit ends the actor and fails all its pending calls.
 
@@ -364,8 +366,6 @@ The limits, events and grants of timers and sockets are those above, with these 
 
 - When the person leaves the page, its sockets close. If the browser kept the page and shows it again, each open socket fires `error` and `close` with code 1006, so a client that connects again after a drop has one connection.
 - A hidden tab keeps its sockets. The browser can delay its timers.
-- A reset keeps the last value of a resource in the root component that has no `for`, until the new client answers. If it can show private data, hide it in the same action.
-- A resource waiting for a single answer during a reset, or an iterator whose first call is still running, fails with `[js:retired]`. Refresh it to ask again.
 - If `app.json` lists origins under [`host.web.csp.connect-src`](../../@main/contract/reference/APP-JSON.md#add-tags-to-every-page), the `net.websocket` origins join the list.
 - The build refuses `net.websocket local-network`, `auth` and `rust.module` beside `dataActor`.
 
@@ -447,6 +447,7 @@ component App:
 - **`client.live(query, args)` follows a query.** If the resource has another shape than the answer, pass a function that converts it, as in `client.live(api.todos.list, {}, (todos) => todos.map(({ _id, text }) => ({ id: _id, text })))`.
 - **`client.mutation(mutation, args)` ends once the lists on screen show the write.** The client sends a write again after a drop, under the same number, so Convex runs it once.
 - **`client.query` and `client.action`** ask once.
+- **For a long list or a file,** see [Load a Convex list page by page](#load-a-convex-list-page-by-page) and [Send a file to Convex](#send-a-file-to-convex).
 - **`client.connection()`** has the state of the connection. After a drop, `code` and `reason` say why it closed, as the server gave them. A lost network has code 1006 and no reason. The lists keep their last answers while the client connects again.
 
 On iOS and macOS, the client times its retries with the `clock` grant and draws its session ID with `crypto.random`. A function that `dataActor` does not name cannot call the client.
@@ -586,6 +587,132 @@ component Chat:
       button "Send" press=post
 ```
 
+### Load a Convex list page by page
+
+`convexPages` follows a [paginated query](https://docs.convex.dev/database/pagination) of your deployment. Every loaded page stays live, and a message that arrives between two pages appears once. Here `messages.page` takes a channel and `paginationOpts`, and returns the result of `.paginate(paginationOpts)`. Start from the app above, and list `"messages"` and `"older"` in `dataActor.sources`.
+
+```ts app.ts
+import { convex, convexPages } from "@exact/convex"
+import { api } from "./convex/_generated/api"
+
+export const grants = `net.websocket wss://happy-animal-123.convex.cloud
+clock
+crypto.random`
+
+const client = convex(import.meta.env.CONVEX_URL)
+const pages = convexPages(client, api.messages.page, 20)
+
+export function messages(channel: string) {
+  return pages.live({ channel }, (rows) => rows.map(({ _id, body }) => ({ id: _id, body })))
+}
+
+export function older(channel: string) {
+  return pages.loadMore({ channel })
+}
+```
+
+```contract app.contract
+type Message = { id: string, body: string }
+type Messages = { results: Message[], status: string }
+
+component App:
+  state channel = "general"
+  resource list = messages(channel) as shape Messages else empty(results=[], status="LoadingMore")
+  mutation asked as shape bool
+  action more:
+    send asked = older(channel)
+  action again:
+    refresh list
+  view:
+    column:
+      list virtualized=true height=400 estimated-item-height=40 reachend=more:
+        for message in list.results key=message.id:
+          row min-height=40:
+            text message.body
+      if failed(list):
+        button "Try again" press=again
+      elif list.status == "LoadingMore":
+        text "Loading" role="status"
+      elif list.status == "Exhausted":
+        text "No older messages"
+```
+
+- **`convexPages(client, query, 20)` loads 20 rows a page.** The client can also be one with a [sign-in](#sign-in-to-convex).
+- **`live(args, show)` returns the rows of all loaded pages** in `results`, in the order of the query. `show` turns the rows into the shape of the resource. Leave it out if they have it already.
+- **`loadMore(args)` adds a page** to the lists on screen with the same arguments. It returns `false` and does nothing while a page is loading or at the end of the list, so `reachend` can call it at any time.
+- **`status` is `CanLoadMore`, `LoadingMore` or `Exhausted`.** Until the first page arrives, `pending(list)` is true.
+- **If a page fails, the list fails** and keeps its last rows. `refresh list` starts again at the first page. After a deployment changes the query, its cursors are no longer valid, and the list starts again by itself.
+
+### Send a file to Convex
+
+`convexUpload` asks a mutation for an [upload URL](https://docs.convex.dev/file-storage/upload-files), sends an app file there and returns its storage ID. Here `files.generateUploadUrl` returns `ctx.storage.generateUploadUrl()`, and `files.save` stores the ID in a document. In `dataActor.sources`, list `"attach"` and `"sent"`.
+
+```ts app.ts
+import { convex } from "@exact/convex"
+import { convexUpload } from "@exact/convex/upload"
+import { uploadProgress } from "exact:http"
+import { api } from "./convex/_generated/api"
+
+export const grants = `net.websocket wss://happy-animal-123.convex.cloud
+net.fetch https://happy-animal-123.convex.cloud
+fs.read app:/tmp
+fs.read app:/data
+clock
+crypto.random`
+
+const client = convex(import.meta.env.CONVEX_URL)
+
+export async function attach(path: string, type: string) {
+  const storageId = await convexUpload(client, api.files.generateUploadUrl, {}, { path, type })
+  await client.mutation(api.files.save, { storageId })
+  return "ok"
+}
+
+export function sent() {
+  const progress = uploadProgress()
+  return progress?.total ? Math.floor((100 * progress.loaded) / progress.total) : 0
+}
+
+/** Only a web page calls this. The other hosts keep a chosen file in app:/tmp themselves. */
+export async function pickFiles(files: File[]) {
+  return Promise.all(files.map(async (file) => {
+    const path = `app:/data/${crypto.randomUUID()}`
+    await import.meta.storage.fs.writeFile(path, file)
+    return { path, name: file.name, type: file.type, size: file.size }
+  }))
+}
+```
+
+```contract app.contract
+component App:
+  resource percent = sent() as shape number else empty()
+  mutation attached as shape string
+  action receive(files: Picked[]):
+    match first(files)
+      case some(file)
+        send attached = attach(file.path, file.type)
+      case none
+  action look:
+    refresh percent
+  task watch when pending(attached):
+    every(250, look)
+  view:
+    column gap=8 padding=16:
+      input type="file" accept="image/*" change=receive aria-label="Picture"
+      if pending(attached):
+        text `Sending ${percent}%` role="status"
+      elif failed(attached):
+        text "Could not send the picture." role="alert"
+      elif attached != none:
+        text "Sent" role="status"
+```
+
+- **The `net.fetch` grant names the origin of the upload URL,** which is the deployment’s. An `fs.read` grant covers the file. See [Send an app file](#send-an-app-file) for paths and limits.
+- **`attach` fails if Convex refuses the file** or the connection drops, and the mutation that keeps the ID does not run. Choose the file again or send the same path again. Each attempt gets a new URL, because one expires after an hour.
+- **`type` is the media type that Convex serves the file with.** Pass `""` if you do not know it.
+- **The second argument object goes to the mutation that returns the URL,** for one that checks who may send.
+- **On the web, `pickFiles` saves the chosen file in the browser** until the app removes it with `import.meta.storage.fs`.
+
 ### Sign in to Convex
 
 This example signs in with a name and a password through the functions `signInWithUsernamePassword`, `refreshSession` and `signOut`, which `convex/auth.ts` exports with [Convex Auth](https://www.npmjs.com/package/@convex-dev/auth) 2.1. Start from the app above. In `dataActor.sources`, list `"messages"`, `"connection"`, `"account"`, `"resume"`, `"signIn"` and `"signOut"`.
@@ -633,7 +760,8 @@ component App:
   action exit:
     send left = signOut()
   action leave:
-    nav = reset(nav, path("home"))
+    if left == some(false):
+      nav = reset(nav, path("home"))
   view:
     column gap=8 padding=16:
       if connection.code != 0:
@@ -665,8 +793,9 @@ component App:
 - **The client asks for the next token 10 seconds before the current one expires** and sends it on the same connection. Convex Auth’s tokens last a minute by default. The lists stay subscribed. If Convex refuses a token, the client asks for a new one up to three times, then `refused` is `TOKEN_REFUSED`.
 - **`refused` is `SESSION_ENDED` when the server has ended the session.** The other words are those of Convex Auth, such as `INVALID_CREDENTIALS`. It is empty while someone is signed in.
 - **A sign-in fails after 15 seconds without an answer**, for example without a network, and `failed(entered)` shows it. A refresh waits until the network is back, so a long drop signs nobody out.
-- **`signIn`, `resume` and `signOut` return whether someone is signed in then.** Before that, `live`, `query`, `mutation` and `action` fail with `Sign in first`.
-- **Signing out closes the connection.** The `reset` in `then` also discards the last answers. Each window or tab has its own sign-in, unless you add [route guards](sign-in.md#show-screens-only-to-signed-in-people), whose reset ends it in all of them.
+- **`signIn` and `resume` return whether someone is signed in then.** Before that, `live`, `query`, `mutation` and `action` fail with `Sign in first`.
+- **You can sign in while `signOut` waits for the server.** The wait lasts up to 3 seconds. When it ends, `signOut` leaves the new sign-in alone. It waits until the server has checked the new password, and returns `true` if that signed someone in, even if the new connection is not ready yet. A reset would end that sign-in too, so `leave` resets only on `false`.
+- **Signing out closes the connection.** The `reset` in `then` also clears the live list. Each window or tab has its own sign-in, unless you add [route guards](sign-in.md#show-screens-only-to-signed-in-people), whose reset ends it in all of them, or [keep the sign-in on the web](#keep-the-convex-sign-in-on-the-web).
 
 ### Keep the Convex sign-in on iOS and macOS
 
@@ -699,7 +828,7 @@ export function messages(channel: string) {
 - **A sign-out removes the token.** So does a session that ended on the server.
 - **Open one window at a time.** Two windows would exchange the same token, and the server can end a session whose token is used twice.
 - **Try it on a Mac in a signed build.** An ad hoc build signs in but cannot reach the Keychain, so it keeps nothing and each sign-out fails. Build with `exact build macos --unsigned` and [sign the app with its profile](platforms/macos.md#keep-a-secret-on-the-mac). A release build refuses a session actor.
-- **The web build refuses `exact:secrets`,** because every script of a page can read what the page stores. Give a web app its own folder with the first `app.ts`, or let your server keep the login in an `HttpOnly` cookie.
+- **The web build refuses `exact:secrets`,** because every script of a page can read what the page stores. Give a web app its own folder and [keep the sign-in there](#keep-the-convex-sign-in-on-the-web) in another way.
 
 ### Sign in to Convex with another service
 
@@ -742,6 +871,25 @@ Pass `betterAuth` to `convexAccount`, and add `net.fetch https://happy-animal-12
 - **`refresh` returns `null` only when the session has ended.** If it throws, for example without a network, the package tries again after one second and then after longer pauses of up to 30 seconds. Nobody is signed out.
 - **The first argument calls a mutation of the deployment** before anyone is signed in, for a server whose sign-in is a Convex function.
 - **On the web, use the browser's `fetch`** in place of `exact:http`, and `await reply.json()` for its body. The server must allow your page's origin.
+
+### Keep the Convex sign-in on the web
+
+By default, reloading the page ends the sign-in. To keep it, add an import to [the sign-in example](#sign-in-to-convex) and pass a store to its client. Choose a name that no other app on this origin uses.
+
+```ts
+import { keptInStorage } from "@exact/convex/storage"
+
+const client = convexAccount(import.meta.env.CONVEX_URL, convexAuth(api.auth), keptInStorage("messages"))
+```
+
+Any script on the page can read the refresh token in `localStorage`. An app that needs more protection should keep its session on its own server.
+
+- **Keep `account()` and `resume()` in the root component.** After a reload or a navigation reset, `resume` exchanges the saved token for a new one. Without a network it waits.
+- **Tabs share one sign-in.** Signing in or out in one tab changes the account in the others. A new sign-in ends the one before it as soon as it starts. If it fails or gets no answer, every tab stays signed out.
+- **Signing out while `resume` still waits removes the token from the browser.** The server is not told, and its session ends when it expires.
+- **Publish over HTTPS.** On HTTPS and localhost, [Web Locks](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API) let one tab at a time exchange the token. A reload can lose the reply, so the server must accept the old token until the next one is used, as Convex Auth 2.1 does.
+- **If the browser blocks storage**, the sign-in lasts only on this page. If it refuses to remove the token, `failed(left)` lets the app warn the person.
+- **Use `keptInStorage` only on the web, in a session actor.** Name the functions of `app.ts` in `dataActor`, as the example does. Native builds and `exact test` refuse it. Test the page with `exact test web`.
 
 ### Read a reply as it arrives
 
@@ -796,7 +944,7 @@ export function answer(question: string): AsyncIterator<string> {
 
 In an account app, put this resource on the page that shows the answer. Set `question` when the person sends it.
 
-```contract
+```text
 resource reply = answer(question) when account.state == "signed-in" && question != "" as shape string else empty()
 ```
 
@@ -1045,11 +1193,11 @@ Omit any fields you don't need. To send a file, see [Send an app file](#send-an-
 
 The options form returns a frozen object with a numeric `status`, frozen `headers`, a frozen `setCookies` array and the whole `body` in one `ArrayBuffer`. Look up a header by lowercase name. A missing header gives `undefined`. Exact joins repeated fields in `headers`, including `Set-Cookie`, with `, `. Read cookies from `setCookies`, which holds each `Set-Cookie` value on its own with its attributes, and is empty when the response sets none. iOS and macOS report the values already joined, so Exact splits them where a comma is followed by a name and `=`. A cookie value that itself contains such text, like `a=1,b=2`, is split there too. On Android a response with more than 255 header fields fails the request.
 
-Leave `host`, `content-length`, `transfer-encoding`, `connection`, `keep-alive`, `te`, `trailer`, `upgrade` and `expect` to the transport. The worker refuses those names, invalid header names and values containing ASCII control characters other than a horizontal tab. See [RFC 9110 §5.5](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.5). On a redirect to another origin it removes `authorization`, `cookie` and `proxy-authorization`.
+Leave `host`, `content-length`, `transfer-encoding`, `connection`, `proxy-connection`, `keep-alive`, `te`, `trailer`, `upgrade` and `expect` to the transport. The worker refuses those names, invalid header names and values containing ASCII control characters other than a horizontal tab. See [RFC 9110 §5.5](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.5). On a redirect to another origin it removes `authorization`, `cookie` and `proxy-authorization`.
 
 The app worker checks the original URL and every redirect before connecting. Grant each origin, including its scheme and port. For a name such as `localhost`, the worker also checks every resolved address. Each non-public address needs its own matching IP grant or a matching `net.fetch local-network` grant. The latter covers private and link-local addresses and includes loopback only with `development`. Cloud metadata addresses are always denied.
 
-A 301 or 302 redirect changes POST to GET. A 303 changes every method to GET, including HEAD. When the method changes to GET, the worker drops the body. A 307 or 308 keeps the method and body. The grant for the destination must allow the resulting method.
+A 301 or 302 redirect changes POST to GET. A 303 changes every method to GET, including HEAD. When the method changes to GET, the worker drops the body and its `content-type`, `content-encoding`, `content-language` and `content-location` headers. A 307 or 308 keeps the method and body. The grant for the destination must allow the resulting method.
 
 Use HTTPS. The host accepts the certificates that the system trusts, and iOS and macOS also apply App Transport Security. Plain HTTP reaches only a granted loopback address or a [device on the local network](#talk-to-a-device-on-the-local-network). For local HTTPS on macOS, grant and use a loopback IP with a matching certificate. The worker refuses `https://localhost` there because the system can bypass the selected address.
 
@@ -1137,9 +1285,9 @@ While an ordinary function sends a file, the other functions in `app.ts` wait fo
 
 In an app with `dataActor`, the other functions keep running. While `await fetch(…)` sends a file, `uploadProgress()` from `exact:http` returns `{ loaded, total }` in bytes of the part. When several files are on their way, it adds them up. Return it from another source of the actor, and refresh that resource from an [`every` task](contract.md#timers).
 
-In `exact test`, a [`pick` step](testing.md#steps) supplies the file, and `expect request` can compare the bytes that went out. `exact open` has no app files to send. On the web, [trusted TypeScript sources](../../@main/web/DATA.md) can save a picked `File` with `await import.meta.storage.fs.writeFile(path, file)` and use `await fetch(url, { method: "PUT", exactBodyFrom: { path, start, end } })` from `exact:http`. The web import returns a browser `Response`. It uploads files from `app:/data` and `app:/cache` and has no upload progress counter. In the same app, [a Rust source can send the part](../../@main/web/DATA.md#send-the-parts-from-rust) on the web.
+In `exact test`, a [`pick` step](testing.md#steps) supplies the file, and `expect request` can compare the bytes that went out. `exact open` has no app files to send. On the web, [trusted TypeScript sources](../../@main/web/DATA.md) can save a picked `File` with `await import.meta.storage.fs.writeFile(path, file)` and use `await fetch(url, { method: "PUT", exactBodyFrom: { path, start, end } })` from `exact:http`. The web import returns a browser `Response`. It uploads files from `app:/data` and `app:/cache`. `uploadProgress()` counts the bytes there too, but `loaded` leaves out a file for the page’s own origin. A page that imports it asks the server with a preflight request before each upload. In the same app, [a Rust source can send the part](../../@main/web/DATA.md#send-the-parts-from-rust) on the web.
 
-On iOS, macOS and the web, [crop a visitor photo](../../@main/modules/PACKAGES.md#accept-only-a-photo-of-a-whole-face) with `cropImage` from `@exact/vision`. Grant `fs.read app:/tmp/picked` in `app.ts` and pass the returned path to `exactBodyFrom` to send just the PNG crop.
+On iOS, macOS and the web, [crop a visitor photo](../../@main/modules/PACKAGES.md#accept-only-a-photo-of-a-whole-face) with `cropImage` from `@exact/vision`. Grant `fs.read app:/tmp/picked` in `app.ts` and pass the returned path to `exactBodyFrom` to send just the PNG crop. To meet an upload limit or remove the location from a whole photo, [resize it](../../@main/modules/PACKAGES.md#make-a-photo-small-enough-to-upload) with `resizeImage`.
 
 ### Save a reply to an app file
 

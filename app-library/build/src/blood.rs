@@ -243,6 +243,7 @@ impl Package<'_> {
             ("app-library/abi/include/exact_library.h", "exact_library.h"),
             ("app-library/c/exact_app.h", "exact_app.h"),
             ("app-library/c/exact_net.h", "exact_net.h"),
+            ("app-library/c/exact_services.h", "exact_services.h"),
             ("app-library/c/exact_slab.h", "exact_slab.h"),
             ("app-library/c/exact_json.h", "exact_json.h"),
             ("app-library/c/exact_schema_json.h", "exact_schema_json.h"),

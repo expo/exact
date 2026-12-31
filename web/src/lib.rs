@@ -11,6 +11,7 @@ pub(crate) use active::events;
 mod address_check;
 pub(crate) mod admission;
 mod agent_manifest;
+mod animation_start;
 mod disclosure;
 mod press_haptic;
 mod press_keys;
@@ -73,6 +74,7 @@ mod ground;
 mod grouped;
 pub(crate) mod head;
 mod height_drag;
+pub(crate) mod image_decoder;
 pub(crate) mod image_fade;
 mod img_dims;
 mod keyframes;
@@ -150,6 +152,7 @@ mod tx_opt;
 mod tx_patch;
 mod tx_wake;
 pub(crate) mod url_inputs;
+mod view_that_fits;
 pub(crate) mod viewport_list;
 mod viewport_pointer;
 mod visit_inputs;
@@ -668,7 +671,15 @@ fn prepare_inner(
     }
     census.modules.address(&mut assets);
     plan.facts.modules = census.modules.clone();
-    if plan.has_pictures() || modules::pastes_pictures(&plan) || modules::shows_picked(&plan) {
+    let decodes = image_decoder::selected(&plan);
+    if decodes {
+        collected.head_sources.read_pictures();
+    }
+    if decodes
+        || plan.has_pictures()
+        || modules::pastes_pictures(&plan)
+        || modules::shows_picked(&plan)
+    {
         collected.head_sources.pictures();
     }
     if commands::selected(&plan).model_send {

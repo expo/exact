@@ -18,7 +18,7 @@ Use `-exact-exit-animation="fade 200ms linear both"` with a `keyframes fade` rul
 
 A finite exit works in nested `if` branches, keyed rows, routed pages and embedded views. Exit keyframes take the same properties as entry keyframes, including border colors, `box-shadow` and `font-variation-settings`.
 
-The replacement takes input at once. An inert copy plays the outermost exit at the old position, inside the same parent. The parent's clip, opacity, filter, mask, material and transform apply to it, and in a `scroll` or `list` it scrolls with the content. It disappears if the row returns. Reduced motion and page transitions skip exits.
+The replacement takes input at once. An inert copy plays the outermost exit at the old position, inside the same parent. The parent's clip, opacity, filter, mask, material and transform apply to it, and in a `scroll` or `list` it scrolls with the content. If the same `if` or row key brings the element back during the exit, the copy disappears. The new element picks up the copy's opacity, transforms and any other properties the exit animates. Reduced motion and page transitions skip exits.
 
 An exit on a `dialog` or a `popover` plays when it closes. The dialog stays modal and takes no input until the exit ends. Then the browser sends `close` and returns focus. A popover closes at once and leaves only its picture.
 
@@ -81,6 +81,8 @@ A symbol or file image inside a named control needs no `alt`, as in `button aria
 For a local image that changes, give the publisher each complete path. For example, `image(name == "red" ? "assets/red.png" : "assets/blue.png", alt="Swatch")` publishes both files. A template such as `` `./assets/${name}.png` `` can also publish the file selected by the initial state. The publisher treats `assets/`, `./assets/` and `/assets/` as the same app directory. It checks images and video posters in the initial HTML. A path first computed after a press can still be missing.
 
 The name of a symbol can come from a record or a state, as in `image tab.icon alt=""`. The page carries a drawing for each symbol that the app's source names. Any other symbol name leaves an empty square. If the source names no symbol at all, a name from a server is a missing picture, so give the image an `alt`.
+
+To show a format that the browser cannot read, such as HEIC outside Safari, give a module of the app [a decoder](../modules/AUTHORING.md#decode-pictures-on-the-web).
 
 To change the color of a local image, name the file in `app.json` with `"web_image_templates": {"badge": "assets/badge.svg"}`. Use a PNG, or an SVG with a pixel `width` and `height`. Then write `image "badge" alt="Verified" width=24 height=24 object-fit="contain" -exact-tint-color="currentColor"`. Omit the tint, or set it to `"unset"`, to show the original colors. A tinted image can choose among declared names, as in `image (done ? "check" : "badge")`. For a tint that comes from state, write `color=ink -exact-tint-color="currentColor"`. Without a tint the name can also come from data. These images do not take `loading`, `decoding` or `fetchpriority`.
 
@@ -255,6 +257,8 @@ Use a Contract `keyframes` declaration and the `animation` shorthand on a standa
 | `-exact-animation-trigger` | Refused by the CSS projector (starting an animation when a virtualized row first appears requires tracking its visibility) |
 | `zoom` | Refused by the CSS projector (zoom needs a web preview size and zoom projection) |
 | `-exact-press-haptic` | Requests vibration on primary pointer-down on an enabled control when the browser supports it |
+| `-exact-view-that-fits` | Shows the first child that fits the width of the box |
+| `-exact-animation-start-time` | Starts the element’s animations at a time of `performanceNow()` |
 | `line-clamp` | `-webkit-line-clamp` |
 | `animation-delay`, `animation-direction`, `animation-duration`, `animation-fill-mode`, `animation-iteration-count`, `animation-name`, `animation-play-state`, `animation-timing-function` | `animation` |
 | `-exact-tint-color` | `color` |

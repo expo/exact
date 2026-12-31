@@ -2,9 +2,52 @@
 //! (LLP 1279 step 5).
 
 use super::{
-    assert_all_tests_passed, assert_seeded_mistakes_caught, exact, repo_root, run_cell, stage_cell,
+    assert_all_tests_passed, assert_seeded_mistakes_caught, check_suite_layout, exact, lang_file,
+    repo_root, run_cell, stage_cell, suite_root, SHARED_FILES, SUITE_LANGUAGES,
 };
+use exact_library_build::capabilities;
 use std::fs;
+
+#[test]
+fn seeded_suite_completeness_refuses_missing_and_orphan_programs() {
+    let copy_suite = || {
+        let tmp = tempfile::tempdir().unwrap();
+        for cap in capabilities::CAPABILITIES.iter().filter(|c| c.suite) {
+            let dst = tmp.path().join(cap.id);
+            fs::create_dir_all(&dst).unwrap();
+            let src = suite_root().join(cap.id);
+            for name in SHARED_FILES {
+                fs::copy(src.join(name), dst.join(name)).unwrap();
+            }
+            for &lang in SUITE_LANGUAGES {
+                let file = lang_file(lang);
+                fs::copy(src.join(file), dst.join(file)).unwrap();
+            }
+        }
+        tmp
+    };
+
+    // Seed 1: missing program for a table cell.
+    let missing = copy_suite();
+    fs::remove_file(missing.path().join("resource/app.c")).unwrap();
+    let err = check_suite_layout(missing.path()).unwrap_err();
+    assert!(err.contains("resource") && err.contains("app.c"), "{err}");
+
+    // Seed 2: orphan program with no cell in the table.
+    let orphan = copy_suite();
+    fs::write(orphan.path().join("resource/app.py"), "# orphan\n").unwrap();
+    let err = check_suite_layout(orphan.path()).unwrap_err();
+    assert!(
+        err.contains("app.py") && err.contains("no matching cell"),
+        "{err}"
+    );
+
+    // Seed 3: orphan capability folder with no suite = true row.
+    let extra = copy_suite();
+    fs::create_dir_all(extra.path().join("unknown_cap")).unwrap();
+    let err = check_suite_layout(extra.path()).unwrap_err();
+    assert!(err.contains("unknown_cap"), "{err}");
+}
 
 #[test]
 #[ignore = "compiles app code to verify seeded Step 5a/5b suite failures; scheduled by app-library-suite"]

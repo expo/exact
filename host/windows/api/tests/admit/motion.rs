@@ -30,15 +30,48 @@ component App:
       button "a" press=start
 "#,
     );
-    assert_eq!(admit(&page, &App::default()).unwrap(), Runner::Standard);
+    for uniform in [false, true] {
+        let app = App {
+            uniform,
+            ..App::default()
+        };
+        assert_eq!(admit(&page, &app).unwrap(), Runner::Standard);
+    }
+}
+
+#[test]
+fn a_state_scales_a_box_that_the_uniform_renderer_draws() {
+    let page = |inside: &str| {
+        plan(&format!(
+            r#"component App:
+  action go:
+    focus("a")
+  view:
+    column:
+      :hover:
+        scale=1.1
+      button "a" id="a" press=go appearance="none" transition="scale 1s, opacity 1s":
+        :active:
+          background-color="gray"
+          opacity=0.5
+          scale=0.9
+      {inside}
+"#
+        ))
+    };
     let uniform = App {
         uniform: true,
         ..App::default()
     };
-    let why = admit(&page, &uniform).unwrap_err();
-    for part in ["no `transition`", "no `animation`", "then=end"] {
-        assert!(why.iter().any(|r| r.message.contains(part)), "{part}");
-    }
+    let shown = page("text \"b\"");
+    assert_eq!(admit(&shown, &uniform).unwrap(), Runner::Standard);
+    assert_eq!(admit(&shown, &App::default()).unwrap_err().len(), 3);
+    let around = admit(&page("scroll height=40"), &uniform).unwrap_err();
+    assert!(
+        around[0].message.contains("a `scroll`"),
+        "{}",
+        around[0].message
+    );
 }
 
 #[test]

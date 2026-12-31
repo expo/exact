@@ -7,7 +7,7 @@
 //! while keeping derive calls, resource reads, and non-scalar (recursive list/record) equality
 //! cached under `P1`.
 use crate::{expr::Scope, plan::Plan};
-use exact_plan::{Code, Opcode, Stdlib, TypeKind};
+use exact_plan::{bytecode::Instruction, Code, Opcode, Stdlib, TypeKind};
 
 /// Maximum bytecode instruction count for a proven O(1) scalar leaf binding.
 const MAX_LEAF_OPS: usize = 32;
@@ -51,7 +51,17 @@ pub(crate) fn is_proven_o1_scalar_leaf(plan: &Plan, code: Code) -> bool {
 }
 
 /// Neither literal adds an input beyond the condition.
-pub(crate) fn literal_choice(ops: &[exact_plan::bytecode::Instruction]) -> bool {
+pub(crate) fn literal_choice(ops: &[Instruction]) -> bool {
+    cached_choice(ops, literal)
+}
+
+fn literal(op: Opcode) -> bool {
+    use Opcode as Op;
+    matches!(op, Op::Bool | Op::Number | Op::Str | Op::None)
+}
+
+/// A choice by a derived condition whose two answers use only the operations of `answer`.
+fn cached_choice(ops: &[Instruction], answer: fn(Opcode) -> bool) -> bool {
     use Opcode as Op;
     let [guard, body @ .., end] = ops else {
         return false;
@@ -71,15 +81,16 @@ pub(crate) fn literal_choice(ops: &[exact_plan::bytecode::Instruction]) -> bool 
         }
         _ => body,
     };
-    let literal = |op| matches!(op, Op::Bool | Op::Number | Op::Str | Op::None);
-    matches!(choice, [branch, yes, jump, no]
-        if branch.op == Op::JumpIfFalse && jump.op == Op::Jump && literal(yes.op) && literal(no.op))
+    matches!(choice, [branch, answers @ ..]
+        if branch.op == Op::JumpIfFalse && answers.iter().all(|i| i.op == Op::Jump || answer(i.op)))
 }
 
 fn scalar_leaf(plan: &Plan, code: Code, mut allow_derive: bool) -> Option<()> {
     let ops = crate::plan::decode(plan, code).ok()?;
     (1..=MAX_LEAF_OPS).contains(&ops.len()).then_some(())?;
-    if allow_derive && literal_choice(&ops) {
+    // The row frame already holds a field that an answer reads.
+    let answer = |op| literal(op) || matches!(op, Opcode::LoadItem | Opcode::Field);
+    if allow_derive && cached_choice(&ops, answer) {
         return Some(());
     }
     if allow_derive && ops[0].op == Opcode::LoadDerive {
@@ -128,6 +139,7 @@ fn scalar_leaf(plan: &Plan, code: Code, mut allow_derive: bool) -> Option<()> {
             Opcode::LoadSlot => stack.push(scalar(plan.slots.get(id)?.ty)),
             // A computed binding already reads an eager derive to check its key.
             // Conditional keys can omit that read and repeated uses can share it.
+            // A row caches its own derives, but a captured argument runs inline.
             Opcode::LoadDerive if allow_derive && ops.len() > 2 => {
                 let derive = plan.derives.get(id)?;
                 if !scalar(derive.ty)
@@ -138,7 +150,8 @@ fn scalar_leaf(plan: &Plan, code: Code, mut allow_derive: bool) -> Option<()> {
                             Opcode::JumpIfFalse | Opcode::JumpIfNone | Opcode::CountScalars
                         )
                     })
-                    || !crate::derive::eager_input(plan, id as u32)
+                    || crate::expr::capture_thunk(plan, derive)
+                    || derive.owner.is_none() && !crate::derive::eager_input(plan, id as u32)
                 {
                     return None;
                 }
@@ -301,6 +314,26 @@ fn nested_text(plan: &Plan, site: exact_plan::NodesId) -> bool {
         && scalar_text_arm(plan, Some(arm))
 }
 
+/// Follow the scalar state that this instance of `arm` has initialized, in place of the version
+/// that all its instances share.
+pub(crate) fn compare_own_state(
+    plan: &Plan,
+    arm: exact_plan::ArmsId,
+    scope: &Scope,
+    deps: &mut [String],
+) {
+    for &(index, slot) in plan.local_slots(arm) {
+        let kind = plan.type_(plan.slots[slot as usize].ty).kind;
+        if !matches!(kind, TypeKind::Number | TypeKind::Bool | TypeKind::String) {
+            continue;
+        }
+        let version = crate::bindings::instance_version(index);
+        if let Some(input) = deps.iter_mut().find(|s| **s == version) {
+            *input = scope.slot(plan, slot, index);
+        }
+    }
+}
+
 pub(crate) fn enter_row(
     plan: &Plan,
     id: usize,
@@ -335,16 +368,7 @@ pub(crate) fn enter_row(
             && node.handlers.len > 0
             && plan.repeated(node.arm)
     }) {
-        for &(index, slot) in plan.local_slots(arm) {
-            let kind = plan.type_(plan.slots[slot as usize].ty).kind;
-            if !matches!(kind, TypeKind::Number | TypeKind::Bool | TypeKind::String) {
-                continue;
-            }
-            let version = crate::bindings::instance_version(index);
-            if let Some(input) = deps.iter_mut().find(|s| **s == version) {
-                *input = scope.slot(plan, slot, index);
-            }
-        }
+        compare_own_state(plan, arm, scope, &mut deps);
     }
     let keyed = (plan.facts.tx_split || plan.facts.release_single_session)
         && !development

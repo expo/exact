@@ -1,9 +1,11 @@
 # Phone Check (LLP 1279 Step 5a)
 
-Small release app exercising the compiled app-code capabilities that require a physical iPhone or Android device:
+Small release app (`dev.exact.appcode`) exercising the compiled app-code capabilities on iPhone and Android.
+
+On startup, it runs every probe that needs no person and asks for no permission (`timers`, `life`, `secret`, `enclave`, `files`, `background`), prints one line per probe to stderr (`PHONE <probe> OK: <values>` or `PHONE <probe> WRONG: <values>`), and shows the same lines on screen. Buttons below also run each probe individually, including the interactive biometric unlock and document picker probes:
 
 1. **Timers & Random** — measures 20× 5 ms `exact_app::sleep` lateness (p50/p95 in µs), `interval`, `timeout`, `now_ms`, and `random_bytes`.
-2. **App Life & Finish Task** — subscribes to `exact_app::life()` (background and return the app to see `Background` / `Foreground` events logged) and calls `life::begin_background_task` (prints ~30 s remaining on iOS; prints the Android 12+ WorkManager refusal on Android).
+2. **App Life & Finish Task** — subscribes to `exact_app::life()` (background and return the app to see `Background` / `Foreground` events logged) and calls `life::begin_background_task` (prints ~30 s remaining on iOS; prints the Android 12+ JobScheduler refusal on Android).
 3. **Keychain / Keystore (80 KiB)** — writes, times reading, verifies, and deletes an 80 KiB secret (larger than `app.ts`'s 64 KiB cap) under `WhenUnlockedThisDeviceOnly`.
 4. **Face / Biometric Unlock Prompt** — writes and reads a `UserPresence` secret displaying custom prompt words (`"Confirm your identity to read the Exact phone-check secret"`) in Face ID / Touch ID / BiometricPrompt.
 5. **Secure Enclave / StrongBox Keys** — creates two hardware-backed P-256 keys, reports `hardware_backed` and `strong_box`, signs a challenge, performs ECDH `agree` between both keys, and deletes them.
@@ -27,10 +29,10 @@ exact-apple-tool build device core --app app-library/phone-check/app.contract
 
 - **iOS (LLDB attached while backgrounded):**
   ```lldb
-  e -l objc -- (void)[[BGTaskScheduler sharedScheduler] _simulateLaunchForTaskWithIdentifier:@"dev.exact.phonecheck.refresh"]
+  e -l objc -- (void)[[BGTaskScheduler sharedScheduler] _simulateLaunchForTaskWithIdentifier:@"dev.exact.appcode.refresh"]
   ```
 - **Android (ADB):**
   ```sh
-  adb shell cmd jobscheduler run -f dev.exact.phonecheck <job-id>
+  adb shell cmd jobscheduler run -f dev.exact.appcode <job-id>
   ```
   Reopen the app and tap **7. Register & Inspect Background Tasks** to confirm the headless wake timestamp appears in `wakes=[...]`.

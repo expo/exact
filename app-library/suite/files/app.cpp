@@ -1,10 +1,10 @@
-// C++20 gap stub for `files` (LLP 1279 D1, step 5).
+// C++20 gap program for `files` (LLP 1279 step 5).
 #include "exact_types.hpp"
 
-struct App {
-    exact::Task<std::string> fileOp(std::string /*op*/) {
-        co_return exact::Error::code("E_UNSUPPORTED", "files gap in C++");
+struct FilesApp {
+    exact::Task<std::string> fileOp(std::string) {
+        co_return std::string("unsupported");
     }
 };
 
-EXACT_EXPORT(App, fileOp);
+EXACT_EXPORT(FilesApp, fileOp);

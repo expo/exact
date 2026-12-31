@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 /// A body in the place where a call left it.
 #[derive(Clone)]
 pub(crate) struct Call {
-    start: usize,
+    pub(super) start: usize,
     pub(super) end: usize,
     /// The local or action parameter that holds each argument.
     args: Vec<(Opcode, u64)>,
@@ -48,7 +48,7 @@ pub(crate) type Printed = BTreeMap<String, Function>;
 
 #[derive(Clone)]
 pub(crate) struct Function {
-    definition: String,
+    pub(super) definition: String,
     helpers: Helpers,
     traps: bool,
     refuses: bool,
@@ -70,8 +70,8 @@ fn closed(i: &Instruction, push: bool) -> bool {
             true
         }
         Call => Stdlib::from_wire(i.args[0] as u8).is_some_and(|f| {
-            f == Stdlib::EncodeRouteSegment
-                || push && matches!(f, Stdlib::Stack | Stdlib::Top | Stdlib::Push)
+            matches!(f, Stdlib::EncodeRouteSegment | Stdlib::Stack | Stdlib::Top)
+                || push && crate::routes::moves_router(f)
                 || matches!(super::function(f), super::Disposition::Lowered(_))
         }),
         _ => false,
@@ -81,6 +81,21 @@ fn closed(i: &Instruction, push: bool) -> bool {
 fn calls_stdlib(ops: &[Instruction], f: Stdlib) -> bool {
     ops.iter()
         .any(|i| i.op == Opcode::Call && i.args[0] == f as u64)
+}
+
+// Converting a field keeps the segment check unless a jump supplies another operand.
+fn converts_input(ops: &[Instruction]) -> bool {
+    let joins = LazyCell::new(|| {
+        ops.iter()
+            .filter(|i| target(i.op))
+            .map(|i| i.args[0])
+            .collect::<HashSet<_>>()
+    });
+    ops.iter().enumerate().any(|(at, i)| {
+        i.op == Opcode::Call
+            && i.args[0] == Stdlib::ToString as u64
+            && (at == 0 || ops[at - 1].op != Opcode::Field || joins.contains(&(i.pc as u64)))
+    })
 }
 
 impl Body {
@@ -156,7 +171,7 @@ impl Body {
         arg.is_some_and(|a| a.number_text || a.bool_text)
             || matches!(self.params[index], TypeKind::Number | TypeKind::Bool)
                 && !arg.is_some_and(|a| a.scalar_text)
-                && calls_stdlib(&self.ops, Stdlib::ToString)
+                && converts_input(&self.ops)
     }
 }
 
@@ -196,11 +211,8 @@ impl Bodies {
                 let encodes_segment = calls_stdlib(slice, Stdlib::EncodeRouteSegment);
                 // Only count pushes in actions. A view can preview the same
                 // move but must print it inline outside the action's checks.
-                // Leave a wrapper around another call inline. If its arguments
-                // require the caller, it must not hide uses of the inner builder.
                 let push = encodes_segment
                     && note.result == TypeKind::Record
-                    && inner == calls.len()
                     && calls_stdlib(slice, Stdlib::Push)
                     && *action;
                 // A function can compare a path and return an unchecked field.
@@ -271,11 +283,11 @@ fn live(plan: &Plan, code: Code) -> bool {
 /// An interpolated segment can keep a call inline. Count only the calls that
 /// survive in the probe, where each function's number is its body index.
 fn count_calls(plan: &Plan, probe: &Plan, code: Code, calls: &[Call], prints: &mut [usize]) {
-    let outer = calls.iter().filter(|call| call.outer);
     let mut uses = HashMap::new();
     let mut interpolates = false;
     let mut depth = 0;
-    if let Some(last) = outer.clone().rfind(|call| call.encodes_segment) {
+    let last = calls.iter().rfind(|c| c.outer && c.encodes_segment);
+    if let Some(last) = last {
         // Text made after the last route builder cannot reach it. Visit each derive in full.
         let mut end = Some(last.end);
         crate::active::visit(plan, vec![code], |ops, _| {
@@ -306,12 +318,15 @@ fn count_calls(plan: &Plan, probe: &Plan, code: Code, calls: &[Call], prints: &m
             }
         }
     }
-    for call in outer {
+    // An inline wrapper can expose a nested address builder.
+    for call in calls {
         if interpolates && call.encodes_segment {
             let Some(n) = uses.get_mut(&call.body).filter(|n| **n > 0) else {
                 continue;
             };
             *n -= 1;
+        } else if !call.outer {
+            continue;
         }
         prints[call.body] += 1;
     }
@@ -329,12 +344,10 @@ fn selected<'a>(plan: &'a Plan) -> &'a [Option<usize>] {
         let mut prints = vec![0usize; bodies.all.len()];
         // Measure each body with every call inside it printed as a call. The lengths and the
         // helpers that measuring selects stay out of the page.
-        let mut probe = plan.selection();
-        probe.facts.mounted_refs = plan.facts.mounted_refs;
-        let _ = probe
-            .facts
-            .shared_fns
-            .set((0..prints.len()).map(Some).collect());
+        // Counting calls lowers entire actions, including commands that need grants.
+        let probe = plan.route_selection(false);
+        let all = (0..prints.len()).map(Some).collect();
+        let _ = probe.facts.shared_fns.set(all);
         let _ = probe.facts.shared_lists.set(Vec::new());
         let ordered = crate::resource::transactional(plan);
         let _ = probe.facts.transactional.set(ordered);

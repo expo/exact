@@ -1,7 +1,7 @@
 import XCTest
 
 final class Observe: XCTestCase {
-  let app = XCUIApplication(bundleIdentifier: "dev.exact.phonecheck")
+  let app = XCUIApplication(bundleIdentifier: "dev.exact.appcode")
   let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
   let syncDir = URL(fileURLWithPath: "SYNC_DIR_PATH")
 

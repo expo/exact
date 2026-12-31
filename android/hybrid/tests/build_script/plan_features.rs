@@ -34,6 +34,7 @@ printf '%s' "$rustflags""#
         String::from_utf8(out.stdout).unwrap()
     };
     let built = [
+        "--has-frame-forms",
         "--has-field-commands",
         "--has-set-range-text",
         "--has-visibility",
@@ -55,6 +56,8 @@ printf '%s' "$rustflags""#
         "--has-motion-results",
         "--has-scroll-metrics",
         "--has-point-reads",
+        "--has-event-facts",
+        "--has-pointer-facts",
         "--has-pointers",
         "--has-page-scroll",
         "--has-own-spinbutton",
@@ -72,6 +75,7 @@ printf '%s' "$rustflags""#
     assert_eq!(
         built,
         [
+            "--cfg exact_android_frame_forms ",
             "--cfg exact_field_commands ",
             "--cfg exact_set_range_text ",
             "--cfg exact_canvas_visibility ",
@@ -93,6 +97,8 @@ printf '%s' "$rustflags""#
             "--cfg exact_motion_results --cfg exact_reveal_results ",
             "--cfg exact_scroll_metrics ",
             "--cfg exact_point_reads ",
+            "--cfg exact_event_facts ",
+            "--cfg exact_event_facts --cfg exact_android_pointer_facts ",
             "--cfg exact_pointers ",
             "--cfg exact_page_scroll ",
             "--cfg exact_own_spinbutton --cfg exact_slider_text ",
@@ -106,4 +112,30 @@ printf '%s' "$rustflags""#
             ""
         ]
     );
+}
+
+#[test]
+fn only_an_inline_reader_with_navigation_compiles_the_form_client() {
+    assert!(include_str!("../../compile/compile-only.txt").contains("FrameFormsStubKt.class"));
+    let start = super::BUILD.find("if [ \"$has_frames\" = 1 ]").unwrap();
+    let (selection, _) = super::BUILD[start..].split_once("\nfi\n").unwrap();
+    let script = format!("{selection}\nfi\nprintf '%s\\n' \"$@\"");
+    for (enabled, file) in [("0", "FrameFormsStub.kt"), ("1", "FrameForms.kt")] {
+        let output = std::process::Command::new("/bin/sh")
+            .args(["-euc", &script])
+            .env("host_dir", "app/src/main/java/exact/android")
+            .env("has_frames", "1")
+            .env("has_frame_forms", enabled)
+            .env("has_frame_tabs", "0")
+            .env("has_video", "0")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let selected = String::from_utf8(output.stdout).unwrap();
+        let forms: Vec<_> = selected
+            .lines()
+            .filter_map(|path| path.split_once("/frames/forms/").map(|(_, name)| name))
+            .collect();
+        assert_eq!(forms, [file]);
+    }
 }

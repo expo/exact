@@ -1,8 +1,9 @@
 use exact_app::{
     background, blocking, files, interval, life, now_ms, random_bytes, secrets, sleep, spawn,
-    timeout, Error, Instant, State,
+    timeout, Error, Instant, State, Table,
 };
-use exact_types::ProbeResult;
+use exact_types::{ProbeLine, ProbeResult};
+use std::io::Write;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -12,19 +13,67 @@ struct PhoneCheck {
     life_started: State<bool>,
 }
 
-exact_app::export!(PhoneCheck: runProbe, bgRefresh, bgProcess);
+exact_app::export!(PhoneCheck: runAuto, runProbe, bgRefresh, bgProcess);
+
+fn emit_line(line: &str) {
+    let mut err = std::io::stderr().lock();
+    let _ = writeln!(err, "{line}");
+    let _ = err.flush();
+    #[cfg(target_os = "android")]
+    {
+        if let Ok(c) = std::ffi::CString::new(line) {
+            #[link(name = "log")]
+            extern "C" {
+                fn __android_log_write(
+                    prio: std::ffi::c_int,
+                    tag: *const std::ffi::c_char,
+                    text: *const std::ffi::c_char,
+                ) -> std::ffi::c_int;
+            }
+            // SAFETY: `c"Exact"` and `c` are valid NUL-terminated C strings.
+            unsafe {
+                __android_log_write(4, c"Exact".as_ptr(), c.as_ptr());
+            }
+        }
+    }
+}
 
 fn ok(status: &str, detail: String) -> Result<ProbeResult, Error> {
-    eprintln!("PHONE_CHECK {status} | {detail}");
     Ok(ProbeResult {
         status: status.into(),
         detail,
     })
 }
 
+fn auto_line(probe: &str, res: Result<ProbeResult, Error>) -> ProbeLine {
+    let line = match res {
+        Ok(r) => format!("PHONE {probe} OK: {}", r.detail),
+        Err(err) => format!("PHONE {probe} WRONG: [{}] {}", err.code, err.message),
+    };
+    emit_line(&line);
+    ProbeLine {
+        id: probe.into(),
+        line,
+    }
+}
+
 impl PhoneCheck {
+    /// Runs every probe that requires no person and asks for no permission at startup, printing
+    /// one `PHONE <probe> OK: <values>` or `PHONE <probe> WRONG: <values>` line per probe to
+    /// stderr and returning the same lines for display on screen.
+    async fn run_auto(&self) -> Result<Table<ProbeLine>, Error> {
+        let mut lines = Vec::with_capacity(6);
+        lines.push(auto_line("timers", self.probe_timers().await));
+        lines.push(auto_line("life", self.probe_life().await));
+        lines.push(auto_line("secret", self.probe_secret().await));
+        lines.push(auto_line("enclave", self.probe_hardware_keys().await));
+        lines.push(auto_line("files", self.probe_files().await));
+        lines.push(auto_line("background", self.probe_background().await));
+        Ok(Table::from(lines))
+    }
+
     async fn run_probe(&self, probe: String) -> Result<ProbeResult, Error> {
-        match probe.as_str() {
+        let res = match probe.as_str() {
             "timers" => self.probe_timers().await,
             "life" => self.probe_life().await,
             "secret" => self.probe_secret().await,
@@ -34,7 +83,11 @@ impl PhoneCheck {
             "picker" => self.probe_picker().await,
             "background" => self.probe_background().await,
             other => Err(Error::code("E_UNKNOWN", other)),
+        };
+        if let Ok(ref r) = res {
+            emit_line(&format!("PHONE_CHECK {} | {}", r.status, r.detail));
         }
+        res
     }
 
     async fn bg_refresh(&self) -> Result<String, Error> {
@@ -86,14 +139,15 @@ impl PhoneCheck {
             .is_err();
         let r1 = random_bytes(32);
         let r2 = random_bytes(32);
-        ok(
-            "TIMERS OK",
-            format!(
-                "5ms sleep x20 lateness p50={p50}us p95={p95}us | timeout={timed_out} | rand_distinct={} | now_ms={}",
-                r1 != r2,
-                now_ms()
-            ),
-        )
+        let rand_distinct = r1 != r2;
+        let now = now_ms();
+        let detail = format!(
+            "5ms sleep x20 lateness p50={p50}us p95={p95}us | timeout={timed_out} | rand_distinct={rand_distinct} | now_ms={now}"
+        );
+        if !timed_out || !rand_distinct || now <= 1_600_000_000_000 {
+            return Err(Error::code("E_CHECK", detail));
+        }
+        ok("TIMERS OK", detail)
     }
 
     async fn probe_life(&self) -> Result<ProbeResult, Error> {
@@ -117,10 +171,11 @@ impl PhoneCheck {
                 task.end();
                 format!("begin_background_task OK (remaining={rem})")
             }
-            Err(err) => format!(
+            Err(err) if err.code == "E_UNSUPPORTED" => format!(
                 "begin_background_task refused [{}]: {}",
                 err.code, err.message
             ),
+            Err(err) => return Err(err),
         };
         let events = self.life_events.get().join(",");
         ok(
@@ -141,12 +196,19 @@ impl PhoneCheck {
         let read_us = t0.elapsed().as_micros();
         let matched = got == payload;
         secrets::delete_with("phone_secret", &opts).await?;
-        if !matched {
-            return Err(Error::code("E_MISMATCH", "secret payload mismatch"));
+        let gone = secrets::read_with("phone_secret", &opts).await?.is_none();
+        if !matched || !gone {
+            return Err(Error::code(
+                "E_MISMATCH",
+                format!("matched={matched} deleted={gone}"),
+            ));
         }
         ok(
             "SECRET OK",
-            format!("bytes={} match=true | read={read_us}us", got.len()),
+            format!(
+                "bytes={} match=true deleted=true | read={read_us}us",
+                got.len()
+            ),
         )
     }
 
@@ -174,15 +236,21 @@ impl PhoneCheck {
     async fn probe_hardware_keys(&self) -> Result<ProbeResult, Error> {
         let t0 = Instant::now();
         let opts = secrets::keys::KeyOptions::new()
-            .accessible(secrets::Accessible::WhenUnlockedThisDeviceOnly)
-            .prompt("Sign phone-check challenge");
+            .accessible(secrets::Accessible::WhenUnlockedThisDeviceOnly);
         let k1 = secrets::keys::make("enclave_key", &opts).await?;
         let k2 = secrets::keys::make("peer_key", &opts).await?;
         let sig = secrets::keys::sign("enclave_key", b"exact-phone-challenge", &opts).await?;
-        let s1 = secrets::keys::agree("enclave_key", &k2.public_key, &opts).await?;
-        let s2 = secrets::keys::agree("peer_key", &k1.public_key, &opts).await?;
+        // Android offers key agreement with a hardware key from version 12.
+        let ecdh = match secrets::keys::agree("enclave_key", &k2.public_key, &opts).await {
+            Ok(s1) => {
+                let s2 = secrets::keys::agree("peer_key", &k1.public_key, &opts).await?;
+                (s1 == s2 && s1.len() == 32).to_string()
+            }
+            Err(e) if e.code == "E_UNSUPPORTED" => "needs Android 12".into(),
+            Err(e) => return Err(e),
+        };
         let elapsed_ms = t0.elapsed().as_millis();
-        let agree_ok = s1 == s2 && s1.len() == 32;
+        let agree_ok = k1.public_key.len() == 65 && !sig.is_empty() && ecdh != "false";
         secrets::keys::delete("enclave_key", &opts).await?;
         secrets::keys::delete("peer_key", &opts).await?;
         if !agree_ok {
@@ -191,7 +259,7 @@ impl PhoneCheck {
         ok(
             "HARDWARE KEYS OK",
             format!(
-                "hw={} strongbox={} | pub={}B sig={}B | ecdh_match=true | elapsed={elapsed_ms}ms",
+                "hw={} strongbox={} | pub={}B sig={}B | ecdh_match={ecdh} | elapsed={elapsed_ms}ms",
                 k1.hardware_backed,
                 k1.strong_box,
                 k1.public_key.len(),
@@ -212,11 +280,18 @@ impl PhoneCheck {
         .map_err(|e| Error::code("E_THREAD", e.to_string()))?
         .map_err(|e| Error::code("E_IO", e.to_string()))?;
 
+        files::private::write("auto-private.txt", b"private-ok").await?;
+        let priv_got = files::private::read("auto-private.txt")
+            .await?
+            .and_then(|b| String::from_utf8(b).ok())
+            .unwrap_or_default();
+        files::private::remove("auto-private.txt").await?;
+
         let watch_dir = dirs.temp.join("watch-probe");
         std::fs::create_dir_all(&watch_dir).map_err(|e| Error::code("E_IO", e.to_string()))?;
         let mut watcher = files::watch(&watch_dir, false).await?;
-        let touch = watch_dir.join("ping.txt");
-        blocking(move || std::fs::write(touch, b"ping"))
+        let touch = watch_dir.join(format!("ping-{}.txt", now_ms()));
+        blocking(move || std::fs::write(&touch, b"ping"))
             .await
             .map_err(|e| Error::code("E_THREAD", e.to_string()))?
             .map_err(|e| Error::code("E_IO", e.to_string()))?;
@@ -228,14 +303,19 @@ impl PhoneCheck {
         drop(watcher);
         let elapsed_ms = t0.elapsed().as_millis();
 
-        ok(
-            "FILES OK",
-            format!(
-                "data={} | asset={} | blocking={written} | watch_event={saw_event} | elapsed={elapsed_ms}ms",
-                dirs.data.display(),
-                asset.trim()
-            ),
-        )
+        let detail = format!(
+            "data={} | asset={} | blocking={written} | private={priv_got} | watch_event={saw_event} | elapsed={elapsed_ms}ms",
+            dirs.data.display(),
+            asset.trim()
+        );
+        if asset.trim() != "exact-phone-check-asset-v1"
+            || written != "blocking-ok"
+            || priv_got != "private-ok"
+            || !saw_event
+        {
+            return Err(Error::code("E_CHECK", detail));
+        }
+        ok("FILES OK", detail)
     }
 
     async fn probe_picker(&self) -> Result<ProbeResult, Error> {

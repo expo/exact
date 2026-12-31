@@ -406,6 +406,7 @@ pub fn recording_schema(
     for view in &mut schema.views {
         if target == Target::Ios {
             view.events.retain(|event| event.name != "settingschange");
+            view.props.retain(|prop| prop.name != "frameRate");
         }
         view.props
             .retain(|p| !media::WEB_VIEW_PROPS.contains(&p.name.as_str()));

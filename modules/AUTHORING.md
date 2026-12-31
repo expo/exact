@@ -202,7 +202,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`screen-capture`](https://exact.expo.dev/docs/platforms/windows#take-a-picture-of-every-display) | Windows | `device.screen-capture` | None |
 | [`screenshots`](https://exact.expo.dev/docs/platforms/windows#save-an-existing-screenshot) | Windows | `fs.read` for the source and `fs.write screenshots:/` | None |
 | `shortcut-holds` | macOS | `device.global-shortcuts` | None |
-| `speech` | iOS, macOS, Android | `speech.recognize`, `media.microphone` | `NSSpeechRecognitionUsageDescription`, `NSMicrophoneUsageDescription`, Android `RECORD_AUDIO` |
+| `speech` | iOS, macOS, Android, web | `speech.recognize`, `media.microphone` | `NSSpeechRecognitionUsageDescription`, `NSMicrophoneUsageDescription`, Android `RECORD_AUDIO` |
 | [`speech-synthesis`](#highlight-the-spoken-text) | iOS, macOS, Android, web | None | None |
 | [`group-storage`](#share-files-between-ios-apps) | iOS, macOS | `group:<id>/` | App Group |
 | [`kv-storage`](#keep-drafts-and-preferences) | iOS, macOS, Android, web | `storage.files` | None |
@@ -324,15 +324,48 @@ call fails or the user declines.
   In the [commands example](https://github.com/expo/exact/blob/main/modules/schema/src/local/install/speech/commands.contract),
   press **Listen**, say “play again” and press **Stop**. Call
   `startListening(locale="en-US")` from a press. A refusal of microphone
-  access returns `false`. Apple requires on-device recognition for the
-  locale. Android uses the on-device recognizer when available on Android
-  12 or later. Otherwise the [system recognizer](https://developer.android.com/reference/android/speech/SpeechRecognizer)
-  may send audio to its provider. With no recognizer Android returns `false`.
+  access returns `false`. So does a device or browser with no recognizer,
+  except on Apple hosts, where the call fails.
+
+  To know before the press, read `speechAvailability` into a resource. It
+  asks for no permission. `"unavailable"` means that this device or browser
+  has no recognizer, as in Firefox. On Android, and in a browser without
+  `SpeechRecognition.available()`, `"available"` does not cover the language.
+
+  ```contract
+  use speechAvailability, startListening from "local/speech"
+
+  component App:
+    resource recognizer = speechAvailability(locale="en-US") as shape string else empty()
+    mutation started as shape bool
+    action listen:
+      send started = startListening(locale="en-US")
+    view:
+      button "Listen" press=listen disabled=(recognizer == "unavailable")
+  ```
+
+  Apple hosts recognize speech only on the device. Android uses the
+  on-device recognizer when available on Android 12 or later. Otherwise the
+  [system recognizer](https://developer.android.com/reference/android/speech/SpeechRecognizer)
+  may send audio to its provider. A browser may also
+  [send the sound to a server](https://developer.mozilla.org/en-US/docs/Web/API/SpeechRecognition).
+  Chrome does so by default, so tell people before they press.
+
+  To keep the sound on the device, pass `processLocally=true` to both calls.
+  Where the device cannot do it, `speechAvailability` answers `"unavailable"`
+  and `startListening` returns `false`, or fails on Apple hosts. Neither falls
+  back to a server. In a browser the first answer can be `"downloadable"` or
+  `"downloading"`. Then `startListening` first asks the browser to install the
+  language, which can take a while, and returns once it listens. It returns
+  `false` if the installation fails or `stopListening()` ends the wait.
 
   After a successful start, `stopListening()` waits up to five seconds for
-  the final words. On Android it returns the latest result even if the
-  recognizer stopped early, or an empty string if it heard nothing.
-  Leaving the foreground or closing the Android session ends the take.
+  the final words. On Android and the web the recognizer can stop by itself
+  at the end of a phrase. The call then returns what it heard, or an empty
+  string if it heard nothing. On the web the call fails if the browser's
+  speech service failed before it heard a word.
+  Leaving the foreground or closing the Android session ends the take. On the
+  web, hiding or leaving the page ends it.
   Stop before navigating away from a practice screen.
 
   Use one microphone at a time. Finish `closeMicrophone()` before listening
@@ -689,8 +722,12 @@ awake, that limits the uncertainty from waiting for the answer to 4 ms
 either way. Retry a slow read. You can reuse the shift for later cues
 while the app stays active. Measure again on resume. Output latency,
 clock resolution and playback stalls can still affect what you hear.
-The mobile hosts refuse a computed `animation-delay`, so this conversion
-alone cannot start keyframes on a beat.
+
+On iOS and the web, `start + shift` is also the start of the take for
+[keyframes](../docs/site/pages/motion.md#start-with-a-sound). A note whose
+animation reaches the playhead after one second takes
+`-exact-animation-start-time=(start + shift + beatMs - 1000)`. Android
+and macOS refuse it.
 
 ### Read notes from a MIDI keyboard
 
@@ -2730,7 +2767,9 @@ must be listed. An import used only for its type brings in no provider.
   Android. Give each command target a literal `id`. Call
   `meter-view.focus(target="first")` from an action after mounting
   `meter-view id="first" label="Meter" height=60`. The view owns cleanup.
-  Commands targeting a hidden or retired instance can fail.
+  Commands targeting a hidden or retired instance can fail. On Android, a
+  command fails while its view is scrolled off the screen or covered, and
+  `adb logcat -s Exact:W` shows `View command target is gone`.
 - On iOS, macOS, Android, Linux and the web, a command can answer its caller.
   Declare the type before `once`, as in `command undo() -> UndoResult once`,
   and [send it to a mutation](#get-the-answer-of-a-view-command). On tvOS, send
@@ -2951,6 +2990,53 @@ value such as `card=parseId<Card>("02")` to override it. The provider always
 gets a value on every host: after `prop paused: boolean = false`, `props.paused`
 is a `Bool` in Swift, not an Optional. For a prop that can be absent, declare
 `prop note: option<string> = null`, which Swift reads as `String?`.
+
+### Open one of the app's own files
+
+A Rust source or `app.ts` names a file such as `app:/data/pages/1.pdf`. Pass
+that path to the module as a `string` and turn it into a file there. Exact
+keeps `app:/data/` in this folder:
+
+| Provider | Folder of `app:/data/` |
+|---|---|
+| Swift on iOS | `Library/Application Support/data` in the app's container |
+| Swift on macOS | `Library/Application Support/<app ID>/data` in the person's home folder |
+| Kotlin on Android | `data` in the app's `filesDir` |
+| Rust in `linux/lib.rs` or `windows/lib.rs` | `context.app_data_dir()?` |
+
+In Swift:
+
+```swift
+import Foundation
+
+func appFile(_ path: String) -> URL? {
+  let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+  guard path.hasPrefix("app:/data/"), !parts.contains("..") else { return nil }
+  var folder = URL.applicationSupportDirectory
+  #if os(macOS)
+    guard let id = Bundle.main.bundleIdentifier else { return nil }
+    folder.append(path: id)
+  #endif
+  return folder.appending(path: "data/" + path.dropFirst("app:/data/".count))
+}
+```
+
+In Kotlin:
+
+```kotlin
+import android.content.Context
+import java.io.File
+
+fun appFile(app: Context, path: String): File? {
+    if (!path.startsWith("app:/data/") || ".." in path.split("/")) return null
+    return File(app.filesDir, "data/" + path.removePrefix("app:/data/"))
+}
+```
+
+Pass `context.androidContext` as `app`. The file may not exist yet, so handle a
+failed read. On iOS and macOS, the path of a
+[picked file](#read-a-picked-file-in-place) starts with `app:/tmp/picked/` and
+needs `withFile` instead.
 
 ### Read a picked file in place
 
@@ -3491,6 +3577,13 @@ host builds it when the module has no provider of its own for that host:
 - Linux: no `linux/lib.rs`.
 - Windows: no `windows/lib.rs`.
 
+On Windows and Linux, a Rust provider can set `IMAGE_DECODER` in
+`impl Operations` to decode pictures on a worker. Check the file signature
+and return `None` for a format you do not read. The
+[Windows photo viewer](https://exact.expo.dev/docs/platforms/windows#use-a-rust-crate)
+shows how to return upright sRGB pixels for an `image` from a URL,
+the app's package, a file input or the provider's own folder.
+
 On the web, [a script in `web/` imports it](#run-a-provider-in-rust-on-the-web).
 
 Delete the files that `exact module new` put there, or keep one to use a
@@ -3892,6 +3985,77 @@ export function implementation() {
 }
 ```
 
+### Decode pictures on the web
+
+A module can read a picture format that the browser cannot, such as HEIC outside
+Safari. Export `decode` from `web/image-decoder.mjs`, `.js` or `.ts`, beside the
+module's `web/index`. An `image` then shows such a picture from the network, from
+`assets/` or from a file that the person chose. It keeps its `alt`, `object-fit`,
+`placeholder`, `load` and `error`.
+
+Here is a small format to try. The file has the text `DOT`, then the red, green
+and blue of one colour. Put this in `modules/dots/web/image-decoder.mjs`:
+
+```js
+export async function decode(file) {
+  if (String.fromCharCode(...file.subarray(0, 3)) !== "DOT") return null;
+  if (file.length < 6) throw new Error("the dot ends early");
+  const width = 40, height = 30, data = new Uint8Array(width * height * 4);
+  for (let i = 0; i < data.length; i += 4) data.set([...file.subarray(3, 6), 255], i);
+  return { width, height, data, natural: { width: 4000, height: 3000 } };
+}
+```
+
+The page names the picture as usual, and uses a function of the module somewhere:
+
+```contract
+use name from "local/dots"
+
+component App:
+  resource label = name() as shape string else empty()
+  view:
+    main:
+      image "https://photos.example/blue.dot" alt="A blue dot" width=100 height=75
+      text label
+```
+
+- **What `decode` gets.** The bytes of the file, as a `Uint8Array`. It runs in a
+  worker of its own, one picture at a time. If the address changes during a
+  decode, the page stops the worker and starts a new one when needed.
+- **What it returns.** An `ImageBitmap`, or an object with `width`, `height` and
+  `data`: the whole upright picture, four bytes per pixel in RGBA order, straight
+  alpha and sRGB colour, top row first. An `ImageData` is such an object. If you
+  reduce the picture, keep the exact aspect ratio and give the original size
+  as `natural` for layout and `load`. For example, 4000 by 3000 can become
+  400 by 300. Omit `natural` to use the decoded size.
+  Return `null` for a format that the decoder does not know.
+  Throw an error for a damaged file. The `error` action then runs with `"error"`,
+  and the browser console has your message.
+- **When it runs.** After the browser has refused the picture. It never gets a
+  JPEG, PNG, GIF, WebP or SVG. The page loads the decoder for the first picture
+  that needs it, so other pages do not request it.
+- **More than one decoder.** The page asks the modules in the alphabetical order
+  of their names until one returns something other than `null`.
+- **Pictures from another site.** The page's script requests the file again, so
+  that server has to send `Access-Control-Allow-Origin`, and the request carries
+  no cookies to it. If `app.json` lists origins in `host.web.csp`, the origins in
+  `img-src` are enough.
+- **Limits.** A file can have 8 MiB. A decoded picture can have 16 megapixels and
+  8192 pixels on a side.
+- **WebAssembly.** Import the file and fetch its address, as in
+  `import address from "./codec.wasm"` and
+  `fetch(new URL(address, import.meta.url))`. Start and await the load inside
+  `decode` so a failure reaches `error`. The file cannot use top-level `await`
+  or import `exact:rust` or `exact:modules`. If your server sends a
+  `Content-Security-Policy` header on the worker script, allow
+  `'wasm-unsafe-eval'` in that script's `script-src`. The page does not need
+  that permission for the decoder.
+
+The decoder does not read a background picture, a `placeholder`, a marker of a map
+or a [`source` that answers `Image`](https://exact.expo.dev/docs/learn/contract-for-humans/resources-and-mutations#show-a-picture-that-needs-a-header).
+Linux and Windows call [`IMAGE_DECODER`](https://exact.expo.dev/docs/platforms/linux#show-a-picture-that-a-module-saved)
+of the module's Rust provider instead.
+
 ### Answer while other calls run
 
 A call that takes long holds up the module's next call. Give its work to
@@ -4054,7 +4218,7 @@ component App:
 
 ### Read a stream in `app.ts`
 
-On Linux and Windows, `app.ts` can read a stream of the app’s own module with
+On Linux, Windows and the web, `app.ts` can read a stream of the app’s own module with
 `for await`. The values can be `bytes`, or records with `bytes` in them, which
 Contract cannot hold. This module sends binary messages:
 
@@ -4091,6 +4255,20 @@ impl Operations for Provider {
 }
 ```
 
+On the web, put this provider in `modules/link/web/index.mjs`. Each
+`yield` waits for the next read. If you wait for a network reply, pass the
+second argument’s `signal` to `fetch` so closing the page stops the request.
+
+```js
+export async function* packets({room}, {signal}) {
+  for (let i = 0; i < 13 && !signal.aborted; i++) {
+    yield {room, body: new Uint8Array(100).fill(i)};
+  }
+}
+```
+
+Both providers work with the same `app.ts`.
+
 ```ts
 import { packets } from "local/link";
 
@@ -4103,7 +4281,8 @@ export async function received(room: string): Promise<number> {
 
 Contract shows the answer with
 `resource size = received("birds") as shape number`. The function answers once,
-so return when you have what the page needs.
+so return when you have what the page needs. To update the page while the loop
+runs, [yield each answer](#show-each-value-while-the-loop-runs).
 
 The loop takes one value at a time, and the policy of the stream decides what
 happens to the others. Each loop opens the stream anew. Leaving the loop, a
@@ -4112,10 +4291,68 @@ and the `on_close` hooks run. The loop ends with the stream, also when no value
 came. If the provider answers with an `Err`, the loop throws an error with that
 text.
 
-One array can have at most 48 MiB, and must fit in the 64 MiB that `app.ts`
-has. A longer one makes the loop throw an error that names the limit, and closes
-the stream. iOS, macOS, Android and the web refuse to build an `app.ts` that
-imports a stream, and `exact test` cannot run such a loop.
+On Linux and Windows one array can have at most 48 MiB and must fit in the
+64 MiB that `app.ts` has. A longer one makes the loop throw an error that
+names the limit and closes the stream. On the web, a `latest-value` stream
+gives the loop the latest sample for a frame, just as it does for a resource.
+
+iOS, macOS and Android refuse to build an `app.ts` that
+imports a stream.
+
+### Show each value while the loop runs
+
+A function that a resource calls can be an
+[async generator](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/async_function*).
+On Linux and Windows, the page then shows each value that it yields. The web
+refuses to build one. This one counts the bytes of the packets above:
+
+```ts
+import { packets } from "local/link";
+
+export async function* received(room: string) {
+  let size = 0;
+  for await (const { body } of packets({ room })) {
+    size += body.length;
+    yield size;
+  }
+}
+```
+
+```contract
+component App:
+  resource size = received("birds") as shape number else empty()
+  view:
+    column:
+      text `${size} bytes` testId="size"
+      if failed(size):
+        text "The link is down" role="status" testId="down"
+```
+
+The function goes on after the page has the value. When it returns, the resource
+keeps the last one. It fails if it throws, or returns before the first `yield`.
+When the resource closes or its arguments change, the function stops at the
+`yield` or `await` where it is, without its `finally` blocks, and its streams
+close.
+
+Only a resource without `for` or `pages` can take the values, outside the
+screens of an `outlet`. A function that an action calls with `send` answers once.
+
+In `exact test`, give the loop its packets with
+[`answer events`](https://github.com/expo/exact/blob/main/docs/site/pages/testing.md#answer-a-stream)
+and the name of the stream. Write `bytes` in Base64:
+
+```contract-test
+test "Three packets":
+  answer events "packets" with [at 0 {"room":"birds","body":"AAEC"}, at 100 {"room":"birds","body":"Aw=="}, at 200 {"room":"birds","body":"BAU="}] error at 300
+  expect text "size" == "3 bytes"
+  clock +100
+  expect text "size" == "4 bytes"
+  clock +100
+  expect text "size" == "6 bytes"
+  clock +100
+  expect tree has "down"
+  expect sent packets.0.room == "birds"
+```
 
 ### Approve Android library declarations
 
@@ -5871,6 +6108,9 @@ Explicit width and height work across hosts. When its preferred size
 changes, a widget can call `events.intrinsicSize(width, height)` on Android,
 with positive dimensions in dp, or `events.intrinsicSize(size)` on iOS and
 macOS, with a `CGSize` in points. The host ignores stale mount updates.
+A widget can report a size from its constructor on, in Swift after
+`super.init(events: events)`, until `destroy()`. Of the sizes that it reports
+while the host creates it, the host uses the last, once the widget is in place.
 
 A widget that reports no size and gets none is 0 high on the native hosts, so
 nothing shows. To fill the space that is left with `flex=1`, give the `column`

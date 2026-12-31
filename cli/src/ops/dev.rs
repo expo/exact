@@ -148,10 +148,7 @@ pub fn run(request: &Request) -> Outcome {
     // These start no web server unless the person presses `w` (`LLP 1258.002` D1).
     let native = matches!(host, Some("ios" | "macos" | "android"));
     let mut last_poll = Instant::now();
-    let mut interval = poll_interval(
-        matches!(host, Some("macos" | "ios" | "android")),
-        Duration::ZERO,
-    );
+    let mut interval = poll_interval(false, native, Duration::ZERO);
 
     let mut server: Option<DevServer> = if native {
         None
@@ -331,11 +328,8 @@ pub fn run(request: &Request) -> Outcome {
                 scan = Instant::now();
             });
             interval = poll_interval(
-                macos.active
-                    || android.active
-                    || phone.is_some()
-                    || ios.active_sim.is_some()
-                    || (server.is_some() && app_code::file(&app).is_some()),
+                server.is_some(),
+                macos.active || android.active || phone.is_some() || ios.active_sim.is_some(),
                 scan.elapsed(),
             );
         }
@@ -382,8 +376,8 @@ fn dev_result(
 
 // Keep the normal cadence on large trees. InputWatch finishes each
 // rebuild with a clean scan, so compiler time never sets the interval.
-fn poll_interval(mac: bool, scan: Duration) -> Duration {
-    if mac && scan <= Duration::from_millis(1) {
+fn poll_interval(web: bool, native: bool, scan: Duration) -> Duration {
+    if (web || native) && scan <= Duration::from_millis(1) {
         Duration::from_millis(100)
     } else {
         Duration::from_millis(300)
@@ -419,10 +413,16 @@ pub(crate) fn dev_cache(app: &Path, host: &str) -> PathBuf {
             && root.join("cli/tables/operations.toml").is_file()
         {
             let relative = app.strip_prefix(root).unwrap();
-            return root.join("target").join(host).join(relative).join("host");
+            let own = contract::variant().unwrap_or_default();
+            return root
+                .join("target")
+                .join(host)
+                .join(relative)
+                .join(own)
+                .join("host");
         }
     }
-    app.join(".exact").join(host)
+    app.join(".exact").join(contract::for_variant(host))
 }
 
 fn run_id() -> String {
@@ -1335,7 +1335,10 @@ fn launch_refusal(app: &Path, error: exact_apple_tool::Failure) -> Diagnostic {
                 ));
         }
     };
-    let output = format!(".exact/build/ios/simulator/{bundle}");
+    let output = format!(
+        ".exact/build/{}/simulator/{bundle}",
+        contract::for_variant("ios")
+    );
     let mut guidance = String::from(
         "The prebuilt iOS development host cannot load this provider. With Xcode and one booted simulator, run these commands in order from the app directory.",
     );
@@ -1362,7 +1365,8 @@ fn launch_refusal(app: &Path, error: exact_apple_tool::Failure) -> Diagnostic {
 }
 
 fn stamped_bundle_id(app: &Path) -> Option<String> {
-    let value: Value = serde_json::from_slice(&fs::read(app.join("app.json")).ok()?).ok()?;
+    let mut value: Value = serde_json::from_slice(&fs::read(app.join("app.json")).ok()?).ok()?;
+    contract::apply_variant(&mut value).ok()?;
     let id = value
         .pointer("/app/id")
         .or_else(|| value.get("id"))?

@@ -253,7 +253,7 @@ pub(crate) fn cold_rows(plan: &Plan, census: &crate::census::Census) -> bool {
         && !crate::mode::retained(plan)
         && !plan.facts.drawings.enabled()
         && !plan.facts.worlds.reads_records()
-        && !plan.facts.modules.enabled()
+        && !plan.facts.modules.has_views()
         && !plan.facts.motion.enabled()
         && !plan.facts.media.enabled()
 }
@@ -261,7 +261,8 @@ pub(crate) fn cold_rows(plan: &Plan, census: &crate::census::Census) -> bool {
 /// The transactional cold patch skips binding the original readers and references.
 pub(crate) fn cold_patch_eligible(plan: &Plan, census: &crate::census::Census) -> bool {
     let facts = &plan.facts;
-    (facts.tx_split || !census.split_regions && fast_scopes(plan))
+    !facts.modules.enabled()
+        && (facts.tx_split || !census.split_regions && fast_scopes(plan))
         && (census.literal_regions || facts.cold_region.as_ref().is_none_or(|cold| !cold.has_url))
         && !crate::projection::nodes::scoped_ids(plan)
         && !crate::web_persist::has_persisted_slots(plan)
@@ -863,7 +864,7 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
     if places {
         let node =
             crate::routes::select_template(route_scroll::SCROLL_NODE, "frame-record", frames);
-        let nodes = route_scroll::capture_nodes(plan, &boxes, "routeScrollers()", &node, false);
+        let (nodes, _) = route_scroll::capture_nodes(plan, &boxes, None, &node, false);
         tail_part +=
             &format!(",scroll:{{visit:routeTop()[0],window:[scrollX,scrollY],nodes:{nodes}}}");
     }

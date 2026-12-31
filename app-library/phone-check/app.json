@@ -1,7 +1,7 @@
 {
   "name": "Phone Check",
   "app": {
-    "id": "dev.exact.phonecheck",
+    "id": "dev.exact.appcode",
     "name": "Phone Check"
   },
   "apple": {

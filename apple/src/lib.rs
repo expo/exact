@@ -860,6 +860,8 @@ macro_rules! session_entries {
             /// width for infinity. NaN before the session shows content.
             #[cfg(not(exact_apple_canvas))]
             exact_session_measure(width: f32) -> f32 => "measure", measure(width);
+            /// The reading of the lent clock where the session reads zero.
+            exact_session_clock_origin() -> f64 => "clock_origin", uptime_at_zero();
             /// The posted turn is separate from the control's action.
             exact_session_run() -> bool => "run", run();
             /// Call before the first development drive.

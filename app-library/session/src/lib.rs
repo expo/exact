@@ -478,16 +478,16 @@ impl<Cap> Libraries<Cap> {
         }
     }
 
-    /// Looks up the capability of an active call by its carrier call id.
-    pub fn cap_for_call(&self, call_id: u64) -> Option<&Cap> {
+    /// Looks up the capability of an active call by its owning library index and carrier call id.
+    pub fn cap_for_call(&self, owner: usize, call_id: u64) -> Option<&Cap> {
         self.asked
             .values()
-            .find_map(|(_, id, cap)| (*id == call_id).then_some(cap))
+            .find_map(|(lib, id, cap)| (*lib == owner && *id == call_id).then_some(cap))
     }
 
-    /// Active carrier call ids across all opened libraries.
-    pub fn iter_active_call_ids(&self) -> impl Iterator<Item = u64> + '_ {
-        self.asked.values().map(|(_, id, _)| *id)
+    /// Active `(owner, call_id)` pairs across all opened libraries.
+    pub fn iter_active_call_ids(&self) -> impl Iterator<Item = (usize, u64)> + '_ {
+        self.asked.values().map(|(lib, id, _)| (*lib, *id))
     }
 
     pub fn idle(&self) -> bool {
