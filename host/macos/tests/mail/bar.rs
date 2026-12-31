@@ -323,3 +323,41 @@ fn the_default_set_is_the_toolbar_that_a_reset_leaves() {
         include_str!("ToolbarDefaultsWindow.swift"),
     );
 }
+
+#[test]
+#[ignore = "changes the toolbar display mode and reopens the AppKit window"]
+fn toolbar_labels_follow_the_saved_choice() {
+    let home = exercise_list_fixture(
+        true,
+        "ToolbarLabels",
+        r#"routes nav:
+  home "/"
+  detail "/detail"
+component App:
+  state mode = "pending"
+  action report(value: string):
+    mode = value
+  action next:
+    nav = push(nav, "/detail")
+  view:
+    main navigationKey=`${top(nav).id}`:
+      row role="toolbar" toolbarPlacement="window" id="study" value="both" change=report:
+        button id="archive" press=next:
+          image "symbol:sf/archivebox" width=18 height=18
+          text "Archive"
+        button "Review" id="review" press=next
+      text mode testId="mode"
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header:
+            h2 e.name
+          button "Detail" press=next testId="next"
+"#,
+        include_str!("ToolbarLabelsWindow.swift"),
+    );
+    super::run_window(
+        &home,
+        "ListToolbarLabels",
+        ["--exact-background", "--restored"],
+    );
+}

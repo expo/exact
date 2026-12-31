@@ -656,6 +656,10 @@ selection_flags! {
         indicator_flash: true from exact_core_plan::calls_command(plan, "flashScrollIndicators"),
         reveal: true from exact_core_link::plan_uses_element_scroll(plan)
             || exact_core_plan::lists::uses_selection(plan),
+        toolbar_changes: true [shown] derived(base.archive_plan.bar_placement
+            && plan.nodes.iter().any(|node| exact_core_plan::handles(plan, &node, Change)
+                && exact_core_plan::node_bindings(plan, &node).any(|b|
+                    b.is_prop(PropId::ToolbarPlacement) && b.direct_text(plan) == Some("window")))),
         window_commands: true from exact_core_link::plan_uses_window_commands(plan),
         page_zoom: true from uses_page_zoom(plan),
         nav_chrome: true [hint] => "macosHasNavChrome" from selection::navigation_controls(plan)

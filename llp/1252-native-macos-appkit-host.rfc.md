@@ -233,6 +233,15 @@ menu and Share anchor as a header action. With both text and an `aria-label`,
 the text names the palette and overflow entries and the label names the
 button for VoiceOver.
 
+On that row, a literal `value` sets the initial display mode to `"icons"`,
+`"labels"` or `"both"`. Without it the toolbar keeps its usual appearance.
+Apply the initial mode before attaching the toolbar so AppKit can restore
+the person's choice. The row's `change` handler receives the restored mode
+and subsequent choices. Observe the saved toolbar once per row generation
+so opening a page with its own controls preserves the binding.
+`mail::bar::toolbar_labels_follow_the_saved_choice` checks the mode in the
+window and in Contract on first launch, after a push and after relaunch.
+
 AppKit mirrors edits by index across toolbars with the same identifier.
 Only window commands belong in that toolbar. A window with Back, search,
 header actions or sidebar controls presents them alongside the commands in a

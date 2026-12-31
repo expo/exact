@@ -554,6 +554,16 @@ component App:
             "{errors:?}"
         );
     }
+    for mode in ["both", "labels", "icons", "unknown"] {
+        let source = view.replace("id=\"mail\"", &format!(r#"id="mail" value="{mode}""#));
+        std::fs::write(&path, source).unwrap();
+        if mode == "unknown" {
+            let errors = check("macos").err().expect("unknown toolbar mode");
+            assert!(errors.iter().any(|e| e.message.contains("icons")));
+        } else {
+            check("macos").unwrap();
+        }
+    }
     let chosen = view.replace(
         r#"toolbarPlacement="window""#,
         r#"toolbarPlacement=(page.platform == "macos" ? "window" : "")"#,

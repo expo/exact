@@ -98,6 +98,11 @@ pub(crate) fn emit_toolbar_links(selected: &SelectedPlan, swift: &mut String) {
         include_str!("../swift/NavigationCover.swift"),
         optional(selected.clear_bars, include_str!("../swift/ClearToolbar.swift")),
         optional(selected.fullscreen_toolbar, include_str!("../swift/FullscreenToolbar.swift")),
+        optional(selected.archive_plan.bar_placement, if selected.toolbar_changes {
+            include_str!("../swift/ToolbarDisplay.swift")
+        } else {
+            "typealias MacToolbarDisplay = NSToolbar\n"
+        }),
         optional(selected.archive_plan.bar_placement, include_str!("../swift/WindowToolbar.swift")),
         optional(!search, "@inline(__always) func macToolbarSearch(_: SessionView, _: Snapshot, _: NSWindow, _: MacToolbarHost, _: Set<UInt32>, _: [MacToolbarHost.Action]) -> NSToolbarItem? { nil }\n"),
         if selected.navigation_scroll && !selected.origin {
@@ -202,8 +207,11 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
       guard let name = parts.next(), let group = parts.next(), let command = parts.next() else { return nil }
       let identifier = "exact.window.\(group)"
       if th.savedToolbar.identifier != identifier {
-        th.toolbar = MacSavedToolbar(identifier: identifier)
+        th.toolbar = MacSavedToolbar(identifier: identifier, flags: row.flags)
       }
+"#),
+        optional(selected.toolbar_changes, "      (th.savedToolbar as? MacSavedToolbar)?.reportChanges(row.header, snapshot)\n"),
+        optional(selected.archive_plan.bar_placement, r#"
       if let bar = th.toolbar as? MacSavedToolbar, bar.delegate == nil {
         while let id = parts.next() { bar.defaults.append(.init("exact.command.\(id)")) }
       }
