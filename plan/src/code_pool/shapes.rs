@@ -340,6 +340,7 @@ impl Shapes {
     /// The shape of the body at `code`, and the instructions that `code` changes, one after
     /// another with a `Return`. With a valid shape these decide whether the body is valid. None
     /// for any other body, and for one whose instructions have to be read in order.
+    #[cfg(not(exact_text_root))]
     pub(super) fn changed<'a>(
         &'a self,
         code: Code,

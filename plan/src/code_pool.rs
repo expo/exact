@@ -298,7 +298,7 @@ impl<'a> CodeReader<'a> {
     }
 
     /// See [`Shapes::changed`].
-    #[cfg(not(exact_flat_code))]
+    #[cfg(not(any(exact_flat_code, exact_text_root)))]
     pub(crate) fn changed(&mut self, c: Code) -> Option<(Code, Vec<u8>)> {
         match self {
             Self::Shaped(shapes, read) => shapes.changed(c, |c| read.get(c)),
