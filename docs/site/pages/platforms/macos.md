@@ -698,7 +698,7 @@ Separate the steps with `;`. The pages of other tabs and the pages under the top
 | `bench-press:<testId>:<count>` | Presses it 1 to 5000 times and times each press. |
 | `wait:<milliseconds>` | Waits for that long. |
 | `wait-for:<testId>:<milliseconds>` | Waits until the element is in sight, for 1 to 60000 milliseconds at most. |
-| `type:<testId>:<text>` | Replaces the text of a field that a person can edit. The text cannot contain `;`. |
+| `type:<testId>:<text>` | Replaces the text of a field that a person can edit. `maxlength` cuts the text, as it cuts a paste. The text cannot contain `;`. |
 | `submit:<testId>` | Submits a field, as Enter does. |
 | `focus:<testId>`, `blur:<testId>` | Moves the focus to the element, or away from the element that has it. |
 | `select:<testId>:<value>`, `range:<testId>:<number>`, `toggle:<testId>` | Changes a menu of options, a slider, or a checkbox or switch. |
