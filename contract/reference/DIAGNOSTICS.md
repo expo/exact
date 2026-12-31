@@ -5836,6 +5836,28 @@ component Item(id: number):
 3:3 [route-param-type] `Item` takes `id: number`, but `:id` on route `item` is a `string`: write `:id: uint`, or declare `id: string`
 ```
 
+### `route-param-value`
+
+```contract
+enum Locale = Ja | Fr
+routes nav:
+  home "/"
+  help "/:lang: Locale/help" Help
+component App:
+  view:
+    main:
+      link(href=path("help", "De")):
+        text "Help"
+      outlet
+component Help(lang: string):
+  view:
+    text(lang)
+```
+
+```text
+8:30 [route-param-value] `path("help", ...)` parameter `:lang` expects a variant of `Locale` (Ja, Fr), given "De"
+```
+
 ### `route-parent-param`
 
 ```contract

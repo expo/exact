@@ -2,6 +2,7 @@
 //! it, and a query default against its parameter's type (LLP 1212 D2).
 
 use super::diagnostics::App as TempApp;
+use crate::exact_runner::{DataError, DataSource, Kernel, Runner, Value};
 use exact_plan::Opcode;
 use std::path::Path;
 
@@ -522,19 +523,24 @@ component App:
     }
 }
 
+struct NoData;
+
+impl DataSource for NoData {
+    fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
+        Err(DataError::UnknownSource(source.into()))
+    }
+}
+
+fn boot(plan: exact_plan::Plan) -> Runner<NoData> {
+    let kernel = Kernel::with_monospace();
+    Runner::boot(plan, NoData, kernel, Default::default(), "/").unwrap()
+}
+
 /// `path()` accepts declared unit enum values, checks string literals against the
 /// enum's variants at compile time, and keeps runtime validation for dynamic strings.
 #[test]
 fn path_checks_enum_literals_and_keeps_dynamic_checks_at_navigation() {
-    use crate::exact_runner::{DataError, DataSource, Kernel, Runner, Value};
     use exact_kernel_style::PropId;
-
-    struct NoData;
-    impl DataSource for NoData {
-        fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
-            Err(DataError::UnknownSource(source.into()))
-        }
-    }
 
     let program = |extra_action: &str| {
         format!(
@@ -577,31 +583,25 @@ component NotFound:
         )
     };
 
-    for (call, expects) in [
-        (r#"path("help", "De")"#, "\"De\""),
-        (r#"path("help", Locale.Ja, alt="De")"#, "\"De\""),
-        (r#"path("help", `De`)"#, "\"De\""),
-        (r#"path("help", Other.De)"#, "given `Other`"),
-        (r#"path("help", other)"#, "given `Other`"),
-        (r#"path("help", Locale.Ja, alt=Other.De)"#, "given `Other`"),
+    let unknown = ("route-param-value", "`Locale` (Ja, Fr), given \"De\"");
+    let mistyped = ("type-argument", "given `Other`");
+    for (call, (refusal, expects)) in [
+        (r#"path("help", "De")"#, unknown),
+        (r#"path("help", Locale.Ja, alt="De")"#, unknown),
+        (r#"path("help", `De`)"#, unknown),
+        (r#"path("help", Other.De)"#, mistyped),
+        (r#"path("help", other)"#, mistyped),
+        (r#"path("help", Locale.Ja, alt=Other.De)"#, mistyped),
     ] {
         let src = program(&format!("action bad:\n    nav = push(nav, {call})"));
         let all = refusals(&src);
         assert!(
-            matches!(all.as_slice(), [(id, msg)] if id == "type-argument" && msg.contains(expects)),
-            "{call}: expected type-argument containing {expects}, got {all:?}"
+            matches!(all.as_slice(), [(id, msg)] if id == refusal && msg.contains(expects)),
+            "{call}: expected {refusal} containing {expects}, got {all:?}"
         );
     }
 
-    let plan = contract::compile(&program("")).unwrap();
-    let mut r = Runner::boot(
-        plan,
-        NoData,
-        Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
+    let mut r = boot(contract::compile(&program("")).unwrap());
     let screen_text = |r: &Runner<NoData>| {
         let k = r.kernel();
         let keys = k.find_by_test_id("screen");
@@ -656,6 +656,8 @@ component App:
   state loc: Locale = Locale.Ja
   action open:
     nav = push(nav, path("help", {value}))
+  action french:
+    loc = Locale.Fr
   view:
     column:
       outlet
@@ -677,4 +679,63 @@ component Screen:
     };
     assert_eq!(tests("Locale.Fr"), 0);
     assert_eq!(tests("loc"), 1);
+    let mut r = boot(compile("loc").unwrap());
+    let refused = r.act("open", vec![]).unwrap_err();
+    assert!(refused.contains("PathParameter"), "{refused}");
+    r.act("french", vec![]).unwrap();
+    r.act("open", vec![]).unwrap();
+}
+
+/// Text written in `path()` is judged in the component that writes it. A prop is not constant
+/// there, so its default or argument can be a value that the component handles without `path()`.
+#[test]
+fn enum_route_text_is_judged_where_it_is_written() {
+    let program = |root: &str, link: &str| {
+        format!(
+            r#"enum Locale = Ja | Fr
+routes nav:
+  home "/" Screen
+  help "/:lang: Locale/help" ?alt: Locale = Ja Screen
+component App:
+  view:
+    column:
+      {root}
+      outlet
+component Go(lang: string = "any"):
+  view:
+    link(href={link}):
+      text "Help"
+component To(href: string):
+  view:
+    link(href=href):
+      text "Help"
+component Screen:
+  view:
+    text "Screen"
+"#
+        )
+    };
+    let guarded = r#"lang == "any" ? path("home") : path("help", lang)"#;
+    let query =
+        r#"lang == "any" ? path("help", Locale.Ja) : path("help", Locale.Ja, alt=`${lang}`)"#;
+    for link in [guarded, query] {
+        for root in ["Go()", r#"Go(lang="any")"#, r#"Go(lang="Fr")"#] {
+            let compiled = contract::compile(&program(root, link));
+            assert!(compiled.is_ok(), "{root}, {link}: {:?}", compiled.err());
+        }
+    }
+    for (root, link) in [
+        ("Go()", r#"path("help", "De")"#),
+        (r#"To(href=path("help", "De"))"#, guarded),
+        (
+            "link(href=path(\"help\", \"De\")):\n        text \"Help\"",
+            guarded,
+        ),
+    ] {
+        let all = refusals(&program(root, link));
+        assert!(
+            matches!(all.as_slice(), [(id, _)] if id == "route-param-value"),
+            "{root}, {link}: {all:?}"
+        );
+    }
 }
