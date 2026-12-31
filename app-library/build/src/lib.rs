@@ -45,9 +45,13 @@ mod random_tests;
 pub mod rust_naming;
 mod services;
 mod swift;
+#[cfg(test)]
+mod swift_android_tests;
+mod swift_cross;
 mod swift_pkg;
 #[cfg(test)]
 mod swift_pkg_tests;
+pub mod swift_sdk;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -85,6 +89,10 @@ pub use kotlin_maven::{cmp_maven_version, kotlin_manifest_placeholders};
 pub use laser::{find_laser, laser_types_source, REQUIRED_LASER_COMMIT, REQUIRED_LASER_SHORT};
 pub use services::{check_service_grants, services_need, ServicesNeed};
 pub use swift::swift_types_source;
+pub use swift_sdk::{
+    check_swift_android_tools, check_swift_wasm_tools, find_swift_android_sdk,
+    find_swift_org_toolchain, find_swift_wasm_sdk, REQUIRED_SWIFT_VERSION,
+};
 pub use zig::{find_zig, zig_types_source, REQUIRED_ZIG_VERSION};
 
 use oxc_allocator::Allocator;
@@ -1225,7 +1233,9 @@ impl Package<'_> {
                     self.check_blood(&source)?;
                 }
                 Language::Swift => {
-                    if cfg!(target_os = "macos") && apple_target(self.target).is_ok() {
+                    if self.target.contains("android")
+                        || (cfg!(target_os = "macos") && apple_target(self.target).is_ok())
+                    {
                         self.check_swift(&source, release)?;
                     }
                 }

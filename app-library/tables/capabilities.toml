@@ -1390,7 +1390,7 @@ hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.r
 macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::releases_link_rust_c_and_swift_with_grants_hide_other_names_and_open_cleanly"] }
 ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::ios_simulator_and_device_build_c_and_swift_with_minimum_os_checks"] }
 watchos = { status = "works", tests = ["apple/tool/src/build/watch_tests.rs::watch_accepts_compiled_app_code_with_http_grants_and_refuses_conflicts"] }
-android = { status = "gap", date = "2026-12-31", reason = "Android cannot build app.swift yet: the official Swift 6.4.4 Android SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc) and adds 8.31 MB stripped / 2.81 MB APK-deflated per ABI for the minimum Swift + Concurrency runtime alone (62.48 MB stripped / 22.89 MB deflated with Foundation and ICU). Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.ts on Android." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_swift_shared_library_for_android_exporting_only_exact_app_libraries", "android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "gap", date = "2026-12-31", reason = "The web cannot build app.swift yet: the official Swift 6.4.4 WebAssembly SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc), standard wasm32-unknown-wasip1 links 11 MB libswiftCore.a plus 1.1 MB libswift_Concurrency.a and 3.9 MB libc/libc++, and Embedded Swift forbids untyped throws and existential protocols used by ExactApp. Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on the web." }
 linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.swift yet: Linux ships no system Swift runtime, so standalone releases must bundle Swift runtime libraries (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
 windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.swift yet: Windows ships no system Swift runtime, so standalone releases must bundle Swift runtime DLLs (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
@@ -1491,7 +1491,7 @@ hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.r
 macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::releases_link_rust_c_and_swift_with_grants_hide_other_names_and_open_cleanly"] }
 ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::ios_simulator_and_device_build_c_and_swift_with_minimum_os_checks"] }
 watchos = { status = "works", tests = ["apple/tool/src/build/watch_tests.rs::watch_accepts_compiled_app_code_with_http_grants_and_refuses_conflicts"] }
-android = { status = "gap", date = "2026-12-31", reason = "Android cannot build app.swift yet: the official Swift 6.4.4 Android SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc) and adds 8.31 MB stripped / 2.81 MB APK-deflated per ABI for the minimum Swift + Concurrency runtime alone (62.48 MB stripped / 22.89 MB deflated with Foundation and ICU). Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.ts on Android." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "gap", date = "2026-12-31", reason = "The web cannot build app.swift yet: the official Swift 6.4.4 WebAssembly SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc), standard wasm32-unknown-wasip1 links 11 MB libswiftCore.a plus 1.1 MB libswift_Concurrency.a and 3.9 MB libc/libc++, and Embedded Swift forbids untyped throws and existential protocols used by ExactApp. Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on the web." }
 linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.swift yet: Linux ships no system Swift runtime, so standalone releases must bundle Swift runtime libraries (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
 windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.swift yet: Windows ships no system Swift runtime, so standalone releases must bundle Swift runtime DLLs (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
@@ -1592,7 +1592,7 @@ hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.r
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_reply_runs_one_of_the_calls_that_wait"] }
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_reply_runs_one_of_the_calls_that_wait"] }
 watchos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_reply_runs_one_of_the_calls_that_wait"] }
-android = { status = "gap", date = "2026-12-31", reason = "Android cannot build app.swift yet: the official Swift 6.4.4 Android SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc) and adds 8.31 MB stripped / 2.81 MB APK-deflated per ABI for the minimum Swift + Concurrency runtime alone (62.48 MB stripped / 22.89 MB deflated with Foundation and ICU). Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.ts on Android." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "gap", date = "2026-12-31", reason = "The web cannot build app.swift yet: the official Swift 6.4.4 WebAssembly SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc), standard wasm32-unknown-wasip1 links 11 MB libswiftCore.a plus 1.1 MB libswift_Concurrency.a and 3.9 MB libc/libc++, and Embedded Swift forbids untyped throws and existential protocols used by ExactApp. Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on the web." }
 linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.swift yet: Linux ships no system Swift runtime, so standalone releases must bundle Swift runtime libraries (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
 windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.swift yet: Windows ships no system Swift runtime, so standalone releases must bundle Swift runtime DLLs (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
@@ -1705,7 +1705,7 @@ hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.r
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_dropped_call_sends_no_more_of_its_requests"] }
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_dropped_call_sends_no_more_of_its_requests"] }
 watchos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_dropped_call_sends_no_more_of_its_requests"] }
-android = { status = "gap", date = "2026-12-31", reason = "Android cannot build app.swift yet: the official Swift 6.4.4 Android SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc) and adds 8.31 MB stripped / 2.81 MB APK-deflated per ABI for the minimum Swift + Concurrency runtime alone (62.48 MB stripped / 22.89 MB deflated with Foundation and ICU). Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.ts on Android." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "gap", date = "2026-12-31", reason = "The web cannot build app.swift yet: the official Swift 6.4.4 WebAssembly SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc), standard wasm32-unknown-wasip1 links 11 MB libswiftCore.a plus 1.1 MB libswift_Concurrency.a and 3.9 MB libc/libc++, and Embedded Swift forbids untyped throws and existential protocols used by ExactApp. Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on the web." }
 linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.swift yet: Linux ships no system Swift runtime, so standalone releases must bundle Swift runtime libraries (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
 windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.swift yet: Windows ships no system Swift runtime, so standalone releases must bundle Swift runtime DLLs (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
@@ -1810,7 +1810,7 @@ hostless = { status = "works", tests = ["app-library/build/src/typed_swift_tests
 macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::releases_link_rust_c_and_swift_with_grants_hide_other_names_and_open_cleanly"] }
 ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::ios_simulator_and_device_build_c_and_swift_with_minimum_os_checks"] }
 watchos = { status = "refused", sentence = "The watch entry cannot run app.ts; direct functions require app.ts." }
-android = { status = "gap", date = "2026-12-31", reason = "Android cannot build app.swift yet: the official Swift 6.4.4 Android SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc) and adds 8.31 MB stripped / 2.81 MB APK-deflated per ABI for the minimum Swift + Concurrency runtime alone (62.48 MB stripped / 22.89 MB deflated with Foundation and ICU). Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.ts on Android." }
+android = { status = "works", tests = ["android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "gap", date = "2026-12-31", reason = "The web cannot build app.swift yet: the official Swift 6.4.4 WebAssembly SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc), standard wasm32-unknown-wasip1 links 11 MB libswiftCore.a plus 1.1 MB libswift_Concurrency.a and 3.9 MB libc/libc++, and Embedded Swift forbids untyped throws and existential protocols used by ExactApp. Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on the web." }
 linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.swift yet: Linux ships no system Swift runtime, so standalone releases must bundle Swift runtime libraries (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
 windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.swift yet: Windows ships no system Swift runtime, so standalone releases must bundle Swift runtime DLLs (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
@@ -1919,7 +1919,7 @@ hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.r
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_table_that_is_kept_twice_stays_until_both_are_released", "app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_table_that_is_kept_twice_stays_until_both_are_released", "app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
 watchos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_table_that_is_kept_twice_stays_until_both_are_released"] }
-android = { status = "gap", date = "2026-12-31", reason = "Android cannot build app.swift yet: the official Swift 6.4.4 Android SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc) and adds 8.31 MB stripped / 2.81 MB APK-deflated per ABI for the minimum Swift + Concurrency runtime alone (62.48 MB stripped / 22.89 MB deflated with Foundation and ICU). Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.ts on Android." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "gap", date = "2026-12-31", reason = "The web cannot build app.swift yet: the official Swift 6.4.4 WebAssembly SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc), standard wasm32-unknown-wasip1 links 11 MB libswiftCore.a plus 1.1 MB libswift_Concurrency.a and 3.9 MB libc/libc++, and Embedded Swift forbids untyped throws and existential protocols used by ExactApp. Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on the web." }
 linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.swift yet: Linux ships no system Swift runtime, so standalone releases must bundle Swift runtime libraries (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
 windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.swift yet: Windows ships no system Swift runtime, so standalone releases must bundle Swift runtime DLLs (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
@@ -2020,7 +2020,7 @@ hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.r
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_table_that_is_kept_twice_stays_until_both_are_released"] }
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_table_that_is_kept_twice_stays_until_both_are_released"] }
 watchos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_table_that_is_kept_twice_stays_until_both_are_released"] }
-android = { status = "gap", date = "2026-12-31", reason = "Android cannot build app.swift yet: the official Swift 6.4.4 Android SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc) and adds 8.31 MB stripped / 2.81 MB APK-deflated per ABI for the minimum Swift + Concurrency runtime alone (62.48 MB stripped / 22.89 MB deflated with Foundation and ICU). Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.ts on Android." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "gap", date = "2026-12-31", reason = "The web cannot build app.swift yet: the official Swift 6.4.4 WebAssembly SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc), standard wasm32-unknown-wasip1 links 11 MB libswiftCore.a plus 1.1 MB libswift_Concurrency.a and 3.9 MB libc/libc++, and Embedded Swift forbids untyped throws and existential protocols used by ExactApp. Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on the web." }
 linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.swift yet: Linux ships no system Swift runtime, so standalone releases must bundle Swift runtime libraries (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
 windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.swift yet: Windows ships no system Swift runtime, so standalone releases must bundle Swift runtime DLLs (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
@@ -2125,7 +2125,7 @@ hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.r
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::native_batches_and_kept_tables_have_no_16_mib_or_256_mib_cap"] }
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::native_batches_and_kept_tables_have_no_16_mib_or_256_mib_cap"] }
 watchos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::native_batches_and_kept_tables_have_no_16_mib_or_256_mib_cap"] }
-android = { status = "gap", date = "2026-12-31", reason = "Android cannot build app.swift yet: the official Swift 6.4.4 Android SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc) and adds 8.31 MB stripped / 2.81 MB APK-deflated per ABI for the minimum Swift + Concurrency runtime alone (62.48 MB stripped / 22.89 MB deflated with Foundation and ICU). Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.ts on Android." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "gap", date = "2026-12-31", reason = "The web cannot build app.swift yet: the official Swift 6.4.4 WebAssembly SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc), standard wasm32-unknown-wasip1 links 11 MB libswiftCore.a plus 1.1 MB libswift_Concurrency.a and 3.9 MB libc/libc++, and Embedded Swift forbids untyped throws and existential protocols used by ExactApp. Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on the web." }
 linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.swift yet: Linux ships no system Swift runtime, so standalone releases must bundle Swift runtime libraries (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
 windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.swift yet: Windows ships no system Swift runtime, so standalone releases must bundle Swift runtime DLLs (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
@@ -2230,7 +2230,7 @@ hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::swift_apple_host_services_timers_life_secrets_files_blocking_and_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::swift_apple_host_services_timers_life_secrets_files_blocking_and_background"] }
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
-android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
@@ -2331,7 +2331,7 @@ hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::swift_apple_host_services_timers_life_secrets_files_blocking_and_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::swift_apple_host_services_timers_life_secrets_files_blocking_and_background"] }
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
-android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
@@ -2440,7 +2440,7 @@ hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::swift_apple_host_services_timers_life_secrets_files_blocking_and_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::swift_apple_host_services_timers_life_secrets_files_blocking_and_background"] }
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
-android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
@@ -2549,7 +2549,7 @@ hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::swift_apple_host_services_timers_life_secrets_files_blocking_and_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::swift_apple_host_services_timers_life_secrets_files_blocking_and_background"] }
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
-android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
@@ -2654,7 +2654,7 @@ hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::swift_apple_host_services_timers_life_secrets_files_blocking_and_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::swift_apple_host_services_timers_life_secrets_files_blocking_and_background"] }
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
-android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
@@ -2759,7 +2759,7 @@ hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5b_websocket_http_stream_upload_file_and_transfer", "apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5b_websocket_http_stream_upload_file_and_transfer", "apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for streaming HTTP replies are not wired yet." }
-android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
@@ -2868,7 +2868,7 @@ hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5b_websocket_http_stream_upload_file_and_transfer", "apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5b_websocket_http_stream_upload_file_and_transfer", "apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for streaming uploads and file transfers are not wired yet." }
-android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
@@ -2981,7 +2981,7 @@ hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5b_websocket_http_stream_upload_file_and_transfer", "apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5b_websocket_http_stream_upload_file_and_transfer", "apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for background HTTP transfers are not wired yet." }
-android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
@@ -3090,7 +3090,7 @@ hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5b_websocket_http_stream_upload_file_and_transfer", "apple/src/library_sockets_tests.rs::live_url_session_websockets_verify_headers_subprotocols_messages_pings_close_backpressure_and_100_sockets"] }
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5b_websocket_http_stream_upload_file_and_transfer", "apple/src/library_sockets_tests.rs::live_url_session_websockets_verify_headers_subprotocols_messages_pings_close_backpressure_and_100_sockets"] }
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for WebSockets are not wired yet." }
-android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
@@ -3195,7 +3195,7 @@ hostless = { status = "works" }
 macos = { status = "works", tests = ["cli/tests/app_code_swift_kotlin.rs::swift_and_kotlin_suite_rows_pass_hostless_and_web"] }
 ios = { status = "works", tests = ["cli/tests/app_code_swift_kotlin.rs::swift_and_kotlin_suite_rows_pass_hostless_and_web"] }
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for raw TCP and UDP sockets are not wired yet." }
-android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
@@ -3296,7 +3296,7 @@ hostless = { status = "works" }
 macos = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift beside Contract collections on macOS." }
 ios = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift beside Contract collections on iOS." }
 watchos = { status = "refused", sentence = "Apple Watch entries do not support Contract collections." }
-android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build"] }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
@@ -3397,7 +3397,7 @@ hostless = { status = "refused", sentence = "Hostless exact test runs without a 
 macos = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift beside canvases and worlds on macOS." }
 ios = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift beside canvases and worlds on iOS." }
 watchos = { status = "refused", sentence = "Apple Watch entries do not support custom canvas surfaces." }
-android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+android = { status = "gap", date = "2026-12-31", reason = "Swift lane verifies app.swift beside canvases and surfaces on Android." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
@@ -3502,7 +3502,7 @@ hostless = { status = "refused", sentence = "Hostless exact test does not run si
 macos = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift with delivery.json signed updates on macOS." }
 ios = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift with delivery.json signed updates on iOS." }
 watchos = { status = "refused", sentence = "Apple Watch entries do not support signed over-the-air updates." }
-android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+android = { status = "gap", date = "2026-12-31", reason = "Swift lane verifies app.swift with delivery.json signed updates on Android." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
@@ -3603,7 +3603,7 @@ hostless = { status = "refused", sentence = "Hostless exact test does not schedu
 macos = { status = "refused", sentence = "macOS does not declare iOS BGTaskScheduler background_tasks." }
 ios = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift with background_tasks and live activity press handlers on iOS." }
 watchos = { status = "refused", sentence = "Apple Watch entries do not declare iOS BGTaskScheduler background_tasks." }
-android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+android = { status = "refused", sentence = "Android does not declare iOS BGTaskScheduler background_tasks." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
@@ -3704,7 +3704,7 @@ hostless = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies 
 macos = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift beside modules and host.macos.store on macOS." }
 ios = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift beside modules and Rust query crates on iOS." }
 watchos = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift beside modules on watchOS." }
-android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+android = { status = "gap", date = "2026-12-31", reason = "Swift lane verifies app.swift beside native modules and Rust query crates on Android." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
@@ -3805,7 +3805,7 @@ hostless = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies 
 macos = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift beside dataActor in app.ts on macOS." }
 ios = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift beside dataActor in app.ts on iOS." }
 watchos = { status = "refused", sentence = "Apple Watch entries do not support dataActor." }
-android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+android = { status = "refused", sentence = "Android does not support dataActor." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
@@ -3906,7 +3906,7 @@ hostless = { status = "refused", sentence = "render=build static HTML rendering 
 macos = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
 ios = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
 watchos = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
-android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+android = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
@@ -4007,7 +4007,7 @@ hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5c_packages_platform_cancel_streams_and_refresh", "apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5c_packages_platform_cancel_streams_and_refresh", "apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
 watchos = { status = "gap", date = "2026-12-31", reason = "watchOS device package dispatch for compiled app code is not wired yet." }
-android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "app-library/build/src/swift_android_tests.rs::swift_android_local_package_swift_and_cxx_and_armv7", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
@@ -4112,7 +4112,7 @@ hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.r
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::swift_platform_main_thread_borrows_host_handles_on_main_thread"] }
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::swift_platform_main_thread_borrows_host_handles_on_main_thread"] }
 watchos = { status = "gap", date = "2026-12-31", reason = "watchOS platform handles for compiled app code are not wired yet." }
-android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
@@ -4213,7 +4213,7 @@ hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5c_packages_platform_cancel_streams_and_refresh", "apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5c_packages_platform_cancel_streams_and_refresh", "apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
 watchos = { status = "gap", date = "2026-12-31", reason = "watchOS compiled streams are not wired yet." }
-android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
@@ -4314,7 +4314,7 @@ hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5c_packages_platform_cancel_streams_and_refresh", "apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5c_packages_platform_cancel_streams_and_refresh", "apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
 watchos = { status = "gap", date = "2026-12-31", reason = "watchOS resource refresh for compiled app code is not wired yet." }
-android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }

@@ -1,5 +1,5 @@
 //! The shared library tests plus Swift-specific executor, codec, and limit tests (LLP 1279).
-#![cfg(target_vendor = "apple")]
+#![cfg(exact_swift_fixture)]
 
 use exact_js_value::slab::{encode_rows, ColumnKind, SlabLayout, StringOffsetUnit};
 use exact_library_abi as abi;

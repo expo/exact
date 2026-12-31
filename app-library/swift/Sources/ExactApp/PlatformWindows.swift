@@ -55,15 +55,18 @@
     }
   }
 
-  internal final class ExactLockedBox<Value>: @unchecked Sendable {
+  @_spi(ExactTesting)
+  public final class ExactLockedBox<Value>: @unchecked Sendable {
     private let mutex = ExactMutex()
     private var value: Value
 
-    init(_ initial: Value) {
+    @_spi(ExactTesting)
+    public init(_ initial: Value) {
       self.value = initial
     }
 
-    func withLock<T>(_ body: (inout Value) throws -> T) rethrows -> T {
+    @_spi(ExactTesting)
+    public func withLock<T>(_ body: (inout Value) throws -> T) rethrows -> T {
       try mutex.withLock { try body(&value) }
     }
   }
@@ -88,7 +91,8 @@
     return 0
   }
 
-  internal func exactCurrentThreadID() -> UInt64 {
+  @_spi(ExactTesting)
+  public func exactCurrentThreadID() -> UInt64 {
     UInt64(GetCurrentThreadId())
   }
 

@@ -91,12 +91,20 @@ pub(crate) fn render_swift_generated(
     app: &Path,
     plans: &ContractPlans,
 ) -> Result<(String, String, Option<String>), String> {
+    render_swift_generated_for(app, plans, "aarch64-apple-darwin")
+}
+
+pub(crate) fn render_swift_generated_for(
+    app: &Path,
+    plans: &ContractPlans,
+    target: &str,
+) -> Result<(String, String, Option<String>), String> {
     let swift_path = app.join(Language::Swift.file_name());
     let text =
         fs::read_to_string(&swift_path).map_err(|e| format!("{}: {e}", swift_path.display()))?;
     let mut decl = direct_swift::parse_swift_export_header(&text)?;
     let shapes = direct::contract_shapes(app)?;
-    let cfg = swift_pkg::load_swift_config(app, "aarch64-apple-darwin")?;
+    let cfg = swift_pkg::load_swift_config(app, target)?;
     let sources = collect_swift_sources(app, &swift_path, &cfg)?;
     let mut combined = text;
     for extra in sources.iter().skip(1) {
@@ -136,6 +144,9 @@ pub fn swift_types_source(app: &Path, plans: &ContractPlans) -> Result<String, S
 
 impl Package<'_> {
     pub(crate) fn check_swift(&self, source: &Path, release: bool) -> Result<(), String> {
+        if self.target.contains("android") {
+            return self.check_swift_android(source, release);
+        }
         let plans = self.plans.ok_or_else(|| {
             "app.swift requires compiled Contract plans for ExactTypes.".to_owned()
         })?;
@@ -228,6 +239,9 @@ impl Package<'_> {
     }
 
     pub(crate) fn build_swift(&self, release: bool, source: &Path) -> Result<Built, String> {
+        if self.target.contains("android") {
+            return self.build_swift_android(release, source);
+        }
         let plans = self.plans.ok_or_else(|| {
             "app.swift requires compiled Contract plans for ExactTypes.".to_owned()
         })?;
