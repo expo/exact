@@ -315,6 +315,14 @@ pub fn plan_uses_entry_keyframes(p: &Plan) -> bool {
     active_bindings(p, &[StyleId::Animation]).next().is_some()
 }
 
+/// Only a player that can receive a start needs the session clock.
+pub fn plan_uses_animation_start(p: &Plan) -> bool {
+    plan_uses_entry_keyframes(p)
+        && p.bindings
+            .iter()
+            .any(|b| has_style_value(p, &b, &[StyleId::AnimationStartTime]))
+}
+
 /// Whether an animation can follow a drag instead of the clock. A name that nothing declares
 /// counts, because only the code for drags keeps its animation still.
 pub fn plan_uses_drag_timelines(p: &Plan) -> bool {

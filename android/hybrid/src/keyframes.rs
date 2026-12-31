@@ -150,6 +150,17 @@ impl crate::gestures::HybridGestureSession {
     /// endless one never starts. What a drag moves still follows the finger. Returns whether the
     /// list follows a drag, or `None` for a wire or a list that is not valid.
     pub fn play_keyframes(&mut self, node: u64, wire: &str, now: f64, still: bool) -> Option<bool> {
+        #[cfg(any(test, exact_android_animation_start))]
+        let (start, wire) = if let Some(row) = wire.strip_prefix('@') {
+            let (start, rest) = row.split_once(':')?;
+            let (age, wire) = rest.split_once(':')?;
+            (
+                Some((start.parse::<i32>().ok()?, age.parse::<i32>().ok()?)),
+                wire,
+            )
+        } else {
+            (None, wire)
+        };
         let motion = if wire.is_empty() {
             None
         } else {
@@ -194,6 +205,8 @@ impl crate::gestures::HybridGestureSession {
             list.0.push(anim);
         }
         self.set_animations(node, &list, now).then_some(())?;
+        #[cfg(any(test, exact_android_animation_start))]
+        self.sync_start(node, start.filter(|_| !still && !follows));
         #[cfg(any(test, exact_box_transforms))]
         if tracks.is_empty() {
             self.lists.remove(&node);

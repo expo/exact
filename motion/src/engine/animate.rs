@@ -222,6 +222,26 @@ impl Engine {
         Ok(())
     }
 
+    /// Place the list on a session clock. A paused play keeps its pose across
+    /// a clock correction, but a new take also moves paused plays.
+    pub fn seek_animations(&mut self, node: u64, elapsed: f64, restart: bool) {
+        let now = self.sample_time();
+        let Some(plays) = self.animations.get_mut(&node) else {
+            return;
+        };
+        for play in plays.iter_mut() {
+            if play.hold.is_some() && !restart {
+                continue;
+            }
+            play.start = now - elapsed;
+            play.pending = None;
+            play.hold = play.animation.paused.then_some(elapsed);
+        }
+        let mask = plays_mask(plays, false);
+        self.dirty_mask(node, mask);
+        self.schedule_animations(node);
+    }
+
     fn dirty_mask(&mut self, node: u64, mask: u32) {
         for property in properties_in_mask(mask) {
             self.dirty.insert((node, property));

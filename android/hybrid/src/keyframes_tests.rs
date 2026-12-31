@@ -708,3 +708,27 @@ component App:
         assert!(result.success());
     }
 }
+
+#[test]
+fn a_note_keeps_the_take_time() {
+    let mut session = rested();
+    let mut note = enter();
+    note.duration_ms = 1000.;
+    note.delay_ms = 0.;
+    let mut sample = |now: f64, elapsed: i32, paused: bool, fill: u8, start: u32| {
+        note.paused = paused;
+        note.fill_mode = fill;
+        let wire = encode_base64_wire(&[note.clone()], &[]).unwrap();
+        let wire = format!("@{start}:{elapsed}:{wire}");
+        assert_eq!(session.play_keyframes(BOX, &wire, now, false), Some(false));
+        shown(&mut session, now)
+    };
+    assert_eq!(sample(0., 300, false, 0, 1000).0[0], 30.);
+    let held = sample(0.1, 400, true, 0, 1000);
+    assert_eq!((held.0[0], held.1), (40., false));
+    assert_eq!(sample(0.2, 650, true, 0, 1000), held);
+    assert_eq!(sample(0.3, 750, false, 0, 1000).0[0], 75.);
+    assert_eq!(sample(0.4, -150, false, 0, 2000), (REST, true));
+    assert_eq!(sample(0.4, -150, false, 3, 2000).0[0], 0.);
+    assert_eq!(shown(&mut session, 0.85).0[0], 30.);
+}

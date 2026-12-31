@@ -820,8 +820,9 @@ component App:
         assert_eq!(lookup("style.max_text_size").is_some(), apple);
         assert!(apple || expected.remove("style.max_text_size"));
         let start = "style.animation_start_time";
-        assert_eq!(lookup(start).is_some(), host == AdmissionHost::UIKit);
-        assert!(host == AdmissionHost::UIKit || expected.remove(start));
+        let timed = matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas);
+        assert_eq!(lookup(start).is_some(), timed);
+        assert!(timed || expected.remove(start));
         for key in [
             "style.content_transition",
             "style.font_variant_caps",

@@ -66,6 +66,8 @@ pub const PRESS_WAITS: u32 = 1 << 3;
 pub struct HybridGestureSession {
     #[cfg(any(test, exact_list_transitions))]
     transitions: std::collections::BTreeMap<u64, (exact_motion::engine::TransformTrack, String)>,
+    #[cfg(any(test, exact_android_animation_start))]
+    starts: std::collections::BTreeMap<u64, i32>,
     engine: Engine,
     runtime: GestureRuntime,
     press: KneePress,
@@ -95,6 +97,8 @@ impl HybridGestureSession {
         Self {
             #[cfg(any(test, exact_list_transitions))]
             transitions: Default::default(),
+            #[cfg(any(test, exact_android_animation_start))]
+            starts: Default::default(),
             engine: Engine::new(),
             runtime,
             press: KneePress::default(),
@@ -296,6 +300,17 @@ impl HybridGestureSession {
             && self.engine.set_animations(node, list).is_ok()
     }
 
+    #[cfg(any(test, exact_android_animation_start))]
+    pub(crate) fn sync_start(&mut self, node: u64, start: Option<(i32, i32)>) {
+        if let Some((start, age)) = start {
+            let restart = self.starts.insert(node, start) != Some(start);
+            self.engine
+                .seek_animations(node, f64::from(age) / 1000., restart);
+        } else {
+            self.starts.remove(&node);
+        }
+    }
+
     /// Bind `node`'s keyframes to a drag, or return them to the clock.
     #[cfg(any(test, exact_android_drag_timelines))]
     pub(crate) fn follow(&mut self, node: u64, follow: Option<crate::keyframes::Follow>) {
@@ -429,6 +444,8 @@ impl HybridGestureSession {
             .runtime
             .unregister_host(&mut self.engine, node, replacing);
         self.height_handles.remove(&node);
+        #[cfg(any(test, exact_android_animation_start))]
+        self.starts.remove(&node);
         #[cfg(any(test, exact_android_drag_timelines))]
         self.follows.remove(&node);
         #[cfg(any(test, all(exact_box_transforms, exact_android_keyframes)))]
