@@ -1196,7 +1196,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let direct = !plan.facts.tx_split && !crate::route_scroll::places(plan);
     let deferred =
         options.data_module || options.has_continuation || plan.facts.route_options.slide;
-    let inline = direct && !deferred && !crate::regions::data_eligible(plan);
+    let inline = direct && !deferred && !crate::regions::data_blockers(plan).is_empty();
     let source = select_template(&source, "inline-focus", inline);
     // Boot opens an empty stack. Later live writes on a single stack preserve its root.
     let source = select_template(&source, "empty-stack", expanded || native);
