@@ -132,12 +132,20 @@ impl Replies {
         if self.upgrades() {
             dom.before(create, &format!("{}?styledEditor():", self.upgrade_row()))?;
         }
+        let adopt = "if(row.text===undefined";
+        if self.editor {
+            // An editor needs the reader before its first key.
+            let start = "if(row.tag==='textarea'&&'data-exact-editor' in row.attrs)ensureReader();";
+            dom.before(anchor, start)?;
+            if cold_patch {
+                dom.before(adopt, start)?;
+            }
+        }
+        if cold_patch && !self.sites.is_empty() {
+            // Adoption by position does not format the opening text.
+            dom.before(adopt, "if(row.reader&&row.text)ensureReader();")?;
+        }
         for (used, project) in [
-            // An editor needs the reader before its first key. `ensureReader` returns nothing.
-            (
-                self.editor,
-                "if(row.tag==='textarea'&&'data-exact-editor' in row.attrs&&ensureReader());else ",
-            ),
             (self.atoms, "if(row.atoms)syncAtoms(node,row);else "),
             (self.handles(), "if(row.handles)node._styled?.sync();else "),
             (self.fonts, "if(row.fonts)node._styled?.sync();else "),
@@ -146,7 +154,7 @@ impl Replies {
                 dom.before(anchor, project)?;
                 if cold_patch {
                     // The editor owns its spans even during adoption by position.
-                    dom.before("if(row.text===undefined", project)?;
+                    dom.before(adopt, project)?;
                 }
             }
         }
@@ -592,8 +600,8 @@ pub(crate) fn opens(
     replies.sites.contains(&site) && props.str(PropId::Text).is_some_and(|text| !text.is_empty())
 }
 
-/// Asks for the shared reader in the head of a document that opens with live Markdown, because
-/// its script can start as late as the first input. A client shell also opens at the addresses
+/// Asks for the shared reader in the head of a document whose markup needs it, because its
+/// script can start as late as the first input. A client shell also opens at the addresses
 /// of other views, so its script asks.
 pub(crate) fn preload(plan: &Plan, page: &crate::projection::Page) -> Option<String> {
     if !page.shows_live_markdown || plan.facts.route_options.client_shell {

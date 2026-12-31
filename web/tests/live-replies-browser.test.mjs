@@ -377,15 +377,19 @@ test('the documents of a site share one Markdown reader',async()=>{
   about "/about"
 component App:
   state draft = "**one**"
+  state met = false
   action edit(text: string):
     draft = text
+  action meet:
+    met = true
   view:
     column navigationKey=\`\${top(nav).id}\`:
       if top(nav).name == "home":
         link "About" href="/about"
-        input value=draft input=edit aria-label="Draft"
+        input value=draft input=edit focus=meet aria-label="Draft"
         text \`fetch('/assets/reader.x" title="') \${draft.length}\`
         text draft markup="markdown" testId="preview"
+${Array.from({length:48},(_,i)=>`        text "Line ${i}"`).join('\n')}
       if top(nav).name == "note":
         h1 \`Note \${top(nav).params.id}\`
         input value=draft input=edit aria-label="Draft"
@@ -415,6 +419,8 @@ component App:
     page.setDefaultTimeout(4000);
     for(const path of ['/','/notes/7']){
       await page.goto(new URL(path,server.url).href);
+      // The first page adopts its elements by position. Its focus handler starts the script at once.
+      await page.getByTestId('preview').getByText('one',{exact:true}).waitFor();
       await page.getByLabel('Draft').fill('a *'+path+'* b');
       await page.getByTestId('preview').getByText(path,{exact:true}).waitFor();
       expect(await page.getByTestId('preview').textContent()).toBe('a '+path+' b');
