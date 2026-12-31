@@ -422,10 +422,14 @@ fn inspect_file_with_shapes(
             let decl = crate::direct_blood::parse_blood_export_header(&text)?;
             crate::direct_blood::inspect_blood_direct(&text, &decl, shapes)
         }
-        _ => Ok(AppDirectSurface {
-            tables: shapes.tables.clone(),
-            ..Default::default()
-        }),
+        crate::Language::Swift => {
+            let decl = crate::direct_swift::parse_swift_export_header(&text)?;
+            Ok(crate::direct_swift::inspect_swift_direct(&text, &decl, shapes)?.0)
+        }
+        crate::Language::Kotlin => {
+            let decl = crate::direct_kotlin::parse_kotlin_export_header(&text)?;
+            crate::direct_kotlin::inspect_kotlin_direct(&text, &decl, shapes)
+        }
     }
 }
 
@@ -997,50 +1001,8 @@ fn sneaky() -> exact_types::Best {
     }
 
     #[test]
-    fn non_direct_languages_refused_and_c_and_rust_direct_accepted() {
-        let cases = [
-            (
-                "app.swift",
-                crate::Language::Swift,
-                "let exactApp = exactExport(App.self, \"greeting\")\n",
-            ),
-            (
-                "app.kt",
-                crate::Language::Kotlin,
-                "val exactApp = exactExport(::App, \"greeting\")\n",
-            ),
-        ];
-        for (file, _lang, body) in cases {
-            for import in [
-                "import { best } from \"exact:app\";\nexport function score() { return best(); }\n",
-                "import { table } from \"exact:table\";\nexport function score() { return table; }\n",
-            ] {
-                let dir = tempfile::tempdir().unwrap();
-                fs::write(dir.path().join(file), body).unwrap();
-                fs::write(dir.path().join("app.ts"), import).unwrap();
-                let err1 = crate::check_all_sources(dir.path(), &["score".into()]).unwrap_err();
-                assert!(
-                    err1.contains(file) && err1.contains("exact:app"),
-                    "{file}: {err1}"
-                );
-                let err2 = inspect(dir.path()).unwrap_err();
-                assert_eq!(err1, err2);
-            }
-
-            let dir = tempfile::tempdir().unwrap();
-            fs::write(dir.path().join(file), body).unwrap();
-            fs::write(
-                dir.path().join("app.ts"),
-                "export function score() { return 1; }\n",
-            )
-            .unwrap();
-            let by_lang = crate::check_all_sources(dir.path(), &["score".into()]).unwrap();
-            assert_eq!(by_lang[0].1, vec!["greeting"]);
-            assert!(inspect(dir.path()).unwrap().functions.is_empty());
-            assert!(!crate::uses_direct(dir.path()));
-        }
-
-        // Rust and C both support direct-only and unused-source + direct headers.
+    fn direct_accepted_for_rust_c_swift_and_kotlin() {
+        // Rust, C, Swift, and Kotlin all support direct-only and unused-source + direct headers.
         for (file, header) in [
             (
                 "app.rs",
@@ -1057,6 +1019,22 @@ fn sneaky() -> exact_types::Best {
             (
                 "app.c",
                 "EXACT_EXPORT(App, desktopOnly);\nEXACT_EXPORT_DIRECT(best);\nstatic double best(void) { return 1.0; }\n",
+            ),
+            (
+                "app.swift",
+                "let exactApp = exactExport(direct: \"best\")\nfunc best() -> Double { 1.0 }\n",
+            ),
+            (
+                "app.swift",
+                "let exactApp = exactExport(App.self, \"desktopOnly\", direct: \"best\")\nfunc best() -> Double { 1.0 }\n",
+            ),
+            (
+                "app.kt",
+                "val exactApp = exactExport(direct = listOf(\"best\"))\nfun best(): Double = 1.0\n",
+            ),
+            (
+                "app.kt",
+                "val exactApp = exactExport(::App, \"desktopOnly\", direct = listOf(\"best\"))\nfun best(): Double = 1.0\n",
             ),
         ] {
             let dir = tempfile::tempdir().unwrap();

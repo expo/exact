@@ -494,6 +494,11 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         #[cfg(feature = "motion")]
         if let Some(v) = view.as_deref_mut() {
             if let Some(motion) = &mut v.motion {
+                #[cfg(all(windows, feature = "uniform"))]
+                if let Some(uniform) = v.labels.as_mut().and_then(|labels| labels.uniform.as_mut())
+                {
+                    motion.turn(uniform.stated(host));
+                }
                 // A page that draws for longer than a frame must still hear its input.
                 let timed = std::mem::take(&mut timed);
                 due |= motion.follow(host, Grid::new(host.size(), dest).scale(), timed)?;
@@ -616,12 +621,17 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                     pixels,
                     labels,
                     Some(&mut commands),
-                    effect,
+                    &effect,
                 );
                 labels.ground.end(&mut painted.frame);
                 #[cfg(all(windows, feature = "uniform"))]
                 if let Some(uniform) = &mut labels.uniform {
-                    uniform.show(host, host.palette(), &mut painted.frame, dest)?;
+                    let changes = crate::uniform::Changes {
+                        effect: (!plain).then_some(&effect),
+                        #[cfg(feature = "motion")]
+                        rests: motion.as_ref().is_none_or(|motion| motion.rests()),
+                    };
+                    uniform.show(host, host.palette(), &mut painted.frame, dest, &changes)?;
                 }
                 let pending = std::mem::take(&mut labels.pending);
                 labels.check()?;

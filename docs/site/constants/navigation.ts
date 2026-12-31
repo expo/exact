@@ -280,6 +280,18 @@ export const sections: NavSection[] = [
         description: 'Write app logic in Blood 0.0.28: algebraic effects, checked failure rows, zero-copy tables, strict JSON and direct functions from TypeScript.',
       },
       {
+        route: 'swift',
+        path: '/docs/learn/swift',
+        source: 'site/pages/swift.md',
+        description: 'Write app logic in Swift: async sources, zero-copy tables, strict JSON, Swift packages, system frameworks and direct functions.',
+      },
+      {
+        route: 'kotlin',
+        path: '/docs/learn/kotlin',
+        source: 'site/pages/kotlin.md',
+        description: 'Write app logic in Kotlin on Android and the web: suspend sources, Android SDK, kotlinx.coroutines, Maven packages, zero-copy tables and direct functions.',
+      },
+      {
         route: 'forma',
         path: '/docs/learn/forma',
         source: 'site/pages/forma.md',

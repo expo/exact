@@ -126,3 +126,115 @@ component App:
         );
     }
 }
+
+#[test]
+fn adding_a_track_to_a_selection_keeps_the_other_rows() {
+    use crate::component_factories::component_dom;
+    let page = crate::expr_tests::build(
+        r#"type Track = { id: number }
+component App:
+  state picked = range(31)
+  action add(id: number):
+    picked = picked.concat([id])
+  view:
+    column:
+      for track in [Track(id=32), Track(id=1), Track(id=31)] key=track.id:
+        let missing = !picked.includes(track.id)
+        button press=add(track.id) aria-pressed=!missing:
+          text (missing ? "Add" : "Added")
+      text `Total ${picked.length}`
+"#,
+    )
+    .unwrap();
+    component_dom::run(
+        &component_dom::extract_scripts(&page),
+        r#"
+const assert = require('node:assert/strict');
+const tracks = buttons(root);
+const before = tracks.map(n => n._row);
+assert.ok(before.every(Boolean));
+tracks[2].onclick(ev());
+assert.deepEqual(walk(root), ['Add', 'Added', 'Added', 'Total 32']);
+assert.deepEqual(tracks.map((n,i) => n._row === before[i]), [true,true,false]);
+const atLimit = tracks.map(n => n._row);
+tracks[0].onclick(ev());
+assert.deepEqual(walk(root), ['Added', 'Added', 'Added', 'Total 33']);
+assert.ok(tracks.every((n,i) => n._row !== atLimit[i]));
+"#,
+    );
+}
+
+#[test]
+fn membership_reads_a_local_or_derived_selection_once() {
+    let compiled = contract::compile(
+        r#"component App:
+  state size = 2
+  derive selected = range(size)
+  action more:
+    size = size + 1
+  view:
+    column:
+      button "More" press=more
+      for n in [1, 2] key=n:
+        Queue(start=n, selected=selected)
+
+component Queue(start: number, selected: number[]):
+  state picked = [start]
+  action add(id: number):
+    picked = picked.concat([id])
+  view:
+    column:
+      for track in [1, 2, 3] key=track:
+        let local = picked.includes(track)
+        let shared = selected.includes(track)
+        button press=add(track):
+          text `${local} ${shared}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let arm = plan.regions[1].arms.iter().next().unwrap();
+    let mut scope = Scope::at_arm(&plan, arm);
+    scope.flat = true;
+    scope.instances = true;
+    let (codes, _) = codes(&plan, None, Some(arm));
+    let deps = inputs(&plan, codes, &scope).unwrap();
+    assert_eq!(deps.len(), 2, "{deps:?}");
+    let inputs = deps.join(",");
+    crate::tests::run_js(&format!(
+        r#"import assert from 'node:assert/strict';
+let local = 0, shared = 0;
+const k = '', v1 = 2;
+const routeLocal = () => (local++, {{value:[1]}});
+const d0 = () => (shared++, [2]);
+assert.deepEqual([{inputs}].sort(), [false, true]);
+assert.deepEqual([local, shared], [1, 1]);
+"#
+    ));
+}
+
+#[test]
+fn labels_of_one_nested_record_share_their_row() {
+    let page = crate::expr_tests::build(
+        r#"type Settings = { mode: string, stamp: number }
+type Panel = { settings: Settings, caption: string }
+component App:
+  state panel = Panel(settings=Settings(mode="list", stamp=1), caption="One")
+  action rename:
+    panel = panel with { caption: panel.caption + "!" }
+  view:
+    column:
+      button "Rename" press=rename
+      text panel.caption
+      column:
+        for n in range(48) key=n:
+          row:
+            text `Mode ${panel.settings.mode} ${n}`
+            text `Stamp ${panel.settings.stamp} ${n}`
+"#,
+    )
+    .unwrap();
+    // One entry for each row reads the nested record. Its labels need no entries of their own.
+    assert_eq!(page.matches("k,[s0?.[0],v]").count(), 1);
+    assert!(!page.contains("k,[s0,v]"));
+}

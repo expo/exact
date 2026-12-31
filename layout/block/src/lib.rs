@@ -805,6 +805,11 @@ impl MeasuredBlockFrame {
             self.phase = Phase::Publish;
             return FrameStep::Continue;
         }
+        if let (true, Some(width)) = (self.intrinsic(), s.contained_width()) {
+            self.intrinsics = MinMaxSizes::fixed(width);
+            self.phase = Phase::Publish;
+            return FrameStep::Continue;
+        }
         self.separate = ctx.tree.parent(ctx.node).is_none()
             || self.space.new_formatting_context
             || column_content

@@ -1213,6 +1213,7 @@ impl SimpleTree {
             && s.writing.mode == WritingMode::HorizontalTb
             && !s.establishes_columns()
             && s.size_containment().is_none()
+            && s.contained_width().is_none()
             && matches!(
                 s.leaf_sizing,
                 crate::LeafSizing::Intrinsic | crate::LeafSizing::BlockText
@@ -1237,6 +1238,7 @@ impl SimpleTree {
             && s.position != Position::Sticky
             && s.writing.mode == WritingMode::HorizontalTb
             && s.size_containment().is_none()
+            && s.contained_width().is_none()
             && !s.uses_stretch(1)
             && box_deps.percentage[1] == 0
             && box_deps.calc[1] == 0;

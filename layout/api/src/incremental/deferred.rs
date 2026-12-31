@@ -345,10 +345,20 @@ impl JobState {
     }
 
     /// Whether the pass that settled `root` laid out each declined box in it, but those that the
-    /// turn hid after its first layout. A box's own text has no record; the box itself has one.
+    /// turn hid, or put into the lines around them, after its first layout. A box's own text has no
+    /// record; the box itself has one.
+    #[cfg(debug_assertions)]
     fn settled_all(&self, tree: &dyn LayoutTree, root: NodeKey) -> bool {
         self.deferred.framed.iter().all(|(&node, &declined)| {
-            let mut at = Some(node).filter(|_| node == declined && !node.is_anonymous_text());
+            let around = core::iter::successors(tree.parent(node), |&at| tree.parent(at))
+                .map(|at| tree.style(at).display)
+                .find(|&display| display != Display::Contents);
+            let in_lines = !tree.has_measured_leaf(node)
+                && around.is_some_and(|around| {
+                    observe::has_no_record(around.child_solver(), tree.style(node))
+                });
+            let has_record = node == declined && !node.is_anonymous_text() && !in_lines;
+            let mut at = has_record.then_some(node);
             while let Some(shown) = at.filter(|&at| at != root) {
                 at = tree.parent(shown);
                 if tree.style(shown).display == Display::None {
@@ -945,7 +955,8 @@ impl LayoutJob {
             }
             self.state.arena.release(old_frag);
             self.record_root(node, solver, space_id, new_frag);
-            debug_assert!(self.state.settled_all(&self.tree, node), "{node:?}");
+            #[cfg(debug_assertions)]
+            assert!(self.state.settled_all(&self.tree, node), "{node:?}");
         }
         // A box that no root asked for must not send a later pass to a frame.
         self.state.deferred.framed = HashMap::new();
