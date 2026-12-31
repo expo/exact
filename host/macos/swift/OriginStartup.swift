@@ -39,7 +39,7 @@ class MacOriginStartup {
     self.hostView = hostView
     first = hostView.sessionId
     guard let planPath = Bundle.main.path(forResource: "origin", ofType: "plan") else {
-      return refuse("origin refusal: missing Resources/origin.plan")
+      return refuse("Missing Resources/origin.plan. Rebuild the app.")
     }
     let dirPath: String
     let args = ProcessInfo.processInfo.arguments
@@ -79,7 +79,15 @@ class MacOriginStartup {
   }
 
   func refuse(_ message: String) {
-    if let hostView { hostView.presentRefusal(message) }
+    if let hostView { showRefusal(message, in: hostView) }
+  }
+
+  func showRefusal(_ message: String, in hostView: SessionView) {
+    let label = NSTextField(wrappingLabelWithString: message)
+    label.frame = hostView.bounds.insetBy(dx: 20, dy: 20)
+    label.autoresizingMask = [.width, .height]
+    hostView.addSubview(label)
+    hostView.presentRefusal("origin refusal: \(message)")
   }
 
   private func pump() {
@@ -102,7 +110,7 @@ class MacOriginStartup {
       let msg = exact_origin_message(start).map { String(cString: $0) } ?? "origin refused"
       exact_origin_drop(start)
       self.start = nil
-      refuse("origin refusal: \(msg)")
+      refuse(msg)
     }
   }
 }

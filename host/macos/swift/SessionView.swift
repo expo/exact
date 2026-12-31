@@ -505,6 +505,7 @@ final class SessionView: SessionViewBase {
 
   func take() {
     guard !retired, let session, !routeSheets.deferTake() else { return }
+    guard !waitingForRecords(self, session) else { return }
     guard windowUpdates.drain(self, session) else { return }
     pumpMacCalls(self)
     defer {
