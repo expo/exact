@@ -206,6 +206,8 @@ test "Look up a label":
   expect no failures
 ```
 
+To check what the app passed to an operation, add the argument's name after `.0`, as in `expect sent normalize.0.value == "bar"`.
+
 These steps answer one-shot calls that Contract or `app.ts` makes. In an
 app with a [collection](data.md#keep-records-in-a-collection), run the test
 without `--target` or with `--target web`: no other platform can call a
@@ -1085,6 +1087,8 @@ web: 1 tests, 0 failed
 The web run skips the answer. With `--json`, its `skipped` list gives the line of each skipped step. The Mac run still refuses a misspelled call. Without `--target`, the steps for `web` run. Put the block above the first test to share its launch lines among all tests. A list such as `on macos, ios` names several platforms. See [the rules for these blocks](../../@main/contract/reference/docs/contract-grammar.md#steps-for-some-platforms).
 
 The platforms are those of [`by platform`](styles.md#give-a-platform-its-own-styles): `ios`, `macos`, `tvos`, `android`, `web`, `linux` and `windows`. The target also decides `formatShortcut` labels, and the app does not run if it uses an element, attribute or package call that the platform does not support. To check everything that a build for the platform refuses, run `exact check macos`. If `host` in `app.json` names platforms and leaves this one out, a warning says so. Repeat the option to run the files once for each platform, as in `exact test --target ios --target macos`. Each line of the report then starts with its platform.
+
+For `ios`, `macos` and `android`, a call that opens a system screen fails unless the action of an input step, such as `tap`, sends it. A call that a reply or a timer sends fails with `Presentation needs a foreground user action`, as it does in the app.
 
 The run still has no host. No simulator or device starts, and a test marked `on ios` stays `unknown`. On a Mac with Xcode, [`exact test ios`](#run-a-file-on-the-iphone-simulator) runs that test in UIKit if it uses only the steps listed there.
 
