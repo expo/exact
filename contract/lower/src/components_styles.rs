@@ -13,7 +13,9 @@ use contract_syntax::inline::{is_popover, resolved_derives, subst_values};
 use contract_syntax::{Attr, BinOp, Component, Expr, Node, Owner, Span, TemplatePart, VisitSpans};
 use contract_types::Scope;
 use exact_plan::SlotsId;
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 /// A state of the page, read in a shared body.
 const ROOT: &str = "@root:";
@@ -33,14 +35,37 @@ pub(crate) struct Styled<'a> {
     around: Vec<Rows>,
     /// The rows that each component writes around its `children`, by the names it reads.
     drawn: BTreeMap<&'a str, Rows>,
-    /// Resolved derives per owner component, keyed by component identity so root and shared
-    /// component bodies never collide or recompute across repeated call sites.
-    derives: BTreeMap<*const Component, CachedDerives>,
+    /// The derives of each component that a call read. The key is the component's address, because
+    /// the expanded page can have the name of a component.
+    derives: BTreeMap<*const Component, Rc<Derives>>,
 }
 
-struct CachedDerives {
+/// The derives of a component by name, each with the derives that it reads written in.
+struct Derives {
     all: BTreeMap<String, Expr>,
-    fixed: Option<BTreeMap<String, Expr>>,
+    /// Those of `all` that are strings which the source gives.
+    fixed: OnceCell<BTreeMap<String, Expr>>,
+}
+
+impl Derives {
+    fn of(c: &Component) -> Self {
+        #[cfg(test)]
+        DERIVE_RESOLVES.with(|count| count.set(count.get() + 1));
+        // The checks refuse a derive that does not resolve.
+        let derives = resolved_derives(c).unwrap_or_default().into_iter();
+        Self {
+            all: derives.map(|(d, value)| (d.name.clone(), value)).collect(),
+            fixed: OnceCell::new(),
+        }
+    }
+
+    fn fixed(&self) -> &BTreeMap<String, Expr> {
+        self.fixed.get_or_init(|| {
+            let mut fixed = self.all.clone();
+            fixed.retain(|_, value| constant_string(value).is_some());
+            fixed
+        })
+    }
 }
 
 /// The names that `value` reads from outside it.
@@ -143,34 +168,10 @@ std::thread_local! {
     static DERIVE_RESOLVES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn derives(c: &Component) -> BTreeMap<String, Expr> {
-    #[cfg(test)]
-    DERIVE_RESOLVES.with(|count| count.set(count.get() + 1));
-    // The checks refuse a derive that does not resolve.
-    let derives = resolved_derives(c).unwrap_or_default().into_iter();
-    derives.map(|(d, value)| (d.name.clone(), value)).collect()
-}
-
 impl<'a> Lowerer<'a> {
-    fn owner_derives(&mut self, c: &'a Component) -> &mut CachedDerives {
-        self.components
-            .styled
-            .derives
-            .entry(std::ptr::from_ref(c))
-            .or_insert_with(|| CachedDerives {
-                all: derives(c),
-                fixed: None,
-            })
-    }
-
-    fn cached_fixed_derives(&mut self, c: &'a Component) -> &BTreeMap<String, Expr> {
-        let CachedDerives { all, fixed } = self.owner_derives(c);
-        fixed.get_or_insert_with(|| {
-            all.iter()
-                .filter(|(_, value)| constant_string(value).is_some())
-                .map(|(name, value)| (name.clone(), value.clone()))
-                .collect()
-        })
+    fn derives_of(&mut self, c: &'a Component) -> Rc<Derives> {
+        let known = self.components.styled.derives.entry(c);
+        Rc::clone(known.or_insert_with(|| Rc::new(Derives::of(c))))
     }
 
     /// `value` with each derive that is a literal written in. Expansion does this for every
@@ -300,17 +301,10 @@ impl<'a> Lowerer<'a> {
                 states.map(|name| (name.clone(), read(name))).collect()
             }
         };
-        let owner = writer.unwrap_or(self.root);
-        self.owner_derives(owner);
-        let derives = &self.components.styled.derives[&std::ptr::from_ref(owner)].all;
+        let derives = self.derives_of(writer.unwrap_or(self.root));
         for row in &mut rows {
             let value = self.file.bind_data(row.value.clone(), writer);
-            let value = if derives.is_empty() {
-                value
-            } else {
-                subst_values(&value, derives)
-            };
-            row.value = carried(&value, &known);
+            row.value = carried(&subst_values(&value, &derives.all), &known);
         }
         let around = &mut self.components.styled.around;
         let at = around.iter().position(|other| {
@@ -371,18 +365,11 @@ impl<'a> Lowerer<'a> {
     fn drawn_rows(&mut self, c: &'a Component) -> Result<Rows, LowerError> {
         let mut places = Vec::new();
         self.around_children(c, &c.view, &mut Vec::new(), &mut places)?;
-        if places.iter().any(|rows| !rows.is_empty()) {
-            // Two places can write one value in two ways.
-            self.owner_derives(c);
-            let derives = &self.components.styled.derives[&std::ptr::from_ref(c)].all;
-            for row in places.iter_mut().flatten() {
-                let value = self.file.bind_data(row.value.clone(), Some(c));
-                row.value = if derives.is_empty() {
-                    value
-                } else {
-                    subst_values(&value, derives)
-                };
-            }
+        // Two places can write one value in two ways.
+        let derives = self.derives_of(c);
+        for row in places.iter_mut().flatten() {
+            let value = self.file.bind_data(row.value.clone(), Some(c));
+            row.value = subst_values(&value, &derives.all);
         }
         let Some(mut rows) = places.pop() else {
             return Ok(Rows::new());
@@ -492,14 +479,11 @@ impl<'a> Lowerer<'a> {
             return Ok(());
         }
         let mut args = args;
-        let root = self.root;
-        let derived = |name: &String| root.derives.iter().any(|d| d.name == *name);
-        if !root.derives.is_empty() && args.values().any(|v| free_names(v).iter().any(derived)) {
-            let fixed = self.cached_fixed_derives(root);
-            if !fixed.is_empty() {
-                for value in args.values_mut() {
-                    *value = subst_values(value, fixed);
-                }
+        let derived = |name: &String| self.root.derives.iter().any(|d| d.name == *name);
+        if args.values().any(|v| free_names(v).iter().any(derived)) {
+            let derives = self.derives_of(self.root);
+            for value in args.values_mut() {
+                *value = subst_values(value, derives.fixed());
             }
         }
         let mut pending = vec![(name.to_owned(), args)];
@@ -556,8 +540,8 @@ impl<'a> Lowerer<'a> {
         let Some(&c) = self.components.styled.called.get(name) else {
             return Ok(calls);
         };
-        self.owner_derives(c);
-        let derives = &self.components.styled.derives[&std::ptr::from_ref(c)].all;
+        let derives = self.derives_of(c);
+        let derives = &derives.all;
         let given = |value: &Expr| subst_values(&subst_values(value, derives), args);
         let starts = c.states.iter();
         let starts = starts
@@ -655,12 +639,9 @@ fn new_strings(written: &Expr, next: &Expr, of: fn(&Expr, &mut Vec<Expr>)) -> Ve
 mod tests {
     use super::DERIVE_RESOLVES;
 
-    fn lower_keyed(
-        source: &str,
-        keep_keyed_calls: bool,
-    ) -> Result<exact_plan::Plan, Vec<crate::LowerError>> {
+    fn lower_keyed(source: &str) -> Result<exact_plan::Plan, Vec<crate::LowerError>> {
         let mut file = contract_syntax::parse(source).unwrap();
-        file.names.vnext_mut().keep_keyed_calls = keep_keyed_calls;
+        file.names.vnext_mut().keep_keyed_calls = true;
         let checked = contract_types::check(&file, crate::is_module_tag).unwrap();
         let analysis = contract_analyze::check(&checked).unwrap();
         let (plan, _) = crate::lower_all_with_options(
@@ -728,15 +709,10 @@ component Chip(tag: string, tint: string)
             src
         };
 
-        let (plan_small, resolves_small) = count_resolves(|| lower_keyed(&build(2), true).unwrap());
-        let (plan_large, resolves_large) =
-            count_resolves(|| lower_keyed(&build(20), true).unwrap());
-        // 4 owners: App (root), Keyed, Card, Chip. Resolution count must be independent of call count.
-        assert_eq!(resolves_small, resolves_large);
-        assert!(
-            resolves_large <= 4,
-            "expected at most 4 owner resolves, got {resolves_large}"
-        );
+        let (plan_small, resolves_small) = count_resolves(|| lower_keyed(&build(2)).unwrap());
+        let (plan_large, resolves_large) = count_resolves(|| lower_keyed(&build(20)).unwrap());
+        // The owners are App, Keyed, Card and Chip.
+        assert_eq!((resolves_small, resolves_large), (4, 4));
         assert!(plan_small.component_defs.len() >= 3);
         assert_eq!(
             plan_small.component_defs.len(),
@@ -744,57 +720,41 @@ component Chip(tag: string, tint: string)
         );
     }
 
+    /// `App` and `Boxed` each have a derive `ink`, and write it around a call of `Leaf`.
     #[test]
     fn distinct_components_and_shadowed_derives_do_not_collide() {
         let source = r##"component App
   state sel = "a"
   derive ink = "#112233"
-  derive alt = "#445566"
   view
     column
       with style(color=ink)
-        Keyed(label="K") key=sel
-        Alpha(label="a1", ink=alt)
-        Alpha(label="a2", ink=ink)
-      with style(color=alt)
-        Alpha(label="a3", ink=ink)
-        Beta(label="b1")
-        Beta(label="b2")
+        Leaf() key=sel
+      Boxed()
+      Boxed()
 
-component Keyed(label: string)
-  state local = 0
-  derive ink = "#778899"
+component Boxed
+  derive ink = "#445566"
   view
-    text `${label} ${local}` color=ink
+    column
+      with style(color=ink)
+        Leaf()
 
-component Alpha(label: string, ink: string)
-  derive painted = ink
+component Leaf
+  state n = 0
   view
-    text label color=painted
-
-component Beta(label: string)
-  derive ink = "#223344"
-  view
-    text label color=ink
+    text `${n}`
 "##;
-        let plan = lower_keyed(source, true).unwrap();
-        let names: Vec<&str> = plan
-            .component_defs
-            .iter()
-            .map(|d| &plan.strings[d.name.0 as usize])
-            .collect();
-        // Alpha is called under two distinct style contexts (ink vs alt).
-        let alpha_defs = names.iter().filter(|n| n.starts_with("Alpha")).count();
-        assert_eq!(
-            alpha_defs, 2,
-            "expected 2 styled defs for Alpha, got {names:?}"
-        );
-        // Beta is called under one style context.
-        let beta_defs = names.iter().filter(|n| n.starts_with("Beta")).count();
-        assert_eq!(
-            beta_defs, 1,
-            "expected 1 styled def for Beta, got {names:?}"
-        );
+        let leaves = |source: &str| {
+            let plan = lower_keyed(source).unwrap();
+            let names = plan.component_defs.iter().map(|d| d.name.0 as usize);
+            names
+                .filter(|&name| plan.strings[name].starts_with("Leaf"))
+                .count()
+        };
+        // `Leaf` lowers once for each color around it.
+        assert_eq!(leaves(source), 2);
+        assert_eq!(leaves(&source.replace("#445566", "#112233")), 1);
     }
 
     #[test]
@@ -820,7 +780,7 @@ component Badge(label: string)
   view
     text label
 "##;
-        let plan = lower_keyed(source, true).unwrap();
+        let plan = lower_keyed(source).unwrap();
         let badge_defs = plan
             .component_defs
             .iter()
@@ -856,7 +816,7 @@ component Badge(shade: string)
   view
     text "Badge" color=ink
 "##;
-        let errs = lower_keyed(invalid_later, true).unwrap_err();
+        let errs = lower_keyed(invalid_later).unwrap_err();
         assert!(
             errs.iter().any(|e| e.id == "lower-attr-value"),
             "got {errs:?}"
@@ -879,7 +839,7 @@ component Wrapper
       with style(color=ink)
         children
 "##;
-        let errs = lower_keyed(lost_style, true).unwrap_err();
+        let errs = lower_keyed(lost_style).unwrap_err();
         assert!(
             errs.iter().any(|e| e.id == "lower-component-style"),
             "got {errs:?}"
