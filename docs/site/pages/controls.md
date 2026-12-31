@@ -497,7 +497,16 @@ Tap Find or focus the note and press ⌘F. Type `match`. With several editors on
 
 With `field-sizing="content"`, an emoji can make a line taller if the font that draws it needs more room. A letter of a taller script does the same. Set `line-height` to reserve the same height for every line.
 
-On iOS and macOS, leave out `line-height` to give taller glyphs room in a plain text area with a fixed height. This works with a custom font that has a line gap. Leave enough height after padding for one full line of the taller font. If it won’t fit, the editor keeps the original line height and marks can clip. With Poppins loaded, only the middle line can grow here. The editor scrolls inside its 72 px box, so typing leaves the rest of the page in place.
+In standalone iOS and macOS apps, leave out `line-height` in a plain text area to give stacked marks room above or below a letter. This works with the system font and with a font you load. Only the line with the marks needs extra room.
+
+```contract
+component App:
+  state note = "One\nปู่ฎุ๋  بَّْٰٓ\nthree"
+  view:
+    textarea bind=note aria-label="Note" field-sizing="content" font-size=16
+```
+
+For a fixed height, allow enough space after padding for the tallest line. If that line won’t fit, the editor keeps its original height and marks can clip. With Poppins loaded, the emoji can make the middle line taller here. The editor scrolls inside its 72 px box.
 
 ```contract
 component App:
@@ -1350,11 +1359,18 @@ A `role` must be an ARIA role: `exact check` refuses a misspelt one, such as `ro
 
 | Roles | Refused on |
 | --- | --- |
-| `banner`, `combobox`, `contentinfo`, `figure`, `form`, `region`, `slider`, `timer`, and `spinbutton` unless it [takes the arrow keys](accessibility.md#build-a-stepper) | iOS and macOS |
-| `article`, `columnheader`, `complementary`, `main`, `meter`, `navigation`, `note`, `rowheader`, `table` and `tooltip` | iOS |
+| `banner`, `contentinfo`, `figure`, `form`, `region`, `slider`, `timer`, and `spinbutton` unless it [takes the arrow keys](accessibility.md#build-a-stepper) | iOS and macOS |
+| `article`, `combobox`, `columnheader`, `complementary`, `main`, `meter`, `navigation`, `note`, `rowheader`, `table` and `tooltip` | iOS |
 | `toolbar`, except with [`toolbarPlacement="bottom"`](navigation.md#put-actions-and-search-at-the-bottom) | iOS |
 | `menu` and `menuitem`, except in a [menu](interactions.md#dialogs-menus-and-sheets) | iOS |
+| `combobox`, except on a `select` or a single-line `input` with `type="text"` or no `type` | macOS |
 | `img` and `image`, except on a button, a link, an `image` or a box that does not scroll | macOS |
+
+For a search field with suggestions, follow the [combobox recipe](../../@main/contract/reference/docs/recipes/combobox.md). Give the field `role="combobox" aria-controls="options"` and the list `id="options" role="listbox"`. Set `aria-expanded` while the list is open and `aria-activedescendant` to the active option’s id. Clear the id when the list closes.
+
+On macOS the field keeps keyboard focus. If `aria-controls` names several elements, AppKit links the field to the first visible listbox in that order. For a command palette, put the same field and list in a `dialog` and handle Escape in the field only while the list is open. A native `select` already has its role and needs no extra attributes.
+
+We checked the field, list and active option through AppKit’s accessibility interface. We haven’t checked what VoiceOver says.
 
 To present several texts as one picture, put `role="img"` and an `aria-label` on the box around them:
 

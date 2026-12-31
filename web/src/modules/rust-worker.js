@@ -1,6 +1,7 @@
 // Runs one session's module, one call at a time (LLP 1172.008.003 D3). Types tell which text of an
 // answer is bytes.
-let core, types, results;
+let core, types, results;/*streams{*/
+const names = new Map();/*}else{*//*}streams*/
 const utf8 = new TextEncoder(), text = new TextDecoder();
 function encoded(key, value) {
   if (!(value instanceof Uint8Array)) return value;
@@ -25,13 +26,14 @@ function decoded(type, value) {
   return value;
 }
 const output = () => text.decode(new Uint8Array(core.memory.buffer, core.exact_output(), core.exact_output_length()));
-function run(name, fields) {
+function run(name, fields/*streams{*/, stream/*}else{*//*}streams*/) {
   const operation = utf8.encode(name);
   const input = core.exact_input(operation.length + fields.length);
   const bytes = new Uint8Array(core.memory.buffer, input);
   bytes.set(operation);
   bytes.set(fields, operation.length);
-  const answered = core.exact_call(operation.length);
+  const answered = /*streams{*/stream ? core.exact_open(operation.length, ...stream) : /*}else{*//*}streams*/core.exact_call(operation.length);/*streams{*/
+  if (stream && answered) names.set(stream[0], name);/*}else{*//*}streams*/
   return answered ? {value: decoded(results[name], JSON.parse(output()))} : {error: output()};
 }
 onmessage = async ({data}) => {
@@ -45,9 +47,25 @@ onmessage = async ({data}) => {
     return;
   }
   let answer, fields;
-  try { fields = utf8.encode(JSON.stringify(data[1], encoded)); }
+  try { /*streams{*/if (data[0]) /*}else{*//*}streams*/fields = utf8.encode(JSON.stringify(data[1], encoded)); }
   catch (error) { return postMessage({error: String(error)}); }
   // The text of a panic is in the module's memory. A stack or memory that ran out leaves none.
-  try { answer = run(data[0], fields); } catch (error) { answer = {ended: output() || String(error)}; }
+  try { /*streams{*/if (!data[0]) {
+      core.exact_close(data[1]);
+      names.delete(data[1]);
+      answer = {};
+    } else /*}else{*//*}streams*/answer = run(data[0], fields/*streams{*/, data[2]/*}else{*//*}streams*/);/*streams{*/
+    send();/*}else{*//*}streams*/ } catch (error) { answer = {ended: output() || String(error)}; }
   postMessage(answer);
-};
+};/*streams{*/
+// A call can send values to every stream that is open.
+function send() {
+  while (core.exact_next()) {
+    const [stream, ...sent] = JSON.parse(output());
+    if (sent.length === 1) postMessage({stream, value: decoded(results[names.get(stream)], sent[0])});
+    else {
+      names.delete(stream);
+      postMessage({stream, error: sent[1]});
+    }
+  }
+}/*}else{*//*}streams*/

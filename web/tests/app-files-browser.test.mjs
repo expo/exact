@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { publishedPage, withBrowserApp, withDelayedWebModule, withWebModule } from './support/browser.mjs';
+import { publishedPage, webPublisher, withBrowserApp, withDelayedWebModule, withWebModule } from './support/browser.mjs';
 
 test.each(['input', 'change', 'input change'])('a delayed file picker reports %s in choice order, including a repeat', async events => {
   const kinds = events.split(' ');
@@ -429,12 +429,19 @@ test('a folder hands over every file that the input takes, with its path', async
   });
 }, 30000);
 
-test.each([['release', []], ['development', ['--dev']]])('an image shows a picked file that app.ts stored under an app: path, %s', async (form, flags) => {
-  await withBrowserApp(`stored-${form}`, async (app, browser) => {
-    writeFileSync(join(app, 'app.json'), JSON.stringify({
-      app: { id: 'org.exact.fixture.stored', name: 'Pictures' }, modules: ['app-sources'],
-    }));
-    writeFileSync(join(app, 'app.contract'), `component App:
+function countAddresses() {
+  const { createObjectURL, revokeObjectURL } = URL;
+  window.live = new Set();
+  URL.createObjectURL = value => { const url = createObjectURL.call(URL, value); live.add(url); return url; };
+  URL.revokeObjectURL = url => { live.delete(url); revokeObjectURL.call(URL, url); };
+}
+
+/** An app whose `app.ts` stores each picked file under an `app:` path. */
+function storedApp(app) {
+  writeFileSync(join(app, 'app.json'), JSON.stringify({
+    app: { id: 'org.exact.fixture.stored', name: 'Pictures' }, modules: ['app-sources'],
+  }));
+  writeFileSync(join(app, 'app.contract'), `component App:
   state shots: Picked[] = []
   action receive(files: Picked[]):
     shots = files
@@ -445,8 +452,8 @@ test.each([['release', []], ['development', ['--dev']]])('an image shows a picke
       for f in shots key=f.path:
         image f.path alt=f.name
 `);
-    // The stored picture is not the chosen one: an app can make it smaller first.
-    writeFileSync(join(app, 'app.ts'), `
+  // The stored picture is not the chosen one: an app can make it smaller first.
+  writeFileSync(join(app, 'app.ts'), `
 export async function pickFiles(files: File[]) {
   const picked = []
   for (const file of files) {
@@ -457,12 +464,12 @@ export async function pickFiles(files: File[]) {
   }
   return picked
 }`);
-    const page = await publishedPage(app, join(app, 'site'), browser, { flags, init: () => {
-      const { createObjectURL, revokeObjectURL } = URL;
-      window.live = new Set();
-      URL.createObjectURL = value => { const url = createObjectURL.call(URL, value); live.add(url); return url; };
-      URL.revokeObjectURL = url => { live.delete(url); revokeObjectURL.call(URL, url); };
-    } });
+}
+
+test.each([['release', []], ['development', ['--dev']]])('an image shows a picked file that app.ts stored under an app: path, %s', async (form, flags) => {
+  await withBrowserApp(`stored-${form}`, async (app, browser) => {
+    storedApp(app);
+    const page = await publishedPage(app, join(app, 'site'), browser, { flags, init: countAddresses });
     const errors = [];
     page.on('console', message => errors.push(message.text()));
     const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"/>');
@@ -480,5 +487,44 @@ export async function pickFiles(files: File[]) {
       expect(errors.join('\n')).toContain('return path: URL.createObjectURL(file) from pickFiles');
     }
     expect(await page.getByTestId('count').textContent()).toBe('2 picked');
+  });
+}, 30000);
+
+test('an embedded app that ends lets go of the stored files that its images showed', async () => {
+  await withBrowserApp('stored-embedded', async (app, browser) => {
+    storedApp(app);
+    const site = join(app, 'site');
+    const built = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site, '--embed']);
+    expect(built.exitCode, built.stdout.toString()).toBe(0);
+    writeFileSync(join(site, 'index.html'), '<main></main>');
+    const page = await browser.newPage();
+    await page.addInitScript(countAddresses);
+    await page.route('https://app.test/**', route => {
+      const path = new URL(route.request().url()).pathname;
+      return route.fulfill({ path: join(site, path === '/' ? 'index.html' : path) });
+    });
+    await page.goto('https://app.test/');
+    await page.evaluate(async () => { window.app = (await import('/index.js')).mount(document.querySelector('main')); });
+    const choose = () => page.getByLabel('Pictures').setInputFiles({ name: 'a.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"/>') });
+    await choose();
+    await page.waitForFunction(() => live.size === 1);
+    expect(await page.getByLabel('Pictures').evaluate(input => {
+      const root = input.closest('[data-exact-app]');
+      app.destroy();
+      return [live.size, root._picked?.size ?? 0];
+    })).toEqual([0, 0]);
+    // A mount's signal ends the app and leaves its elements, here while the page looks up the file.
+    await page.evaluate(async () => {
+      const end = new AbortController(), { get } = IDBObjectStore.prototype;
+      IDBObjectStore.prototype.get = function (key) {
+        end.abort();
+        this.transaction.addEventListener('complete', () => setTimeout(() => { window.found = true; }));
+        return get.call(this, key);
+      };
+      (await import('/index.js')).mount(document.querySelector('main'), { signal: end.signal });
+    });
+    await choose();
+    await page.waitForFunction(() => window.found);
+    expect(await page.evaluate(() => live.size)).toBe(0);
   });
 }, 30000);

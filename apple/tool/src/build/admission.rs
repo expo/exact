@@ -173,6 +173,7 @@ pub(super) fn admit(
                 development,
                 resident.is_some(),
                 host_answers,
+                "ios",
             )
             .map_err(|why| Failure::finding(why, &fix))?;
         }

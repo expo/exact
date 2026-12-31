@@ -256,6 +256,7 @@ fn host_event_kinds_round_trip_through_the_enum_codec() {
         EventKind::Pinch,
         EventKind::Pinchrelease,
         EventKind::ExactDetentChange,
+        EventKind::Pointerdowncapture,
     ] {
         let mut plan = sample();
         plan.handlers[0].event = event;
@@ -984,12 +985,12 @@ fn a_plan_without_compiled_values_keeps_every_other_data_range() {
 /// `canonicalLocale`, `langOf` with its hidden page language, `normalize`, `foldAccents`,
 /// `graphemes`, `isIdeographic` and `foldLatinAccents`.
 /// The opcode roster holds `CallActionProp`, which every reader has, before the opcodes of extensions.
-/// The event roster appends `-exact-detent-change` after `pinchrelease`.
+/// The event roster appends `pointerdowncapture` after `-exact-detent-change`.
 /// All Format 7 readers and writers share this core digest (LLP 1248 D4).
 #[test]
 fn the_format_digest_is_pinned() {
     assert_eq!(
-        FORMAT_DIGEST, 0x2a2bf12369b8fcfb,
+        FORMAT_DIGEST, 0x9ccbdc6e46a41f83,
         "the plan format digest moved: if intended, name the break and the hosts that move"
     );
 }

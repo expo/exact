@@ -95,10 +95,12 @@ fn native_video_checks_every_unsupported_binding() {
 }
 
 #[test]
-fn a_video_can_float_on_home_only_on_mobile() {
+fn a_video_can_float_by_itself_everywhere_but_on_macos() {
     let home = "canStartPictureInPictureAutomaticallyFromInline=true";
-    let android = check("android", &[home]);
-    assert_eq!(android.exit_code, 0, "{:?}", android.findings);
+    for host in ["android", "web"] {
+        let out = check(host, &[home]);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
     for (host, reason) in [("ios", "backgroundModes"), ("macos", "no automatic entry")] {
         let out = check(host, &[home]);
         assert_eq!(out.exit_code, 1, "{:?}", out.findings);
@@ -534,7 +536,9 @@ fn a_linux_window_that_plays_no_video_names_what_is_left() {
 
 #[test]
 fn web_video_checks_player_options_and_keeps_browser_attributes() {
-    refused("web", PLAYER);
+    let mut player = PLAYER.to_vec();
+    player.retain(|option| !option.starts_with("canStartPicture"));
+    refused("web", &player);
     let out = check("web", BROWSER);
     assert_eq!(out.exit_code, 0, "{:?}", out.findings);
 }
@@ -798,7 +802,7 @@ fn windows_accepts_a_granted_feed_and_checks_every_literal() {
 #[test]
 fn video_cuts_refuse_remote_files() {
     let mut missed = Vec::new();
-    for host in ["ios", "macos", "linux"] {
+    for host in ["ios", "macos", "android", "linux"] {
         for prefix in ["", "src="] {
             let app = format!("component App:\n  view:\n    video {prefix}\"https://example.com/a.mp4\" -exact-video-cuts=\"1:5,7:10\"\n");
             let out = run(
@@ -850,7 +854,7 @@ fn shared_ios_names_video_cuts_beside_background_audio() {
 }
 
 #[test]
-fn video_cuts_play_on_apple_linux_and_web() {
+fn video_cuts_play_on_apple_android_linux_and_web() {
     for host in ["ios", "macos", "android", "linux", "windows", "web"] {
         let out = run(
             &format!("exact check {host} --strict"),
@@ -860,7 +864,7 @@ fn video_cuts_play_on_apple_linux_and_web() {
                 ("assets/character.mp4", include_bytes!("../../../web/tests/fixtures/video-part/assets/numbers.mp4")),
             ],
         ).0;
-        if matches!(host, "ios" | "macos" | "linux" | "web") {
+        if matches!(host, "ios" | "macos" | "android" | "linux" | "web") {
             assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
         } else {
             assert_eq!(out.exit_code, 1);

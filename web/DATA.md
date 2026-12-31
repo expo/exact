@@ -620,7 +620,7 @@ component App:
 
 `e.kind` is the name of the declaration, `e.source` the Markdown of the label, and `e.start` and `e.end` its UTF-16 offsets in the text. Tab moves between the labels and Enter presses one. Space also presses a label whose role is `"button"`, the default. A press on a label does not reach a `press` around the text. A label with `role="none"` cannot be pressed. It is words of the text, so a press on it goes to what is around it.
 
-Without `atompress` the labels are words of the text. Pass `atomFaces` to change a label, its tooltip, its colors or the name that a screen reader reads. Give `color` and `backgroundColor` a color, a `light-dark()` pair or the name of a fixed theme color. `var()` and `currentColor` are left out. A label with `role="none"` reads as its text and does not use `ariaLabel`. The web does not draw a face's `icon`. The rest of the text stays Markdown, and one selection can run through labels and across messages. Copying writes what the label shows.
+Without `atompress` the labels are words of the text. Pass `atomFaces` to change a label, its tooltip, its colors or the name that a screen reader reads. Give `color` and `backgroundColor` a color, a `light-dark()` pair or the name of a fixed theme color. `var()` and `currentColor` are left out. A label with `role="none"` reads as its text and does not use `ariaLabel`. Set `icon` as in [the mention field](#edit-plain-text-with-mentions). The rest of the text stays Markdown, and one selection can run through labels and across messages. Copying writes what the label shows.
 
 If the text or its faces change in the page, set `"web_live_markdown": true` as for [any Markdown that changes](#preview-a-selected-markdown-document). Until the reader loads, the page shows the Markdown source. A text in a [preview column](#quote-across-a-markdown-preview) cannot have `atoms`.
 
@@ -636,16 +636,18 @@ component Recipients:
   state faces: AtomFace[] = []
   action edit(v: string):
     draft = v
-    faces = [AtomFace(source="@ada", label="Ada", icon="", title="Ada", color="", backgroundColor="", direction="", ariaLabel="")]
+    faces = [AtomFace(source="@ada", label="Ada", icon="symbol:person", title="Ada", color="", backgroundColor="", direction="", ariaLabel="")]
   view:
     column:
       textarea aria-label="Message" value=draft input=edit atoms="mention" atomFaces=faces
       text draft
 ```
 
-Here the first edit draws `@ada` as “Ada”. With `role="none"` the label reads inline. Pressing the pill selects its source. Copying that selection writes `@ada` as plain text. The field's `select` handler receives a `MarkdownSelection` with that source in `atom` and all formatting commands unavailable.
+Here the first edit draws a person symbol beside “Ada”. With `role="none"` the label reads inline. Pressing the pill selects its source. Copying that selection writes `@ada` as plain text. The field's `select` handler receives a `MarkdownSelection` with that source in `atom` and all formatting commands unavailable.
 
-For a Markdown field, add `markup="markdown"`. This also allows link atoms. Both kinds of field use the styled editor automatically on the web. Keep the source, declarations and face keys within 128 KiB combined. If the editor cannot load, the field shows the source. Use `color` and `backgroundColor` on each face to style the label and pill. Both take the name of a fixed theme color, as in [read text](#open-something-from-a-label-in-a-message). The web field draws text labels only.
+For a Markdown field, add `markup="markdown"`. This also allows link atoms. Both kinds of field use the styled editor automatically on the web. Keep the source, declarations and face keys within 128 KiB combined. If the editor cannot load, the field shows the source. Use `color` and `backgroundColor` on each face to style the label and pill. Both take the name of a fixed theme color, as in [read text](#open-something-from-a-label-in-a-message).
+
+For both a field and a Markdown `text`, name a portable symbol such as `symbol:person`, a picture under `assets/` or an HTTPS image URL in the app. A face can switch between those names as data changes. A symbol takes the label’s color. A picture keeps its colors and its place while it loads. The icon sits before the label, on the right for `direction="rtl"`. It adds nothing to the spoken name. Use `icon=""` for a label alone. An unknown symbol or a name supplied only at runtime leaves the label alone. A local path such as `assets/face.svg` must name an existing file or a declared `web_image_templates` entry. A missing file stops the build.
 
 To run an action when a person presses a pill, add `atompress=pressed` to the field, with `action pressed(e: AtomEvent)`. The press leaves the focus and the selection as they are. A pill with `role="none"` still selects its source. [Press a pill](../docs/site/pages/contract-grammar.md#press-a-pill) lists the fields of the event.
 

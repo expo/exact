@@ -86,6 +86,7 @@ name = "events"
 path = "tests/events.rs"
 
 [dev-dependencies]
+exact-core = { path = "../engine/core" }
 caltrain-schedule = { path = "../apps/caltrain/schedule" }
 exact-slab = { path = "../app-library/slab", features = ["plan", "test-golden"] }
 brotli = "9"

@@ -1,4 +1,4 @@
-//! Local documents (LLP 1253.002). The resource key is the same
+//! Local documents and web pages (LLP 1253.002). The resource key is the same
 //! one-based declaration number returned by Core for a live frame.
 use exact_apple_tool::build::reader::{Answers, Reader};
 use exact_apple_tool::swift_sources;
@@ -35,12 +35,14 @@ pub(crate) fn emit(selected: &crate::build::SelectedPlan, header: &mut String, s
     let messages = &selected.reader_messages;
     let taps = &selected.reader_taps;
     let scripted = !messages.is_empty() || !taps.is_empty();
-    let links = selected.archive_plan.reader_links;
+    let pages = &selected.reader_pages;
+    let links = selected.reader_navigations.len() > pages.len();
     let place = selected.archive_plan.reader_place;
     swift_sources!(swift; selected.archive_plan.reader_selection => [
         include_str!("../../../apple/reader/ReaderSelection.swift"),
         include_str!("../swift/ReaderMenu.swift")
     ]);
+    swift_sources!(swift; !pages.is_empty() => [include_str!("../../../apple/reader/ReaderPageGate.swift")]);
     swift_sources!(swift; links => [include_str!("../../../apple/reader/ReaderLinkGate.swift")]);
     swift_sources!(swift; !taps.is_empty() => [include_str!("../../../apple/reader/ReaderTapGate.swift")]);
     swift_sources!(swift; place => [include_str!("../../../apple/reader/ReaderPlace.swift")]);
@@ -130,7 +132,31 @@ struct MacFrameCommands {
     } else {
         format!("      if {sizes} {{\n        host.take()\n      }}\n      return true\n")
     };
+    let decide = if selected.worker_engine {
+        r#"          guard let authority = shown.authority else { return .cancel }
+          var event = ExactSceneTarget(revision: shown.header.revision, node: id, generation: target.generation)
+          var queued = false
+          let ok = Array(value.utf8).withUnsafeBufferPointer {
+            exact_session_native(current, &event, authority.raw, SceneNativeEvent.navigate.rawValue, request, $0.baseAddress, $0.count, &queued)
+          }
+          host.take()
+          guard ok else { return .cancel }
+          return queued ? .sent : .busy
+"#
+    } else {
+        r#"          let event = ExactSceneTarget(revision: shown.header.revision, node: id, generation: target.generation)
+          let sent = postAppNativeEventWithRequest(current, event, SceneNativeEvent.navigate.rawValue, request, value, shown)
+          var decision = ExactSceneNativeDecision()
+          let allow = sent && exact_session_native_decision(current, &decision)
+            && decision.request == request && decision.node == id
+            && decision.generation == target.generation && decision.allowed != 0
+          host.take()
+          gate.answer(request, allow)
+          return .sent
+"#
+    };
     Reader {
+        pages: pages.clone(),
         illustrations: selected.illustrations.clone(),
         loads: selected.reader_loads.clone(),
         navigations: selected.reader_navigations.clone(),
@@ -146,6 +172,7 @@ struct MacFrameCommands {
     .present(
         &Answers {
             live: "!host.retired, ",
+            decide,
             post: r"    let event = ExactSceneTarget(revision: shown.header.revision, node: id, generation: target.generation)
     guard postAppNativeEventWithRequest(current, event, kind.rawValue, request, value, shown) || !macCoreOffMain else {
       return false

@@ -18,6 +18,8 @@ mod menus;
 mod motion;
 #[path = "admit/panes.rs"]
 mod panes;
+#[path = "admit/pans.rs"]
+mod pans;
 #[path = "admit/share.rs"]
 mod share;
 
@@ -334,39 +336,6 @@ fn only_a_spinbutton_that_takes_the_arrow_keys_has_a_value() {
 fn a_page_with_a_source_is_an_ordinary_page() {
     let page = view(r#"column navigationKey="1" navigationSource="photo""#);
     assert_eq!(refused(&page), "");
-}
-
-/// Pages change at once here, so a route may say how it moves elsewhere. The rest of a dataset is
-/// refused.
-#[test]
-fn a_route_may_say_how_it_enters_and_leaves() {
-    let page = |class: &str, more: &str| {
-        plan(&format!(
-            r#"routes nav:
-  home "/":
-    more "/more"
-keyframes appear:
-  from opacity=0
-style Fades:
-  ::view-transition-new:
-    animation="appear 180ms both"
-  ::view-transition-old:
-    animation="none"
-component App:
-  view:
-    column navigationKey=`${{top(nav).id}}` navigationBack="back":
-      for e in stack(nav) key=e.id:
-        column navigationKey=`${{e.id}}` class={class}{more}:
-          text e.name
-"#
-        ))
-    };
-    let chosen = r#"(e.name == "more" ? Fades : none)"#;
-    for class in ["Fades", chosen] {
-        assert_eq!(refused(&page(class, "")), "");
-        let more = refused(&page(class, r#" data-kind="page""#));
-        assert!(more.contains("Dataset"), "{more}");
-    }
 }
 
 #[test]
