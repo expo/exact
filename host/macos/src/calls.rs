@@ -261,6 +261,9 @@ pub(crate) fn compile_mapped(
     reject_if!(id.as_str().is_none_or(|id| id.trim().is_empty()) && calls::imports_secrets(dir) =>
         "exact:secrets needs an app identity, because macOS keeps each secret under it. Set app.id and app.name in app.json beside app.contract.");
     manifest.declare_actor_reads(signatures, &mut types);
+    if let Some(map) = map {
+        map.declare_stream_reads(signatures, &mut types);
+    }
     let actor = manifest.data_actor();
     // The account door keeps its own secrets. `exact:secrets` keeps the other names.
     let reserved = calls::Reservations {

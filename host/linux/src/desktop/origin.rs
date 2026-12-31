@@ -998,9 +998,17 @@ impl Display {
                 });
                 if let Some(menu) = next {
                     if menu.anchor.is_some() {
-                        self.menus.dismiss(0);
+                        self.menus.replace_context(&menu);
                     }
-                    self.dirty |= self.menus.activate(menu);
+                    let panel = self.companion.panel(menu.root.node);
+                    if let Some(depth) = panel.and_then(|_| self.menus.closes(&menu)) {
+                        self.menus.dismiss_branch(depth);
+                        self.dirty = true;
+                    } else {
+                        let panel = |id| self.companion.panel(id);
+                        let manual = |id| panel(id).is_some_and(|p| p.manual);
+                        self.dirty |= self.menus.activate_with(menu, manual);
+                    }
                 }
             }
             #[cfg(feature = "commands")]
@@ -1225,7 +1233,7 @@ impl Display {
             Action::Truncation(t) => return self.field(engine, t, FieldAction::Truncation),
             #[cfg(feature = "context-menus")]
             Action::Dismiss(_, _, depth) => {
-                self.menus.dismiss(depth);
+                self.menus.dismiss_branch(depth);
                 self.dirty = true;
                 return Ok(());
             }

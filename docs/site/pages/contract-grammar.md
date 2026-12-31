@@ -509,7 +509,7 @@ A link with a declared scheme is a pill even without a face, so `atomFaces=[]` i
 
 The declaration takes `color`, `background-color`, `border`, `border-radius` in px, `text-decoration-line`, `padding-inline`, `gap` and `-exact-icon-size`. All three hosts refuse `outline` and do not use `:hover` or `:checked`.
 
-A line can break before or after a pill but not inside it. A pill wider than its line shortens its label. Copying from a text with `user-select="text"` gives the Markdown source of each pill on iOS, macOS and Android, and its label on the web. On those three hosts a selection takes a pill whole.
+A line can break before or after a pill but not inside it. A pill wider than its line shortens its label. On iOS, macOS and Android a selection takes a pill whole.
 
 In a `textarea` on iOS, macOS and Android the value stays the source. An arrow key passes a pill in one step. Backspace selects a pill, and a second Backspace deletes it. The pill stays while you edit the paragraph around it.
 
@@ -525,6 +525,10 @@ component Recipients:
   view:
     textarea value=to input=edit atoms="mention" atomFaces=[AtomFace(source="@ada", label="Ada", icon="", title="", color="", backgroundColor="", direction="", ariaLabel="")] aria-label="To"
 ```
+
+Copy the pill in this field on iOS, macOS or the web. Pasting into a plain text editor gives `Ada`. Pasting into another field with `atoms` gives `@ada` when the clipboard keeps the source. The receiving field uses its own faces, so it needs a face for `@ada` and a space after the token to show the pill. Cut and drag carry the same two forms. When the selection includes a pill, a web field also supplies HTML with the visible labels.
+
+Copying a link pill such as `[Sam](who:1)` from a Markdown `textarea` or a `text` with `user-select="text"` gives `Sam` as plain text. A web `text` copies only the displayed words. On Android, both a `text` and a `textarea` copy the source as plain text.
 
 With `markup="markdown"`, the same mention in `**hi @ada there**` takes the bold style. Inside a code span or a link label, `@ada` stays text. A link can itself be a pill when its address matches a declared `link` kind.
 
@@ -602,6 +606,7 @@ component Edit(id: number):
 - The `routes` header takes optional `back="back"` (back action name), `shell=Component` and `pending=Component` (default guard pending component).
 - `:id` in a path is a parameter, and the route's component takes it as a prop of the same name. It is a `string` unless you type it as `uint`, `int`, `bool` or a unit enum (one without payload fields): `/item/:id: uint`.
 - A `number` or `Id<Book, number>` prop requires a `uint` or `int` parameter. A `bool` prop requires a `bool` parameter. A `string` or `Id<Book>` prop takes the decoded text of any parameter, including an enum. Use `formatId(id)` to display either kind of ID. A route always passes a value, so the prop cannot be optional. A mismatch gives `route-param-type`.
+- For an enum parameter such as `:lang: Locale`, `path("help", Locale.Ja)` takes a value of that enum or the name of a variant as text. `exact check` refuses a literal that names no variant (`route-param-value`). The router checks other text when the app navigates.
 - An indented route opens on top of the one above it. Repeat the parent's parameters with their types, as `edit` does.
 - `search "/search" ?q: string = "" Search` declares a query parameter that supplies the `q` prop. Separate two with `&`. Give path and query parameters distinct names. The `: type` is optional (defaults to `string`), and `identity` marks a parameter that identifies the screen visit.
 - The default must match the query parameter's type, even on a route without a component. For a non-string parameter, `""` can mean missing only when a `string` or `Id<Book>` prop reads that query.
@@ -801,8 +806,11 @@ options  = [ "as" ( "shape" type-expr | "remote" "X3RS" ) ]
            [ "else" ( "empty" "(" [ named-args ] ")" | call ) ]
            [ "transient" ] ;
 mutation = "mutation" NAME [ "as" ( "shape" type-expr | "remote" "X3RS" ) ] [ "queue" | "parallel" ]
+           [ "keep" keep-duration [ "for" expr ] ]
+           [ "closes" SOURCE "within" keep-duration ]
            [ "refreshes" NAME { "," NAME } ] [ "then" NAME ]
            [ "on" "failed" "(" NAME ")" block( statement ) ] ;
+keep-duration = WHOLE [ "ms" | "s" | "m" | "h" | "d" ] ;
 ```
 
 The clauses of a mutation, and the clauses of a paginated `resource`, can also go on indented lines under it.
@@ -868,13 +876,17 @@ component App:
 | `else empty(…)`, `else source(…)` | The value until the first answer: a zero record with optional field overrides (`empty(field=val)`), or a fallback source call. |
 | `keep` | Keeps the last answer for the next launch, to show while a new one is on its way and without a connection. A `when` that turns false takes it off the screen, as without `keep`. The paragraphs below the table say where this works and what deletes the answer. |
 | `transient` | Leaves the answer out of the cache for the next launch. |
-| `queue`, `parallel` | Sends a mutation's requests one after another, or all at once. Without either, a new `send` replaces the one in flight, and `saved = none` cancels it. A reply to a cancelled send is dropped. |
+| `keep duration [for owner]` | Keeps a root mutation's request across interruptions. Use a positive duration of at most 30d. `owner` is a string or an option of a string, and is required in an app with sign-in. It combines with `queue`, `refreshes`, `then` and `on failed`, but excludes `parallel` and `key=`. Its source is declared HTTP, without picked files or streaming. Without `queue`, a send while an operation is open does nothing. |
+| `closes source within duration` | Names a declared HTTP write with no parameters, `{operation}` in its address or a header, and an option of the mutation's shape as its reply. It requires `keep`, and `within` must be longer. Omitting `closes` is allowed. |
+| `queue`, `parallel` | Sends a mutation's requests one after another, or all at once. Without either or `keep`, a new `send` replaces the one in flight, and `saved = none` cancels it. A reply to a cancelled send is dropped. |
 | `refreshes a, b` | Asks these resources of the same component again after a reply or a failure. Another component's resource with the same request [keeps its answer](contract.md#refresh-a-page-from-its-sheet). |
 | `then act` | Calls the action after a success. The action can take the answer, as in `action act(r: Saved)`. It gets the answer that ran it, also when `saved` has changed since. Several mutations with the same answer type can share one action. On a `parallel` mutation the action must take the answer, and `act(reply, id)` also receives the key of its send. |
 | `on failed(e):` | Runs once per accepted failure on a later turn. A retry leaves `e` unchanged. Here `saved = none` clears only that failure and leaves a newer send alone. |
 | `on failed(e, id):` | Also receives the key of the send that failed, on a `parallel` mutation whose sends have `key=`. |
 
-The web, iOS, macOS and Android store the answers of `keep`. `exact check` accepts `keep` for Linux and Windows too, but an app without `partition account` stores no answers there. On the web only a release build (`exact build web --release`) stores them, and none in an app with an `auth` block.
+For a ticket order, `mutation bought as shape Order keep 5m closes shop.close within 30d` keeps the request of `send bought = shop.buy("ticket")` for five minutes. Both sources use `{operation}` in an address or a header. A source parameter named `operation` keeps its ordinary meaning; that source cannot serve or close a kept mutation. Otherwise `{operation}` is filled by the engine. When no authored declaration named `operation` is in scope, `operation(bought)` reads an option of `{id: string, since: number, attempts: number, state: enum<"waiting", "sending", "checking", "closing", "lost">}` from an ordinary hidden slot. An owner of `none` or `""` means nobody is signed in and is an owner of its own: its operations are not shown to a person who signs in, nor theirs to it. Every target currently refuses kept mutations with `lower-keep-target` until its runtime supports them.
+
+For a resource, the web, iOS, macOS and Android store the answers of `keep`. `exact check` accepts `keep` for Linux and Windows too, but an app without `partition account` stores no answers there. On the web only a release build (`exact build web --release`) stores them, and none in an app with an `auth` block.
 
 `keep` works on a resource of the root component whose source only reads: a `GET`, a GraphQL query, or a `POST` that says `readonly`. The next launch must know the request before any answer arrives. So the arguments and the `when` can read literals, the router, `persist` states and other resources that say `keep`, but not `current(…)` or a state without `persist` (`lower-resource-keep-identity`). [Show rows without a connection](contract.md#show-rows-without-a-connection) has an example.
 
@@ -1532,7 +1544,7 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 
 | Tags | Meaning | Hosts |
 | --- | --- | --- |
-| `image` | A picture or a `symbol:` icon. `placeholder` and `fadeDuration` [show something while it loads](styles.md#show-something-while-a-picture-loads). | All six. Linux swaps pictures without a fade. Windows refuses both. |
+| `image` | A picture or a `symbol:` icon. `placeholder` and `fadeDuration` [show something while it loads](styles.md#show-something-while-a-picture-loads). For a plain web address, native hosts follow up to five redirects, each to an `https` address. A source that returns `Image` follows none. | All six. Linux swaps pictures without a fade. Windows refuses both. |
 | `video` | A video. `poster` names a picture that shows until the video plays, as in `video "assets/clip.mp4" poster="assets/cover.jpg"`. | Web, iOS, macOS, Android, [Linux](platforms/linux.md#play-a-video) and [Windows](platforms/windows.md#play-part-of-a-video). On iOS and macOS, `poster` needs a standalone app. Linux and Windows refuse every `controls` value except the literal `false`. |
 | `source` | One file of a `video` or `audio` that has several, as in `source "assets/clip.webm" type="video/webm"`. The browser plays the first file that it can. [A video with a clear background](#let-the-page-show-through-a-video) needs one for each system. | Web, iOS, macOS and Android. On Linux and Windows, write one `src`. |
 | `audio` | A sound with playback events. An empty `src` is no file: nothing plays and no `error` runs until `src` names one. [Line up text with a sound](#line-up-text-with-a-sound). | Web, Android and standalone iOS and macOS apps. On native hosts, omit `controls`. They accept `preload` and do not act on it. For background audio on Android and iOS, set `audio_session` to `"playback"` and, on iOS, include `"audio"` in `host.ios.backgroundModes`. On iOS and the web `"playback-mix"` also works. |
@@ -2307,7 +2319,7 @@ component App
 
 On Android, Windows and Linux, the message reports a pressed HTTP or HTTPS link once in `e.destination`, including a link with `target="_blank"`. A link to `#note` stays in the document. An empty link or a relative path has no public destination. The message blocks those links, automatic refreshes, forms and embedded frames, so none of them sends a request. All three [report a form](#know-when-a-form-in-a-message-is-sent) without sending it.
 
-No external page loads in the frame, so there is no server redirect to report. Use `openURL` to leave the app or change `src` to show another message. On Android, a `navigate(id, url)` command fails with `NotSupportedError`.
+An inline or bundled document stays in place even if the action returns without calling `preventDefault()`. There is no server redirect to report. On iOS and macOS, serve the document over HTTPS if the action needs to let the original request continue. Use `openURL` to leave the app or change `src` to show another message. On Android, a `navigate(id, url)` command fails with `NotSupportedError`.
 
 **Android change.** A `data:text/html` document with `navigate=` now stays in place even if you omit `preventDefault()`. This also applies with `sandbox="allow-scripts"`. If you want Android to follow links as before, remove `navigate=`. If you keep a call to `preventDefault()`, put it before any branch. An HTTPS page follows links unless [the app decides](#decide-where-a-web-page-goes). On Windows and Linux, a message with `navigate=` stays with or without `preventDefault()`, and its source can also be an HTML file of the app. Without `navigate=`, its links open in the browser on Linux and do nothing on Windows.
 
@@ -2356,7 +2368,7 @@ component App
   action went(e: FrameNavigation)
     preventDefault()
     last = e.navigationType
-    if e.destination == "https://example.com/end"
+    if e.navigationType != "form" && e.destination == "https://example.com/end"
       navigate("tab", e.destination)
   view
     column
@@ -2367,7 +2379,7 @@ component App
 | `e.navigationType` | The step |
 | --- | --- |
 | `"push"` | The person pressed a link or something else that leads to another page. |
-| `"form"` | The person sent a form. Only Linux tells it from a link. Android and Windows report `"push"`. |
+| `"form"` | Linux reports a form submission. Android reports a main-frame POST, even when a script submits it. A pressed GET form on Android and a pressed form on Windows report `"push"`. |
 | `"automatic"` | The page left by itself, as with a script or a refresh. |
 | `"redirect"` | A server sent the page on, also after the app’s own `navigate` or the first `src`. |
 
@@ -2381,7 +2393,9 @@ component App
 
 On Android, the page can have a [partition](#give-a-tab-its-own-storage) such as `partition="persist:work"` in place of `sandbox`. Omit `messageOrigins` and `newwindow=`.
 
-On Android, [WebView skips POST requests](https://developer.android.com/reference/android/webkit/WebViewClient#shouldOverrideUrlLoading(android.webkit.WebView,%20android.webkit.WebResourceRequest)). A web page there can submit a POST without asking the app. On every host a page can still send requests that open no page, so do not rely on this action to restrict network access. For a message whose forms must stay local, use the inline reader above.
+On Android, the unconditional `preventDefault()` stops a main-frame POST before it reaches the server. The action gets the destination without the request body. The example checks `e.navigationType` so that posting to `/end` keeps the form on screen without starting a GET. If the server needs the original POST, omit the veto and let the page submit directly. The action cannot approve individual POSTs that way.
+
+On every host a page can still send requests that open no page, so do not rely on this action to restrict network access. For a message whose forms must stay local, use the inline reader above.
 
 On the web, the parent cannot observe a cross-origin frame’s redirects. `exact check web` refuses `navigate=` on an iframe.
 

@@ -309,10 +309,8 @@ class MacMenuView: SceneSelectView {
     swift_sources!(swift; selected.field && selected.archive_plan.field_decorations => [
         include_str!("../swift/FieldDecorations.swift")
     ] else "@inline(__always) func paintMacLine<T>(_ field: T, owner: SessionView? = nil, clear: Bool = false) {}\n");
-    if selected.field_atoms && !selected.markdown_editor {
-        swift.push_str("class MacMarkdownArea: SceneTextAreaView {}\n");
-    }
     swift_sources!(swift; selected.field_atoms => [
+        optional(!selected.markdown_editor, "class MacMarkdownArea: SceneTextAreaView {}\n"),
         include_str!("../../../apple/fonts/FieldAtoms.swift"),
         include_str!("../swift/AtomTextArea.swift"),
         optional(selected.archive_plan.atom_press, concat!(
@@ -351,13 +349,15 @@ class MacMenuView: SceneSelectView {
                 include_str!("../swift/CompositionStart.swift")
             ] else include_str!("../swift/CompositionStartStub.swift"));
         }
-        let area = if selected.markdown_editor {
-            "MacTaskArea"
-        } else if selected.field_atoms {
-            "MacMarkdownArea"
-        } else {
-            "SceneTextAreaView"
+        let (area, atom_base) = match (selected.field_atoms, selected.markdown_editor) {
+            (false, false) => ("SceneTextAreaView", None),
+            (false, true) => ("MacTaskArea", None),
+            (true, false) => ("MacAtomArea", Some("MacMarkdownArea")),
+            (true, true) => ("MacAtomArea", Some("MacTaskArea")),
         };
+        if let Some(base) = atom_base {
+            writeln!(swift, "typealias MacAtomBase = {base}").unwrap();
+        }
         let area = if selected.textarea_input {
             writeln!(swift, "typealias MacInputBase = {area}").unwrap();
             swift.push_str(include_str!("../swift/MultilineInput.swift"));

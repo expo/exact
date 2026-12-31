@@ -1774,7 +1774,7 @@
             0,
             3
           ],
-          "Zero for a label, one for a selectable paragraph, two when its AppKit contextmenu handler cancels the system menu, three when UIKit reports selectionchange."
+          "Zero for a label, one for a selectable paragraph, two when its AppKit contextmenu handler cancels the system menu, three when UIKit or AppKit reports selectionchange."
         ]
       ],
       "presented": true,

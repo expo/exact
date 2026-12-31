@@ -88,6 +88,7 @@ pub struct Packages {
     pub slots: bool,
     pub views: bool,
     pub calls: bool,
+    pub(crate) script_streams: bool,
     pub background_calls: bool,
     /// A notification tap can open a page.
     pub reminder_paths: bool,
@@ -335,6 +336,7 @@ pub(crate) fn check_with_requests(
     }
     let mut result = Packages {
         calls: has_calls(plan),
+        script_streams: map.is_some_and(contract::SourceMap::imports_module_stream),
         slots: exact_core_link::plan_uses_native_slots(plan),
         routes: protocol_routes(app).map_err(general)?,
         lock: app.join("modules/Package.resolved"),
@@ -1176,6 +1178,7 @@ impl Packages {
                 &self.commands,
                 &self.start,
                 separate,
+                self.script_streams,
                 registry,
             );
         }
@@ -1442,11 +1445,14 @@ impl Packages {
             registry =
                 "@_exported import ExactAppModules\n@_exported import ExactRegistration\n".into();
             if self.calls {
-                registry.push_str(super::calls::HOST);
+                registry.push_str(&super::calls::host(self.script_streams));
             }
             if self.installed_abi {
                 registry.push_str(LAUNCH_HOST);
             }
+        }
+        if self.script_streams {
+            sources.push(root().join("apple/native-views/ScriptStreams.swift"));
         }
         if self.preview_database.is_some()
             || self.installed_abi && ctx.sdk_name == "iphonesimulator"

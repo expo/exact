@@ -138,22 +138,26 @@ impl AdmissionSite {
         };
         let row = plan.binding(binding);
         let name = row.style_id()?.name().replace('_', "-");
-        let node = match self {
-            Self::NodeBinding(id, _) => Some(id.0 as usize),
-            _ => plan
+        let name = format!("{name} at offset {}", row.expr.offset);
+        match self.style_element(plan) {
+            Some(element) => Some(format!("{element}, {name}")),
+            None => Some(name),
+        }
+    }
+
+    /// A build tool can supply the property's author-facing spelling.
+    pub fn style_element(self, plan: &Plan) -> Option<String> {
+        let index = match self {
+            Self::NodeBinding(id, _) => id.0 as usize,
+            Self::Binding(binding) => plan
                 .nodes
                 .iter()
-                .position(|n| n.bindings.iter().any(|id| id == binding)),
-        };
-        let Some(index) = node else {
-            return Some(format!("{name} at offset {}", row.expr.offset));
+                .position(|n| n.bindings.iter().any(|id| id == binding))?,
+            _ => return None,
         };
         let element = plan.node(exact_plan::NodesId(index as u32));
         let tag = vocab::NodeType::from_wire(element.node_type)?.name();
-        Some(format!(
-            "{tag} element {index}, {name} at offset {}",
-            row.expr.offset
-        ))
+        Some(format!("{tag} element {index}"))
     }
 }
 

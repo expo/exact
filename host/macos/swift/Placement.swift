@@ -158,7 +158,10 @@ extension SessionView {
 
   func macTier(_ snapshot: Snapshot, _ node: ExactSceneNode) -> SceneTier {
     let tier = snapshot.tier(node)
-    return tier != .nothing && macDrawsBoxAlone(self, snapshot, node) ? .nothing : tier
+    let isDrawn =
+      tier != .nothing
+      && (macDrawsBoxAlone(self, snapshot, node) || macDrawsImageAlone(self, snapshot, node))
+    return isDrawn ? .nothing : tier
   }
 
   // The session owns the scene roots. Only layout-only nodes flatten into their parent.
@@ -187,6 +190,17 @@ extension SessionView {
     }
     return out
   }
+}
+
+/// The texts and images that have a view although the renderer draws them.
+struct MacTextMounts {
+  var all = false, nodes = Set<UInt32>()
+  /// What was found of each paragraph of the scene that is shown.
+  var alone: [UInt32: Bool] = [:]
+  /// The texts without views that had a link when they were last looked at.
+  var linked: Set<UInt32> = []
+  /// Whether Tab was used, which goes through the links.
+  var stops = false
 }
 
 @inline(__always) func nativeSlot<T>(_: T, _: UInt32, _: NSView, _: inout CGRect) -> NSView? { nil }

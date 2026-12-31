@@ -91,6 +91,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             "app-module-views",
         ),
         (actor, "data-actor"),
+        (plan.script_streams, "script-streams"),
         (plan.ibex_carrier && !actor, "ibex-carrier"),
         (plan.clipboard_writer, "clipboard-writer"),
         // The writer has the sanitizer too.
@@ -186,6 +187,7 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
             plan.ibex_carrier && plan.uikit.delivery_check,
             "exact_update_script",
         ),
+        (plan.uikit.delivery_check, "exact_delivery_check"),
         (plan.uikit.simulator_saves, "exact_phone_saves"),
         (plan.app_code, "exact_app_library"),
         (plan.app_direct, "exact_app_direct"),
@@ -210,7 +212,7 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
         (plan.canvas_capture, "exact_canvas_capture"),
         (
             // A stream of compiled app code stays open as an iterator of `app.ts` does.
-            !plan.data_actor.is_empty() || plan.app_services.streams,
+            !plan.data_actor.is_empty() || plan.app_services.streams || plan.script_streams,
             "exact_data_actor",
         ),
         (!plan.event_streams.is_empty(), "exact_event_streams"),
@@ -282,7 +284,6 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
                 "exact_later_rows",
             ),
             (plan.uikit.bundled_plan, "exact_bundled_plan"),
-            (plan.uikit.delivery_check, "exact_delivery_check"),
             (plan.mac_updates, "exact_check_update"),
             (fixed && !plan.markdown_runs, "exact_no_markdown"),
             (fixed && !plan.uikit.section_rows, "exact_no_section_rows"),
@@ -542,6 +543,7 @@ pub(super) fn ios_dynamic_recipe(
             host.config.ibex_carrier && host.config.uikit.delivery_check,
             "exact_update_script",
         ),
+        (host.config.uikit.delivery_check, "exact_delivery_check"),
         (true, "exact_update_refusals"),
         (host.config.app_http, "exact_app_http"),
         (host.config.app_upload, "exact_app_upload"),
@@ -737,6 +739,8 @@ pub struct CoreArchivePlan {
     pub list_pins: bool,
     pub list_selection: bool,
     pub list_primary: bool,
+    /// One text selection goes through the rows of a list on AppKit.
+    pub list_text: bool,
     pub selection_events: bool,
     pub scroll_drags: bool,
     pub snap_changes: bool,
@@ -813,6 +817,7 @@ pub struct CoreArchivePlan {
     /// The rows of `event_streams`, from `Manifest::native_streams`.
     pub event_streams: String,
     pub app_modules: bool,
+    pub script_streams: bool,
     pub module_emissions: bool,
     pub mac_view_commands: bool,
     /// Resources that read one live stream share its provider call (LLP 1172.008.003 D4).
@@ -1196,6 +1201,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.list_pins, "exact_list_pins"),
         (plan.list_selection, "exact_list_selection"),
         (plan.list_primary, "exact_list_primary"),
+        (mac && plan.list_text, "exact_list_text"),
         (plan.pane_choice, "exact_pane_choice"),
         (plan.confirm_leave, "exact_leave_reply"),
         (plan.range_frames, "exact_range_frames"),

@@ -181,6 +181,9 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
     // header it may name a kept secret.
     let template = |text: &str, secrets: bool| -> Result<(), String> {
         for e in expressions(text)? {
+            if e == "operation" && param(e).is_none() {
+                continue;
+            }
             if let Some(secret) = e.strip_prefix("secret:") {
                 if !secrets {
                     return Err(format!("`{{{e}}}`: a kept secret goes in a header, never the URL, which the journal names"));

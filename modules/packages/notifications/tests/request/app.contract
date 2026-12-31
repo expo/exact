@@ -1,0 +1,12 @@
+use notificationStatus, NotificationStatus from "@exact/notifications"
+
+routes nav:
+  list "/" render=build:
+    detail "/details/:id" render=request
+
+component App:
+  derive open = top(nav).name == "detail"
+  resource item = notificationStatus() when open as shape NotificationStatus else empty()
+  view:
+    main:
+      text failed(item) ? "No answer" : "Answered"

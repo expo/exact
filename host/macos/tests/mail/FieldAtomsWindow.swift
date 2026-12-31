@@ -153,17 +153,55 @@ extension ExactMacAppDelegate {
       check(!area.hasMarkedText() && labels().count == 2, "composed \(labels())")
     }
 
-    // Copied text is the source. Speech has the name.
+    // A plain destination, another editor and speech each get different words.
     let board = NSPasteboard.withUniqueName()
     defer { board.releaseGlobally() }
     area.setSelectedRange(at(sam))
     board.clearContents()
-    check(area.writeSelection(to: board, type: .string), "nothing was copied")
-    check(board.string(forType: .string) == sam, "copied \(board.string(forType: .string) ?? "")")
+    check(area.writeSelection(to: board, types: area.writablePasteboardTypes), "nothing was copied")
+    check(
+      board.string(forType: .string) == "Sam Lee", "copied \(board.string(forType: .string) ?? "")")
+    let token = NSPasteboard.PasteboardType("dev.exact.atom-source")
+    check(board.string(forType: token) == sam, "missing source")
+    let html = board.string(forType: .html) ?? ""
+    check(html.contains("Sam Lee") && !html.contains("who:1"), "copied HTML \(html)")
+    check(board.string(forType: MacMarkdownPaste.markdown) == sam, "missing Markdown")
     let spoken = area.accessibilityValue() ?? ""
     check(spoken.contains("蚊Sam from work蚊! now") && spoken.contains("by Kim"), spoken)
     let part = area.accessibilityString(for: NSRange(location: at(sam).location + 1, length: 2))
     check(part == "", "a part of a pill is \(part ?? "nothing")")
+
+    board.clearContents()
+    plain.setSelectedRange(ann)
+    check(plain.writeSelection(to: board, types: plain.writablePasteboardTypes), "no mention")
+    check(
+      board.string(forType: .string) == "Ann Lee" && board.string(forType: token) == "@ann",
+      "plain copy \(board.string(forType: .string) ?? "")")
+    func checkPlainFormats() {
+      for type in [NSPasteboard.PasteboardType.rtf, .rtfd] {
+        check(board.data(forType: type) == nil, "unexpected \(type.rawValue)")
+      }
+    }
+    checkPlainFormats()
+    let prior = area.string
+    until("the composed value") { value() == prior }
+    _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+    area.setSelectedRange(at("Ask"))
+    check(area.readSelection(from: board), "paste refused")
+    check(
+      area.string == prior.replacingOccurrences(of: "Ask", with: "@ann")
+        && labels() == ["Ann Lee", "Sam Lee", "Kim"], "paste \(area.string)")
+    area.undo(nil)
+    check(area.string == prior && labels() == ["Sam Lee", "Kim"], "paste undo \(area.string)")
+
+    area.setSelectedRanges(
+      [at(sam), at(kim)].map { NSValue(range: $0) }, affinity: .downstream, stillSelecting: false)
+    board.clearContents()
+    check(area.writeSelection(to: board, types: area.writablePasteboardTypes), "no ranges")
+    check(
+      board.string(forType: .string) == "Sam LeeKim" && board.string(forType: token) == sam + kim,
+      "several pills \(board.types ?? [])")
+    checkPlainFormats()
 
     // The picture arrives in the pill. A new face draws again in the same field.
     func vivid() -> Bool {
@@ -233,6 +271,26 @@ extension ExactMacAppDelegate {
     check(labels().isEmpty, "a pill in a composition: \(labels())")
     area.unmarkText()
     check(labels() == ["Samuel"], "a kept composition: \(labels())")
+    area.selectAll(nil)
+    area.insertText("**[](who:3)** and [Mail](mailto:help)", replacementRange: area.selectedRange())
+    area.selectAll(nil)
+    board.clearContents()
+    check(area.writeSelection(to: board, types: area.writablePasteboardTypes), "no HTML")
+    let rich = board.string(forType: .html) ?? ""
+    check(
+      rich.contains("<strong>Cy</strong>") && rich.contains("Mail") && !rich.contains("href"), rich)
+
+    check(window.makeFirstResponder(plain), "plain focus")
+    let old = plain.string
+    plain.selectedRanges = [NSRange(5..<8), NSRange(15..<20)].map { NSValue(range: $0) }
+    board.clearContents()
+    board.setString("@ann", forType: token)
+    board.setString("Ann Lee", forType: .string)
+    check(plain.readSelection(from: board), "multi-range paste refused")
+    check(plain.string == "@ann @ann @ann, ", "multi-range paste \(plain.string)")
+    check(plain.selectedRange() == caret(9), "paste caret \(plain.selectedRange())")
+    plain.undo(nil)
+    check(plain.string == old, "multi-range paste undo \(plain.string)")
     if !failures.isEmpty { fatalError(failures.joined(separator: "\n")) }
   }
 }

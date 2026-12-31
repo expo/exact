@@ -684,3 +684,44 @@ fn a_trimmed_text_that_changes_has_the_lines_of_a_new_one() {
         assert_eq!(shown(&session, slot), new(long, width), "{width}");
     }
 }
+
+/// A size of 0 is a size (CSS Fonts 4 §2.5), also for the runs of a text.
+#[test]
+fn a_run_can_have_the_size_zero() {
+    let size = |points: i32| V::Length(points * 64);
+    let page = |points: i32, measured: bool| {
+        let (mut session, root) = if measured {
+            let mut session = exact_core::CoreSession::new(1);
+            session.set_layout_driver(Some(crate::drivers::driver_all_tier2()));
+            let space = Constraints::new(165 * 64, 600 * 64);
+            let root = session
+                .turn(|t| t.layout_node("", None, LayoutKind::Container, space, text_site([])));
+            (session, root.unwrap())
+        } else {
+            label_session_with(Every)
+        };
+        let text = label(&mut session, root, "", [(P::FONT_SIZE, size(points))]);
+        let runs = session.turn(|t| {
+            let space = Constraints::default();
+            t.layout_node("ab", Some(text), LayoutKind::Text, space, text_site([]))?;
+            let own = text_site([(P::FONT_SIZE, size(16))]);
+            t.layout_node("cd", Some(text), LayoutKind::Text, space, own)
+        });
+        runs.unwrap();
+        (session, text)
+    };
+    let shows = |session: &exact_core::CoreSession, text| {
+        let rect = session.layout_output(text).unwrap().rect;
+        (rect, session.glyph_lines(text))
+    };
+    for measured in [false, true] {
+        let (mut kept, text) = page(16, measured);
+        for points in [0, 16, 0] {
+            let to = Some(StyleOperand::Value(size(points)));
+            kept.turn(|t| t.set_style_value(text, P::FONT_SIZE, to))
+                .unwrap();
+            let (new, of_new) = page(points, measured);
+            assert_eq!(shows(&kept, text), shows(&new, of_new), "{points}");
+        }
+    }
+}

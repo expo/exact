@@ -2,17 +2,22 @@ import AppKit
 
 // A text that the uniform renderer draws gets a view only for what asks for one: assistive
 // technology that reads the window, a press that can start a selection, a list that keeps its
-// reading position, or a command with that text (LLP 1172.023.007 D11).
+// reading position, or a command with that text (LLP 1172.023.007 D11). An image without a view is in
+// DrawnImages.swift.
 
 /// The tables that say how a text looks and what it says. What offers details, actions or a language
 /// to assistive technology is offered again with the views.
 private let plainTables: UInt64 = [
   SceneTable.text, .label, .authored, .font, .site, .paint, .paintorder, .textcolour, .cliprect,
   .heading, .textstyle, .glyphlines, .lineargradient, .borderpattern, .fieldinsets,
-].reduce(0) { $0 | 1 << $1.rawValue }
+].reduce(0) { $0 | macTableBit($1) }
+
+/// The bit of a table in a node's mask. The last bit stands for every table from 63 on, so none of them
+/// has one here.
+func macTableBit(_ table: SceneTable) -> UInt64 { table.rawValue < 63 ? 1 << table.rawValue : 0 }
 
 extension Snapshot {
-  fileprivate func pathUp(_ id: UInt32) -> some Sequence<UInt32> {
+  func pathUp(_ id: UInt32) -> some Sequence<UInt32> {
     sequence(first: id) { UInt32(exactly: self.parent($0)) }
   }
 }
@@ -58,7 +63,7 @@ extension Snapshot {
   if let known = host.textMounts.alone[id] { return known }
   var links: Bool? = host.textMounts.stops ? nil : false
   let alone =
-    hasGlyphLinesRow(scene, id) && scene.isPlainText(id, links: &links) && !isInDialog(scene, id)
+    hasGlyphLinesRow(scene, id) && scene.isPlainText(id, links: &links) && !isInMacDialog(scene, id)
   host.textMounts.alone[id] = alone
   if alone, links == true {
     host.textMounts.linked.insert(id)
@@ -68,7 +73,7 @@ extension Snapshot {
   return alone
 }
 
-@MainActor private func isInDialog(_ scene: Snapshot, _ id: UInt32) -> Bool {
+@MainActor func isInMacDialog(_ scene: Snapshot, _ id: UInt32) -> Bool {
   // AppKit asks the window of a dialog or a sheet for its elements without asking the app's window.
   let modal = scene.entries.filter { $0.presentation != ScenePresentation.push.rawValue }
   guard !modal.isEmpty || scene.hasTable(.dialog) else { return false }
@@ -95,7 +100,7 @@ extension Snapshot {
 /// The tables that say only how a box looks.
 private let plainBoxTables: UInt64 = [
   SceneTable.node, .site, .paint, .borderpattern, .lineargradient,
-].reduce(0) { $0 | 1 << $1.rawValue }
+].reduce(0) { $0 | macTableBit($1) }
 
 /// Whether a box in a scroller has only its look, which the renderer draws. AppKit moves each view of
 /// the document at every step of a scroll. What the scroller itself holds keeps its view: it is the
@@ -105,10 +110,26 @@ private let plainBoxTables: UInt64 = [
 ) -> Bool {
   guard node.kind == SceneKind.box.rawValue, node.flags & ~SceneFlag.layoutRtl == 0,
     exact_snapshot_node_table_mask(scene.raw, node.node, ~plainBoxTables) == 0,
-    uniformIsOpen(host), let parent = UInt32(exactly: scene.parent(node.node)),
-    scene.node(parent)?.kind != SceneKind.scroll.rawValue
+    uniformIsOpen(host)
   else { return false }
-  return scene.pathUp(parent).contains { scene.node($0)?.kind == SceneKind.scroll.rawValue }
+  return scene.isInMacColumn(node.node)
+}
+
+extension Snapshot {
+  /// Whether an element is in a scroller, and not held by the scroller itself.
+  func isInMacColumn(_ id: UInt32) -> Bool {
+    guard let parent = UInt32(exactly: parent(id)),
+      node(parent)?.kind != SceneKind.scroll.rawValue
+    else { return false }
+    return pathUp(parent).contains { node($0)?.kind == SceneKind.scroll.rawValue }
+  }
+}
+
+/// Whether the renderer draws a text or an image and nothing has asked for its view.
+@MainActor private func isDrawnAlone(
+  _ host: SessionView, _ scene: Snapshot, _ node: ExactSceneNode
+) -> Bool {
+  macDrawsTextAlone(host, scene, node) || macDrawsImageAlone(host, scene, node)
 }
 
 /// Adds the texts whose views come or go because one of their spans changed.
@@ -130,7 +151,7 @@ private let plainBoxTables: UInt64 = [
 }
 
 extension SessionView {
-  /// Gives views to texts and to all that stands in their lines, each after what holds it.
+  /// Gives views to images, to texts and to all that stands in their lines, each after what holds it.
   fileprivate func mountParagraphs(_ ids: [UInt32]) {
     guard let scene = snapshot else { return }
     var texts: [UInt32] = []
@@ -145,10 +166,10 @@ extension SessionView {
   }
 }
 
-/// The view of an element, which a text without one gets now.
+/// The view of an element, which a text or an image without one gets now.
 @MainActor func mountedMacView(_ host: SessionView, _ id: UInt32) -> NSView? {
   if let scene = host.snapshot, host.views[id] == nil, let node = scene.node(id),
-    macDrawsTextAlone(host, scene, node)
+    isDrawnAlone(host, scene, node)
   {
     host.mountParagraphs([id])
   }
@@ -221,13 +242,13 @@ extension SessionView {
   }
 }
 
-/// Gives every text a view, from the first question of assistive technology on.
+/// Gives every text and image a view, from the first question of assistive technology on.
 @MainActor func hearMacReader(_ host: SessionView?) {
   guard let host, let scene = host.snapshot, !host.textMounts.all else { return }
-  let texts = scene.all.filter { id in
-    host.views[id] == nil && scene.node(id).map { macDrawsTextAlone(host, scene, $0) } == true
+  let drawn = scene.all.filter { id in
+    host.views[id] == nil && scene.node(id).map { isDrawnAlone(host, scene, $0) } == true
   }
-  host.mountParagraphs(texts)
+  host.mountParagraphs(drawn)
   host.textMounts = MacTextMounts(all: true)
 }
 
