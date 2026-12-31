@@ -437,7 +437,7 @@ The web and iOS draw both shadows. Android draws one `text-shadow` on a standalo
 
 If the Android label uses a colour role such as `AccentColor`, an omitted shadow colour gives black in the light scheme and white in the dark scheme. Set the shadow colour explicitly to choose another colour.
 
-On macOS, put a `box-shadow` on a box instead. Windows draws both shadows in an app with the [uniform renderer](platforms/windows.md#before-you-ship). In other Windows apps, on Linux and in a terminal, set the text on a contrasting `background-color`.
+On macOS, put a `box-shadow` on a box instead. Windows and Linux draw both shadows in an app with the [uniform renderer](platforms/windows.md#before-you-ship). In their other apps and in a terminal, set the text on a contrasting `background-color`.
 
 iOS draws one of these shadows for each element:
 
@@ -448,7 +448,7 @@ iOS draws one of these shadows for each element:
 
 ### Blur a picture
 
-Put `filter="blur(16px)"` on an `image` to blur it. This works on the web, iOS, Android, and Windows with the [uniform renderer](platforms/windows.md#before-you-ship). Here a button switches between the blurred picture and the sharp one:
+Put `filter="blur(16px)"` on an `image` to blur it. This works on the web, iOS, Android, and Windows and Linux with the [uniform renderer](platforms/windows.md#before-you-ship). Here a button switches between the blurred picture and the sharp one:
 
 ```contract
 component App:
@@ -461,13 +461,13 @@ component App:
       button (clear ? "Blur" : "Show") press=toggle
 ```
 
-- Write each value out, as above. `exact check` refuses a radius computed from state that changes, such as ``filter=`blur(${size}px)` ``, on the web, iOS, Android and Windows.
-- On iOS, Android and Windows, use a single `blur()` with a radius from 0px to 64px.
-- On iOS and Windows, `blur()` also works on a standalone `text` that has no handlers, padding, background or border.
-- On iOS and Windows, `blur()` also works on an empty box. The box can set only `width`, `height`, `background-color`, `align-self`, `opacity` and one `border-radius` for all corners, as a fixed length and not a percentage. Write its `filter` as one fixed value, and give it no handlers. `exact check` refuses `blur()` there on a `button` and on a box with children.
+- Write each value out, as above. `exact check` refuses a radius computed from state that changes, such as ``filter=`blur(${size}px)` ``, on the web, iOS, Android, Windows and Linux.
+- On iOS, Android, Windows and Linux, use a single `blur()` with a radius from 0px to 64px.
+- On iOS, Windows and Linux, `blur()` also works on a standalone `text` that has no handlers, padding, background or border.
+- On iOS, Windows and Linux, `blur()` also works on an empty box. The box can set only `width`, `height`, `background-color`, `align-self`, `opacity` and one `border-radius` for all corners, as a fixed length and not a percentage. Write its `filter` as one fixed value, and give it no handlers. `exact check` refuses `blur()` there on a `button` and on a box with children.
 - Android accepts `filter` only on an `image` that is not a `symbol:` icon, and only to blur it.
-- To blur a background on iOS, Android or Windows, blur an `image` behind the content.
-- `exact check` refuses `filter` on macOS, on Linux and in other Windows apps, and a terminal app cannot draw it. There, use a picture file that is already blurred.
+- To blur a background on iOS, Android, Windows or Linux, blur an `image` behind the content.
+- `exact check` refuses `filter` on macOS and in other Windows and Linux apps, and a terminal app cannot draw it. There, use a picture file that is already blurred.
 
 ### Show something while a picture loads
 
@@ -506,8 +506,8 @@ This app passes `exact check` on the web, iOS, macOS and Android. Each host take
 - **All four** draw `linear-gradient()` and `radial-gradient()`, with stops in percent.
 - **The web, iOS and macOS** also draw `conic-gradient()`, `repeating-linear-gradient()` and stops in `px`. A stop at `20px` stays there when the element changes size. On iOS and macOS, a stop can be at most 16,777,216 px before or after the start.
 - **The web** also draws system colors such as `AccentColor` in a stop, and an `in <space>` interpolation clause (such as `in oklch`) between plain sRGB colors.
-- **Windows** takes the gradients of iOS in an app with the [uniform renderer](platforms/windows.md#before-you-ship).
-- **Linux, other Windows apps and terminal apps** refuse `background-image`. Use `background-color` instead.
+- **Windows and Linux** take the gradients of iOS in an app with the [uniform renderer](platforms/windows.md#before-you-ship).
+- **Other Windows and Linux apps and terminal apps** refuse `background-image`. Use `background-color` instead.
 
 On iOS, macOS and Android, each gradient can expand to at most 16 stops (stops after `0%` or before `100%`, `transparent` stops and transitions between different nonzero alphas add extra stops). Use fixed colors or `light-dark()`. On Android, write stop positions as percentages or omit them. These hosts accept `background-image` only on box containers such as `view`, `column` or `row`, and refuse it on other elements such as `text`, `button` or `scroll`. Put it on a container around the element.
 
@@ -801,17 +801,28 @@ A placeholder colour can follow state, such as `color=(invalid ? "#bc002d" : "#6
 
 This app passes `exact check` on the web, iOS, Android and macOS. Linux refuses `::selection`.
 
-On the web, set `font-size` in `::placeholder` on an `input` or `textarea`, directly or in a shared `style`. The search hint below stays at 16px while the entered text follows the reader’s body size. Use a relative size such as `"0.875rem"` or a text style such as `"-exact-footnote"` to let the hint scale too.
+On the web, set `font-size` in `::placeholder` on an `input` or `textarea`, directly or in a shared `style`. Use `font-size=16` to keep the hint at 16px while the entered text follows the reader’s body size. A relative size such as `"0.875rem"` or a text style such as `"-exact-footnote"` lets the hint scale too.
+
+Use a length token with one value across app modes and platforms. A choice on the field can mix a number and a token, as in `font-size=(small ? 14 : "regular")`. If a shared style sets the hint size, `class=(small ? Compact : none)` restores the editor’s size when `small` is false. This button changes only the hint.
 
 ```contract
+theme:
+  compact="14px"
+  regular="16px"
+
 component App:
   state query = ""
+  state small = false
   action change(value: string):
     query = value
+  action toggle:
+    small = !small
   view:
-    input value=query input=change placeholder="Search by title or author" aria-label="Search" font="-exact-body":
-      ::placeholder:
-        font-size=16
+    column:
+      input value=query input=change placeholder="Search by title or author" aria-label="Search" font="-exact-body":
+        ::placeholder:
+          font-size=(small ? "compact" : "regular")
+      button "Toggle hint size" press=toggle
 ```
 
 | Part | Web | iOS | macOS | Android | Linux |
@@ -892,7 +903,7 @@ A `text` with `press` needs a `role`. A `button` or `link` cannot go inside a `t
 | `border` | Yes | No | Yes | No |
 | `href`, or `press` with a `role` | Yes | Yes | No | Yes |
 
-`exact check` does not report the missing ones yet. On iOS, macOS and Linux, a percentage and the padding above and below an inner `text` have no effect. iOS and macOS draw only `solid` and `inset` borders there, and `exact check` refuses the others. Linux draws only `solid` borders, on any element, and `exact build linux` refuses the others. To open a card beside a word under the pointer, see [Place a card beside the hovered element](interactions.md#place-a-card-beside-the-hovered-element). On Linux, put a `button` or `link` beside the paragraph.
+`exact check` does not report the missing ones yet. On iOS, macOS and Linux, a percentage and the padding above and below an inner `text` have no effect. iOS and macOS draw only `solid` and `inset` borders there, and `exact check` refuses the others. Linux draws only `solid` borders, on any element, and `exact build linux` refuses the others. With the [uniform renderer](platforms/windows.md#before-you-ship) it also draws `dashed` and `dotted` borders on boxes, texts and buttons. To open a card beside a word under the pointer, see [Place a card beside the hovered element](interactions.md#place-a-card-beside-the-hovered-element). On Linux, put a `button` or `link` beside the paragraph.
 
 A native app can wrap the whole paragraph by the `white-space` of the outer `text`, whatever an inner `text` says. A line can then break inside an inner `text` with `white-space="nowrap"`, which the web keeps together. Put a no-break space, `"\u{a0}"`, between words that must stay on one line.
 
@@ -1075,7 +1086,9 @@ The button is as wide as the longest of these titles and its own, in its current
 - `symbol:sf/<name>` names an SF Symbol. If the name matches a Forma icon or a role, the compiler uses that icon or role and warns with `lower-symbol-alias`. For example, `symbol:sf/gearshape` becomes `symbol:settings`. For other SF Symbols, `lower-symbol-platform` warns that a target may leave the image blank. This warning is advisory. The web build checks the artwork separately. If the image has no portable glyph, `exact check web` and the build fail with `web.static-required`.
 - `symbol:icon.<name>` is an icon token from the `icons` block of `app.forma` (see [Design tokens with Forma](forma.md)), such as `icon.split = icon(sf "rectangle.split.2x1", svg "icons/split.svg")`. `sf` names an SF Symbol, and `svg` names a file under `assets/` by its path there.
 
-On iOS and macOS, a symbol that points along the line, such as `symbol:forward-chevron`, points left under `direction="rtl"`, in a native button and in a pill too. On Linux, `symbol:back` and `symbol:forward` turn around there too.
+On iOS and macOS, a symbol that points along the line, such as `symbol:forward-chevron`, points left under `direction="rtl"`, in a native button and in a pill too. On Linux, `symbol:back` and `symbol:forward` turn around there too. Android, Windows and the web draw the same symbol in both directions. There, swap the symbol yourself. For Android, write `image (rtl && page.platform == "android" ? "symbol:back" : "symbol:forward-chevron") alt=""`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md) and a `rtl` that your app sets.
+
+`symbol:forward` is the curved arrow for forwarding a message, on Android too. For the next page or a row that opens one, use `symbol:forward-chevron`.
 
 To change a symbol, write each one in the image's source, as in `image (liked ? "symbol:heart-fill" : "symbol:heart") alt=""`. On the web, the name can also come from [a state, a record](../../@main/web/ELEMENTS-AND-STYLES.md#text-dates-images-and-lists) or a function call. To choose between a symbol and a file, use two images and an `if`, because the web can refuse a source that lists both.
 

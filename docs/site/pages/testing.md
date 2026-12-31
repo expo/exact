@@ -208,6 +208,10 @@ test "Look up a label":
 
 To check what the app passed to an operation, add the argument's name after `.0`, as in `expect sent normalize.0.value == "bar"`.
 
+A source with a `url` or in an `api` block sends a request instead. Answer
+that with [`answer fetch`](#answer-requests), as in [Answer the server of
+an `api`](#answer-the-server-of-an-api).
+
 These steps answer one-shot calls that Contract or `app.ts` makes. In an
 app with a [collection](data.md#keep-records-in-a-collection), run the test
 without `--target` or with `--target web`: no other platform can call a
@@ -666,6 +670,75 @@ test "A reply that is no picture":
 ```
 
 The file is a PNG, JPEG, GIF or WebP. In a hostless test `src` is that path, and `width` and `height` are the picture's size. In `exact test web` the page receives the file's bytes. Any other body fails the resource, as it does in the app.
+
+### Answer the server of an `api`
+
+For a source of an `api` block, answer the block's `url` followed by the path of the source's `get` or `post` line. Give every field that the reply's type declares, except those with a default. An optional field with no value is `null`. For an enum, use one of its words.
+
+Snapback 7 generates such a block, and each of its replies has a `kind`:
+
+| Reply | `kind` | Other fields |
+| --- | --- | --- |
+| `open` | `"Opened"` | `scope`: any text except `""`, because the app waits for one |
+| A list | `"Page"` | `rows`, and `next`, which is `null` on the last page |
+| One record | `"Point"`, or `"Empty"` if there is none | `value`, which is `null` for `"Empty"` |
+| An accepted write | `"Accepted"` | |
+| A refused write | `"Refused"` | `code`: the word that the server refuses with |
+
+This app loads a list from a server and adds to it:
+
+```contract
+enum Kind = *"" | "Accepted" | "Refused" | "Page" | "Busy"
+type Decision = { kind: Kind, code: string = "" }
+type NotesRow = { id: string, text: string }
+type NotesAnswer = { kind: Kind, rows: NotesRow[40]?, next: string? }
+
+api sb7:
+  url "https://notes.example.com"
+  body json
+  refusal "error"
+  source notes(cursor: string?) -> NotesAnswer:
+    post "/sb7/1/data/query/notes"
+    readonly
+  source addNote(text: string) -> Decision:
+    post "/sb7/1/data/call/addNote"
+
+component App:
+  state why = ""
+  resource notes = sb7.notes(none)
+  mutation sent as shape Decision refreshes notes
+    then landed
+    on failed(e):
+      why = "No connection"
+  action add():
+    send sent = sb7.addNote("Milk")
+  action landed():
+    why = sent?.code ?? ""
+  view:
+    column:
+      for n in notes.rows ?? [] key=n.id:
+        text n.text testId=`note-${n.id}`
+      button "Add" press=add testId="add"
+      text why testId="why"
+```
+
+```contract-test
+answer fetch "https://notes.example.com/sb7/1/data/query/notes" with 200 {"kind": "Page", "rows": [{"id": "n1", "text": "Bread"}], "next": null}
+
+test "Adding a note shows it":
+  answer fetch "https://notes.example.com/sb7/1/data/call/addNote" with 200 {"kind": "Accepted"}
+  expect text "note-n1" == "Bread"
+  answer fetch "https://notes.example.com/sb7/1/data/query/notes" with 200 {"kind": "Page", "rows": [{"id": "n1", "text": "Bread"}, {"id": "n2", "text": "Milk"}], "next": null}
+  tap "add"
+  clock settle
+  expect text "note-n2" == "Milk"
+
+test "A refused note says why":
+  answer fetch "https://notes.example.com/sb7/1/data/call/addNote" with 200 {"kind": "Refused", "code": "FULL"}
+  tap "add"
+  clock settle
+  expect text "why" == "FULL"
+```
 
 ### Tell requests to one URL apart
 
@@ -1321,6 +1394,24 @@ Press `a` again to turn input off. Each `exact dev` starts with it off. Without 
 Other commands that name `ios`, such as `open`, `clock`, `reopen`, `answer`, `record`, `scroll --drag-ms`, `set-style` and `set-token`, are refused even with input on, because you are using the app. To run them, use a copy of the app. `exact close ios` lets go of your app and leaves it open, and `exact open ios /` then starts the copy in a Simulator of its own. When you are done with the copy, run `exact close ios` and press `i` in the `exact dev` terminal. The commands then read your app again.
 
 This works for an app that runs in the prebuilt host of `exact dev ios`, when the `exact dev` terminal says that `exact show ios` reads the app. If the app uses something that this host lacks, such as a Swift or Rust provider (including one from a standard package) or [`keep-mounted`](platforms/ios.md#link-the-whole-app-from-a-checkout), `exact dev ios` links the whole app. It then prints that `exact show ios` and `exact press ios` cannot reach the app, and those commands refuse with the same reason. Use the app by hand, and run `xcrun simctl io booted screenshot screen.png` for a picture. For commands that read and press, run the app in a browser with `exact open web /`, `exact show web` and `exact press web`.
+
+### Measure scrolling in the iOS Simulator
+
+`exact record ios --frames` times the frames of a list while it scrolls. Give the list a `testId`, here `letters`, and open the app with `--live`, so that it runs in real time:
+
+```sh
+exact open ios / --live
+exact record ios scroll-letters --frames start --scroll letters
+exact scroll ios letters --by 120 --drag-ms 300
+exact record ios scroll-letters --frames stop --json
+exact close ios
+```
+
+With `--drag-ms`, `exact scroll` drags the list as a finger does. In the result, `scroll_late_share` is the share of late frames while the list was dragged or coasting, and `scroll_worst_ms` is the longest time between two of them. A frame is late if it took more than 1.5 times as long as the display allows.
+
+- If `scroll_frames` is 0, no drag reached the list and the two values are `null`. Record again. `exact scroll` then says `UIKit did not finish a pan`, which can happen on a busy Mac.
+- The numbers are for the Simulator on your Mac. A phone can be slower.
+- `exact open ios / --live` refuses an app with a gesture such as `pan`, or with a drag handle. Measure a copy of the app without them, or install the app on an iPhone and use the Animation Hitches template of Xcode's Instruments.
 
 ### Look inside the Mac app
 

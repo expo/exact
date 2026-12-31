@@ -1018,7 +1018,11 @@ fn build_compiled(
         (build()?, swift)
     };
     let uniform_archive = apple_tool!("build the uniform renderer" => selected.uniform
-        .then(|| uniform_archive(&selected.archive_plan, &config.minimum_os, options.release, &local_work))
+        .then(|| {
+            let plan = &selected.archive_plan;
+            let recipe = core_archive_recipe("out", plan, Some("links.rs"))?;
+            uniform_archive(&plan.target, &recipe, &config.minimum_os, options.release, &local_work)
+        })
         .transpose());
     let mut swift_args = driver.clone();
     swift_args.extend_from_slice(&clipboard_args);

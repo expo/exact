@@ -1,56 +1,43 @@
 //! The page as the uniform renderer draws it, behind the window's own controls (LLP 1172.023.007 D18).
 use super::*;
+use crate::navigation::Navigation;
 use exact_core_engine::{
     CoreEngine, ImageNodeRow, ReorderPart, TerminalCompanion, TerminalNodeMeta,
 };
 use exact_uniform_linux as uniform;
 use gtk4::{gdk::prelude::*, ScrolledWindow};
-use std::{collections::HashSet, sync::Arc, time::Duration};
+use std::{borrow::Cow, collections::HashSet, sync::Arc, time::Duration};
 use uniform::{
-    hovered, Colours, Layer, LayerMemory, Lines, Memory, Picture, RowLine, Scheme, Shape, Shows,
-    Sight, Size, State, Use,
+    hovered, Colours, Layer, LayerMemory, Lines, Memory, RowLine, Scheme, Shape, Shows, Sight,
+    Size, State, Use,
 };
 pub(super) use uniform::{Look, Other};
 
 mod eased;
 mod fonts;
 mod moving;
+mod pictures;
 #[cfg(all(test, feature = "context-menus"))]
 mod tests;
+mod views;
 mod words;
 use eased::Eased;
 pub(super) use eased::{End, Plays, SIDES};
 use moving::{Brush, Moves, Moving, Parts};
+pub(super) use pictures::File;
+#[cfg(any(feature = "videos", feature = "surfaces"))]
+pub(super) use views::redraw;
+use views::{View, Views};
 pub(super) use words::Words;
 
 /// How long nothing is drawn before the memory for the next scroll goes.
 const REST: Duration = Duration::from_secs(1);
 
-/// A picture's file. The renderer decodes it for each size that a box shows it in.
-pub(super) struct File(Arc<Vec<u8>>);
-
-impl uniform::Encoded for File {
-    fn decode(&self) -> Picture {
-        match api::own_still(&self.0, (u32::MAX, u32::MAX)) {
-            Ok(still) => Picture {
-                size: [still.raster.width, still.raster.height],
-                pixels: still.raster.rgba.into(),
-            },
-            Err(why) => {
-                eprintln!("Linux cannot show a picture: {why}");
-                Picture {
-                    size: [1; 2],
-                    pixels: vec![0; 4].into(),
-                }
-            }
-        }
-    }
-}
-
 /// What a frame shows, and what a transition eases in it.
 #[derive(Default)]
 pub(super) struct Sheets {
     all: Vec<Sheet>,
+    views: Vec<View>,
     eased: Vec<Eased>,
 }
 
@@ -85,7 +72,7 @@ impl Part {
 pub(super) struct Painter {
     reader: uniform::Reader<File>,
     /// The file that the reader has of each source.
-    files: HashMap<String, Arc<Vec<u8>>>,
+    files: HashMap<String, File>,
     scale: f32,
     /// The boxes with a motion that had tiles of their own, each with its generation.
     moved: HashSet<(u32, u32)>,
@@ -105,10 +92,11 @@ impl Painter {
         }
     }
 
-    /// The page, the `dialog` and the popovers that are open, and the boxes that move.
+    /// The page without what the navigation hides, the `dialog` and the popovers that are open, and the
+    /// boxes that move.
     pub fn read(
         &mut self,
-        (scene, companion): (&exact_scene::Snapshot, &TerminalCompanion),
+        (scene, companion, nav): (&exact_scene::Snapshot, &TerminalCompanion, &Navigation),
         (controls, reorder, dialog): (
             &[Control],
             &HashMap<u32, ReorderPart>,
@@ -118,6 +106,11 @@ impl Painter {
         cache: &raster::Cache,
         (palette, bits): (crate::paint::Palette, Option<impl Fn(u32) -> u32>),
     ) -> Sheets {
+        let mut scene = Cow::Borrowed(scene);
+        for (list, amount) in &nav.expand {
+            scene.to_mut().extend_up(*list, *amount as f32);
+        }
+        let scene = &*scene;
         let reader = &mut self.reader;
         let named = |source: &str| rows.iter().any(|row| row.source == source);
         self.files.retain(|source, _| {
@@ -128,13 +121,22 @@ impl Painter {
             named
         });
         for row in rows.iter().filter(|row| row.kind != 2) {
-            let Some((file, (width, height))) = cache.file(&row.source) else {
+            let Some((file, size)) = cache.file(&row.source, palette.dark) else {
                 continue;
             };
-            let same = |known: &Arc<Vec<u8>>| Arc::ptr_eq(known, file);
-            if !self.files.get(&row.source).is_some_and(same) {
-                self.files.insert(row.source.clone(), file.clone());
-                reader.picture(&row.source, [width, height], File(file.clone()));
+            if self
+                .files
+                .get(&row.source)
+                .is_some_and(|known| known.is(&file))
+            {
+                continue;
+            }
+            self.files.insert(row.source.clone(), file.clone());
+            match file {
+                File::Still(_) => reader.picture(&row.source, size, file),
+                File::Drawing(..) => {
+                    reader.reduced_picture(&row.source, size, [i32::MAX as u32; 2], file)
+                }
             }
         }
         let scheme = match palette.dark {
@@ -149,15 +151,16 @@ impl Painter {
         let layer =
             |meta: &TerminalNodeMeta| pops(meta) || meta.semantic_tag.as_deref() == Some("dialog");
         let layers = companion.nodes.iter().filter(|(_, meta)| layer(meta));
-        let layers: Vec<u32> = layers.map(|(node, _)| *node).collect();
+        let layers = layers.map(|(node, _)| node).chain(&nav.hidden);
+        let layers: Vec<u32> = layers.copied().collect();
         let links = controls.iter().filter(|c| !text::links(c).is_empty());
         let links = links.map(|c| {
             let bytes = text::links(c).iter().map(|(bytes, _)| bytes.clone());
             (c.target.node, bytes.collect(), c.palette.dark)
         });
         let colours = Colours {
-            of: &colours(scene, companion, palette),
-            all: companion.has_colour_scopes(),
+            of: &colours(scene, companion, palette, nav),
+            all: companion.has_colour_scopes() || nav.has_transparent(),
         };
         let popovers = controls
             .iter()
@@ -169,6 +172,17 @@ impl Painter {
         let eased = eased::eased(scene, controls, &mut looks);
         let page = (scene, companion);
         let moving = self.moving(page, (controls, reorder), (&layers, &over), &looks);
+        let views = controls.iter().filter(|c| views::shows(c));
+        let views = views.filter_map(|c| {
+            let node = c.target.node;
+            let (x, y, ..) = scene.window_frame(node)?;
+            Some(View {
+                node,
+                within: layer_of(scene, node, &layers),
+                at: [x, y],
+            })
+        });
+        let views: Vec<_> = views.collect();
         let line = worker::lines::colour(palette);
         let lines = bits.and_then(|bits| Some(RowLine::of_scene(scene, [line?; 2], bits)));
         let known = uniform::Known {
@@ -182,6 +196,7 @@ impl Painter {
             posed: &[],
             raised: &[],
             forced: None,
+            framed: &views.iter().map(|view| view.node).collect::<Vec<_>>(),
         };
         let [red, green, blue, _] = palette.canvas().to_be_bytes();
         let parts = std::iter::once(Part::Page([red, green, blue]))
@@ -197,8 +212,14 @@ impl Painter {
             })
         });
         let all = read.collect();
-        Sheets { all, eased }
+        Sheets { all, views, eased }
     }
+}
+
+/// The dialog or popover that a node is in, if it is not one itself.
+fn layer_of(scene: &exact_scene::Snapshot, node: u32, layers: &[u32]) -> Option<u32> {
+    let mut around = std::iter::successors(scene.parent(node), |node| scene.parent(*node));
+    around.find(|node| layers.contains(node))
 }
 
 /// Each node's colours, as the host has them for the controls.
@@ -206,9 +227,13 @@ fn colours<'a>(
     scene: &'a exact_scene::Snapshot,
     companion: &'a exact_core_engine::TerminalCompanion,
     palette: crate::paint::Palette,
+    nav: &'a Navigation,
 ) -> impl Fn(u32, Use, u32, [u32; 2]) -> Option<[u32; 2]> + 'a {
     let palettes = palette.each(scene, companion);
     move |node, of, role, own| {
+        if matches!(of, Use::Ground | Use::Edge) && nav.transparent(node) {
+            return Some([0; 2]);
+        }
         let palette = palettes(node);
         if of == Use::Line && palette.contrast().is_some() {
             return None;
@@ -280,7 +305,7 @@ pub(super) fn draws(c: &Control) -> bool {
         c.kind,
         Kind::Box | Kind::Text | Kind::Image | Kind::Svg | Kind::Pressable | Kind::Scroll
     );
-    kind && c.symbol.is_none()
+    kind && c.symbol.is_none() || views::shows(c)
 }
 
 glib::wrapper! {
@@ -413,6 +438,7 @@ pub(super) struct StageData {
     eased: RefCell<Rc<Vec<Eased>>>,
     ends: RefCell<Vec<End>>,
     parts: RefCell<Parts>,
+    views: RefCell<Views>,
     /// What looks after each layout whether to draw again, while something can move or change colour.
     follows: Cell<bool>,
     told: RefCell<Option<(gdk::FrameClock, glib::SignalHandlerId)>>,
@@ -500,6 +526,7 @@ impl ObjectSubclass for StageData {
             eased: RefCell::default(),
             ends: RefCell::default(),
             parts: RefCell::default(),
+            views: RefCell::default(),
             follows: Cell::default(),
             told: RefCell::default(),
         }
@@ -624,6 +651,7 @@ impl StageData {
         let mut brush = Brush {
             shared,
             parts: &parts,
+            views: &self.views.borrow(),
             states: &self.states.borrow(),
             played: &self.played.borrow(),
             scale,
@@ -692,6 +720,7 @@ impl StageData {
         let mut brush = Brush {
             shared,
             parts: &parts,
+            views: &self.views.borrow(),
             states: &self.states.borrow(),
             played: &self.played.borrow(),
             scale,
@@ -706,11 +735,7 @@ impl StageData {
 /// and another one has the page behind it.
 pub(super) fn image(widget: &Widget) -> Option<gdk::Paintable> {
     use graphene::{Point, Rect, Size};
-    let mut around = std::iter::successors(widget.parent(), |widget| widget.parent());
-    let stage = around.find_map(|widget| {
-        let mut children = std::iter::successors(widget.first_child(), |w| w.next_sibling());
-        children.find_map(|child| child.downcast::<Stage>().ok())
-    })?;
+    let stage = views::stage(widget)?;
     let native = widget.native()?;
     let scale = native.surface()?.scale() as f32;
     let [wide, high] = [widget.width(), widget.height()].map(|side| side as f32);
@@ -998,7 +1023,11 @@ impl Stages {
     /// dialog.
     pub fn present(
         &self,
-        Sheets { all, eased }: Sheets,
+        Sheets {
+            all,
+            mut views,
+            eased,
+        }: Sheets,
         (dialog, card): (Option<u32>, &native::DialogSlot),
         shown: &HashMap<Target, Native>,
     ) {
@@ -1058,6 +1087,8 @@ impl Stages {
             };
             stage.imp().eased.replace(eased.clone());
             stage.scrollers(ports.clone());
+            let inside = views.extract_if(.., |view| view.within == node);
+            stage.imp().views.borrow_mut().take(inside, widget);
             let inside = moving.extract_if(.., |(it, ..)| it.within == node);
             stage.show(sheet, inside.collect(), widget);
         }

@@ -7,7 +7,7 @@ use crate::components::{
 };
 use crate::components_admit_sites::{
     attr_is_literal, attrs_of, holding, places_scroller, propagate_dimension_props, prune_elements,
-    Selection, SiteFilter, UseContexts, ID_REFS,
+    reads_rows, Selection, SiteFilter, UseContexts, ID_REFS,
 };
 use crate::components_empty;
 use crate::components_frames::{
@@ -165,17 +165,6 @@ fn derive_depth(c: &Component) -> usize {
     depth.into_iter().max().unwrap_or(0).max(1)
 }
 
-/// Whether a `list` lowers by the element at the root of its rows, which a call hides: a
-/// virtualized list reads its size and margins, and `reorderdrop` the size of a tile.
-fn reads_rows(tag: &str, attrs: &[Attr]) -> bool {
-    tag == "list"
-        && attrs.iter().any(|a| match a.name.as_str() {
-            "virtualized" => !matches!(a.value, Expr::Bool(false, _)),
-            "reorderdrop" => true,
-            _ => false,
-        })
-}
-
 /// Whether a call's children hold the page's own scroll. The boxes around that scroller decide
 /// whether the window can scroll it, so the call stays inline and the plan has them all.
 fn holds_page(children: &[Node]) -> bool {
@@ -305,7 +294,8 @@ fn use_contexts<'a>(
                     })
                 });
                 let reads_place = at.dialog && around.reads_dialog(file, name, args, children)
-                    || at.scroller && scrollers.contains(name.as_str());
+                    || at.scroller && scrollers.contains(name.as_str())
+                    || at.windowed && around.scrolled.has_window(name);
                 let sized_scroll = strict
                     && around.scrolled.in_sized_box(name)
                     && around.children_may_scroll(children);
@@ -351,7 +341,8 @@ fn use_contexts<'a>(
                     tag == "button" && !attr_is_literal(attrs, styles, "appearance", "none");
                 let styled_list =
                     tag == "list" && !attr_is_literal(attrs, styles, "listStyle", "none");
-                let virtual_cell = styled_list && crate::collection::is_virtual_list(tag, attrs);
+                let windowed = crate::collection::is_virtual_list(tag, attrs);
+                let virtual_cell = styled_list && windowed;
                 let merges = attrs.iter().filter(|a| a.name == "a11y-merge");
                 let bad_a11y_merge = merges.clone().any(|a| !matches!(a.value, Expr::Bool(..)));
                 let dialog = tag == "dialog";
@@ -376,6 +367,7 @@ fn use_contexts<'a>(
                             }
                     });
                 at.cell |= virtual_cell;
+                at.windowed |= windowed;
                 at.boxed |= crate::buttons::boxes_buttons(n);
                 at.dialog |= dialog;
                 at.scroller |= !around.scrollers.is_empty() && places_scroller(n, styles);
@@ -412,6 +404,7 @@ struct Place {
     bad: bool,
     /// Inside a virtualized list with the platform's rows.
     cell: bool,
+    windowed: bool,
     /// Where a button is a box.
     boxed: bool,
     dialog: bool,

@@ -67,6 +67,15 @@ ticket boundary identifies calls from before the last reset. Calls from the
 reset action itself belong to the new epoch. The worker checks the issuing
 epoch before dispatch and the door checks it again at delivery, even after
 waiting for the store lease. A token refresh preserves the login and realm.
+On iOS and macOS, each new actor WebSocket resolves its name off the worker
+and checks every address against the module’s `net.websocket` grants before
+opening. One refusal ends the attempt. The transport dials the preferred
+checked address and uses the original name for TLS and the HTTP upgrade.
+A close or reset during lookup cancels the opening. In an account app the
+door checks the login after lookup and keeps the address if it has to wait
+for the lease. Check with `cargo test -p exact-apple-session --features data-actor --lib actor_tests::sockets`
+and `cargo test -p exact-macos --test socket_streams an_actor_waits`.
+
 The account worker runs timers, socket events and iterator pulls as
 serial turns. When a timer and a queued event are both ready, they alternate.
 The host checks that the login still owns the socket before handing each

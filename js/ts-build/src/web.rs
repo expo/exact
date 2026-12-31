@@ -209,7 +209,18 @@ pub fn bundle_app_sources(
         Some(&mut roots),
         Some(&mut probes),
         cache.as_deref_mut().map(|c| &mut c.stage),
-    );
+    )
+    .and_then(|snapshot| {
+        crate::define::check_settings(
+            app,
+            "app.ts",
+            settings,
+            &snapshot.work.env_reads,
+            |key| contract_reads.contains_key(key),
+            Some(&mut probes),
+        )?;
+        Ok(snapshot)
+    });
     for path in probes {
         observe(&path);
     }
@@ -281,9 +292,6 @@ pub fn bundle_app_sources(
     } else {
         None
     };
-    crate::define::check_settings(app, settings, &snapshot.work.env_reads, |key| {
-        contract_reads.contains_key(key)
-    })?;
     let stage = check_snapshot(tools, &req, &mut snapshot, Some(&roots))?;
     if crate::local::enabled(&stage) {
         return Err(bundle_error(

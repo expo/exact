@@ -653,9 +653,15 @@ impl Paragraph {
                 }
                 return Ok(Some(FrameStep::Continue));
             }
-            let reusable = s.display != Display::Inline || ctx.tree.has_measured_leaf(n);
-            let style = self.intern_style(text_style, reusable);
-            if s.display != Display::Inline || ctx.tree.has_measured_leaf(n) {
+            let atomic = s.display != Display::Inline || ctx.tree.has_measured_leaf(n);
+            if let Some(around) = ctx.tree.parent(n).filter(|_| atomic) {
+                // Whether a line can break beside it is its parent's to say (CSS Text 3 §5.1).
+                let around = ctx.tree.text_style(around);
+                text_style.white_space = around.white_space;
+                text_style.text_wrap = around.text_wrap;
+            }
+            let style = self.intern_style(text_style, atomic);
+            if atomic {
                 let parent_writing = ctx.tree.style(ctx.node).writing;
                 if f.intrinsic() {
                     self.atomic = Some((n, style));

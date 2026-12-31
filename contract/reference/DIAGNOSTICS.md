@@ -6064,6 +6064,8 @@ component Child:
 ### `route-split-target`
 
 ```text
+On …, `exact.navigation` needs a routed pane. Use an `outlet` or give the root a `navigationKey` and bind each pane’s `navigationKey` to its visit ID.
+The shape of `exact.navigation` does not match its record. Declare `entries` as a list of `{ id: string, interactive: bool, width: number }`.
 This host cannot read splitCollapsed. Use empty= for the initial detail or a host bridge for the split state.
 This host shows one screen of a split at a time, so `visitVisible()` cannot follow the panes. Remove `split` from the route in this entry, or move the task or request to the root component and compare `top(nav).name` in its `when`.
 `…` cannot hide a split's pane. Keep … for iOS and macOS.…

@@ -208,6 +208,8 @@ pub(crate) fn runtime(
                 selection.image_rows && selection.no_image_rows,
             ),
             ("window-image", selection.image_rows),
+            ("scroll-keys", selection.end_keys || selection.glides),
+            ("end-keys", selection.end_keys),
             ("window-element", selection.measured_element),
             ("either-recycle", selection.no_recycle),
             (

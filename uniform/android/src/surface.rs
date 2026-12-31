@@ -271,6 +271,8 @@ pub struct Surface {
     pub changed: bool,
     pub read: Option<Read>,
     pub lowered: Option<Look>,
+    /// When that was, if a drawing in it was on its way then.
+    pub moved: Option<f64>,
     /// The left, top, right and bottom of all that it shows.
     pub extent: [i32; 4],
     /// The pictures that it waits for.
@@ -573,6 +575,7 @@ impl Gpu {
             changed: true,
             read: None,
             lowered: None,
+            moved: None,
             extent: [0; 4],
             asked: QuickSet::default(),
             flying: VecDeque::new(),

@@ -201,14 +201,16 @@ published('cards of a computed width follow it', 'snap-computed',
     expect(next[0] - first[0]).toBeLessThan(10);
   }, [], {}, engine);
 
-published('cards that rest at the end stay there with a new width', 'snap-end',
-  app(cards[0] + ' estimated-item-width=size', 'width=size scroll-snap-align="end"'), '/', async page => {
-    await rest(page);
-    await scroll(page, 1500 * 128 + 120 - 390);
-    near((await rest(page)).items[1500][1], 390, 'before');
-    await press(page, 'Grow');
-    near((await rest(page)).items[1500][1], 390, 'after');
-  }, [], {}, engine);
+// Of two words, the second is for the axis of a strip, whatever the space between them.
+for (const [name, align] of [['one word', 'end'], ['two words', 'start  end']])
+  published(`cards that rest at the end stay there with a new width: ${name}`, `snap-end-${name.replace(' ', '-')}`,
+    app(cards[0] + ' estimated-item-width=size', `width=size scroll-snap-align="${align}"`), '/', async page => {
+      await rest(page);
+      await scroll(page, 1500 * 128 + 120 - 390);
+      near((await rest(page)).items[1500][1], 390, 'before');
+      await press(page, 'Grow');
+      near((await rest(page)).items[1500][1], 390, 'after');
+    }, [], {}, engine);
 
 for (const align of ['start', 'center', 'end'])
   published(`a page that rests at its ${align} stays in view at every width, and so does the last`, `snap-turn-${align}`,
@@ -584,6 +586,36 @@ test('a strip of mixed widths in an embedded app follows the direction of the pa
     await page.close();
   }
 }, 60000);
+
+for (const [name, list, item] of [
+  ['snapping cards', 'gap=8 scroll-snap-type="x mandatory"', 'width=120 scroll-snap-align="start"'],
+  ['pages', 'gap=8 scroll-snap-type="x mandatory"', 'width="100%" scroll-snap-align="start"'],
+  ['cards', 'gap=8 estimated-item-width=120', 'width=120 flex-shrink=0'],
+])
+  test(`a strip of ${name} in an embedded app fills its box from the right on a right-to-left page`, async () => {
+    const {site} = publish(`snap-embed-${name.replace(' ', '-')}`, `component App:
+  view:
+    column width=390:
+      list virtualized=true testId="strip" listStyle="none" height=96 display="flex" ${list}:
+        for i in range(1000) key=i:
+          view ${item} height="100%" testId=\`item-\${i}\`:
+            text \`\${i}\`
+`, '--embed', '--element', 'x-strip');
+    const page = await newPage(), pitch = name === 'pages' ? 398 : 128;
+    try {
+      await page.setContent('<div dir="rtl"><x-strip></x-strip></div>');
+      await page.addScriptTag({type: 'module', path: `${site}/index.js`});
+      for (const key of [0, 400, 900, 20]) {
+        await page.getByTestId('strip').evaluate((node, left) => { node.scrollLeft = left; }, -key * pitch);
+        const {items} = await rest(page);
+        expect(Object.keys(items).length).toBeLessThan(20);
+        near(items[key]?.[1], 390, `the right edge of card ${key}`);
+        expect(Math.min(...Object.values(items).map(([left]) => left)), `the cards from ${key} fill the box`).toBeLessThanOrEqual(8);
+      }
+    } finally {
+      await page.close();
+    }
+  }, 60000);
 
 if (engine === 'chromium')
   for (const [name, down, list, item, estimate] of forms.filter(([name]) => /^pages|twice|cards/.test(name)))

@@ -434,3 +434,38 @@ fn abandoned_simulator_build_preserves_the_previous_icon_catalog_and_executable(
     assert_eq!(std::fs::read(app.join("Assets.car")).unwrap(), b"icons");
     assert!(!staged.exists());
 }
+
+#[test]
+fn a_held_output_names_the_process_that_holds_it() {
+    use super::super::publication::Output;
+    use std::io::BufRead;
+    use std::process::{Command, Stdio};
+
+    let folder = tempfile::tempdir().unwrap();
+    let refused = || Output::claim(folder.path()).err().unwrap().to_string();
+    let held = format!("holds {}. Wait until it ends", folder.path().display());
+
+    let first = Output::claim(folder.path()).unwrap();
+    let why = refused();
+    assert!(why.contains(&held) && !why.contains("process"), "{why}");
+    drop(first);
+
+    let hold = r#"use Fcntl ":flock"; $| = 1; open(my $f, "<", $ARGV[0]) or die; flock($f, LOCK_EX) or die; print "held\n"; <STDIN>;"#;
+    let mut other = Command::new("/usr/bin/perl")
+        .args(["-e", hold])
+        .arg(folder.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut said = String::new();
+    let mut lines = std::io::BufReader::new(other.stdout.take().unwrap());
+    lines.read_line(&mut said).unwrap();
+    let why = refused();
+    drop(other.stdin.take());
+    other.wait().unwrap();
+    assert_eq!(said, "held\n");
+    let owner = format!("this app (process {}) {held}", other.id());
+    assert!(why.contains(&owner), "{why}");
+    Output::claim(folder.path()).unwrap();
+}

@@ -368,7 +368,7 @@ impl<
     ) -> Result<(), String> {
         if let Some((node, single)) = self.scroll_target((x, y), dy) {
             #[cfg(feature = "pointing")]
-            if self.snaps(node, crate::bars::Axis::Down) {
+            if self.stopped_swipe() || self.snaps(node, crate::bars::Axis::Down) {
                 return self.wheel_turn(x, y, crate::bars::Axis::Down, dy);
             }
             if let Some((_, most)) = self.port(node) {

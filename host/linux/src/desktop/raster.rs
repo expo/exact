@@ -671,16 +671,25 @@ impl Cache {
         self.current.insert(key.to_owned(), state);
     }
 
-    /// The file of the picture that `source` names, and its upright size.
+    /// The file of the picture that `source` names, for a `dark` page or a light one, and its upright size.
     #[cfg(feature = "uniform")]
-    pub fn file(&self, source: &str) -> Option<(&Arc<Vec<u8>>, (u32, u32))> {
-        let State::Ready(Asset::Pixels(p)) = self
+    pub fn file(&self, source: &str, dark: bool) -> Option<(super::uniform::File, [u32; 2])> {
+        use super::uniform::File;
+        let State::Ready(asset) = self
             .current
             .get(raster_key(&self.opening.aliases, source))?
         else {
             return None;
         };
-        Some((p.encoded.as_ref()?, p.natural))
+        Some(match asset {
+            Asset::Pixels(p) => (File::Still(p.encoded.clone()?), p.natural.into()),
+            #[cfg(feature = "canvas-trial")]
+            Asset::Canvas(_) => return None,
+            Asset::Illustration((width, height), graphic) => {
+                let size = [width, height].map(|side| side.round().max(1.) as u32);
+                (File::Drawing(graphic.clone(), dark), size)
+            }
+        })
     }
 
     /// The state of the picture of `row` itself.

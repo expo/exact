@@ -1298,3 +1298,75 @@ fn mac_updates_use_the_shipped_style_cases_and_length_reader() {
         .unwrap_err()
         .contains("same shipped Mac app"));
 }
+
+#[test]
+fn visible_visits_link_only_for_a_routed_reader() {
+    let config = super::MacosAppConfig::defaults_for("Home");
+    let source = include_str!("../tests/package/routed/app.contract");
+    for (name, linked) in [("exact.navigation", true), ("meter", false)] {
+        let source = source.replace(
+            "component App:",
+            &format!(
+                r#"type Pane = {{ width: number }}
+type Visible = {{ entries: Pane[] }}
+component App:
+  resource shown = exactSurface("{name}") as shape Visible"#
+            ),
+        );
+        let plan = contract::compile(&source).unwrap();
+        let selected = super::select_for_plan(&plan, &config, true);
+        assert_eq!(
+            selected
+                .archive_plan
+                .product_rustflags()
+                .contains(&"exact_visible_visits"),
+            linked
+        );
+        // The first scene and each dialog leave a turn that a direct session has to take.
+        assert!(!selected.worker_engine);
+        let (_, swift) = crate::links::emit_links(&selected);
+        let check_ack = |swift: &str, expected: bool| {
+            let ack = swift.split("func acknowledgeAppRevision").nth(1).unwrap();
+            let ack = ack.split("\n}").next().unwrap();
+            assert_eq!(ack.contains("host?.take()"), expected);
+            assert!(!expected || ack.contains("if ok { DispatchQueue.main.async"));
+        };
+        check_ack(&swift, linked);
+        let list = source.replace(
+            "    text \"Home\"",
+            "    list virtualized=true height=100:\n      for i in range(8) key=i:\n        text `Row ${i}`",
+        );
+        let mut worker = super::MacosAppConfig::defaults_for("Home");
+        worker.worker_engine = true;
+        let selected = super::select_for_plan(&contract::compile(&list).unwrap(), &worker, true);
+        assert!(selected.worker_engine);
+        check_ack(&crate::links::emit_links(&selected).1, false);
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("app.json"),
+            r#"{"app":{"id":"dev.exact.panes","name":"Panes"}}"#,
+        )
+        .unwrap();
+        let named = |origin| {
+            let refusals = crate::admit_plan(&plan, dir.path(), origin).err();
+            let refusals = refusals.unwrap_or_default();
+            refusals
+                .iter()
+                .any(|r| r.message.contains("exact.navigation"))
+        };
+        assert_eq!((named(false), named(true)), (false, linked));
+        let button = r#"button "Ask" commandfor="ask" command="show-modal""#;
+        let dialog = format!(
+            "      outlet\n      {button}\n      dialog id=\"ask\" aria-label=\"Ask\":\n        text \"Sure?\"\n"
+        );
+        let asks = source.replacen("      outlet\n", &dialog, 1);
+        assert_ne!(asks, source);
+        let selected = super::select_for_plan(&contract::compile(&asks).unwrap(), &config, true);
+        let (_, swift) = crate::links::emit_links(&selected);
+        check_ack(&swift, linked);
+        let report = swift.split("func publishAppDialogStack").nth(1).unwrap();
+        let report = report.split("\n}").next().unwrap();
+        assert_eq!(report.contains("set_presented_dialogs"), linked);
+        assert_eq!(report.contains("host?.take()"), linked);
+    }
+}

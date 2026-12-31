@@ -30,7 +30,7 @@ impl Lowerer<'_> {
             }
             for a in &s.attrs {
                 if a.name == crate::dataset::HINT_SIZE {
-                    self.check_hint_size(a);
+                    self.check_hint_size(a, false);
                     continue;
                 }
                 // The expanded element supplies the owner for part validation.
