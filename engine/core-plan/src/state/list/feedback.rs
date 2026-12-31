@@ -1048,15 +1048,23 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             } else if resized && !anchor.follows_end {
                 next.remember_rows(&index, offset - previous_leading);
             }
-            // If the old inset would hide the entire card after a shrink,
-            // align that card with the leading edge instead.
+            // A gap belongs to the preceding index entry, but the reader sees
+            // the following card. Preserve its distance from the clip edge.
             let mut align = None;
-            if refit && old.port.is_some() && !anchor.follows_end {
+            if old.options.fit_count().is_some()
+                && (refit || index.gap() != gap)
+                && old.port.is_some()
+                && !anchor.follows_end
+            {
                 let at = offset - previous_leading;
                 if let Some(row) = index.row_at(at.max(0.))? {
                     let within = at - index.prefix(row).unwrap();
-                    if within >= next.options.estimate && within < old.options.estimate {
-                        align = Some(row);
+                    if within >= old.options.estimate && row + 1 < index.len() {
+                        let distance = index.prefix(row + 1).unwrap() - at;
+                        align = Some((row + 1, distance.min(gap)));
+                    } else if within >= next.options.estimate {
+                        // The old inset would hide the entire card after a shrink.
+                        align = Some((row, 0.));
                     }
                 }
             }
@@ -1114,9 +1122,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             next.placement.move_section(inside);
             let at = offset - previous_leading;
             let mut restored = next.restore_edit(&index, at, height, &anchor, Some)?;
-            if let Some(row) = align {
-                let start = index.prefix(row).unwrap().min(index.max_offset(height));
+            if let Some((row, distance)) = align {
+                let start = (index.prefix(row).unwrap() - distance)
+                    .clamp(-leading, index.max_offset(height));
                 restored = placement::Restored::moved(start, start - at);
+                // A later measurement must not restore the old inset.
+                next.placement.shown = None;
             } else if inside != 0. && next.placement.shown.is_none() {
                 let shift = restored.shift + inside;
                 let offset = (at + shift).clamp(-leading, index.max_offset(height));

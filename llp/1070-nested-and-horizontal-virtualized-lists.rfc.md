@@ -44,8 +44,10 @@ On native hosts, `estimated-item-width="fit(N)"` makes the wrapper and the
 index use the same width. For a positive integer N, subtract the inline padding
 and N − 1 gaps from the port width, divide by N and round down to a layout
 unit, with a minimum of one unit. A child of width `100%` fills that wrapper.
-A change of width or gap replaces even the measured widths and preserves the
-first visible key. The web requires a numeric estimate.
+Each key reserves its slot even when its child is hidden. A change of width
+or gap replaces even the measured widths and preserves the first visible key.
+If the leading edge falls in a gap, keep the following card at the same
+distance from that edge, up to the new gap. The web requires a numeric estimate.
 
 ## H3. One window for both axes
 

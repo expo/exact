@@ -10,6 +10,7 @@ component App:
     pane = 380
   action space:
     spacing = 20
+    pane = 320
   action insert:
     cards = [2000].concat(range(2000))
   view:
