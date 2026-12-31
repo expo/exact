@@ -204,7 +204,9 @@ pub(super) fn format_task_entries(tasks: &[BackgroundTaskSpec]) -> String {
 /// Emit an opt-in `AppDelegate` `didFinishLaunchingWithOptions` extension attaching the
 /// app-owned `ExactBackgroundCoordinator`, registering every installed physical slot via
 /// `BGTaskScheduler.shared.register`, and wiring bundled JS / compiled app code handler dispatch.
-/// Emits nothing when `tasks` and `presses` are empty (`P9`).
+/// Every compiled background task and Live Activity press uses the single
+/// `exact_library_background_run` path with active plan, arguments, host services, OS budget, and
+/// expiration/revocation cancellation. Emits nothing when `tasks` and `presses` are empty (`P9`).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn emit_hooks(
     out: &mut String,
@@ -215,8 +217,7 @@ pub(super) fn emit_hooks(
     ibex_http: bool,
     library_http: bool,
     app_code_loaded: bool,
-    has_ibex_carrier: bool,
-    has_delivery: bool,
+    delivery_plan: Option<&str>,
     library_services: bool,
 ) {
     return_if!(tasks.is_empty() && presses.is_empty());
@@ -226,7 +227,7 @@ pub(super) fn emit_hooks(
         .any(|t| !compiled_handlers.contains(&t.handler))
         || presses.iter().any(|(_, p)| !compiled_handlers.contains(p));
     let task_entries = format_task_entries(tasks);
-    let bg_op_bridge = if library_services && !tasks.is_empty() && !has_ibex_carrier {
+    let bg_op_bridge = if library_services && !tasks.is_empty() {
         "func exactLibraryBackgroundOp(\n\
          \x20 _ host: AnyObject?, _ action: UInt8, _ taskId: String, _ kind: String, _ source: String,\n\
          \x20 _ earliestMs: Int64, _ reqNet: Bool, _ reqPower: Bool\n\
@@ -260,60 +261,11 @@ pub(super) fn emit_hooks(
     } else {
         ""
     };
-    if library_services && !has_script && presses.is_empty() && !has_delivery {
-        let mut table = String::new();
-        let mut start = String::new();
-        if !task_entries.is_empty() {
-            table = format!(
-                "let exactDeclaredBackgroundTasks: [(id: String, handler: String, slotSuffix: String, processing: Bool, requiresNetwork: Bool, requiresExternalPower: Bool)] = [{task_entries}]\n"
-            );
-            start = String::from(
-                "    _ = exactStartBackgroundHost(\n      self,\n      tasks: exactDeclaredBackgroundTasks,\n      invokeHandler: { name, context in exactInvokeCompiledBackgroundHandler(name, context) }\n    )\n",
-            );
-        }
-        let http_bind = if library_http {
-            "  var httpHooks = ExactAppleHttpHooks(open: openLibraryHTTP, start: startLibraryHTTP, cancel: cancelLibraryHTTP, close: closeLibraryHTTP)\n  let rc = exactWithAppleFolders(appGroupId: exactLibraryAppGroupId()) { folders in\n    withUnsafePointer(to: &httpHooks) { httpPtr in\n      handlerName.withCString { exact_library_background_run(libs, $0, 25_000, cancel.pointer, folders, nil, 0, httpPtr) }\n    }\n  }\n"
-        } else {
-            "  let rc = exactWithAppleFolders(appGroupId: exactLibraryAppGroupId()) { folders in\n    handlerName.withCString { exact_library_background_run(libs, $0, 25_000, cancel.pointer, folders, nil, 0, nil) }\n  }\n"
-        };
-        let _ = write!(
-            out,
-            "import BackgroundTasks\n\
-             import ExactBackgroundAdapter\n\
-             {table}\
-             private func exactInvokeCompiledBackgroundHandler(\n\
-             \x20 _ handlerName: String,\n\
-             \x20 _ context: ExactBackgroundWakeContext\n\
-             ) -> ExactBackgroundHandlerOutcome {{\n\
-             \x20 guard context.isAuthorized, let libs = loadAppCodeLibraries() else {{ return .retry }}\n\
-             \x20 let cancel = ExactBgCancel()\n\
-             \x20 defer {{ cancel.close() }}\n\
-             \x20 context.onExpire {{ cancel.trigger() }}\n\
-             {http_bind}\
-             \x20 return rc == 0 ? .done : .retry\n\
-             }}\n\
-             {bg_op_bridge}"
-        );
-        if !start.is_empty() {
-            let _ = write!(
-                out,
-                "extension AppDelegate {{\n\
-                 \x20 func application(\n\
-                 \x20   _ application: UIApplication,\n\
-                 \x20   didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil\n\
-                 \x20 ) -> Bool {{\n\
-                 {start}\
-                 \x20   return true\n\
-                 \x20 }}\n\
-                 }}\n"
-            );
-        }
-        return;
-    }
     let params =
         "  _ handlerName: String,\n  _ context: ExactBackgroundWakeContext,\n  _ args: Data = Data([6, 0, 0, 0, 0]),\n  prepareHTTP: ((UnsafeMutableRawPointer) -> AnyObject?)? = nil\n";
     // For app.ts, only a task sends HTTP; a Live Activity press passes no script transport.
-    // Compiled handlers receive the app's `net.fetch` grants in both tasks and Live Activity presses (LLP 1126.001 WP13).
+    // Compiled handlers receive the app's `net.fetch` grants and host services in both tasks and
+    // Live Activity presses (LLP 1126.001 WP13, LLP 1279).
     let transport = if ibex_http {
         ", prepareHTTP: { WakeHTTP($0, context, name) }"
     } else {
@@ -361,18 +313,43 @@ pub(super) fn emit_hooks(
         } else {
             "    let libs = exact_app_libraries()"
         };
-        let call_expr = if library_http {
-            "      return exact_library_background_call_http(\n\
-             \x20       p, pLen, libs, n, nLen, a, aLen,\n\
-             \x20       openLibraryHTTP, startLibraryHTTP, cancelLibraryHTTP, closeLibraryHTTP, ctx, write)"
+        let budget_expr = if !task_entries.is_empty() {
+            "exactBackgroundBudgetMs(for: context, tasks: exactDeclaredBackgroundTasks)"
         } else {
-            "      return exact_library_background_call(p, pLen, libs, n, nLen, a, aLen, ctx, write)"
+            "30_000"
+        };
+        let call_expr = if library_http {
+            "      var httpHooks = ExactAppleHttpHooks(\n\
+             \x20       open: openLibraryHTTP, start: startLibraryHTTP, cancel: cancelLibraryHTTP,\n\
+             \x20       close: closeLibraryHTTP)\n\
+             \x20     return exactWithAppleFolders(appGroupId: exactLibraryAppGroupId()) { folders in\n\
+             \x20       withUnsafePointer(to: &httpHooks) { httpPtr in\n\
+             \x20         exact_library_background_run(\n\
+             \x20           p, pLen, libs, n, nLen, a, aLen, budgetMs, cancel.pointer, folders, nil, 0,\n\
+             \x20           httpPtr, ctx, write)\n\
+             \x20       }\n\
+             \x20     }"
+        } else {
+            "      return exactWithAppleFolders(appGroupId: exactLibraryAppGroupId()) { folders in\n\
+             \x20       exact_library_background_run(\n\
+             \x20         p, pLen, libs, n, nLen, a, aLen, budgetMs, cancel.pointer, folders, nil, 0,\n\
+             \x20         nil, ctx, write)\n\
+             \x20     }"
         };
         format!(
             "  let compiledHandlers: Set<String> = [{names}]\n\
              \x20 if compiledHandlers.contains(handlerName) {{\n\
              {load_libs}\n\
-             \x20   return exactRunCompiledBackgroundHandler(handlerName, args: args, plan: plan, stillAuthorized: {{ context.isAuthorized }}) {{ p, pLen, n, nLen, a, aLen, ctx, write in\n\
+             \x20   let cancel = ExactBgCancel()\n\
+             \x20   defer {{ cancel.close() }}\n\
+             \x20   return exactRunCompiledBackgroundHandler(\n\
+             \x20     handlerName,\n\
+             \x20     context: context,\n\
+             \x20     args: args,\n\
+             \x20     plan: plan,\n\
+             \x20     timeoutMs: {budget_expr},\n\
+             \x20     onCancel: {{ cancel.trigger() }}\n\
+             \x20   ) {{ p, pLen, n, nLen, a, aLen, budgetMs, ctx, write in\n\
              {call_expr}\n\
              \x20   }}\n\
              \x20 }}\n"
@@ -390,10 +367,15 @@ pub(super) fn emit_hooks(
     } else {
         "  return .retry\n".to_owned()
     };
-    let load_plan = if has_delivery {
-        "  guard let plan = DeliveryHost.activePlan() ?? (try? loadBundledPlan()) else { return .retry }\n"
-    } else {
-        "  guard let plan = try? loadBundledPlan() else { return .retry }\n"
+    let load_plan = match delivery_plan {
+        Some("hello.plan") => {
+            "  guard let plan = DeliveryHost.activePlan() ?? (try? loadBundledPlan()) else { return .retry }\n"
+                .to_owned()
+        }
+        Some(plan_name) => format!(
+            "  guard let plan = DeliveryHost.activePlan(name: {plan_name:?}) ?? (try? loadBundledPlan()) else {{ return .retry }}\n"
+        ),
+        None => "  guard let plan = try? loadBundledPlan() else { return .retry }\n".to_owned(),
     };
     let _ = write!(
         out,

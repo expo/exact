@@ -17,15 +17,15 @@ mod support;
 
 use area::Seen;
 use device::{Pages, Screen, Step, Window};
-use exact_painted::{read_part, Part, Read};
+use exact_painted::{Part, Read, read_part};
 use exact_scene::{ClipRect, Placed, ScrollExtent, Snapshot};
 use exact_uniform::{
-    lower, Again, Corners, Glyph, Item, Page, Picture, Pictures, Pull, Scheme, Texts, Vectors,
+    Again, Corners, Glyph, Item, Page, Picture, Pictures, Pull, Scheme, Texts, Vectors, lower,
 };
 use exact_uniform_text::BundledShaper;
-use exact_vector::{lower::lower_catalogue, shapes::Drawing, Catalogue};
+use exact_vector::{Catalogue, lower::lower_catalogue, shapes::Drawing};
 #[cfg(target_os = "macos")]
-use objc2_core_graphics::{kCGColorSpaceDisplayP3, CGColorSpace};
+use objc2_core_graphics::{CGColorSpace, kCGColorSpaceDisplayP3};
 use std::{
     cell::RefCell,
     path::{Path, PathBuf},

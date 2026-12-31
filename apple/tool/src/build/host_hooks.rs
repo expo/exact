@@ -469,7 +469,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         let ibex_http =
             !self.account_view && self.app_http && (self.ibex_carrier || !self.app_code);
         let library_http = self.app_http && self.app_code;
-        let library_services = self.app_code && self.app_services;
+        let library_services = self.app_code && self.app_services.any();
         out.when(worker && !ibex_http, crate::build::APP_HTTP_STUB);
         out.when(worker && !library_http, crate::build::LIBRARY_HTTP_STUB);
         out.when(
@@ -477,7 +477,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             crate::build::LIBRARY_SERVICES_STUB,
         );
         out.when(
-            library_services && (self.background_tasks.is_empty() || self.ibex_carrier),
+            library_services && self.background_tasks.is_empty(),
             crate::build::LIBRARY_BG_OP_STUB,
         );
         if library_services {
@@ -613,6 +613,11 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             ]));
         }
         out.push_str("}\n");
+        let delivery_plan = match self.delivery {
+            DeliveryHooks::None => None,
+            DeliveryHooks::View => Some("hello.plan"),
+            DeliveryHooks::Origin | DeliveryHooks::Account { .. } => Some("origin.plan"),
+        };
         background::emit_hooks(
             out,
             &self.background_tasks,
@@ -622,8 +627,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             ibex_http,
             library_http,
             self.app_code_loaded,
-            self.ibex_carrier,
-            self.delivery != DeliveryHooks::None,
+            delivery_plan,
             library_services,
         );
         if self.has_acceptance() {

@@ -8,13 +8,13 @@
 mod outline;
 mod shaper;
 
-pub use outline::{crossing, fill, rasterize, GlyphKey, Line, Mask, Point, Rule, ANYWHERE};
+pub use outline::{ANYWHERE, GlyphKey, Line, Mask, Point, Rule, crossing, fill, rasterize};
 pub use shaper::BundledShaper;
 
 use exact_layout::FontId;
 use skrifa::{
-    instance::{Location, Size},
     FontRef, MetadataProvider,
+    instance::{Location, Size},
 };
 
 /// What the upper half of a face's index says it is. The others are in [`ABSENT`].

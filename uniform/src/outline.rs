@@ -2,7 +2,7 @@
 //!
 //! Curves and arcs become straight parts no farther than [`NEAR`] from them, by arithmetic and
 //! square roots alone, because sines differ between machines.
-use exact_uniform_text::{fill, GlyphKey, Line, Mask, Point, Rule};
+use exact_uniform_text::{GlyphKey, Line, Mask, Point, Rule, fill};
 use exact_vector::record::{Cap, Geometry, Join, Seg, Shape};
 use std::{
     hash::{Hash, Hasher},

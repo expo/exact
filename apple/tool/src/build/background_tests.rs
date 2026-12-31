@@ -180,8 +180,7 @@ fn a_task_of_kind_module_reaches_its_handler_without_a_slot() {
         false,
         false,
         false,
-        true,
-        false,
+        None,
         false,
     );
     assert!(out.contains(serves), "{out}");
@@ -196,8 +195,7 @@ fn a_task_of_kind_module_reaches_its_handler_without_a_slot() {
         false,
         false,
         false,
-        true,
-        false,
+        None,
         false,
     );
     assert!(!plain.contains("exactServeModuleTasks"), "{plain}");
@@ -212,8 +210,7 @@ fn a_task_of_kind_module_reaches_its_handler_without_a_slot() {
         false,
         false,
         false,
-        true,
-        false,
+        None,
         false,
     );
     assert!(
@@ -304,8 +301,7 @@ fn a_press_of_an_activity_reaches_its_app_source_without_a_task() {
             false,
             false,
             false,
-            true,
-            false,
+            None,
             false,
         );
         assert!(out.contains("[\"fast\": \"answer\", ]"), "{out}");
@@ -413,8 +409,7 @@ fn emitted_background_hook_typechecks_against_ios_simulator_sdk_embedded_and_sep
                             true,
                             false,
                             false,
-                            true,
-                            false,
+                            None,
                             false,
                         );
                         swift.push_str(crate::build::APP_UPLOAD_STUB);
@@ -829,6 +824,7 @@ public final class ExactBackgroundCoordinator: @unchecked Sendable {
 public final class AppDelegate: NSObject {}
 
 public final class ExactBackgroundWakeContext: @unchecked Sendable {
+  public let taskId: String = "probe"
   private let lock = NSLock()
   private var expired = false
   private var hooks: [@Sendable () -> Void] = []

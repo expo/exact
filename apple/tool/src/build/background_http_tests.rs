@@ -126,8 +126,7 @@ fn only_the_tasks_of_an_app_with_http_get_a_transport() {
                 http,
                 false,
                 false,
-                true,
-                false,
+                None,
                 false,
             );
             out
@@ -175,8 +174,7 @@ fn a_wake_installs_its_transport_and_expiry_cancels_it() {
         true,
         false,
         false,
-        true,
-        false,
+        None,
         false,
     );
 
@@ -400,10 +398,12 @@ fn multi_language_compiled_background_tasks_and_live_activity_press_allow_http_a
     let plan = contract::compile(
         r#"component App:
   resource sync = refreshVehicle() as shape bool else empty()
+  resource proc = drainOutbox() as shape bool else empty()
   resource act = answer("a", "stop", "") as shape string else empty()
   view:
     column:
       text (sync ? "ok" : "wait")
+      text (proc ? "ok" : "wait")
       text act
 "#,
     )
@@ -412,7 +412,10 @@ fn multi_language_compiled_background_tasks_and_live_activity_press_allow_http_a
     manifest.json = serde_json::json!({
         "app": { "id": "com.example.dash", "name": "Dash" },
         "grants": ["net.fetch https://api.example.test"],
-        "background_tasks": [{ "id": "vehicle", "kind": "refresh", "handler": "refreshVehicle" }],
+        "background_tasks": [
+            { "id": "vehicle", "kind": "refresh", "handler": "refreshVehicle" },
+            { "id": "outbox", "kind": "processing", "handler": "drainOutbox" }
+        ],
         "live_activities": [{
             "kind": "fast", "component": "Fast", "state": "State", "preview": {}, "press": "answer"
         }]
@@ -423,25 +426,31 @@ fn multi_language_compiled_background_tasks_and_live_activity_press_allow_http_a
     let single_langs: &[(&str, &str)] = &[
         (
             "app.rs",
-            "exact_app::export!(Dash: refreshVehicle, answer);\n",
+            "exact_app::export!(Dash: refreshVehicle, drainOutbox, answer);\n",
         ),
-        ("app.c", "EXACT_EXPORT(Dash, refreshVehicle, answer);\n"),
-        ("app.cpp", "EXACT_EXPORT(Dash, refreshVehicle, answer);\n"),
+        (
+            "app.c",
+            "EXACT_EXPORT(Dash, refreshVehicle, drainOutbox, answer);\n",
+        ),
+        (
+            "app.cpp",
+            "EXACT_EXPORT(Dash, refreshVehicle, drainOutbox, answer);\n",
+        ),
         (
             "app.zig",
-            "pub const exact_sources = .{\"refreshVehicle\", \"answer\"};\n",
+            "pub const exact_sources = .{\"refreshVehicle\", \"drainOutbox\", \"answer\"};\n",
         ),
         (
             "app.lsr",
-            "const EXACT_SOURCES = \"refreshVehicle, answer\"\n",
+            "const EXACT_SOURCES = \"refreshVehicle, drainOutbox, answer\"\n",
         ),
         (
             "app.blood",
-            "pub const EXACT_SOURCES: str = \"refreshVehicle, answer\"\n",
+            "pub const EXACT_SOURCES: str = \"refreshVehicle, drainOutbox, answer\"\n",
         ),
         (
             "app.swift",
-            "let exactApp = exactExport(Dash.self, \"refreshVehicle\", \"answer\")\n",
+            "let exactApp = exactExport(Dash.self, \"refreshVehicle\", \"drainOutbox\", \"answer\")\n",
         ),
     ];
     for &(file, source) in single_langs {
@@ -456,18 +465,20 @@ fn multi_language_compiled_background_tasks_and_live_activity_press_allow_http_a
             true,
         )
         .unwrap_or_else(|e| panic!("{file} with delivery.json failed: {e}"));
-        assert_eq!(tasks.len(), 1, "{file}");
+        assert_eq!(tasks.len(), 2, "{file}");
         assert!(
-            compiled.contains("refreshVehicle") && compiled.contains("answer"),
+            compiled.contains("refreshVehicle")
+                && compiled.contains("drainOutbox")
+                && compiled.contains("answer"),
             "{file}: {compiled:?}"
         );
     }
 
-    // Mixed multi-language app: app.rs owns refreshVehicle, app.cpp owns answer -> allowed with delivery!
+    // Mixed multi-language app: app.rs owns refreshVehicle + drainOutbox, app.cpp owns answer -> allowed with delivery!
     let mixed = tempfile::tempdir().unwrap();
     fs::write(
         mixed.path().join("app.rs"),
-        "exact_app::export!(DashRs: refreshVehicle);\n",
+        "exact_app::export!(DashRs: refreshVehicle, drainOutbox);\n",
     )
     .unwrap();
     fs::write(
@@ -484,17 +495,21 @@ fn multi_language_compiled_background_tasks_and_live_activity_press_allow_http_a
         true,
     )
     .expect("mixed compiled handlers allow delivery.json");
-    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks.len(), 2);
     assert_eq!(
         compiled,
-        BTreeSet::from(["refreshVehicle".to_owned(), "answer".to_owned()])
+        BTreeSet::from([
+            "refreshVehicle".to_owned(),
+            "drainOutbox".to_owned(),
+            "answer".to_owned()
+        ])
     );
 
     // If ANY handler is in app.ts alongside delivery.json, refuse it.
     let mixed_ts = tempfile::tempdir().unwrap();
     fs::write(
         mixed_ts.path().join("app.rs"),
-        "exact_app::export!(DashRs: refreshVehicle);\n",
+        "exact_app::export!(DashRs: refreshVehicle, drainOutbox);\n",
     )
     .unwrap();
     let ts_ibc = sample_ibc("export function answer(a, n, v) { return 'done'; }\n");
@@ -510,20 +525,34 @@ fn multi_language_compiled_background_tasks_and_live_activity_press_allow_http_a
     .to_string();
     assert!(refused.contains("over-the-air delivery"), "{refused}");
 
-    // Emitted hooks: no `allowHTTP` restriction; compiled Live Activity press uses
-    // `exact_library_background_call_http`, and `has_delivery = true` reads `DeliveryHost.activePlan()`.
+    // Emitted hooks: no `allowHTTP` restriction, no legacy `exact_library_background_call`;
+    // compiled background tasks and Live Activity presses share the single
+    // `exact_library_background_run` path with active plan, folders, HTTP hooks, OS budget, and cancel.
     let presses = [("fast".to_owned(), "answer".to_owned())];
     let mut hook = String::new();
     emit_hooks(
-        &mut hook, &tasks, &presses, &compiled, false, false, true, false, false, true, false,
+        &mut hook,
+        &tasks,
+        &presses,
+        &compiled,
+        false,
+        false,
+        true,
+        false,
+        Some("hello.plan"),
+        true,
     );
     assert!(
         !hook.contains("allowHTTP"),
         "allowHTTP must be removed: {hook}"
     );
     assert!(
-        hook.contains("exact_library_background_call_http("),
-        "compiled task & press must use HTTP call when grants exist: {hook}"
+        !hook.contains("exact_library_background_call"),
+        "legacy exact_library_background_call must be deleted: {hook}"
+    );
+    assert!(
+        hook.contains("exact_library_background_run("),
+        "compiled task & press must use unified exact_library_background_run: {hook}"
     );
     assert!(
         hook.contains("DeliveryHost.activePlan() ?? (try? loadBundledPlan())"),
@@ -540,9 +569,8 @@ fn multi_language_compiled_background_tasks_and_live_activity_press_allow_http_a
         false,
         true,
         false,
-        false,
-        false,
-        false,
+        None,
+        true,
     );
     assert!(
         !plain_hook.contains("DeliveryHost"),
@@ -745,16 +773,34 @@ fn multi_language_compiled_background_tasks_and_live_activity_press_allow_http_a
         );
     }
 
-    // Run a live Swift probe of the emitted hook verifying BOTH:
-    //  1) background task receives the active delivered plan (v2, not bundled v1)
-    //  2) Live Activity press invokes `exact_library_background_call_http` (no allowHTTP block)
+    // Run a live Swift probe of the emitted hook verifying the single unified path:
+    //  1) refresh task (30_000 ms), processing task (600_000 ms), and Live Activity press
+    //     (30_000 ms + args) all invoke `exact_library_background_run` with active delivered plan,
+    //     folders, HTTP hooks, and cancel handle
+    //  2) expiration mid-call fires `cancel.trigger()` and returns `.retry`
+    //  3) authorization loss discards the reply and returns `.retry`
+    //  4) reply decoding is fail-closed (`[1, 0]` -> `.retry`)
+    //  5) W1 seeded mutations of the emitted hook fail each corresponding check.
     #[cfg(target_os = "macos")]
     {
         let system = SCHEDULER
             .replace(
                 "public final class AppDelegate: NSObject {}\n",
-                "public class UIApplication: NSObject { public struct LaunchOptionsKey: Hashable {} }\n\
+                "public class UIApplication: NSObject {\n\
+                   public static let shared = UIApplication()\n\
+                   public var delegate: AnyObject? = nil\n\
+                   public struct LaunchOptionsKey: Hashable {}\n\
+                 }\n\
                  @MainActor public final class AppDelegate: NSObject {}\n",
+            )
+            .replace(
+                "public final class ExactBackgroundCoordinator: @unchecked Sendable {\n",
+                "public final class ExactBackgroundCoordinator: @unchecked Sendable {\n\
+                   public static let minSyncIntervalMs: Int64 = 900_000\n\
+                   public static func serving(_ app: AnyObject?) -> ExactBackgroundCoordinator? { nil }\n\
+                   public func registerSync(_ req: ExactBackgroundSyncRequest) throws {}\n\
+                   public func requestSync(_ req: ExactBackgroundOneShotRequest) throws {}\n\
+                   public func unregisterSync(taskId: String) throws -> Bool { true }\n",
             )
             .lines()
             .filter(|line| !line.starts_with("func exact_ibex_carrier_"))
@@ -786,11 +832,37 @@ fn multi_language_compiled_background_tasks_and_live_activity_press_allow_http_a
         let probe = r#"
 import Foundation
 
+struct ExactAppleFolders { let tag: Int = 1 }
+struct ExactAppleHttpHooks {
+  let open: Any
+  let start: Any
+  let cancel: Any
+  let close: Any
+}
+final class ExactLibraryServicesHost {
+  func runOnMainAbortable<T>(_ body: () -> T) -> T? { body() }
+}
+func exactLibraryAppGroupId() -> String? { nil }
+func exactWithAppleFolders<R>(appGroupId _: String?, _ body: (UnsafePointer<ExactAppleFolders>) -> R) -> R {
+  var f = ExactAppleFolders()
+  return withUnsafePointer(to: &f, body)
+}
+
 final class Recorder: @unchecked Sendable {
   var events: [String] = []
   var activePlanData: Data? = Data([0xAA, 0xBB])
+  var nextReply: [UInt8] = [1, 1]
+  var duringCall: () -> Void = {}
+  var cancelTriggered = false
+  var cancelClosed = false
 }
 let rec = Recorder()
+
+final class ExactBgCancel: @unchecked Sendable {
+  var pointer: UnsafeMutableRawPointer? = UnsafeMutableRawPointer(bitPattern: 8)
+  func trigger() { rec.cancelTriggered = true }
+  func close() { rec.cancelClosed = true; pointer = nil }
+}
 
 enum DeliveryHost {
   static func activePlan(name: String = "hello.plan") -> Data? { rec.activePlanData }
@@ -807,78 +879,270 @@ func startLibraryHTTP(_: UnsafeMutableRawPointer?, _: UInt64, _: UnsafePointer<U
 func cancelLibraryHTTP(_: UnsafeMutableRawPointer?, _: UInt64) {}
 func closeLibraryHTTP(_: UnsafeMutableRawPointer?) {}
 
-func exact_library_background_call(
-  _: UnsafePointer<UInt8>?, _: Int, _: UnsafeRawPointer?,
-  _: UnsafePointer<UInt8>?, _: Int, _: UnsafePointer<UInt8>?, _: Int,
-  _: UnsafeMutableRawPointer?,
-  _: (@convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, Int) -> Void)?
-) -> Bool {
-  rec.events.append("plain")
-  return false
-}
-
-func exact_library_background_call_http(
+func exact_library_background_run(
   _ plan: UnsafePointer<UInt8>?, _ planLen: Int, _: UnsafeRawPointer?,
   _ name: UnsafePointer<UInt8>?, _ nameLen: Int,
+  _ args: UnsafePointer<UInt8>?, _ argsLen: Int,
+  _ timeoutMs: UInt64, _ cancelPtr: UnsafeMutableRawPointer?,
+  _ folders: UnsafePointer<ExactAppleFolders>?,
   _: UnsafePointer<UInt8>?, _: Int,
-  _: Any, _: Any, _: Any, _: Any,
+  _ httpHooks: UnsafePointer<ExactAppleHttpHooks>?,
   _ ctx: UnsafeMutableRawPointer?,
   _ write: (@convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, Int) -> Void)?
-) -> Bool {
+) -> Int32 {
   let p = Data(bytes: plan!, count: planLen).map { String(format: "%02x", $0) }.joined()
   let h = String(decoding: UnsafeBufferPointer(start: name!, count: nameLen), as: UTF8.self)
-  rec.events.append("http:\(h):\(p)")
-  let reply: [UInt8] = [1, 1]
-  reply.withUnsafeBufferPointer { buf in write?(ctx, buf.baseAddress, buf.count) }
-  return true
+  rec.events.append("run:\(h):\(p):budget=\(timeoutMs):http=\(httpHooks != nil):folders=\(folders != nil):cancel=\(cancelPtr != nil):args=\(argsLen)")
+  rec.duringCall()
+  rec.nextReply.withUnsafeBufferPointer { buf in write?(ctx, buf.baseAddress, buf.count) }
+  return 0
 }
 
 @main struct Probe {
   @MainActor static func main() {
+    func fail(_ msg: String) -> Never { fputs("FAIL: \(msg)\n", stderr); exit(1) }
     let app = AppDelegate()
     _ = app.application(UIApplication(), didFinishLaunchingWithOptions: nil)
-    let task = exactBackgroundHost(for: app)!.handler(for: "vehicle")!
-    let o1 = task.run(context: ExactBackgroundWakeContext(moduleTask: "vehicle"))
-    let o2 = exactRunActivityPress("answer", ExactBackgroundWakeContext(moduleTask: "press"), Data([6, 0, 0, 0, 0]))
+    let refreshTask = exactBackgroundHost(for: app)!.handler(for: "vehicle")!
+    let procTask = exactBackgroundHost(for: app)!.handler(for: "outbox")!
+
+    let o1 = refreshTask.run(context: ExactBackgroundWakeContext(moduleTask: "vehicle"))
+    let o2 = procTask.run(context: ExactBackgroundWakeContext(moduleTask: "outbox"))
+    let o3 = exactRunActivityPress("answer", ExactBackgroundWakeContext(moduleTask: "press"), Data([6, 0, 0, 0, 0]))
     rec.activePlanData = nil
-    let o3 = task.run(context: ExactBackgroundWakeContext(moduleTask: "vehicle"))
-    let want = ["http:refreshVehicle:aabb", "http:answer:aabb", "http:refreshVehicle:1122"]
-    guard o1 == .done, o2 == .done, o3 == .done, rec.events == want else {
-      fputs("FAIL: \(rec.events) vs \(want)\n", stderr)
-      exit(1)
+    let o4 = refreshTask.run(context: ExactBackgroundWakeContext(moduleTask: "vehicle"))
+    let want = [
+      "run:refreshVehicle:aabb:budget=30000:http=true:folders=true:cancel=true:args=5",
+      "run:drainOutbox:aabb:budget=600000:http=true:folders=true:cancel=true:args=5",
+      "run:answer:aabb:budget=30000:http=true:folders=true:cancel=true:args=5",
+      "run:refreshVehicle:1122:budget=30000:http=true:folders=true:cancel=true:args=5",
+    ]
+    if o1 != .done || o2 != .done || o3 != .done || o4 != .done || rec.events != want {
+      fail("events \(rec.events) vs \(want)")
     }
+
+    // Fail-closed reply decoding: bool false -> .retry even when rc == 0.
+    rec.nextReply = [1, 0]
+    let oFalse = refreshTask.run(context: ExactBackgroundWakeContext(moduleTask: "vehicle"))
+    if oFalse != .retry { fail("false reply must decode as retry") }
+    rec.nextReply = [1, 1]
+
+    // Expiration during call fires cancel.trigger() and discards the reply.
+    rec.cancelTriggered = false
+    let expWake = ExactBackgroundWakeContext(moduleTask: "vehicle")
+    rec.duringCall = { expWake.expire() }
+    let oExp = refreshTask.run(context: expWake)
+    rec.duringCall = {}
+    if !rec.cancelTriggered { fail("expiration must trigger cancel") }
+    if oExp != .retry { fail("expired call must return retry") }
+
+    // Same for Live Activity press expiration.
+    rec.cancelTriggered = false
+    let pressWake = ExactBackgroundWakeContext(moduleTask: "press")
+    rec.duringCall = { pressWake.expire() }
+    let oPressExp = exactRunActivityPress("answer", pressWake, Data([6, 0, 0, 0, 0]))
+    rec.duringCall = {}
+    if !rec.cancelTriggered || oPressExp != .retry { fail("expired press must trigger cancel and return retry") }
   }
 }
 "#;
-        let dir = tempfile::tempdir().unwrap();
-        let mut compile = std::process::Command::new("swiftc");
-        compile
-            .args(["-swift-version", "5", "-o"])
-            .arg(dir.path().join("probe"));
-        for (name, text) in [
-            ("System", &*system),
-            ("Store", &*store),
-            ("Host", &*host),
-            ("Hook", &*hook_src),
-            ("Probe", probe),
-        ] {
-            let path = dir.path().join(name).with_extension("swift");
-            fs::write(&path, text).unwrap();
-            compile.arg(path);
-        }
-        let built = compile.output().unwrap();
-        assert!(
-            built.status.success(),
-            "{}",
-            String::from_utf8_lossy(&built.stderr)
+        let run_probe = |hook_text: &str, host_text: &str| -> std::result::Result<(), String> {
+            let dir = tempfile::tempdir().unwrap();
+            let mut compile = std::process::Command::new("swiftc");
+            compile
+                .args(["-swift-version", "5", "-o"])
+                .arg(dir.path().join("probe"));
+            for (name, text) in [
+                ("System", &*system),
+                ("Store", &*store),
+                ("Host", host_text),
+                ("Hook", hook_text),
+                ("Probe", probe),
+            ] {
+                let path = dir.path().join(name).with_extension("swift");
+                fs::write(&path, text).unwrap();
+                compile.arg(path);
+            }
+            let built = compile.output().unwrap();
+            assert!(
+                built.status.success(),
+                "{}",
+                String::from_utf8_lossy(&built.stderr)
+            );
+            let out = std::process::Command::new(dir.path().join("probe"))
+                .output()
+                .unwrap();
+            if out.status.success() {
+                Ok(())
+            } else {
+                Err(String::from_utf8_lossy(&out.stderr).into_owned())
+            }
+        };
+        let seed_no_cancel = hook_src.replacen("onCancel: { cancel.trigger() }", "onCancel: {}", 1);
+        let seed_no_delivery = hook_src.replacen(
+            "DeliveryHost.activePlan() ?? (try? loadBundledPlan())",
+            "try? loadBundledPlan()",
+            1,
         );
-        let out = std::process::Command::new(dir.path().join("probe"))
-            .output()
-            .unwrap();
+        let seed_ignore_auth = host.replacen(
+            "guard rc == 0, context.isAuthorized else { return .retry }",
+            "guard rc == 0 else { return .retry }",
+            1,
+        );
+        let seed_flat_budget = host.replacen("? 600_000 : 30_000", "? 30_000 : 30_000", 1);
+        assert_ne!(seed_no_cancel, hook_src);
+        assert_ne!(seed_no_delivery, hook_src);
+        assert_ne!(seed_ignore_auth, host);
+        assert_ne!(seed_flat_budget, host);
+        std::thread::scope(|s| {
+            let base = s.spawn(|| run_probe(&hook_src, &host));
+            let s1 = s.spawn(|| run_probe(&seed_no_cancel, &host));
+            let s2 = s.spawn(|| run_probe(&seed_no_delivery, &host));
+            let s3 = s.spawn(|| run_probe(&hook_src, &seed_ignore_auth));
+            let s4 = s.spawn(|| run_probe(&hook_src, &seed_flat_budget));
+            base.join().unwrap().expect("unified Swift probe must pass");
+            let e1 = s1.join().unwrap().expect_err("no-cancel seed must fail");
+            assert!(e1.contains("expiration must trigger cancel"), "{e1}");
+            let e2 = s2.join().unwrap().expect_err("no-delivery seed must fail");
+            assert!(e2.contains("aabb"), "{e2}");
+            let e3 = s3.join().unwrap().expect_err("ignore-auth seed must fail");
+            assert!(e3.contains("expired call must return retry"), "{e3}");
+            let e4 = s4.join().unwrap().expect_err("flat-budget seed must fail");
+            assert!(e4.contains("600000"), "{e4}");
+        });
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn compiled_background_and_press_hook_typechecks_against_ios_simulator_sdk_with_services_and_http()
+{
+    let sdk_out = std::process::Command::new("xcrun")
+        .args(["--sdk", "iphonesimulator", "--show-sdk-path"])
+        .output()
+        .expect("invoke xcrun --show-sdk-path");
+    assert!(sdk_out.status.success());
+    let sdk = String::from_utf8_lossy(&sdk_out.stdout).trim().to_string();
+    let plan = contract::compile(
+        r#"component App:
+  resource sync = refreshVehicle() as shape bool else empty()
+  resource proc = drainOutbox() as shape bool else empty()
+  resource act = answer("a", "stop", "") as shape string else empty()
+  view:
+    column:
+      text (sync ? "ok" : "wait")
+      text (proc ? "ok" : "wait")
+      text act
+"#,
+    )
+    .unwrap();
+    let mut manifest = contract::Manifest::default();
+    manifest.json = serde_json::json!({
+        "app": { "id": "com.example.dash", "name": "Dash" },
+        "grants": ["net.fetch https://api.example.test"],
+        "background_tasks": [
+            { "id": "vehicle", "kind": "refresh", "handler": "refreshVehicle" },
+            { "id": "outbox", "kind": "processing", "handler": "drainOutbox" }
+        ],
+        "live_activities": [{
+            "kind": "fast", "component": "Fast", "state": "State", "preview": {}, "press": "answer"
+        }]
+    });
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("app.rs"),
+        "exact_app::export!(Dash: refreshVehicle, drainOutbox, answer);\n",
+    )
+    .unwrap();
+    let (tasks, compiled) = prepare_for_app(
+        Some(dir.path()),
+        "com.example.dash",
+        &manifest,
+        &plan,
+        None,
+        false,
+    )
+    .unwrap();
+
+    let mut args = Vec::new();
+    crate::build::clipboard::Adapter::Background {
+        has_exact_modules: false,
+    }
+    .attach(
+        dir.path(),
+        &sdk,
+        "arm64-apple-ios17.0-simulator",
+        dir.path(),
+        &mut args,
+        None,
+    )
+    .expect("build ExactModules and ExactBackgroundAdapter");
+
+    let presses = [("fast".to_owned(), "answer".to_owned())];
+    for library_http in [false, true] {
+        let bridge = dir.path().join(format!("Bridge_http_{library_http}.h"));
+        let mut header = format!(
+            "#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n\
+             const void *exact_app_libraries(void);\n{}",
+            crate::build::LIBRARY_SERVICES_HEADER
+        );
+        if library_http {
+            header.push_str(crate::build::LIBRARY_HTTP_HEADER);
+        }
+        fs::write(&bridge, &header).unwrap();
+
+        let mut swift = String::from(
+            "import Foundation\nimport UIKit\n\
+             final class AppDelegate: UIResponder, UIApplicationDelegate {}\n\
+             func loadBundledPlan() throws -> Data { Data() }\n\
+             @inline(__always) func exactLibraryAppGroupId() -> String? { nil }\n",
+        );
+        emit_hooks(
+            &mut swift,
+            &tasks,
+            &presses,
+            &compiled,
+            false,
+            false,
+            library_http,
+            false,
+            None,
+            true,
+        );
+        let file = dir.path().join(format!("Links_http_{library_http}.swift"));
+        fs::write(&file, &swift).unwrap();
+
+        let mut cmd = std::process::Command::new("xcrun");
+        cmd.args([
+            "--sdk",
+            "iphonesimulator",
+            "swiftc",
+            "-sdk",
+            &sdk,
+            "-target",
+            "arm64-apple-ios17.0-simulator",
+            "-swift-version",
+            "5",
+            "-warnings-as-errors",
+            "-typecheck",
+            "-I",
+        ])
+        .arg(dir.path())
+        .arg("-import-objc-header")
+        .arg(&bridge)
+        .arg(root().join("apple/native-views/LibraryServices.swift"))
+        .arg(root().join("apple/background/BackgroundHost.swift"))
+        .arg(root().join("apple/background/BackgroundWake.swift"))
+        .arg(root().join("apple/background/PressHost.swift"))
+        .arg(root().join("apple/activities/Press.swift"));
+        if library_http {
+            cmd.arg(root().join("apple/native-views/LibraryHttp.swift"));
+        }
+        let out = cmd.arg(&file).output().expect("invoke xcrun swiftc");
+        let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
+            out.status.success() && !stderr.contains("warning:"),
+            "compiled background+press hook (library_http={library_http}) failed iOS Simulator Swift typecheck:\n{stderr}"
         );
     }
 }

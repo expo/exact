@@ -213,9 +213,11 @@ fn a_window_without_a_size_skips_the_swap_and_preserves_frame_errors() {
             "{shared:?}"
         );
         let expected = "OpenGL ES frame before presentation: GL_INVALID_ENUM";
-        assert!(failed
-            .iter()
-            .any(|r| matches!(&r.body, ReplyBody::Fault { reason, .. } if reason == expected)));
+        assert!(
+            failed
+                .iter()
+                .any(|r| matches!(&r.body, ReplyBody::Fault { reason, .. } if reason == expected))
+        );
         assert_ne!(AImageReader_acquireNextImage(reader, &mut image), 0);
         device.detach_android_surface(id).unwrap();
         AImageReader_delete(reader);
@@ -249,10 +251,12 @@ fn a_window_refuses_srgb_a_second_attachment_and_a_lost_device() {
         device
             .attach_android_surface(SurfaceId(1), windows[0])
             .unwrap();
-        assert!(device
-            .attach_android_surface(SurfaceId(2), windows[1])
-            .unwrap_err()
-            .contains("already has a window"));
+        assert!(
+            device
+                .attach_android_surface(SurfaceId(2), windows[1])
+                .unwrap_err()
+                .contains("already has a window")
+        );
         let mut srgb = picture(SurfaceId(1));
         let Command::CreateTexture(_, desc) = &mut srgb.commands[0] else {
             unreachable!()
@@ -269,16 +273,20 @@ fn a_window_refuses_srgb_a_second_attachment_and_a_lost_device() {
         );
         device.detach_android_surface(SurfaceId(1)).unwrap();
         device.cx.lost.set(true);
-        assert!(device
-            .attach_android_surface(SurfaceId(2), windows[1])
-            .unwrap_err()
-            .contains("device lost"));
+        assert!(
+            device
+                .attach_android_surface(SurfaceId(2), windows[1])
+                .unwrap_err()
+                .contains("device lost")
+        );
         device.poll();
         assert!(device.lost);
-        assert!(device
-            .attach_android_surface(SurfaceId(2), windows[1])
-            .unwrap_err()
-            .contains("device lost"));
+        assert!(
+            device
+                .attach_android_surface(SurfaceId(2), windows[1])
+                .unwrap_err()
+                .contains("device lost")
+        );
         for reader in readers {
             AImageReader_delete(reader);
         }
@@ -360,10 +368,12 @@ fn game_clock_draws_on_a_display_update_and_reopens_after_loss() {
         // SAFETY: recovery drops the previous EGL surface before reattachment.
         unsafe { device.attach_android_surface(surface, window).unwrap() };
         let hz = NonZeroU32::new(30).unwrap();
-        assert!(clock
-            .rate(&mut device, SurfaceId(8), hz)
-            .unwrap_err()
-            .contains("; fix:"));
+        assert!(
+            clock
+                .rate(&mut device, SurfaceId(8), hz)
+                .unwrap_err()
+                .contains("; fix:")
+        );
         clock.rate(&mut device, surface, hz).unwrap();
         let deadline = exact_gpu_vulkan::monotonic_ns() + 3_000_000_000;
         let update = clock.wait(&wake, Some(deadline), 2_000_000_000).unwrap();
@@ -387,9 +397,11 @@ fn game_clock_draws_on_a_display_update_and_reopens_after_loss() {
                 })
             };
             assert!(fault(1) && fault(2), "{replies:?}");
-            assert!(replies
-                .iter()
-                .any(|r| r.body == ReplyBody::DeviceLost { generation: 1 }));
+            assert!(
+                replies
+                    .iter()
+                    .any(|r| r.body == ReplyBody::DeviceLost { generation: 1 })
+            );
             assert!(replies.iter().any(|r| {
                 r.submission == SubmissionId(3)
                     && matches!(&r.body, ReplyBody::Refused(e) if e.reason.contains("device lost"))
@@ -401,10 +413,12 @@ fn game_clock_draws_on_a_display_update_and_reopens_after_loss() {
             clock.updates(true).unwrap();
             continue;
         }
-        assert!(device
-            .poll()
-            .iter()
-            .any(|r| matches!(r.body, ReplyBody::Presentation(Presentation::NotReported))));
+        assert!(
+            device
+                .poll()
+                .iter()
+                .any(|r| matches!(r.body, ReplyBody::Presentation(Presentation::NotReported)))
+        );
         let mut image = null_mut();
         // SAFETY: the reader and its acquired image are live.
         unsafe {

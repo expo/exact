@@ -1,5 +1,5 @@
 //! A page without what the renderer does not draw.
-use crate::{lower::lower_some, Look, Page, Pictures, Scheme, Vectors};
+use crate::{Look, Page, Pictures, Scheme, Vectors, lower::lower_some};
 use exact_painted::{Clipper, Drawing};
 
 /// How a page is lowered, whatever is on it.

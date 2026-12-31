@@ -1,8 +1,8 @@
-use crate::{font, Face};
+use crate::{Face, font};
 use skrifa::{
-    instance::Size,
-    outline::{pen::PathStyle, DrawSettings, OutlinePen},
     GlyphId, MetadataProvider,
+    instance::Size,
+    outline::{DrawSettings, OutlinePen, pen::PathStyle},
 };
 use std::ops::Range;
 

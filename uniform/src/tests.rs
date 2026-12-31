@@ -24,8 +24,8 @@ use exact_layout::{
 };
 use exact_painted::{Clip, Clipper, Decor, Drawing, Faded, Figure};
 use exact_scene::{
-    exgl::{ExglDocument, ExglGlyph, ExglLine, ExglRun},
     Paint, Role, TextColour,
+    exgl::{ExglDocument, ExglGlyph, ExglLine, ExglRun},
 };
 use exact_uniform_text::BundledShaper;
 use std::sync::Arc;

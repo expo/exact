@@ -310,7 +310,7 @@ impl SwiftHooks {
         let ibex_http =
             !self.account_view && self.app_http && (self.ibex_carrier || !self.app_code);
         let library_http = self.app_http && self.app_code;
-        let library_services = self.app_code && self.app_services;
+        let library_services = self.app_code && self.app_services.any();
         header.when(ibex_http, super::super::APP_HTTP_HEADER);
         sources.swift(ibex_http, "native-views/HttpSender");
         header.when(library_http, super::super::LIBRARY_HTTP_HEADER);

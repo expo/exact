@@ -3,9 +3,9 @@ use super::device::open;
 use exact_gpu_device::*;
 use exact_uniform::{Page, Picture, Tiles};
 use exact_uniform_apple::{
-    display::{srgb, DISPLAY_WGSL},
-    layers::{Gpu, Layers as Shown},
     Lease,
+    display::{DISPLAY_WGSL, srgb},
+    layers::{Gpu, Layers as Shown},
 };
 use objc2::{
     rc::Retained,
@@ -16,8 +16,8 @@ use objc2_core_graphics::{CGColor, CGColorSpace};
 use objc2_foundation::{NSDictionary, NSString};
 use objc2_metal::*;
 use objc2_quartz_core::{
-    kCARendererColorSpace, kCARendererMetalCommandQueue, CACurrentMediaTime, CALayer, CARenderer,
-    CATransaction, CATransform3D,
+    CACurrentMediaTime, CALayer, CARenderer, CATransaction, CATransform3D, kCARendererColorSpace,
+    kCARendererMetalCommandQueue,
 };
 use std::{ptr::NonNull, time::Duration};
 

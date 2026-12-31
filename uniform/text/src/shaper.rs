@@ -1,16 +1,16 @@
-use crate::{font as bundled, Face, BACKUP, BESIDE_TITLE, FILES, SANS};
+use crate::{BACKUP, BESIDE_TITLE, FILES, Face, SANS, font as bundled};
 use exact_layout::{
     FeatureSetId, FontId, FontMetrics, FontStyle, Glyph, Lang, Segmentation, ShapeRequest,
     ShapedRun, Shaper, ShaperCapabilities,
 };
-use exact_text_tables::{grapheme_break_class, is_mn_or_mc, GraphemeBreakClass};
+use exact_text_tables::{GraphemeBreakClass, grapheme_break_class, is_mn_or_mc};
 use harfrust::{
-    script, BufferFlags, Direction, Feature, GlyphInfo, Language, ShapeOptions, ShapePlan,
-    ShaperData, ShaperInstance, Tag, UnicodeBuffer,
+    BufferFlags, Direction, Feature, GlyphInfo, Language, ShapeOptions, ShapePlan, ShaperData,
+    ShaperInstance, Tag, UnicodeBuffer, script,
 };
 use skrifa::{
-    instance::{Location, LocationRef, Size},
     FontRef, MetadataProvider,
+    instance::{Location, LocationRef, Size},
 };
 use std::{
     cell::{OnceCell, RefCell},

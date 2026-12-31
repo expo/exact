@@ -723,7 +723,7 @@ pub(super) fn link(
             ibex_carrier,
             app_code,
             app_code_loaded: app_code && simulator && development,
-            app_services: own.config.app_services.any(),
+            app_services: own.config.app_services,
             app_group: manifest
                 .json
                 .pointer("/host/ios/appGroups/0")
@@ -1172,12 +1172,6 @@ pub(super) fn link(
         if ibex_bg_http && hooks.has_script_background_tasks() {
             header += http_links::WAKE_HTTP_HEADER;
             sources.swift(true, "background/WakeHTTP");
-        }
-        if !hooks.compiled_background_handlers.is_empty() {
-            header += app_code::BACKGROUND_LIBRARY_HEADER;
-            if app_http {
-                header += app_code::BACKGROUND_LIBRARY_HTTP_HEADER;
-            }
         }
         hooks.select_image_readers(&plan, reloadable);
         hooks.link_images(

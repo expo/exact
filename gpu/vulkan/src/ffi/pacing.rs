@@ -2,17 +2,18 @@
 use super::platform::{self, Choreographer};
 use crate::pacing::worker::{self, Worker};
 use crate::{
-    monotonic_ns, Capabilities, Format, Size, SurfaceId, SurfacePlatform, UpdateRequest,
-    UpdateSink, UpdateSource, VulkanFrameExecutor,
+    Capabilities, Format, Size, SurfaceId, SurfacePlatform, UpdateRequest, UpdateSink,
+    UpdateSource, VulkanFrameExecutor, monotonic_ns,
 };
 use ash::{khr, vk};
 use std::{
-    ffi::{c_char, c_int, c_void, CStr},
+    ffi::{CStr, c_char, c_int, c_void},
     num::NonZeroU32,
     ptr::{self, NonNull},
     sync::{
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
-        mpsc, Arc, Mutex,
+        mpsc,
     },
     thread,
     time::{Duration, Instant},

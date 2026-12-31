@@ -564,3 +564,42 @@ component App:
         actor_err.message
     );
 }
+
+#[test]
+fn macos_background_op_emits_unified_background_runner_with_plan_budget_cancel_folders_and_http() {
+    let (_app, plan, config) = app(&[]);
+    let mut selected = crate::select::select_for_plan(&plan, &config, true);
+    selected.archive_plan.app_code = true;
+    selected.archive_plan.app_http = true;
+    selected.archive_plan.app_services.background = true;
+    selected.archive_plan.app_services.timers = true;
+    selected.archive_plan.app_services.secrets = true;
+    selected.archive_plan.app_services.files = true;
+    let (header, swift) = crate::build::emit_links(&selected);
+    assert!(
+        header
+            .contains("int32_t exact_library_background_run(const uint8_t *, size_t, const void *"),
+        "macOS header must declare unified exact_library_background_run: {header}"
+    );
+    assert!(
+        swift.contains("let budgetMs: UInt64 = kind == \"processing\" ? 600_000 : 30_000"),
+        "macOS background op must pass task budget: {swift}"
+    );
+    assert!(
+        swift.contains("exactMacBundledPlan(&planLen)")
+            && swift.contains("exactWithAppleFolders(appGroupId: exactLibraryAppGroupId())")
+            && swift.contains("cancel.pointer")
+            && swift.contains("ExactAppleHttpHooks(")
+            && swift.contains("exact_library_background_run("),
+        "macOS background op must wire plan, folders, cancel, and HTTP hooks: {swift}"
+    );
+
+    // Without net.fetch, no HTTP hooks are passed (P9).
+    selected.archive_plan.app_http = false;
+    let (_header, plain_swift) = crate::build::emit_links(&selected);
+    assert!(
+        plain_swift.contains("exact_library_background_run(")
+            && !plain_swift.contains("ExactAppleHttpHooks("),
+        "macOS background op without net.fetch must omit HTTP hooks: {plain_swift}"
+    );
+}

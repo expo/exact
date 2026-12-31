@@ -28,7 +28,7 @@ use exact_engine_api::*;
 use exact_engine_selected::Interim;
 #[cfg(not(exact_core_no_std))]
 use exact_loader::Exchange;
-use exact_loader::{faults::Faults, Loaded};
+use exact_loader::{Loaded, faults::Faults};
 use exact_scene::{Array, Header, Metrics, Revision, Target};
 #[cfg(not(exact_core_no_std))]
 mod running;
@@ -779,7 +779,7 @@ pub unsafe extern "C" fn exact_session_orientationlock(
 #[cfg(any(exact_event_streams, feature = "event-streams", test))]
 pub mod streams;
 #[cfg(any(exact_event_streams, feature = "event-streams", test))]
-pub use streams::{exact_session_stream_input, exact_session_take_streams, StreamEmit};
+pub use streams::{StreamEmit, exact_session_stream_input, exact_session_take_streams};
 #[cfg(any(exact_sounds, not(exact_core_product)))]
 #[path = "sounds.rs"]
 pub mod sounds;
@@ -1264,7 +1264,7 @@ pub unsafe extern "C" fn exact_mac_window_page(
 pub use exact_core_engine::RowPairConfig;
 #[cfg(all(exact_native, not(exact_core_no_std)))]
 #[doc(hidden)]
-pub use exact_core_engine::{ends_held_state, GONE};
+pub use exact_core_engine::{GONE, ends_held_state};
 #[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
 pub use exact_core_engine::{
@@ -1334,11 +1334,11 @@ pub unsafe extern "C" fn exact_session_image_sizes(
 }
 
 #[cfg(not(exact_core_no_std))]
-pub use exact_core_engine::{Lifecycle, LifecyclePublisher, DEFAULT_VIEWPORT};
-#[cfg(exact_native)]
-pub use exact_core_plan::lists::{ACROSS as LIST_STRIP, SECTION_REORDER};
+pub use exact_core_engine::{DEFAULT_VIEWPORT, Lifecycle, LifecyclePublisher};
 #[cfg(exact_host_appkit)]
 pub use exact_core_plan::ListRows;
+#[cfg(exact_native)]
+pub use exact_core_plan::lists::{ACROSS as LIST_STRIP, SECTION_REORDER};
 #[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
 pub mod captured_session;
@@ -1401,11 +1401,8 @@ mod http_cookies;
 pub mod ibex_carrier;
 #[cfg(exact_app_secrets)]
 pub mod kept_secrets;
-#[cfg(exact_app_library)]
-pub mod library_background;
 #[cfg(all(exact_app_library, exact_app_http))]
-#[doc(hidden)]
-pub mod library_http;
+mod library_http;
 #[cfg(any(
     test,
     all(

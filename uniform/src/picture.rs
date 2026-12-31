@@ -114,10 +114,12 @@ impl Pictures {
     #[cfg(feature = "reduced-pictures")]
     pub(crate) fn reduced(&mut self, source: &str, pixels: [u32; 2]) {
         let size = self.sizes.get_mut(source).unwrap();
-        assert!(pixels
-            .iter()
-            .zip(size.natural)
-            .all(|(&n, max)| n > 0 && n <= max));
+        assert!(
+            pixels
+                .iter()
+                .zip(size.natural)
+                .all(|(&n, max)| n > 0 && n <= max)
+        );
         size.pixels = pixels;
     }
 
@@ -247,11 +249,7 @@ impl RasterKey {
 
     /// How many bytes a pixel of its raster has.
     pub(crate) fn depth(&self) -> usize {
-        if self.mask {
-            1
-        } else {
-            4
-        }
+        if self.mask { 1 } else { 4 }
     }
 
     pub(crate) fn pixels(&self) -> i64 {

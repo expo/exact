@@ -1,9 +1,9 @@
 //! The fills and strokes of an `svg` element (SVG 2 §13).
 use crate::{
-    outline::{Matrix, Outline},
     Item, Outlined, Scheme, Shape,
+    outline::{Matrix, Outline},
 };
-use base64::{engine::general_purpose::STANDARD, Engine as _};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use exact_painted::VectorPart;
 use exact_vector::{
     record::{Align, Dynamic, Paint, Record},

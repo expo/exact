@@ -5,22 +5,22 @@ use crate::{
     letters::{Drawn, Font},
     pace::Due,
     screen::Screen,
-    surface::{ends, hurry, Gpu, Look, Surface},
+    surface::{Gpu, Look, Surface, ends, hurry},
 };
 use exact_gpu_device::Size;
 use exact_gpu_vulkan::LayerMemory;
-use exact_painted::{Part, Read, APART};
-use exact_scene::{exgl, KeyframeAnim, Kind, Placed, Revision, Snapshot, Transform};
+use exact_painted::{APART, Part, Read};
+use exact_scene::{KeyframeAnim, Kind, Placed, Revision, Snapshot, Transform, exgl};
 use exact_uniform::{
-    again, lower_rest, Again, Bytes, Encoded, Face, Letter, LetterKey, Manner, Picture, Pictures,
-    Port, Pull, QuickMap, QuickSet, RasterKey, Scheme, Stand, Stood, Texts, Vectors, Whole,
-    Workers,
+    Again, Bytes, Encoded, Face, Letter, LetterKey, Manner, Picture, Pictures, Port, Pull,
+    QuickMap, QuickSet, RasterKey, Scheme, Stand, Stood, Texts, Vectors, Whole, Workers, again,
+    lower_rest,
 };
 use exact_vector::shapes;
 use std::{
     borrow::Cow,
     collections::{HashMap, HashSet},
-    ffi::{c_char, c_int, CString},
+    ffi::{CString, c_char, c_int},
     path::PathBuf,
     sync::Arc,
 };

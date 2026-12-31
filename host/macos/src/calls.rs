@@ -497,9 +497,9 @@ void exact_mac_calls_close(void *);
         );
         if archive.app_services.background {
             let http_run = if library_http {
-                "var httpHooks = ExactAppleHttpHooks(open: openLibraryHTTP, start: startLibraryHTTP, cancel: cancelLibraryHTTP, close: closeLibraryHTTP)\n      _ = exactWithAppleFolders(appGroupId: exactLibraryAppGroupId()) { folders in\n        withUnsafePointer(to: &httpHooks) { httpPtr in\n          src.withCString { exact_library_background_run(libs, $0, 25_000, nil, folders, nil, 0, httpPtr) }\n        }\n      }"
+                "var httpHooks = ExactAppleHttpHooks(open: openLibraryHTTP, start: startLibraryHTTP, cancel: cancelLibraryHTTP, close: closeLibraryHTTP)\n      var nameCopy = src\n      _ = exactWithAppleFolders(appGroupId: exactLibraryAppGroupId()) { folders in\n        withUnsafePointer(to: &httpHooks) { httpPtr in\n          nameCopy.withUTF8 { n in\n            exact_library_background_run(planPtr, planLen, libs, n.baseAddress, n.count, nil, 0, budgetMs, cancel.pointer, folders, nil, 0, httpPtr, nil, nil)\n          }\n        }\n      }"
             } else {
-                "_ = exactWithAppleFolders(appGroupId: exactLibraryAppGroupId()) { folders in\n        src.withCString { exact_library_background_run(libs, $0, 25_000, nil, folders, nil, 0, nil) }\n      }"
+                "var nameCopy = src\n      _ = exactWithAppleFolders(appGroupId: exactLibraryAppGroupId()) { folders in\n        nameCopy.withUTF8 { n in\n          exact_library_background_run(planPtr, planLen, libs, n.baseAddress, n.count, nil, 0, budgetMs, cancel.pointer, folders, nil, 0, nil, nil, nil)\n        }\n      }"
             };
             let _ = write!(
                 swift,
@@ -508,8 +508,11 @@ void exact_mac_calls_close(void *);
                  \x20 _ earliestMs: Int64, _ reqNet: Bool, _ reqPower: Bool\n\
                  ) -> String? {{\n\
                  \x20 guard let host = host as? ExactLibraryServicesHost else {{ return \"missing services host\" }}\n\
-                 \x20 return host.macBackgroundOp(action: action, taskId: taskId, source: source, earliestMs: earliestMs) {{ src in\n\
+                 \x20 let budgetMs: UInt64 = kind == \"processing\" ? 600_000 : 30_000\n\
+                 \x20 return host.macBackgroundOp(action: action, taskId: taskId, source: source, earliestMs: earliestMs) {{ src, cancel in\n\
                  \x20   guard let libs = loadAppCodeLibraries() else {{ return }}\n\
+                 \x20   var planLen = 0\n\
+                 \x20   let planPtr = exactMacBundledPlan(&planLen)?.assumingMemoryBound(to: UInt8.self)\n\
                  \x20   {http_run}\n\
                  \x20 }}\n\
                  }}\n"

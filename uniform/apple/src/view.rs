@@ -1,18 +1,18 @@
 //! One view: the scene it is given, and the parts of the page that are drawn of it.
 use crate::{
     encoded::{Encoded, Raster},
-    fonts::{drawn, Drawn, Fonts},
+    fonts::{Drawn, Fonts, drawn},
     layers::{Gpu, Layers},
 };
 use exact_gpu_device::{Capabilities, Size};
 use exact_gpu_metal::MetalDevice;
 use exact_painted::{Part, Read};
 use exact_scene::{
-    exgl, motion::press_flag, Effect, KeyframeAnim, PressFeedback, Revision, Snapshot, Transform,
+    Effect, KeyframeAnim, PressFeedback, Revision, Snapshot, Transform, exgl, motion::press_flag,
 };
 use exact_uniform::{
-    hovered, lower_rest, Face, Letter, LetterKey, Look, Manner, Other, Page, Pictures, RasterKey,
-    Scheme, State, Texts, Tiles, Vectors, Workers,
+    Face, Letter, LetterKey, Look, Manner, Other, Page, Pictures, RasterKey, Scheme, State, Texts,
+    Tiles, Vectors, Workers, hovered, lower_rest,
 };
 use exact_vector::shapes;
 use objc2::rc::Retained;
@@ -660,7 +660,7 @@ impl View {
 #[cfg(all(test, exact_focus_look))]
 #[test]
 fn keyboard_paint_is_separate_from_the_pointer_on_the_same_box() {
-    use exact_scene::{motion::hover_flag, FocusFeedback, Item, Node, Producer, Side, Tables};
+    use exact_scene::{FocusFeedback, Item, Node, Producer, Side, Tables, motion::hover_flag};
     let mut page = Tables::default();
     page.roots.push(1);
     page.items.push(Item {

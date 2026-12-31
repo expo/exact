@@ -41,6 +41,23 @@ pub fn uses_any(app: &Path, plan: &exact_plan::Plan) -> bool {
     exact_core_plan::has_app_sources(plan) && exact_library_build::uses_direct(app)
 }
 
+pub fn has_compiled_press(app: &Path, manifest: &contract::Manifest) -> bool {
+    let Ok(activities) = manifest.live_activities() else {
+        return false;
+    };
+    if !activities.iter().any(|a| a.press.is_some()) {
+        return false;
+    }
+    let Ok(exported) = sources(app) else {
+        return false;
+    };
+    activities.iter().any(|a| {
+        a.press
+            .as_deref()
+            .is_some_and(|p| exported.iter().any(|name| name == p))
+    })
+}
+
 pub fn c_headers(app: &Path, target: &str, minimum: &str) -> Vec<PathBuf> {
     let Ok(apple) = apple_target(target) else {
         return Vec::new();
@@ -128,17 +145,6 @@ bool exact_widget_library_refresh(const uint8_t *, size_t, const void *, double,
 
 pub const WIDGET_LIBRARY_HTTP_HEADER: &str =
     "bool exact_widget_library_refresh_http(const uint8_t *, size_t, const void *, double, \
-void *(*)(void *, void (*)(void *, uint64_t, bool, uint16_t, const uint8_t *, size_t, const uint8_t *, size_t), void (*)(void *)), \
-void (*)(void *, uint64_t, const uint8_t *, size_t, const uint8_t *, size_t, uint8_t, uint64_t), \
-void (*)(void *, uint64_t), \
-void (*)(void *), \
-void *, void (*)(void *, const uint8_t *, size_t));\n";
-
-pub const BACKGROUND_LIBRARY_HEADER: &str =
-    "bool exact_library_background_call(const uint8_t *, size_t, const void *, const uint8_t *, size_t, const uint8_t *, size_t, void *, void (*)(void *, const uint8_t *, size_t));\n";
-
-pub const BACKGROUND_LIBRARY_HTTP_HEADER: &str =
-    "bool exact_library_background_call_http(const uint8_t *, size_t, const void *, const uint8_t *, size_t, const uint8_t *, size_t, \
 void *(*)(void *, void (*)(void *, uint64_t, bool, uint16_t, const uint8_t *, size_t, const uint8_t *, size_t), void (*)(void *)), \
 void (*)(void *, uint64_t, const uint8_t *, size_t, const uint8_t *, size_t, uint8_t, uint64_t), \
 void (*)(void *, uint64_t), \

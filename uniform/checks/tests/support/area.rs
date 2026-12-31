@@ -3,7 +3,7 @@
 use exact_uniform::{
     Border, BorderPart, Corners, Fade, Glyph, Item, Outlined, Page, Picture, Quad, Shape,
 };
-use exact_uniform_text::{rasterize, Mask};
+use exact_uniform_text::{Mask, rasterize};
 
 /// Rows a pixel is cut into. Across a row the area is exact.
 const ROWS: u32 = 256;

@@ -1,8 +1,7 @@
 use super::*;
 use crate::{
-    lower_rest,
+    Manner, Pictures, Scheme, Vectors, lower_rest,
     tests::{boxed, faded, pictures, run, written},
-    Manner, Pictures, Scheme, Vectors,
 };
 use exact_layout::FontStyle;
 use exact_painted::Drawing;

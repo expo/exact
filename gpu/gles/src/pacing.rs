@@ -3,7 +3,7 @@ use crate::GlesDevice;
 use exact_gpu_device::{
     Capabilities, Device, FrameExecutor, NoticeWake, Reply, SubmissionId, SurfaceId, Wait,
 };
-use exact_gpu_vulkan::{monotonic_ns, AndroidUpdateSource, UpdateSource, VulkanFrameExecutor};
+use exact_gpu_vulkan::{AndroidUpdateSource, UpdateSource, VulkanFrameExecutor, monotonic_ns};
 use std::{
     num::NonZeroU32,
     time::{Duration, Instant},

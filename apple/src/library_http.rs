@@ -11,21 +11,21 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-pub type Complete =
+pub(crate) type Complete =
     unsafe extern "C" fn(*mut c_void, u64, bool, u16, *const u8, usize, *const u8, usize);
-pub type Release = unsafe extern "C" fn(*mut c_void);
-pub type OpenPool = unsafe extern "C" fn(*mut c_void, Complete, Release) -> *mut c_void;
-pub type StartHop =
+pub(crate) type Release = unsafe extern "C" fn(*mut c_void);
+pub(crate) type OpenPool = unsafe extern "C" fn(*mut c_void, Complete, Release) -> *mut c_void;
+pub(crate) type StartHop =
     unsafe extern "C" fn(*mut c_void, u64, *const u8, usize, *const u8, usize, u8, u64);
-pub type CancelHop = unsafe extern "C" fn(*mut c_void, u64);
-pub type ClosePool = unsafe extern "C" fn(*mut c_void);
+pub(crate) type CancelHop = unsafe extern "C" fn(*mut c_void, u64);
+pub(crate) type ClosePool = unsafe extern "C" fn(*mut c_void);
 
 #[derive(Clone, Copy)]
-pub struct Hooks {
-    pub open: OpenPool,
-    pub start: StartHop,
-    pub cancel: CancelHop,
-    pub close: ClosePool,
+pub(crate) struct Hooks {
+    pub(crate) open: OpenPool,
+    pub(crate) start: StartHop,
+    pub(crate) cancel: CancelHop,
+    pub(crate) close: ClosePool,
 }
 
 struct PoolState {
@@ -43,7 +43,7 @@ unsafe impl Send for ApplePooledClient {}
 unsafe impl Sync for ApplePooledClient {}
 
 impl Hooks {
-    pub fn open_client(&self) -> Result<Arc<dyn AsyncHttpClient>, String> {
+    pub(crate) fn open_client(&self) -> Result<Arc<dyn AsyncHttpClient>, String> {
         let state = Arc::new(PoolState {
             pending: Mutex::default(),
         });
