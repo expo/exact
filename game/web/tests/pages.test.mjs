@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, posix, win32 } from 'node:path';
 import { describe, test } from 'bun:test';
 import { assertTierLinks, CEILING, EMBED, games, pageSeams, readPage } from '../pages.mjs';
-import { NIGHTLY, countsTowardRuntimeBudget, declaredAsset, readSource, stripRingFixture, refusalSources, selectGame, selectToolchain } from '../build.mjs';
+import { NIGHTLY, countsTowardRuntimeBudget, declaredAsset, entryHtml, readSource, stripRingFixture, refusalSources, selectGame, selectToolchain } from '../build.mjs';
 import { appended, assetName, localName } from '../../dev/place.mjs';
 import { deviceSeams } from '../device-seams.mjs';
 import { assertConverterSize } from '../glb.mjs';
@@ -65,6 +65,20 @@ describe('the build reads every game from its description', () => {
     assert.deepEqual(['./web/page.mjs', '././a.css', 'web/a.css', './../a.css', null].map(assetName), ['web/page.mjs', 'a.css', 'web/a.css', '../a.css', null]);
     assert.equal(localName('C:\\dist', 'D:\\file.mjs', win32), null);
     assert.equal(declaredAsset('C:\\dist', 'web\\page.mjs', win32), null);
+  });
+
+  test('only delivery folds adjacent check imports into the host with LF or CRLF', () => {
+    const host = "import { open } from './host.mjs';";
+    const check = "import { driveTenSeconds } from './browser-check.mjs';";
+    const build = (html, development = false) => entryHtml(html, 'index.html', { checkModule: './browser-check.mjs', names: 'driveTenSeconds', development });
+    for (const eol of ['\n', '\r\n']) {
+      const html = [host, check, 'open();'].join(eol);
+      assert.equal(build(html), `import { open, driveTenSeconds } from './host.mjs';${eol}open();`);
+      assert.equal(build(html, true), html);
+      assert.throws(() => build([host, '', check].join(eol)), /on the line after open/);
+    }
+    assert.throws(() => build(host), /on the line after open/);
+    assert.equal(entryHtml(host, 'index.html', {}), host);
   });
 
   test('source markers survive a CRLF checkout', async () => {

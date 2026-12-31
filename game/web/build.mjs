@@ -553,6 +553,15 @@ export const readSource = async file => (await readFile(file, 'utf8')).replaceAl
 export const countsTowardRuntimeBudget = (file, paths = path) =>
   !/^examples\/|(^|\/)(dist(?:-kept)?|target|tests)\/|^check\.mjs$|(^|\/)page\.mjs$/.test(file.replaceAll(paths.sep, '/'));
 
+export function entryHtml(html, entry, { checkModule, names, development }) {
+  if (development || !checkModule) return html;
+  for (const eol of ['\n', '\r\n']) {
+    const imports = `import { open } from './host.mjs';${eol}import { ${names} } from '${checkModule}';`;
+    if (html.includes(imports)) return html.replace(imports, `import { open, ${names} } from './host.mjs';`);
+  }
+  assert.fail(`${entry} does not import { ${names} } from '${checkModule}' on the line after open's; fix: import them so, and the delivery imports both from its host`);
+}
+
 export async function build(argv = process.argv) {
   const game = await selectGame(argv), place = placeOf(game, RECORD);
   if (game.looks || game.assets) await assertFreeSpace(resolve(place.scratch));
@@ -755,11 +764,13 @@ async function buildPage(argv, game, place) {
     await copyFile(pagePath(game.dir, name, 'files'), join(dist, name)); files.push(name);
   }
   if (game.embed) { await writeFile(`${dist}/embed.html`, await readFile(join(game.dir, game.embed.html), 'utf8')); files.push('embed.html'); }
-  let prodSources = baseSources, prodHtml = html, sourceModules;
+  const checkNames = !development && checkModule && game.check.exports.join(', ');
+  const prodHtml = entryHtml(html, entry, { checkModule, names: checkNames, development });
+  let prodSources = baseSources, sourceModules;
   if (development) {
     if (seed.startsWith('publish-') || seed.startsWith('embed-') || seed.startsWith('away-') || seed.startsWith('page-')) (await import('./tests/inject.mjs')).deliverySeed(baseSources, seed);
     await mkdir(`${dist}/ring/shared`, { recursive: true });
-    await writeFile(`${dist}/index.html`, html);
+    await writeFile(`${dist}/index.html`, prodHtml);
     for (const [id, code] of Object.entries(baseSources)) { const rel = id.slice(2); await writeFile(`${dist}/${rel}`, marked(code)); files.push(rel); }
     assertUnbundledDev(files, ['schema.mjs', 'frames.mjs', 'protocol.mjs', 'host.mjs', 'worker.mjs', 'refusal.mjs', 'wire.mjs', 'record.mjs', 'ring/ring.mjs', 'ring/command-reader.mjs', 'ring/reply-schema.mjs', 'ring/shared/replies.mjs', ...(bridge ? ['worker-wire.mjs', 'bridge-read.mjs'] : []), ...(game.embed ? ['embed.mjs', 'plain.mjs'] : []), ...(game.store ? ['store.mjs'] : []), ...(heard ? soundFiles : []), ...(game.assets ? ['assets.mjs'] : []), ...(game.osText ? ['os-text.mjs'] : []), ...(game.glb ? ['convert.mjs', 'convert-worker.mjs'] : [])], game);
   } else {
@@ -767,10 +778,7 @@ async function buildPage(argv, game, place) {
     prodSources = { ...baseSources };
     const unpreserved = seed && (await import('./tests/inject.mjs')).deliverySeed(prodSources, seed);
     if (checkModule) {
-      const names = game.check.exports.join(', ');
-      prodSources['./host.mjs'] = `${baseSources['./host.mjs']}\nexport { ${names} } from '${checkModule}';\n`;
-      prodHtml = html.replace(`import { open } from './host.mjs';\nimport { ${names} } from '${checkModule}';`, `import { open, ${names} } from './host.mjs';`);
-      assert(prodHtml !== html, `${entry} does not import { ${names} } from '${checkModule}' on the line after open's; fix: import them so, and the delivery imports both from its host`);
+      prodSources['./host.mjs'] = `${baseSources['./host.mjs']}\nexport { ${checkNames} } from '${checkModule}';\n`;
       hostExports.push(...game.check.exports);
     }
     const minify = !argv.includes('--seed-unminified');
