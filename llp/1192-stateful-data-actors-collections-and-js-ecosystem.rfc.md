@@ -57,7 +57,7 @@ code and `rust.module` beside `dataActor`.
 
 Run the [sign-in and live resource examples](../android/hybrid/tests/data_actor.rs)
 through the Android session and inspect the deltas sent to the view with
-`RUSTFLAGS="--cfg exact_local_calls --cfg exact_app_http" cargo test -p exact-android --features data-actor --test all data_actor`.
+`RUSTFLAGS="--cfg exact_native --cfg exact_local_calls --cfg exact_app_http" cargo test -p exact-android --features data-actor --test all data_actor`.
 
 #### One Apple actor per session between navigation resets
 

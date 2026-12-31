@@ -181,26 +181,36 @@ mod tests {
         let no_dex = HashSet::new();
         let no_exports = HashSet::new();
         assert_eq!(
-            check(&options, &plan, &empty, &no_dex, &no_exports, &tools).unwrap(),
+            check(&options, false, &plan, &empty, &no_dex, &no_exports, &tools).unwrap(),
             None
         );
 
         let leaked_dex = HashSet::from([NATIVE_CLASS.to_owned()]);
+        assert!(check(
+            &options,
+            false,
+            &plan,
+            &empty,
+            &leaked_dex,
+            &no_exports,
+            &tools
+        )
+        .unwrap_err()
+        .contains("violates P9"));
+
+        let leaked_jni = HashSet::from(["Java_exact_android_AppCodeNative_install"]);
         assert!(
-            check(&options, &plan, &empty, &leaked_dex, &no_exports, &tools)
+            check(&options, false, &plan, &empty, &no_dex, &leaked_jni, &tools)
                 .unwrap_err()
                 .contains("violates P9")
         );
 
-        let leaked_jni = HashSet::from(["Java_exact_android_AppCodeNative_install"]);
-        assert!(check(&options, &plan, &empty, &no_dex, &leaked_jni, &tools)
-            .unwrap_err()
-            .contains("violates P9"));
-
         let dev = HashSet::from([DEV_CLASS.to_owned()]);
-        assert!(check(&options, &plan, &empty, &dev, &no_exports, &tools)
-            .unwrap_err()
-            .contains("development build"));
+        assert!(
+            check(&options, false, &plan, &empty, &dev, &no_exports, &tools)
+                .unwrap_err()
+                .contains("development build")
+        );
         let shared = HybridVerifyOptions {
             app_dir: options.app_dir.clone(),
             host_dev: true,
@@ -223,18 +233,29 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            check(&options, &unused_plan, &empty, &no_dex, &no_exports, &tools).unwrap(),
+            check(
+                &options,
+                false,
+                &unused_plan,
+                &empty,
+                &no_dex,
+                &no_exports,
+                &tools
+            )
+            .unwrap(),
             None
         );
-        assert!(check(&options, &plan, &empty, &no_dex, &no_exports, &tools)
-            .unwrap_err()
-            .contains("missing"));
+        assert!(
+            check(&options, false, &plan, &empty, &no_dex, &no_exports, &tools)
+                .unwrap_err()
+                .contains("missing")
+        );
 
         let with_lib = HashMap::from([(LIB, &b"elf"[..])]);
         let with_dex = HashSet::from([NATIVE_CLASS.to_owned()]);
         let with_jni = HashSet::from(JNI_EXPORTS);
         assert_eq!(
-            check(&options, &plan, &with_lib, &with_dex, &with_jni, &tools).unwrap(),
+            check(&options, false, &plan, &with_lib, &with_dex, &with_jni, &tools).unwrap(),
             Some(vec!["greeting".into()])
         );
         // Non-Kotlin APK must not carry the Kotlin DEX loader class (P9).
@@ -273,8 +294,10 @@ mod tests {
             "val exactApp = exactExport(::Notes, \"greeting\")\n",
         )
         .unwrap();
-        let missing_keep =
-            check(&options, &plan, &with_lib, &with_dex, &with_jni, &tools).unwrap_err();
+        let missing_keep = check(
+            &options, false, &plan, &with_lib, &with_dex, &with_jni, &tools,
+        )
+        .unwrap_err();
         assert!(missing_keep.contains("JniBridge"), "{missing_keep}");
         let kotlin_dex = HashSet::from([
             NATIVE_CLASS.to_owned(),
@@ -283,7 +306,16 @@ mod tests {
             "ExactAppEntry".to_owned(),
         ]);
         assert_eq!(
-            check(&options, &plan, &with_lib, &kotlin_dex, &with_jni, &tools).unwrap(),
+            check(
+                &options,
+                false,
+                &plan,
+                &with_lib,
+                &kotlin_dex,
+                &with_jni,
+                &tools
+            )
+            .unwrap(),
             Some(vec!["greeting".into()])
         );
     }
