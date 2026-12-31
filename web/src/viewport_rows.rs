@@ -7,6 +7,7 @@ use super::{
 };
 use crate::control_emission::{choose, pick};
 use crate::events::Template;
+use crate::expr::Scope;
 use crate::projection::props::idref;
 use crate::routes::select_template;
 use exact_plan::TypeKind;
@@ -23,6 +24,7 @@ pub(crate) fn viewport_admit(
     plan: &Plan,
     fragment: bool,
 ) -> Result<(), (exact_plan::StrId, String)> {
+    let scope = Scope::gate_check();
     for row in plan.resources.iter().filter(|r| platform(plan, r)) {
         if plan.str(plan.type_(row.ty).name) == exact_plan::Plan::SPLIT_READ {
             if fragment {
@@ -37,7 +39,7 @@ pub(crate) fn viewport_admit(
             continue;
         }
         if matches!(plan.str(row.source), "exactGeometry" | "exactNativeChain") {
-            geometry_platform(plan, row).map_err(|why| (row.name, why))?;
+            geometry_platform(plan, row, &scope).map_err(|why| (row.name, why))?;
             continue;
         }
         if plan.str(row.source) == exact_plan_analysis::page::SOURCE {
@@ -290,16 +292,20 @@ fn page_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String>
     Ok(format!("{{platform:{{read:()=>[{}],key:JSON.stringify,valid:v=>{valid}}},value:{initial},enabled:true,pending:false,failed:false,failure:null,active:null,gate:()=>true}}",read.join(",")))
 }
 
-fn gate(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String> {
+fn gate(plan: &Plan, row: &exact_plan::ResourcesRow, scope: &Scope) -> Checked<String> {
     match row.gate.iter().next() {
-        Some(gate) => crate::resource::expr(plan, plan.arg(gate).expr),
+        Some(gate) => crate::expr::lower(plan, plan.arg(gate).expr, scope),
         None => Ok("true".into()),
     }
 }
 
 // A document has no native view hierarchy. Preserve absent readings and
 // the declared field order without issuing requests or measuring the DOM.
-fn geometry_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String> {
+fn geometry_platform(
+    plan: &Plan,
+    row: &exact_plan::ResourcesRow,
+    scope: &Scope,
+) -> Checked<String> {
     if plan.str(row.source) == "exactGeometry"
         && plan.type_(row.ty).fields.iter().any(|id| {
             let field = plan.field(id);
@@ -328,6 +334,7 @@ fn geometry_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<Str
         format!("`resources.geometry-fields`: use a literal target and only fields that `{}` answers. A reading that can be absent is optional.", plan.str(row.source))
     })?;
     let sample = value(&absent)?;
+    let gate = gate(plan, row, scope)?;
     if let Some((list, threshold, kind)) = exact_core_plan::visible_rows(plan, row) {
         let at = plan.type_(row.ty).fields.iter();
         let at = at.map(|id| plan.str(plan.field(id).name));
@@ -337,10 +344,9 @@ fn geometry_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<Str
             let mismatch = exact_core_plan::visible_keys_mismatch(list, kind);
             watch.push_str(&format!(",{}", super::quote(&mismatch)));
         }
-        let gate = gate(plan, row)?;
         return Ok(format!("((missing,rows)=>({{platform:{{read:()=>missing.map((x,i)=>i==={at}?rows.keys&&[rows.keys]:x),key:JSON.stringify,valid:v=>Array.isArray(v)&&v.length===missing.length&&(v[{at}]===null||Array.isArray(v[{at}][0]))}},value:missing,enabled:true,pending:false,failed:false,failure:null,active:null,gate:()=>{gate}}}))({sample},visibleRows({watch}))"));
     }
-    Ok(constant_platform(&sample, true, &gate(plan, row)?))
+    Ok(constant_platform(&sample, true, &gate))
 }
 
 fn constant_platform(sample: &str, enabled: bool, gate: &str) -> String {
@@ -352,7 +358,7 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
         let fields = vec![0; plan.type_(row.ty).fields.len as usize];
         let baked = plan.facts.viewport_bake.get(&row.name.0);
         let enabled = baked.is_none_or(|(_, enabled)| *enabled);
-        let gate = gate(plan, row)?;
+        let gate = gate(plan, row, &Scope::default())?;
         return Ok(constant_platform(&format!("{fields:?}"), enabled, &gate));
     }
     if let Some(route) = crate::routes::split::read_route(plan, row) {
@@ -366,7 +372,7 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
         return Ok(format!("{{platform:{{split:true,read:()=>[!routeSplitOpen(routeSplits[{name}])],key:v=>v[0],valid:v=>Array.isArray(v)&&v.length===1&&typeof v[0]==='boolean'}},value:{initial},enabled:true,pending:false,failed:false,failure:null,active:null,gate:()=>true}}"));
     }
     if matches!(plan.str(row.source), "exactGeometry" | "exactNativeChain") {
-        return geometry_platform(plan, row);
+        return geometry_platform(plan, row, &Scope::default());
     }
     if plan.str(row.source) == exact_plan_analysis::page::SOURCE {
         return page_platform(plan, row);
@@ -484,7 +490,7 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
             keys.push(input);
         }
     }
-    let gate = gate(plan, row)?;
+    let gate = gate(plan, row, &Scope::default())?;
     let body = values.join(",");
     let key = keys.join(",");
     let key = if plan.facts.development {

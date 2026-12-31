@@ -180,7 +180,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | --- | --- | --- | --- |
 | [`audio`](#schedule-short-sounds) | Standalone iOS, macOS, Android, web | None | None |
 | `camera` | iOS, macOS, Android, web | `media.camera` | `NSCameraUsageDescription` |
-| `face-tracking` | Standalone iOS | `media.camera` | `NSCameraUsageDescription` |
+| `face-tracking` | Standalone iOS, Android | `media.camera` | `NSCameraUsageDescription` |
 | `contacts` | iOS, macOS | `contacts.read` | `NSContactsUsageDescription` |
 | `desktop-accessibility` | macOS | `device.desktop-accessibility`, `device.global-shortcuts` | None |
 | [`desktop-window`](#move-the-window-and-hold-its-shape) | macOS, Windows | None | None |
@@ -218,8 +218,8 @@ Import the members you use, for example
 Start permission requests from a button press. Show a fallback when the
 call fails or the user declines.
 
-- Run `exact module install face-tracking` to animate one avatar on iOS.
-  Add `media.camera` to `grants`. Set `apple.permissions.NSCameraUsageDescription`
+- Run `exact module install face-tracking` to animate one avatar on iOS or Android.
+  Add `media.camera` to `grants`. On iOS, set `apple.permissions.NSCameraUsageDescription`
   to a sentence such as “Use your expressions to animate your avatar on this device.”
   Explain how you use face data in your privacy policy. The installed provider
   keeps only the latest sample in memory. The generated `PrivacyInfo.xcprivacy`
@@ -228,7 +228,9 @@ call fails or the user declines.
 - Import `use { startFaceTracking, stopFaceTracking } from "local/face-tracking"`.
   Release any camera preview first. From a button action, use
   `send started = startFaceTracking()` with `mutation started as shape bool`.
-  Starts that overlap a permission request wait for the same result.
+  On Android, disable Start until the call finishes. The host rejects a
+  second presentation while the first is pending. On iOS, starts that
+  overlap a permission request share its result.
   Starting again during capture returns true. Offer manual controls on
   unsupported devices or after denial.
   Call `stopFaceTracking()` when leaving the avatar.
@@ -253,11 +255,29 @@ call fails or the user declines.
   head rotation in ARKit world space. Slots 56–59 and 60–63 give the left
   and right eye rotations relative to the head. Each quaternion is x, y, z, w.
   No sample passes through Contract.
-- For an Android app that already supplies camera frames, use the
-  [Kotlin avatar example](https://github.com/expo/exact/blob/main/modules/examples/face-tracking/README.md) on your camera
-  worker. It fills the same buffer from unmirrored images. The head turns
-  relative to the camera. The eyes stay at identity and tongue weight stays
-  zero. The installed `face-tracking` provider still requires iOS.
+- On Android, approve `android.permission.CAMERA` in `android.permissions`.
+  The installer supplies the Kotlin files and locked Gradle project.
+  Follow the [model and manifest steps](https://github.com/expo/exact/blob/main/modules/examples/face-tracking/README.md#bundle-the-model)
+  to add `assets/face.task`, merge the manifest and approve the native library.
+  Warm the cache in `modules/face-tracking/android/SDK` with
+  `gradle assemble dependencies --configuration runtimeClasspath`.
+  Only apps using the tracker need MediaPipe Tasks Vision 0.10.29.
+  Before compression the model takes 3,758,596 bytes and the arm64 library
+  takes 10,422,848 bytes, plus JVM classes and dependencies. Include the
+  Apache 2.0 license and applicable notices.
+- In `modules/face-tracking/android/Provider.kt`, connect `receive` to
+  your renderer. For example, with a renderer that copies into a game queue,
+  use this body on the camera worker.
+
+  ```kotlin
+  if (values == null) renderer.reset() else renderer.update(seconds, values)
+  ```
+
+  Copy the 64 floats before returning. Jaw opening is at 24. The head turns
+  relative to the camera. Eye rotations stay at identity and tongue weight
+  stays zero. The provider opens the front camera, drops stale frames and
+  releases it when the activity stops. Start again from a press on return.
+  If your app already owns the camera, [feed the adapter directly](https://github.com/expo/exact/blob/main/modules/examples/face-tracking/README.md#feed-the-renderer).
 - Mount `camera-preview(width="100%", height=160, unavailable=onError)`
   after `requestCamera()` returns true. The error action takes a string.
   On Android, approve `android.permission.CAMERA` in `android.permissions`.

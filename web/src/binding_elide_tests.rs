@@ -327,3 +327,38 @@ component Badge(total: number):
     scope.visit = Some("visit");
     assert_eq!(decisions(&scope, false), [false; 13]);
 }
+
+#[test]
+fn row_labels_use_short_predicates_but_cache_list_comparisons() {
+    let compiled = contract::compile(
+        r#"type Part = { name: string, stock: number, tags: string[] }
+component App:
+  state show = true
+  state tags = ["sale"]
+  state parts = [Part(name="Spool", stock=1, tags=["sale"])]
+  view:
+    column:
+      for part in parts key=part.name:
+        let available = show && part.stock > 0
+        let matched = part.tags == tags
+        text (available && part.stock > 1 ? part.name : "Hold")
+        text (!matched ? part.name : "Other")
+        text (available && available && available ? part.name : "Hold")
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.derive_cache.set(true);
+    let mut scope = Scope::at_arm(&plan, plan.derives[0].owner);
+    scope.flat = true;
+    let elided = |development| {
+        plan.bindings
+            .iter()
+            .filter(|b| crate::plan::decode(&plan, b.expr).unwrap()[0].op == Opcode::LoadDerive)
+            .map(|b| elide_value_binding(&plan, b.expr, &scope, development).unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(elided(true), [false; 3]);
+    assert_eq!(elided(false), [true, false, false]);
+}
