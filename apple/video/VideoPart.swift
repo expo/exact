@@ -7,7 +7,16 @@ private final class PartObservers {
   var rate: NSKeyValueObservation?
   /// Hears when a part ends whose next part starts there.
   var seam: Any?
-  var queued: (item: AVPlayerItem, change: NSKeyValueObservation)?
+  enum Preparation {
+    case waitingForDuration(NSKeyValueObservation)
+    case queued(AVPlayerItem, NSKeyValueObservation, NSKeyValueObservation)
+    case failed
+  }
+  var preparation: Preparation?
+  var queued: AVPlayerItem? {
+    guard case .queued(let item, _, _) = preparation else { return nil }
+    return item
+  }
 
   init(_ player: AVQueuePlayer) { self.player = player }
 
@@ -32,6 +41,13 @@ private final class PartObservers {
     func contains(_ time: Double) -> Bool { time >= start && time < end }
     /// Whether `next` goes on where this part ends.
     func meets(_ next: Span) -> Bool { abs(next.start - end) < 0.001 }
+
+    // Keep both direct and queued seeks inside the same frame when a boundary rounds down.
+    func position(_ time: Double, length: Double) -> Double {
+      let first = start > 0 ? start + 0.001 : 0
+      let limit = length > 0 ? min(length, end) : end
+      return min(max(first, time), limit - 0.001)
+    }
   }
 
   static let key = unsafeBitCast(VideoPart.self, to: UnsafeRawPointer.self)
@@ -146,26 +162,40 @@ private final class PartObservers {
     rests = view.player?.rate == 0 && time >= span.end
     moves = true
     follow()
-    // A time between two frames shows the first one of the part.
-    let first = span.start > 0 ? span.start + 0.001 : 0
     let length = observers?.player.currentItem?.duration.seconds ?? .nan
-    let end = length > 0 ? min(length, span.end) : span.end
-    return min(max(first, time), end - 0.001)
+    return span.position(time, length: length)
   }
 
   private func discardQueued() {
-    guard let observers, let queued = observers.queued else { return }
-    observers.queued = nil
+    guard let observers else { return }
+    let queued = observers.queued
+    observers.preparation = nil
+    guard let queued else { return }
     observers.player.actionAtItemEnd = .pause
-    observers.player.remove(queued.item)
+    observers.player.remove(queued)
   }
 
   /// Seeking before insertion lets the queue decode the new picture while the old part plays.
   private func prepare(_ next: Span, after item: AVPlayerItem) {
-    guard let observers, observers.queued == nil,
-      let asset = item.asset as? AVURLAsset, asset.url.isFileURL,
-      next.start < item.duration.seconds,
-      item.currentTime().seconds < min(span.end, item.duration.seconds) - 0.001
+    guard let observers, observers.preparation == nil,
+      let asset = item.asset as? AVURLAsset, asset.url.isFileURL
+    else { return }
+    let length = item.duration.seconds
+    guard length.isFinite else {
+      let duration = item.observe(\.duration, options: .initial) { [weak self] item, _ in
+        guard item.duration.isNumeric else { return }
+        DispatchQueue.main.async {
+          guard let self, let observers = self.observers, observers.player.currentItem === item,
+            case .waitingForDuration = observers.preparation
+          else { return }
+          observers.preparation = nil
+          self.follow()
+        }
+      }
+      observers.preparation = .waitingForDuration(duration)
+      return
+    }
+    guard next.start < length, item.currentTime().seconds < min(span.end, length) - 0.001
     else { return }
     let queue = observers.player
     let target = AVPlayerItem(asset: asset)
@@ -173,15 +203,27 @@ private final class PartObservers {
     if next.end.isFinite {
       target.forwardPlaybackEndTime = CMTime(seconds: next.end - 0.001, preferredTimescale: 90_000)
     }
-    let start = CMTime(seconds: next.start, preferredTimescale: 90_000)
+    let start = CMTime(
+      seconds: next.position(next.start, length: length), preferredTimescale: 90_000)
     target.seek(to: start, toleranceBefore: .zero, toleranceAfter: .zero) { _ in }
     let change = queue.observe(\.currentItem) { [weak self, weak target] _, _ in
       DispatchQueue.main.async {
-        guard let self, let target, self.observers?.queued?.item === target else { return }
+        guard let self, let target, self.observers?.queued === target else { return }
         self.crossed()
       }
     }
-    observers.queued = (target, change)
+    // Leave the choice in place so the current item can seek there at the boundary.
+    let failure = target.observe(\.status, options: .initial) { [weak self] target, _ in
+      guard target.status == .failed else { return }
+      DispatchQueue.main.async {
+        guard let self, self.observers?.queued === target,
+          self.observers?.player.currentItem !== target
+        else { return }
+        self.discardQueued()
+        self.observers?.preparation = .failed
+      }
+    }
+    observers.preparation = .queued(target, change, failure)
     queue.insert(target, after: item)
   }
 
@@ -192,8 +234,8 @@ private final class PartObservers {
     let joined = next.map(span.meets) ?? false
     if let next, !joined, !moves, !rests { prepare(next, after: item) }
     let queued = observers?.queued != nil
-    // A stop holds the last picture. An advancing queue needs the full audio interval.
-    let end = (joined ? next!.end : span.end) - (queued ? 0 : 0.001)
+    // A paused scrub to the exact end can otherwise show the first excluded picture.
+    let end = (joined ? next!.end : span.end) - 0.001
     // Stop the clock at the boundary even when the main queue is busy. Setting .pause
     // while the player already stands at the end can drop the item from the queue.
     player.actionAtItemEnd = rests || moves ? .none : (queued ? .advance : .pause)
@@ -236,8 +278,8 @@ private final class PartObservers {
   private func crossed() {
     guard let next, let observers, !moves else { return }
     if let queued = observers.queued {
-      guard observers.player.currentItem === queued.item else { return }
-      observers.queued = nil
+      guard observers.player.currentItem === queued else { return }
+      observers.preparation = nil
       observers.player.actionAtItemEnd = .pause
     } else {
       guard span.meets(next), observers.player.currentTime().seconds >= span.end - 0.001 else {
@@ -255,7 +297,7 @@ private final class PartObservers {
   private func reachedEnd() {
     guard view.resumeAt == nil else { return }
     if let queued = observers?.queued {
-      guard queued.item === observers?.player.currentItem else { return }
+      guard queued === observers?.player.currentItem else { return }
       crossed()
     }
     if let next {
