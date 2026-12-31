@@ -10,9 +10,11 @@ import android.content.pm.ProviderInfo
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Looper
 import android.provider.DocumentsContract as Docs
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.view.DragEvent
 import java.io.File
@@ -603,6 +605,44 @@ class FilePickerTest {
         }
     }
 
+    @Test fun photosAloneOpenThePhotoPickerWhereThereIsOne() {
+        val modern = Build.VERSION.SDK_INT >= 33
+        for ((accept, type) in listOf("image/*" to "image/*", " VIDEO/* " to "video/*")) {
+            val one = open(accept)
+            assertEquals(if (modern) MediaStore.ACTION_PICK_IMAGES else Intent.ACTION_OPEN_DOCUMENT, one.action)
+            assertEquals(type, one.type)
+            assertFalse(one.hasExtra(MediaStore.EXTRA_PICK_IMAGES_MAX))
+            picker.close()
+        }
+        open("image/*")
+        choose(provider.add("png", "a.png"))
+        assertEquals("a.png", delivered().single()[1])
+        val several = open("image/*", multiple = true)
+        if (modern) assertTrue(several.getIntExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, 0) > 1)
+        else assertTrue(several.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false))
+        picker.close()
+        for (accept in listOf("image/*,video/*", "image/png", "image/*,.csv")) {
+            assertEquals(accept, Intent.ACTION_OPEN_DOCUMENT, open(accept).action)
+            picker.close()
+        }
+    }
+
+    @Test fun aPhoneWithoutAPhotoPickerOpensItsFiles() {
+        val asked = mutableListOf<String?>()
+        val bare = object : Activity() {
+            override fun startActivityForResult(intent: Intent, code: Int) {
+                asked += intent.action
+                if (intent.action == MediaStore.ACTION_PICK_IMAGES) throw ActivityNotFoundException()
+            }
+        }
+        mount("image/*")
+        FilePicker(bare, scene, {}) { _, _, _, _ -> error("no failure") }.open(INPUT, GENERATION)
+        val expected = if (Build.VERSION.SDK_INT >= 33) {
+            listOf(MediaStore.ACTION_PICK_IMAGES, Intent.ACTION_OPEN_DOCUMENT)
+        } else listOf(Intent.ACTION_OPEN_DOCUMENT)
+        assertEquals(expected, asked)
+    }
+
     @Test fun mimeParametersDoNotChangeTheFileType() {
         val csv = provider.add("csv", "report.csv")
         for (filter in listOf("text/*", "text/csv")) {
@@ -758,12 +798,17 @@ class FilePickerTest {
     }
 
     @Test fun aPhoneWithoutAPickerReportsAFailure() {
+        var attempts = 0
         val bare = object : Activity() {
-            override fun startActivityForResult(intent: Intent, code: Int) = throw ActivityNotFoundException()
+            override fun startActivityForResult(intent: Intent, code: Int) {
+                attempts++
+                throw ActivityNotFoundException()
+            }
         }
         val events = mutableListOf<List<Int>>()
         val none = FilePicker(bare, scene, {}) { _, sent, _, taken -> events += sent; taken(true) }
         repeat(2) { assertTrue(none.open(INPUT, GENERATION)) }
+        assertEquals(2, attempts)
         assertEquals(listOf(listOf(FILE_ERROR), listOf(FILE_ERROR)), events)
     }
 }

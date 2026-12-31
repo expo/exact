@@ -66,7 +66,7 @@ fn needs_checked_base(c: &Component) -> bool {
 }
 
 /// The type of a component whose class is in the Kotlin of a local module or a standard
-/// package. Only a standard package can have a receiver of its own.
+/// package. Only a standard package can have a receiver or an activity of its own.
 pub(super) fn module_type(c: &Component) -> Option<&'static str> {
     if needs_checked_base(c) {
         return if c.name == car::MESSAGING && *c == car::messaging_service() {
@@ -87,6 +87,7 @@ pub(super) fn module_type(c: &Component) -> Option<&'static str> {
         "service" if module => Some("android.app.Service"),
         "provider" if module => Some("android.content.ContentProvider"),
         "receiver" if standard => Some("android.content.BroadcastReceiver"),
+        "activity" if standard => Some("android.app.Activity"),
         _ => None,
     }
 }

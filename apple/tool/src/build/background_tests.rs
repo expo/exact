@@ -372,7 +372,7 @@ fn emitted_background_hook_typechecks_against_ios_simulator_sdk_embedded_and_sep
                     for app_modules in [false, true] {
                         let bridge = dir.join(format!("Bridge_{app_modules}.h"));
                         let extra_c = if app_modules {
-                            LOCAL_WORKER_C_HEADER
+                            &format!("{LOCAL_WORKER_C_HEADER}{WIDGET_WAKE_HEADER}")
                         } else {
                             ""
                         };
@@ -391,7 +391,11 @@ fn emitted_background_hook_typechecks_against_ios_simulator_sdk_embedded_and_sep
                         );
                         if app_modules {
                             swift.push_str(
-                                "import ExactModules\n\
+                                "let widgetWakeKinds = [\"nights\": [\"sleep-debt\"]]\n\
+                                 let widgetValues = [(\"sleep-debt.values\", [\"sleep-debt\"], \"widget\")]\n\
+                                 final class SessionView { var session: UnsafeMutableRawPointer? }\n\
+                                 func exact_session_widget_values(_: UnsafeMutableRawPointer, _: [UInt8], _: Int, _: inout UnsafePointer<UInt8>?, _: inout Int) -> Int { 0 }\n\
+                                 import ExactModules\n\
                                  extension ExactSDKHost: ModuleServiceLifetime {}\n\
                                  @MainActor func invokeAppModule(_ host: AppModuleHost, _ target: String, _ context: CallContext, _ bytes: Data, _ publish: @MainActor (Data) -> Bool = { _ in false }) async throws -> Data { Data() }\n",
                             );
@@ -450,7 +454,9 @@ fn emitted_background_hook_typechecks_against_ios_simulator_sdk_embedded_and_sep
                                 .arg(root().join("modules/apple-runtime/ExactSDK.swift"))
                                 .arg(root().join("apple/native-views/NativeProviders.swift"))
                                 .arg(root().join("apple/background/BackgroundModules.swift"))
-                                .arg(root().join("apple/background/ModuleTasks.swift"));
+                                .arg(root().join("apple/background/ModuleTasks.swift"))
+                                .arg(root().join("apple/background/WidgetWake.swift"))
+                                .arg(root().join("apple/widgets/Values.swift"));
                         }
                         let out = cmd.arg(&file).output().expect("invoke xcrun swiftc");
                         let stderr = String::from_utf8_lossy(&out.stderr);

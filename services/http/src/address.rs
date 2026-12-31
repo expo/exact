@@ -47,6 +47,15 @@ pub fn check_resolved_ips(
     choose_address(origin, ips)
 }
 
+/// Whether the host names loopback even without a DNS lookup.
+pub fn is_localhost(host: &str) -> bool {
+    let name = host.trim_end_matches('.');
+    name.eq_ignore_ascii_case("localhost")
+        || name.rsplit_once('.').is_some_and(|(prefix, suffix)| {
+            !prefix.is_empty() && suffix.eq_ignore_ascii_case("localhost")
+        })
+}
+
 /// Zero-relay private/metadata address check for trusted native pooled clients: enforces the same
 /// rules as [`check_resolved_ips`] whenever the URL host is an IP literal or `localhost`, and
 /// refuses non-local plain HTTP hostnames without blocking connection reuse.
@@ -57,17 +66,10 @@ pub(crate) fn check_host_without_dns(
     method: HttpMethod,
 ) -> Result<(), CarrierError> {
     let bare = origin.host.trim_matches(['[', ']']);
-    let literal = bare.parse::<IpAddr>().ok().or_else(|| {
-        let name = bare.trim_end_matches('.');
-        if name.eq_ignore_ascii_case("localhost")
-            || (name.len() > ".localhost".len()
-                && name[name.len() - ".localhost".len()..].eq_ignore_ascii_case(".localhost"))
-        {
-            Some(IpAddr::V4(Ipv4Addr::LOCALHOST))
-        } else {
-            None
-        }
-    });
+    let literal = bare
+        .parse::<IpAddr>()
+        .ok()
+        .or_else(|| is_localhost(bare).then_some(IpAddr::V4(Ipv4Addr::LOCALHOST)));
     if let Some(ip) = literal {
         check_resolved_ips(session, principal, origin, method, &[ip])?;
         return Ok(());
@@ -195,7 +197,8 @@ fn host_of(ip: IpAddr) -> String {
     }
 }
 
-fn is_disallowed_metadata_ip(ip: IpAddr) -> bool {
+/// Whether `ip` is a cloud metadata address, which no grant admits.
+pub fn is_disallowed_metadata_ip(ip: IpAddr) -> bool {
     const CGNAT_METADATA: Ipv4Addr = Ipv4Addr::new(100, 100, 100, 200);
     let ip_host = match ip {
         IpAddr::V4(v4) => {
@@ -237,7 +240,7 @@ fn ipv4_compatible_v6(v6: Ipv6Addr) -> Option<Ipv4Addr> {
 }
 
 /// True only for globally routable unicast IPv4/IPv6 addresses per RFC 6890.
-fn is_globally_routable_ip(ip: IpAddr) -> bool {
+pub fn is_globally_routable_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => is_globally_routable_v4(v4),
         IpAddr::V6(v6) => is_globally_routable_v6(v6),

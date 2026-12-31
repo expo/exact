@@ -11,6 +11,8 @@ struct Area {
     align: u8,
     /// `scroll-snap-stop="always"`.
     always: bool,
+    #[cfg(feature = "scroll-rests")]
+    node: u32,
 }
 
 #[derive(Clone, Default)]
@@ -18,6 +20,9 @@ pub struct Stops {
     mandatory: bool,
     padding: [f64; 2],
     areas: Vec<Area>,
+    /// The content continues to the left.
+    #[cfg(feature = "scroll-rests")]
+    leftward: bool,
 }
 
 impl Stops {
@@ -70,6 +75,26 @@ impl Stops {
             self.rest(area, from, page, upper)
                 .is_some_and(|at| (at - from).abs() > 0.5 && (at - to).abs() <= 0.5)
         })
+    }
+
+    /// The element that the port rests on at `value`. Of two that are as near, it is the first
+    /// along the axis.
+    #[cfg(feature = "scroll-rests")]
+    pub fn element(&self, value: f64, page: f64, upper: f64) -> Option<u32> {
+        let first = |area: &Area| match self.leftward {
+            true => -(area.start + area.size),
+            false => area.start,
+        };
+        let near = self.areas.iter().filter_map(|area| {
+            let away = (self.rest(area, value, page, upper)? - value).abs();
+            Some((away, first(area), area.node))
+        });
+        let (away, _, node) = near.min_by(|a, b| {
+            let order = a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1));
+            order.then(a.2.cmp(&b.2))
+        })?;
+        let room = self.room(page);
+        (room > 0. && (self.mandatory || away <= room / 3.)).then_some(node)
     }
 
     // Same range projection and tie break as the native SnapAreas reader.
@@ -146,6 +171,10 @@ pub fn stops(
     if !x && !y {
         return axes;
     }
+    #[cfg(feature = "scroll-rests")]
+    {
+        axes[0].leftward = port.rtl;
+    }
     let [top, right, bottom, left] = port.padding.map(|n| n as f64 / 64.);
     axes[0].padding = [left, right];
     axes[1].padding = [top, bottom];
@@ -182,6 +211,8 @@ pub fn stops(
                             size: len.into(),
                             align,
                             always: snap.always,
+                            #[cfg(feature = "scroll-rests")]
+                            node: child,
                         });
                     }
                 }

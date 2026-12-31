@@ -313,11 +313,13 @@ fn a_video_plays_beside_a_pasted_picture() {
     }
 
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let source = r#"use readImage, ClipboardImage from "@exact/clipboard"
+    use exact_core_plan::clipboard_identity::PACKAGE_ID;
+    let source = format!(
+        r#"use readImage, ClipboardImage from "{PACKAGE_ID}"
 
 component App:
   mutation pasted as shape ClipboardImage
-  derive path = match pasted { case some(picture) => picture.path ?? "", case none => "" }
+  derive path = match pasted {{ case some(picture) => picture.path ?? "", case none => "" }}
   action paste:
     send pasted = readImage()
   view:
@@ -326,11 +328,15 @@ component App:
       if path != "":
         image path alt="Pasted picture" width=40 height=40 testId="pasted"
       button "Paste" press=paste testId="paste"
-"#;
+"#
+    );
     let assets = tempfile::tempdir().unwrap();
-    let manifest = r#"{"app": {"id": "dev.example.paste", "name": "Paste"},
-        "packages": ["@exact/clipboard"], "grants": ["clipboard.read"]}"#;
-    std::fs::write(assets.path().join("app.json"), manifest).unwrap();
+    let manifest = serde_json::json!({
+        "app": {"id": "dev.example.paste", "name": "Paste"},
+        "packages": [PACKAGE_ID],
+        "grants": ["clipboard.read"]
+    });
+    std::fs::write(assets.path().join("app.json"), manifest.to_string()).unwrap();
     let page = assets.path().join("app.contract");
     std::fs::write(&page, source).unwrap();
     let compiled = contract::compile_path_ported_for_target(&page, "windows").unwrap();

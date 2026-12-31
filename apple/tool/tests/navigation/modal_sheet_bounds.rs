@@ -36,7 +36,7 @@ const MODAL_BOUNDS_HARNESS: &str = concat!(
     include_str!("../../../swift/FitSheet.swift"),
     "\n",
     include_str!("../../../swift/AutomationList.swift"),
-    "\nfunc isSceneContentPublisher(_ view: UIView) -> Bool { view is SceneContent }\n",
+    "\nfunc isSceneContentPublisher(_ view: UIView) -> Bool { view is SceneContent }\nfunc givesTestList(_ view: UIView) -> Bool { false }\n",
     include_str!("../../../panes/SplitHost.swift"),
     "\n",
     include_str!("../../../panes/SplitResize.swift"),
