@@ -15,8 +15,8 @@ use exact_scene::{
 };
 use exact_uniform::{
     Colours, Face, Letter, LetterKey, Look, Manner, Other, Page, Pictures, RasterKey, RowLine,
-    Scheme, State, Texts, Tiles, Use, Vectors, Workers, hovered, in_scene, link_bytes, lower_rest,
-    outlined,
+    Said, Scheme, State, Texts, Tiles, Use, Vectors, Workers, hovered, in_scene, link_bytes,
+    lower_rest, outlined,
 };
 use exact_vector::shapes;
 use objc2::rc::Retained;
@@ -171,7 +171,7 @@ pub struct View {
     states: Vec<(State, u32)>,
     courses: Courses,
     /// What the view has said that it does not draw.
-    said: HashSet<String>,
+    said: Said,
     /// Whether the page was refreshed or scrolled since the last [`Self::tidy`].
     moved: bool,
 }
@@ -440,7 +440,7 @@ impl View {
             bordered: false,
             states: vec![],
             courses: Courses::default(),
-            said: HashSet::new(),
+            said: Said::default(),
             moved: false,
         })
     }
@@ -1055,9 +1055,8 @@ impl View {
     }
 
     fn say(&mut self, why: String) {
-        if !self.said.contains(&why) {
+        if self.said.is_new(&why) {
             eprintln!("The uniform renderer leaves this out: {why}");
-            self.said.insert(why);
         }
     }
 }

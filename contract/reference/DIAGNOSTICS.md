@@ -10465,6 +10465,7 @@ Remove `…` on … or use it in a macOS entry.
 Remove actions from scheduleLocal on …. iOS, macOS and Windows support local reminder buttons.
 Remove alternate_icons for … or build for iOS or Android.
 Remove controls for …. Recording controls require a standalone iOS development build.
+Remove delivery.json or dataActor. Apple updates cannot change the shared sources or WebSocket transport linked into the app.
 Remove notificationclick on …. iOS, macOS, Android, Linux, Windows and the web deliver reminder clicks.
 Remove tapUrl from scheduleLocal on …. Use iOS, macOS, Android, Linux, Windows or the web to open reminder paths.
 Remove … for `…` or choose a supported target. ….
@@ -10610,7 +10611,7 @@ component A:
 
 ```text
 A confined dataActor needs bytecode alone for iOS, Linux or macOS. Rebuild without --map.
-The installed exact-ts-build is older than this build of Exact and cannot compile this app.ts. Run this from the clone: cargo install --locked --force --path js/ts-build --root "…"
+The installed exact-ts-build does not match this build of Exact and cannot compile this app.ts. Run this from the clone: cargo install --locked --force --path js/ts-build --root "…"
 expected a stateless native bytecode profile
 invalid TypeScript driver refusal
 invalid TypeScript driver result: expected bundle and manifest

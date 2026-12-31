@@ -340,6 +340,17 @@ fn packaged(
     });
 }
 
+/// A picture file of one pixel.
+fn teal() -> Vec<u8> {
+    let mut file = Vec::new();
+    let mut encoder = png::Encoder::new(&mut file, 1, 1);
+    encoder.set_color(png::ColorType::Rgb);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&TEAL).unwrap();
+    writer.finish().unwrap();
+    file
+}
+
 #[test]
 #[ignore = "requires a Wayland display and a GPU with Vulkan"]
 fn an_image_shows_its_stand_in_while_its_picture_is_away() {
@@ -349,15 +360,39 @@ fn an_image_shows_its_stand_in_while_its_picture_is_away() {
       image "https://127.0.0.1:9/lake.png" placeholder="assets/small.png" alt="" width=77 height=33
       button aria-label="First" appearance="none" width=101 height=51
 "##;
-    let mut file = Vec::new();
-    let mut encoder = png::Encoder::new(&mut file, 1, 1);
-    encoder.set_color(png::ColorType::Rgb);
-    let mut writer = encoder.write_header().unwrap();
-    writer.write_image_data(&TEAL).unwrap();
-    writer.finish().unwrap();
     let name = "uniform::tests::an_image_shows_its_stand_in_while_its_picture_is_away";
-    packaged(name, page, &[("assets/small.png", &file)], async {
+    packaged(name, page, &[("assets/small.png", &teal())], async {
         shows(&window().await, LAST, TEAL).await;
+        std::process::exit(0);
+    });
+}
+
+#[test]
+#[ignore = "requires a Wayland display and a GPU with Vulkan"]
+fn an_image_keeps_its_picture_until_the_next_one_is_there() {
+    // What the page reads allows it to change a picture to one from there.
+    let page = r##"source word() -> string:
+  url "https://127.0.0.1:9/word.json"
+component App:
+  state left = false
+  resource name = word() as shape string else empty()
+  action leave:
+    left = true
+  view:
+    column width="100%":
+      image (left ? "https://127.0.0.1:9/lake.png" : "assets/small.png") alt=name width=77 height=33
+      button press=leave aria-label="First" appearance="none" width=101 height=51 background-color=(left ? "#0a62d6" : "#b4361e")
+"##;
+    let name = "uniform::tests::an_image_keeps_its_picture_until_the_next_one_is_there";
+    packaged(name, page, &[("assets/small.png", &teal())], async {
+        let window = window().await;
+        shows(&window, LAST, TEAL).await;
+        sized(&window, FIRST).unwrap().activate();
+        shows(&window, FIRST, ROW).await;
+        for _ in 0..40 {
+            assert_eq!(misplaced(&window, LAST, TEAL), None);
+            glib::timeout_future(Duration::from_millis(25)).await;
+        }
         std::process::exit(0);
     });
 }

@@ -2904,7 +2904,7 @@ A button, a box, a text, an image and an SVG can take `dblclick` there. `exact c
 
 See [Motion and gestures](motion.md#gestures) for the gesture clauses, their defaults and examples of drag handles.
 
-On the web, tilt a card in the direction of a pan. A positive Y turn makes the right edge recede. With Reduce Motion on, the card follows the pointer and stays flat. Releasing or cancelling the pan resets all three properties.
+On the web and macOS, tilt a card in the direction of a pan. A positive Y turn makes the right edge recede. With Reduce Motion on, the card follows the pointer and stays flat. Releasing or cancelling the pan resets all three properties.
 
 ```contract
 type Preferences = {
@@ -2931,7 +2931,7 @@ component App:
           text taps.toString()
 ```
 
-On a `row`, `column` or `box`, choose between literal turns and `"none"`. Keep `translate` and `rotate` separate so they still move the card. Omit `perspective(800px)` to keep the edges the same height. Native hosts refuse these Y turns in `transform`.
+On a `row`, `column` or `box`, choose between literal turns and `"none"`. Keep `translate` and `rotate` separate so they still move the card. Omit `perspective(800px)` to keep the edges the same height. On other hosts, keep the card flat with `transform="none"`. Use a platform condition around the tilted row in a shared app.
 
 ### Start a pan at one side
 

@@ -139,6 +139,12 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         args.push("--config".into());
         args.push("profile.release.panic=\"abort\"".into());
     }
+    if !plan.development && plan.uikit.large_binding_table && links.is_some() {
+        args.extend(strings(&[
+            "--config",
+            "profile.release.package.exact-plan.opt-level=3",
+        ]));
+    }
     if let Some(links) = links {
         force(&mut args, "EXACT_CORE_LINKS", links);
     }
@@ -586,6 +592,7 @@ pub struct UIKitFeatures {
     /// A page of the app can have rows far below its port, which follow its first frame.
     pub(super) later_rows: bool,
     pub(super) bundled_plan: bool,
+    pub(super) large_binding_table: bool,
     pub(super) delivery_check: bool,
     pub(super) control_focus: bool,
     pub(super) keyboard_context: bool,

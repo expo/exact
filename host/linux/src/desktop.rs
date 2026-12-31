@@ -711,7 +711,10 @@ impl WindowState {
                 .return_to
                 .take()
                 .and_then(|weak| weak.upgrade())
-                .filter(|w| w.is_ancestor(&self.body) && w.is_visible() && w.is_sensitive())
+                .filter(|w| {
+                    let shows = w.is_visible() && !places::hidden(w);
+                    w.is_ancestor(&self.body) && shows && w.is_sensitive()
+                })
                 .or_else(|| {
                     // The action's own `focus` comes once the frame is drawn.
                     let aimed = native::aim::focuses(&aim, &self.widgets);

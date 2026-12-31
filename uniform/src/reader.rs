@@ -1,12 +1,12 @@
 //! Turns each scene of the engine into a page, for a window that knows its scene as the engine has it.
 use crate::{
     Colours, Encoded, Face, Letter, LetterKey, Look, Manner, Page, Picture, Pictures, RowLine,
-    Scheme, Texts, Vectors, lower_rest,
+    Said, Scheme, Texts, Vectors, lower_rest,
 };
 use exact_painted::{APART, FRAMED, Part};
 use exact_scene::{Snapshot, exgl::ExglDocument};
 use exact_vector::record::Seg;
-use std::{collections::HashSet, ops::Range};
+use std::ops::Range;
 
 /// What a letter of one of the system's fonts draws. Positions are in CSS pixels, right and down from the
 /// pen on the baseline.
@@ -96,7 +96,7 @@ pub struct Reader<P> {
     /// The numbers and the data of the pictures since the last sheet.
     new: Vec<(u32, Kept<P>)>,
     gone: Vec<u32>,
-    said: HashSet<String>,
+    said: Said,
 }
 
 impl<P> Reader<P> {
@@ -109,7 +109,7 @@ impl<P> Reader<P> {
             texts: Texts::default(),
             new: vec![],
             gone: vec![],
-            said: HashSet::new(),
+            said: Said::default(),
         }
     }
 
@@ -290,9 +290,8 @@ impl<P> Reader<P> {
     }
 
     fn say(&mut self, why: String) {
-        if !self.said.contains(&why) {
+        if self.said.is_new(&why) {
             eprintln!("The uniform renderer leaves this out: {why}");
-            self.said.insert(why);
         }
     }
 }
