@@ -115,10 +115,11 @@ private final class MainResultBox<T>: @unchecked Sendable {
 /// Drop-once, reply-once owner for a `exact_app::platform::main_thread` closure queued on the
 /// Apple main thread (LLP 1279 step 5c, P12).
 final class MainClosureBox: @unchecked Sendable {
-  typealias Invoke = @convention(c) (
-    UnsafeMutableRawPointer?, UInt8, UnsafeRawPointer?, UnsafeRawPointer?, UnsafeRawPointer?,
-    UnsafeRawPointer?
-  ) -> Void
+  typealias Invoke =
+    @convention(c) (
+      UnsafeMutableRawPointer?, UInt8, UnsafeRawPointer?, UnsafeRawPointer?, UnsafeRawPointer?,
+      UnsafeRawPointer?
+    ) -> Void
   typealias DropFn = @convention(c) (UnsafeMutableRawPointer?) -> Void
   typealias Done =
     @convention(c) (UnsafeMutableRawPointer?, Bool, UnsafePointer<UInt8>?, Int) -> Void

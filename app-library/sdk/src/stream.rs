@@ -98,8 +98,14 @@ pub enum TrySendError<T> {
 #[doc(hidden)]
 pub enum StreamSampleWire {
     Value(Value),
-    OwnedView { buf: Arc<SlabBuf>, is_bytes: bool },
-    ExactHandle { hold: Arc<crate::table::ExactHold>, is_bytes: bool },
+    OwnedView {
+        buf: Arc<SlabBuf>,
+        is_bytes: bool,
+    },
+    ExactHandle {
+        hold: Arc<crate::table::ExactHold>,
+        is_bytes: bool,
+    },
 }
 
 /// Values that can be pushed through a [`Stream<T, Mode>`].

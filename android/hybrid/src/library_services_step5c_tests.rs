@@ -80,8 +80,12 @@ impl exact_app::__private::App for AndroidStep5cApp {
                         (
                             thread::current().id() != caller,
                             p.kind(),
-                            p.android_application().map(|h| h.as_ptr() as usize).unwrap_or(0),
-                            p.android_activity().map(|h| h.as_ptr() as usize).unwrap_or(0),
+                            p.android_application()
+                                .map(|h| h.as_ptr() as usize)
+                                .unwrap_or(0),
+                            p.android_activity()
+                                .map(|h| h.as_ptr() as usize)
+                                .unwrap_or(0),
                             p.java_vm().map(|h| h.as_ptr() as usize).unwrap_or(0),
                             p.class_loader().map(|h| h.as_ptr() as usize).unwrap_or(0),
                         )
@@ -118,7 +122,8 @@ impl exact_app::__private::App for AndroidStep5cApp {
                 }
                 "stream_bytes" => {
                     let out = Stream::<Bytes>::open_for_current_call();
-                    out.try_send(Bytes::from(b"android-zero-copy".as_slice())).unwrap();
+                    out.try_send(Bytes::from(b"android-zero-copy".as_slice()))
+                        .unwrap();
                     out.close();
                     Ok(exact_app::__private::Answer::StreamDone)
                 }
@@ -157,7 +162,12 @@ fn android_step5c_app_libraries() -> AppLibraries {
     AppLibraries::linked(&ENTRIES, "")
 }
 
-fn ask_str(libs: &mut Libraries<u64>, wake_rx: &mpsc::Receiver<()>, id: u64, source: &str) -> String {
+fn ask_str(
+    libs: &mut Libraries<u64>,
+    wake_rx: &mpsc::Receiver<()>,
+    id: u64,
+    source: &str,
+) -> String {
     assert!(libs.ask(id, id, source, Value::list(Vec::new()).to_bytes()));
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
@@ -238,8 +248,10 @@ fn android_host_step5c_packages_platform_streams_and_refresh() {
 
     let has_activity = Arc::new(AtomicBool::new(true));
     let has_act_ui = has_activity.clone();
-    let (ui_tx, ui_rx) =
-        mpsc::channel::<(MainClosure, Box<dyn FnOnce(Result<(), ServiceError>) + Send>)>();
+    let (ui_tx, ui_rx) = mpsc::channel::<(
+        MainClosure,
+        Box<dyn FnOnce(Result<(), ServiceError>) + Send>,
+    )>();
     let ui_thread = thread::spawn(move || {
         while let Ok((closure, done)) = ui_rx.recv() {
             let mut handles = abi::PlatformHandles::empty(abi::platform_kind::ANDROID);
@@ -288,13 +300,19 @@ fn android_host_step5c_packages_platform_streams_and_refresh() {
     }
 
     // 1. Concurrent packages + refusal.
-    assert_eq!(ask_str(&mut libs, &wake_rx_lib, 1, "pkg_parallel"), "android-15:5g:E_DENIED");
+    assert_eq!(
+        ask_str(&mut libs, &wake_rx_lib, 1, "pkg_parallel"),
+        "android-15:5g:E_DENIED"
+    );
 
     // 2. Package event stream + unsubscribe on drop.
     assert_eq!(ask_str(&mut libs, &wake_rx_lib, 2, "pkg_events"), "wifi|5g");
     let deadline = Instant::now() + Duration::from_secs(2);
     while !unsub_seen.load(Ordering::Acquire) {
-        assert!(Instant::now() < deadline, "AndroidPackageBackend unsubscribe not observed");
+        assert!(
+            Instant::now() < deadline,
+            "AndroidPackageBackend unsubscribe not observed"
+        );
         thread::sleep(Duration::from_millis(5));
     }
 
@@ -315,9 +333,15 @@ fn android_host_step5c_packages_platform_streams_and_refresh() {
     let mut latest_ended = false;
     let deadline = Instant::now() + Duration::from_secs(5);
     while !latest_ended {
-        assert!(Instant::now() < deadline, "timed out waiting for stream_latest");
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for stream_latest"
+        );
         libs.drain_streams(true, |n| match n {
-            StreamNotice::Sample { sample: StreamSampleData::Bytes(b), .. } => {
+            StreamNotice::Sample {
+                sample: StreamSampleData::Bytes(b),
+                ..
+            } => {
                 if let Ok(Value::Number(x)) = Value::from_bytes(&b) {
                     latest_vals.push(x as u64);
                 }
@@ -338,9 +362,15 @@ fn android_host_step5c_packages_platform_streams_and_refresh() {
     let mut every_ended = false;
     let deadline = Instant::now() + Duration::from_secs(5);
     while !every_ended {
-        assert!(Instant::now() < deadline, "timed out waiting for stream_every");
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for stream_every"
+        );
         libs.drain_streams(true, |n| match n {
-            StreamNotice::Sample { sample: StreamSampleData::Bytes(b), .. } => {
+            StreamNotice::Sample {
+                sample: StreamSampleData::Bytes(b),
+                ..
+            } => {
                 if let Ok(Value::Number(x)) = Value::from_bytes(&b) {
                     every_vals.push(x as u64);
                 }
@@ -361,9 +391,15 @@ fn android_host_step5c_packages_platform_streams_and_refresh() {
     let mut raw_ended = false;
     let deadline = Instant::now() + Duration::from_secs(5);
     while !raw_ended {
-        assert!(Instant::now() < deadline, "timed out waiting for stream_bytes");
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for stream_bytes"
+        );
         libs.drain_streams(true, |n| match n {
-            StreamNotice::Sample { sample: StreamSampleData::RawBytes(b), .. } => {
+            StreamNotice::Sample {
+                sample: StreamSampleData::RawBytes(b),
+                ..
+            } => {
                 raw_got = b.as_slice().to_vec();
             }
             StreamNotice::Ended { .. } => raw_ended = true,
@@ -377,11 +413,17 @@ fn android_host_step5c_packages_platform_streams_and_refresh() {
     assert_eq!(raw_got, b"android-zero-copy");
 
     // 7. Refresh: owned filtering + refresh_all expansion.
-    assert_eq!(ask_str(&mut libs, &wake_rx_lib, 8, "trigger_refresh"), "refreshed");
+    assert_eq!(
+        ask_str(&mut libs, &wake_rx_lib, 8, "trigger_refresh"),
+        "refreshed"
+    );
     let mut refreshed = Vec::new();
     let deadline = Instant::now() + Duration::from_secs(3);
     while refreshed.len() < 7 {
-        assert!(Instant::now() < deadline, "timed out waiting for refreshes: {refreshed:?}");
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for refreshes: {refreshed:?}"
+        );
         refreshed.extend(libs.take_refreshes());
         if refreshed.len() < 7 {
             let _ = wake_rx_lib.recv_timeout(Duration::from_millis(10));

@@ -9,6 +9,7 @@ mod delivery;
 pub(crate) mod fields;
 #[cfg(any(
     all(exact_native, exact_android_frames),
+    exact_reader_links,
     exact_reader_lost,
     feature = "document-reader"
 ))]
@@ -778,7 +779,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 motion,
                 position,
             } => {
-                let result = self.scroll_event(*node, *motion, writes);
+                let result = self.scroll_event(*node, *motion, position.is_none(), writes);
                 *position = result.ok().flatten();
                 result.map_or_else(|v| v, |_| Verdict::Accepted)
             }

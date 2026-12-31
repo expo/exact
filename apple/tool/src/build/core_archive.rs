@@ -86,7 +86,10 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.tier2, text),
         (plan.gestures, "gestures"),
         (modules, "app-modules"),
-        (!modules && (plan.app_module_views || plan.app_services.streams), "app-module-views"),
+        (
+            !modules && (plan.app_module_views || plan.app_services.streams),
+            "app-module-views",
+        ),
         (actor, "data-actor"),
         (plan.ibex_carrier && !actor, "ibex-carrier"),
         (plan.clipboard_writer, "clipboard-writer"),
@@ -175,6 +178,7 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
             plan.ibex_carrier && plan.uikit.delivery_check,
             "exact_update_script",
         ),
+        (plan.uikit.simulator_saves, "exact_phone_saves"),
         (plan.app_code, "exact_app_library"),
         (plan.app_direct, "exact_app_direct"),
         (plan.app_http, "exact_app_http"),
@@ -574,6 +578,7 @@ pub(super) fn core_links(out: &Path, source: &str) -> Result<String> {
 /// `CoreArchivePlan` when AppKit needs to include it in host reuse.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UIKitFeatures {
+    pub(super) simulator_saves: bool,
     pub(super) remote_tab_icons: bool,
     pub(super) tab_placement: bool,
     pub(super) tab_customization: bool,
@@ -706,6 +711,7 @@ pub struct CoreArchivePlan {
     pub list_strip: bool,
     pub list_pins: bool,
     pub list_selection: bool,
+    pub list_primary: bool,
     pub selection_events: bool,
     pub scroll_drags: bool,
     pub snap_changes: bool,
@@ -1154,6 +1160,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.list_strip, "exact_list_strip"),
         (plan.list_pins, "exact_list_pins"),
         (plan.list_selection, "exact_list_selection"),
+        (plan.list_primary, "exact_list_primary"),
         (plan.pane_choice, "exact_pane_choice"),
         (plan.confirm_leave, "exact_leave_reply"),
         (plan.range_frames, "exact_range_frames"),

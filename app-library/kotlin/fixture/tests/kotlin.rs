@@ -934,9 +934,7 @@ fn uncaught_java_exceptions_never_cross_jni_and_fail_only_the_turn() {
 #[test]
 fn kotlin_platform_main_thread_borrows_android_handles_on_main_thread() {
     use exact_library_carrier::{ServiceOp, ServiceReply};
-    use exact_library_kotlin_fixture::{
-        kotlin_test_get_java_vm, kotlin_test_make_counting_loader,
-    };
+    use exact_library_kotlin_fixture::{kotlin_test_get_java_vm, kotlin_test_make_counting_loader};
     ensure_jvm();
     struct MainServices {
         replies: Replies,
@@ -973,9 +971,14 @@ fn kotlin_platform_main_thread_borrows_android_handles_on_main_thread() {
     .unwrap();
     let carrier = Carrier::start(library, |replies| MainServices { replies });
     let (tx, rx) = channel();
-    carrier.ask("platform main", Value::list(vec![]).to_bytes(), vec![], move |ans| {
-        let _ = tx.send(ans);
-    });
+    carrier.ask(
+        "platform main",
+        Value::list(vec![]).to_bytes(),
+        vec![],
+        move |ans| {
+            let _ = tx.send(ans);
+        },
+    );
     let bytes = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
     assert_eq!(
         Value::from_bytes(bytes.bytes()).unwrap(),

@@ -56,12 +56,12 @@ Verbs:
   dev              Reload the app on save.
   fmt              Format a Contract source file without changing literal spelling.
   lsp              Serve Contract editors over standard input and output.
-  check            Check Contract and hosts or emit editor grammars.
+  check            Check Contract and hosts.
   setup            Check host prerequisites.
   release          Inspect, sign or stage a mobile release.
   swift            Select Swift inputs for an app-owned session.
   build            Build an app.
-  keys             Create a trust root and release keys.
+  keys             Create root and release keys.
   sign             Sign an update manifest offline.
   push             Check, stage or publish local updates.
   symbolicate      Resolve a release fault record offline against a sidecar symbol archive.
@@ -139,9 +139,8 @@ exact help: Print help for exact or for one verb.
 
 Usage: exact help [verb]
 
-Without a target, lists every verb with its summary, the hosts and the global
-flags. With a verb, prints its usage, hosts, target, flags, effects and
-refusals. `exact <verb> --help` is the same.
+Lists verbs, hosts and global flags. With a verb, describes it, as
+`exact <verb> --help` does.
 
 Hosts: none; it takes no host.
 Target: <verb>, optional. The verb to describe.
@@ -1196,7 +1195,7 @@ Its result, when it passes:
 ```text
 exact dev: Reload the app on save.
 
-Usage: exact dev [host] [--port <integer>] [--data-dir <string>] [--preview <string>] [--sim <string>] [--device <string>] [--sign-identity <string>] [--provisioning-profile <string>]... [--bundle-id <string>] [--pick] [--phone] [--no-interactive] [--once] [--agent-input] [--lan]
+Usage: exact dev [host] [--variant <string>] [--port <integer>] [--data-dir <string>] [--preview <string>] [--sim <string>] [--device <string>] [--sign-identity <string>] [--provisioning-profile <string>]... [--bundle-id <string>] [--pick] [--phone] [--no-interactive] [--once] [--agent-input] [--lan]
 
 w web, i Simulator, I pick, m Mac, r rebuild, l logs, a input, q quit.
 Linux and Windows relaunch on save.
@@ -1205,6 +1204,7 @@ If both are shared, name ios or macos.
 Hosts: web, ios, macos, android, linux, windows; optional (with none, serves web).
 Target: none.
 Arguments:
+  --variant <string>  optional. One of `variants`.
   --port <integer>  optional. Web port, 0 for any.
   --data-dir <string>  optional. Mac provider folder.
   --preview <string>  optional. Mac or Simulator preview.
@@ -1314,20 +1314,20 @@ exact module: Manage modules.
 
 Usage: exact module <action> <name> [--receipt <string>] [--app <string>]
 
-`new NAME` adds modules/NAME and edits app.json.
-`test NAME` runs Swift tests in modules/NAME/tests on Mac.
+`new NAME` adds modules/NAME to app.json.
+`test NAME` runs modules/NAME/tests on Mac.
 `install NAME`
 Apple contacts, fit-actions, group-storage, live-text, reading-editor, reminders, scanner, window-resize
-iOS alarms, face-tracking, scenes, watch-pulse
+iOS alarms, scenes, watch-pulse
 watchOS watch-workout
-iOS/Android gallery
+iOS/Android face-tracking, gallery
 Web maps
 Windows global-shortcuts, screen-capture, screenshots
 Mac/Linux process
-Mac desktop-accessibility, shortcut-holds, system-audio
+Mac desktop-accessibility, process-speech, shortcut-holds, system-audio
 Mac/Windows desktop-window, global-pointer, login-item, window-capture
-Apple/Android documents, speech, storage
-Apple/Android/web audio, camera, kv-storage, microphone, midi, speech-synthesis
+Apple/Android documents, storage
+Apple/Android/web audio, camera, kv-storage, microphone, midi, speech, speech-synthesis
 Apple/web gamepad, reading-text
 `inspect HOST` lists members and grants.
 
@@ -1444,26 +1444,26 @@ Its result, when it passes:
 ### `check`
 
 ```text
-exact check: Check Contract and hosts or emit editor grammars.
+exact check: Check Contract and hosts.
 
-Usage: exact check [host] [path] [--sdk <string>] [--profile <string>] [--host-pack <string>] [--jobs <integer>] [--stdin-as <string>] [--release] [--unsigned] [--stdin] [--overlays-stdin] [--grammar-textmate] [--grammar-treesitter]
+Usage: exact check [host] [path] [--variant <string>] [--sdk <string>] [--profile <string>] [--host-pack <string>] [--jobs <integer>] [--stdin-as <string>] [--release] [--unsigned] [--stdin] [--overlays-stdin] [--grammar-textmate] [--grammar-treesitter]
 
-Checks imports and configured hosts by default. Use --strict for preview
-and --stdin with --stdin-as for editor buffers.
+Use --strict for preview and --stdin with --stdin-as for editor buffers.
 
 Hosts: web, ios, macos, android, linux, windows; optional (with none, checks Contract and configured hosts).
 Target: <path>, optional. File or app folder (default app.contract).
 Arguments:
+  --variant <string>  optional. One of `variants`.
   --sdk <string>  optional. iOS SDK for dataActor.
   --profile <string>  optional. Distribution profile for dataActor.
   --host-pack <string>  optional. Required host pack.
-  --jobs <integer>  optional. Web thread limit including the active caller (max 8).
+  --jobs <integer>  optional. Web threads, up to 8 with the caller.
   --stdin-as <string>  optional. Virtual path for relative imports.
 Flags:
   --release             Check release providers, streams and packaging. Compile app.ts for release.
   --unsigned            Unsigned device build.
   --stdin               Contract on stdin.
-  --overlays-stdin      Read web buffers as JSON on stdin.
+  --overlays-stdin      Web buffers as JSON on stdin.
   --grammar-textmate    Emit TextMate grammar JSON.
   --grammar-treesitter  Emit Tree-sitter grammar.js.
 Global flags: --json, --strict, --help.
@@ -5376,7 +5376,7 @@ Its result, when it passes:
 ```text
 exact build: Build an app.
 
-Usage: exact build [host] [--abis <string>] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-key <string>] [--notary-key-id <string>] [--notary-issuer <string>] [--notary-profile <string>] [--sign-identity <string>] [--installer-identity <string>] [--provisioning-profile <string>]... [--device <string>] [--release] [--plan] [--unsigned] [--link-resources] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
+Usage: exact build [host] [--variant <string>] [--abis <string>] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-key <string>] [--notary-key-id <string>] [--notary-issuer <string>] [--notary-profile <string>] [--sign-identity <string>] [--installer-identity <string>] [--provisioning-profile <string>]... [--device <string>] [--release] [--plan] [--unsigned] [--link-resources] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
 
 Mobile stores need --release, --store-input, --expect and a fresh --out.
 Linux builds a GTK 4 app, Windows a folder. Releases add an unsigned
@@ -5385,6 +5385,7 @@ Linux builds a GTK 4 app, Windows a folder. Releases add an unsigned
 Hosts: web, ios, android, macos, windows, linux; optional (with none, builds for the web).
 Target: none.
 Arguments:
+  --variant <string>  optional. One of `variants`.
   --abis <string>  optional. Android ABIs, comma-separated.
   --store-input <string>  optional. Play module or App Store archive.
   --expect <string>  optional. Approved input.json SHA-256.
@@ -5935,16 +5936,18 @@ Its result, when it passes:
 ### `keys`
 
 ```text
-exact keys: Create a trust root and release keys.
+exact keys: Create root and release keys.
 
-Usage: exact keys <config> --out <string>
+Usage: exact keys <config> --out <string> [--signed-head]
 
-Keep keys private outside the app. Back up root.pk8 offline. Ship only delivery.json.
+Ship only delivery.json. Keep root.pk8 offline.
 
 Hosts: none; it takes no host.
-Target: <config>, required. Bootstrap JSON without root_text or root_version.
+Target: <config>, required. JSON without root_text or root_version.
 Arguments:
   --out <string>  required. New folder for unencrypted keys.
+Flags:
+  --signed-head  Static hosting, up to 30 days (default 24h).
 Global flags: --json, --strict, --help.
 Side effects: writes-files.
 Progress: none. Cancellation: per-file.
@@ -5976,15 +5979,15 @@ exact sign: Sign an update manifest offline.
 
 Usage: exact sign <manifest> --keys <string> --bootstrap <path> --sha256 <string> --sequence <integer> --commit <string>
 
-Verify, reserve the sequence and write update.json beside the manifest.
+Reserve the sequence. Write update.json beside the manifest.
 
 Hosts: none; it takes no host.
-Target: <manifest>, required. Unsigned manifest.json.
+Target: <manifest>, required. manifest.json.
 Arguments:
-  --keys <string>  required. Release folder from exact keys.
+  --keys <string>  required. Release keys folder.
   --bootstrap <path>  required. Bundled delivery.json.
   --sha256 <string>  required. Approved SHA-256 in lowercase hex.
-  --sequence <integer>  required. Higher than the last signed sequence.
+  --sequence <integer>  required. Above the last signed value.
   --commit <string>  required. Source revision.
 Global flags: --json, --strict, --help.
 Side effects: writes-files.

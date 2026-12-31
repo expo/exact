@@ -1159,19 +1159,19 @@ fn swift_bridge_begin_task_early_expire_on_false_frees_once() {
     }
 
     for (begin_fn, expect_fired) in [(fire_then_fail as _, 55u64), (drop_then_fail as _, 0u64)] {
-    unsafe extern "C" fn noop_platform_main(
-        _: *mut c_void,
-        ctx: *mut c_void,
-        _: PlatformInvokeCb,
-        drop_cb: PlatformDropCb,
-        done_ctx: *mut c_void,
-        done: BytesDoneCb,
-    ) {
-        drop_cb(ctx);
-        done(done_ctx, true, std::ptr::null(), 0);
-    }
+        unsafe extern "C" fn noop_platform_main(
+            _: *mut c_void,
+            ctx: *mut c_void,
+            _: PlatformInvokeCb,
+            drop_cb: PlatformDropCb,
+            done_ctx: *mut c_void,
+            done: BytesDoneCb,
+        ) {
+            drop_cb(ctx);
+            done(done_ctx, true, std::ptr::null(), 0);
+        }
 
-    let hooks = ExactAppleServicesHooks {
+        let hooks = ExactAppleServicesHooks {
             release_host: noop_release,
             begin_task: begin_fn,
             end_task: noop_end,

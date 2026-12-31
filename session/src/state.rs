@@ -289,6 +289,9 @@ pub(crate) struct State<E: Engine> {
     /// Where an authored test keeps the `restore` states between its launches.
     pub(crate) test_window: Option<std::sync::Arc<crate::test_driver::Settings>>,
     streams: BTreeMap<Ticket, streams::Subscription>,
+    /// Each stream that a function of `app.ts` read: the call of the function, the source of the
+    /// stream and its arguments.
+    reads: Vec<(Ticket, String, Vec<u8>)>,
     /// A test's time, and the subscriptions that started at it.
     stream_starts: (f64, u32),
     reminders: Option<Box<reminders::Queue>>,
@@ -409,6 +412,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             test_work: None,
             test_window: None,
             streams: BTreeMap::new(),
+            reads: Vec::new(),
             stream_starts: (0., 0),
             reminders: None,
             browsers: BTreeSet::new(),
@@ -822,15 +826,15 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             crate::libraries::StreamAction::Opened { lossless } => {
                 self.engine.open_compiled_stream(&cap, lossless)
             }
-            crate::libraries::StreamAction::Value { sequence, bytes } => {
-                self.engine.publish_compiled_stream_value(&cap, sequence, &bytes)
-            }
-            crate::libraries::StreamAction::Table { sequence, table } => {
-                self.engine.publish_compiled_stream_table(&cap, sequence, &table)
-            }
-            crate::libraries::StreamAction::RawBytes { sequence, bytes } => {
-                self.engine.publish_compiled_stream_bytes(&cap, sequence, &bytes)
-            }
+            crate::libraries::StreamAction::Value { sequence, bytes } => self
+                .engine
+                .publish_compiled_stream_value(&cap, sequence, &bytes),
+            crate::libraries::StreamAction::Table { sequence, table } => self
+                .engine
+                .publish_compiled_stream_table(&cap, sequence, &table),
+            crate::libraries::StreamAction::RawBytes { sequence, bytes } => self
+                .engine
+                .publish_compiled_stream_bytes(&cap, sequence, &bytes),
             crate::libraries::StreamAction::Ended => {
                 ended = true;
                 self.engine.finish_compiled_stream(&cap)

@@ -1,4 +1,4 @@
-//! The optional arguments of `local/speech-synthesis`.
+//! The commands example of `local/speech`, and the optional arguments of `local/speech-synthesis`.
 
 use super::*;
 
@@ -91,6 +91,81 @@ component Cards:
             (error.span.line, error.span.col),
             (9, column as u32),
             "{value}: {error}"
+        );
+    }
+}
+
+#[test]
+fn the_commands_example_runs_on_apple_android_and_web() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    let run = |arguments: &str| {
+        let arguments: Vec<_> = arguments.split(' ').map(String::from).collect();
+        let out = exact_cli::run(&arguments, app);
+        let said = format!("{:?} {}", out.findings, out.result);
+        (out.verdict == Verdict::Pass, said)
+    };
+    let write = |name: &str, text: &str| fs::write(app.join(name), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"example.commands","name":"Commands"}}"#,
+    );
+    let (passed, said) = run("module install speech");
+    assert!(passed, "{said}");
+    write(
+        "app.contract",
+        include_str!("../../../modules/schema/src/local/install/speech/commands.contract"),
+    );
+    let (passed, said) = run("check web");
+    assert!(!passed && said.contains("speech.recognize"), "{said}");
+    write(
+        "app.json",
+        r#"{"app":{"id":"example.commands","name":"Commands"},"packages":["local/speech"],
+"grants":["speech.recognize","media.microphone"],"android":{"permissions":["android.permission.RECORD_AUDIO"]},
+"apple":{"permissions":{"NSMicrophoneUsageDescription":"Hear a command.","NSSpeechRecognitionUsageDescription":"Recognize a command."}}}"#,
+    );
+    for host in ["ios", "macos", "android", "web"] {
+        let (passed, said) = run(&format!("check {host}"));
+        assert!(passed, "{host}: {said}");
+    }
+    write(
+        "app.test.contract",
+        r#"test "a command is heard":
+  answer call "speechAvailability" with "available"
+  answer call "startListening" with true
+  answer call "stopListening" with "play again"
+  clock settle
+  tap "Listen"
+  tap "Stop"
+  clock settle
+  expect text "status" == "play again"
+test "the browser has no recognizer":
+  answer call "speechAvailability" with "unavailable"
+  clock settle
+  expect text "status" == "No speech recognizer here"
+  tap "Listen" expect refusal
+"#,
+    );
+    let (passed, said) = run("test");
+    assert!(passed, "{said}");
+
+    write(
+        "app.contract",
+        r#"use microphoneTranscript, MicrophoneTranscript from "local/speech"
+
+component App:
+  resource me = microphoneTranscript() as shape MicrophoneTranscript
+  view:
+    text me.text
+"#,
+    );
+    let (passed, said) = run("check macos");
+    assert!(passed, "{said}");
+    for host in ["ios", "android", "web"] {
+        let (passed, said) = run(&format!("check {host}"));
+        assert!(
+            !passed && said.contains("microphoneTranscript") && said.contains("stopListening"),
+            "{host}: {said}"
         );
     }
 }

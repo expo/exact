@@ -902,8 +902,9 @@ impl<A: App> Open<A> {
                     slot.fail(Error::code("E_CANCELLED", "the call was dropped"));
                 }
                 let mut subs = runtime.pkg_subs.borrow_mut();
-                let stopped_subs: Vec<_> =
-                    subs.extract_if(.., |_, (call, _, _, _)| *call == id).collect();
+                let stopped_subs: Vec<_> = subs
+                    .extract_if(.., |_, (call, _, _, _)| *call == id)
+                    .collect();
                 drop(subs);
                 for (_, (_, _, _, waker)) in stopped_subs {
                     if let Some(w) = waker {

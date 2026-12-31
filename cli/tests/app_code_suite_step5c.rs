@@ -119,15 +119,13 @@ EXACT_EXPORT(EventsApp, watchNetwork);
 
         let hostless = exact(&["test"], dir.path());
         assert_eq!(
-            hostless.exit_code,
-            0,
+            hostless.exit_code, 0,
             "{file} hostless package event stream failed: {:?}",
             hostless.findings
         );
         let web = exact(&["test", "web"], dir.path());
         assert_eq!(
-            web.exit_code,
-            0,
+            web.exit_code, 0,
             "{file} web package event stream failed: {:?}",
             web.findings
         );
@@ -156,7 +154,9 @@ fn step5c_suite_rows_refuse_seeded_mistakes() {
     {
         let dir = copy_suite_case("platform", "app.rs");
         let path = dir.path().join("app.rs");
-        let src = fs::read_to_string(&path).unwrap().replace("(k, 42i64)", "(k, 99i64)");
+        let src = fs::read_to_string(&path)
+            .unwrap()
+            .replace("(k, 42i64)", "(k, 99i64)");
         fs::write(&path, src).unwrap();
         assert_ne!(
             exact(&["test"], dir.path()).exit_code,
@@ -169,10 +169,9 @@ fn step5c_suite_rows_refuse_seeded_mistakes() {
     {
         let dir = copy_suite_case("streams", "app.rs");
         let path = dir.path().join("app.rs");
-        let src = fs::read_to_string(&path).unwrap().replace(
-            "amount: 30.0,",
-            "amount: 25.0,",
-        );
+        let src = fs::read_to_string(&path)
+            .unwrap()
+            .replace("amount: 30.0,", "amount: 25.0,");
         fs::write(&path, src).unwrap();
         assert_ne!(
             exact(&["test"], dir.path()).exit_code,

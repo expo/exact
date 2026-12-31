@@ -98,8 +98,12 @@ mod playlist;
 pub use playlist::PlaylistNames;
 #[cfg(feature = "dialog-blur")]
 mod backdrop;
+#[cfg(any(feature = "taskbar-badge", feature = "reminders"))]
+pub mod badge;
 #[cfg(feature = "canvas-capture")]
 mod canvas_capture;
+#[cfg(any(test, all(windows, feature = "taskbar-badge")))]
+mod overlay;
 #[cfg(feature = "reminders")]
 pub mod reminders;
 #[cfg(feature = "modules")]
@@ -760,7 +764,7 @@ impl Program {
         }
         let mut command = None;
         exact_core_plan::any_command(&plan, |name, arity| match (name, arity) {
-            ("focus" | "setLocale", 1)
+            ("focus" | "haptic" | "setLocale", 1)
             | ("setMode", 2)
             | ("preventDefault" | "stopPropagation", 0)
             | ("scrollIntoView", 4)

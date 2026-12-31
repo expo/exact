@@ -422,7 +422,10 @@ impl Runtime {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn platform_main(&self, raw: abi::MainClosureRaw) -> impl Future<Output = Result<(), Error>> {
+    pub fn platform_main(
+        &self,
+        raw: abi::MainClosureRaw,
+    ) -> impl Future<Output = Result<(), Error>> {
         let (call, number) = self.next_request();
         let slot = Slot::new();
         self.service_replies

@@ -675,7 +675,10 @@ impl PackageBackend for TestPackageBackend {
         let Some(source) = self.lookup_source(&req.package, &req.operation) else {
             let err = ServiceError::new(
                 "E_UNKNOWN",
-                format!("undeclared package operation `{}.{}`", req.package, req.operation),
+                format!(
+                    "undeclared package operation `{}.{}`",
+                    req.package, req.operation
+                ),
             );
             replies.give_service(token, ServiceReply::Package(Err(err)));
             return;

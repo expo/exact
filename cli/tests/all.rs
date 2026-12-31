@@ -7,6 +7,8 @@ mod app_code_services;
 mod app_code_suite;
 #[path = "app_code_suite_step5c.rs"]
 mod app_code_suite_step5c;
+#[path = "app_code_swift_kotlin.rs"]
+mod app_code_swift_kotlin;
 #[path = "build_ios.rs"]
 mod build_ios;
 #[path = "convex_shapes.rs"]

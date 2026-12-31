@@ -1069,6 +1069,13 @@ pub(super) fn compile_and_link(
     mut sources: Vec<PathBuf>,
     action: BuildAction<'_>,
 ) -> Result<Option<Product>> {
+    // A restored link copies the token along with the executable. Signing changes
+    // the executable's bytes even when the link is unchanged.
+    if ctx.own.config.uikit.simulator_saves {
+        let mut token = [0; 16];
+        getrandom::fill(&mut token).map_err(|e| format!("read a link identifier: {e}"))?;
+        fs::write(ctx.bundle.join(actor::EDIT_LINK), token)?;
+    }
     let hooks = &ctx.hooks;
     let Options {
         simulator,

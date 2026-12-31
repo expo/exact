@@ -7,10 +7,10 @@ import CExactLibrary
 import os
 
 #if canImport(UIKit)
-import UIKit
+  import UIKit
 #endif
 #if canImport(AppKit)
-import AppKit
+  import AppKit
 #endif
 
 public enum PlatformKind: Sendable, Equatable {
@@ -61,23 +61,25 @@ public struct PlatformHandles: ~Copyable {
   public var rawClassLoader: UnsafeMutableRawPointer? { raw.class_loader }
 
   #if canImport(UIKit) && !os(watchOS)
-  public var windowScene: UIWindowScene? {
-    raw.ios_window_scene.map { Unmanaged<UIWindowScene>.fromOpaque($0).takeUnretainedValue() }
-  }
+    public var windowScene: UIWindowScene? {
+      raw.ios_window_scene.map { Unmanaged<UIWindowScene>.fromOpaque($0).takeUnretainedValue() }
+    }
 
-  public var window: UIWindow? {
-    raw.ios_window.map { Unmanaged<UIWindow>.fromOpaque($0).takeUnretainedValue() }
-  }
+    public var window: UIWindow? {
+      raw.ios_window.map { Unmanaged<UIWindow>.fromOpaque($0).takeUnretainedValue() }
+    }
 
-  public var viewController: UIViewController? {
-    raw.ios_view_controller.map { Unmanaged<UIViewController>.fromOpaque($0).takeUnretainedValue() }
-  }
+    public var viewController: UIViewController? {
+      raw.ios_view_controller.map {
+        Unmanaged<UIViewController>.fromOpaque($0).takeUnretainedValue()
+      }
+    }
   #endif
 
   #if canImport(AppKit) && !targetEnvironment(macCatalyst)
-  public var window: NSWindow? {
-    raw.macos_window.map { Unmanaged<NSWindow>.fromOpaque($0).takeUnretainedValue() }
-  }
+    public var window: NSWindow? {
+      raw.macos_window.map { Unmanaged<NSWindow>.fromOpaque($0).takeUnretainedValue() }
+    }
   #endif
 }
 

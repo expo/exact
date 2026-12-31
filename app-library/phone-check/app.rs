@@ -702,11 +702,16 @@ fn direct_device_cpu_count() -> usize {
 }
 
 #[cfg(target_os = "ios")]
-fn native_platform_probe(p: &platform::Platform<'_>, present_share: bool) -> Result<String, String> {
+fn native_platform_probe(
+    p: &platform::Platform<'_>,
+    present_share: bool,
+) -> Result<String, String> {
     use objc2::runtime::AnyObject;
     use objc2::MainThreadMarker;
     use objc2_foundation::{NSArray, NSString};
-    use objc2_ui_kit::{UIActivityViewController, UIDevice, UIScreen, UIViewController, UIWindowScene};
+    use objc2_ui_kit::{
+        UIActivityViewController, UIDevice, UIScreen, UIViewController, UIWindowScene,
+    };
 
     // SAFETY: `platform::main_thread` executes this closure on UIKit's main thread.
     let mtm = unsafe { MainThreadMarker::new_unchecked() };
@@ -759,7 +764,10 @@ fn native_platform_probe(p: &platform::Platform<'_>, present_share: bool) -> Res
 }
 
 #[cfg(target_os = "macos")]
-fn native_platform_probe(p: &platform::Platform<'_>, present_share: bool) -> Result<String, String> {
+fn native_platform_probe(
+    p: &platform::Platform<'_>,
+    present_share: bool,
+) -> Result<String, String> {
     use objc2::runtime::AnyObject;
     use objc2::AnyThread;
     use objc2_app_kit::{NSSharingServicePicker, NSWindow};
@@ -774,9 +782,8 @@ fn native_platform_probe(p: &platform::Platform<'_>, present_share: bool) -> Res
     let item: &AnyObject = msg.as_ref();
     let items = NSArray::from_slice(&[item]);
     // SAFETY: `items` contains valid NSString objects for NSSharingServicePicker.
-    let picker = unsafe {
-        NSSharingServicePicker::initWithItems(NSSharingServicePicker::alloc(), &items)
-    };
+    let picker =
+        unsafe { NSSharingServicePicker::initWithItems(NSSharingServicePicker::alloc(), &items) };
     let mut share_state = "ready";
     if present_share {
         if let Some(win_handle) = p.macos_window() {
@@ -789,13 +796,14 @@ fn native_platform_probe(p: &platform::Platform<'_>, present_share: bool) -> Res
             }
         }
     }
-    Ok(format!(
-        "macos win={has_window} | share={share_state}"
-    ))
+    Ok(format!("macos win={has_window} | share={share_state}"))
 }
 
 #[cfg(target_os = "android")]
-fn native_platform_probe(p: &platform::Platform<'_>, present_share: bool) -> Result<String, String> {
+fn native_platform_probe(
+    p: &platform::Platform<'_>,
+    present_share: bool,
+) -> Result<String, String> {
     use jni::objects::{JObject, JValue};
     use jni::{jni_sig, jni_str, JavaVM};
     use std::mem::ManuallyDrop;
@@ -957,7 +965,10 @@ fn native_platform_probe(p: &platform::Platform<'_>, present_share: bool) -> Res
 }
 
 #[cfg(windows)]
-fn native_platform_probe(p: &platform::Platform<'_>, present_share: bool) -> Result<String, String> {
+fn native_platform_probe(
+    p: &platform::Platform<'_>,
+    present_share: bool,
+) -> Result<String, String> {
     use windows::ApplicationModel::DataTransfer::DataTransferManager;
     use windows::Win32::Devices::Display::{
         DestroyPhysicalMonitors, GetMonitorBrightness, GetNumberOfPhysicalMonitorsFromHMONITOR,
@@ -970,7 +981,11 @@ fn native_platform_probe(p: &platform::Platform<'_>, present_share: bool) -> Res
 
     let mut power = SYSTEM_POWER_STATUS::default();
     let power_ok = unsafe { GetSystemPowerStatus(&mut power) }.is_ok();
-    let battery_pct = if power_ok { power.BatteryLifePercent } else { 255 };
+    let battery_pct = if power_ok {
+        power.BatteryLifePercent
+    } else {
+        255
+    };
 
     let hwnd_opt = p.windows_hwnd().map(|h| HWND(h.as_ptr()));
     let mut brightness = String::from("n/a");
@@ -978,12 +993,25 @@ fn native_platform_probe(p: &platform::Platform<'_>, present_share: bool) -> Res
     if let Some(hwnd) = hwnd_opt {
         let hmon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY) };
         let mut count = 0u32;
-        if unsafe { GetNumberOfPhysicalMonitorsFromHMONITOR(hmon, &mut count) }.is_ok() && count > 0 {
+        if unsafe { GetNumberOfPhysicalMonitorsFromHMONITOR(hmon, &mut count) }.is_ok() && count > 0
+        {
             let mut mons = vec![PHYSICAL_MONITOR::default(); count as usize];
             if unsafe { GetPhysicalMonitorsFromHMONITOR(hmon, &mut mons) }.is_ok() {
                 let (mut min_b, mut cur_b, mut max_b) = (0u32, 0u32, 0u32);
-                if unsafe { GetMonitorBrightness(mons[0].hPhysicalMonitor, &mut min_b, &mut cur_b, &mut max_b) } != 0 {
-                    let target = if cur_b > min_b { cur_b - 1 } else { max_b.min(cur_b + 1) };
+                if unsafe {
+                    GetMonitorBrightness(
+                        mons[0].hPhysicalMonitor,
+                        &mut min_b,
+                        &mut cur_b,
+                        &mut max_b,
+                    )
+                } != 0
+                {
+                    let target = if cur_b > min_b {
+                        cur_b - 1
+                    } else {
+                        max_b.min(cur_b + 1)
+                    };
                     let _ = unsafe { SetMonitorBrightness(mons[0].hPhysicalMonitor, target) };
                     let _ = unsafe { SetMonitorBrightness(mons[0].hPhysicalMonitor, cur_b) };
                     brightness = format!("{cur_b}->{target}->{cur_b}/{max_b}");
@@ -992,7 +1020,9 @@ fn native_platform_probe(p: &platform::Platform<'_>, present_share: bool) -> Res
             }
         }
         if present_share {
-            if let Ok(interop) = windows::core::factory::<DataTransferManager, IDataTransferManagerInterop>() {
+            if let Ok(interop) =
+                windows::core::factory::<DataTransferManager, IDataTransferManagerInterop>()
+            {
                 if unsafe { interop.ShowShareUIForWindow(hwnd) }.is_ok() {
                     share_state = "presented";
                 }
@@ -1006,7 +1036,10 @@ fn native_platform_probe(p: &platform::Platform<'_>, present_share: bool) -> Res
 }
 
 #[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android", windows)))]
-fn native_platform_probe(p: &platform::Platform<'_>, _present_share: bool) -> Result<String, String> {
+fn native_platform_probe(
+    p: &platform::Platform<'_>,
+    _present_share: bool,
+) -> Result<String, String> {
     Ok(format!(
         "kind={:?} gtk_win={}",
         p.kind(),

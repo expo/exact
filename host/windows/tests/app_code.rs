@@ -103,8 +103,11 @@ windows = { version = "0.62.2", features = ["ApplicationModel_DataTransfer", "Wi
     )
     .unwrap();
     // Reuse the workspace Cargo.lock so the build stays 100% offline on Windows.
-    std::fs::copy(workspace.join("app-library/phone-check/Cargo.lock"), app.join("Cargo.lock"))
-        .unwrap();
+    std::fs::copy(
+        workspace.join("app-library/phone-check/Cargo.lock"),
+        app.join("Cargo.lock"),
+    )
+    .unwrap();
     std::fs::write(
         app.join("app.contract"),
         r#"component App:
@@ -228,7 +231,11 @@ impl WinRsApp {
                 break;
             }
         }
-        assert!(Instant::now() < deadline, "timed out: {:?}", host.text("probe"));
+        assert!(
+            Instant::now() < deadline,
+            "timed out: {:?}",
+            host.text("probe")
+        );
         let _ = rx.recv_timeout(Duration::from_millis(40));
     }
     drop(host);

@@ -28,6 +28,24 @@ fn boot() -> Display {
 #[path = "window/pointer.rs"]
 mod pointer;
 
+#[test]
+fn haptic_cues_leave_each_press_free_to_update_the_page() {
+    let source = include_str!("tally.contract").replace(
+        "count = count + 1",
+        "haptic(\"success\")\n    count = count + 1",
+    );
+    let mut display = Display::boot(contract::compile(&source).unwrap(), (320, 240), 96).unwrap();
+    display.dispatch(Expose, |f, _| Ok(f)).unwrap();
+    for expected in ["Total: 1", "Total: 2"] {
+        let button = display.host.presented().unwrap().controls[0].rect;
+        let (x, y) = (button.x + 8, button.y + 8);
+        for input in [Down(x, y), Up(x, y)] {
+            display.dispatch(input, |f, _| Ok(f)).unwrap();
+        }
+        assert_eq!(display.host.text("total").as_deref(), Some(expected));
+    }
+}
+
 const TITLE: &str = "head title=`来場者 ${count}`";
 
 fn tally_with(head: &str) -> String {

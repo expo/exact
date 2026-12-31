@@ -56,9 +56,8 @@ fn frame_sidecars(views: &[Vec<u8>], value: &[u8]) -> Vec<u8> {
     if views.is_empty() {
         return value.to_vec();
     }
-    let mut out = Vec::with_capacity(
-        5 + views.iter().map(|v| 4 + v.len()).sum::<usize>() + value.len(),
-    );
+    let mut out =
+        Vec::with_capacity(5 + views.iter().map(|v| 4 + v.len()).sum::<usize>() + value.len());
     out.push(0xfe);
     out.extend_from_slice(&(views.len() as u32).to_le_bytes());
     for v in views {
@@ -500,7 +499,9 @@ impl Session {
                         }) else {
                             on_event(Err(Some((
                                 "E_UNAVAILABLE".into(),
-                                format!("package event {package}.{event} is not linked in this app"),
+                                format!(
+                                    "package event {package}.{event} is not linked in this app"
+                                ),
                             ))));
                             continue;
                         };

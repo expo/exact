@@ -129,7 +129,7 @@ impl SessionArchive {
                 plan.resources.iter().any(|row| {
                     plan.str(row.source) == "exactDelivery"
                         && plan.field_index(row.ty, PRODUCTION).is_some()
-                }) || app.join("delivery.json").is_file()
+                }) || contract::delivery_file(app).is_file()
             }),
             pinch: development_app.is_some() || exact_core_plan::pinches(plan),
             layout_pan: development_app.is_some()
@@ -190,7 +190,7 @@ impl SessionArchive {
             access_focus: crate::selection::accessibility_focus(plan),
             focus_pairs: plan.reads_focus_pairs(),
             access_disabled: crate::selection::access_disabled(plan),
-            press_detail: plan.reads_mouse_record(),
+            press_detail: plan.needs_press_detail(),
             apple_backdrop: super::scene_headers::holds_backdrops(plan, false),
             modal_panels: crate::selection::modal_panels(plan),
             popover_side: crate::selection::popover_side(plan),

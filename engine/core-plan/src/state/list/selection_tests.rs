@@ -1423,3 +1423,6 @@ fn a_bound_selection_changes_outside_the_active_keys() {
         }
     }
 }
+
+#[path = "primary_press_tests.rs"]
+mod primary_press_tests;

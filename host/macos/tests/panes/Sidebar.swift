@@ -5,7 +5,11 @@ private struct StudySplit: View {
   var body: some View {
     NavigationSplitView {
       List(selection: .constant("Study")) {
-        Section { Label("Study", systemImage: "folder").badge(42).tag("Study") }
+        Section {
+          Label("Study", systemImage: "folder").listItemTint(.preferred(.orange)).badge(42).tag(
+            "Study")
+          Label("Art", systemImage: "folder").listItemTint(.preferred(.green)).tag("Art")
+        }
       }
       .listStyle(.sidebar)
       .navigationSplitViewColumnWidth(320)
@@ -101,9 +105,54 @@ extension ExactMacAppDelegate {
         && abs(badge.midY - link.midY) <= 1 && abs(title.midY - link.midY) <= 1
         && abs(symbol.midY - link.midY) <= 1,
       "symbol \(symbol), title \(title), badge \(badge) in \(link)")
+    func checkInk(_ name: String, _ color: NSColor, line: Int = #line) {
+      let view = main.view(name) as! SceneImageView
+      let pixels = NSBitmapImageRep(cgImage: view.currentImage!)
+      var ink = NSColor.clear
+      for y in 0..<pixels.pixelsHigh {
+        for x in 0..<pixels.pixelsWide {
+          if let pixel = pixels.colorAt(x: x, y: y), pixel.alphaComponent > ink.alphaComponent {
+            ink = pixel
+          }
+        }
+      }
+      // The symbol bitmap already contains sRGB components. colorAt labels them calibrated RGB.
+      let rgb = ink
+      var wanted = color
+      view.effectiveAppearance.performAsCurrentDrawingAppearance {
+        wanted = color.usingColorSpace(.sRGB)!
+      }
+      expect(
+        rgb.alphaComponent > wanted.alphaComponent * 0.5
+          && rgb.alphaComponent <= wanted.alphaComponent + 0.01
+          && abs(rgb.redComponent - wanted.redComponent) < 0.05
+          && abs(rgb.greenComponent - wanted.greenComponent) < 0.05
+          && abs(rgb.blueComponent - wanted.blueComponent) < 0.05,
+        "\(name) drew \(rgb), expected \(wanted)", line: line)
+    }
+    func preferred(_ color: NSColor) -> NSColor {
+      NSTintConfiguration(preferredColor: color).equivalentContentTintColor!
+    }
+    expect(window.makeFirstResponder(nil), "window kept the list focused")
+    checkInk("folder", preferred(.systemOrange))
+    checkInk("second", preferred(.systemGreen))
+    // Leave the old accent in the bitmap, then deliver the system change without a scene edit.
+    let folder = main.view("folder") as! SceneImageView
+    folder.configure(
+      source: "sf/folder", kind: 2, fit: 0, tint: .magenta, label: "",
+      scale: host.textScale, loader: macWindowImages(host).loader, onNatural: nil)
+    checkInk("folder", .magenta)
+    NotificationCenter.default.post(name: NSColor.systemColorsDidChangeNotification, object: nil)
+    checkInk("folder", preferred(.systemOrange))
+    let list = main.view("list") as! SceneScrollView
+    expect(window.makeFirstResponder(list.flippedDoc), "list refused focus")
+    checkInk("folder", .white)
+    checkInk("second", preferred(.systemGreen))
     other.makeKeyAndOrderFront(nil)
     if !other.isKeyWindow { window.resignKey() }
     expect(!host.isWindowKey && matches(), report())
+    checkInk("folder", .disabledControlTextColor)
+    checkInk("second", .disabledControlTextColor)
     host.toggleSidebar(nil)
     reference.isCollapsed = true
     expect(

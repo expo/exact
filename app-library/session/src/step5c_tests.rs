@@ -9,9 +9,7 @@ use crate::{
     PackageReply, PackageSubscribeRequest, Replies, ServiceError, ServiceReply, StreamNotice,
     StreamSampleData, Token,
 };
-use exact_app::{
-    packages, platform, refresh, refresher, Bytes, Error, EveryStream, Stream,
-};
+use exact_app::{packages, platform, refresh, refresher, Bytes, Error, EveryStream, Stream};
 use exact_plan::Value;
 use std::collections::BTreeMap;
 use std::ffi::c_void;
@@ -61,8 +59,18 @@ impl exact_app::__private::App for Step5cApp {
             match source.as_str() {
                 "pkg_parallel_and_events" => {
                     let (a, b) = exact_app::join!(
-                        packages::call("@exact/device", "getInfo", exact_app::__private::Value::List(vec![]), vec![]),
-                        packages::call("@exact/device", "getNetwork", exact_app::__private::Value::List(vec![]), vec![]),
+                        packages::call(
+                            "@exact/device",
+                            "getInfo",
+                            exact_app::__private::Value::List(vec![]),
+                            vec![]
+                        ),
+                        packages::call(
+                            "@exact/device",
+                            "getNetwork",
+                            exact_app::__private::Value::List(vec![]),
+                            vec![]
+                        ),
                     );
                     let (av, _) = a?;
                     let (bv, _) = b?;
@@ -93,7 +101,10 @@ impl exact_app::__private::App for Step5cApp {
                         (std::thread::current().id(), ptr)
                     })
                     .await?;
-                    Ok(exact_app::__private::Value::Text(format!("{tid_match:?}:{raw_ptr:#x}")).into())
+                    Ok(
+                        exact_app::__private::Value::Text(format!("{tid_match:?}:{raw_ptr:#x}"))
+                            .into(),
+                    )
                 }
                 "latest_burst" => {
                     let out = Stream::<f64>::open_for_current_call();
@@ -340,11 +351,19 @@ fn step5c_packages_platform_streams_and_refresh_end_to_end() {
     }
 
     // 1. Parallel package calls + package event stream + unsubscribe on drop.
-    assert!(libs.ask(1, 1, "pkg_parallel_and_events", Value::list(vec![]).to_bytes()));
+    assert!(libs.ask(
+        1,
+        1,
+        "pkg_parallel_and_events",
+        Value::list(vec![]).to_bytes()
+    ));
     let deadline = Instant::now() + Duration::from_secs(3);
     let mut got_pkg = None;
     while got_pkg.is_none() {
-        assert!(Instant::now() < deadline, "timed out waiting for pkg_parallel_and_events");
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for pkg_parallel_and_events"
+        );
         for (id, rep) in libs.answers() {
             if id == 1 {
                 got_pkg = Some(rep);
@@ -363,7 +382,10 @@ fn step5c_packages_platform_streams_and_refresh_end_to_end() {
     }
     let deadline = Instant::now() + Duration::from_secs(1);
     while unsubscribed.load(Ordering::Acquire) == 0 {
-        assert!(Instant::now() < deadline, "package subscription was not unsubscribed on drop");
+        assert!(
+            Instant::now() < deadline,
+            "package subscription was not unsubscribed on drop"
+        );
         std::thread::sleep(Duration::from_millis(5));
     }
 
@@ -372,7 +394,10 @@ fn step5c_packages_platform_streams_and_refresh_end_to_end() {
     let deadline = Instant::now() + Duration::from_secs(3);
     let mut got_pm = None;
     while got_pm.is_none() {
-        assert!(Instant::now() < deadline, "timed out waiting for platform_probe");
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for platform_probe"
+        );
         for (id, rep) in libs.answers() {
             if id == 2 {
                 got_pm = Some(rep);
@@ -397,9 +422,15 @@ fn step5c_packages_platform_streams_and_refresh_end_to_end() {
     let mut latest_vals = Vec::new();
     let mut latest_ended = false;
     while !latest_ended {
-        assert!(Instant::now() < deadline, "timed out waiting for latest_burst");
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for latest_burst"
+        );
         libs.drain_streams(true, |n| match n {
-            StreamNotice::Sample { sample: StreamSampleData::Bytes(b), .. } => {
+            StreamNotice::Sample {
+                sample: StreamSampleData::Bytes(b),
+                ..
+            } => {
                 if let Ok(Value::Number(x)) = Value::from_bytes(&b) {
                     latest_vals.push(x as u64);
                 }
@@ -425,9 +456,15 @@ fn step5c_packages_platform_streams_and_refresh_end_to_end() {
     let mut every_vals = Vec::new();
     let mut every_ended = false;
     while !every_ended {
-        assert!(Instant::now() < deadline, "timed out waiting for every_backpressure");
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for every_backpressure"
+        );
         libs.drain_streams(true, |n| match n {
-            StreamNotice::Sample { sample: StreamSampleData::Bytes(b), .. } => {
+            StreamNotice::Sample {
+                sample: StreamSampleData::Bytes(b),
+                ..
+            } => {
                 if let Ok(Value::Number(x)) = Value::from_bytes(&b) {
                     every_vals.push(x as u64);
                 }
@@ -448,9 +485,15 @@ fn step5c_packages_platform_streams_and_refresh_end_to_end() {
     let mut raw_len = 0usize;
     let mut raw_ended = false;
     while !raw_ended {
-        assert!(Instant::now() < deadline, "timed out waiting for bytes_zero_copy");
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for bytes_zero_copy"
+        );
         libs.drain_streams(true, |n| match n {
-            StreamNotice::Sample { sample: StreamSampleData::RawBytes(b), .. } => {
+            StreamNotice::Sample {
+                sample: StreamSampleData::RawBytes(b),
+                ..
+            } => {
                 raw_len = b.as_slice().len();
                 assert!(b.as_slice().iter().all(|&byte| byte == 0x42));
             }
@@ -470,7 +513,10 @@ fn step5c_packages_platform_streams_and_refresh_end_to_end() {
     let mut refreshed = Vec::new();
     let mut got_ref = false;
     while !got_ref || refreshed.len() < 6 {
-        assert!(Instant::now() < deadline, "timed out waiting for refresh_probe: {refreshed:?}");
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for refresh_probe: {refreshed:?}"
+        );
         for (id, _) in libs.answers() {
             if id == 6 {
                 got_ref = true;

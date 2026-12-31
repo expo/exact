@@ -25,6 +25,7 @@ pub(super) enum BuildAction<'a> {
         out: &'a Path,
         signer: Box<exact_apple_stamp::stamp::SignBundle>,
     },
+    LinkInteractive(&'a Path),
     LinkSimulatorApp,
     PhoneHost,
     /// Whether it is for this machine alone, after the directory that takes it.
@@ -57,7 +58,10 @@ impl BuildAction<'_> {
     pub(super) fn uses_app_id(&self) -> bool {
         matches!(
             self,
-            Self::LinkPath { .. } | Self::SignPath { .. } | Self::LinkSimulatorApp
+            Self::LinkInteractive(_)
+                | Self::LinkPath { .. }
+                | Self::SignPath { .. }
+                | Self::LinkSimulatorApp
         )
     }
 }
@@ -92,7 +96,7 @@ impl EmbeddedSwift {
     pub fn check_inputs(app: &Path, plan: &exact_plan::Plan) -> std::result::Result<(), String> {
         let unsupported = [
             app_code::file(app).map(|_| app_code::file_name_in(app)),
-            app.join("delivery.json")
+            contract::delivery_file(app)
                 .is_file()
                 .then_some("delivery.json"),
             exact_core_plan::clipboard_writer_required(plan).then_some("copyText or copyImage"),

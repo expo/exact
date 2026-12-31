@@ -300,11 +300,7 @@ fn scan_rust_exact_packages(code: &str, out: &mut BTreeMap<String, BTreeSet<Stri
                     if let Some(braced) = after_colons.strip_prefix('{') {
                         if let Some(end) = braced.find('}') {
                             for item in braced[..end].split(',') {
-                                let name = item
-                                    .trim()
-                                    .split_whitespace()
-                                    .next()
-                                    .unwrap_or("");
+                                let name = item.trim().split_whitespace().next().unwrap_or("");
                                 if let Some(decl) = map_snake_member_to_declared(pkg, name) {
                                     set.insert(decl);
                                 }
@@ -675,8 +671,17 @@ fn emit_rust_decode_expr(ty: &WireType, expr: &str) -> String {
 fn emit_rust_package_mod(out: &mut String, pkg: &ParsedPackage) {
     let mod_name = rust_mod_name(&pkg.slug);
     writeln!(out, "pub mod {mod_name} {{").unwrap();
-    writeln!(out, "    use ::exact_app::__private::{{ContractValue, Value}};").unwrap();
-    writeln!(out, "    pub const PACKAGE_ID: &str = {:?};", pkg.package_id).unwrap();
+    writeln!(
+        out,
+        "    use ::exact_app::__private::{{ContractValue, Value}};"
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "    pub const PACKAGE_ID: &str = {:?};",
+        pkg.package_id
+    )
+    .unwrap();
 
     // Enums.
     for (enum_name, values) in &pkg.enums {
@@ -709,7 +714,13 @@ fn emit_rust_package_mod(out: &mut String, pkg: &ParsedPackage) {
         writeln!(out, "        pub fn parse(s: &str) -> Option<Self> {{").unwrap();
         writeln!(out, "            match s {{").unwrap();
         for v in values {
-            writeln!(out, "                {:?} => Some(Self::{}),", v, variant_name(v)).unwrap();
+            writeln!(
+                out,
+                "                {:?} => Some(Self::{}),",
+                v,
+                variant_name(v)
+            )
+            .unwrap();
         }
         writeln!(out, "                _ => None,").unwrap();
         writeln!(out, "            }}").unwrap();
@@ -755,8 +766,12 @@ fn emit_rust_package_mod(out: &mut String, pkg: &ParsedPackage) {
         .unwrap();
         for f in fields {
             let expr = format!("self.{}", field_name(&f.wire_name));
-            writeln!(out, "                        {},", emit_rust_encode_expr(&f.ty, &expr))
-                .unwrap();
+            writeln!(
+                out,
+                "                        {},",
+                emit_rust_encode_expr(&f.ty, &expr)
+            )
+            .unwrap();
         }
         writeln!(
             out,
@@ -780,7 +795,11 @@ fn emit_rust_package_mod(out: &mut String, pkg: &ParsedPackage) {
             )
             .unwrap();
         }
-        writeln!(out, "                    }})\n                }}\n            }}").unwrap();
+        writeln!(
+            out,
+            "                    }})\n                }}\n            }}"
+        )
+        .unwrap();
     }
 
     // Operations.
@@ -1062,16 +1081,25 @@ mod tests {
     fn generates_every_shipped_package_in_rust_and_c_and_only_used_ones() {
         let empty = BTreeSet::new();
         let empty_rs = render_packages_rust(&empty).unwrap();
-        assert!(!empty_rs.contains("pub mod "), "P9: empty used set emits zero modules");
+        assert!(
+            !empty_rs.contains("pub mod "),
+            "P9: empty used set emits zero modules"
+        );
         let empty_c = render_packages_c(&empty).unwrap();
-        assert!(!empty_c.contains("exact_pkg_"), "P9: empty used set emits zero C wrappers");
+        assert!(
+            !empty_c.contains("exact_pkg_"),
+            "P9: empty used set emits zero C wrappers"
+        );
 
         let only_loc: BTreeSet<String> = ["@exact/location".to_owned()].into_iter().collect();
         let loc_rs = render_packages_rust(&only_loc).unwrap();
         assert!(loc_rs.contains("pub mod location"));
         assert!(loc_rs.contains("pub async fn get_current_position"));
         assert!(loc_rs.contains("pub async fn current"));
-        assert!(!loc_rs.contains("pub mod device"), "P9: unused packages omitted");
+        assert!(
+            !loc_rs.contains("pub mod device"),
+            "P9: unused packages omitted"
+        );
 
         let all: BTreeSet<String> = PACKAGE_DECLARATIONS
             .iter()
@@ -1086,7 +1114,11 @@ mod tests {
         assert!(all_c.contains("exact_pkg_bluetooth_scan"));
 
         // Verify the generated Rust crate for ALL 31 packages compiles cleanly with zero errors.
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap();
         let tmp = tempfile::tempdir().unwrap();
         let pkg_dir = tmp.path().join("packages");
         fs::create_dir_all(pkg_dir.join("src")).unwrap();
@@ -1109,7 +1141,10 @@ mod tests {
             .env("CARGO_ENCODED_RUSTFLAGS", "")
             .status()
             .unwrap();
-        assert!(status.success(), "generated exact-packages for all 31 packages failed to compile");
+        assert!(
+            status.success(),
+            "generated exact-packages for all 31 packages failed to compile"
+        );
 
         // Verify the generated C header for ALL 31 packages passes clang -std=c11 -Werror.
         let c_header = tmp.path().join("exact_packages.h");
@@ -1127,7 +1162,10 @@ mod tests {
             .arg(&c_probe)
             .status()
             .unwrap();
-        assert!(c_status.success(), "generated exact_packages.h for all 31 packages failed clang");
+        assert!(
+            c_status.success(),
+            "generated exact_packages.h for all 31 packages failed clang"
+        );
     }
 
     #[test]
@@ -1141,7 +1179,10 @@ mod tests {
         assert!(refs["@exact/device"].contains("getInfo"));
 
         let mut crefs = BTreeMap::new();
-        scan_c_exact_packages("exact_pkg_local_auth_can_authenticate(call, cb, NULL, ud);", &mut crefs);
+        scan_c_exact_packages(
+            "exact_pkg_local_auth_can_authenticate(call, cb, NULL, ud);",
+            &mut crefs,
+        );
         assert!(crefs["@exact/local-auth"].contains("canAuthenticate"));
     }
 }

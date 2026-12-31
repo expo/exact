@@ -134,7 +134,10 @@ struct LibraryServicesHostTest {
     while p1.lock.withLock({ p1.doneCount == 0 }) && Date() < deadline {
       RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.005))
     }
-    check(p1.lock.withLock { p1.invoked == 1 && p1.dropped == 0 && p1.sawMain && p1.doneOk && p1.doneCount == 1 },
+    check(
+      p1.lock.withLock {
+        p1.invoked == 1 && p1.dropped == 0 && p1.sawMain && p1.doneOk && p1.doneCount == 1
+      },
       "platformMain live run mismatch")
     check(p1.lock.withLock { p1.sawKind == 2 }, "expected macOS platform kind (2)")
 
@@ -146,7 +149,8 @@ struct LibraryServicesHostTest {
       closureCtx: raw2, invoke: invokeCb, dropFn: dropCb, replyCtx: raw2, done: doneCb)
     host.runPlatformMain(box2)
     check(p2.sem.wait(timeout: .now() + 1.0) == .success, "closed platformMain did not reply")
-    check(p2.lock.withLock { p2.invoked == 0 && p2.dropped == 1 && !p2.doneOk && p2.doneCount == 1 },
+    check(
+      p2.lock.withLock { p2.invoked == 0 && p2.dropped == 1 && !p2.doneOk && p2.doneCount == 1 },
       "platformMain closed cancel mismatch")
   }
 

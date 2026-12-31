@@ -132,28 +132,29 @@ if ($range(3, (v, i) => v + i).join() !== '0,2,4') throw Error('lost map');
 
 #[test]
 fn find_stops_at_the_first_match_only_for_an_unmetered_comparison() {
-    let lower = |expr: &str, development| {
-        let source = format!(
-            "component Lookup:\n  state rows = [4, 2, 2]\n  derive hit = {expr}\n  view:\n    text (hit ?? -1).toString()\n"
-        );
-        let raw = contract::compile(&source).unwrap();
-        let mut plan = crate::plan::Plan::new(&raw);
-        plan.facts.development = development;
-        crate::expr::expr(&plan, plan.derives[0].body).unwrap()
-    };
+    let lower = |expr, dev| lookup(expr, "(hit ?? -1).toString()", dev);
     assert!(lower("rows.find(x => x == 2)", false).contains(".find("));
     let find = "rows.find(x => x > 1 && (x == 2 || x == 3))";
     let js = lower(find, false);
+    let at_zero = "rows.filter(x => x > 1 && (x == 2 || x == 3)).at(0)";
+    let indexed = lower(at_zero, false);
     crate::tests::run_js(&format!(
         r#"function lookup(s0) {{ return {js}; }}
+        function indexed(s0) {{ return {indexed}; }}
         let visited = 0;
         const rows = [1, 2, 3];
         Object.defineProperty(rows, 2, {{ get() {{ visited++; return 3; }} }});
-        if (lookup(rows) !== 2 || visited || lookup([3]) !== 3 || lookup([1]) !== null || lookup([]) !== null)
-            throw Error("first match");"#
+        for (const f of [lookup, indexed]) {{
+            if (f(rows) !== 2 || visited || f([3]) !== 3 || f([1]) !== null || f([]) !== null)
+                throw Error("first match");
+        }}"#
     ));
     assert!(lower(find, true).contains("$each("));
+    assert!(lower(at_zero, true).contains("$each("));
     for other in [
+        "rows.filter(x => x == 2).at(1)",
+        "rows.filter(x => 10 / x > 1).at(0)",
+        "(rows.length == 2 ? rows : rows.filter(x => x == 2)).at(0)",
         "rows.find(x => x == 2 || 10 / x > 1)",
         "first(rows.length == 2 ? rows : rows.filter(x => x == 2))",
     ] {
@@ -238,4 +239,111 @@ catch(e) {{if(e.message!=="IterationLimit")throw e;}}
             .definitions(&plan, false, false)
             .unwrap()
     ));
+}
+
+#[test]
+fn projected_index_stops_at_the_first_key() {
+    let lower = |list: &str, development, page| {
+        let raw = contract::compile(&format!(
+            r#"type Row = {{ key: number }}
+component App:
+  state rows = [Row(key=2)]
+  state selected = Row(key=2)
+  derive index = ({list}).indexOf(selected.key)
+  view:
+    text index.toString()
+"#
+        ))
+        .unwrap();
+        let mut plan = crate::plan::Plan::new(&raw);
+        plan.facts.development = development;
+        let mut scope = crate::expr::Scope::default();
+        scope.page = page;
+        crate::expr::lower(&plan, plan.derives[0].body, &scope).unwrap()
+    };
+    let keys = "rows.map(row => row.key)";
+    let js = lower(keys, false, false);
+    crate::tests::run_js(&format!(
+        r#"function lookup(s0,s1) {{return {js}}}
+        const rows = [[1], [2], [2]];
+        let reads = 0;
+        const key = {{get 0() {{ reads++; return 2; }}}};
+        if (lookup(rows, [3]) !== -1 || lookup([], key) !== -1) throw Error('missing');
+        if (lookup([[NaN]], [NaN]) !== -1 || lookup([[-0]], [0]) !== 0) throw Error('equality');
+        Object.defineProperty(rows[2], 0, {{get() {{throw Error('past the match')}}}});
+        if (lookup(rows, key) !== 1 || reads !== 2) throw Error('first match');"#
+    ));
+    assert!(lower(keys, true, false).contains("$each("));
+    assert!(lower(keys, false, true).contains("$each("));
+    for list in [
+        "selected.key == 1 ? [2] : rows.map(row => row.key)",
+        "rows.map(row => 2 / row.key)",
+        "rows.map(row => selected.key)",
+    ] {
+        assert!(lower(list, false, false).contains(".map("));
+    }
+}
+
+fn lookup(expr: &str, text: &str, development: bool) -> String {
+    let source = format!("component Lookup:\n  state rows = [4, 2, 2]\n  derive hit = {expr}\n  view:\n    text {text}\n");
+    let raw = contract::compile(&source).unwrap();
+    let mut plan = crate::plan::Plan::new(&raw);
+    plan.facts.development = development;
+    crate::expr::expr(&plan, plan.derives[0].body).unwrap()
+}
+
+#[test]
+fn filtered_count_stops_after_crossing_a_positive_limit() {
+    let lower = |expr, dev| lookup(expr, r#"(hit ? "Yes" : "No")"#, dev);
+    let test = "rows.filter(x => x == 2).length > 1";
+    let js = lower(test, false);
+    let repeated = lower(
+        "rows.filter(x => rows.filter(y => y == x).length > 1).length > 1",
+        false,
+    );
+    crate::tests::run_js(&format!(
+        r#"{}
+        function many(s0) {{ return {js}; }}
+        function repeated(s0) {{ return {repeated}; }}
+        if (!repeated([2,3,2]) || repeated([1,2,3])) throw Error("nested count");
+        const rows = [2, 3, 2, 4];
+        Object.defineProperty(rows, 3, {{ get() {{ throw Error("late read") }} }});
+        if (!many(rows) || many([2, 4]) || many([]) || !many([2, 2]))
+            throw Error("filtered count");"#,
+        crate::expr::Helper::Equal.source()
+    ));
+    assert!(lower(test, true).contains("$each("));
+    for other in [
+        "rows.filter(x => 10 / x > 1).length > 1",
+        "(rows.length == 2 ? rows : rows.filter(x => x == 2)).length > 1",
+        "(rows.length == 2 ? 0 : rows.filter(x => x == 2).length) > 1",
+        "rows.filter(x => x == 2).length > rows.length",
+        "rows.filter(x => x == 2).length == 1",
+    ] {
+        assert!(lower(other, false).contains(".filter("));
+    }
+}
+
+#[test]
+fn a_filtered_count_in_an_action_declares_the_values_it_keeps() {
+    // The build refuses a script that reads an undeclared name.
+    let html = crate::expr_tests::build(
+        r#"component App:
+  state rows = [4, 2, 2]
+  state base = 2
+  state many = false
+  state marks = [0]
+  derive target = base == 3 ? 4 : base
+  action check:
+    many = rows.filter(x => x == target).length > 1
+    marks = rows.map(x => x == target ? 1 : 0)
+  view:
+    column:
+      button "Check" press=check
+      text `${many} ${marks.length} ${target}`
+"#,
+    )
+    .unwrap();
+    assert!(html.contains("(($hits,$d0)=>"), "{html}");
+    assert!(html.contains("(($d0)=>"), "{html}");
 }

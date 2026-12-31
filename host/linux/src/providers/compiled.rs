@@ -163,7 +163,10 @@ impl DesktopPackageHost for GatePackageHost {
                 token,
                 ServiceReply::Package(Err(ServiceError::new(
                     "E_UNAVAILABLE",
-                    format!("unknown package operation `{}.{}`", req.package, req.operation),
+                    format!(
+                        "unknown package operation `{}.{}`",
+                        req.package, req.operation
+                    ),
                 ))),
             );
             return;
@@ -178,7 +181,8 @@ impl DesktopPackageHost for GatePackageHost {
                 return;
             }
         };
-        let (args, given) = match self.decode_args(&req.args, &req.views, !export.bytes.is_empty()) {
+        let (args, given) = match self.decode_args(&req.args, &req.views, !export.bytes.is_empty())
+        {
             Ok(pair) => pair,
             Err(msg) => {
                 replies.give_service(
@@ -226,7 +230,13 @@ impl DesktopPackageHost for GatePackageHost {
         }
     }
 
-    fn subscribe(&self, opening: u64, sub_id: u64, req: PackageSubscribeRequest, replies: &Replies) {
+    fn subscribe(
+        &self,
+        opening: u64,
+        sub_id: u64,
+        req: PackageSubscribeRequest,
+        replies: &Replies,
+    ) {
         let interface = provider_interface(&req.package);
         let export = self
             .gate
@@ -265,7 +275,8 @@ impl DesktopPackageHost for GatePackageHost {
                 return;
             }
         };
-        let (args, given) = match self.decode_args(&req.args, &req.views, !export.bytes.is_empty()) {
+        let (args, given) = match self.decode_args(&req.args, &req.views, !export.bytes.is_empty())
+        {
             Ok(pair) => pair,
             Err(msg) => {
                 replies.push_package_event(
@@ -412,10 +423,14 @@ fn relay_loop(
                         let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
                         let entry = guard.by_key.remove(&key);
                         match &entry {
-                            Some(PendingCompiled::Call { opening, req_id, .. }) => {
+                            Some(PendingCompiled::Call {
+                                opening, req_id, ..
+                            }) => {
                                 guard.call_keys.remove(&(*opening, *req_id));
                             }
-                            Some(PendingCompiled::Sub { opening, sub_id, .. }) => {
+                            Some(PendingCompiled::Sub {
+                                opening, sub_id, ..
+                            }) => {
                                 guard.sub_keys.remove(&(*opening, *sub_id));
                             }
                             None => {}
@@ -495,15 +510,21 @@ fn substitute_views_base64(value: &Value, views: &[Vec<u8>]) -> Value {
             }
             v.clone()
         }
-        Value::Option(Some(inner)) => {
-            Value::Option(Some(std::rc::Rc::new(substitute_views_base64(inner, views))))
-        }
-        Value::List(items) => {
-            Value::list(items.iter().map(|i| substitute_views_base64(i, views)).collect())
-        }
-        Value::Record(fields) => {
-            Value::record(fields.iter().map(|f| substitute_views_base64(f, views)).collect())
-        }
+        Value::Option(Some(inner)) => Value::Option(Some(std::rc::Rc::new(
+            substitute_views_base64(inner, views),
+        ))),
+        Value::List(items) => Value::list(
+            items
+                .iter()
+                .map(|i| substitute_views_base64(i, views))
+                .collect(),
+        ),
+        Value::Record(fields) => Value::record(
+            fields
+                .iter()
+                .map(|f| substitute_views_base64(f, views))
+                .collect(),
+        ),
         other => other.clone(),
     }
 }

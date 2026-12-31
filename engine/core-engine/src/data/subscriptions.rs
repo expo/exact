@@ -673,7 +673,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 Err(_) => Value::str(&encode_base64_bytes(bytes.as_slice())),
             },
             exact_plan::TypeKind::List => {
-                let list = bytes.as_slice().iter().map(|&b| Value::Number(f64::from(b))).collect();
+                let list = bytes
+                    .as_slice()
+                    .iter()
+                    .map(|&b| Value::Number(f64::from(b)))
+                    .collect();
                 Value::List(list)
             }
             _ => {

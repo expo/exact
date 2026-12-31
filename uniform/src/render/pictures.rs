@@ -17,6 +17,13 @@ pub(super) struct Kept {
     pub(super) opaque: bool,
 }
 
+impl Kept {
+    /// Whether a frame has made its texture.
+    pub(super) fn is_made(&self) -> bool {
+        !matches!(self.new, Some(New::Bytes(_, 0) | New::Lent))
+    }
+}
+
 /// The pixels of a picture that has no texture yet, or not all of one.
 enum New {
     /// To be written, and how many rows were.

@@ -103,7 +103,7 @@ impl Step5cDesktop {
         let html_res = ra?;
         rb?;
         let denied = packages::call(
-            "@exact/clipboard",
+            "{scope}/clipboard",
             "deniedOp",
             exact_app::__private::Value::List(vec![]),
             vec![],
@@ -306,7 +306,7 @@ static void checkPackages(Step5cC *app, exact_call *call) {
     uint8_t empty[5] = { EXACT_LIST, 0, 0, 0, 0 };
     exact_pkg_clipboard_write_html(call, empty, sizeof(empty), NULL, 0, on_html, on_drop_pkg, c);
     exact_pkg_clipboard_write_url(call, empty, sizeof(empty), NULL, 0, on_text, on_drop_pkg, c);
-    exact_package_call(call, "@exact/clipboard", "deniedOp", empty, sizeof(empty), NULL, 0, on_denied, on_drop_pkg, c);
+    exact_package_call(call, "{scope}/clipboard", "deniedOp", empty, sizeof(empty), NULL, 0, on_denied, on_drop_pkg, c);
     c->sub_id = exact_pkg_clipboard_clipboard_kinds(call, NULL, 0, NULL, 0, on_ev, on_drop_pkg, c);
 }
 
@@ -597,7 +597,9 @@ fn wait_until<C: Calls, H: Http>(
 }
 
 fn press<C: Calls, H: Http>(host: &mut Host<C, H>, id: &str) {
-    let node = host.find(id).unwrap_or_else(|| panic!("missing testId {id}"));
+    let node = host
+        .find(id)
+        .unwrap_or_else(|| panic!("missing testId {id}"));
     host.press(node).unwrap();
     host.settle().unwrap();
     host.frame().unwrap();
@@ -612,17 +614,22 @@ pub fn run_step5c_desktop_session(build_host: BuildHost, contract_target: &'stat
     };
     let expected_ptr = 0x5c5cusize;
 
-    for (lang, file, src) in [("rust", "app.rs", STEP5C_APP_RS), ("c", "app.c", STEP5C_APP_C)] {
+    const PKG_SCOPE: &str = "@exact";
+    let clipboard_pkg = format!("{PKG_SCOPE}/clipboard");
+    for (lang, file, src) in [
+        ("rust", "app.rs", STEP5C_APP_RS),
+        ("c", "app.c", STEP5C_APP_C),
+    ] {
         let app_dir = tempfile::tempdir().unwrap();
         let app = app_dir.path();
         let manifest = serde_json::json!({
             "app": { "id": format!("dev.exact.step5c.{lang}"), "name": format!("Step5c-{lang}") },
-            "packages": ["@exact/clipboard"],
+            "packages": [&clipboard_pkg],
             "grants": ["clipboard.write"]
         });
         std::fs::write(app.join("app.json"), manifest.to_string()).unwrap();
         std::fs::write(app.join("app.contract"), STEP5C_CONTRACT).unwrap();
-        std::fs::write(app.join(file), src).unwrap();
+        std::fs::write(app.join(file), src.replace("{scope}", PKG_SCOPE)).unwrap();
 
         let compiled = contract::CompileSession::new()
             .compile_path_ported_for_target(&app.join("app.contract"), contract_target)
@@ -687,11 +694,16 @@ pub fn run_step5c_desktop_session(build_host: BuildHost, contract_target: &'stat
 
         let want_pkg = format!("{contract_target}-html:text=true:url=false:E_DENIED");
         let want_plat = format!("ui=true:kind={expected_kind}:ptr={expected_ptr:#x}");
-        wait_until(&mut host, &rx, &format!("{lang} boot packages+platform+counter"), |h| {
-            h.text("pkg").as_deref() == Some(want_pkg.as_str())
-                && h.text("plat").as_deref() == Some(want_plat.as_str())
-                && h.text("counter").as_deref() == Some("count:1")
-        });
+        wait_until(
+            &mut host,
+            &rx,
+            &format!("{lang} boot packages+platform+counter"),
+            |h| {
+                h.text("pkg").as_deref() == Some(want_pkg.as_str())
+                    && h.text("plat").as_deref() == Some(want_plat.as_str())
+                    && h.text("counter").as_deref() == Some("count:1")
+            },
+        );
         assert!(
             unsubscribed.load(Ordering::Acquire),
             "{lang}: package unsubscribe was not delivered on drop"

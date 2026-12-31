@@ -284,10 +284,40 @@ The action runs once when the text mounts and then each time the answer changes,
 - With `text-fit`, the answer is that of the text at its smaller size.
 - Put the event on the whole paragraph. An inline run cannot report it.
 - On iOS and macOS, a single line that fits with `-exact-allows-tightening` reports `false`, even when the letters move closer together. It reports `true` when an ellipsis replaces letters.
-- Keep the button from changing the width of the text. If the button makes the text narrower, the two can turn each other on and off.
+- Keep the button from changing the width of the text. If the button makes the text narrower, the two can turn each other on and off. For a button on the same line, [show the first version that fits](#show-the-first-version-that-fits).
 - Linux and Windows do not report it, and `exact check` refuses it there. Offer the full text always, or in a component for those hosts.
 
 In a hostless test, widths and line breaks are those of the test's own font, not of a device.
+
+### Show the first version that fits
+
+`-exact-view-that-fits="horizontal"` on a `view` shows the first of its children that fits its width, or the last one if none does. This row has a button only while the whole label does not fit:
+
+```contract
+component App:
+  state label = "Pacific Coast Highway"
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column gap=8 padding=16:
+      view -exact-view-that-fits="horizontal":
+        text label white-space="nowrap"
+        row gap=8 align-items="baseline":
+          text label flex=1 min-width=0 white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+          button "More" press=toggle
+      if open:
+        text label
+```
+
+Each child is one version. Write the widest first, and put the parts of one version in a `row` or `column`. A version fits when its natural width, the width at which nothing in it wraps, is at most the width that the box has inside its padding. A text that may wrap therefore counts with its longest line. A percentage in the width, margin or padding of a version adds nothing to its natural width.
+
+- The choice is part of layout. It is made again when the box, a text, a font or the reader's text size changes, and no frame shows two versions. A version is never chosen by its height.
+- Only the version on screen is drawn, takes presses and focus, and is read by a screen reader. If the focus is in a version that goes away, it is lost.
+- All versions stay mounted, so a counter, a typed text or a request in one keeps its state while another is on screen. This differs from `if`, which starts anew. Keep state that two versions share in the component around them.
+- The box is as wide as an empty `view` would be: in a column or a `view` it fills the line. Where a box takes its width from its contents, as in a `row`, that is the width of the first version. It gets narrower if there is less room, and it never follows the choice.
+- Write the value as a literal, on a `view`. `row`, `column` and a `view` with `display="flex"` or `"grid"` refuse it. The box can be hidden with `display=(open ? "block" : "none")`. A `dialog`, a `popover` and a child with `display="none"` are not versions.
+- On the web, a page without scripts shows the first version. Widgets, watch apps and terminal apps refuse it by name.
 
 ### Shrink a text to its box
 
@@ -645,7 +675,7 @@ The table describes the default renderer and leaves out Windows:
 
 - **With either renderer,** Windows draws `:disabled`, `:checked` and `:destructive`. It refuses `:has(:active)`, and `#name:` in `:active`.
 - **With the default renderer,** Windows accepts `:hover` and `:focus-visible` without drawing them, and refuses `:active`.
-- **With the [uniform renderer](platforms/windows.md#before-you-ship),** Windows draws `background-color`, `color`, `border-color` and `opacity` in `:hover` and `:focus-visible`, also under `#name:`, and refuses `scale` there. In `:active` it draws `background-color` and refuses the other rows.
+- **With the [uniform renderer](platforms/windows.md#before-you-ship),** Windows draws `background-color`, `color`, `border-color`, `opacity` and `scale` in `:hover` and `:focus-visible`, also under `#name:`. In `:active` it draws `background-color`, `opacity` and `scale`, and refuses the other rows. A `transition` eases the background, the opacity and the scale.
 
 With the uniform renderer, Android leaves out `:hover`, and Linux leaves out `scale` in `:hover`, `:focus-visible` and `:active`.
 
@@ -843,7 +873,7 @@ A `text` with `press` needs a `role`. A `button` or `link` cannot go inside a `t
 
 ### Make the links of a Markdown text work
 
-A `text` with `markup="markdown"` shows `[the walk](https://example.org/walk)` as a link on the web and on Linux, where it opens in the browser. On iOS and macOS it shows only the words, which look like the rest and cannot be pressed. To make them links there, declare `"data": ["markdown-links"]` in `app.json` and write `user-select="text" data-markdown-links="true"` on the `text`. They then have the system's link colour, and on macOS an underline. `exact check ios` and `exact check macos` warn about a link written in the app's own code. They cannot see one that arrives in state or in a reply, so set the attributes on each text that can hold a link.
+A `text` with `markup="markdown"` shows `[the walk](https://example.org/walk)` as a link on the web and on Linux, where it opens in the browser. On iOS and macOS it shows only the words, which look like the rest and cannot be pressed. To make them links there, declare `"data": ["markdown-links"]` in `app.json` and write `user-select="text" data-markdown-links="true"` on the `text`. They then have the system's link colour, and on macOS an underline. With the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer) they have the web's link colour and an underline on both. `exact check ios` and `exact check macos` warn about a link written in the app's own code. They cannot see one that arrives in state or in a reply, so set the attributes on each text that can hold a link.
 
 ### Colour an underline or a strike
 
@@ -1068,6 +1098,7 @@ component App:
 
 - `-exact-symbol-variable-value-mode="draw"` draws more of the symbol as `-exact-symbol-value` increases from 0 to 1. Use `"color"` to reveal layers at their thresholds. Symbols without draw layers use color.
 - `-exact-symbol-color-rendering-mode="gradient"` asks the system to shade the symbol in the current appearance. Use `"flat"` for solid colors. You can still choose the layers with `-exact-symbol-rendering`.
+- Use `"preferred"` to let a Mac user’s accent override the symbol’s `color`. See [sidebar icons](navigation.md#show-the-list-as-a-sidebar).
 
 Omit either style or set it to `"auto"` for the system default. Earlier Apple systems ignore both styles. The web, Android, Linux and Windows refuse them.
 
@@ -1330,7 +1361,7 @@ iOS, Android, macOS and Windows refuse `position="fixed"`. There, use `position=
 | `titlebar-area-x`, `-y`, `-width`, `-height` | The title bar's area beside the window's controls. |
 | `-exact-display-corner-radius` | The largest corner radius of the display. See [below](#follow-the-corners-of-the-display). |
 
-An unknown name is refused with `lower-attr-value`, which lists the names. There is no `env(keyboard-inset-height)`: `exactViewport()` reports the keyboard's height as `keyboardHeight`, and the safe area as `safeAreaTop`, `safeAreaRight`, `safeAreaBottom` and `safeAreaLeft`. On an iPhone these are 0 without `viewport-fit="cover"`, because the page and its dialogs already start inside the safe area. With `cover`, the page and [a dialog with a background of its own](interactions.md#dialogs-menus-and-sheets) start at the edges of the window.
+An unknown name is refused with `lower-attr-value`, which lists the names. There is no `env(keyboard-inset-height)`: `exactViewport()` reports the keyboard's height as `keyboardHeight`, and the safe area as `safeAreaTop`, `safeAreaRight`, `safeAreaBottom` and `safeAreaLeft`. On an iPhone without `viewport-fit="cover"`, the page and its dialogs already start inside the safe area, so do not add these as padding. They are 0 there, or still the window's insets, as in an app with tabs. With `cover`, the page and [a dialog with a background of its own](interactions.md#dialogs-menus-and-sheets) start at the edges of the window.
 
 Do not add `keyboardHeight` to an iOS or Android page as padding. The page already ends at the keyboard, and `keyboardHeight` still counts the whole keyboard, so the space would be there twice. On iOS only a `modal` route needs it: in an app that reads `keyboardHeight`, that page keeps its height. To make the room yourself, write `interactive-widget="resizes-visual"` on the app's root. The page then keeps its height on iOS and Android, as in a browser, and `padding-bottom=viewport.keyboardHeight` lifts what stands at its end. Linux refuses that value. On an iPhone without `viewport-fit="cover"` that leaves 34 points more than needed, because the page ends above the home indicator.
 

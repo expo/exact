@@ -56,8 +56,7 @@ pub type DesktopPlatformMainDone = Box<dyn FnOnce(Result<(), ServiceError>) + Se
 
 /// Hook installed by GTK (Linux) or Win32 (Windows) to run a closure on the window's UI thread
 /// with live borrowed OS handles.
-pub type DesktopPlatformMainHook =
-    Arc<dyn Fn(MainClosure, DesktopPlatformMainDone) + Send + Sync>;
+pub type DesktopPlatformMainHook = Arc<dyn Fn(MainClosure, DesktopPlatformMainDone) + Send + Sync>;
 
 /// Drop guard guaranteeing every queued `MainClosure` completes exactly once even if the host
 /// event loop exits before draining its pending callbacks.
@@ -432,7 +431,12 @@ impl AppCode {
                         let pkg = package_host.clone();
                         Ok((
                             move |replies: Replies| {
-                                compose_desktop_services(net_factory(replies.clone()), replies, pm, pkg)
+                                compose_desktop_services(
+                                    net_factory(replies.clone()),
+                                    replies,
+                                    pm,
+                                    pkg,
+                                )
                             },
                             close,
                         ))

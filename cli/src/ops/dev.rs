@@ -413,10 +413,16 @@ pub(crate) fn dev_cache(app: &Path, host: &str) -> PathBuf {
             && root.join("cli/tables/operations.toml").is_file()
         {
             let relative = app.strip_prefix(root).unwrap();
-            return root.join("target").join(host).join(relative).join("host");
+            let own = contract::variant().unwrap_or_default();
+            return root
+                .join("target")
+                .join(host)
+                .join(relative)
+                .join(own)
+                .join("host");
         }
     }
-    app.join(".exact").join(host)
+    app.join(".exact").join(contract::for_variant(host))
 }
 
 fn run_id() -> String {
@@ -576,6 +582,7 @@ struct IosRunner {
     listener: Option<tempfile::TempDir>,
     /// Whether that app takes a save in place.
     accepts_edits: bool,
+    edit_key: Option<String>,
     /// Whether a person can press `r`. Without a terminal, a save that needs a new launch gets it.
     keys: bool,
     /// How the app's session reaches the running app.
@@ -609,6 +616,7 @@ impl IosRunner {
             current: None,
             listener: None,
             accepts_edits: false,
+            edit_key: None,
             keys: false,
             sharing: None,
             modules: ios::Modules::default(),
@@ -877,20 +885,28 @@ impl IosRunner {
             }
             return Ok(());
         }
+        let edit_key = ios::edit_key(&bundle);
         let mut restart_url = None;
         if let Some(pid) = open.filter(|_| saving) {
-            if let (Some(listener), Some(current)) = (&self.listener, &self.current) {
+            if let Some(listener) = &self.listener {
+                let current = self.current.as_ref().and_then(ios::bundle);
                 let next = publication.as_ref().and_then(ios::bundle);
-                if ios::needs_restart(ios::bundle(current), next) {
+                if self.edit_key != edit_key || ios::needs_restart(current, next) {
                     restart_url = ios::current_url(listener.path());
-                } else if self.accepts_edits {
-                    let result = ios::publish(
-                        listener.path(),
-                        ios::bundle(current),
-                        next,
-                        &mut self.running,
-                        built.clone(),
-                    );
+                } else if self.edit_key.is_some() || (self.current.is_some() && self.accepts_edits)
+                {
+                    let result = if edit_key.is_some() {
+                        ios::publish_linked(listener.path(), &bundle)
+                            .map(|()| self.running = built.clone())
+                    } else {
+                        ios::publish(
+                            listener.path(),
+                            current,
+                            next,
+                            &mut self.running,
+                            built.clone(),
+                        )
+                    };
                     match result {
                         Ok(()) => {
                             self.follow_watch(&sim, &bundle);
@@ -951,7 +967,7 @@ impl IosRunner {
         }
         let listener = make_listener(
             cfg!(unix)
-                && (publication.is_some() || setup.is_some())
+                && (publication.is_some() || setup.is_some() || edit_key.is_some())
                 && Resident::live_server(
                     self.preview.is_some(),
                     bundle.join("canvas-drawers.json").is_file(),
@@ -999,6 +1015,7 @@ impl IosRunner {
         }
         self.listener = listener;
         self.accepts_edits = accepts_edits;
+        self.edit_key = edit_key;
         self.installed = publication
             .as_ref()
             .filter(|_| bundle.join(app_code::IOS_BUNDLED).is_file())
@@ -1329,7 +1346,10 @@ fn launch_refusal(app: &Path, error: exact_apple_tool::Failure) -> Diagnostic {
                 ));
         }
     };
-    let output = format!(".exact/build/ios/simulator/{bundle}");
+    let output = format!(
+        ".exact/build/{}/simulator/{bundle}",
+        contract::for_variant("ios")
+    );
     let mut guidance = String::from(
         "The prebuilt iOS development host cannot load this provider. With Xcode and one booted simulator, run these commands in order from the app directory.",
     );
@@ -1356,7 +1376,8 @@ fn launch_refusal(app: &Path, error: exact_apple_tool::Failure) -> Diagnostic {
 }
 
 fn stamped_bundle_id(app: &Path) -> Option<String> {
-    let value: Value = serde_json::from_slice(&fs::read(app.join("app.json")).ok()?).ok()?;
+    let mut value: Value = serde_json::from_slice(&fs::read(app.join("app.json")).ok()?).ok()?;
+    contract::apply_variant(&mut value).ok()?;
     let id = value
         .pointer("/app/id")
         .or_else(|| value.get("id"))?

@@ -424,7 +424,11 @@ fn bench_streams_rates_1_100_10000_hz() {
             id,
             id,
             "stream_latest_rate",
-            Value::list(vec![Value::Number(rate_hz as f64), Value::Number(count as f64)]).to_bytes()
+            Value::list(vec![
+                Value::Number(rate_hz as f64),
+                Value::Number(count as f64)
+            ])
+            .to_bytes()
         ));
 
         let mut next_vsync = Instant::now() + frame_budget;

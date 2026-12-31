@@ -18,10 +18,21 @@ use exact_library_session::{
 };
 
 pub(crate) enum StreamAction {
-    Opened { lossless: bool },
-    Value { sequence: u64, bytes: Vec<u8> },
-    Table { sequence: u64, table: exact_engine_api::SharedBytes },
-    RawBytes { sequence: u64, bytes: exact_engine_api::SharedBytes },
+    Opened {
+        lossless: bool,
+    },
+    Value {
+        sequence: u64,
+        bytes: Vec<u8>,
+    },
+    Table {
+        sequence: u64,
+        table: exact_engine_api::SharedBytes,
+    },
+    RawBytes {
+        sequence: u64,
+        bytes: exact_engine_api::SharedBytes,
+    },
     Ended,
     Failed(exact_engine_api::CallFailure),
 }
@@ -569,9 +580,10 @@ pub(crate) fn run<E: crate::Carries + crate::Resolved + crate::Provenance>(
         moved |= host.drain_answers(faults);
         host.libraries.drain_streams(true, |notice| {
             let (ticket, action) = match notice {
-                StreamNotice::Opened { cap, lossless } => {
-                    (cap.issued.capability.ticket, StreamAction::Opened { lossless })
-                }
+                StreamNotice::Opened { cap, lossless } => (
+                    cap.issued.capability.ticket,
+                    StreamAction::Opened { lossless },
+                ),
                 StreamNotice::Sample {
                     cap,
                     sequence,

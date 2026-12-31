@@ -132,7 +132,7 @@ component App:
 - `playbackRate` goes from 0.25 to 4, and the sound keeps its pitch. `poster` takes what the `src` of an `image` takes, except a `symbol:`.
 - `exact check linux` refuses `ratechange` and every `controls` value except the literal `false`. Put Play, Pause and the speed on buttons that change `paused` and `playbackRate`.
 - A video hears `play`, `playing`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`. `fastSeek` and `currentTime` move it.
-- An app with live activities, signed updates, server regions, a game or `"renderer": "uniform"` plays no video.
+- An app with a game, a drawing of its own Rust or `"renderer": "uniform"` plays no video.
 
 The app needs presenters with the `videos` feature, which need the development files of GStreamer. Install the core presenters again with it:
 
@@ -141,7 +141,7 @@ sudo apt install libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
 cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,videos,wayland-desktop --bins
 ```
 
-For an app with [a collection](../data.md), add `origin` to the features, and for one with an account add `account`. This app keeps a row for each wave, and the video plays on while the row is saved:
+For an app with [a collection](../data.md), add `origin` to the features, and for one with an account add `account`. For an app with live activities add `activities`, or `activity-queries` if it also has queries in Rust. For one with server regions add `region-provider`. An app with [signed updates](#signed-updates) opens in the update presenter, which needs `videos` too. This app keeps a row for each wave, and the video plays on while the row is saved:
 
 ```contract
 type Move = { id: string, name: string }
@@ -321,7 +321,7 @@ component App:
 - A document sends a text to the app with `parent.postMessage(text, "*")`. A text from `postMessage` in the app arrives as a `message` event in the document. `close` runs once, when the document calls `window.close()` or its process ends, and no message follows it. The limits are those [on Windows](windows.md#exchange-messages-with-a-document).
 - A page of the web needs an `https://` address. It runs scripts only with `allow-scripts`. Give the `iframe` a `height`.
 - `load` runs once each time the page has loaded. It does not run for a page that the server answers with an error, such as 404.
-- A page of the web stays on its own site, which is the first one that answers, until the app takes it to another one. Its server can send the `iframe` on to another `https://` address, and not to an `http://` one. A link that the person presses and that leads elsewhere opens in their browser, also from a document of the app. With `navigate=` on a document of the app, the action gets the link instead, and [decides what it does](../contract-grammar.md#frames-and-canvases). A page saves no file and reads no file of the computer.
+- A page of the web stays on its own site, which is the first one that answers, until the app takes it to another one. Its server can send the `iframe` on to another `https://` address, and not to an `http://` one. A link that the person presses and that leads elsewhere opens in their browser, also from a document of the app. With `navigate=` on a document of the app, the action gets the link instead, and [decides what it does](../contract-grammar.md#frames-and-canvases). It also learns [when a form is sent](../contract-grammar.md#know-when-a-form-in-a-message-is-sent). A page saves no file and reads no file of the computer.
 - `openURL(url)` opens a web, `mailto:` or `tel:` address outside the app. Call it in an action that a press, Enter in a field, a choice or a link with `navigate=` runs. From any other action it does nothing. It also works in an app without an `iframe`, except one with a collection, an account, live activities, signed updates, server regions or a game. The check refuses it there. Use a link with `href`, which opens the browser. Without an `iframe`, the call needs presenters with the `web-links` feature: add it to the features in the command below, in place of `reader`. An app with a native module, reminders or `copyText` needs no other presenter, because `exact build` compiles its window.
 - A page of the web sends a form only with `allow-forms` in its `sandbox`, and only to its own site. With `allow-popups`, a link with `target="_blank"` and a `window.open` that the person asked for open in their browser. The page gets no access to that window.
 - All pages of the app share one private session, which ends with the app. To keep the cookies and storage of a web page, add `allow-same-origin` to its `sandbox` and set `app.id` in `app.json`.
@@ -446,7 +446,11 @@ A picture above 4 megapixels uses at most 8 megapixels in the window, so a large
 
 With the default renderer, Linux also reduces a PNG, a WebP or a smaller JPEG from the web or from a file that the person chose, when it has at least twice the pixels of its box along each side. A long page can then show many photos. Linux reads the picture again when the box outgrows the reduced one. [A picture that a module saved](#show-a-picture-that-a-module-saved) follows the same rule, and that section says when Linux keeps every pixel.
 
-When a picture cannot be shown, its `error` action runs once. If the picture exceeds a limit, the action's `string` parameter names that limit. `exact dev linux` prints the same reason, except for the limit that all pictures in a window share.
+When a picture cannot be shown, its `error` action runs once. If the picture exceeds a limit, the action's `string` parameter names that limit. `exact dev linux` prints the same reason, except for the limit that all pictures in a window share. If the file or the reply could not be read, the parameter is `error`.
+
+If a picture needs a token, [declare a source that answers `Image`](../contract.md#show-a-picture-that-needs-a-header). To reuse a thumbnail across launches and token changes, set `host.linux.pictureCache` and install `exact-linux-picture-cache` as in that example. Give the app its own `app.id`.
+
+The cache works only in a plain window whose declared HTTP sources all use GET. For example, `exact check linux` refuses it in an app that also has a POST source, a `contextmenu`, a `transition`, `openURL` or `exactViewport()`. Without `pictureCache`, the resource asks the server again on each launch.
 
 ## Show a picture that a module saved
 
@@ -577,7 +581,7 @@ component App:
 
 ## Signed updates
 
-Place the release operator's [`delivery.json`](../../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates) in the app directory. For the first build, match `domain` to `app.id`, set `target` to `"linux"` and omit `embedded_bundle_id`. Use runtime ABI 1, the current plan format, schema version 1 and empty grants and linked capabilities.
+Place the release operator's [`delivery.json`](../../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates) in the app directory. For the first build, match `domain` to `app.id`, set `target` to `"linux"` and omit `embedded_bundle_id`. Use runtime ABI 1, the current plan format, schema version 1 and empty grants and linked capabilities. A [variant](../../../@main/contract/reference/APP-JSON.md#install-a-development-build-beside-the-app) takes updates only with a file of its own, such as `delivery.dev.json`.
 
 For an ordinary GTK app, run this command from the clone to install the update presenter beside `exact`. The presenter requires `signed-live`, `signed-network` and `orientation` even for next-launch updates, because an update can use more than the first release. The first two enable `signed-updates` automatically.
 
@@ -615,8 +619,42 @@ In `live` mode, the app can check for an update with `deliveryCheck()` and switc
 
 To carry state across live updates, map each transferable root `state` name to a unique, nonblank ID of at most 128 UTF-8 bytes, such as `"slots": { "filter": "filter.v1" }`. Keep the ID stable while the value has the same meaning.
 
+To play [a video](#play-a-video), install the update presenter with `videos` as well:
+
+```sh
+cargo install --locked --profile linux --path host/linux --bin exact-linux-updates --features signed-live,signed-network,orientation,videos
+```
+
+This app plays a clip and then offers the update that it has found:
+
+```contract
+type Release = { staged: bool }
+
+component App:
+  resource release = exactDelivery() as shape Release
+  state watched = false
+  action finish:
+    watched = true
+    deliveryCheck()
+  action again:
+    fastSeek("tour", 0)
+  action update:
+    deliveryActivate()
+  view:
+    column gap=12:
+      video "assets/tour.mp4" id="tour" autoplay=true muted=true ended=finish width=320 height=180
+      if watched:
+        button "Watch again" press=again
+      if release.staged:
+        button "Update now" press=update
+```
+
+Use live mode with `"slots": { "watched": "tour.watched.v1" }`. After the update the videos of the page start from the beginning.
+
+An update brings no video files. It can play each clip that the installed app has, and any `https` address. If an update names a clip that is not installed, the app keeps its release and [`exactDelivery()`](../../../@main/modules/BUILTINS.md#read-the-apps-release) reports `incompatible`. To add or change a clip, install a new build, and give a changed clip a new name so that no update expects the old one. In live mode a video has no `poster`, as the page has no pictures.
+
 An update brings no font files. A live update can use the installed [`font` declarations](../styles.md#bundled-fonts) in other lists of families, and its text has them as soon as it shows. To add a font file, install a new build. A drawing app with other fonts or lists of families shows them at its next start.
 
-Linux updates exclude collections, `app.ts` and `app.ibc`. Ordinary GTK apps must be self-contained Contract apps without a Rust query worker. Live mode requires `exactDelivery()` and allows optional `exactViewport()` reads. The allowed commands are `deliveryCheck()`, `deliveryActivate()`, `setScheme(scheme)` and `setMode(axis, value)`. A live update keeps the scheme, and each [mode](../forma.md) that the new release still declares. Linux drawing apps build their own presenter, keep `"slots": {}` in live mode and can also call `reload()`.
+Linux updates exclude collections, `app.ts` and `app.ibc`. Ordinary GTK apps must be self-contained Contract apps without a Rust query worker. Live mode requires `exactDelivery()` and allows optional `exactViewport()` reads. The allowed commands are `deliveryCheck()`, `deliveryActivate()`, `setScheme(scheme)`, `setMode(axis, value)` and `fastSeek(id, second)`. A live update keeps the scheme, and each [mode](../forma.md) that the new release still declares. Linux drawing apps build their own presenter, keep `"slots": {}` in live mode and can also call `reload()`.
 
 Run `exact check linux` on any computer. On Linux x86-64 with GTK 4, inspect the plan with `exact build linux --release --plan --json`, then run `exact build linux --release`. Save the build's copy of `delivery.json` for [checking and staging updates](../../../@main/toolchain/guides/app.md#check-one-pair-of-updates). It identifies the installed presenter and embedded app.

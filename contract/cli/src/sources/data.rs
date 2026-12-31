@@ -520,18 +520,23 @@ impl Loader<'_, '_> {
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .filter_map(|op| Some((op["name"].as_str()?, op["slice"].as_str().unwrap_or_default())));
-                let streams = d["streams"]
-                    .as_object()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|(k, st)| {
-                        let name = st["name"].as_str().unwrap_or(k.as_str());
-                        Some((name, st["slice"].as_str().unwrap_or_default()))
+                    .filter_map(|op| {
+                        Some((
+                            op["name"].as_str()?,
+                            op["slice"].as_str().unwrap_or_default(),
+                        ))
                     });
-                ops.chain(streams).filter(move |&(_, slice)| {
-                    !d["slices"][slice]["targetRefusals"].is_null()
-                })
+                let streams =
+                    d["streams"]
+                        .as_object()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|(k, st)| {
+                            let name = st["name"].as_str().unwrap_or(k.as_str());
+                            Some((name, st["slice"].as_str().unwrap_or_default()))
+                        });
+                ops.chain(streams)
+                    .filter(move |&(_, slice)| !d["slices"][slice]["targetRefusals"].is_null())
             })
             .map(|(op, _)| op)
             .filter(|op| {
@@ -841,6 +846,7 @@ fn imported(
             } else if !spec.starts_with("exact:")
                 && !spec.starts_with("node:")
                 && spec != exact_js_admit::CONVEX
+                && spec != exact_js_admit::CONVEX_STORAGE
             {
                 let key = (dir.to_path_buf(), spec);
                 if bindings.star {

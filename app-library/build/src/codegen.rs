@@ -843,7 +843,11 @@ fn emit_record(
     )
     .unwrap();
     for idx in 0..fields.len() {
-        writeln!(out, "        let mut __f_{idx} = ::core::option::Option::None;").unwrap();
+        writeln!(
+            out,
+            "        let mut __f_{idx} = ::core::option::Option::None;"
+        )
+        .unwrap();
     }
     writeln!(out, "        reader.object(path, |key, r, p| match key {{").unwrap();
     for (idx, (raw, _, fty, rty, _)) in fields.iter().enumerate() {

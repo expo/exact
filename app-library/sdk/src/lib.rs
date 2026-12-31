@@ -40,7 +40,7 @@ pub use state::State;
 pub use stream::{Bytes, Every, EveryStream, Latest, Stream, TrySendError};
 pub use table::{Table, TableBuilder, TableEditor};
 pub use time::{
-    Elapsed, Instant, Interval, Sleep, interval, now, now_duration, now_ms, sleep, timeout,
+    interval, now, now_duration, now_ms, sleep, timeout, Elapsed, Instant, Interval, Sleep,
 };
 
 use std::fmt;
@@ -171,7 +171,7 @@ macro_rules! export {
 pub mod __private {
     #[cfg(target_arch = "wasm32")]
     pub use crate::runtime::wasm;
-    pub use crate::runtime::{Function, library};
+    pub use crate::runtime::{library, Function};
     pub use crate::stream::{IntoStreamOutcome, StreamPayload};
     pub use crate::table::{AnswerTable, RawKept, RawTable};
     pub use crate::value::{ContractValue, Value};
@@ -196,7 +196,7 @@ pub mod __private {
 
     pub trait App: Default + 'static {
         fn call(self: Rc<Self>, source: &str, args: Vec<Value>, tables: Vec<RawTable>)
-        -> Answering;
+            -> Answering;
     }
 
     #[derive(Default)]

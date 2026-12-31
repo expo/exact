@@ -1,11 +1,11 @@
 //! The records of a batch (LLP 1279.000 D3).
 use crate::{
-    Reply, Request, Table, Timeout,
     service_ops::{
+        decode_service_work, encode_clock_record, encode_package_event, encode_service_reply,
         ClockSample, FileChangeEvent, LifeEvent, PackageEvent, ServiceReply, ServiceWork,
-        StreamKind, decode_service_work, encode_clock_record, encode_package_event,
-        encode_service_reply,
+        StreamKind,
     },
+    Reply, Request, Table, Timeout,
 };
 use exact_library_abi::{self as abi, event, stream_kind, work};
 use exact_plan::Value;

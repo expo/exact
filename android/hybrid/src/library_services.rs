@@ -207,9 +207,8 @@ impl BackgroundBackend for AndroidBackgroundBackend {
 
 /// Hook installed by `app_library_services.rs` to post compiled closures onto Android's main
 /// `Looper` with live `(Application, Activity?, JavaVM, ClassLoader)` handles (LLP 1279 5c).
-pub type AndroidPlatformMainHook = Arc<
-    dyn Fn(MainClosure, Box<dyn FnOnce(Result<(), ServiceError>) + Send>) + Send + Sync,
->;
+pub type AndroidPlatformMainHook =
+    Arc<dyn Fn(MainClosure, Box<dyn FnOnce(Result<(), ServiceError>) + Send>) + Send + Sync>;
 
 /// Android `exact_app::platform::main_thread` backend forwarding closures asynchronously to
 /// Android's main `Handler` without blocking the library's turn thread.

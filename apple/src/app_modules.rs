@@ -304,21 +304,15 @@ fn substitute_views(val: &Value, views: &[Vec<u8>]) -> Value {
         return val.clone();
     }
     match val {
-        Value::Option(Some(inner)) => Value::Option(Some(std::rc::Rc::new(substitute_views(
-            inner, views,
-        )))),
-        Value::List(items) => Value::list(
-            items
-                .iter()
-                .map(|v| substitute_views(v, views))
-                .collect(),
-        ),
-        Value::Record(fields) => Value::record(
-            fields
-                .iter()
-                .map(|v| substitute_views(v, views))
-                .collect(),
-        ),
+        Value::Option(Some(inner)) => {
+            Value::Option(Some(std::rc::Rc::new(substitute_views(inner, views))))
+        }
+        Value::List(items) => {
+            Value::list(items.iter().map(|v| substitute_views(v, views)).collect())
+        }
+        Value::Record(fields) => {
+            Value::record(fields.iter().map(|v| substitute_views(v, views)).collect())
+        }
         other => other.clone(),
     }
 }
@@ -523,7 +517,8 @@ impl Pending<Ticket> {
                                 continue;
                             }
                         };
-                        let target = format!("{}.{}", plan.str(row.package), plan.str(row.declared));
+                        let target =
+                            format!("{}.{}", plan.str(row.package), plan.str(row.declared));
                         self.next += 1;
                         let id = self.next;
                         let stamp = CapabilityInfo {
@@ -572,7 +567,9 @@ impl Pending<Ticket> {
                         }) else {
                             on_event(Err(Some((
                                 "E_UNAVAILABLE".into(),
-                                format!("package event {package}.{event} is not linked in this app"),
+                                format!(
+                                    "package event {package}.{event} is not linked in this app"
+                                ),
                             ))));
                             continue;
                         };
@@ -590,7 +587,8 @@ impl Pending<Ticket> {
                                 continue;
                             }
                         };
-                        let target = format!("{}.{}", plan.str(row.package), plan.str(row.declared));
+                        let target =
+                            format!("{}.{}", plan.str(row.package), plan.str(row.declared));
                         self.next += 1;
                         let id = self.next;
                         let stamp = CapabilityInfo {

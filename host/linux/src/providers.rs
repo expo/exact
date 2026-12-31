@@ -142,10 +142,10 @@ impl Package {
 mod commands;
 #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
 pub(crate) use commands::*;
-#[cfg(feature = "app-code")]
-mod compiled;
 #[cfg(feature = "script-worker")]
 mod arrays;
+#[cfg(feature = "app-code")]
+mod compiled;
 mod later;
 mod library;
 #[cfg(feature = "nearby")]

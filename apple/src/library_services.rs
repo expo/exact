@@ -282,14 +282,8 @@ impl BackgroundBackend for AppleBackgroundBackend {
 
 /// Callback hook installed by Swift (`LibraryServices.swift`) to execute a compiled-code closure
 /// on the UIKit/AppKit main thread with borrowed native window/controller handles (LLP 1279 5c).
-pub type ApplePlatformMainHook = Arc<
-    dyn Fn(
-            MainClosure,
-            Box<dyn FnOnce(Result<(), ServiceError>) + Send>,
-        )
-        + Send
-        + Sync,
->;
+pub type ApplePlatformMainHook =
+    Arc<dyn Fn(MainClosure, Box<dyn FnOnce(Result<(), ServiceError>) + Send>) + Send + Sync>;
 
 /// Apple `exact_app::platform::main_thread` backend forwarding closures asynchronously to the
 /// Swift host's main queue without ever blocking the library's turn thread.

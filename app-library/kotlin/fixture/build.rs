@@ -95,8 +95,16 @@ fn main() {
     fs::create_dir_all(&stubs_cls).unwrap();
     let app_java = stubs_src.join("Application.java");
     let act_java = stubs_src.join("Activity.java");
-    fs::write(&app_java, "package android.app;\npublic class Application {}\n").unwrap();
-    fs::write(&act_java, "package android.app;\npublic class Activity {}\n").unwrap();
+    fs::write(
+        &app_java,
+        "package android.app;\npublic class Application {}\n",
+    )
+    .unwrap();
+    fs::write(
+        &act_java,
+        "package android.app;\npublic class Activity {}\n",
+    )
+    .unwrap();
     let mut javac = Command::new(java_home.join("bin/javac"));
     javac
         .args(["--release", "17", "-d"])
@@ -105,7 +113,11 @@ fn main() {
         .arg(&act_java);
     run(javac, "compile Android handle stubs");
     let mut jar = Command::new(java_home.join("bin/jar"));
-    jar.args(["cf"]).arg(&stubs_jar).arg("-C").arg(&stubs_cls).arg(".");
+    jar.args(["cf"])
+        .arg(&stubs_jar)
+        .arg("-C")
+        .arg(&stubs_cls)
+        .arg(".");
     run(jar, "archive Android handle stubs");
 
     // 1. Compile the `exact.app` JVM library.

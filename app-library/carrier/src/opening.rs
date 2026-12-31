@@ -1,16 +1,16 @@
 use crate::{
-    Activity, AnswerValue, Asked, Failure, Library, Message, Reply, Request, Services, Table,
-    Token, Waker,
     batch::{self, Events, Work},
     service_ops::{
         ServiceError, ServiceOp, ServiceReply, ServiceWork, StreamEvent, StreamKind, StreamSample,
     },
+    Activity, AnswerValue, Asked, Failure, Library, Message, Reply, Request, Services, Table,
+    Token, Waker,
 };
-use exact_library_abi::{Batch, Bytes, pkg_event};
+use exact_library_abi::{pkg_event, Batch, Bytes};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::c_void,
-    sync::{Arc, mpsc::Receiver},
+    sync::{mpsc::Receiver, Arc},
 };
 
 struct Call {

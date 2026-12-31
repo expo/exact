@@ -130,6 +130,8 @@ An app ends when the person closes its window. Set `keepRunning` to hide the win
 
 A hidden window has no taskbar button. Opening the app again shows it, and so does `focus()` without an argument. `exactPage().restores` counts each return. Give the app a button that calls `close()`, which ends it.
 
+An app with `keepRunning` or [an icon in the notification area](#put-an-icon-in-the-notification-area) also starts hidden when the program that starts it asks Windows for a hidden window (`SW_HIDE`). Opening the app again then shows the window. Without `keepRunning`, the window opens by itself if the first frame shows no icon.
+
 The check refuses `hideWindow()` in an app that has neither `keepRunning` nor an icon in the notification area.
 
 ## Cover every display
@@ -183,7 +185,7 @@ The hint waits for 500 ms. Set other delays in `app.json`:
 
 ## Open a menu from a button
 
-Name a `popover="auto"` with `role="menu"` in a button's `popovertarget`:
+For a system menu, give the popover `role="menu"` and name it in the button's `popovertarget`. Here **More** opens a submenu.
 
 ```contract
 component App:
@@ -201,15 +203,40 @@ component App:
       column id="actions" popover="auto" role="menu" position-anchor="--field":
         button "Save" press=save popovertarget="actions" popovertargetaction="hide"
         hr
-        button "Pinned" press=pin popovertarget="actions" popovertargetaction="hide" aria-checked=pinned
+        button "More" popovertarget="more"
+        column id="more" popover="auto" role="menu":
+          button "Pinned" press=pin aria-checked=pinned
       text result
 ```
 
 The menu is the system's own, so it can reach past the window's edge and styles on it or its rows have no effect. Choosing a row runs its `press` once. Escape or a press outside closes the menu and runs nothing. The focus stays on the button, and a screen reader hears whether its menu is open.
 
-The menu opens below the button. To put it below a larger box, as here, give the box an `anchor-name` and use the same `position-anchor` on the menu. If that box is gone, the menu opens at the button. It does not open while all its buttons are hidden, or while neither the box nor the button is in view. An open menu stays where it opened. A literal `position-area`, such as `right` or `block-end span-inline-end`, chooses another side.
+The menu opens below the button. To put it below a larger box, as here, give the box an `anchor-name` and use the same `position-anchor` on the menu. If that box is gone, the menu opens at the button. It does not open while all its buttons are hidden, or while neither the box nor the button is in view. An open menu follows its anchor when the page moves. A literal `position-area`, such as `right` or `block-end span-inline-end`, chooses another side.
 
-The menu holds buttons with a text or an `aria-label`, and `hr` lines. It shows `disabled` and `aria-checked`, and every choice closes it. The check refuses a menu inside a menu, and fields, links, pictures and other text in a menu. Put those in a [`dialog`](../interactions.md#dialogs-menus-and-sheets). An [icon in the notification area](#put-an-icon-in-the-notification-area) needs a menu of its own.
+Point at **More** or select it and press Right or Enter. Left returns to the parent menu. Give **More** the submenu’s literal ID in `popovertarget` and put the `press` on the items inside it. A menu holds buttons with text or an `aria-label`, and `hr` lines. It shows `disabled` and `aria-checked`. Choosing a command closes the whole menu. An [icon in the notification area](#put-an-icon-in-the-notification-area) needs a separate menu with no submenus.
+
+**Open a panel.** For a field, picture or link, leave off `role="menu"`. Here **Choose** opens a panel beside the whole start date row. **Done** closes it and the date stays on the page.
+
+```contract
+component App:
+  state date = ""
+  view:
+    column gap=12:
+      row anchor-name="--field" gap=8:
+        text "Start date"
+        button "Choose" popovertarget="calendar"
+      column id="calendar" popover="auto" position-anchor="--field" width="15rem" gap=8 padding=12:
+        input bind=date aria-label="Date"
+        link "Help" href="https://example.org"
+        button "Done" popovertarget="calendar" popovertargetaction="hide"
+      text date
+```
+
+The panel follows the named box, or the button when you omit `position-anchor`. It flips to the other side if it runs out of room and closes when its anchor leaves view. For a long list or a picture gallery, put a `scroll height="12rem"` inside the panel.
+
+With `popover="auto"`, Escape or a press outside the panel closes it. With `popover="manual"`, both leave it open. **Choose** toggles either kind. If focus is inside the panel when it closes, it returns to **Choose**. If you’re typing in a field elsewhere on the page, focus stays there.
+
+With several panels open, Escape closes the most recent automatic panel. That also closes any panels opened from inside it. A separate manual panel stays open while its anchor remains in view.
 
 ## Add a menu bar
 
@@ -342,6 +369,8 @@ The app needs no installer for this. Its first reminder writes `app.name` and th
 Windows asks for no permission. If the person turns the app's notifications off in **Settings → System → Notifications**, no toast appears and the app is not told. You can also call `scheduleLocal` with `id`, `title` and optional `body`, and `cancelLocal` with `id`, from `app.ts`. `exact test --target windows` shows no toast.
 
 The build compiles the program on your computer, so it needs the tools that [an app's own module](#call-win32) needs.
+
+For a count of unread notes, import `setAppBadge` and `clearAppBadge` from the same package in Contract. Call `setAppBadge(count=12)` to [show the number on the taskbar button](../../@main/modules/PACKAGES.md#show-a-number-on-the-apps-icon). A count of zero or `clearAppBadge()` removes it. These calls use the same grant and need no toast or sender registration.
 
 ## Hear a shortcut in any program
 
@@ -567,12 +596,12 @@ $to.Dispose(); $copy.Dispose()
 | Video | [One bundled MP4](#play-part-of-a-video), playback of a part, loops, `fastSeek`, and the events `play`, `playing`, `pause`, `seeked`, `ended`, `error`, `timeupdate`, `durationchange` and `ratechange` | Remote video, built-in controls and a separate `audio` element |
 | Documents | [`iframe`](#show-an-html-document) with an HTML file of the app, a `data:text/html` source or a [web page](#show-a-web-page), `reload`, `navigate`, `traverseHistory`, `stopLoading`, the [events of a web page](../contract-grammar.md#frames-and-canvases), and [messages](#exchange-messages-with-a-document) between a document's scripts and the app | The events of a web page on a document of the app, except `navigate` with `sandbox=""` |
 | Motion | `translate`, `rotate`, [`scale`](../motion.md#animate-a-change-with-transition), a 2D `transform` list and `transform-origin`. [`transition` and `keyframes`](#move-an-awning) play these, `opacity` and `background-color`. | Transitions and `keyframes` of other properties, `-exact-exit-animation`, 3D transforms, `box-shadow`, `text-shadow` and `filter` |
-| Dialogs | `dialog`, alerts, `showModal(id)`, `close(id)`, [hints](#show-a-hint), and menus of [buttons](#open-a-menu-from-a-button) and [icons](#put-an-icon-in-the-notification-area) | Popovers other than a hint and a menu, and a menu inside a menu |
+| Dialogs | `dialog`, alerts, `showModal(id)`, `close(id)`, [hints](#show-a-hint), [panels, menus and submenus](#open-a-menu-from-a-button), and menus of [icons](#put-an-icon-in-the-notification-area) | Submenus of an icon, and fields, pictures and links inside a system menu |
 | Commands | `copyText`, `openURL`, `saveFile` with text, `setScheme`, [`setLocale`](../contract.md#translated-text), `focus`, `blur`, `scrollIntoView` with an `id` or with [the key of a row](../pitfalls.md#scrolling-to-a-row-does-nothing), `scrollBy`, `close()`, `hideWindow()`, `exitFullscreen()` and [`requestFullscreen()`](../windows.md#show-the-window-full-screen) for the window | `then=` in `scrollIntoView`, `openWindow` and other host commands |
 | Facts | `exactTime()`, `exactViewport()`, `exactPage()` (whose `platform` is `"windows"`), `exactFrames()` (`updates` and `late` are both `0`), `exactGeometry()` for `scroll.visibleKeys` alone, and `exactSurface()` in an app with a Rust `canvas` | `exactDelivery()`, `exactCanvasPerformance()`, `exactSurface()` without a Rust `canvas`, other `exactGeometry()` fields, and `prefersReducedResourceUsage` in `exactViewport()` |
 | Keys | [`keydown`](../interactions.md#keyboard), `aria-keyshortcuts`, [`tabindex`](../accessibility.md#focus), and the arrows in [toolbars and grids](../controls.md#toolbars-and-grids) | `keyup`, `keycapture` |
 | Canvas | A `canvas` whose Rust drawer is listed under [`surfaces`](../../../@main/contract/reference/APP-JSON.md#packages-and-modules) in `app.json`, with `color(…)` arguments, `postMessage`, `message`, `error`, `exactSurface()`, literal `touch-action` (`auto`, `none`, `pan-x` or `pan-y`), `inputmode` (`"text"` or `"none"`), and [saving a PNG](../contract-grammar.md#save-a-picture-of-a-canvas) with `captureScreenshot` and `capture` | A bare `canvas`, a game under `worlds`, `@exact/shader`, a `canvas` in a transformed box or in an app with `"renderer": "uniform"` or `host.windows.pictureCache`, and `captureScreenshot` or `capture` without a Rust surface |
-| Logic | Actions, routes, [TypeScript functions](../typescript.md), which can [send a request](../typescript.md#what-a-function-can-use) in a mutation, and the app's [own Rust](#call-win32), including [GPU canvases](../../../@main/contract/reference/docs/recipes/gpu-module.md). From standard packages, a Contract action can [copy text, HTML or a link](../../../@main/modules/PACKAGES.md#copy-html-or-an-address), [paste text at the selection](../../../@main/modules/PACKAGES.md#exactclipboard) with `readText` and `setRangeText`, follow `clipboardKinds` or call [`writeImage`](../../../@main/modules/PACKAGES.md#copy-a-picture-by-its-address), a button press can call [`readImage`](../../../@main/modules/PACKAGES.md#paste-a-picture), [`scheduleLocal` and `cancelLocal`](#show-a-reminder) show and remove a reminder, and apps can use [`@exact/login-item`](../../../@main/modules/PACKAGES.md#exactlogin-item) and [`@exact/app-icon`](../../../@main/modules/PACKAGES.md#exactapp-icon), whose `setAppIcon` passes the check but always fails. | Native views and other `@exact/` package operations |
+| Logic | Actions, routes, [TypeScript functions](../typescript.md), which can [send a request](../typescript.md#what-a-function-can-use) in a mutation, and the app's [own Rust](#call-win32), including [GPU canvases](../../../@main/contract/reference/docs/recipes/gpu-module.md). From standard packages, a Contract action can [copy text, HTML or a link](../../../@main/modules/PACKAGES.md#copy-html-or-an-address), [paste text at the selection](../../../@main/modules/PACKAGES.md#exactclipboard) with `readText` and `setRangeText`, follow `clipboardKinds` or call [`writeImage`](../../../@main/modules/PACKAGES.md#copy-a-picture-by-its-address), a button press can call [`readImage`](../../../@main/modules/PACKAGES.md#paste-a-picture), [`scheduleLocal` and `cancelLocal`](#show-a-reminder) show and remove a reminder, and Contract actions can set and clear the taskbar count with `setAppBadge` and `clearAppBadge`. Apps can use [`@exact/login-item`](../../../@main/modules/PACKAGES.md#exactlogin-item) and [`@exact/app-icon`](../../../@main/modules/PACKAGES.md#exactapp-icon), whose `setAppIcon` passes the check but always fails. | Native views and other `@exact/` package operations |
 
 ### Move an awning
 
@@ -727,7 +756,7 @@ A network picture downloads when the page mounts it. Its `load` action runs once
 
 The files of an app's package share 16 MiB. A picture above 4 megapixels uses at most 8 megapixels in the window, so a larger box stretches it. A picture that [a module saved](#call-win32) has limits of its own.
 
-When a picture cannot be shown, its place stays empty and its `error` action runs once. The action's `string` parameter names the limit that the picture exceeds, and `exact dev windows` prints the same reason.
+When a picture cannot be shown, its place stays empty and its `error` action runs once. If the picture exceeds a limit in the table, the action's `string` parameter names that limit, and `exact dev windows` prints the same reason. If the reply could not be read, the parameter is `error`.
 
 ```contract
 component App:
@@ -764,7 +793,7 @@ component App:
       iframe src="pages/terms.html" sandbox="" load=loaded width=480 aria-label="Terms of use"
 ```
 
-With `sandbox=""` the document runs no script. It loads nothing from the web, and its links lead only to places in it. To open a link in the browser, [take it with `navigate=`](../contract-grammar.md#frames-and-canvases). The file can have 1 MB, with its styles and with pictures as `data:` addresses. Without a `height`, the `iframe` is as tall as its document. `load` runs once for each document.
+With `sandbox=""` the document runs no script. It loads nothing from the web, and its links lead only to places in it. To open a link in the browser, [take it with `navigate=`](../contract-grammar.md#frames-and-canvases). The action also learns [when a form is sent](../contract-grammar.md#know-when-a-form-in-a-message-is-sent). The file can have 1 MB, with its styles and with pictures as `data:` addresses. Without a `height`, the `iframe` is as tall as its document. `load` runs once for each document.
 
 The check refuses `opacity`, keyframes of it, `padding` and `border-radius` on an `iframe`. Put it in a box that has them. While the pointer is over a document, the mouse wheel scrolls the document and not the page, and an open dialog hides the document behind it.
 
@@ -1002,13 +1031,13 @@ This crate decodes the whole photo. A decoder that can reduce it as it reads can
 
 The same provider can open a photo directly from the server, the package or a file input. Keep the `picture` resource above so the app includes the provider. Add this state and action to the component, then put the images and file input inside its `main`.
 
-```contract
+```text
   state shot = ""
   action picked(files: Picked[]):
     shot = files.at(0)?.path ?? ""
 ```
 
-```contract
+```text
       image "https://photos.example/IMG_0002.heic" width=400 height=300 alt="On the server"
       image "assets/photo.heic" width=40 height=30 alt="In the package"
       input type="file" change=picked aria-label="Open"
@@ -1074,12 +1103,12 @@ The [Windows notes](https://github.com/expo/exact/blob/main/host/windows/README.
 
 Try the app on the oldest computer you support. By default, Windows draws the page with the CPU, so a very large window full of text costs more there.
 
-An app that sets `"renderer": "uniform"` in `app.json` draws its page with Direct3D 11 instead, on the GPU or, when no suitable GPU driver is available, on the CPU. The host still paints text fields and other form controls with the CPU, and `exact check windows` refuses [a canvas or a transformed box](../../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer) in such an app.
+An app that sets `"renderer": "uniform"` in `app.json` draws its page with Direct3D 11 instead, on the GPU or, when no suitable GPU driver is available, on the CPU. The host still paints text fields and other form controls with the CPU, and `exact check windows` refuses [a canvas](../../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer) in such an app.
 
-On the boxes, buttons and text that it draws, the uniform renderer shows these [state styles](../styles.md#states). Each change shows at once:
+On the boxes, buttons and text that it draws, the uniform renderer shows these [state styles](../styles.md#states). A `transition` eases the `background-color`, the `opacity` and the `scale` that they set, and any other change shows at once:
 
-- `:hover` and `:focus-visible` draw `background-color`, `color`, `border-color` and `opacity`, on the element or a named child (`#name:`). `exact check windows` refuses `scale` there. It accepts `box-shadow` and `outline`, but they draw nothing.
-- `:active` draws `background-color`. `exact check windows` refuses `opacity`, `scale`, `color`, `cursor` and `#name:` there.
+- `:hover` and `:focus-visible` draw `background-color`, `color`, `border-color`, `opacity` and `scale`, on the element or a named child (`#name:`). `exact check windows` accepts `box-shadow` and `outline`, but they draw nothing.
+- `:active` draws `background-color`, `opacity` and `scale`. `exact check windows` refuses `color`, `cursor` and `#name:` there.
 - In a Windows contrast theme, the system's colours replace the colours that these states set. Their `opacity` still applies.
 
 The host has been tried on Windows 11 on x64 and Arm. Windows 10 and signed delivery are still being qualified. Windows does not [show a game in an app](index.md#not-there-yet) yet.

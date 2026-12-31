@@ -1,5 +1,6 @@
 mod notebook;
 mod reminders;
+mod videos;
 
 use super::Path;
 
@@ -194,6 +195,17 @@ fn presenter_verification_and_handoff_keep_their_scopes() {
             verify || provider == Origin,
             "{provider:?} with routes"
         );
+    }
+}
+
+#[test]
+fn a_kept_row_requires_presenter_verification() {
+    for (attribute, verify) in [("", false), ("keep-mounted=[4]", true)] {
+        let source = format!(
+            "component App:\n  view:\n    list virtualized=true height=90 {attribute}:\n      for i in range(9) key=i:\n        text `Row ${{i}}` height=20\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(super::plan_needs_verification(&plan), verify, "{attribute}");
     }
 }
 

@@ -5,7 +5,7 @@ impl SwiftHooks {
     pub(crate) fn select_event_fields(&mut self, plan: &exact_plan::Plan, reloadable: bool) {
         let reads = |record, name| reloadable || plan.optional_fields(record).any(|f| f == name);
         let caps = r#"getModifierState("CapsLock")"#;
-        self.press_detail = reloadable || plan.reads_mouse_record();
+        self.press_detail = reloadable || plan.needs_press_detail();
         self.focus_pairs = reloadable || plan.reads_focus_pairs();
         self.custom_controls = reloadable || selection::custom_controls(plan);
         self.control_focus = reloadable || selection::keyboard_controls(plan, false);

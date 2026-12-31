@@ -158,13 +158,12 @@ pub fn check_ios(
     let file = langs[0].0.file_name();
     for (lang, _) in &langs {
         if let Some(req) = capabilities::minimum_os(lang.id(), Host::Ios) {
-            let below = manifest.json.pointer("/host/ios/minimumOS").is_none()
-                || exact_apple_stamp::plist::minimum_os(manifest, Some(req.version)).is_err();
+            let below = exact_apple_stamp::plist::minimum_os(manifest, Some(req.version)).is_err();
             reject_if!(below => req.refusal.into());
         }
     }
     reject_if!(origin => no_collections(file));
-    reject_if!(app.join("delivery.json").exists() => no_delivery(file));
+    reject_if!(contract::delivery_file(app).exists() => no_delivery(file));
     let drawing_only = drawing_only_module(app);
     reject_if!(
         !drawing_only
@@ -428,7 +427,10 @@ impl<'a> Build<'a> {
 #[path = "app_code_tests.rs"]
 mod tests;
 
-fn declared_framework_flags(manifest: &serde_json::Value, target: &str) -> Result<Vec<String>, String> {
+fn declared_framework_flags(
+    manifest: &serde_json::Value,
+    target: &str,
+) -> Result<Vec<String>, String> {
     let pointer = if target.ends_with("-darwin") {
         "/host/macos/frameworks"
     } else {
@@ -442,11 +444,7 @@ fn declared_framework_flags(manifest: &serde_json::Value, target: &str) -> Resul
         let Some(name) = item.as_str() else {
             return Err(format!("{pointer} entries must be framework name strings"));
         };
-        if name.is_empty()
-            || !name
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        {
+        if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
             return Err(format!(
                 "invalid system framework name `{name}` in {pointer}"
             ));

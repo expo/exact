@@ -10,11 +10,11 @@ use exact_js_ibex::IbexAppCarrier;
 use std::sync::Arc;
 #[cfg(exact_live_queries)]
 use std::sync::{
-    Mutex,
     atomic::{AtomicBool, Ordering},
+    Mutex,
 };
 use std::{
-    ffi::{CStr, c_char, c_void},
+    ffi::{c_char, c_void, CStr},
     slice,
     sync::mpsc,
     thread,
@@ -639,7 +639,11 @@ impl Worker {
             let pending = session.modules.as_mut().ok_or("provider host missing")?;
             pending.inbox.push(work);
         }
-        #[cfg(all(feature = "app-modules", exact_app_library, any(test, exact_app_packages)))]
+        #[cfg(all(
+            feature = "app-modules",
+            exact_app_library,
+            any(test, exact_app_packages)
+        ))]
         {
             let compiled_reqs = self.libraries.take_package_requests();
             if !compiled_reqs.is_empty() {

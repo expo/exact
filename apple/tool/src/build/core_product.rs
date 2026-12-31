@@ -202,7 +202,8 @@ impl Selected {
                 return Self::of(&BuildAction::ModuleHost(dir, true))
             }
             BuildAction::ModuleHost(..) | BuildAction::PhoneHost => (Some(Own::DynamicCore), false),
-            BuildAction::LinkPath { core: true, .. }
+            BuildAction::LinkInteractive(_)
+            | BuildAction::LinkPath { core: true, .. }
             | BuildAction::SignPath { .. }
             | BuildAction::LinkSimulatorApp => (Some(Own::Core), false),
             BuildAction::LinkOwn(own) => (Some(*own), false),
@@ -494,6 +495,7 @@ impl Selected {
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_list_selection(plan) {
             reject_if!(!(standalone || origin) || matches!(self.own, Some(Own::Seed | Own::DynamicCore)) => message.into());
             self.config.list_selection = true;
+            self.config.list_primary = plan.has_list_primary();
         }
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_geometry(plan) {
             reject_if!(!(standalone || origin) || matches!(self.own, Some(Own::Seed | Own::DynamicCore)) => message.into());

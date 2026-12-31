@@ -1,11 +1,15 @@
 //! The transitions of a page, sampled for each frame that its window shows (LLP 1271.005 D5).
 use crate::{reads::Host, Sources};
+#[cfg(feature = "uniform")]
+use display::host::motion::Stated;
 use display::{
     host::motion::Motion,
     paint::{Effect, Painted},
 };
 use exact_core_plan::{literal_value, presentation::transition_text, BindingKey};
 use exact_schema::StyleId;
+#[cfg(feature = "uniform")]
+use std::collections::HashMap;
 use std::{
     collections::VecDeque,
     time::{Duration, Instant},
@@ -35,6 +39,8 @@ pub(crate) struct Player {
     /// How long the display shows a frame, in milliseconds.
     frame: f64,
     still: bool,
+    /// The states of elements make something else of a box than when the page was last read.
+    turned: bool,
 }
 
 impl Player {
@@ -45,7 +51,16 @@ impl Player {
             let fixed = || literal_value(plan, &b);
             listed && fixed().is_none_or(|v| transition_text(&v) != Some("none"))
         };
-        if !plan.bindings.iter().any(plays) && !exact_core_plan::uses_motion_results(plan) {
+        // A page rests where its own styles put it, and not where a state does.
+        let states = plan.looks.iter().flat_map(|look| look.bindings.iter());
+        let mut states = states.map(|id| plan.binding(id));
+        let scales = states.any(|b| b.is_style(StyleId::Scale))
+            || plan
+                .bindings
+                .iter()
+                .any(|b| b.is_style(StyleId::PressScale));
+        let plays = scales || plan.bindings.iter().any(plays);
+        if !plays && !exact_core_plan::uses_motion_results(plan) {
             return Ok(None);
         }
         let start = Instant::now();
@@ -60,8 +75,14 @@ impl Player {
             seen: 0,
             frame: 1000. / 60.,
             still: false,
+            turned: false,
         };
         Ok(Motion::of(plan, |_| Ok(()))?.map(|motion| Box::new(player(motion))))
+    }
+
+    /// Whether nothing plays, nor will without something new.
+    pub fn rests(&self) -> bool {
+        self.change.is_none()
     }
 
     pub fn effect(&self, node: u32) -> Effect {
@@ -88,6 +109,15 @@ impl Player {
     /// The page itself moved its targets, so no earlier press counts.
     pub fn forget(&mut self) {
         self.earlier.clear();
+    }
+
+    /// What the states of elements make of each box from now on. A transition can go there.
+    #[cfg(feature = "uniform")]
+    pub fn turn(&mut self, stated: HashMap<u32, Stated>) {
+        if self.motion.stated != stated {
+            self.motion.stated = stated;
+            self.turned = true;
+        }
     }
 
     fn still(&mut self, still: bool) {
@@ -119,7 +149,8 @@ impl Player {
     ) -> Result<bool, String> {
         let now = (self.clock)().max(self.at);
         let due = timed && self.next().is_some_and(|at| at <= now);
-        if !due && !host.stale() {
+        let turned = std::mem::take(&mut self.turned);
+        if !due && !turned && !host.stale() {
             return Ok(false);
         }
         self.at = now;

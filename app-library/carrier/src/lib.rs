@@ -10,18 +10,18 @@ mod table;
 pub use exact_library_abi as abi;
 use exact_plan::Value;
 pub use service_ops::{
-    BgReply, BgRequest, ClockSample, FileChangeEvent, FileReply, FileRequest, LifeEvent,
-    LifeTaskReply, MainClosure, PackageCallRequest, PackageEvent, PackageReply,
-    PackageSubscribeRequest, SecretOptionsWire, SecretReply, SecretRequest, ServiceError,
-    ServiceOp, ServiceReply, StreamEvent, StreamKind, StreamSample, refuse_unsupported_service,
+    refuse_unsupported_service, BgReply, BgRequest, ClockSample, FileChangeEvent, FileReply,
+    FileRequest, LifeEvent, LifeTaskReply, MainClosure, PackageCallRequest, PackageEvent,
+    PackageReply, PackageSubscribeRequest, SecretOptionsWire, SecretReply, SecretRequest,
+    ServiceError, ServiceOp, ServiceReply, StreamEvent, StreamKind, StreamSample,
 };
 use std::{
     ffi::c_void,
     fmt,
     sync::{
-        Arc,
         atomic::{AtomicU64, AtomicUsize, Ordering},
-        mpsc::{Sender, channel},
+        mpsc::{channel, Sender},
+        Arc,
     },
     thread::JoinHandle,
 };

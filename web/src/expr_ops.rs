@@ -42,8 +42,9 @@ pub(super) fn lower_ops(
     let check = std::cell::Cell::new(0..0);
     let mut joins: Vec<Join> = vec![];
     let mut found_at = None;
+    let mut indexed = None;
     // Open callbacks remember the caller's stack and the start of their statements.
-    let mut callbacks: Vec<(usize, Slots, String, usize, bool)> = vec![];
+    let mut callbacks: Vec<(usize, Slots, String, usize, Option<usize>)> = vec![];
     // Deciding whether a page needs transactions can itself lower a derive
     // that calls this pure body.
     let transactional = scope.turns || scope.fn_arity == 0 && transactional(plan);
@@ -121,12 +122,15 @@ pub(super) fn lower_ops(
         }
         Ok(value)
     };
+    let remember_check = |start, end| {
+        if !scope.page && scope.budget.is_none() {
+            check.set(start..end);
+        }
+    };
     let checked = |value: &mut Entry, out: &mut String| {
         let start = out.len();
         save(value, out);
-        if !scope.page && scope.budget.is_none() {
-            check.set(start..out.len());
-        }
+        remember_check(start, out.len());
     };
     let prove_id_text = scope.proof_kind == Some(analysis::ProofKind::IdText)
         || ops.iter().any(|i| crate::commands::dialog_command(plan, i));
@@ -135,7 +139,7 @@ pub(super) fn lower_ops(
     let mut remaining = ops.iter().enumerate().peekable();
     'ops: while let Some((at, i)) = remaining.next() {
         scope.spend(stack.last().map_or(0, |e| e.js.len()))?;
-        let mut close_branches = || -> Checked<()> {
+        let mut close_branches = || -> Checked<bool> {
             loop {
                 if joins
                     .last()
@@ -190,25 +194,37 @@ pub(super) fn lower_ops(
                                 yes.js.clone()
                             } else if staged {
                                 let mut names = String::new();
-                                for (out, result, tail) in [
-                                    (&mut yes_statements, &mut yes.js, join.check),
-                                    (&mut no_statements, &mut no.js, no_check),
-                                ] {
+                                let mut peel = |out: &mut String, result: &mut String, tail| {
                                     checked_arm(out, result, join.prefix, tail, &mut names);
+                                };
+                                peel(&mut yes_statements, &mut yes.js, join.check);
+                                if condition.subject.is_some()
+                                    || yes_statements.is_empty()
+                                    || yes_statements != no_statements
+                                {
+                                    peel(&mut no_statements, &mut no.js, no_check);
                                 }
                                 // A name beyond the shorter arm's range is free in that
                                 // arm. Let it write directly to the longer arm's result.
                                 let result = if join.used > no_used { &yes } else { &no };
-                                let name = if temporary_id(&result.js)
-                                    .is_some_and(|id| id >= join.used.min(no_used))
-                                {
-                                    result.js.clone()
-                                } else {
-                                    temporary()
-                                };
+                                let common = condition.subject.is_none()
+                                    && !yes_statements.is_empty()
+                                    && yes_statements == no_statements;
+                                let name = temporary_id(&result.js)
+                                    .filter(|&id| !common && id >= join.used.min(no_used))
+                                    .map_or_else(temporary, |_| result.js.clone());
                                 if yes_statements.is_empty() && no_statements.is_empty() {
                                     let value = condition.select(&yes.js, &no.js);
                                     statements.push_str(&format!("var {names}{name}={value};"));
+                                    remember_check(join.prefix, statements.len());
+                                    emit_branch = false;
+                                } else if common {
+                                    // Save the decision before the shared checks. The result
+                                    // needs a fresh name so the checks cannot overwrite it.
+                                    statements.push_str(&format!(
+                                        "var {names}{name}={};{yes_statements}{name}={name}?{}:{};",
+                                        condition.js, yes.js, no.js
+                                    ));
                                     emit_branch = false;
                                 } else {
                                     if !names.is_empty() {
@@ -271,7 +287,9 @@ pub(super) fn lower_ops(
                     }
                 } else if callbacks.last().is_some_and(|c| c.0 == i.pc) {
                     check.take(); // A callback owns its own checks.
-                    let (_, caller, call, start, filter) = callbacks.pop().unwrap();
+                    let (_, caller, call, start, predicate) = callbacks.pop().unwrap();
+                    let filter = predicate.is_some();
+                    let end = at;
                     let body = pop(&mut stack)?;
                     let at = locals.len() - 2;
                     reject_if(!stack.is_empty(), "callback result")?;
@@ -283,6 +301,29 @@ pub(super) fn lower_ops(
                     let simple = !scope.page
                         && statements.len() == start
                         && !(ordered && call.starts_with("$range("));
+                    // The outer scan owns these locals. Keep them inside its
+                    // branch so repeated branches can still share a function.
+                    let reads = (action && callbacks.is_empty() && !callback_reads.is_empty())
+                        .then(|| {
+                            let names = std::mem::take(&mut callback_reads);
+                            names.into_iter().collect::<Vec<_>>().join(",")
+                        });
+                    // A different branch can supply the list or the count at a join.
+                    if let (Some(from), Some(test)) = (predicate, ops.get(end + 2)) {
+                        if simple
+                            && joins.last().is_none_or(|j| j.end > test.pc)
+                            && callbacks.last().is_none_or(|c| c.0 > test.pc)
+                        {
+                            let range = from..end;
+                            let reads = reads.as_deref();
+                            if let Some(hit) = printer::filtered_count(
+                                plan, ops, range, &call, at, &body.js, reads,
+                            ) {
+                                stack.push(hit);
+                                return Ok(true);
+                            }
+                        }
+                    }
                     let value = if simple {
                         body.js
                     } else {
@@ -290,13 +331,7 @@ pub(super) fn lower_ops(
                         format!("{{{effects}return {};}}", body.js)
                     };
                     let mut callback = format!("(a{at},a{})=>{value}", at + 1);
-                    if action && callbacks.is_empty() && !callback_reads.is_empty() {
-                        // The outer scan owns these locals. Keep them inside its
-                        // branch so repeated branches can still share a function.
-                        let names = std::mem::take(&mut callback_reads)
-                            .into_iter()
-                            .collect::<Vec<_>>()
-                            .join(",");
+                    if let Some(names) = reads {
                         callback = format!("(({names})=>{callback})()");
                     }
                     let call = format!("{call}{callback})");
@@ -311,11 +346,14 @@ pub(super) fn lower_ops(
                     }
                     stack.push(result);
                 } else {
-                    return Ok(());
+                    return Ok(false);
                 }
             }
         };
-        close_branches()?;
+        if close_branches()? {
+            remaining.nth(1); // The predicate consumed the length, limit and comparison.
+            continue;
+        }
         // An inline wrapper can start at the same instruction as its first call.
         while let Some(shared) = fns::Call::at(plan, &mut calls, i.pc) {
             if let Some((mut value, refuses)) =
@@ -397,7 +435,7 @@ pub(super) fn lower_ops(
                     let local = locals.pop().ok_or("resource local")?;
                     if let Some((argument, start)) = local.binding {
                         if let Some(body) = stack.last_mut() {
-                            body.js = format!("(({})=>{})({argument})", local.js, body.js);
+                            body.js = printer::bind(plan, &local.js, &argument, &body.js);
                             body.const_literal = false;
                         } else {
                             let body = statements.split_off(start);
@@ -489,6 +527,20 @@ pub(super) fn lower_ops(
                 }
                 Opcode::Map | Opcode::Filter => {
                     let source = pop(&mut stack)?;
+                    // Neither search can consume a lookup outside its own arm or callback.
+                    let boundary = joins
+                        .last()
+                        .map_or(usize::MAX, |j| j.end)
+                        .min(callbacks.last().map_or(usize::MAX, |c| c.0));
+                    if !counted && !plan.facts.development && scope.budget.is_none() {
+                        if let Some(index) =
+                            printer::column_index(&ops[at..], locals.len(), boundary)
+                        {
+                            indexed = Some(index);
+                            remaining.nth(1);
+                            return Ok(Some(source));
+                        }
+                    }
                     if let Some(slot) = printer::selection_slot(
                         plan,
                         code,
@@ -541,13 +593,9 @@ pub(super) fn lower_ops(
                         Helper::ListSteps.require(plan);
                         format!("$each({list},{},", i.op == Opcode::Filter)
                     } else if i.op == Opcode::Filter {
-                        // A join can supply a different list to the same first().
-                        let end = id as usize;
-                        if !joins.last().is_some_and(|j| j.end == end)
-                            && !callbacks.last().is_some_and(|c| c.0 == end)
-                            && printer::find_first(plan, &ops[at + 1..], end)
-                        {
-                            found_at = Some(end);
+                        found_at = printer::find_first(plan, &ops[at + 1..], id as usize)
+                            .filter(|&pc| pc < boundary);
+                        if found_at.is_some() {
                             format!("{list}.find(")
                         } else {
                             format!("{list}.filter(")
@@ -563,6 +611,7 @@ pub(super) fn lower_ops(
                     } else {
                         format!("{list}.map(")
                     };
+                    let predicate = (i.op == Opcode::Filter).then_some(at + 1);
                     let at = locals.len();
                     locals.push(Entry {
                         style_type: source.style_type,
@@ -578,7 +627,7 @@ pub(super) fn lower_ops(
                         std::mem::take(&mut stack),
                         call,
                         statements.len(),
-                        i.op == Opcode::Filter,
+                        predicate,
                     ));
                     None
                 }
@@ -708,32 +757,8 @@ pub(super) fn lower_ops(
                         projected_record = true;
                         return Ok(Some(field));
                     }
-                    let items: Vec<_> = values.iter().map(|v| v.js.as_str()).collect();
-                    let raw_js = format!("[{}]", items.join(","));
-                    let is_const = !scope.page
-                        && values.iter().all(|v| v.const_literal)
-                        && fns::is_closed_const_literal(&raw_js);
-                    let const_bounded = is_const && printer::bounded_const_literal(&raw_js);
-                    let mut js = fns::shared_list(plan, scope, ops, at, raw_js);
-                    if is_const && js.len() >= 48 && fns::shares(scope) {
-                        js = fns::intern_const_table(plan, &js);
-                    } else if i.op == Opcode::Record
-                        && n >= 6
-                        && !is_const
-                        && !fns::is_analysis(scope)
-                    {
-                        if let Some(update) = printer::record_update(plan, &values, js.len()) {
-                            js = update;
-                        }
-                    }
-                    let mut list = entry(js, false);
-                    list.const_literal = is_const && !list.js.starts_with("$list");
-                    list.style_type = values.iter().find_map(|v| v.style_type);
-                    list.empty = i.op == Opcode::List && n == 0;
-                    list.picture = values.iter().find_map(|v| {
-                        let text = v.value.as_ref()?.as_str()?;
-                        text.starts_with('#').then(|| text.to_owned())
-                    });
+                    let (mut list, const_bounded) =
+                        printer::collection(plan, scope, ops, at, &values);
                     if scope.page && n > 0 {
                         list.js = format!("pageValue({})", list.js);
                         save(&mut list, &mut statements);
@@ -846,7 +871,10 @@ pub(super) fn lower_ops(
                     let Some((Some(name), _, failure, _)) = frame else {
                         return Err(unlowered());
                     };
-                    let js = if (scope.flat || scope.shift > 0 || id > 0)
+                    let js = if (scope.flat
+                        || scope.shift > 0
+                        || id > 0
+                        || scope.derive_callees.is_some())
                         && scope.uses_route_frames(plan)
                     {
                         format!("items[{}]", scope.frame_offset(plan, i.args[0]))
@@ -947,21 +975,21 @@ pub(super) fn lower_ops(
                                 alternatives::concat(&args[0], &args[1]),
                             );
                         }
-                        if ordered
-                            && value
-                                .text_bound
-                                .is_none_or(|b| b > exact_plan::strings::MAX_STRING)
-                        {
+                        let limit = exact_plan::strings::MAX_STRING;
+                        if ordered && value.text_bound.is_none_or(|b| b > limit) {
                             Helper::CheckedConcat.require(plan);
                             *traps = true;
                             value.value = None;
                             value.js = checked_concat(&args[0].js, &args[1].js);
                             value.const_literal = false;
-                            // An immediate store evaluates its input once, at this point in the turn.
-                            if !ops
-                                .get(at + 1)
-                                .is_some_and(|next| next.op == Opcode::StoreSlot)
-                            {
+                            if !consumes_concat(
+                                &ops[at + 1..],
+                                &args,
+                                scope,
+                                calls.first().map(|c| c.start),
+                                joins.last().map(|j| j.end),
+                                callbacks.last().map(|c| c.0),
+                            ) {
                                 checked(&mut value, &mut statements);
                             }
                         }
@@ -1007,7 +1035,20 @@ pub(super) fn lower_ops(
                     }
                     Some(value)
                 }
+                Opcode::Call if indexed.is_some_and(|(pc, _)| pc == i.pc) => {
+                    let (_, field) = indexed.take().unwrap();
+                    let key = pop(&mut stack)?.js;
+                    let rows = pop(&mut stack)?.js;
+                    let mut index = printer::search_field(&rows, field, &key);
+                    if ordered {
+                        checked(&mut index, &mut statements);
+                    }
+                    Some(index)
+                }
                 Opcode::Call if found_at == Some(i.pc) => {
+                    if id == Stdlib::At as u32 {
+                        pop(&mut stack)?;
+                    }
                     let value = pop(&mut stack)?;
                     Some(Entry {
                         option: true,
@@ -1379,7 +1420,11 @@ pub(super) fn lower_ops(
                     && !matches!(ops, [_, ret] if ret.op == Opcode::Return)
                     && crate::derive::read_may_refuse(plan, id)
                 {
-                    if action && callbacks.is_empty() && crate::derive::share_checked_read(plan, id)
+                    let reader =
+                        scope.pending_derives.is_some() && !scope.page && scope.budget.is_none();
+                    if (action || reader)
+                        && callbacks.is_empty()
+                        && crate::derive::share_checked_read(plan, id)
                     {
                         if let Some((_, name)) = reads.get(&id).filter(|(end, _)| i.pc < *end) {
                             value.js.clone_from(name);

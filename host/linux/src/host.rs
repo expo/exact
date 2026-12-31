@@ -101,28 +101,11 @@ pub use window::turn;
 #[cfg(any(feature = "desktop", feature = "frames"))]
 pub(crate) use window::WindowFacts;
 
+#[cfg(feature = "slider")]
+pub use calls::SliderValue;
 #[cfg(feature = "pointer-events")]
 pub use mouse::{Button, DRAG};
 pub use pointer::TOUCH_SLOP;
-
-/// Committed form state and the increments used by the keyboard.
-#[cfg(feature = "slider")]
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SliderValue {
-    pub value: f64,
-    pub min: f64,
-    pub max: f64,
-    pub small_change: f64,
-    pub large_change: f64,
-}
-
-#[cfg(feature = "slider")]
-impl SliderValue {
-    /// Core snaps accepted values to the step.
-    pub fn accepts(self, value: f64) -> bool {
-        value.is_finite() && (self.min..=self.max).contains(&value)
-    }
-}
 
 /// What a press asks another application to open.
 #[cfg(feature = "web-links")]
@@ -753,6 +736,15 @@ impl<
                 }
             }
             let called = !calls.is_empty();
+            // No display of this host has a motion sensor.
+            #[cfg(feature = "motion-answer")]
+            let called = {
+                let asked = self.engine.motion_target().is_some();
+                while self.engine.motion_target().is_some() {
+                    self.engine.answer_motion(Some(false));
+                }
+                asked || called
+            };
             #[cfg(feature = "event-streams")]
             let called = self.run_streams() || called;
             #[cfg(all(feature = "clipboard", feature = "clipboard-read"))]
@@ -826,8 +818,12 @@ impl<
                     Mail::Compiled(mail) => self.deliver_compiled(mail),
                     #[cfg(feature = "services")]
                     Mail::Sent(call, line) => self.publish(call, &line),
+                    #[cfg(all(feature = "services", feature = "script-worker"))]
+                    Mail::Read(call, read) => self.show_read(call, read),
                     #[cfg(all(test, not(feature = "services")))]
                     Mail::Sent(call, line) => drop((call, line)),
+                    #[cfg(all(test, not(feature = "services"), feature = "script-worker"))]
+                    Mail::Read(..) => {}
                     Mail::Fetched(capability, reply) => self.deliver_fetch(capability, reply),
                     #[cfg(any(feature = "queries", feature = "linked-queries"))]
                     Mail::Reread => {

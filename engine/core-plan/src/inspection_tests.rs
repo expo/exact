@@ -570,3 +570,91 @@ fn a_fixed_product_names_the_reader_that_a_closed_paint_lacks() {
     let missing = links.admit(&plan).unwrap().missing;
     assert_eq!(missing.get("style.value-unlinked"), Some(&1), "{missing:?}");
 }
+
+#[test]
+fn a_percent_knee_is_found_without_a_handler_and_in_text_that_the_app_puts_together() {
+    for (gesture, found) in [
+        (r#""swipe(both, knee=25%, commit=200)""#, true),
+        (
+            r#""tap(taps=2); swipe(left, resistance=0.4, knee = 25%)""#,
+            true,
+        ),
+        (r#"(n > 1 ? "swipe(both, knee=25%)" : "swipe(both)")"#, true),
+        ("`swipe(both, knee=${n}%)`", true),
+        (r#""swipe(both, knee=64)""#, false),
+        (r#""pan""#, false),
+    ] {
+        let source = format!(
+            "component App:\n  state n = 0\n  action more:\n    n = n + 1\n  view:\n    column width=\"50%\" gesture={gesture}:\n      button \"25% off, knee\" press=more\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let found_there = crate::presentation::percent_knees(&plan);
+        assert_eq!(found_there, found, "{gesture}");
+    }
+}
+
+#[test]
+fn a_swipe_is_found_among_the_clauses_of_a_gesture() {
+    use crate::presentation::appkit_clauses;
+    assert_eq!(appkit_clauses("long-press"), (false, false, true));
+    assert_eq!(
+        appkit_clauses("long-press(duration=0.2); pan; sequence(0, 1)"),
+        (false, true, true)
+    );
+    for (spec, swipe, pan) in [
+        ("swipe(both, knee=64)", true, false),
+        ("tap(taps=2); swipe(left); exclusive(0, 1)", true, false),
+        ("tap(taps=2);swipe(left)", true, false),
+        ("tap(taps=2), swipe(left)", true, false),
+        ("tap(taps=2), pan(x)", false, true),
+        ("swipe(right); pan(y)", true, true),
+        ("pan", false, true),
+        ("detents(translate, 0, 300)", false, false),
+        ("", false, false),
+    ] {
+        assert_eq!(appkit_clauses(spec), (swipe, pan, false), "{spec}");
+    }
+}
+
+#[cfg(not(any(exact_core_no_std, exact_core_product)))]
+#[test]
+fn modal_targets_follow_literal_values_across_admission() {
+    let mut links = DYNAMIC.in_column(StyleColumn::Ios);
+    links.native = Some(&native_tables::NativeTables::UIKIT_TEST);
+    for (target, reports) in [
+        (r#""menu""#, 1),
+        (r#""alias""#, 1),
+        (r#""sheet""#, 0),
+        (r#"on ? "sheet" : "menu""#, 0),
+    ] {
+        let app = format!(
+            r#"component App
+  state on = true
+  action open
+    showModal({target})
+  view
+    column
+      button "Open" press=open
+      column id="menu" popover="auto"
+        text "Menu"
+      dialog id="sheet" aria-label="Sheet"
+        text "Sheet"
+"#
+        );
+        let mut plan = contract::compile(&app).unwrap();
+        // Give the call and the node different string IDs for the same name.
+        if let Some(id) = plan.strings.iter().position(|s| s == "alias") {
+            plan.strings.set(id, "menu");
+        }
+        let report = links.admit(&plan).unwrap();
+        assert_eq!(
+            report
+                .missing
+                .get("command.showModal.target")
+                .copied()
+                .unwrap_or(0),
+            reports,
+            "{target}"
+        );
+    }
+}

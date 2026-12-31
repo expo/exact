@@ -2,7 +2,7 @@
 
 An app's `app.rs` holds Rust functions that Contract calls by name, as it calls the functions of [`app.ts`](typescript.md). Exact compiles the file to machine code for a Mac, an iPhone, an Apple Watch, widgets, Android, Linux and Windows, and to WebAssembly on the web. An app with `app.rs` and no `app.ts` contains no JavaScript engine.
 
-Use it when you want Rust's speed, its types or its crates, or when Rust is the language you prefer. An app can combine `app.rs` with `app.ts` and other compiled languages such as [`app.c`](c.md), [`app.cpp`](cpp.md), [`app.zig`](zig.md), [`app.lsr`](laser-s.md), and [`app.blood`](blood.md); each source or direct function lives in one file.
+Use it when you want Rust's speed, its types or its crates, or when Rust is the language you prefer. An app can combine `app.rs` with `app.ts` and other compiled languages such as [`app.c`](c.md), [`app.cpp`](cpp.md), [`app.zig`](zig.md), [`app.lsr`](laser-s.md), [`app.blood`](blood.md), [`app.swift`](swift.md), and [`app.kt`](kotlin.md); each source or direct function lives in one file.
 
 `app.rs` changes only with a new release of the app. If a function has to change in an [update over the air](../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates), write that function in `app.ts`.
 
@@ -428,6 +428,163 @@ background::request("sync", &RequestSpec::default()).await?;
 - **Web:** refused at build time because browsers do not relaunch closed pages for background code.
 - **Checks:** `exact check` refuses missing `"background.sync"` grants and missing `background_tasks` declarations on iOS and Android before a build starts.
 - **Tests:** `exact test` opens a fresh headless library instance and invokes the declared source whenever `clock +N` crosses a scheduled task's due time.
+
+## Call device packages
+
+Every non-activation operation and event stream of a shipped device package in `modules/packages` is callable concurrently from `app.rs` through the generated `exact_packages` crate. Declare the packages and any required grants in `app.json`; Exact generates bindings only for packages the app uses (zero code for unused packages).
+
+```json app.json
+{
+  "packages": ["@exact/device", "@exact/location"],
+  "grants": ["location.when-in-use"]
+}
+```
+
+```rust
+use exact_app::{join, Error};
+
+let (info, net) = join!(
+    exact_packages::device::get_info(),
+    exact_packages::device::get_network(),
+);
+let info = info?;
+let net = net?;
+
+let mut changes = exact_packages::device::network_changes();
+if let Some(next) = changes.next().await {
+    let state = next?;
+    let _ = state.connection;
+}
+// Dropping `changes` unsubscribes on the host.
+```
+
+- **One host implementation:** Calls run through the same host providers, permission prompts, grants, and platform refusals as `app.ts`, without linking the JavaScript engine.
+- **Activation-only operations:** Operations that require a live button press (such as opening a picker or writing clipboard text on native hosts) stay in Contract actions.
+- **Tests:** `exact test` and `exact test web` answer package calls and event streams with the same test doubles as `app.ts`.
+
+## Use the platform's own handles
+
+For system APIs that no Exact package wraps, `exact_app::platform::main_thread(|platform| ..).await?` runs a closure on the host's main UI thread and lends borrowed native handles for the duration of that closure:
+
+| Host | Borrowed handles on `Platform<'_>` |
+| --- | --- |
+| iOS | `ios_window_scene()` (`UIWindowScene`), `ios_window()` (`UIWindow`), `ios_view_controller()` (`UIViewController`) |
+| macOS | `macos_window()` (`NSWindow`) |
+| Android | `android_application()` (`Application`), `android_activity()` (current `Activity?`), `java_vm()` (`JavaVM`), `class_loader()` (`ClassLoader`) |
+| Windows | `windows_hwnd()` (`HWND`) |
+| Linux | `linux_gtk_window()` (`GtkWindow`) |
+| Web | Refused at build time (no native UI handles) |
+
+Because `Platform<'_>` carries an invariant closure lifetime, the compiler rejects any attempt to move a handle out of the closure where a screen or Activity could be destroyed. Pair it with `objc2`, `jni`, or `windows` in a sibling `Cargo.toml`, and declare any extra system frameworks, permissions, `Info.plist` keys, or Android manifest entries in `app.json`:
+
+```json app.json
+{
+  "apple": {
+    "permissions": {
+      "NSPhotoLibraryAddUsageDescription": "Save shared items."
+    }
+  },
+  "android": {
+    "permissions": ["android.permission.VIBRATE"]
+  },
+  "host": {
+    "ios": {
+      "frameworks": ["UIKit", "CoreMotion"],
+      "infoPlist": { "MyFeatureFlag": "enabled" }
+    },
+    "android": {
+      "metadata": { "com.example.feature": "enabled" }
+    }
+  }
+}
+```
+
+```rust
+use exact_app::{platform, Error};
+
+let battery: f32 = platform::main_thread(|p| {
+    #[cfg(target_os = "ios")]
+    {
+        use objc2::MainThreadMarker;
+        use objc2_ui_kit::UIDevice;
+        let mtm = unsafe { MainThreadMarker::new_unchecked() };
+        let dev = UIDevice::currentDevice(mtm);
+        dev.setBatteryMonitoringEnabled(true);
+        let _vc = p.ios_view_controller();
+        dev.batteryLevel()
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = p.kind();
+        -1.0
+    }
+})
+.await?;
+```
+
+## Stream values to a screen
+
+A Contract resource can be answered as a live stream from any thread by adding a trailing `Stream<T>` (latest-value) or `EveryStream<T>` (lossless, backpressured) parameter to its `async fn`:
+
+```rust
+use exact_app::{Bytes, Error, EveryStream, Stream, Table, TableBuilder};
+use exact_types::{Price, Row};
+
+impl App {
+    async fn prices(&self, out: Stream<Price>) -> Result<(), Error> {
+        let tx = out.clone();
+        std::thread::spawn(move || {
+            let _ = tx.push(Price { amount: 42.5, currency: "USD".into() });
+            tx.close();
+        });
+        Ok(())
+    }
+
+    async fn ticks(&self, out: EveryStream<f64>) -> Result<(), Error> {
+        for i in 1..=10 {
+            out.send(i as f64).await?;
+        }
+        out.close();
+        Ok(())
+    }
+
+    async fn rows(&self, out: Stream<Table<Row>>) -> Result<(), Error> {
+        let mut b = TableBuilder::<Row>::new();
+        b.push(&Row { id: 1.0, label: "live".into() });
+        out.send(b.finish()).await?;
+        out.close();
+        Ok(())
+    }
+
+    async fn raw(&self, out: Stream<Bytes>) -> Result<(), Error> {
+        out.send(Bytes::from(&b"zero-copy payload"[..])).await?;
+        out.close();
+        Ok(())
+    }
+}
+```
+
+- **`Stream<T>` (`latest-value`):** Never holds the producer back. `out.push(value)` overwrites any undelivered sample in place from any thread, and Exact commits the newest value at most once per display frame.
+- **`EveryStream<T>` (`every-value`):** Delivers every sample in order, holding the producer back when the bounded credit window fills until the screen drains it.
+- **Zero-copy payloads:** `Stream<Table<Row>>` and `Stream<Bytes>` cross to Exact by borrowed handle without copying on native hosts (and copy once out of WebAssembly linear memory on the web).
+
+## Wake your own resources
+
+Call `exact_app::refresh("sourceName")` to re-run one resource owned by this library, `exact_app::refresh_all()` to re-run every resource it owns, or clone `exact_app::refresher()` (`Send + Sync`) to trigger a refresh from a background thread on every host and the web:
+
+```rust
+use exact_app::{refresh, refresh_all, refresher};
+
+refresh("prices");
+refresh_all();
+
+let handle = refresher();
+std::thread::spawn(move || {
+    handle.refresh("prices");
+});
+```
+
+Requests naming a source owned by another library or by `app.ts` are ignored.
 
 ## Report a failure
 

@@ -342,7 +342,9 @@ impl Presentation {
                 return None;
             };
             match &first {
-                Some(base) => (base.compatible(&list) && (choices || base == &list)).then_some(()),
+                Some(base) => (base.compatible(&list)
+                    && (choices || base.layer().eq(list.layer())))
+                .then_some(()),
                 None => {
                     first = Some(list);
                     Some(())
@@ -592,9 +594,6 @@ pub(crate) fn transition_supported(
 ) -> bool {
     let mut policy = Presentation::default();
     let valid = if binding.id == StyleId::Transition as u16 {
-        if names(plan, binding, |p| p == Property::Visibility) {
-            return false;
-        }
         policy.css(plan, binding, parse, host != AdmissionHost::AppKit)
     } else {
         policy.style(plan, binding, None)
@@ -831,15 +830,11 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
         }
         let mut row = Presentation::default();
         let mut transition = None;
-        if uikit || host == AdmissionHost::AppKit {
-            if let Some(scale) = template_scale(plan, &node) {
-                row.grouped_edges = scale << 14;
-            }
-        }
-        if uikit && list_symbol(plan, &node) {
-            row.grouped_edges = 8;
-        }
+        let mut scale = None;
         for b in node_bindings(plan, &node) {
+            if (uikit || host == AdmissionHost::AppKit) && b.is_prop(PropId::SemanticTag) {
+                scale = b.direct_text(plan).and_then(crate::sites::report_scale);
+            }
             if (uikit || host == AdmissionHost::AppKit)
                 && b.is_prop(PropId::ListStyle)
                 && (b.direct_text(plan) == Some("sidebar")
@@ -926,6 +921,11 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
                     row.photo = photo;
                 }
             }
+        }
+        if uikit && list_symbol(plan, &node) {
+            row.grouped_edges |= 8;
+        } else if let Some(scale) = scale {
+            row.grouped_edges |= scale << 14;
         }
         // Only a `scroll` that zooms tells `manipulation` from `auto`.
         if row.touch == 32 && !node_bindings(plan, &node).any(|b| b.is_prop(PropId::MaxZoom)) {
