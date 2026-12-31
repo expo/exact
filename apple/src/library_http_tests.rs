@@ -380,6 +380,9 @@ pub(super) fn collect_hop(
 
 #[test]
 fn live_url_session_pool_verifies_reuse_redirects_writes_and_timeouts() {
+    let _alone = crate::MANY_CONNECTIONS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let hooks = load_swift_hooks();
     verify_pooled_200_concurrent_and_large_reply(&hooks);
     verify_redirects_and_write_at_most_once(&hooks);

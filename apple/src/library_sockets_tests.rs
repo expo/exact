@@ -390,6 +390,9 @@ fn start_ws_server() -> (u16, Arc<AtomicBool>, std::thread::JoinHandle<()>) {
 #[test]
 fn live_url_session_websockets_verify_headers_subprotocols_messages_pings_close_backpressure_and_100_sockets(
 ) {
+    let _alone = crate::MANY_CONNECTIONS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let hooks = load_swift_socket_hooks();
     let (port, stop, server) = start_ws_server();
     let client = open_client(hooks).unwrap();
@@ -575,6 +578,9 @@ fn live_url_session_websockets_verify_headers_subprotocols_messages_pings_close_
 
 #[test]
 fn item_18_ws_close_handshake_drains_sends_and_returns_peer_code_or_unclean() {
+    let _alone = crate::MANY_CONNECTIONS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let hooks = load_swift_socket_hooks();
     let (port, stop, server) = start_ws_server();
     let client = open_client(hooks).unwrap();
@@ -841,6 +847,9 @@ fn item_20_ws_refused_handshake_exposes_401_and_503_status_headers_and_error_kin
 
 #[test]
 fn item_22_300_open_ws_sockets_plus_one() {
+    let _alone = crate::MANY_CONNECTIONS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let hooks = load_swift_socket_hooks();
     let (port, stop, server) = start_ws_server();
     let client = open_client(hooks).unwrap();
