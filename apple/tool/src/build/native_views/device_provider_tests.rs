@@ -1355,10 +1355,18 @@ fn face_tracking_replays_mac_landmarks() {
     let provider = source
         .replace("import ExactAppModules", "")
         .replace("import ExactModules", "");
-    run_provider(
-        &format!("{context}\n{replay}"),
-        &with_avatar_renderer(&provider),
-    );
+    let fixture = format!("{context}\n{replay}");
+    let provider = with_avatar_renderer(&provider)
+        .replace("await capture.start()", "await openCamera()")
+        .replace(
+            "private var closed",
+            "var openCamera: () async -> Bool = { true }\n  private var closed",
+        );
+    run_provider(&fixture, &provider);
+    let check = "try Task.checkCancellation()";
+    assert_eq!(provider.matches(check).count(), 2);
+    let (_dir, mut program) = build_provider(&fixture, &provider.replace(check, ""));
+    assert!(!program.output().unwrap().status.success());
 }
 
 #[cfg(target_os = "macos")]

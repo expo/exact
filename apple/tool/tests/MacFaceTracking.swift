@@ -1,28 +1,78 @@
 import CoreImage
 
 extension FaceTrackingModule {
-  fileprivate func attach() -> FaceReader {
-    let source = FaceReader(owner: self, queue: queue)
-    reader = source
-    return source
+  fileprivate var active: FaceReader? { reader }
+
+  func start() async throws -> Bool {
+    try await startFaceTracking(context: .init(), args: .init())
+  }
+
+  func replay(_ samples: [SIMD64<Float>]) async {
+    let source = reader!
+    let sent = DispatchSemaphore(value: 0)
+    queue.async {
+      for (index, sample) in samples.enumerated() { source.deliver(sample, at: Double(index)) }
+      sent.signal()
+    }
+    // Capture must finish even when the renderer cannot run yet.
+    precondition(sent.wait(timeout: .now() + 5) == .success)
+    precondition(latest == nil)
+    await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+    precondition(latest?.time == Double(samples.count - 1) && renderer.sample == samples.last)
+  }
+
+  func overlap() async throws {
+    var requests = 0
+    var second: Task<Bool, Error>?
+    context.beforeReply = {
+      requests += 1
+      precondition(requests == 1)
+      second = Task { try await self.start() }
+      let deadline = ContinuousClock.now + .seconds(5)
+      while self.waiters?.isEmpty == true {
+        precondition(ContinuousClock.now < deadline)
+        await Task.yield()
+      }
+    }
+    let started = try await start()
+    let joined = try await second!.value
+    context.beforeReply = nil
+    precondition(started && joined && requests == 1)
+    let original = reader!
+    let repeated = try await start()
+    precondition(repeated && reader === original)
   }
 }
 
 @main struct Replay {
   @MainActor static func main() async throws {
     // Vision landmark bounds in pixels from five unmirrored 640 × 480 frames.
-    func box(_ x: Int, _ y: Int, _ w: Int, _ h: Int) -> CGRect {
+    func box(_ x: Double, _ y: Double, _ w: Double, _ h: Double) -> CGRect {
       CGRect(x: x, y: y, width: w, height: h)
     }
-    func frame(_ right: CGRect, _ left: CGRect, _ lips: CGRect, _ yaw: Float = 0) -> SIMD64<Float> {
-      FaceFrame(rightEye: right, leftEye: left, lips: lips, yaw: yaw).values
+    func frame(
+      _ right: CGRect, _ left: CGRect, _ lips: CGRect, _ yaw: Float,
+      _ pitch: Float, _ roll: Float
+    ) -> SIMD64<Float> {
+      FaceFrame(rightEye: right, leftEye: left, lips: lips, yaw: yaw, pitch: pitch, roll: roll)
+        .values
     }
     let recorded = [
-      frame(box(318, 256, 31, 8), box(394, 258, 31, 8), box(359, 175, 28, 1)),
-      frame(box(311, 239, 29, 5), box(388, 243, 29, 3), box(353, 156, 29, 1)),
-      frame(box(309, 233, 31, 8), box(388, 236, 31, 8), box(351, 143, 29, 6)),
-      frame(box(284, 231, 26, 8), box(349, 230, 35, 8), box(300, 139, 26, 8), -0.7854),
-      frame(box(360, 227, 33, 8), box(432, 232, 26, 7), box(419, 138, 25, 5), 0.7854),
+      frame(
+        box(312, 265, 31.3, 8.4), box(389, 268, 31.2, 8.4), box(355, 185, 28.3, 1.5), 0.029, -0.123,
+        -0.026),
+      frame(
+        box(313, 236, 29.6, 4.7), box(392, 240, 29.6, 3.7), box(356, 153, 28.1, 2), 0.014, 0.103,
+        0.009),
+      frame(
+        box(299, 241, 30.6, 7.6), box(378, 247, 31.7, 8.6), box(344, 153, 29.9, 5.94), -0.016,
+        0.175, -0.025),
+      frame(
+        box(261, 259, 25.9, 8.2), box(326, 265, 33.1, 8.9), box(285, 170, 26.4, 6.2), -0.455, 0.167,
+        -0.095),
+      frame(
+        box(365, 217, 31.9, 8.9), box(436, 225, 26.9, 8.3), box(420, 129, 26.6, 6.6), 0.423, 0.222,
+        0.018),
     ]
     // Pass five images in the same order to replay through Vision on a Mac.
     let images = try CommandLine.arguments.dropFirst().map { path in
@@ -36,7 +86,8 @@ extension FaceTrackingModule {
     )
     precondition(blink[8] > rest[8] + 0.6 && blink[9] > rest[9] + 0.3)
     precondition(open[24] > rest[24] + 0.3)
-    precondition(right[53] < -0.3 && left[53] > 0.3)
+    precondition((-0.3 ... -0.15).contains(right[53]) && (0.15...0.3).contains(left[53]))
+    precondition(rest[52] > 0 && open[52] < 0 && right[54] > 0)
     for sample in [rest, blink, open, right, left] {
       precondition((0..<52).allSatisfy { (0...1).contains(sample[$0]) })
       precondition(sample[51] == 0 && sample[59] == 1 && sample[63] == 1)
@@ -52,7 +103,32 @@ extension FaceTrackingModule {
     module.context.allowed = false
     let started = try await module.startFaceTracking(context: .init(), args: .init())
     precondition(!started)
-    let first = module.attach()
+    module.context.allowed = true
+    for duringPermission in [true, false] {
+      let cancel: () -> Void = { withUnsafeCurrentTask { $0?.cancel() } }
+      module.context.beforeReply = { if duringPermission { cancel() } }
+      module.openCamera = {
+        precondition(!duringPermission)
+        cancel()
+        return true
+      }
+      do {
+        _ = try await Task { try await module.start() }.value
+        preconditionFailure("Cancelled start succeeded")
+      } catch is CancellationError {}
+      precondition(module.active == nil)
+    }
+    module.context.beforeReply = nil
+    module.openCamera = {
+      try! await module.stopFaceTracking(context: .init(), args: .init())
+      return true
+    }
+    let stopped = try await module.start()
+    precondition(!stopped && module.active == nil)
+    module.openCamera = { true }
+    try await module.overlap()
+    let first = module.active!
+    await module.replay(samples)
     for (index, sample) in samples.enumerated() {
       module.frame(first, sample, at: Double(index))
       precondition(module.latest?.time == Double(index) && module.renderer.sample == sample)
@@ -61,13 +137,21 @@ extension FaceTrackingModule {
     module.frame(first, nil, at: 6)
     precondition(module.renderer.resets == 1 && module.latest == nil)
     try await module.stopFaceTracking(context: .init(), args: .init())
-    let second = module.attach()
+    let restarted = try await module.start()
+    precondition(restarted)
+    let second = module.active!
     module.frame(second, open, at: 7)
     module.frame(first, rest, at: 8)
     module.failed(first)
     precondition(module.renderer.sample == open)
     module.failed(second)
     precondition(module.renderer.resets == 2 && module.latest == nil)
+    let live = try await module.start()
+    precondition(live)
+    module.frame(module.active!, open, at: 9)
     module.destroy()
+    precondition(module.renderer.resets == 3 && module.latest == nil)
+    let reopened = try await module.start()
+    precondition(!reopened && module.active == nil)
   }
 }

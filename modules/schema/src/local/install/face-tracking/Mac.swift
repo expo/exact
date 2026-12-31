@@ -105,9 +105,13 @@ private final class FaceReader: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         guard let device = AVCaptureDevice.default(for: .video),
           let input = try? AVCaptureDeviceInput(device: device), session.canAddInput(input)
         else { return reply.resume(returning: false) }
+        session.beginConfiguration()
         session.addInput(input)
         if session.canSetSessionPreset(.hd1280x720) { session.sessionPreset = .hd1280x720 }
-        guard session.canAddOutput(output) else { return reply.resume(returning: false) }
+        guard session.canAddOutput(output) else {
+          session.commitConfiguration()
+          return reply.resume(returning: false)
+        }
         output.alwaysDiscardsLateVideoFrames = true
         output.setSampleBufferDelegate(self, queue: queue)
         session.addOutput(output)
@@ -115,31 +119,37 @@ private final class FaceReader: NSObject, AVCaptureVideoDataOutputSampleBufferDe
           connection.automaticallyAdjustsVideoMirroring = false
           connection.isVideoMirrored = false
         }
+        session.commitConfiguration()
         // Use an advertised duration exactly, including fractional frame rates.
         let limit = CMTime(value: 1, timescale: 60)
         let durations = device.activeFormat.videoSupportedFrameRateRanges.compactMap {
           $0.maxFrameDuration >= limit ? max(limit, $0.minFrameDuration) : nil
         }
+        observe(AVCaptureDevice.wasDisconnectedNotification, on: device)
+        observe(AVCaptureSession.runtimeErrorNotification, on: session)
+        observe(AVCaptureSession.wasInterruptedNotification, on: session)
+        observe(AVCaptureSession.didStopRunningNotification, on: session)
         if let duration = durations.min(), (try? device.lockForConfiguration()) != nil {
+          defer { device.unlockForConfiguration() }
           device.activeVideoMinFrameDuration = duration
-          device.unlockForConfiguration()
+          device.activeVideoMaxFrameDuration = duration
+          session.startRunning()
+        } else {
+          session.startRunning()
         }
-        for name in [
-          AVCaptureSession.runtimeErrorNotification, AVCaptureSession.wasInterruptedNotification,
-          AVCaptureSession.didStopRunningNotification,
-        ] {
-          observers.append(
-            NotificationCenter.default.addObserver(forName: name, object: session, queue: nil) {
-              [weak self] _ in
-              DispatchQueue.main.async { [weak self] in
-                if let self { self.owner?.failed(self) }
-              }
-            })
-        }
-        session.startRunning()
         reply.resume(returning: session.isRunning)
       }
     }
+  }
+
+  private func observe(_ name: Notification.Name, on object: AnyObject) {
+    observers.append(
+      NotificationCenter.default.addObserver(forName: name, object: object, queue: nil) {
+        [weak self] _ in
+        DispatchQueue.main.async { [weak self] in
+          if let self { self.owner?.failed(self) }
+        }
+      })
   }
 
   func stop() {
@@ -148,6 +158,26 @@ private final class FaceReader: NSObject, AVCaptureVideoDataOutputSampleBufferDe
       observers.removeAll()
       output.setSampleBufferDelegate(nil, queue: nil)
       session.stopRunning()
+    }
+  }
+
+  // A busy renderer gets the newest frame without holding up camera shutdown.
+  private let lock = NSLock()
+  private var pending: (SIMD64<Float>?, Double)?
+
+  fileprivate func deliver(_ values: SIMD64<Float>?, at time: Double) {
+    let schedule = lock.withLock {
+      let empty = pending == nil
+      pending = (values, time)
+      return empty
+    }
+    guard schedule else { return }
+    DispatchQueue.main.async { [self] in
+      let (sample, timestamp) = lock.withLock {
+        defer { pending = nil }
+        return pending!
+      }
+      owner?.frame(self, sample, at: timestamp)
     }
   }
 
@@ -161,8 +191,7 @@ private final class FaceReader: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     let handler = VNImageRequestHandler(cvPixelBuffer: image)
     do {
       let values = try FaceFrame.detect(handler, size: size)
-      // Keep at most one sample in flight while the renderer is busy.
-      DispatchQueue.main.sync { owner?.frame(self, values, at: time) }
+      deliver(values, at: time)
     } catch {
       DispatchQueue.main.async { self.owner?.failed(self) }
     }
@@ -181,11 +210,17 @@ private struct FaceFrame {
   var roll: Float = 0
 
   static func detect(_ handler: VNImageRequestHandler, size: CGSize) throws -> SIMD64<Float>? {
+    // The landmarks-only detector rounds yaw to 45 degrees and omits pitch.
+    let faces = VNDetectFaceRectanglesRequest()
+    try handler.perform([faces])
+    func area(_ face: VNFaceObservation) -> CGFloat {
+      face.boundingBox.width * face.boundingBox.height
+    }
+    guard let face = faces.results?.max(by: { area($0) < area($1) }) else { return nil }
     let request = VNDetectFaceLandmarksRequest()
+    request.inputFaceObservations = [face]
     try handler.perform([request])
-    guard let face = request.results?.max(by: { $0.boundingBox.width < $1.boundingBox.width }),
-      let marks = face.landmarks
-    else { return nil }
+    guard let marks = request.results?.first?.landmarks else { return nil }
     let roll = face.roll?.floatValue ?? 0
     let level = CGAffineTransform(rotationAngle: -CGFloat(roll))
     func bounds(_ region: VNFaceLandmarkRegion2D?) -> CGRect {
@@ -229,9 +264,9 @@ private struct FaceFrame {
       sample[46] = sample[45]
     }
     let rotation =
-      (simd_quatf(angle: roll, axis: [0, 0, 1])
+      (simd_quatf(angle: -roll, axis: [0, 0, 1])
       * simd_quatf(angle: yaw, axis: [0, 1, 0])
-      * simd_quatf(angle: pitch, axis: [1, 0, 0])).normalized.vector
+      * simd_quatf(angle: -pitch, axis: [1, 0, 0])).normalized.vector
     sample[55] = 1
     if (0..<4).allSatisfy({ rotation[$0].isFinite }) {
       for i in 0..<4 { sample[52 + i] = rotation[i] }
