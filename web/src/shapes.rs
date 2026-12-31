@@ -45,7 +45,7 @@ const REFERENCE: char = '\u{1e}';
 
 enum Declaration {
     Function(String, String),
-    Named(String, String, String),
+    Named(String),
     Constant(String),
     Retained,
     Component(u32, ArmsId),
@@ -54,6 +54,10 @@ enum Declaration {
 pub(crate) struct ViewPart {
     declarations: Vec<Declaration>,
     body: String,
+}
+
+fn view_function(name: &str, params: &str, body: &str) -> String {
+    format!("function {name}({params}){{{body}}}")
 }
 
 fn resolve(source: String, names: &[String]) -> String {
@@ -80,11 +84,10 @@ impl Census {
         for declaration in part.declarations {
             let name = match declaration {
                 Declaration::Function(params, body) => {
-                    self.view_functions.declare(&params, &resolve(body, &names))
+                    self.view_functions.intern(params, resolve(body, &names))
                 }
-                Declaration::Named(name, params, body) => {
-                    self.view_functions
-                        .declare_named(&name, &params, &resolve(body, &names));
+                Declaration::Named(source) => {
+                    self.view_functions.bodies.push(resolve(source, &names));
                     String::new()
                 }
                 Declaration::Constant(value) => {
@@ -240,22 +243,29 @@ impl ViewFunctions {
             pending.push(Declaration::Function(params.to_owned(), body.to_owned()));
             return format!("{REFERENCE}{}{REFERENCE}", pending.len() - 1);
         }
-        let key = (params.to_owned(), body.to_owned());
-        let name = match self.interned.entry(key) {
-            Entry::Occupied(entry) => return entry.get().clone(),
-            Entry::Vacant(entry) => entry.insert(format!("j{}", self.bodies.len())).clone(),
-        };
-        self.declare_named(&name, params, body);
-        name
+        self.intern(params.to_owned(), body.to_owned())
+    }
+
+    fn intern(&mut self, params: String, body: String) -> String {
+        match self.interned.entry((params, body)) {
+            Entry::Occupied(entry) => entry.get().clone(),
+            Entry::Vacant(entry) => {
+                let name = format!("j{}", self.bodies.len());
+                let (params, body) = entry.key();
+                self.bodies.push(view_function(&name, params, body));
+                entry.insert(name.clone());
+                name
+            }
+        }
     }
 
     pub fn declare_named(&mut self, name: &str, params: &str, body: &str) {
+        let source = view_function(name, params, body);
         if let Some(pending) = &mut self.pending {
-            pending.push(Declaration::Named(name.into(), params.into(), body.into()));
-            return;
+            pending.push(Declaration::Named(source));
+        } else {
+            self.bodies.push(source);
         }
-        self.bodies
-            .push(format!("function {name}({params}){{{body}}}"));
     }
 
     /// Keep site arguments in the event handler or component callback. Only the
