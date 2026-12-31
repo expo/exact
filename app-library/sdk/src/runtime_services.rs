@@ -97,7 +97,7 @@ impl Runtime {
         if self.timers.borrow_mut().remove(&timer_id).is_some() {
             self.work.borrow_mut().push_back(Work {
                 call: abi::SESSION,
-                request: None,
+                refuse: WasmRefuse::Ignore,
                 fields: vec![
                     Value::Number(f64::from(abi::work::TIMER_CLEAR)),
                     Value::Number(timer_id as f64),
@@ -151,7 +151,7 @@ impl Runtime {
             .insert(number, (call, ServiceSlot::LifeTask(slot.clone())));
         let fields = [Value::Number(number as f64), Value::Text(name)];
         self.work.borrow_mut().push_back(Work {
-            request: Some(number),
+            refuse: WasmRefuse::Service(number),
             ..self.work(
                 call,
                 abi::work::LIFE_BEGIN_TASK,
@@ -165,7 +165,7 @@ impl Runtime {
     pub fn end_life_task(&self, task_id: u64) {
         self.work.borrow_mut().push_back(Work {
             call: abi::SESSION,
-            request: None,
+            refuse: WasmRefuse::Ignore,
             fields: vec![
                 Value::Number(f64::from(abi::work::LIFE_END_TASK)),
                 Value::Number(task_id as f64),
@@ -198,7 +198,7 @@ impl Runtime {
             options,
         ];
         self.work.borrow_mut().push_back(Work {
-            request: Some(number),
+            refuse: WasmRefuse::Service(number),
             ..self.work(call, abi::work::SECRET, fields, payload)
         });
         slot.wait()
@@ -233,7 +233,7 @@ impl Runtime {
             extra,
         ];
         self.work.borrow_mut().push_back(Work {
-            request: Some(number),
+            refuse: WasmRefuse::Service(number),
             ..self.work(call, abi::work::FILE, fields, payload)
         });
         slot.wait()
@@ -249,7 +249,7 @@ impl Runtime {
             Value::Number(lease_id as f64),
         ];
         self.work.borrow_mut().push_back(Work {
-            request: Some(number),
+            refuse: WasmRefuse::Ignore,
             ..self.work(abi::SESSION, abi::work::FILE, fields, WorkPayload::Record)
         });
     }
@@ -285,7 +285,7 @@ impl Runtime {
             Value::Number(watch_id as f64),
         ];
         self.work.borrow_mut().push_back(Work {
-            request: Some(number),
+            refuse: WasmRefuse::Ignore,
             ..self.work(abi::SESSION, abi::work::FILE, fields, WorkPayload::Record)
         });
     }
@@ -308,7 +308,7 @@ impl Runtime {
             extra,
         ];
         self.work.borrow_mut().push_back(Work {
-            request: Some(number),
+            refuse: WasmRefuse::Service(number),
             ..self.work(call, abi::work::BG, fields, WorkPayload::Record)
         });
         slot.wait()
@@ -349,7 +349,7 @@ impl Runtime {
             Value::List(Vec::new()),
         ];
         self.work.borrow_mut().push_back(Work {
-            request: Some(number),
+            refuse: WasmRefuse::Service(number),
             ..self.work(call, abi::work::PACKAGE_CALL, fields, payload)
         });
         slot.wait()
@@ -380,10 +380,8 @@ impl Runtime {
             args,
             Value::List(Vec::new()),
         ];
-        self.work.borrow_mut().push_back(Work {
-            request: None,
-            ..self.work(call, abi::work::PACKAGE_SUBSCRIBE, fields, payload)
-        });
+        let work = self.work(call, abi::work::PACKAGE_SUBSCRIBE, fields, payload);
+        self.work.borrow_mut().push_back(work);
         sub_id
     }
 
@@ -414,7 +412,7 @@ impl Runtime {
         if self.pkg_subs.borrow_mut().remove(&sub_id).is_some() {
             self.work.borrow_mut().push_back(Work {
                 call: abi::SESSION,
-                request: None,
+                refuse: WasmRefuse::Ignore,
                 fields: vec![
                     Value::Number(f64::from(abi::work::PACKAGE_UNSUBSCRIBE)),
                     Value::Number(sub_id as f64),
@@ -436,7 +434,7 @@ impl Runtime {
             .insert(number, (call, ServiceSlot::PlatformMain(slot.clone())));
         let fields = [Value::Number(number as f64), Value::Number(0.0)];
         self.work.borrow_mut().push_back(Work {
-            request: Some(number),
+            refuse: WasmRefuse::Service(number),
             ..self.work(
                 call,
                 abi::work::PLATFORM_MAIN,
@@ -604,7 +602,7 @@ pub(super) fn drain_streams_and_refreshes(runtime: &Runtime) {
         };
         runtime.work.borrow_mut().push_back(Work {
             call: abi::SESSION,
-            request: None,
+            refuse: WasmRefuse::Ignore,
             fields: vec![
                 Value::Number(f64::from(abi::work::REFRESH)),
                 Value::List(names),
@@ -920,7 +918,7 @@ pub(super) fn hear_service_event(
                 source.grant_demand(credits);
             }
         }
-        _ => return None,
+        _ => runtime.hear_net(kind, next, views)?.then_some(())?,
     }
     Some(())
 }

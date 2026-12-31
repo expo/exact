@@ -31,6 +31,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_header_default)");
     println!("cargo:rustc-check-cfg=cfg(exact_bar_priority)");
     println!("cargo:rustc-check-cfg=cfg(exact_bar_groups)");
+    println!("cargo:rustc-check-cfg=cfg(exact_bar_customization)");
     println!("cargo:rustc-check-cfg=cfg(exact_bar_placement)");
     println!("cargo:rustc-check-cfg=cfg(exact_bar_axis)");
     println!("cargo:rustc-check-cfg=cfg(exact_back_display)");
@@ -141,6 +142,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_mac_key_groups)");
     println!("cargo:rustc-check-cfg=cfg(exact_focus_groups)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_swipes)");
+    println!("cargo:rustc-check-cfg=cfg(exact_mac_before_unload)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_text_export)");
     println!("cargo:rustc-check-cfg=cfg(exact_document_commands)");
     println!("cargo:rustc-check-cfg=cfg(exact_copy_image)");

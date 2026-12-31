@@ -2,7 +2,7 @@
 //! segment is two seconds of blue at one resolution, and the smaller rendition is listed first.
 use super::{
     player::{Player, Said},
-    stream::{best, most, renditions, Guide, Rates, Room},
+    stream::{Guide, Rates, Room},
     tests::{number, part, NUMBERS},
 };
 use exact_core_engine::VideoFacts;
@@ -27,11 +27,7 @@ const SMALL_MEAN: &str =
 const LARGE_MEAN: &str =
     "#EXT-X-STREAM-INF:AVERAGE-BANDWIDTH=200000,BANDWIDTH=6000000,RESOLUTION=1920x1080\n1080.m3u8\n";
 const WHOLE: [f64; 2] = [0., f64::INFINITY];
-const FILL: u32 = 1;
 const CONTAIN: u32 = 2;
-const COVER: u32 = 3;
-const NONE: u32 = 4;
-const SCALE_DOWN: u32 = 5;
 
 fn segment(height: u32) -> Vec<u8> {
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../apple/tool/tests/video");
@@ -514,71 +510,4 @@ fn seeded_a_stream_goes_no_higher_than_its_box_shows() {
             });
         });
     });
-}
-
-#[test]
-fn seeded_the_last_four_rates_count_for_half_a_minute() {
-    let (rates, start) = (Rates::default(), Instant::now());
-    let after = |seconds| start + Duration::from_secs(seconds);
-    assert_eq!(rates.budget(start), None);
-    for (second, rate) in [
-        (0, 9_000_000),
-        (1, 5_000_000),
-        (2, 0),
-        (3, 1_000_000),
-        (4, 2_000_000),
-    ] {
-        rates.record(after(second), rate);
-    }
-    assert_eq!(rates.budget(after(5)), Some(7_200_000.));
-    rates.record(after(5), 1_000_000);
-    assert_eq!(rates.budget(after(6)), Some(4_000_000.));
-    assert_eq!(rates.budget(after(31)), Some(1_600_000.));
-    assert_eq!(rates.budget(after(35)), None);
-}
-
-#[test]
-fn seeded_a_choice_of_renditions_follows_the_box_and_the_rate() {
-    let line =
-        |rates: &str, size: &str| format!("#EXT-X-STREAM-INF:{rates},RESOLUTION={size}\r\nx\r\n");
-    let master = [
-        "#EXTM3U\r\n".into(),
-        line("NAME=\"a,AVERAGE-BANDWIDTH=1\",BANDWIDTH=900000", "640x360"),
-        line("AVERAGE-BANDWIDTH=4000000,BANDWIDTH=9000000", "1920x1080"),
-        line("BANDWIDTH=5000000,AVERAGE-BANDWIDTH=2000000", "1280x720"),
-    ];
-    let all = renditions(&master.concat());
-    let start = |size, fit, budget| best(&all, Room { size, fit }, budget);
-    let limit = |size, fit| most(&all, Room { size, fit });
-    let (p360, p720, p1080) = (Some(900_000), Some(2_000_000), Some(4_000_000));
-
-    assert_eq!(start((1920, 1080), CONTAIN, None), p1080);
-    assert_eq!(start((1920, 1080), CONTAIN, Some(3_999_999.)), p720);
-    assert_eq!(start((1920, 1080), CONTAIN, Some(4_000_000.)), p1080);
-    assert_eq!(start((1920, 1080), CONTAIN, Some(100.)), p360);
-    assert_eq!(start((1279, 720), CONTAIN, Some(9e9)), p360);
-    // A picture that covers its box needs one side that fits.
-    assert_eq!(start((1080, 1080), CONTAIN, None), p360);
-    assert_eq!(start((1080, 1080), COVER, None), p1080);
-    assert_eq!(start((1079, 1079), COVER, None), p720);
-    assert_eq!(start((9, 9), COVER, None), p360);
-
-    // The limit is the first rendition that the box does not enlarge.
-    assert_eq!(limit((640, 360), CONTAIN), p360);
-    assert_eq!(limit((640, 900), CONTAIN), p360);
-    assert_eq!(limit((640, 900), SCALE_DOWN), p360);
-    assert_eq!(limit((640, 900), COVER), p1080);
-    assert_eq!(limit((640, 900), FILL), p1080);
-    // A picture at its own size grows with each rendition.
-    assert_eq!(limit((9, 9), NONE), p1080);
-    assert_eq!(limit((641, 361), CONTAIN), p720);
-    assert_eq!(limit((3840, 2160), CONTAIN), p1080);
-    assert_eq!(limit((0, 9), CONTAIN), None);
-    assert_eq!(start((0, 9), CONTAIN, None), None);
-    let media = renditions("#EXTM3U\n#EXTINF:2,\n1.ts\n");
-    let room = Room {
-        size: (9, 9),
-        fit: CONTAIN,
-    };
-    assert_eq!((best(&media, room, None), most(&media, room)), (None, None));
 }

@@ -655,17 +655,21 @@ static inline void exact_refresh_all(exact_runtime *rt) {
 }
 
 /* --- Internal turn-emission helpers used by exact_app.h --- */
-static inline size_t exact_svc_push_body_view_(
-    exact_runtime *rt, uint8_t *data, size_t len, size_t *view_cap
-) {
+static inline size_t exact_out_alloc_view_(exact_runtime *rt, size_t *view_cap) {
     if (rt->out_view_count == *view_cap) {
-        *view_cap = *view_cap ? (*view_cap * 2u) : 8u;
+        *view_cap = *view_cap ? *view_cap * 2u : 8u;
         rt->out_views = (exact_view *)realloc(rt->out_views, *view_cap * sizeof(exact_view));
         rt->out_bodies = (uint8_t **)realloc(rt->out_bodies, *view_cap * sizeof(uint8_t *));
         rt->out_slabs = (exact_slab_buf_ **)realloc(rt->out_slabs, *view_cap * sizeof(exact_slab_buf_ *));
         if (!rt->out_views || !rt->out_bodies || !rt->out_slabs) abort();
     }
-    size_t place = rt->out_view_count++;
+    return rt->out_view_count++;
+}
+
+static inline size_t exact_svc_push_body_view_(
+    exact_runtime *rt, uint8_t *data, size_t len, size_t *view_cap
+) {
+    size_t place = exact_out_alloc_view_(rt, view_cap);
     rt->out_views[place].handle = 0;
     rt->out_views[place].bytes.data = data;
     rt->out_views[place].bytes.length = len;
@@ -674,17 +678,20 @@ static inline size_t exact_svc_push_body_view_(
     return place;
 }
 
+static inline void exact_out_push_body_(
+    exact_runtime *rt, exact_work_item_ *item, size_t *view_cap, size_t *body_bytes
+) {
+    size_t place = exact_svc_push_body_view_(rt, item->body, item->body_len, view_cap);
+    item->body = NULL;
+    *body_bytes += item->body_len;
+    exact_val_w_some(&rt->out_records);
+    exact_val_w_f64(&rt->out_records, (double)place);
+}
+
 static inline size_t exact_svc_push_slab_view_(
     exact_runtime *rt, exact_slab_buf_ *buf, size_t *view_cap, size_t *body_bytes
 ) {
-    if (rt->out_view_count == *view_cap) {
-        *view_cap = *view_cap ? (*view_cap * 2u) : 8u;
-        rt->out_views = (exact_view *)realloc(rt->out_views, *view_cap * sizeof(exact_view));
-        rt->out_bodies = (uint8_t **)realloc(rt->out_bodies, *view_cap * sizeof(uint8_t *));
-        rt->out_slabs = (exact_slab_buf_ **)realloc(rt->out_slabs, *view_cap * sizeof(exact_slab_buf_ *));
-        if (!rt->out_views || !rt->out_bodies || !rt->out_slabs) abort();
-    }
-    size_t place = rt->out_view_count++;
+    size_t place = exact_out_alloc_view_(rt, view_cap);
     rt->out_bodies[place] = NULL;
 #ifdef __wasm__
     rt->out_views[place].handle = 0;
@@ -732,11 +739,7 @@ static inline void exact_svc_emit_work_item_(
 ) {
     if (item->kind == EXACT_SECRET || item->kind == EXACT_FILE) {
         if (item->has_body) {
-            size_t place = exact_svc_push_body_view_(rt, item->body, item->body_len, view_cap);
-            item->body = NULL;
-            *body_bytes += item->body_len;
-            exact_val_w_some(&rt->out_records);
-            exact_val_w_f64(&rt->out_records, (double)place);
+            exact_out_push_body_(rt, item, view_cap, body_bytes);
         } else {
             exact_val_w_none(&rt->out_records);
         }
@@ -936,8 +939,9 @@ static inline int exact_svc_handle_event_(
                 hit->on_drop(hit->userdata);
             }
             free(hit);
+            return 1;
         }
-        return 1;
+        return 2;
     }
     if (kind == EXACT_LIFE && fields == 3u) {
         double lkf = 0.0, tidf = 0.0;
@@ -973,8 +977,9 @@ static inline int exact_svc_handle_event_(
                 if (hit->on_reply) hit->on_reply(c, &rep, hit->userdata);
             } else if (hit->on_drop) hit->on_drop(hit->userdata);
             free(hit);
+            return 1;
         }
-        return 1;
+        return 2;
     }
     if ((kind == EXACT_SECRET_RESULT || kind == EXACT_FILE_RESULT) && fields == 7u) {
         double reqf = 0.0, placef = 0.0;
@@ -1017,8 +1022,9 @@ static inline int exact_svc_handle_event_(
                 if (hit->on_reply) hit->on_reply(c, &rep, hit->userdata);
             } else if (hit->on_drop) hit->on_drop(hit->userdata);
             free(hit);
+            return 1;
         }
-        return 1;
+        return 2;
     }
     if (kind == EXACT_BG_RESULT && fields == 6u) {
         double reqf = 0.0;
@@ -1042,8 +1048,9 @@ static inline int exact_svc_handle_event_(
                 if (hit->on_reply) hit->on_reply(c, &rep, hit->userdata);
             } else if (hit->on_drop) hit->on_drop(hit->userdata);
             free(hit);
+            return 1;
         }
-        return 1;
+        return 2;
     }
     if (kind == EXACT_PACKAGE_RESULT && fields == 7u) {
         double reqf = 0.0;

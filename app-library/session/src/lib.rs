@@ -3,10 +3,12 @@
 use exact_engine_api::{Call, CallFailure, CallFailureKind, Reply as EngineReply, SharedBytes};
 pub use exact_library_carrier::{
     abi, refuse_unsupported_service, Answer, AnswerValue, BgReply, BgRequest, Carrier, ClockSample,
-    Failure, FileChangeEvent, FileReply, FileRequest, Library, LifeEvent, LifeTaskReply,
-    MainClosure, PackageCallRequest, PackageEvent, PackageReply, PackageSubscribeRequest, Replies,
-    Reply, Request, SecretOptionsWire, SecretReply, SecretRequest, ServiceError, ServiceOp,
-    ServiceReply, Services, StreamEvent, StreamKind, StreamSample, Table, Timeout, Token,
+    Failure, FileChangeEvent, FileReply, FileRequest, HttpBodySpec, HttpOpenRequest,
+    HttpResponseSpec, HttpStreamEvent, Library, LifeEvent, LifeTaskReply, MainClosure,
+    PackageCallRequest, PackageEvent, PackageReply, PackageSubscribeRequest, Replies, Reply,
+    Request, SecretOptionsWire, SecretReply, SecretRequest, ServiceError, ServiceOp, ServiceReply,
+    Services, StreamEvent, StreamKind, StreamSample, Table, Timeout, Token, TransferEventWire,
+    TransferReply, TransferRequest, WsConnectRequest, WsEventWire,
 };
 use std::{
     any::Any,
@@ -41,9 +43,12 @@ pub mod network;
     feature = "packages",
     feature = "platform",
     feature = "streams",
-    feature = "refresh"
+    feature = "refresh",
+    feature = "sockets"
 ))]
 pub mod services;
+#[cfg(feature = "sockets")]
+pub mod sockets;
 mod tables;
 
 /// What the build links or packs for an app: each library's entry, `grants` from `app.json`, and
@@ -876,6 +881,11 @@ impl<Cap> Libraries<Cap> {
             .find_map(|(lib, id, cap)| (*lib == owner && *id == call_id).then_some(cap))
     }
 
+    /// Active `(owner, call_id)` pairs across all opened libraries.
+    pub fn iter_active_call_ids(&self) -> impl Iterator<Item = (usize, u64)> + '_ {
+        self.asked.values().map(|(lib, id, _)| (*lib, *id))
+    }
+
     pub fn idle(&self) -> bool {
         self.asked.is_empty() && self.failed.is_empty()
     }
@@ -935,7 +945,29 @@ impl Services for NoNetwork {
         None
     }
     fn service(&mut self, op: ServiceOp) {
-        refuse_unsupported_service(&self.0, op, "this host has no service backend attached");
+        match op {
+            ServiceOp::HttpOpen { .. } | ServiceOp::Transfer { .. } => {
+                refuse_unsupported_service(
+                    &self.0,
+                    op,
+                    "Add a net.fetch line for this address to grants in app.json",
+                );
+            }
+            ServiceOp::WsConnect { .. } | ServiceOp::WsSend { .. } => {
+                refuse_unsupported_service(
+                    &self.0,
+                    op,
+                    "Add a net.websocket line for this address to grants in app.json",
+                );
+            }
+            other => {
+                refuse_unsupported_service(
+                    &self.0,
+                    other,
+                    "this host has no service backend attached",
+                );
+            }
+        }
     }
 }
 

@@ -17,9 +17,11 @@ mod refresh;
 mod runtime;
 pub mod secrets;
 pub mod slab;
+pub mod socket;
 mod spawn;
 mod state;
 pub mod stream;
+mod sync;
 mod table;
 mod time;
 mod timeout;
@@ -37,7 +39,8 @@ pub use runtime::thread;
 pub use slab::{Row, Rows};
 pub use spawn::spawn;
 pub use state::State;
-pub use stream::{Bytes, Every, EveryStream, Latest, Stream, TrySendError};
+pub use stream::{Bytes, Every, EveryStream, Latest, Stream};
+pub use sync::{channel, Receiver, Sender, TryRecvError, TrySendError};
 pub use table::{Table, TableBuilder, TableEditor};
 pub use time::{
     interval, now, now_duration, now_ms, sleep, timeout, Elapsed, Instant, Interval, Sleep,
@@ -71,6 +74,12 @@ impl std::error::Error for Error {}
 
 impl From<http::Error> for Error {
     fn from(err: http::Error) -> Self {
+        Self::code(err.code, err.message)
+    }
+}
+
+impl From<socket::Error> for Error {
+    fn from(err: socket::Error) -> Self {
         Self::code(err.code, err.message)
     }
 }

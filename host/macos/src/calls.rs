@@ -70,22 +70,6 @@ fn app_refusal(dir: &Path, error: exact_js_ts_build::BuildError) -> MacosAdmissi
     }
 }
 
-pub(crate) fn add_app_service_capabilities(
-    plan: &exact_apple_tool::build::CoreArchivePlan,
-    add: &mut impl FnMut(&'static str, bool),
-) {
-    let app_services = &plan.app_services;
-    add("core.app_timers", app_services.timers);
-    add("core.app_life", app_services.life);
-    add("core.app_library_secrets", app_services.secrets);
-    add("core.app_files", app_services.files);
-    add("core.app_background", app_services.background);
-    add("core.app_packages", app_services.packages);
-    add("core.app_platform", app_services.platform);
-    add("core.app_streams", app_services.streams);
-    add("core.app_refresh", app_services.refresh);
-}
-
 pub(crate) fn live_queries(plan: &Plan, dir: &Path, config: &MacosAppConfig) -> bool {
     config.rust_package.is_some()
         && !config.store
@@ -324,7 +308,7 @@ pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut Str
         selected.worker_engine => ["bool exact_worker_settled(void *, bool);\n"];
         presses => ["uint32_t exact_worker_take_dropped_presses(void *, bool);\n"];
         calls => [r#"bool exact_mac_calls_idle(void *);
-void *exact_mac_calls_start(const uint8_t *, size_t, const uint8_t *, size_t, const char *, void *, void (*)(void *, bool), void (*)(void *));
+void *exact_mac_calls_start_in_app(void *, const uint8_t *, size_t, const uint8_t *, size_t, const char *, void *, void (*)(void *, bool), void (*)(void *));
 void exact_mac_calls_close(void *);
 "#];
     }
@@ -499,6 +483,12 @@ void exact_mac_calls_close(void *);
     } else {
         swift.push_str(exact_apple_tool::build::LIBRARY_HTTP_STUB);
     }
+    let library_sockets = archive.app_code && archive.app_services.sockets;
+    if library_sockets {
+        header.push_str(exact_apple_tool::build::LIBRARY_SOCKETS_HEADER);
+    } else {
+        swift.push_str(exact_apple_tool::build::LIBRARY_SOCKETS_STUB);
+    }
     let library_services = archive.app_code && archive.app_services.any();
     if library_services {
         header.push_str(exact_apple_tool::build::LIBRARY_SERVICES_HEADER);
@@ -513,7 +503,7 @@ void exact_mac_calls_close(void *);
         );
         if archive.app_services.background {
             let http_run = if library_http {
-                "var httpHooks = ExactAppleHttpHooks(open: openLibraryHTTP, start: startLibraryHTTP, cancel: cancelLibraryHTTP, close: closeLibraryHTTP)\n      var nameCopy = src\n      _ = exactWithAppleFolders(appGroupId: exactLibraryAppGroupId()) { folders in\n        withUnsafePointer(to: &httpHooks) { httpPtr in\n          nameCopy.withUTF8 { n in\n            exact_library_background_run(planPtr, planLen, libs, n.baseAddress, n.count, nil, 0, budgetMs, cancel.pointer, folders, nil, 0, httpPtr, nil, nil)\n          }\n        }\n      }"
+                "var httpHooks = ExactAppleHttpHooks(open: openLibraryHTTP, start: startLibraryHTTP, read_next: readNextLibraryHTTP, push_body: pushBodyLibraryHTTP, cancel: cancelLibraryHTTP, close: closeLibraryHTTP)\n      var nameCopy = src\n      _ = exactWithAppleFolders(appGroupId: exactLibraryAppGroupId()) { folders in\n        withUnsafePointer(to: &httpHooks) { httpPtr in\n          nameCopy.withUTF8 { n in\n            exact_library_background_run(planPtr, planLen, libs, n.baseAddress, n.count, nil, 0, budgetMs, cancel.pointer, folders, nil, 0, httpPtr, nil, nil)\n          }\n        }\n      }"
             } else {
                 "var nameCopy = src\n      _ = exactWithAppleFolders(appGroupId: exactLibraryAppGroupId()) { folders in\n        nameCopy.withUTF8 { n in\n          exact_library_background_run(planPtr, planLen, libs, n.baseAddress, n.count, nil, 0, budgetMs, cancel.pointer, folders, nil, 0, nil, nil, nil)\n        }\n      }"
             };

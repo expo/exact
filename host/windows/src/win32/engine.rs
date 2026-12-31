@@ -176,6 +176,8 @@ pub(super) fn engine<C: crate::Sources>(
         let playback = audio.map(|files| {
             let players = playback::Players::connect(&mut display, &files);
             let slot = targets.playback.clone();
+            #[cfg(feature = "video-feed")]
+            let rates = playback::Rates::default();
             let start_player = move || {
                 let slot = slot.clone();
                 let publish = move |paused| transport::publish(handle, slot.as_deref(), paused);
@@ -185,6 +187,8 @@ pub(super) fn engine<C: crate::Sources>(
                     files.clone(),
                     C::MEDIA_TIME,
                     C::MEDIA_SEEK,
+                    #[cfg(feature = "video-feed")]
+                    rates.clone(),
                     wake.clone(),
                     publish,
                 )

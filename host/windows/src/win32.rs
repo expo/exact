@@ -357,12 +357,11 @@ impl Win32MainQueue {
             let pending = display::app_code::PendingMainClosure::new(closure, done);
             let target = {
                 let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some((hwnd, queue)) = guard.as_mut() {
+                // One message drains the whole queue, so a burst cannot fill the window's own.
+                guard.as_mut().and_then(|(hwnd, queue)| {
                     queue.push(pending);
-                    Some(*hwnd)
-                } else {
-                    None
-                }
+                    (queue.len() == 1).then_some(*hwnd)
+                })
             };
             if let Some(hwnd) = target {
                 if unsafe { PostMessageW(hwnd as HWND, PLATFORM_MAIN, 0, 0) } == 0 {
@@ -406,6 +405,8 @@ impl Win32MainQueue {
 struct Port {
     #[cfg(feature = "app-code")]
     platform_main: Win32MainQueue,
+    #[cfg(feature = "appearance")]
+    settings: Option<windows::UI::ViewManagement::UISettings>,
     #[cfg(feature = "taskbar-badge")]
     taskbar: taskbar::Taskbar,
     #[cfg(feature = "surfaces")]
@@ -613,9 +614,13 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         app.calls.attach_platform_main(queue.hook());
         queue
     };
+    #[cfg(feature = "system-theme")]
+    let settings = theme::settings().ok();
     let port = Box::new(Port {
         #[cfg(feature = "app-code")]
         platform_main,
+        #[cfg(feature = "appearance")]
+        settings: settings.clone(),
         #[cfg(feature = "taskbar-badge")]
         taskbar: taskbar::Taskbar::new(hwnd)?,
         #[cfg(feature = "surfaces")]
@@ -716,9 +721,10 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     let notifier = app.program.notifier(&port.tx, platform_events);
     let sender = notifier.as_ref().map(std::sync::Arc::downgrade);
     #[cfg(feature = "system-theme")]
-    let _theme = theme::watch(targets.clone(), sender.clone().unwrap());
+    let _theme = theme::watch(settings.as_ref(), targets.clone(), sender.clone().unwrap());
     #[cfg(feature = "appearance")]
     let _look = targets.look.watch(
+        settings,
         hwnd,
         exact_core_plan::plan_reads_orientation(app.program.app.plan()),
     );
@@ -1164,7 +1170,11 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         }
     }
     #[cfg(feature = "appearance")]
-    if hwnd == (*sender).hwnd && targets.look.message(hwnd, message, wparam) {
+    if hwnd == (*sender).hwnd
+        && targets
+            .look
+            .message(hwnd, message, wparam, (*sender).settings.as_ref())
+    {
         post(Input::Tick);
     }
     let x = lparam as i16 as i32;

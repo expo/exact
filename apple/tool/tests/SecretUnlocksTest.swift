@@ -5,6 +5,7 @@ import UIKit
 
 func installIbexHTTP(_ raw: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? { raw }
 func installLibraryHTTP(_ raw: UnsafeMutableRawPointer) -> Bool { true }
+func installLibrarySockets(_ raw: UnsafeMutableRawPointer) -> Bool { true }
 func installLibraryServices(_ raw: UnsafeMutableRawPointer, _ presenter: AnyObject?) -> AnyObject? {
   NSNull()
 }

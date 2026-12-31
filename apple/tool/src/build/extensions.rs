@@ -491,7 +491,7 @@ impl Bundles {
             let watch = match watch {
                 Some(watch) => watch,
                 None => {
-                    product = watch::compile(map.compiled_app_root(), &entry)
+                    product = watch::compile(map.compiled_app_root(), &entry, development)
                         .map_err(|errors| errors[0].message.clone())?;
                     &product
                 }

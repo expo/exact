@@ -93,6 +93,17 @@ impl PaddingPath {
             .or_else(|| owner.map(|_| [0; 4]))
     }
 
+    /// The most that the bands of `resolve` can become, wherever the layout puts these boxes.
+    pub fn most(&self, outer: Option<(OwnerBlock, i64, i64)>) -> [i32; 4] {
+        let mut most = outer.map_or([0; 4], |(owner, ..)| owner.band);
+        for (_, _, edges) in self.0.iter().rev() {
+            for (depth, edge) in most.iter_mut().zip(edges) {
+                *depth = depth.saturating_add(*edge).max(0);
+            }
+        }
+        most
+    }
+
     /// Project incoming bands into each box before adding its own reservation.
     /// The reader keeps its controller coordinates for geometry and native guides.
     pub fn resolve(self, outer: Option<(OwnerBlock, i64, i64)>) -> Option<(OwnerBlock, i64, i64)> {
@@ -254,16 +265,11 @@ pub enum LayoutRefusalKey {
     /// A font size outside its range, or an `em` length past the coordinates.
     FontRange,
     ReverseScroll,
+    /// It refuses nothing: development builds warn of a box whose own insets move it.
     #[cfg(exact_layout_diagnostics)]
     UnstableInsets,
 }
 impl LayoutRefusalKey {
-    // Mobile release builds keep the same rollback without linking the diagnostic.
-    #[cfg(exact_layout_diagnostics)]
-    pub const UNSTABLE_INSETS: CoreFault = CoreFault::LayoutRefused(Self::UnstableInsets);
-    #[cfg(not(exact_layout_diagnostics))]
-    pub const UNSTABLE_INSETS: CoreFault = CoreFault::InvalidPlan;
-
     /// What the author does about the refusal.
     pub fn fix(self) -> &'static str {
         match self {
@@ -453,8 +459,8 @@ pub type LayoutFlush<'a> =
 /// A closing host keeps polling this queue until it reports that storage is empty.
 pub type LayoutRetirement = Box<dyn FnMut() -> bool>;
 
-/// A reader that changed its computed layout on the final pass. Depths are
-/// top, right, bottom, left and keyboard clearance in layout units.
+/// A reader, the edge it reads, the clearance it has there and the smaller one that it measures with
+/// it, in layout units. The edges are top, right, bottom, left and the keyboard.
 pub type InsetChange = (SlotId, usize, i32, i32);
 
 /// The box whose solver refused last, its refusal, and the solver's words if it has any.

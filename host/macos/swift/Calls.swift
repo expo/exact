@@ -18,9 +18,10 @@ final class MacCalls: AppWorker {
 
   static func start(_ host: SessionView, plan: Data, bytes: Data, library: String?) -> Bool {
     let worker: MacCalls? =
-      if plan.isEmpty {
+      if host.appHandle != nil || plan.isEmpty {
         MacCalls(
-          owner: host, plan: UnsafeBufferPointer(start: nil, count: 0), ibc: bytes, library: library
+          owner: host, app: host.appHandle, plan: UnsafeBufferPointer(start: nil, count: 0),
+          ibc: bytes, library: library
         )
       } else {
         withDecodedPlanBytes(plan) {

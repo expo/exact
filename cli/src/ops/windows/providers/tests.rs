@@ -525,6 +525,7 @@ fn reminders_link_with_the_apps_name_and_icon() {
     ] {
         assert!(module.contains(part), "{part} in {module}");
     }
+    assert!(!module.contains("permission"), "{module}");
     assert_eq!(stage.files["src/reminders/icon.png"], icon);
     let schema: exact_module_schema::ModuleSchema =
         serde_json::from_slice(&stage.files["src/reminders/schema.json"]).unwrap();
@@ -543,6 +544,17 @@ fn reminders_link_with_the_apps_name_and_icon() {
     let module = String::from_utf8_lossy(&stage.files["src/reminders/mod.rs"]);
     let sender = format!("ID: &str = \"{}-dev\"", &long[..124]);
     assert!(module.contains(&sender), "{module}");
+    // Only an app that asks links the read of the person's choice.
+    let asking = section.split("```contract\n").nth(2).unwrap();
+    let asking = asking.split("```").next().unwrap();
+    fs::write(root.join("app.contract"), asking).unwrap();
+    let (stage, _) = link("com.example.notes", "", true);
+    let module = String::from_utf8_lossy(&stage.files["src/reminders/mod.rs"]);
+    assert!(
+        module.contains(".map(|package| package.with_permission(|_| allowed(ID)))"),
+        "{module}"
+    );
+
     let badge = guide_block("use setAppBadge, clearAppBadge");
     fs::write(root.join("app.contract"), badge).unwrap();
     let (stage, manifest) = link("com.example.notes", "", false);
@@ -565,6 +577,36 @@ fn reminders_link_with_the_apps_name_and_icon() {
     assert!(manifest.contains("taskbar-badge") && manifest.contains(r#""reminders""#));
     let module = String::from_utf8_lossy(&stage.files["src/reminders/mod.rs"]);
     assert!(module.contains("Some(Box::new(Reminders("), "{module}");
+
+    // An app that only asks posts no toast, so it carries neither the sender nor its picture.
+    let asks = |source: &str| {
+        source
+            .replacen("use ", "use notificationStatus, NotificationStatus, ", 1)
+            .replacen(
+                "  view:",
+                "  resource permission = notificationStatus() as shape NotificationStatus\n  view:",
+                1,
+            )
+    };
+    let question = "use  from \"@exact/notifications\"\ncomponent App:\n  view:\n    text \"Hi\"\n";
+    let question = asks(question).replace("Status,  from", "Status from");
+    for (source, counts) in [(question, false), (asks(badge), true)] {
+        fs::write(root.join("app.contract"), source).unwrap();
+        let icons = r#""icons":[{"src":"icon.png"}],"#;
+        let (stage, manifest) = link("com.example.notes", icons, false);
+        assert_eq!(manifest.contains("taskbar-badge"), counts);
+        assert!(manifest.contains(r#""reminders""#), "{manifest}");
+        let module = String::from_utf8_lossy(&stage.files["src/reminders/mod.rs"]);
+        assert!(module.contains("allowed(ID)"), "{module}");
+        assert_eq!(module.contains("badge::set"), counts, "{module}");
+        assert!(
+            module.contains("Badges(|_: u32| Ok(()), None)") != counts
+                && !module.contains("Toasts")
+                && !module.contains("ICON"),
+            "{module}"
+        );
+        assert!(!stage.files.contains_key("src/reminders/icon.png"));
+    }
 }
 
 fn screenshot_program(read: &str) -> super::super::Package {
@@ -940,7 +982,7 @@ fn reader_rebuilds_for_workspace_edits() {
         inputs.rebuild(false, |_| builds += 1);
         let after = super::super::compile(&app, true).unwrap();
         let (_, plan) = before.modules.unwrap();
-        let changed = super::verify_providers(&app, &plan, &before.app).is_err();
+        let changed = super::verify_providers(&app, &plan, &before.app, before.testing).is_err();
         assert_eq!(
             (builds, before.app.providers != after.app.providers, changed),
             (1, true, true),
@@ -1441,4 +1483,70 @@ component App:
     assert_eq!(package.runner, super::api::Runner::Standard);
     assert!(package.modules.is_none());
     assert!(package.app.providers.is_none());
+}
+
+#[test]
+fn display_fits_only_a_call_the_app_uses() {
+    let app = reader();
+    let package = super::super::compile_for(&app.path().join("app"), false, true).unwrap();
+    assert!(package.display_calls.is_empty());
+}
+
+#[test]
+fn only_the_installed_app_can_read_the_desktop() {
+    let app = reader();
+    let root = &app.path().join("app");
+    for (name, text) in exact_module_schema::local::install::files("screen-capture").unwrap() {
+        let file = root.join("modules/screen-capture").join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text).unwrap();
+    }
+    fs::write(
+        root.join("app.contract"),
+        r#"use Snapshot, captureScreens as snap from "local/screen-capture"
+
+component App:
+  resource count = articles(1) as shape number
+  mutation taken as shape Snapshot
+  action take:
+    send taken = snap()
+  view:
+    button count.toString() press=take
+"#,
+    )
+    .unwrap();
+    fs::write(root.join("app.json"),r#"{"app":{"id":"dev.exact.shot","name":"Shot"},"rust":{"module":{"package":"reader-logic"}},"packages":["local/screen-capture"],"grants":["device.screen-capture"]}"#).unwrap();
+    for testing in [false, true] {
+        let package = super::super::compile_for(root, false, testing).unwrap();
+        let (stage, plan) = package.modules.unwrap();
+        assert!(stage.queries.is_some());
+        super::verify_providers(root, &plan, &package.app, package.testing).unwrap();
+        let source = String::from_utf8_lossy(&stage.files["src/provider0/implementation.rs"]);
+        assert_eq!(source.contains("BitBlt"), !testing);
+        assert_eq!(source.contains("display.png"), testing);
+        let calls = package.display_calls;
+        if testing {
+            assert!(
+                calls.contains("snap") && calls.contains("captureScreens"),
+                "{calls:?}"
+            );
+        } else {
+            assert!(calls.is_empty());
+        }
+    }
+
+    let contract = root.join("modules/screen-capture/module.contract");
+    let original = fs::read_to_string(&contract).unwrap();
+    fs::write(
+        &contract,
+        original.replace("  async releaseScreens() -> bool", ""),
+    )
+    .unwrap();
+    let refusal = super::super::compile_for(root, false, true)
+        .err()
+        .expect("trimmed interface");
+    assert!(
+        refusal.contains("screen-capture/module.contract"),
+        "{refusal}"
+    );
 }

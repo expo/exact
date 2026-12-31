@@ -32,8 +32,9 @@ use std::{
 const PAGE: u32 = 0;
 /// How many boxes can move at once.
 const MOST: usize = 1000;
-/// What the host shows with a view of its own beneath the canvas.
-const BENEATH: [u32; 3] = [
+/// What the host shows with a view of its own: beneath the canvas, and for an app's canvas in its place.
+const VIEWS: [u32; 4] = [
+    Kind::Canvas as u32,
     Kind::Video as u32,
     Kind::WebView as u32,
     Kind::NativeView as u32,
@@ -161,9 +162,9 @@ pub struct View {
     /// The translucent boxes around those that move, for as long as they do. What fades together is one
     /// picture, so what moves in it needs one of its own too.
     faded: QuickSet<u32>,
-    /// The videos, web pages and native views, which are beneath the canvas. The host cuts a hole for
-    /// each in its place among what is drawn, as it moves a box in its place.
-    beneath: QuickSet<u32>,
+    /// The canvases, videos, web pages and native views. The host draws each, or cuts a hole for it, in its
+    /// place among what is drawn, as it moves a box in its place.
+    views: QuickSet<u32>,
     looks: Looks,
     /// How many whole frames were drawn since the last refresh of the page in tiles, and the reverse.
     wholes: u32,
@@ -211,7 +212,7 @@ impl View {
             ended: vec![],
             roots: QuickMap::default(),
             faded: QuickSet::default(),
-            beneath: QuickSet::default(),
+            views: QuickSet::default(),
             looks: Looks::default(),
             wholes: 0,
             tiled: 0,
@@ -351,8 +352,8 @@ impl View {
             ));
         }
         let items = (0..self.scene.node_count()).filter_map(|at| self.scene.item_at(at));
-        let beneath = items.filter(|item| BENEATH.contains(&item.node.kind));
-        self.beneath = beneath.map(|item| item.node.node).collect();
+        let views = items.filter(|item| VIEWS.contains(&item.node.kind));
+        self.views = views.map(|item| item.node.node).collect();
         symbols(&self.scene, &mut self.vectors);
         self.changed();
     }
@@ -632,6 +633,9 @@ impl View {
             fields: !self.fields.is_empty(),
         };
         let screen = [0, 0, size.width as i32, size.height as i32];
+        // A page that changed is made in the memory of the frame.
+        let page = self.surfaces.get_mut(&PAGE).expect("the page's surface");
+        self.gpu.reuse(page);
         let mut stands = vec![];
         loop {
             stands.clear();
@@ -658,7 +662,6 @@ impl View {
         let before = std::mem::replace(&mut self.pulled, pull.map(|pull| pull.node));
         (self.stands, self.ground) = (stands, ground);
         let page = self.surfaces.get_mut(&PAGE).expect("the page's surface");
-        self.gpu.reuse(page);
         let mut whole = Whole::new(size, ground, &mut page.tiles);
         match (pull, copy) {
             (Some(pull), copy) => {
@@ -901,7 +904,7 @@ impl View {
             .map(|(row, _)| row.node)
             .chain(animated.map(|(row, _)| row.node))
             .chain(hosts)
-            .chain(self.beneath.iter().copied())
+            .chain(self.views.iter().copied())
             .collect();
         let around =
             |part| std::iter::successors(self.scene.parent(part), |at| self.scene.parent(*at));

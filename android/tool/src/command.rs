@@ -118,6 +118,8 @@ fn command(args: Vec<OsString>) -> Result<()> {
             println!("uses_platform={}", u8::from(info.services.platform));
             println!("uses_streams={}", u8::from(info.services.streams));
             println!("uses_refresh={}", u8::from(info.services.refresh));
+            println!("uses_sockets={}", u8::from(info.services.sockets));
+            println!("uses_transfers={}", u8::from(info.services.transfers));
         }
         [command, app_dir, work_dir, target, api_level, mode, out_so, rest @ ..]
             if command == "build-app-code" =>

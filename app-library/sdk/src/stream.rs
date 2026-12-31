@@ -1,6 +1,7 @@
 //! Contract streams (`latest-value` and `every-value`) pushed from compiled app code on any
 //! thread, with zero-copy `Table<T>` and `Bytes` handles (LLP 1279 step 5c, LLP 1172.008 E4).
 
+use crate::sync::TrySendError;
 use crate::{
     abi, runtime,
     slab::Row,
@@ -85,15 +86,6 @@ impl PartialEq for Bytes {
     }
 }
 impl Eq for Bytes {}
-
-/// Error returned by [`Stream::try_send`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum TrySendError<T> {
-    /// An every-value stream's bounded credit window is currently full.
-    Full(T),
-    /// The screen unmounted, refreshed, or closed the stream.
-    Closed(T),
-}
 
 /// Converts a Rust value, `Table<R>`, or `Bytes` into a carrier stream sample work payload.
 #[doc(hidden)]

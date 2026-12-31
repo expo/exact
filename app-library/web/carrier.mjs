@@ -9,13 +9,23 @@ import {
   copyWorkOut,
   createOpfsStore,
   createWebStream,
-  decodeExports,
-  decodeWork,
+  decodeWorkBatch,
   handleWebFileWork,
+  inspectWasmModule,
+  instantiateModule,
+  reserve,
   scheduleChunkedTimeout,
 } from './services.mjs';
+import {
+  WEB_REFUSAL_BACKGROUND_TRANSFER,
+  createWebNetService,
+  decodeNetWork,
+  isWriteHttp,
+  writeNetEvent,
+} from './net.mjs';
 
-const LIBRARY_SIZE = 44;
+export { createWebNetService, reserve };
+
 const VIEW_SIZE = 16;
 const BATCH_SIZE = 16;
 const HOST_SIZE = 16;
@@ -48,6 +58,19 @@ const EVENT_PACKAGE_RESULT = 60;
 const EVENT_PACKAGE_EVENT = 61;
 const EVENT_PLATFORM_MAIN_RESULT = 62;
 const EVENT_STREAM_DEMAND = 63;
+const EVENT_HTTP_HEAD = 30;
+const EVENT_HTTP_CHUNK = 31;
+const EVENT_HTTP_BODY_WANT = 32;
+const EVENT_HTTP_FAILED = 33;
+const EVENT_HTTP_FILE_DONE = 34;
+const EVENT_TRANSFER_RESULT = 35;
+const EVENT_TRANSFER_EVENT = 36;
+const EVENT_HTTP_PROGRESS = 37;
+const EVENT_WS_OPENED = 40;
+const EVENT_WS_MESSAGE = 41;
+const EVENT_WS_SENT = 42;
+const EVENT_WS_CLOSED = 43;
+const EVENT_WS_FAILED = 44;
 
 const WORK_ANSWER = 1;
 const WORK_FAIL = 2;
@@ -75,6 +98,15 @@ const WORK_STREAM_EMIT_VIEW = 66;
 const WORK_STREAM_EMIT_HANDLE = 67;
 const WORK_STREAM_END = 68;
 const WORK_REFRESH = 69;
+const WORK_HTTP_OPEN = 30;
+const WORK_HTTP_READ = 31;
+const WORK_HTTP_BODY_CHUNK = 32;
+const WORK_HTTP_CANCEL = 33;
+const WORK_TRANSFER = 34;
+const WORK_WS_CONNECT = 40;
+const WORK_WS_SEND = 41;
+const WORK_WS_READ = 42;
+const WORK_WS_CLOSE = 43;
 
 const TAG_NUMBER = 0;
 const TAG_BOOL = 1;
@@ -150,32 +182,76 @@ const PLATFORM_WATCHOS = 7;
 
 const STREAM_LATEST = 1;
 const STREAM_EVERY = 2;
+
+const HTTP_BODY_NONE = 0;
+const HTTP_BODY_BYTES = 1;
+const HTTP_BODY_STREAM = 2;
+const HTTP_BODY_FILE = 3;
+
+const HTTP_RESPONSE_STREAM = 0;
+const HTTP_RESPONSE_FILE = 1;
+
+const TRANSFER_START_DOWNLOAD = 1;
+const TRANSFER_START_UPLOAD = 2;
+const TRANSFER_LIST = 3;
+const TRANSFER_CANCEL = 4;
+const TRANSFER_STATUS = 5;
+const TRANSFER_FORGET = 6;
+
+const NET_ERR_OTHER = 0;
+const NET_ERR_TIMEOUT = 1;
+const NET_ERR_NO_CONNECTION = 2;
+const NET_ERR_NAME_NOT_FOUND = 3;
+const NET_ERR_TLS = 4;
+const NET_ERR_REFUSED_BY_GRANT = 5;
+const NET_ERR_CANCELLED = 6;
+const NET_ERR_HTTP_STATUS = 7;
+const NET_ERR_INVALID_INPUT = 8;
+const NET_ERR_PROTOCOL = 9;
+
+const TRANSFER_EVENT_PROGRESS = 1;
+const TRANSFER_EVENT_COMPLETED = 2;
+const TRANSFER_EVENT_FAILED = 3;
+const TRANSFER_EVENT_CANCELLED = 4;
+
+const WS_TEXT = 1;
+const WS_BINARY = 2;
+const WS_PING = 3;
+const WS_PONG = 4;
 // END GENERATED
 
-const REQUIRED_EXPORTS = [
-  ['memory', 'memory'],
-  ['exact_library', 'function'],
-  ['exact_reserve', 'function'],
-  ['exact_open', 'function'],
-  ['exact_turn', 'function'],
-  ['exact_release', 'function'],
-  ['exact_close', 'function'],
-];
+const NET_IDS = {
+  EVENT_HTTP_HEAD,
+  EVENT_HTTP_CHUNK,
+  EVENT_HTTP_BODY_WANT,
+  EVENT_HTTP_PROGRESS,
+  EVENT_HTTP_FAILED,
+  EVENT_HTTP_FILE_DONE,
+  EVENT_TRANSFER_RESULT,
+  EVENT_TRANSFER_EVENT,
+  EVENT_WS_OPENED,
+  EVENT_WS_MESSAGE,
+  EVENT_WS_SENT,
+  EVENT_WS_CLOSED,
+  EVENT_WS_FAILED,
+  WORK_HTTP_OPEN,
+  WORK_HTTP_READ,
+  WORK_HTTP_BODY_CHUNK,
+  WORK_HTTP_CANCEL,
+  WORK_TRANSFER,
+  WORK_WS_CONNECT,
+  WORK_WS_SEND,
+  WORK_WS_READ,
+  WORK_WS_CLOSE,
+  HTTP_BODY_NONE,
+  HTTP_BODY_BYTES,
+  HTTP_BODY_STREAM,
+  HTTP_BODY_FILE,
+  HTTP_RESPONSE_STREAM,
+  HTTP_RESPONSE_FILE,
+};
 
-/** Why a call has no answer. `unknown` is true when a write may have happened. */
-export class LibraryFailure extends Error {
-  constructor(kind, message, code = null) {
-    super(message);
-    this.name = 'LibraryFailure';
-    this.kind = kind;
-    this.code = code;
-    this.unknown = kind === 'unknown';
-  }
-}
-
-export const align8 = (n) => Math.ceil(n / 8) * 8;
-
-const EVENT_IDS = {
+const CORE_IDS = {
   EVENT_OPENED,
   EVENT_CALL,
   EVENT_DROPPED,
@@ -186,17 +262,11 @@ const EVENT_IDS = {
   EVENT_TIMER_FIRED,
   EVENT_LIFE,
   EVENT_LIFE_TASK_RESULT,
-  EVENT_SECRET_RESULT,
-  EVENT_FILE_RESULT,
-  EVENT_FILE_CHANGED,
   EVENT_BG_RESULT,
   EVENT_PACKAGE_RESULT,
   EVENT_PACKAGE_EVENT,
   EVENT_PLATFORM_MAIN_RESULT,
   EVENT_STREAM_DEMAND,
-};
-
-const WORK_IDS = {
   WORK_ANSWER,
   WORK_ANSWER_VIEW,
   WORK_ANSWER_HANDLE,
@@ -227,112 +297,39 @@ const WORK_IDS = {
   STREAM_EVERY,
 };
 
-/** Reserves `length` bytes aligned to 8 in `instance` memory; returns 0 if refused. */
-export function reserve(instance, length) {
-  if (length < 0 || length > 0x7fffffff) return 0;
-  const ptr = instance.exports.exact_reserve(length) >>> 0;
-  const buf = instance.exports.memory.buffer;
-  if (ptr === 0 || (ptr & 7) !== 0 || ptr + length > buf.byteLength) return 0;
-  return ptr;
+/** Why a call has no answer. `unknown` is true when a write may have happened. */
+export class LibraryFailure extends Error {
+  constructor(kind, message, code = null) {
+    super(message);
+    this.name = 'LibraryFailure';
+    this.kind = kind;
+    this.code = code;
+    this.unknown = kind === 'unknown';
+  }
 }
 
-function checkModuleShape(module) {
-  if (!(module instanceof WebAssembly.Module)) {
-    throw new TypeError('expected a WebAssembly.Module');
-  }
-  for (const imp of WebAssembly.Module.imports(module)) {
-    if (imp.module !== 'exact' || imp.kind !== 'function' || (imp.name !== 'wake' && imp.name !== 'read')) {
-      throw new Error(`disallowed WebAssembly import ${imp.module}.${imp.name} (${imp.kind})`);
-    }
-  }
-  const exportKinds = new Map();
-  for (const exp of WebAssembly.Module.exports(module)) {
-    exportKinds.set(exp.name, exp.kind);
-  }
-  for (const [name, kind] of REQUIRED_EXPORTS) {
-    if (exportKinds.get(name) !== kind) {
-      throw new Error(`the library does not export ${kind} ${name}`);
-    }
-  }
-  return exportKinds;
-}
+export const align8 = (n) => Math.ceil(n / 8) * 8;
 
-function isBrowserLibrary(module) {
-  return module !== null && typeof module === 'object' && typeof module.instantiate === 'function';
-}
+const newEvents = () => new Events(CORE_IDS, LIMIT_RECORDS);
 
-function checkBrowserExports(exports) {
-  if (!exports || typeof exports !== 'object') {
-    throw new TypeError('expected browser library instantiate() to return { exports }');
-  }
-  const exportKinds = new Map();
-  for (const [name, value] of Object.entries(exports)) {
-    if (value instanceof WebAssembly.Memory) exportKinds.set(name, 'memory');
-    else if (typeof value === 'function') exportKinds.set(name, 'function');
-  }
-  for (const [name, kind] of REQUIRED_EXPORTS) {
-    if (exportKinds.get(name) !== kind) {
-      throw new Error(`the library does not export ${kind} ${name}`);
-    }
-  }
-  return exportKinds;
-}
-
-function instantiateModule(module, imports) {
-  return isBrowserLibrary(module)
-    ? module.instantiate(imports)
-    : new WebAssembly.Instance(module, imports);
+function decodeWork(records, views) {
+  return decodeWorkBatch(
+    records,
+    views,
+    CORE_IDS,
+    LIMIT_RECORDS,
+    (kind, fields, reader, v, expectWhole, expectText) =>
+      decodeNetWork(kind, fields, reader, v, expectWhole, expectText, NET_IDS),
+  );
 }
 
 export function inspectModule(module) {
-  const inert = { exact: { wake() {}, read() { return 1; } } };
-  let exportKinds;
-  let instance;
-  if (isBrowserLibrary(module)) {
-    instance = module.instantiate(inert);
-    exportKinds = checkBrowserExports(instance.exports);
-  } else {
-    exportKinds = checkModuleShape(module);
-    instance = new WebAssembly.Instance(module, inert);
-  }
-  const ptr = instance.exports.exact_library() >>> 0;
-  const buf = instance.exports.memory.buffer;
-  if (ptr === 0 || (ptr & 3) !== 0 || ptr + LIBRARY_SIZE > buf.byteLength) {
-    throw new Error('the library gave no valid table');
-  }
-  const dv = new DataView(buf);
-  const version = dv.getUint32(ptr, true);
-  const size = dv.getUint32(ptr + 4, true);
-  if (version !== VERSION || size !== LIBRARY_SIZE) {
-    throw new Error(
-      `the library has version ${version} of the interface in ${size} bytes, and this build of Exact has version ${VERSION} in ${LIBRARY_SIZE} bytes`,
-    );
-  }
-  const exportsPtr = dv.getUint32(ptr + 8, true);
-  const exportsLen = dv.getUint32(ptr + 12, true);
-  const functionCount = dv.getUint32(ptr + 20, true);
-  if (exportsPtr === 0 || exportsLen > LIMIT_BYTES || exportsPtr + exportsLen > buf.byteLength) {
-    throw new Error('the library gave no exports');
-  }
-  const exportsBytes = new Uint8Array(buf, exportsPtr, exportsLen).slice();
-  const exports = decodeExports(exportsBytes, EXPORT_SOURCE, EXPORT_FUNCTION);
-  if (!exports) throw new Error("the library's exports do not decode");
-  const functions = exports.filter((entry) => entry.function);
-  if (functions.length !== functionCount) {
-    throw new Error(`the library exports ${functions.length} functions and gives ${functionCount}`);
-  }
-  for (const fn of functions) {
-    const symbol = `exact_function_${fn.name}`;
-    if (exportKinds.get(symbol) !== 'function') {
-      throw new Error(`the library exports function ${fn.name} without ${symbol}`);
-    }
-  }
-  return { exports, instance };
+  return inspectWasmModule(module, VERSION, LIMIT_BYTES, EXPORT_SOURCE, EXPORT_FUNCTION);
 }
 
 /**
  * Starts one WebAssembly library for one session. The library opens at the first `ask`.
- * `services` is `(replies) => ({ send, stop })` or `{ send, stop }`.
+ * `services` is `(replies, opfs) => ({ send, stop, ... })` or `{ send, stop, ... }`.
  */
 export function start(module, services) {
   const { exports: libraryExports, instance: initialDirect } = inspectModule(module);
@@ -354,6 +351,16 @@ export function start(module, services) {
     give(token, reply) {
       if (closed || !token) return;
       inbox.push({ type: 'reply', token, reply });
+      scheduleMicrotask();
+    },
+    giveHttpEvent(token, event) {
+      if (closed || !token) return;
+      inbox.push({ type: 'http_event', token, event });
+      scheduleMicrotask();
+    },
+    giveWsEvent(token, event) {
+      if (closed || !token) return;
+      inbox.push({ type: 'ws_event', token, event });
       scheduleMicrotask();
     },
     giveService(token, kind, payload) {
@@ -379,7 +386,7 @@ export function start(module, services) {
   };
 
   const hostServices = typeof services === 'function'
-    ? services(replies)
+    ? services(replies, opfs)
     : (services ?? { send() {}, stop() {} });
 
   let lastLife = LIFE_FOREGROUND;
@@ -517,8 +524,97 @@ export function start(module, services) {
           && opening.number === message.token.opening
           && opening.requests.delete(message.token.request)
         ) {
-          opening.lastHandle += 1n;
-          opening.events.reply(message.token.request, message.reply, opening.lastHandle);
+          if (opening.streamBridged.delete(message.token.request)) {
+            const reqId = message.token.request;
+            const rep = message.reply;
+            if (rep.ok) {
+              writeNetEvent(
+                opening.events,
+                EVENT_HTTP_HEAD,
+                { request: reqId, status: rep.status, headers: rep.headers ?? [] },
+                () => (opening.lastHandle += 1n),
+                NET_IDS,
+              );
+              writeNetEvent(
+                opening.events,
+                EVENT_HTTP_CHUNK,
+                { request: reqId, bytes: rep.body ? asBytes(rep.body) : null, done: true },
+                () => (opening.lastHandle += 1n),
+                NET_IDS,
+              );
+            } else {
+              writeNetEvent(
+                opening.events,
+                EVENT_HTTP_FAILED,
+                { request: reqId, reason: rep.reason },
+                () => (opening.lastHandle += 1n),
+                NET_IDS,
+              );
+            }
+          } else {
+            opening.lastHandle += 1n;
+            opening.events.reply(message.token.request, message.reply, opening.lastHandle);
+          }
+        }
+        break;
+      case 'http_event':
+        if (
+          opening !== null
+          && opening.number === message.token.opening
+          && opening.requests.has(message.token.request)
+        ) {
+          const ev = message.event;
+          const reqId = message.token.request;
+          const terminal = ev.kind === 'failed' || ev.kind === 'file_done' || (ev.kind === 'chunk' && ev.done);
+          if (terminal) opening.requests.delete(reqId);
+          const kindMap = {
+            head: EVENT_HTTP_HEAD,
+            chunk: EVENT_HTTP_CHUNK,
+            body_want: EVENT_HTTP_BODY_WANT,
+            progress: EVENT_HTTP_PROGRESS,
+            file_done: EVENT_HTTP_FILE_DONE,
+            failed: EVENT_HTTP_FAILED,
+          };
+          const eventKind = kindMap[ev.kind];
+          if (eventKind !== undefined) {
+            writeNetEvent(
+              opening.events,
+              eventKind,
+              { ...ev, request: reqId },
+              () => (opening.lastHandle += 1n),
+              NET_IDS,
+            );
+          }
+        }
+        break;
+      case 'ws_event':
+        if (
+          opening !== null
+          && opening.number === message.token.opening
+          && opening.sockets.has(message.token.socket)
+        ) {
+          const ev = message.event;
+          const sockId = message.token.socket;
+          if (ev.kind === 'closed' || ev.kind === 'failed') {
+            opening.sockets.delete(sockId);
+          }
+          const kindMap = {
+            opened: EVENT_WS_OPENED,
+            message: EVENT_WS_MESSAGE,
+            sent: EVENT_WS_SENT,
+            closed: EVENT_WS_CLOSED,
+            failed: EVENT_WS_FAILED,
+          };
+          const eventKind = kindMap[ev.kind];
+          if (eventKind !== undefined) {
+            writeNetEvent(
+              opening.events,
+              eventKind,
+              { ...ev, socket: sockId },
+              () => (opening.lastHandle += 1n),
+              NET_IDS,
+            );
+          }
         }
         break;
       case 'timer_fired':
@@ -589,6 +685,14 @@ export function start(module, services) {
               p.code ?? '',
               p.message ?? '',
             );
+          } else if (message.kind === EVENT_TRANSFER_RESULT) {
+            writeNetEvent(
+              opening.events,
+              EVENT_TRANSFER_RESULT,
+              { request: message.token.request, ...p },
+              () => (opening.lastHandle += 1n),
+              NET_IDS,
+            );
           }
         }
         break;
@@ -629,6 +733,8 @@ export function start(module, services) {
       live: true,
       calls: new Map(),
       requests: new Map(),
+      streamBridged: new Set(),
+      sockets: new Set(),
       assetAborts: new Map(),
       timers: new Map(),
       pkgSubs: new Map(),
@@ -639,7 +745,7 @@ export function start(module, services) {
       kept: new Map(),
       keptBytes: 0,
       turnViews: null,
-      events: new Events(EVENT_IDS, LIMIT_RECORDS),
+      events: newEvents(),
       dropped: new Set(),
       again: false,
       afterFailure: failed,
@@ -720,6 +826,7 @@ export function start(module, services) {
     const timers = new Set(state.timers.keys());
     const pkgSubs = new Set(state.pkgSubs.keys());
     const streams = new Set(state.streams.keys());
+    const sockets = new Set(state.sockets);
     let lastRequest = state.lastRequest;
     for (const item of work) {
       const waits = (id) => state.calls.has(id) && !answered.has(id);
@@ -742,6 +849,8 @@ export function start(module, services) {
           answered.add(item.call);
           break;
         case WORK_SEND:
+        case WORK_HTTP_OPEN:
+        case WORK_TRANSFER:
         case WORK_LIFE_BEGIN_TASK:
         case WORK_SECRET:
         case WORK_FILE:
@@ -779,6 +888,18 @@ export function start(module, services) {
           answered.add(item.call);
           break;
         case WORK_REFRESH:
+          break;
+        case WORK_WS_CONNECT:
+          if (item.call !== SESSION && !waits(item.call)) return 'a socket for a call that does not wait';
+          if (item.socket === 0 || sockets.has(item.socket)) return 'the number of a socket is used twice';
+          sockets.add(item.socket);
+          break;
+        case WORK_HTTP_READ:
+        case WORK_HTTP_BODY_CHUNK:
+        case WORK_HTTP_CANCEL:
+        case WORK_WS_SEND:
+        case WORK_WS_READ:
+        case WORK_WS_CLOSE:
           break;
         case WORK_TIMER_SET:
           if (item.call !== SESSION && !waits(item.call)) return 'a timer for a call that does not wait';
@@ -873,14 +994,124 @@ export function start(module, services) {
             state.events.reply(item.request, { ok: false, reason: 'nobody waits for this call any more' }, 0n);
             return;
           }
-          const call = state.calls.get(item.call);
-          const method = req.method.toUpperCase();
-          if (method !== 'GET' && method !== 'HEAD') call.wrote = true;
+          if (isWriteHttp(req.method, req.headers)) state.calls.get(item.call).wrote = true;
         }
         state.requests.set(item.request, item.call);
         hostServices.send({ opening: state.number, request: item.request }, req);
         break;
       }
+      case WORK_HTTP_OPEN: {
+        state.lastRequest = item.request;
+        const req = item.requestObj;
+        if (item.call !== SESSION) {
+          if (!isLiveCall(state, item.call)) {
+            writeNetEvent(
+              state.events,
+              EVENT_HTTP_FAILED,
+              {
+                request: item.request,
+                errorKind: NET_ERR_CANCELLED,
+                reason: 'nobody waits for this call any more',
+              },
+              () => (state.lastHandle += 1n),
+              NET_IDS,
+            );
+            return;
+          }
+          if (isWriteHttp(req.method, req.headers)) state.calls.get(item.call).wrote = true;
+        }
+        state.requests.set(item.request, item.call);
+        const token = { opening: state.number, request: item.request };
+        if (typeof hostServices.httpOpen === 'function') {
+          hostServices.httpOpen(token, req);
+        } else if (typeof hostServices.send === 'function') {
+          state.streamBridged.add(item.request);
+          hostServices.send(token, {
+            method: req.method,
+            url: req.url,
+            headers: req.headers,
+            body: req.body.kind === HTTP_BODY_BYTES ? req.body.bytes : null,
+            timeout: req.timeout,
+          });
+        } else {
+          replies.giveHttpEvent(token, { kind: 'failed', reason: 'HTTP is not available' });
+        }
+        break;
+      }
+      case WORK_HTTP_READ:
+        if (state.requests.has(item.request) && typeof hostServices.httpRead === 'function') {
+          hostServices.httpRead({ opening: state.number, request: item.request });
+        }
+        break;
+      case WORK_HTTP_BODY_CHUNK:
+        if (state.requests.has(item.request) && typeof hostServices.httpBodyChunk === 'function') {
+          hostServices.httpBodyChunk({ opening: state.number, request: item.request }, item.bytes, item.eof);
+        }
+        break;
+      case WORK_HTTP_CANCEL:
+        if (state.requests.delete(item.request)) {
+          state.streamBridged.delete(item.request);
+          hostServices.stop?.({ opening: state.number, request: item.request });
+        }
+        break;
+      case WORK_TRANSFER: {
+        state.lastRequest = item.request;
+        state.requests.set(item.request, item.call);
+        const token = { opening: state.number, request: item.request };
+        replies.giveService(token, EVENT_TRANSFER_RESULT, {
+          ok: false,
+          code: 'E_UNSUPPORTED',
+          message: WEB_REFUSAL_BACKGROUND_TRANSFER,
+        });
+        break;
+      }
+      case WORK_WS_CONNECT: {
+        if (item.call !== SESSION && !isLiveCall(state, item.call)) {
+          writeNetEvent(
+            state.events,
+            EVENT_WS_FAILED,
+            {
+              socket: item.socket,
+              errorKind: NET_ERR_CANCELLED,
+              reason: 'nobody waits for this call any more',
+              status: null,
+              headers: [],
+            },
+            () => (state.lastHandle += 1n),
+            NET_IDS,
+          );
+          return;
+        }
+        state.sockets.add(item.socket);
+        const token = { opening: state.number, socket: item.socket };
+        if (typeof hostServices.wsConnect === 'function') {
+          hostServices.wsConnect(token, item.requestObj);
+        } else {
+          replies.giveWsEvent(token, {
+            kind: 'failed',
+            errorKind: NET_ERR_OTHER,
+            reason: 'WebSockets are not available',
+            status: null,
+            headers: [],
+          });
+        }
+        break;
+      }
+      case WORK_WS_SEND:
+        if (state.sockets.has(item.socket) && typeof hostServices.wsSend === 'function') {
+          hostServices.wsSend({ opening: state.number, socket: item.socket }, item.seq, item.msgKind, item.payload);
+        }
+        break;
+      case WORK_WS_READ:
+        if (state.sockets.has(item.socket) && typeof hostServices.wsRead === 'function') {
+          hostServices.wsRead({ opening: state.number, socket: item.socket }, item.credits);
+        }
+        break;
+      case WORK_WS_CLOSE:
+        if (state.sockets.has(item.socket) && typeof hostServices.wsClose === 'function') {
+          hostServices.wsClose({ opening: state.number, socket: item.socket }, item.code, item.reason);
+        }
+        break;
       case WORK_KEEP: {
         const viewed = state.kept.has(item.handle) ? undefined : events.viewed(item.handle);
         const bytes = state.keptBytes + (viewed ? viewed.byteLength : 0);
@@ -1162,7 +1393,7 @@ export function start(module, services) {
     }
     let work;
     try {
-      work = decodeWork(copied.records, copied.views, WORK_IDS, LIMIT_RECORDS);
+      work = decodeWork(copied.records, copied.views);
     } catch (err) {
       return { error: `the library's work was refused: ${err.message}` };
     }
@@ -1177,7 +1408,7 @@ export function start(module, services) {
     const state = opening;
     state.again = false;
     const events = state.events;
-    state.events = new Events(EVENT_IDS, LIMIT_RECORDS);
+    state.events = newEvents();
     const dropped = state.dropped;
     state.dropped = new Set();
 
@@ -1224,6 +1455,7 @@ export function start(module, services) {
       for (const [request, callId] of [...state.requests.entries()]) {
         if (dropped.has(callId)) {
           state.requests.delete(request);
+          state.streamBridged.delete(request);
           const ac = state.assetAborts.get(request);
           if (ac) {
             state.assetAborts.delete(request);
@@ -1260,9 +1492,14 @@ export function start(module, services) {
     }
     state.assetAborts.clear();
     for (const request of state.requests.keys()) {
-      hostServices.stop({ opening: state.number, request });
+      hostServices.stop?.({ opening: state.number, request });
     }
     state.requests.clear();
+    state.streamBridged.clear();
+    for (const socket of state.sockets) {
+      hostServices.wsDrop?.({ opening: state.number, socket });
+    }
+    state.sockets.clear();
     for (const entry of state.timers.values()) {
       clearTimeout(entry.handle);
     }

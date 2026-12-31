@@ -4,7 +4,7 @@
 
 use crate::codegen::ContractPlans;
 use crate::rust_naming::{field_name, type_name, variant_name};
-use crate::services::strip_comments_and_strings;
+use crate::services::{collect_c_sources, collect_rust_sources, strip_comments_and_strings_for};
 use crate::{detect_all, Language};
 use serde_json::Value as Json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -143,7 +143,7 @@ pub fn used_packages(app: &Path, plans: Option<&ContractPlans>) -> BTreeSet<Stri
     used
 }
 
-/// Scans compiled source files (`app.rs`, sibling `.rs` files, `app.c`, `app.cpp`) for references
+/// Scans compiled source files (`app.rs`, `app.c`, `app.cpp` and the files beside them) for references
 /// to `exact_packages::<mod>` or `exact_pkg_<mod>_<op>`, returning `(package_id, op_or_stream_names)`
 /// where an empty `BTreeSet` means the whole package module was referenced.
 pub fn scan_compiled_package_refs(app: &Path) -> BTreeMap<String, BTreeSet<String>> {
@@ -154,9 +154,11 @@ pub fn scan_compiled_package_refs(app: &Path) -> BTreeMap<String, BTreeSet<Strin
     let mut rust_code = String::new();
     let mut c_code = String::new();
     let mut has_rust = false;
+    let mut has_c = false;
     for (lang, path) in entries {
         if let Ok(raw) = fs::read_to_string(&path) {
-            let stripped = strip_comments_and_strings(&raw);
+            let nested_block = !matches!(lang, Language::C | Language::Cpp);
+            let stripped = strip_comments_and_strings_for(&raw, nested_block);
             match lang {
                 Language::Rust => {
                     has_rust = true;
@@ -164,6 +166,7 @@ pub fn scan_compiled_package_refs(app: &Path) -> BTreeMap<String, BTreeSet<Strin
                     rust_code.push_str(&stripped);
                 }
                 Language::C | Language::Cpp => {
+                    has_c = true;
                     c_code.push('\n');
                     c_code.push_str(&stripped);
                 }
@@ -172,7 +175,10 @@ pub fn scan_compiled_package_refs(app: &Path) -> BTreeMap<String, BTreeSet<Strin
         }
     }
     if has_rust {
-        collect_sibling_rust(app, app, &mut rust_code);
+        collect_rust_sources(app, app, &mut rust_code);
+    }
+    if has_c {
+        collect_c_sources(app, app, &mut c_code);
     }
     if !rust_code.is_empty() {
         scan_rust_exact_packages(&rust_code, &mut out);
@@ -181,36 +187,6 @@ pub fn scan_compiled_package_refs(app: &Path) -> BTreeMap<String, BTreeSet<Strin
         scan_c_exact_packages(&c_code, &mut out);
     }
     out
-}
-
-fn collect_sibling_rust(dir: &Path, root: &Path, out: &mut String) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let mut paths: Vec<_> = entries.flatten().map(|e| e.path()).collect();
-    paths.sort();
-    for path in paths {
-        if path.is_dir() {
-            let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            if (path != root || name == "src")
-                && !matches!(name, "target" | ".exact" | "node_modules" | ".git")
-            {
-                collect_sibling_rust(&path, root, out);
-            }
-            continue;
-        }
-        if path.extension().and_then(|s| s.to_str()) != Some("rs") {
-            continue;
-        }
-        let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-        if dir == root && matches!(name, "app.rs" | "build.rs" | "store.rs") {
-            continue;
-        }
-        if let Ok(raw) = fs::read_to_string(&path) {
-            out.push('\n');
-            out.push_str(&strip_comments_and_strings(&raw));
-        }
-    }
 }
 
 fn is_ident_char(b: u8) -> bool {

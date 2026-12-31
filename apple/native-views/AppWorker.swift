@@ -31,14 +31,16 @@ class AppWorker {
   private let services: AnyObject?
   private let streamPacer: AnyObject?
 
-  init?(owner: AppWorkerOwner, plan: UnsafeBufferPointer<UInt8>, ibc: Data, library: String? = nil)
-  {
+  init?(
+    owner: AppWorkerOwner, app: UnsafeMutableRawPointer? = nil, plan: UnsafeBufferPointer<UInt8>,
+    ibc: Data, library: String? = nil
+  ) {
     let wake = Wake()
     wake.owner = owner
     self.wake = wake
     let handle = ibc.withCarrierBytes {
-      exact_mac_calls_start(
-        plan.baseAddress, plan.count, $0, $1, library, Unmanaged.passRetained(wake).toOpaque(),
+      exact_mac_calls_start_in_app(
+        app, plan.baseAddress, plan.count, $0, $1, library, Unmanaged.passRetained(wake).toOpaque(),
         { context, refused in
           if let context {
             Unmanaged<Wake>.fromOpaque(context).takeUnretainedValue().schedule(refused)
@@ -50,6 +52,7 @@ class AppWorker {
     }
     guard let raw = handle.flatMap(installIbexHTTP) else { return nil }
     guard installLibraryHTTP(raw),
+      installLibrarySockets(raw),
       let services = installLibraryServices(raw, owner.servicesPresenter)
     else {
       exact_mac_calls_close(raw)

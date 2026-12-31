@@ -138,7 +138,20 @@ enum {
     EXACT_PACKAGE_RESULT = 60, /* request, ok, value, view places, error code, error message */
     EXACT_PACKAGE_EVENT = 61, /* sub id, kind (EXACT_PKG_EVENT_*), payload value, view places, error code, error message */
     EXACT_PLATFORM_MAIN_RESULT = 62, /* request, ok, error code, error message */
-    EXACT_STREAM_DEMAND = 63 /* call, credits granted for an every-value stream */
+    EXACT_STREAM_DEMAND = 63, /* call, credits granted for an every-value stream */
+    EXACT_HTTP_HEAD = 30, /* request, status, headers (list of [name, value]) */
+    EXACT_HTTP_CHUNK = 31, /* request, optional chunk view place, done (bool) */
+    EXACT_HTTP_BODY_WANT = 32, /* request, max_bytes */
+    EXACT_HTTP_FAILED = 33, /* request, kind (EXACT_NET_ERR_*), reason */
+    EXACT_HTTP_FILE_DONE = 34, /* request, bytes_written */
+    EXACT_TRANSFER_RESULT = 35, /* request, ok, value, error code, error message */
+    EXACT_TRANSFER_EVENT = 36, /* transfer_id, event kind (EXACT_TRANSFER_EVENT_*), bytes_done, optional bytes_total, optional status, optional error, response headers, optional response body (base64) */
+    EXACT_HTTP_PROGRESS = 37, /* request, direction (0=upload, 1=download), bytes_done, optional bytes_total */
+    EXACT_WS_OPENED = 40, /* socket, protocol, headers (list of [name, value]) */
+    EXACT_WS_MESSAGE = 41, /* socket, kind (EXACT_WS_*), optional payload view place */
+    EXACT_WS_SENT = 42, /* socket, seq, ok, reason */
+    EXACT_WS_CLOSED = 43, /* socket, code, reason, clean */
+    EXACT_WS_FAILED = 44 /* socket, kind (EXACT_NET_ERR_*), reason, optional status, headers (list of [name, value]) */
 };
 
 enum {
@@ -167,7 +180,16 @@ enum {
     EXACT_STREAM_EMIT_VIEW = 66, /* call, view place, is_bytes */
     EXACT_STREAM_EMIT_HANDLE = 67, /* call, kept handle, is_bytes */
     EXACT_STREAM_END = 68, /* call */
-    EXACT_REFRESH = 69 /* list of resource source names (empty refreshes all sources owned by this library) */
+    EXACT_REFRESH = 69, /* list of resource source names (empty refreshes all sources owned by this library) */
+    EXACT_HTTP_OPEN = 30, /* call (or EXACT_SESSION), request, method, url, headers (list of [name, value]), body_spec, response_spec, timeout in ms or none (0 means no limit), report_progress (bool) */
+    EXACT_HTTP_READ = 31, /* request to pull the next response chunk */
+    EXACT_HTTP_BODY_CHUNK = 32, /* request, optional chunk view place, eof (bool) */
+    EXACT_HTTP_CANCEL = 33, /* request to cancel */
+    EXACT_TRANSFER = 34, /* call (or EXACT_SESSION), request, action (EXACT_TRANSFER_*), transfer id, extra value */
+    EXACT_WS_CONNECT = 40, /* call (or EXACT_SESSION), socket, url, headers (list of [name, value]), protocols (list of text) */
+    EXACT_WS_SEND = 41, /* socket, seq, kind (EXACT_WS_*), optional payload view place */
+    EXACT_WS_READ = 42, /* socket, credits (number of incoming messages the library will take) */
+    EXACT_WS_CLOSE = 43 /* socket, code, reason */
 };
 
 enum {
@@ -265,6 +287,54 @@ enum {
 enum {
     EXACT_STREAM_LATEST = 1, /* latest-value stream coalesced to display frames without backpressure */
     EXACT_STREAM_EVERY = 2 /* every-value lossless stream with explicit consumer demand */
+};
+
+enum {
+    EXACT_HTTP_BODY_NONE = 0, /* no request body */
+    EXACT_HTTP_BODY_BYTES = 1, /* single in-memory view body */
+    EXACT_HTTP_BODY_STREAM = 2, /* incremental body pushed with EXACT_HTTP_BODY_CHUNK */
+    EXACT_HTTP_BODY_FILE = 3 /* direct upload from a file path and byte range */
+};
+
+enum {
+    EXACT_HTTP_RESPONSE_STREAM = 0, /* deliver response body chunks to the library on demand */
+    EXACT_HTTP_RESPONSE_FILE = 1 /* write 2xx response body straight to a staged file path */
+};
+
+enum {
+    EXACT_TRANSFER_START_DOWNLOAD = 1, /* start a background download to a file path */
+    EXACT_TRANSFER_START_UPLOAD = 2, /* start a background upload from a file path */
+    EXACT_TRANSFER_LIST = 3, /* list active and recently finished background transfers */
+    EXACT_TRANSFER_CANCEL = 4, /* cancel an active background transfer */
+    EXACT_TRANSFER_STATUS = 5, /* query the current status of one background transfer */
+    EXACT_TRANSFER_FORGET = 6 /* remove a finished background transfer record and its persisted reply */
+};
+
+enum {
+    EXACT_NET_ERR_OTHER = 0, /* unclassified network or transfer error */
+    EXACT_NET_ERR_TIMEOUT = 1, /* idle, total, connect, or close handshake timeout */
+    EXACT_NET_ERR_NO_CONNECTION = 2, /* connection refused, reset, offline, or unreachable peer */
+    EXACT_NET_ERR_NAME_NOT_FOUND = 3, /* DNS name resolution failed */
+    EXACT_NET_ERR_TLS = 4, /* TLS certificate, trust, or handshake error */
+    EXACT_NET_ERR_REFUSED_BY_GRANT = 5, /* outside app.json grants, local-network/metadata refusal, or non-local plain HTTP/WS */
+    EXACT_NET_ERR_CANCELLED = 6, /* cancelled by the author, call drop, or library close */
+    EXACT_NET_ERR_HTTP_STATUS = 7, /* HTTP status refusal (e.g. WebSocket handshake 401/503 or non-2xx background transfer) */
+    EXACT_NET_ERR_INVALID_INPUT = 8, /* malformed URL, forbidden header, invalid close code/reason, or invalid file range */
+    EXACT_NET_ERR_PROTOCOL = 9 /* malformed HTTP/WebSocket framing, invalid UTF-8 from peer, or redirect/size limit */
+};
+
+enum {
+    EXACT_TRANSFER_EVENT_PROGRESS = 1, /* bytes transferred updated */
+    EXACT_TRANSFER_EVENT_COMPLETED = 2, /* transfer finished with an HTTP status */
+    EXACT_TRANSFER_EVENT_FAILED = 3, /* transfer failed */
+    EXACT_TRANSFER_EVENT_CANCELLED = 4 /* transfer was cancelled */
+};
+
+enum {
+    EXACT_WS_TEXT = 1, /* UTF-8 text WebSocket message */
+    EXACT_WS_BINARY = 2, /* binary WebSocket message */
+    EXACT_WS_PING = 3, /* WebSocket ping frame */
+    EXACT_WS_PONG = 4 /* WebSocket pong frame */
 };
 /* END GENERATED */
 

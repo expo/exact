@@ -141,8 +141,11 @@ mod tests {
         session.take_and_acknowledge_delta().unwrap();
         let item = session.snapshot.item(node).unwrap();
         let kind = session.node_sent_geom(node, &item.node, None).0.wire_kind;
-        let pictures = cfg!(all(exact_android_surfaces, exact_android_share_pictures));
-        assert_eq!(kind, if pictures { 15 } else { 0 });
+        let named = cfg!(all(
+            exact_android_surfaces,
+            any(exact_android_share_pictures, feature = "uniform")
+        ));
+        assert_eq!(kind, if named { 15 } else { 0 });
         assert!(!session.surface_event(node, generation + 1, false, "old".into(), 10));
         assert_eq!(session.take_shown_surfaces(), None);
         assert!(session.surface_event(node, generation, false, "tap".into(), 20));

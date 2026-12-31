@@ -237,7 +237,7 @@ internal class ExactFrameHost(
             }
             when (command.kind) {
                 1 -> {
-                    if (page.veto) return refuse("This reader keeps its document. Use openURL to open a link.")
+                    if (page.inline && page.veto) return refuse("This reader keeps its document. Use openURL to open a link.")
                     val url = command.url.trim { it <= ' ' }
                     // WebView ignores an address without a host, and finds one after any number of slashes.
                     val host = Uri.parse("http://" + url.substringAfter(':').trimStart('/', '\\')).host
@@ -287,8 +287,14 @@ internal class ExactFrameHost(
 
         // Eight lines that the engine reads in `input/frames.rs`.
         private fun send(kind: Int, error: String = "", message: String = "", destination: String = "") {
-            val form = FRAME_FORMS && kind == FrameDocument.FORM
-            val event = if (form) FrameDocument.NAVIGATE else kind
+            val navigation = when (kind) {
+                FrameDocument.FORM -> if (FRAME_FORMS) 8 else 0
+                FrameDocument.AUTOMATIC -> 16
+                FrameDocument.REDIRECT -> 32
+                FrameDocument.PRESS -> 64
+                else -> 0
+            }
+            val event = if (navigation != 0) FrameDocument.NAVIGATE else kind
             if (!page.listens(event)) return
             val target = target() ?: return
             val rev = scene.revision
@@ -297,7 +303,7 @@ internal class ExactFrameHost(
             if (event == FrameDocument.CHANGED) shown = state
             val (history, url, title) = state.split('\n')
             val bits = history.toInt() or (if (page.loading) 4 else 0)
-            val lines = listOf(event, if (form) bits or 8 else bits, url, destination, title, error, message, page.source)
+            val lines = listOf(event, bits or navigation, url, destination, title, error, message, page.source)
             report(rev, idAtMount, target.generation, 3, lines.joinToString("\n"))
         }
 

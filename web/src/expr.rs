@@ -121,7 +121,7 @@ pub(crate) struct Scope {
     pub(crate) numeric_style: Option<exact_kernel_style::StyleId>,
     pub(crate) block_gutter: bool,
     pub(crate) flat: bool,
-    named_frames: bool,
+    pub(crate) named_frames: bool,
     pub(crate) direct_rows: bool,
     pub(crate) shared_press: bool,
     pub(crate) root_text: bool,

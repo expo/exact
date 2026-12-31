@@ -145,8 +145,10 @@ bool exact_widget_library_refresh(const uint8_t *, size_t, const void *, double,
 
 pub const WIDGET_LIBRARY_HTTP_HEADER: &str =
     "bool exact_widget_library_refresh_http(const uint8_t *, size_t, const void *, double, \
-void *(*)(void *, void (*)(void *, uint64_t, bool, uint16_t, const uint8_t *, size_t, const uint8_t *, size_t), void (*)(void *)), \
-void (*)(void *, uint64_t, const uint8_t *, size_t, const uint8_t *, size_t, uint8_t, uint64_t), \
+void *(*)(void *, void (*)(void *, uint64_t, uint8_t, uint16_t, const uint8_t *, size_t, uint64_t), void (*)(void *)), \
+void (*)(void *, uint64_t, const uint8_t *, size_t, uint8_t, const uint8_t *, size_t, uint64_t, int64_t, uint8_t, const uint8_t *, size_t, uint8_t, uint64_t), \
+void (*)(void *, uint64_t), \
+void (*)(void *, uint64_t, const uint8_t *, size_t, bool), \
 void (*)(void *, uint64_t), \
 void (*)(void *), \
 void *, void (*)(void *, const uint8_t *, size_t));\n";

@@ -389,6 +389,7 @@ impl SessionArchive {
             (self.app_services.platform, "-plat", "exact_app_platform"),
             (self.app_services.streams, "-streams", "exact_app_streams"),
             (self.app_services.refresh, "-refresh", "exact_app_refresh"),
+            (self.app_services.sockets, "-sockets", "exact_app_sockets"),
             (self.app_direct, "-app-direct", "exact_app_direct"),
             (self.app_http, "-http", "exact_app_http"),
             (self.app_upload, "-upload", "exact_app_upload"),

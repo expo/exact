@@ -10,7 +10,7 @@
 use crate::{err, LowerError, Lowerer};
 use contract_syntax::{Attr, Expr, File, Node, Span};
 use contract_types::{Scope, Ty};
-use exact_kernel_style::PropId;
+use exact_kernel_style::{PropId, StyleValue};
 use exact_plan::asm::Asm;
 use exact_plan::BindingsRow;
 
@@ -493,6 +493,7 @@ pub const PAINT_PARTS: &[(&str, &str, &str)] = &[
         "exact-slider-thumb-transition",
         "transition",
     ),
+    (HINT_SIZE, "exact-placeholder-size", "font-size"),
     ("::slider-thumb width", "exact-slider-thumb-size", "width"),
     (
         "::slider-thumb background-color",
@@ -535,9 +536,48 @@ pub(crate) fn part_key(name: &str) -> Option<&'static str> {
     })
 }
 
+pub(crate) const HINT_SIZE: &str = "::placeholder font-size";
+
+/// Use the field font's parser and relative units without changing its metrics.
+pub fn hint_size(value: &str) -> Option<String> {
+    hint_css(match value.parse() {
+        Ok(n) => StyleValue::Number(n),
+        Err(_) => StyleValue::Text(value.into()),
+    })
+}
+
+fn hint_css(input: StyleValue<'_>) -> Option<String> {
+    use exact_kernel_style::{style::css, StyleId, StyleProps};
+    if let StyleValue::Text(value) = &input {
+        if value.contains(['"', '\\', '<', '>']) || value.chars().any(char::is_control) {
+            return None;
+        }
+    }
+    let mut style = StyleProps::default();
+    let id = StyleId::FontSize;
+    // The publisher reads this literal without the app's theme.
+    if exact_kernel_style::style::theme::measured(id, &input).is_some() {
+        return None;
+    }
+    style.set_dynamic(id, &input).ok()?;
+    crate::cx::check_range(id, &style).ok()?;
+    if !style.mask.has(id) || !style.font_size.is_finite() || style.font_size < 0.0 {
+        return None;
+    }
+    let mut size = String::new();
+    if let Some((unit, n)) = style.relative.get(id) {
+        css::relative_into(&mut size, unit, n, None).then_some(size)
+    } else {
+        css::number_into(&mut size, style.font_size);
+        size.push_str("px");
+        Some(size)
+    }
+}
+
 /// Check the literal before using it in both a CSS attribute selector and a declaration.
 pub fn part_value(property: &str, value: &str) -> bool {
     match property {
+        "font-size" => hint_size(value).is_some(),
         BLOCK_HANDLES | EDITOR_FIND => value == "true",
         MAXLENGTH_BOUNDARY => value == "grapheme",
         PAN_START => value == "auto" || pan_start_band(value),
@@ -602,7 +642,8 @@ fn literals(value: &Expr, accepts: fn(&str) -> bool) -> bool {
 }
 
 pub(crate) fn paint_part(name: &str) -> bool {
-    name.starts_with("::selection ")
+    name == HINT_SIZE
+        || name.starts_with("::selection ")
         || matches!(
             name,
             "scrollbar-color"
@@ -621,6 +662,36 @@ pub(crate) fn paint_part(name: &str) -> bool {
 }
 
 impl Lowerer<'_> {
+    pub(crate) fn check_hint_size(&mut self, attr: &Attr) -> bool {
+        let (id, message) = if !self.cx.web_target || self.profile == crate::Profile::Terminal {
+            ("lower-attr-tag", "`::placeholder font-size` requires the web. Remove it to use the field's font size.")
+        } else {
+            // Check the original type before the dataset turns numbers into strings.
+            let valid = match &attr.value {
+                Expr::Str(text, _) => hint_css(StyleValue::Text(text.as_str().into())).is_some(),
+                Expr::Number(n, _) => hint_css(StyleValue::Number(*n)).is_some(),
+                _ => false,
+            };
+            if valid {
+                return true;
+            }
+            (
+                "lower-attr-value",
+                r#"Use a literal `::placeholder font-size` such as 16, "0.9rem" or "-exact-body"."#,
+            )
+        };
+        let error = LowerError {
+            id,
+            message: message.into(),
+            span: attr.span,
+        };
+        // A shared style can bring the same invalid declaration to many fields.
+        if !self.errors.contains(&error) {
+            self.errors.push(error);
+        }
+        false
+    }
+
     fn check_custom(&self, attr: &Attr, scope: &Scope) -> Result<(), LowerError> {
         if let Some(error) = refused(attr) {
             return Err(error);
@@ -858,6 +929,18 @@ impl Lowerer<'_> {
                 match self.check_part_colors(a, scope) {
                     Ok(()) => words.push(a),
                     Err(error) => self.errors.push(error),
+                }
+                continue;
+            }
+            if a.name == HINT_SIZE {
+                if tag != "textarea" && !crate::fields::field(tag, attrs) {
+                    self.errors.push(LowerError {
+                        id: "lower-attr-tag",
+                        message: "`::placeholder font-size` styles a text field's hint. Use a text `input` or a `textarea`.".into(),
+                        span: a.span,
+                    });
+                } else if self.check_hint_size(a) {
+                    words.push(a);
                 }
                 continue;
             }

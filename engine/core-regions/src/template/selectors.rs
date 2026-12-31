@@ -6,7 +6,7 @@ use exact_plan::{
     ArmsId, Code,
 };
 
-pub(super) type Cache = RefCell<BTreeMap<(u32, usize), Option<bool>>>;
+pub(super) type Cache = RefCell<BTreeMap<(u32, usize), Option<Selection>>>;
 
 #[derive(Default)]
 pub(super) struct Deferred {
@@ -17,9 +17,9 @@ pub(super) struct Deferred {
 }
 
 impl Forest {
-    /// Whether this loop reads the slot. A read other than a key comparison
+    /// Which keys a change to this slot can reach. Any other read
     /// or an incomplete proof returns `None` and keeps ordinary invalidation.
-    fn selects(&self, p: &Plan, region: u32, slot: usize) -> Option<bool> {
+    fn selects(&self, p: &Plan, region: u32, slot: usize) -> Option<Selection> {
         let r = &p.regions[region as usize];
         let key = instructions_of(p.code_at(r.key))
             .collect::<Result<Vec<_>, _>>()
@@ -35,7 +35,7 @@ impl Forest {
         }
 
         let mut late = Deferred::default();
-        let mut found = false;
+        let mut found = Selection::default();
         let mut seen = BTreeSet::new();
         let mut pending = Vec::new();
         let mut ops = Vec::new();
@@ -64,10 +64,14 @@ impl Forest {
                             }
                         }
                         Opcode::LoadSlot if id as usize == slot => {
-                            if !depth.is_some_and(|d| compared(&ops, i, key, d)) {
+                            let d = depth.ok_or_else(String::new)?;
+                            if compared(&ops, i, key, d) {
+                                found.equality = true;
+                            } else if let Some(edge) = edge(&ops, i, key, d) {
+                                found.edges.push(edge);
+                            } else {
                                 return Err(String::new());
                             }
-                            found = true;
                         }
                         Opcode::LoadSlot
                         | Opcode::LoadItem
@@ -88,6 +92,21 @@ impl Forest {
         for (code, owner) in late.args {
             check(code, owner).ok()?;
         }
+        if !found.edges.is_empty() {
+            let subject = instructions_of(p.code_at(r.subject))
+                .collect::<Result<Vec<_>, _>>()
+                .ok()?;
+            let [n, call, ret] = subject.as_slice() else {
+                return None;
+            };
+            if n.op != Opcode::Number
+                || call.op != Opcode::Call
+                || call.args[0] != exact_plan::Stdlib::Range as u64
+                || ret.op != Opcode::Return
+            {
+                return None;
+            }
+        }
         // Only a call inside this loop proves what a lazy prop reads.
         props.is_subset(&late.defs).then_some(found)
     }
@@ -97,12 +116,24 @@ impl Forest {
         let mut cache = self.selectors.get_or_init(Box::default).borrow_mut();
         let mut keys = Vec::new();
         for (&id, after) in changes {
-            let read = *cache
+            let read = cache
                 .entry((region, id))
-                .or_insert_with(|| self.selects(p, region, id));
-            if read? {
+                .or_insert_with(|| self.selects(p, region, id))
+                .as_ref()?;
+            if read.equality {
                 keys.push(crate::key_identity(&slots[id].value)?);
                 keys.push(crate::key_identity(after)?);
+            }
+            for edge in &read.edges {
+                let a = edge.cut(&slots[id].value)?;
+                let b = edge.cut(after)?;
+                // Bound lookup work even for a jump across the entire collection.
+                if keys.len().saturating_add(a.abs_diff(b) as usize) > 64 {
+                    return None;
+                }
+                for i in a.min(b)..a.max(b) {
+                    keys.push(crate::key_identity(&Value::Number(f64::from(i)))?);
+                }
             }
         }
         (!keys.is_empty()).then_some(keys)
@@ -115,6 +146,12 @@ fn jump(op: Opcode) -> bool {
 
 // Both operands and the comparison must be consecutive in one basic block.
 // A jump into the middle could supply a different operand on the other path.
+fn one_block(ops: &[Instruction], start: usize, end: usize) -> bool {
+    !ops[..start]
+        .iter()
+        .any(|op| jump(op.op) && (ops[start].pc + 1..=end).contains(&(op.args[0] as usize)))
+}
+
 fn compared(ops: &[Instruction], slot: usize, key: &[Instruction], depth: u32) -> bool {
     let matches = |start: usize, operand: usize| {
         let end = start + key.len() + 1;
@@ -127,9 +164,62 @@ fn compared(ops: &[Instruction], slot: usize, key: &[Instruction], depth: u32) -
                 .iter()
                 .zip(&key[1..])
                 .all(|(a, b)| a.op == b.op && a.args == b.args)
-            && !ops[..start].iter().any(|op| {
-                jump(op.op) && (ops[start].pc + 1..=eq.pc).contains(&(op.args[0] as usize))
-            })
+            && one_block(ops, start, eq.pc)
     };
     matches(slot, slot + 1) || slot.checked_sub(key.len()).is_some_and(|i| matches(i, i))
+}
+
+#[derive(Default)]
+pub(super) struct Selection {
+    equality: bool,
+    edges: Vec<Edge>,
+}
+
+struct Edge {
+    offset: f64,
+    inclusive_upper: bool,
+}
+
+impl Edge {
+    // First integer on the other side of the comparison. Fall back for
+    // fractional bounds and values outside the range of exact i32 arithmetic.
+    fn cut(&self, value: &Value) -> Option<i32> {
+        let Value::Number(n) = value else { return None };
+        let bound = n + self.offset;
+        let i = bound as i32;
+        (f64::from(i) == bound)
+            .then_some(i)?
+            .checked_add(i32::from(self.inclusive_upper))
+    }
+}
+
+// i >= slot - constant or i <= slot + constant, with i the range key.
+fn edge(ops: &[Instruction], slot: usize, key: &[Instruction], depth: u32) -> Option<Edge> {
+    let start = slot.checked_sub(1)?;
+    let [load, _, amount, arithmetic, cmp] = ops.get(start..start + 5)? else {
+        return None;
+    };
+    if key.len() != 1
+        || key[0].op != Opcode::LoadItem
+        || load.op != Opcode::LoadItem
+        || load.args[0] != u64::from(depth)
+        || amount.op != Opcode::Number
+        || !one_block(ops, start, cmp.pc)
+    {
+        return None;
+    }
+    let offset = match arithmetic.op {
+        Opcode::Add => amount.number,
+        Opcode::Sub => -amount.number,
+        _ => return None,
+    };
+    let inclusive_upper = match cmp.op {
+        Opcode::Ge => false,
+        Opcode::Le => true,
+        _ => return None,
+    };
+    Some(Edge {
+        offset,
+        inclusive_upper,
+    })
 }

@@ -19,6 +19,8 @@ use crate::{AudioEvent, AudioTrack, Display, MediaFiles, Sources};
 pub(super) use audio::{button, media_key, Target};
 pub(crate) use audio::{Admission, Status};
 use audio::{Sample, State};
+#[cfg(feature = "video-feed")]
+pub(super) use network::Rates;
 use players::Video;
 pub(super) use players::{Playback, Players};
 use std::{
@@ -44,6 +46,7 @@ impl Playback {
         files: MediaFiles,
         timed: bool,
         seekable: bool,
+        #[cfg(feature = "video-feed")] rates: network::Rates,
         wake: impl Fn() + Send + Sync + 'static,
         publish: impl Fn(Option<bool>) + Send + 'scope,
     ) -> Self {
@@ -60,7 +63,7 @@ impl Playback {
             let runtime = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
             let mut current = None;
             #[cfg(feature = "video-feed")]
-            let mut pending: Option<opening::Opening<Result<MediaSource>>> = None;
+            let mut pending: Option<opening::Opening<Result<network::Opened>>> = None;
             loop {
                 // SeekCompleted carries no token. A lost acknowledgment
                 // retires this decoder before another seek can start.
@@ -133,30 +136,35 @@ impl Playback {
                         #[cfg(not(feature = "video-feed"))]
                         let source = local()?;
                         #[cfg(feature = "video-feed")]
+                        let mut stream = None;
+                        #[cfg(feature = "video-feed")]
                         let source = match &files {
                             files if video && files.remote(&track.source) => {
-                                let room = {
+                                let start = {
                                     let state = shared.lock().unwrap();
-                                    state.best.map(|cover| exact_linux_api::videos::Room {
-                                        size: state.room,
-                                        cover,
-                                    })
+                                    network::Start {
+                                        room: state.bounds(),
+                                        best: state.best,
+                                        speed: state.speed(),
+                                        rates: rates.clone(),
+                                    }
                                 };
-                                let Some(source) = opening::Opening::poll(
+                                let Some(opened) = opening::Opening::poll(
                                     &mut pending,
                                     || shared.lock().unwrap().reader(load),
                                     &opened,
-                                    || network::open(track.source.clone(), room),
+                                    || network::open(track.source.clone(), start),
                                 )
                                 .transpose()?
                                 else {
                                     return Ok(());
                                 };
                                 if !latest(&shared.lock().unwrap()) {
-                                    let _ = source.Close();
+                                    let _ = opened.source.Close();
                                     return Ok(());
                                 }
-                                source
+                                stream = opened.stream;
+                                opened.source
                             }
                             _ => local()?,
                         };
@@ -211,6 +219,10 @@ impl Playback {
                             }
                             Ok(())
                         })?;
+                        #[cfg(feature = "video-feed")]
+                        {
+                            active.stream = stream;
+                        }
                         active.reader = reader;
                         active.parts = parts;
                         active.update(&shared, wake.as_ref())?;
@@ -354,6 +366,8 @@ struct Player {
     released: bool,
     reader: Option<video::Reader>,
     parts: Option<parts::Parts>,
+    #[cfg(feature = "video-feed")]
+    stream: Option<network::Stream>,
 }
 
 impl Player {
@@ -361,6 +375,11 @@ impl Player {
         if shared.lock().unwrap().over(self.load) {
             self.end(shared, wake);
             return Ok(());
+        }
+        #[cfg(feature = "video-feed")]
+        if let Some(stream) = &mut self.stream {
+            let room = shared.lock().unwrap().bounds();
+            stream.fit(room);
         }
         let desired = || shared.lock().unwrap().playback(self.load);
         let Some(settings @ (paused, volume, validated)) = desired() else {
@@ -464,6 +483,8 @@ impl Player {
             released: false,
             reader: None,
             parts: None,
+            #[cfg(feature = "video-feed")]
+            stream: None,
         };
         let player = &active.player;
         player.SetAutoPlay(false)?;

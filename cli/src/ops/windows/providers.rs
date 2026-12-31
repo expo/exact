@@ -171,6 +171,21 @@ pub(super) fn stage(
         for (id, digest) in &release.implementations {
             let schema = local::load(root, id, Target::Windows)?;
             let host = "exact_windows_app::modules";
+            if testing && schema.package_id == "local/screen-capture" {
+                local::install::check_display_fixture(&schema)?;
+                stage.place(
+                    &schema,
+                    vec![
+                        ("mod.rs", PACKAGE.as_bytes().to_vec()),
+                        ("api.rs", codegen::generate_windows(&schema)?.into_bytes()),
+                        (
+                            "implementation.rs",
+                            include_bytes!("display_fixture.rs").to_vec(),
+                        ),
+                    ],
+                )?;
+                continue;
+            }
             if stage.load(&schema, Target::Windows, digest, host)? {
                 continue;
             }
@@ -269,23 +284,46 @@ fn reminders(
     let mut schema = local::reminder_provider(plan, id, exact_pkg_notifications::schema())?;
     local::finish_selection(id, &mut schema)?;
     stage.taskbar_badge = schema.slices.iter().any(|s| s.name == "badge");
-    stage.toasts = schema.slices.iter().any(|s| s.name != "badge");
+    let asks = local::asks_permission(&schema);
+    let posts = schema
+        .slices
+        .iter()
+        .any(|s| matches!(&*s.name, "local" | "dismiss"));
+    stage.toasts = asks || posts;
     let mut source = String::from("use exact_windows_app::modules::Package;\n");
     let mut provider = "None".to_owned();
+    let mut permission = "";
     if stage.toasts {
-        source.push_str(&toast_sender(stage, root, app)?);
+        // Development sends its toasts apart from the built app's. An AppUserModelID has at most
+        // 128 characters, as an app.id has.
+        let sender = match app.dev {
+            true => format!("{:.124}-dev", app.id),
+            false => app.id.clone(),
+        };
+        source.push_str(&format!("const ID: &str = {sender:?};\n"));
+    }
+    if posts {
+        source.push_str(&toasts(stage, root, app)?);
         provider = "Box::new(Reminders(Toasts::new(ID, NAME, ICON)))".into();
         if stage.taskbar_badge {
             provider = format!("Some({provider})");
         }
     }
+    if asks {
+        source.push_str("use exact_windows_app::modules::reminders::allowed;\n");
+        permission = ".map(|package| package.with_permission(|_| allowed(ID)))";
+    }
     if stage.taskbar_badge {
         source.push_str("use exact_windows_app::modules::badge;\n");
         provider = format!("Box::new(badge::Badges(badge::set, {provider}))");
+    } else if !posts {
+        // The permission read answers every call, so this provider hears none.
+        source.push_str("use exact_windows_app::modules::badge;\n");
+        provider = "Box::new(badge::Badges(|_: u32| Ok(()), None))".into();
     }
     source.push_str(&format!(
         r#"pub fn package() -> Result<Package, String> {{
-    Package::linked(include_bytes!("schema.json"), || {provider})
+    Package::linked(include_bytes!("schema.json"), || {provider}){permission}
 }}
 "#
     ));
@@ -297,13 +335,7 @@ fn reminders(
     Ok(())
 }
 
-fn toast_sender(stage: &mut Stage, root: &Path, app: &api::App) -> Result<String, String> {
-    // Development sends its toasts apart from the built app's. An AppUserModelID has at most
-    // 128 characters, as an app.id has.
-    let sender = match app.dev {
-        true => format!("{:.124}-dev", app.id),
-        false => app.id.clone(),
-    };
+fn toasts(stage: &mut Stage, root: &Path, app: &api::App) -> Result<String, String> {
     let icon = contract::Manifest::read(root)?.square_png_icon(root)?;
     let picture = match icon {
         Some((_, bytes)) => {
@@ -313,7 +345,7 @@ fn toast_sender(stage: &mut Stage, root: &Path, app: &api::App) -> Result<String
         None => "None",
     };
     Ok(format!(
-        "use exact_windows_app::modules::reminders::{{Reminders, Toasts}};\nconst ID: &str = {sender:?};\nconst NAME: &str = {:?};\nconst ICON: Option<&[u8]> = {picture};\n",
+        "use exact_windows_app::modules::reminders::{{Reminders, Toasts}};\nconst NAME: &str = {:?};\nconst ICON: Option<&[u8]> = {picture};\n",
         app.name
     ))
 }
@@ -586,15 +618,15 @@ pub(super) fn link(
         },
     )?;
     if stage.queries.is_some() || !stage.libraries.is_empty() {
-        verify_providers(root, plan, app)?;
+        verify_providers(root, plan, app, testing)?;
     }
     Ok(built_surface)
 }
 
-fn verify_providers(root: &Path, plan: &Plan, app: &api::App) -> Result<(), String> {
+fn verify_providers(root: &Path, plan: &Plan, app: &api::App, testing: bool) -> Result<(), String> {
     let mut now = app.clone();
     now.providers = None;
-    collect(root, plan, &mut now)?;
+    stage(root, plan, &mut now, testing, false)?;
     if now.providers != app.providers {
         return Err("A Rust provider changed during the build. Build again.".into());
     }

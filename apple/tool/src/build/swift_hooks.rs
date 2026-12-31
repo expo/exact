@@ -66,6 +66,16 @@ pub(super) fn swift<'a>(selected: bool, enabled: &'a str, disabled: &'a str) -> 
     }
 }
 
+pub(super) fn app_group_id(manifest: &serde_json::Value) -> Option<String> {
+    manifest
+        .pointer("/host/ios/appGroups/0")
+        .and_then(|v| {
+            v.as_str()
+                .or_else(|| v.get("id").and_then(|id| id.as_str()))
+        })
+        .map(str::to_owned)
+}
+
 #[path = "background.rs"]
 pub(super) mod background;
 #[path = "control_hooks.rs"]
@@ -1128,10 +1138,12 @@ struct HistoryPop {
         super::world::emit_view_hooks(out, self);
         let menu_interactions = self.uses_menu_interactions();
         let controls = self.inline_controls;
-        if self.tier2_text {
+        if self.tier2_text || self.accessibility {
             methods! { out;
                 self.appearance, "labelInk(_ ink: ExactSceneTextColour?) -> UIColor", ".label";
             }
+        }
+        if self.tier2_text {
             out.push_str("  func tier2TextViewType(_ id: UInt32) -> UIView.Type? { (snapshot?.row(id, .glyphlines) as ExactSceneGlyphLines?) != nil ? GlyphTextView.self : nil }\n");
             out.push_str("  func isNonInteractiveTextView(_ view: UIView) -> Bool {\n");
             out.when(

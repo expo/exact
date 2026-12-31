@@ -62,6 +62,24 @@ struct MacWindowPage {
 }
 
 pub(crate) fn emit_window_links(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
+    hooks! { swift, selected.archive_plan.mac_before_unload;
+        @MainActor "retireMacUnload(_ host: SessionView)" =>
+            "MacUnloadReview.retire(host)";
+    }
+    if selected.archive_plan.mac_before_unload {
+        hooks! { swift, selected.clock;
+            @MainActor "advanceMacQuitClock(_ host: SessionView)" =>
+                "(host.wakeStorage as? MacWakeHost)?.advanceDuringQuit(host)";
+        }
+        swift.push_str(include_str!("../swift/BeforeUnload.swift"));
+    } else {
+        swift.push_str("@inline(__always) func allowsMacClose(_ window: ExactWindow) -> Bool { true }\n@inline(__always) func answerMacClose(_ host: SessionView, _ approve: Bool) -> Bool { false }\n");
+        hooks! { swift, selected.workspace;
+            @MainActor "reviewMacQuit(_ completion: @escaping @MainActor (Bool) -> Void) -> NSApplication.TerminateReply" => [r#"{
+  MacWorkspace.review(windows: NSApp.windows.compactMap { $0 as? ExactWindow }, quitting: true, completion: completion)
+}"#], ".terminateNow";
+        }
+    }
     swift_sources!(swift; selected.archive_plan.show_picker && selected.archive_plan.file_picker => [
         include_str!("../swift/PickerCommand.swift")
     ] else r#"struct MacPickerCommand {
@@ -138,6 +156,7 @@ struct MacPickerFocus {
         swift.push_str(include_str!("../swift/NoWorkerRecord.swift"));
     }
     let retains_window = selected.account.is_some()
+        || selected.archive_plan.mac_before_unload
         || selected.keep_running
         || selected.status_items
         || selected.accessory;

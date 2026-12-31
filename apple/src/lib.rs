@@ -971,6 +971,10 @@ pub fn departure_answer(discard: bool, saved: bool) -> DepartureAnswer {
 
 #[cfg(test)]
 mod snapshot_tests;
+/// Held by a test that opens hundreds of connections, and by one that a late network event would
+/// fail: Network.framework starts every connection of a process on one thread.
+#[cfg(all(test, target_os = "macos", any(exact_app_http, exact_app_sockets)))]
+static MANY_CONNECTIONS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 // The current engine's sessions, made through its link registry.
 #[cfg(all(test, not(exact_core_product)))]
 mod tests;
@@ -1421,6 +1425,8 @@ mod library_http;
     )
 ))]
 pub mod library_services;
+#[cfg(all(exact_app_library, exact_app_sockets))]
+mod library_sockets;
 #[cfg(any(
     exact_mac_store,
     exact_live_queries,
