@@ -133,7 +133,7 @@ A test answers the requests of `app.swift` as it does those of `app.ts`. See [An
 
 - The `let exactApp = exactExport(...)` line starts in column 1, once in the file, and names the class and each source as Contract spells it.
 - Methods can be synchronous or `async`, throwing or non-throwing.
-- `ExactTypes` holds a Swift type for every record, string enum, and tagged enum in your Contract. Exact generates this module on every build from the same shared IR used by Rust, C, C++, Zig, Laser S, Blood, Kotlin, and Alien.
+- `ExactTypes` holds a Swift type for every record, string enum, and tagged enum in your Contract. Exact generates this module on every build from the same shared IR used by Rust, C, C++, Zig, Laser S, Blood, and Kotlin.
 - `exact check` compiles `app.swift` too (pass `exact check ios` to type-check against the iOS SDK). If a signature differs from Contract, the compiler error points at your method.
 
 ## Match the types
@@ -776,6 +776,6 @@ For an unpacked SDK set `EXACT_SWIFT_ANDROID_SDK` or `EXACT_SWIFT_WASM_SDK` to i
 
 **Linux.** Install the native Swift toolchain, a C linker and `readelf`. Keep the runtime libraries beside the app library. On ARM64 a release with tables and direct calls used 0.80 MB for the library and 11.80 MB for its dependencies, or 79.52 MB of dependencies with Foundation and ICU. A warm edit took 0.55 s.
 
-**Windows.** Install the Swift toolchain, Windows SDK and Visual Studio C++ Build Tools. If the Swift platform SDK is outside the installation, point `SDKROOT` to `Windows.sdk`. Choose a folder for `--out` and distribute it or its zip. A single executable cannot carry the adjacent runtime DLLs. On x64 the library used 1.74 MB and its DLLs 7.59 MB, or 54.89 MB of DLLs with Foundation and ICU. A warm edit took 1.52 s.
+**Windows.** Install the Swift toolchain, Windows SDK and Visual Studio C++ Build Tools. If the Swift platform SDK is outside the installation, point `SDKROOT` to `Windows.sdk`. Leave out `--out` or name a folder, and distribute that folder or the zip that `--release` writes. A single executable cannot carry the adjacent runtime DLLs. On x64 the library used 1.74 MB and its DLLs 7.59 MB, or 54.89 MB of DLLs with Foundation and ICU. A warm edit took 1.52 s.
 
 Sizes are decimal MB of release code, excluding the host. Compressed sizes use level 9. Times are the median of three one-line development rebuilds with the kit cached, excluding launch. Run `exact test` on Mac, Linux or Windows to exercise the same sources without opening a window. Run `exact test web` to check browser behavior. See the [capability table](../../@main/app-library/CAPABILITIES.md) for host restrictions.
