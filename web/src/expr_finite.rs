@@ -81,10 +81,23 @@ impl Entry {
     }
 
     pub(super) fn join_type(&self, other: &Self) -> Option<StyleType> {
-        match self.style_type {
-            Some(StyleType::Absent) => other.style_type.or(self.style_type),
-            ty => ty.or(other.style_type),
-        }
+        Self::common_type([self, other])
+    }
+
+    pub(super) fn common_type<'a>(items: impl IntoIterator<Item = &'a Self>) -> Option<StyleType> {
+        use StyleType::{Absent, Enum, Text};
+        // Only one shared enum proves membership for every possible item.
+        let mut types = items
+            .into_iter()
+            .filter(|v| !v.empty && v.option_tag != Some(false))
+            .map(|v| v.style_type);
+        let first = types.next()?;
+        types.fold(first, |a, b| match (a, b) {
+            (Some(Absent), _) => b,
+            (_, Some(Absent)) => a,
+            (Some(Enum(_)), _) | (_, Some(Enum(_))) if a != b => Some(Text),
+            _ => a.or(b),
+        })
     }
 
     // Compare repeated conditions on the path to a possibly empty list.
@@ -824,6 +837,17 @@ pub(crate) fn finite_lower(
             };
             if cx.scope.validate_only {
                 return Ok(String::new());
+            }
+            // A caller choosing literal members can select the CSS directly.
+            // Keep checking the entire enum above, including unused members.
+            if value.lazy_derive.is_some() {
+                let mut body = value.clone();
+                unfold(cx.plan, &mut body, cx.scope, cx.traps)?;
+                if let Some((_, yes, no)) = body.choice.as_deref() {
+                    if yes.value.is_some() && no.value.is_some() {
+                        return visit(&body, dimension, path, cx, map);
+                    }
+                }
             }
             *cx.traps = true;
             let arms = style_cases(&mut cases);

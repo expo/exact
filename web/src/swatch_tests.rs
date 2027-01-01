@@ -160,6 +160,47 @@ check(buttons(root)[1],'#0000ff','#0000ff');
 }
 
 #[test]
+fn a_mixed_list_cannot_use_just_the_first_enum() {
+    let app = |items: &str| {
+        format!(
+            r#"enum Ink = "red" | "blue"
+enum Other = "green" | "yellow"
+component App:
+  state inks: Ink[] = ["red"]
+  state others: Other[] = ["green"]
+  state names: string[] = ["yellow"]
+  state ink: Ink = "blue"
+  state other: Other = "green"
+  state flag = true
+  action flip:
+    flag = !flag
+    inks = ["blue"]
+    ink = "red"
+  view:
+    column:
+      button "Flip" press=flip
+      for x, i in {items} key=i:
+        text "T" color=x
+"#
+        )
+    };
+    build(&app("inks.concat([ink])")).unwrap();
+    for items in [
+        "inks.concat(names)",
+        "inks.concat(others)",
+        "(flag ? inks : others)",
+        "[ink, other]",
+        "inks.map(x => flag ? x : other)",
+    ] {
+        let error = build(&app(items)).err().expect(items);
+        assert!(
+            error.contains("finite constant alternatives"),
+            "{items}: {error}"
+        );
+    }
+}
+
+#[test]
 fn each_style_checks_even_an_unused_enum_member_at_the_binding() {
     for (style, first, second) in [
         ("color", "red", "blue"),
@@ -215,6 +256,44 @@ component Title(weight: Weight):
         );
         assert_eq!(error.span.line, 10);
     }
+    let arm = r#"enum Weight = "bold" | "normal"
+type Row = { weight: Weight }
+component App:
+  state row: Row = Row(weight="bold")
+  state flag = false
+  view:
+    text "T" font-weight=(flag ? 700 : row.weight)
+"#;
+    let error = contract::compile(arm).err().unwrap();
+    assert!(error.message.contains("bold"), "{error:?}");
+    assert_eq!((error.span.line, error.span.col), (7, 44));
+}
+
+#[test]
+fn an_enum_refusal_can_name_its_style_without_a_suggested_fix() {
+    let (_dir, request) = crate::regressions_tests::fixture(
+        "component App:\n  view:\n    text \"T\" color=\"red\"\n",
+    );
+    let (raw, map) = contract::compile_path_mapped(&request.app.join("app.contract")).unwrap();
+    let plan = crate::plan::Plan::new(&raw);
+    let mut census = crate::census::Census::default();
+    for (id, b) in plan.bindings.iter().enumerate() {
+        if b.kind == exact_plan::BindingKind::Style
+            && b.id == exact_kernel_style::StyleId::TextColor as u16
+        {
+            census.record_refusal(
+                format!("binding:{id}"),
+                exact_diag::Diagnostic::new(
+                    crate::diagnostic::STATIC,
+                    "Invalid enum member \"oops\"",
+                ),
+            );
+        }
+    }
+    let diagnostics = census.diagnostics(&plan, &map, &request.app);
+    assert!(diagnostics
+        .iter()
+        .any(|d| d.message.contains("`color` cannot use enum member")));
 }
 
 #[test]
@@ -261,4 +340,33 @@ for (const ink of ['other','#123456']) {{
 }}
 "#
     ));
+}
+
+#[test]
+fn enum_props_keep_the_callers_literal_colour_arms() {
+    let source = r#"enum Ink = "red" | "blue"
+component App:
+  state n = 0
+  action hit:
+    n = n + 1
+  view:
+    column:
+      text `total ${n}`
+      Press(fg=(n == 0 ? "red" : "blue"), press=hit)
+      Press(fg=(n == 0 ? "red" : "blue"), press=hit)
+      Press(fg=(n == 0 ? "red" : "blue"), press=hit)
+      Press(fg=(n == 0 ? "red" : "blue"), press=hit)
+component Press(fg: Ink, press: action()):
+  state clicks = 0
+  action act:
+    clicks = clicks + 1
+    press()
+  view:
+    button press=act color=fg:
+      text `${clicks}`
+"#;
+    let html = build(source).unwrap();
+    assert!(!html.contains("expected an enum member"));
+    let bad = source.replace("\"blue\"\ncomponent", "\"blue\" | \"bad-ink\"\ncomponent");
+    assert!(build(&bad).unwrap_err().contains("bad-ink"));
 }
