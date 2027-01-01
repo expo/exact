@@ -669,3 +669,29 @@ fn keys_move_between_the_texts_of_a_listbox() {
     );
     assert_eq!(display.host.text("fruit").unwrap(), "Plum");
 }
+
+#[test]
+fn keys_move_in_a_virtual_list() {
+    let mut display = open(
+        r#"component App:
+  state picked = 0
+  action pick(i: number):
+    picked = i
+  view:
+    list virtualized=true role="listbox" height=120 estimated-item-height=40:
+      for i in range(500) key=i:
+        button (i == 400 || i == 401 ? "Zoom" : i.toString()) testId=i.toString() height=40 role="option" disabled=(i == 499 || i == 400) press=pick(i)
+"#,
+    );
+    walk(
+        &mut display,
+        &[
+            ("Tab", "0"),
+            ("PageDown", "2"),
+            ("PageUp", "0"),
+            ("End", "498"),
+            ("Home", "0"),
+            ("z", "401"),
+        ],
+    );
+}

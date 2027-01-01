@@ -361,7 +361,7 @@ pub struct Host<
     aimed: Vec<Aim>,
     #[cfg(feature = "providers")]
     pub(crate) view_commands: Vec<crate::providers::ViewCommand>,
-    native_aim: Option<Vec<(u32, Aimed)>>,
+    pub(crate) native_aim: Option<Vec<(u32, Aimed)>>,
     #[cfg(feature = "range-text")]
     replacement: Option<(u32, Box<crate::TextReplacement>)>,
     /// What actions asked of an `iframe`, with its `id`.

@@ -35,20 +35,38 @@ func choiceHidden(_ scene: Snapshot, _ id: UInt32, _ root: UInt32) -> Bool {
   return false
 }
 
+// The group survives the replacement of its rows between two letters.
+func choiceList(_ scene: Snapshot, _ root: UInt32, _ stop: FocusStop) -> FocusStop? {
+  guard windowChoices, let row = UInt32(exactly: scene.parent(stop.id)),
+    scene.role(row) == .listitem, UInt32(exactly: scene.parent(row)) == root,
+    let list = scene.node(root), list.flags & SceneFlag.scrolls != 0
+  else { return nil }
+  return FocusStop(id: root, generation: list.generation)
+}
+
 @MainActor func choiceMove(
   _ host: SessionView, _ scene: Snapshot, _ group: FocusGroup, _ stop: FocusStop,
   _ key: String, _ time: Double, repeating: Bool, focus: (FocusStop) -> Bool, press: () -> Void
 ) -> Bool {
   let typing = key.count == 1
   let prefix = ChoicePrefix.current(host)
+  let anchor =
+    windowChoices
+      && (typing || key == "Home" || key == "End"
+        || key == "PageUp" || key == "PageDown")
+    ? choiceList(scene, group.id, stop) ?? stop : stop
   if typing {
     let letter = key.lowercased()
-    let more = prefix.target == stop && time - prefix.time < 0.7 && prefix.text != letter
+    let more = prefix.target == anchor && time - prefix.time < 0.7 && prefix.text != letter
     prefix.text = more ? prefix.text + letter : letter
     prefix.time = time
-    prefix.target = stop
+    prefix.target = anchor
   } else {
     prefix.target = nil
+  }
+  if windowChoices, anchor != stop {
+    let move = typing ? "type \(prefix.text)" : key
+    return seekChoice(host, scene, stop, "choice \(move)")
   }
   let ids = group.stops.map(\.id)
   let bytes = Array((typing ? prefix.text : key).utf8)

@@ -1201,7 +1201,11 @@ component App:
 
 On the web, in a [virtualized listbox](../../@main/web/ELEMENTS-AND-STYLES.md#text-dates-images-and-lists), put `role="option"` on the root of each row. End and typing can reach options outside the visible window.
 
-Write the keys yourself for virtualized lists on native hosts and for virtualized trees on the web. A field that controls a popup keeps its own keys. Other roles, including `treegrid` and `menubar`, still need app keys. To avoid the `lower-role-keys` warning, handle the keys with `keydown` on the group or a member. If another element names the listbox or tree in `aria-controls`, handle the keys on that element. If the group uses `aria-activedescendant`, handle the keys on the group and update the active item’s id.
+On native hosts, put `role="listbox"` or `role="tree"` on the virtualized list and `role="option"` or `role="treeitem"` on a focusable button or pressable box at the root of each row. Home and End reach the first and last available rows. Page Up and Page Down move by one viewport with a row of overlap. These keys and typing skip disabled rows, even outside the window. The list scrolls the destination into view before it takes focus.
+
+Typing searches from the next row and wraps once. The next letter of a longer prefix checks the current match first. Each key checks at most 4,096 rows. Give the item an `aria-label` or a plain text title. A row whose name needs a mounted subtree, such as a button containing several text elements, needs an explicit label to participate in this search.
+
+Write the keys yourself for virtualized trees on the web. A field that controls a popup keeps its own keys. Other roles, including `treegrid` and `menubar`, still need app keys. To avoid the `lower-role-keys` warning, handle the keys with `keydown` on the group or a member. If another element names the listbox or tree in `aria-controls`, handle the keys on that element. If the group uses `aria-activedescendant`, handle the keys on the group and update the active item’s id.
 
 ## Toolbars and grids
 

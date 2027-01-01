@@ -224,6 +224,8 @@ pub enum RevealPosition {
 pub(super) enum RevealTarget {
     Element(ElementName),
     Row(SlotId),
+    #[cfg(all(exact_native, exact_choice_keys))]
+    Choice(SlotId),
 }
 
 pub(super) type PendingHostCommand = HostCommand<String, RevealTarget, ElementName>;
@@ -1308,6 +1310,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                                 self.window.missed_reveal = Some(id.id);
                             }
                             found
+                        }
+                        #[cfg(all(exact_native, exact_choice_keys))]
+                        RevealTarget::Choice(slot) => {
+                            let Some(session) = self.session.as_ref() else {
+                                continue;
+                            };
+                            let reader = session.reader();
+                            if let Some(node) =
+                                reader.number(slot).filter(|_| reader.get(slot).is_some())
+                            {
+                                let commands = &mut self.window.resolved_host_commands;
+                                commands.push(Reveal(node, position));
+                                commands.push(Focus(node));
+                            }
+                            continue;
                         }
                         RevealTarget::Row(slot) => self.session.as_ref().and_then(|s| {
                             let reader = s.reader();

@@ -296,3 +296,27 @@ fn only_a_virtualized_tree_lacks_keys_on_the_web() {
         assert_eq!(warned, virtualized);
     }
 }
+
+#[test]
+fn native_lists_with_focusable_row_roots_supply_keys() {
+    for (role, member) in [("listbox", "option"), ("tree", "treeitem")] {
+        let src = source(&format!(
+            "list virtualized=true role=\"{role}\" height=96\n  for i in range(500) key=i\n    button i.toString() role=\"{member}\" press=keys(i.toString())"
+        ));
+        for host in ["ios", "macos", "android", "windows", "linux"] {
+            let report = contract::CompileSession::new().check_path_source_for_target(
+                std::path::Path::new("app.contract"),
+                &src,
+                Some(host),
+            );
+            assert!(report.ok, "{:?}", report.diagnostics);
+            assert!(
+                !report
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.error.id == "lower-role-keys"),
+                "{host} {role}"
+            );
+        }
+    }
+}

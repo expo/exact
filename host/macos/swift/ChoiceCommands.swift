@@ -16,6 +16,7 @@ extension MacKeyGroups {
       guard !event.modifierFlags.contains(.shift) else { return nil }
       switch name {
       case " ": return "Space"
+      case "PageUp", "PageDown": return windowChoices ? name : nil
       case "Enter", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End": return name
       default: return nil
       }
@@ -28,8 +29,25 @@ extension MacKeyGroups {
     _ event: NSEvent, _ host: SessionView, _ scene: Snapshot, _ group: FocusGroup, _ stop: FocusStop
   ) -> Bool {
     guard let input = choiceInput(event) else { return false }
+    if input == "PageUp" || input == "PageDown", choiceList(scene, group.id, stop) == nil {
+      return false
+    }
     return choiceMove(
       host, scene, group, stop, input, event.timestamp, repeating: event.isARepeat,
       focus: { focus($0, host) }, press: { _ = host.performAccessiblePress(stop.id) })
   }
+}
+
+@MainActor func seekChoice(
+  _ host: SessionView, _ scene: Snapshot, _ stop: FocusStop, _ value: String
+) -> Bool {
+  guard let session = host.session else { return false }
+  host.flushPendingFocusOut()
+  let target = ExactSceneTarget(
+    revision: scene.header.revision, node: stop.id, generation: stop.generation)
+  let kind = SceneNativeEvent.controlchange.rawValue
+  if postAppNativeEvent(session, target, kind, value, scene) || !macCoreOffMain {
+    host.take()
+  }
+  return true
 }

@@ -10,6 +10,11 @@ use gtk4::DirectionType;
 use std::collections::HashSet;
 use std::sync::Arc;
 
+pub(super) fn destination(node: u32) -> [(u32, crate::host::Aimed); 2] {
+    use crate::host::{reveal::Align, Aimed};
+    [(node, Aimed::Reveal(Align::NEAREST)), (node, Aimed::Focus)]
+}
+
 /// What survives a change of page: the node and its generation.
 pub(super) type Node = (u32, u32);
 
@@ -236,7 +241,14 @@ impl Groups {
     }
 
     /// The keys of a listbox or a tree. None leaves the key to the other groups.
-    fn choose(&self, window: &Window, name: &str, held: gdk::ModifierType, by: By) -> Option<bool> {
+    fn choose(
+        &self,
+        window: &Window,
+        name: &str,
+        held: gdk::ModifierType,
+        by: By,
+        input: &Sender<Action>,
+    ) -> Option<bool> {
         let shift = held == gdk::ModifierType::SHIFT_MASK;
         let focus = GtkWindowExt::focus(window).filter(|_| shift || held.is_empty())?;
         let shown = self.shown.borrow();
@@ -244,6 +256,11 @@ impl Groups {
             (shown.iter()).find_map(|g| Some((g, g.stops.iter().position(|w| *w == focus)?)))?;
         let items = group.items.as_ref()?;
         let stops = &group.group.stops;
+        if let Some((text, typing)) = items.window_key(name, shift, &mut self.typed.borrow_mut()) {
+            let _ = input.send(Action::Choice(stops[at], text, typing));
+            window.set_focus_visible(true);
+            return Some(true);
+        }
         let nodes = stops.iter().map(|&t| node(t));
         let choice = items.press(
             nodes,
@@ -282,12 +299,13 @@ impl Groups {
         key: gdk::Key,
         mods: gdk::ModifierType,
         by: By,
+        input: &Sender<Action>,
     ) -> bool {
         let Some(name) = keydown::editing_name(key) else {
             return false;
         };
         let held = mods & gtk4::accelerator_get_default_mod_mask();
-        if let Some(done) = self.choose(window, &name, held, by) {
+        if let Some(done) = self.choose(window, &name, held, by, input) {
             return done;
         }
         let Some(step) = crate::focus_group::step(&name) else {
@@ -382,7 +400,7 @@ pub(super) struct Keys {
 
 impl Keys {
     /// `page` is what holds the page and its dialog in the window.
-    pub(super) fn attach(window: &Window, page: &impl IsA<Widget>) -> Self {
+    pub(super) fn attach(window: &Window, page: &impl IsA<Widget>, input: Sender<Action>) -> Self {
         let groups = Rc::<Groups>::default();
         let keys = gtk4::EventControllerKey::new();
         // A scroller around a grid takes Control+Home and Control+End.
@@ -402,7 +420,7 @@ impl Keys {
                 presses: true,
                 repeat: down.replace(Some(code)) == Some(code),
             };
-            match window.is_some_and(|w| arrows.press(&w, key, mods, by)) {
+            match window.is_some_and(|w| arrows.press(&w, key, mods, by, &input)) {
                 true => Stop,
                 false => Proceed,
             }

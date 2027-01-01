@@ -24,7 +24,7 @@ private final class GridPress: UIPress {
 
 extension AccessibilityChecks {
   func checkKeyboardFocus(_ host: SessionView, _ scene: Snapshot) {
-    if step == 34 {
+    if step == 37 {
       guard let titles = MainActor.assumeIsolated({ OpenMenu.of(host)?.items.map(\.title) })
       else { return poll() }
       if titles != ["Add"] { failures.append("Expected the Add menu") }
@@ -682,8 +682,34 @@ extension AccessibilityChecks {
       move(UIKeyCommand.inputLeftArrow, "Middle")
       move(UIKeyCommand.inputRightArrow, "East")
       press("East")
-    default:
+    case 33:
       expect("West")
+      guard focus("Item 0"), control("Zoom") == nil else {
+        failures.append("Missing first row or mounted the whole tree")
+        return finish()
+      }
+      send(UIKeyCommand.inputEnd)
+      step += 1
+      poll()
+    case 34:
+      guard control("Item 498") != nil else { return poll() }
+      expect("Item 498")
+      send(UIKeyCommand.inputHome)
+      step += 1
+      poll()
+    case 35:
+      guard control("Item 0") != nil else { return poll() }
+      expect("Item 0")
+      let press = GridPress()
+      press.letter = Letter()
+      press.letter?.text = "z"
+      press.origin = system.focusedItem as? UIResponder
+      press.origin?.pressesBegan([press], with: nil)
+      step += 1
+      poll()
+    default:
+      guard control("Zoom") != nil else { return poll() }
+      expect("Zoom")
       if control("Child")?.focusGroupIdentifier?.hasPrefix("exact.") != true
         || !individualStop("Tea")
       {

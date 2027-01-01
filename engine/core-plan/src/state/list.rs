@@ -17,6 +17,7 @@ use exact_core_regions::template::{
 };
 use exact_plan::{strings::MAX_STRING, NodesId};
 
+mod choices;
 #[cfg(any(exact_list_selection, exact_list_text))]
 mod evaluate;
 mod feedback;

@@ -290,3 +290,6 @@ component Deck(visitId: string):
       list height=80:
         for title in ["One", "Two"] key=title:
           text title
+      list virtualized=true role="tree" aria-label="Files" height=100 estimated-item-height=40:
+        for i in range(500) key=i:
+          button (i == 401 ? "Zoom" : `Item ${i}`) role="treeitem" disabled=(i == 499) press=add

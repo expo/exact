@@ -305,6 +305,7 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: u64) -> Watc
                                 key.keyval(),
                                 event.modifier_state(),
                                 groups::By { presses, repeat },
+                                &input,
                             ),
                         )
                     };

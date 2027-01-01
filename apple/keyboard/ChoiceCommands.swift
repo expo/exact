@@ -14,6 +14,8 @@ let choiceUnavailable = SceneState.ariaDisabled | SceneState.hidden
   case UIKeyCommand.inputDownArrow: input = "ArrowDown"
   case UIKeyCommand.inputHome: input = "Home"
   case UIKeyCommand.inputEnd: input = "End"
+  case UIKeyCommand.inputPageUp: input = "PageUp"
+  case UIKeyCommand.inputPageDown: input = "PageDown"
   case " ": input = "Space"
   case "\r": input = "Enter"
   default: return false
@@ -49,3 +51,10 @@ extension SessionView {
 }
 
 @MainActor private func showKeyboardLook<T>(_: T) {}
+
+@MainActor func seekChoice(
+  _ host: SessionView, _ scene: Snapshot, _ stop: FocusStop, _ value: String
+) -> Bool {
+  guard let target = scene.nativeTarget(stop.id) else { return false }
+  return host.nativeInput(target, .controlchange, value: value)
+}

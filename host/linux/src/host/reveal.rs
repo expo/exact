@@ -58,7 +58,7 @@ impl Align {
         smooth: false,
     };
     #[cfg(feature = "list-seek")]
-    const NEAREST: Self = Self {
+    pub(crate) const NEAREST: Self = Self {
         block: Edge::Nearest,
         ..Self::FRAGMENT
     };

@@ -279,6 +279,8 @@ pub(in crate::desktop) enum Action {
     ),
     /// Show the hint of a button, or none.
     Hint(Option<Target>),
+    /// The focused row and a key or typed prefix for the whole list.
+    Choice(Target, String, bool),
     #[cfg(feature = "commands")]
     Files(Box<forms::files::Request>),
     #[cfg(feature = "commands")]

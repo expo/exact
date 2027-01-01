@@ -218,6 +218,9 @@ extension SessionView {
     }
     var keys = (arrows + ends).map { command($0, []) }
     if role.choiceGroup {
+      if choiceList(scene, root, stop) != nil {
+        keys += [UIKeyCommand.inputPageUp, UIKeyCommand.inputPageDown].map { command($0, []) }
+      }
       keys += [" ", "\r"].map { command($0, []) }
     } else {
       if role == .grid { keys += ends.map { command($0, .control) } }
@@ -263,6 +266,7 @@ extension SessionView {
 
 @MainActor private func showKeyboardLook<T>(_: T) {}
 
+private func choiceList<T>(_: T, _: UInt32, _: FocusStop) -> FocusStop? { nil }
 private func choiceHidden<T>(_: T, _: UInt32, _: UInt32) -> Bool { false }
 private func choiceCommand<T>(_: T, _: Snapshot, _: FocusGroup, _: FocusStop, _: UIKeyCommand)
   -> Bool

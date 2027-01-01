@@ -52,7 +52,9 @@ extension ExactMacAppDelegate {
       ("\u{f72c}", 116), ("\u{f72d}", 121),
     ] {
       let input = event(chars, UInt16(code))
-      if MacKeyGroups.choiceInput(input) != nil { failures.append("Accepted control key \(code)") }
+      if code != 116 && code != 121 && MacKeyGroups.choiceInput(input) != nil {
+        failures.append("Accepted control key \(code)")
+      }
       if MacKeyGroups.move(input, host, in: window) { failures.append("Took key \(code)") }
     }
     for input in [event(" ", 49, .shift), event("\r", 36, .shift)] {
@@ -105,6 +107,15 @@ extension ExactMacAppDelegate {
       wait("advance") { host.snapshot?.text(id("stage")!) == String(index + 1) }
       let actual = host.activeFocusedMacNodeId().flatMap { host.testIds[$0] } ?? "none"
       if actual != pair.1 { failures.append("After \(pair.0) expected \(pair.1), got \(actual)") }
+    }
+    focus("row0")
+    for (chars, code, expected) in [
+      ("\u{f72b}", 119, "row498"), ("\u{f729}", 115, "row0"), ("z", 6, "row401"),
+    ] {
+      window.sendEvent(event(chars, UInt16(code)))
+      wait("Expected \(expected)") {
+        host.activeFocusedMacNodeId().flatMap { host.testIds[$0] } == expected
+      }
     }
     if !failures.isEmpty { fatalError(failures.joined(separator: ", ")) }
   }

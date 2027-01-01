@@ -25,6 +25,30 @@ enum Along {
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
+    /// Mount the destination of a key on the root of a virtual list row.
+    /// The display reveals and focuses this node after applying the revision.
+    pub fn seek_choice(
+        &mut self,
+        focused: u32,
+        key: &str,
+        typing: bool,
+        starts: fn(&str, &str) -> bool,
+    ) -> Option<u32> {
+        if const { SELECT & exact_core_plan::WINDOWS == 0 } {
+            return None;
+        }
+        let (session, slot) = self.mounted_node(focused)?;
+        let (list, at) =
+            session.choice_position(slot, key, typing, !cfg!(exact_android_canvas), starts)?;
+        self.view.forget_frames();
+        let session = self.session.as_mut()?;
+        let row = session.reveal_position(list, at).ok()??;
+        self.view.status.changed(false);
+        let reader = session.reader();
+        let item = reader.child_order(row).get(0)?;
+        reader.number(item)
+    }
+
     /// Read the retained host offset without sending another input.
     #[cfg(any(debug_assertions, not(exact_core_product)))]
     #[doc(hidden)]
@@ -670,8 +694,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         use crate::host_commands::RevealTarget;
         Self::HOST_REVEALS
             && self.window.pending_host_commands.iter().any(|command| {
-                let HostCommand::Reveal(RevealTarget::Row(row), _) = command else {
-                    return false;
+                let row = match command {
+                    HostCommand::Reveal(RevealTarget::Row(row), _) => row,
+                    #[cfg(all(exact_native, exact_choice_keys))]
+                    HostCommand::Reveal(RevealTarget::Choice(row), _) => row,
+                    _ => return false,
                 };
                 let session = self.session.as_ref().unwrap();
                 // A section can stand between the row and its list.

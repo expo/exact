@@ -51,6 +51,7 @@ struct Item {
 pub(crate) struct Choices {
     keys: Keys,
     items: Vec<Item>,
+    window: Option<At>,
 }
 
 impl Choices {
@@ -114,7 +115,19 @@ impl Choices {
             horizontal: role == Role::Listbox && meta.is_some_and(|m| m.horizontal),
             rtl,
         };
-        reached.then_some(Self { keys, items })
+        let window = scene.item(owner).and_then(|item| {
+            (item.node.flags & exact_scene::flag::SCROLLS != 0
+                && item
+                    .children
+                    .iter()
+                    .any(|&n| scene.role(n) == Some(Role::Listitem)))
+            .then_some((owner, item.node.generation))
+        });
+        reached.then_some(Self {
+            keys,
+            items,
+            window,
+        })
     }
 
     /// The items that the keys pass over.
@@ -126,6 +139,21 @@ impl Choices {
             .map(|item| item.at)
     }
 
+    /// A key for the full row order goes to the engine that owns the list.
+    pub fn window_key(&self, key: &str, shift: bool, typed: &mut Typed) -> Option<(String, bool)> {
+        let owner = self.window?;
+        if !shift && matches!(key, "Home" | "End" | "PageUp" | "PageDown") {
+            *typed = Typed::default();
+            return Some((key.into(), false));
+        }
+        if letter(key) {
+            let text = typed.add(owner, key, Instant::now()).to_owned();
+            typed.at = Some(owner);
+            return Some((text, true));
+        }
+        None
+    }
+
     /// What a key does on the item `focused` of `stops`. Enter and Space stay with the item.
     pub fn press(
         &self,
@@ -135,9 +163,7 @@ impl Choices {
         shift: bool,
         typed: &mut Typed,
     ) -> Choice {
-        let mut chars = key.chars();
-        let letter = matches!((chars.next(), chars.next()), (Some(c), None)
-            if !c.is_whitespace() && !c.is_control());
+        let letter = letter(key);
         let moves = step(key).is_some() && !shift;
         if !letter && !moves {
             // A press ends the typed label.
@@ -162,6 +188,12 @@ impl Choices {
     fn item(&self, id: u32) -> Option<&Item> {
         self.items.iter().find(|item| item.at.0 == id)
     }
+}
+
+fn letter(key: &str) -> bool {
+    let mut chars = key.chars();
+    matches!((chars.next(), chars.next()), (Some(c), None)
+        if !c.is_whitespace() && !c.is_control())
 }
 
 impl Items for Choices {

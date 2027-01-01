@@ -1191,6 +1191,18 @@ impl Display {
                 self.dirty = true;
                 return Ok(());
             }
+            Action::Choice(target, text, typing) => {
+                if let Some(node) = engine.engine_mut().seek_choice(
+                    target.node,
+                    &text,
+                    typing,
+                    exact_scene::choices::starts,
+                ) {
+                    self.aim.extend(groups::destination(node));
+                    self.dirty = true;
+                }
+                return Ok(());
+            }
             Action::Hint(opener) => {
                 self.menus.hint = opener.and_then(|t| {
                     self.companion

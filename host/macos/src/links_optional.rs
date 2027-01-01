@@ -508,6 +508,7 @@ func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
             exact_scene::state::ARIADISABLED | exact_scene::state::HIDDEN
         )
         .unwrap();
+        writeln!(swift, "let windowChoices = {}", selected.window_choices).unwrap();
         swift.push_str(include_str!("../../../apple/scene/ChoiceKeys.swift"));
         swift.push_str(include_str!("../swift/ChoiceCommands.swift"));
     } else if selected.archive_plan.mac_key_groups {
