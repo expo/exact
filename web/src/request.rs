@@ -443,8 +443,8 @@ fn browser_source(plan: &exact_plan::Plan, resource: &exact_plan::ResourcesRow) 
 }
 
 /// Whether the browser asks for a resource: a source of `app.ts` that is not `public`, or one whose
-/// request depends on such a source or on the window or the clock of the reader. A guard cannot read
-/// such a resource: its resources take no argument.
+/// request depends on such a source, on a package operation, or on the window or the clock of the
+/// reader. A guard cannot read such a resource: its resources take no argument.
 fn needs_browser(
     plan: &Plan,
     resource: &exact_plan::ResourcesRow,
@@ -457,7 +457,13 @@ fn needs_browser(
     if (plan.fetch_named(plan.str(resource.source))).is_some_and(|f| plan.answers_picture(f)) {
         return true;
     }
-    let codes = crate::active::resource_inputs(plan, resource).collect();
+    let codes = if plan.module_named(plan.str(resource.source)).is_some() {
+        // An open gate needs the operation now, whatever its arguments are.
+        let asks = resource.gate.iter().chain(resource.each.iter());
+        asks.map(|id| plan.arg(id).expr).collect()
+    } else {
+        crate::active::resource_inputs(plan, resource).collect()
+    };
     plan.any_instruction(codes, |read| {
         crate::active::reads_resource(read.op) && {
             let row = &plan.resources[read.args[0] as usize];

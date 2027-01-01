@@ -658,7 +658,9 @@ fn app_source_rust_export_in_the_same_bundle_is_not_public() {
     ];
     let app = app_of(&manifest, &source, &files);
     let error = prepare_public(app.path(), &["letters"]).err().unwrap();
-    assert!(error[0].message.contains("letters()"), "{error:?}");
+    let why =
+        "A host can answer only a function of app.ts that returns one value, unlike letters()";
+    assert_eq!(error[0].message, why);
 }
 
 fn notifications(gate: &str) -> String {
@@ -708,6 +710,51 @@ fn app_source_active_package_names_the_read_and_route() {
 }
 
 #[test]
+fn app_source_reply_opens_a_package_read() {
+    let source = notifications("item.title == \"Seven\"");
+    let server = prepared_with(PACKAGES, &source, &[("app.ts", APP)], &["lookup"]).unwrap();
+    let page = ask(&server, LIMITS, |_| Ok(json!({ "title": "Eight" })));
+    assert_eq!((page.status, page.refusal), (200, None));
+    let page = ask(&server, LIMITS, |_| Ok(json!({ "title": "Seven" })));
+    assert!(page.html.is_empty());
+    let why = page.refusal.unwrap();
+    assert!(
+        why.starts_with("/details/7 needs notificationStatus()"),
+        "{why}"
+    );
+}
+
+#[test]
+fn app_source_private_argument_leaves_an_open_package_read_refused() {
+    let source = edit(&[(
+        "  action again:",
+        "  resource hidden = privateFlag() as shape bool else empty()\n  resource kind = kindOf(x=hidden) when route.params.id == \"8\" as shape string else empty()\n  action again:",
+    )]);
+    let source = format!("use kindOf from \"local/link\"\n\n{source}");
+    let manifest = MANIFEST.replacen('{', r#"{"packages":["local/link"],"#, 1);
+    let app = format!("{APP}export async function privateFlag() {{ return true; }}\n");
+    let files = [
+        ("app.ts", app.as_str()),
+        (
+            "modules/link/module.contract",
+            "module:\n  read kindOf(x: bool) -> string\n",
+        ),
+        (
+            "modules/link/web/index.mjs",
+            "export const kindOf = async x => String(x);\n",
+        ),
+    ];
+    let server = prepared_with(&manifest, &source, &files, &["lookup"]).unwrap();
+    let page = ask(&server, LIMITS, |_| Ok(json!({ "title": "Seven" })));
+    assert_eq!((page.status, page.refusal), (200, None));
+    let page = render_public(&server, "/details/8", LIMITS, no_get, |_| {
+        panic!("unexpected call")
+    });
+    let why = page.unwrap().refusal.expect("an open package read");
+    assert!(why.starts_with("/details/8 needs kindOf()"), "{why}");
+}
+
+#[test]
 fn app_source_answers_beside_the_package_actions_of_a_reader() {
     let source = notifications("!open")
         .replace("NotificationStatus from", "NotificationStatus, requestNotificationPermission, scheduleLocal from")
@@ -735,4 +782,30 @@ fn app_source_private_gate_stays_in_the_browser() {
         page.left_out,
         BTreeSet::from(["hidden".into(), "item".into()])
     );
+
+    let source = notifications("!hidden").replace(
+        "  resource item",
+        "  resource hidden = privateFlag() as shape bool else empty()\n  resource item",
+    );
+    let server = prepared_with(PACKAGES, &source, &[("app.ts", &app)], &["lookup"]).unwrap();
+    let page = ask(&server, LIMITS, |_| Ok(json!({ "title": "Seven" })));
+    assert_eq!((page.status, page.refusal), (200, None));
+    assert_eq!(
+        page.left_out,
+        BTreeSet::from(["hidden".into(), "status".into()])
+    );
+}
+
+#[test]
+fn app_source_read_that_waits_for_a_package_stays_in_the_browser() {
+    let source = notifications("!open").replace(
+        "when open as shape Detail",
+        "when status.state != \"granted\" as shape Detail",
+    );
+    let server = prepared_with(PACKAGES, &source, &[("app.ts", APP)], &["lookup"]).unwrap();
+    let page = ask(&server, LIMITS, |_| {
+        panic!("a package gate reached the host")
+    });
+    assert_eq!((page.status, page.refusal), (200, None));
+    assert_eq!(page.left_out, BTreeSet::from(["item".into()]));
 }
