@@ -1348,7 +1348,7 @@ impl swift_hooks::SwiftHooks {
         }
     }
 
-    pub(super) fn link_models(
+    pub(super) fn link_worlds(
         &self,
         inputs: Option<CapturedInputs>,
         sources: &mut Vec<PathBuf>,
@@ -1359,6 +1359,9 @@ impl swift_hooks::SwiftHooks {
             emit_model_calls(inputs, self.world_base(), header, swift);
             sources.swift(true, "world/swift/WorldModels");
             sources.swift(true, "world/swift/ModelCanvas");
+        }
+        if let Some(selected) = inputs.filter(|_| self.worlds) {
+            selected.emit_worlds(self.surfaces, header, swift);
         }
     }
 }
@@ -1407,12 +1410,18 @@ fn model_calls_add_only_the_game_view_to_a_page_with_drawers() {
         let mut sources = Vec::new();
         let mut header = String::new();
         let mut swift = String::new();
-        hooks.link_models(None, &mut sources, &mut header, &mut swift);
+        hooks.link_worlds(
+            Some(CapturedInputs::CLOCK_SHOWN),
+            &mut sources,
+            &mut header,
+            &mut swift,
+        );
         emit_view_hooks(&mut swift, &hooks);
         assert!(swift.contains("typealias SurfaceBase = TwoContactWorldView"));
         assert_eq!(swift.contains("ModelCanvas.self"), enabled);
         assert_eq!(swift.contains("drainModelCalls()"), enabled);
-        assert_eq!(header.contains("exact_session_take_model"), enabled);
+        assert!(header.contains("exact_clock_shown_motion_target"));
+        assert_eq!(header.contains("exact_clock_shown_take_model"), enabled);
         assert_eq!(sources.len(), if enabled { 2 } else { 0 });
     }
 }
