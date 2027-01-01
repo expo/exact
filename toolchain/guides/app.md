@@ -223,14 +223,54 @@ cp ../private/notes/delivery.json ../my-app/delivery.json
 For a static origin without a daily signing job, add `--signed-head` to
 `exact keys` when creating the root. This lets the origin serve the same
 signed release for up to 30 days. Creating new keys does not change the
-root trusted by installed apps.
+root trusted by installed apps; renewing it does.
 
 Only `delivery.json` goes into the app. It contains the signed public
 root, valid for 90 days. Keep `root.pk8` offline. Transfer the
 `release` directory privately to one signing machine and preserve its
 sequence file between updates. Use one directory per target and channel.
-This example creates the initial root only. Plan a root rotation or
-a replacement binary before expiry.
+[Renew the root](#renew-the-root) before the 90 days are over.
+
+### Renew the root
+
+An installed app takes no update once its newest root has run out. `exact sign`
+and `exact push` warn when fewer than 30 days are left. Renew the root on the
+machine that holds `root.pk8`. The command needs only files:
+
+```sh
+exact keys renew ../my-app/delivery.json --keys ../private/notes
+```
+
+It writes the next root, valid for 90 days from now, and signs it with the
+present root key. Then:
+
+1. Copy `../private/notes/delivery.json` into the app, for the next binary.
+2. Copy the files that the command lists from `../private/notes/release` to the
+   release directory on the signing machine. `roots.json` is always one of them.
+   Leave the `sequence` file there as it is.
+3. Publish a release with a higher sequence, even if the app did not change.
+
+Keep passing the `delivery.json` of the shipped binary to `--bootstrap` or
+`--against`. The release carries the roots that lead from there to the newest
+one, and the app checks each of them. This works after the shipped root has run
+out too, so a late renewal still reaches installed apps.
+
+The same command changes what the root allows:
+
+- `--new-root-key` replaces the root key. The new one is `root.<version>.pk8`.
+  Keep it offline. Renewals no longer need the old key.
+- `--new-release-keys` replaces the keys in the release directory, for example
+  after one leaked. Releases under the new root need the new key files.
+- `--signed-head` changes to signing for up to 30 days, for a static origin.
+
+Back up `roots.json` with the root key. It lists every public root of the app,
+and a lost list cannot be made again. An app follows a new root only from the
+one it holds, so the command refuses to make a second root with the same
+version. `exact sign` and `exact push macos` refuse to sign when the list does
+not lead from the shipped root to the newest.
+
+A release carries the last 16 roots, about four years of renewals. The command
+names the apps that have fallen behind and need a new binary.
 
 ### Sign an update
 
@@ -247,7 +287,7 @@ exact sign next/manifest.json --keys ../private/notes/release \
   --sequence 2 --commit "$revision"
 ```
 
-Both `exact sign` and `exact push macos` follow the bundled root. By default,
+Both `exact sign` and `exact push macos` follow the newest root. By default,
 the signer signs targets and a timestamp for up to 24 hours. With a
 `--signed-head` root, it signs only targets for up to 30 days. The release
 expires no later than the root.
@@ -328,8 +368,9 @@ For a direct release on Apple silicon, [create a trust root](#create-a-trust-roo
 with `"target": "macos-arm64"` and an origin ending in `/update.json`.
 Use a separate origin directory and release keys for each native build.
 To change text and calculations later, [allow new expressions](#let-updates-use-new-expressions)
-before you ship. Keep the original `delivery.json` in the app source and
-save the shipped `.app`. If you keep just the build records, keep
+before you ship. Keep the original `delivery.json`, or the one from
+[renewing its root](#renew-the-root), in the app source and save the shipped
+`.app`. If you keep just the build records, keep
 `Contents/Resources/delivery.json` and `Contents/Resources/plan.bin` together.
 
 After editing Contract or TypeScript, run these commands from the app

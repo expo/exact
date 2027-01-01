@@ -42,10 +42,87 @@ pub fn keys(request: &Request) -> Outcome {
     })
 }
 
+/// Needs files alone, so the root key can stay on a machine without a network.
+pub fn renew(request: &Request) -> Outcome {
+    offline(request, |bootstrap, now| {
+        let dir = Path::new(request.string("keys").unwrap());
+        let change = signer::roots::Change {
+            signed_head: request.flag("signed-head"),
+            root_key: request.flag("new-root-key"),
+            release_keys: request.flag("new-release-keys"),
+        };
+        let done = signer::roots::renew(
+            &request.cwd.join(dir),
+            &request.cwd.join(bootstrap),
+            change,
+            now,
+        )?;
+        let version = done.version;
+        let shown = |path: &Path| {
+            let path = path.strip_prefix(request.cwd.join(dir)).unwrap_or(path);
+            dir.join(path).display().to_string()
+        };
+        let files: Vec<_> = done.release_files.iter().map(|path| shown(path)).collect();
+        let path = dir.join("delivery.json");
+        let mut text = format!(
+            "Root {version} is valid for 90 days. Copy {} into the app. Copy {} to the release keys folder that signs updates, and leave its sequence file alone. Then publish a release, which takes installed apps to this root. Back up {}.",
+            path.display(),
+            files.join(", "),
+            dir.join("roots.json").display()
+        );
+        if request.flag("new-root-key") {
+            text.push_str(&format!(
+                " Keep root.{version}.pk8 offline. It signs the next renewal."
+            ));
+        }
+        if let Some(oldest) = done.oldest {
+            text.push_str(&format!(
+                " Apps with a root before {oldest} can no longer follow. Give them a new binary."
+            ));
+        }
+        Ok(Outcome {
+            result: json!({"bootstrap": path, "root_version": version, "release_files": files}),
+            text,
+            ..Outcome::default()
+        })
+    })
+}
+
+/// The warning of a check, which knows only the roots it read. After a renewal the app's own
+/// delivery.json can hold a later one.
+pub(super) fn root_warning(app: &Path, root: &exact_trust::RootMetadata) -> Option<Diagnostic> {
+    let source = app_root(app).filter(|other| {
+        (&other.domain, &other.channel) == (&root.domain, &root.channel)
+            && other.version > root.version
+    });
+    expiry_warning(source.as_ref().unwrap_or(root))
+}
+
+/// Warns of a root that has run out or has less than 30 days left.
+fn expiry_warning(root: &exact_trust::RootMetadata) -> Option<Diagnostic> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
+    let notice = signer::roots::notice(root, now)?;
+    Some(
+        Diagnostic::new(ids::CHECK_WARNING, notice)
+            .actual("delivery.json")
+            .fix(super::help::step(
+                "keys renew",
+                "Show how to renew the root",
+            )),
+    )
+}
+
+/// The root in the delivery.json of the app's source.
+pub(super) fn app_root(app: &Path) -> Option<exact_trust::RootMetadata> {
+    let bytes = std::fs::read(contract::delivery_file(app)).ok()?;
+    let (_, root) = exact_delivery::DeliveryBootstrap::parse_for_launch(&bytes).ok()?;
+    Some(root)
+}
+
 pub fn sign(request: &Request) -> Outcome {
     offline(request, |manifest, now| {
         let sequence = request.integer("sequence").unwrap() as u64;
-        signer::sign(
+        let root = signer::sign(
             &request.cwd.join(request.string("keys").unwrap()),
             &request.path("bootstrap").unwrap(),
             &request.cwd.join(manifest),
@@ -58,6 +135,7 @@ pub fn sign(request: &Request) -> Outcome {
         Ok(Outcome {
             result: json!({"update": path, "sequence": sequence}),
             text: format!("Signed sequence {sequence} in {}.", path.display()),
+            findings: expiry_warning(&root).into_iter().collect(),
             ..Outcome::default()
         })
     })

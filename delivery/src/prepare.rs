@@ -6,7 +6,9 @@ use crate::{
     verify_blob, verify_head, Blob, BundleManifest, DeliveryBootstrap, Error, EvolutionManifest,
     ReleaseId, Result, Schema,
 };
-use exact_trust::{sha256_bytes, verify_update, RingEd25519Verifier, TrustError, TrustState};
+use exact_trust::{
+    sha256_bytes, verify_update, RingEd25519Verifier, RootMetadata, TrustError, TrustState,
+};
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -32,6 +34,8 @@ pub struct Comparison {
     pub comparison: String,
     pub files: Vec<(PathBuf, Blob)>,
     pub saved_states: bool,
+    /// The newest root in the releases compared.
+    pub root: RootMetadata,
 }
 
 /// The record digest binds the operator's approval to the build whose
@@ -184,16 +188,47 @@ fn configuration(app: &DeliveryBootstrap) -> crate::host::HostConfig {
     app.into_host_config(PathBuf::new(), PathBuf::new(), schema, Default::default())
 }
 
+/// The roots after the one that `state` holds. A published chain serves every install, so it
+/// can name earlier roots, and the host skips those (LLP 1172.014 E3).
+fn after_held<'a>(state: &TrustState, chain: &'a [&'a [u8]]) -> &'a [&'a [u8]] {
+    let earlier = |(back, root): (usize, &&[u8])| {
+        exact_trust::parse_root(root).is_ok_and(|(_, root)| {
+            Some(root.version) == state.root_version.checked_sub(back as u64 + 1)
+                && (&root.domain, &root.channel) == (&state.domain, &state.channel)
+        })
+    };
+    let held = chain.iter().position(|root| *root == state.root_bytes);
+    let held = held.filter(|&end| chain[..end].iter().rev().enumerate().all(earlier));
+    &chain[held.map_or(0, |at| at + 1)..]
+}
+
+/// An app can hold the newest root of the release before. A release without that root would
+/// leave it behind.
+fn check_history(prior: &SignedUpdateMetadata, next: &SignedUpdateMetadata) -> Result<()> {
+    let version = |root: &String| Some(exact_trust::parse_root(root.as_bytes()).ok()?.1.version);
+    let missing = prior.root_chain.last().is_some_and(|root| {
+        // A long chain drops its first roots. Its signatures then show whether it follows.
+        let later = next.root_chain.first().and_then(version) > version(root);
+        !later && !next.root_chain.contains(root)
+    });
+    if missing {
+        return Err(Error::Envelope(
+            "the candidate lacks the newest root of the release before it; sign with the newest roots.json".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn authenticate(
     state: &TrustState,
     metadata: &SignedUpdateMetadata,
     at: u64,
 ) -> Result<exact_trust::VerifiedOutcome> {
-    let roots: Vec<_> = metadata.root_chain.iter().map(String::as_bytes).collect();
+    let chain: Vec<_> = metadata.root_chain.iter().map(String::as_bytes).collect();
     verify_update(
         state,
         Some(at),
-        &roots,
+        after_held(state, &chain),
         metadata.timestamp.as_deref().map(str::as_bytes),
         metadata.targets.as_bytes(),
         &RingEd25519Verifier,
@@ -253,14 +288,8 @@ fn check_advance(
     if release.sequence <= id.sequence {
         return Err(Error::Schema("candidate must follow the recovery sequence"));
     }
-    if !metadata.root_chain.starts_with(&prior.root_chain) {
-        return Err(Error::Envelope(
-            "candidate root history differs from recovery".into(),
-        ));
-    }
-    let mut next = metadata.clone();
-    next.root_chain.drain(..prior.root_chain.len());
-    authenticate(&verified.next_state, &next, now)?;
+    check_history(prior, metadata)?;
+    authenticate(&verified.next_state, metadata, now)?;
     Ok(())
 }
 
@@ -382,10 +411,12 @@ pub fn compare_with(
     let manifest_bytes = signed
         .as_ref()
         .map_or(&bytes[..], |m| m.manifest.as_bytes());
+    let mut root = verified.root.clone();
     let (release, new) = if let Some(metadata) = &signed {
         let current = authenticate(&state, metadata, now)?;
         let (release, manifest) = verify_head(&current, manifest_bytes, &config.envelope)?;
         check_advance(id, &prior, &verified, release, metadata, now)?;
+        root = current.root;
         (Some(release), manifest)
     } else {
         let m: BundleManifest = serde_json::from_slice(manifest_bytes)?;
@@ -490,6 +521,7 @@ pub fn compare_with(
         content(&src, &new, None)?;
     }
     Ok(Comparison {
+        root,
         saved_states,
         target: app.target,
         recovery: id,
@@ -500,4 +532,54 @@ pub fn compare_with(
         comparison,
         files,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use exact_trust::*;
+
+    #[test]
+    fn a_release_keeps_or_passes_the_newest_root_before_it() {
+        let key = PublicKeyEntry {
+            key_id: key_id(&[1; 32]),
+            public_key: [1; 32],
+        };
+        let role = RoleKeys {
+            threshold: 1,
+            keys: vec![key.clone()],
+        };
+        let root = |version| {
+            let root = RootMetadata {
+                domain: "example.app".into(),
+                channel: "stable".into(),
+                version,
+                issued_at: 1,
+                expires_at: 2,
+                freshness: FreshnessPolicy::Automated { max_age_secs: 1 },
+                max_targets_validity: 1,
+                root: role.clone(),
+                targets: role.clone(),
+                timestamp: role.clone(),
+            };
+            let signature = SignatureEntry {
+                key_id: key.key_id.clone(),
+                signature: [0; 64],
+            };
+            encode_envelope(&serialize_root(&root), &[signature])
+        };
+        let release = |versions: &[u64]| SignedUpdateMetadata {
+            root_chain: versions.iter().copied().map(root).collect(),
+            timestamp: None,
+            targets: String::new(),
+            manifest: String::new(),
+        };
+        let follows = |prior: &[u64], next: &[u64]| check_history(&release(prior), &release(next));
+        for (prior, next) in [(&[][..], &[][..]), (&[2], &[2, 3]), (&[2], &[3, 4])] {
+            follows(prior, next).unwrap();
+        }
+        for next in [&[][..], &[2]] {
+            assert!(follows(&[2, 3], next).is_err());
+        }
+    }
 }

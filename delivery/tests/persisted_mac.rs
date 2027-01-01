@@ -184,3 +184,80 @@ fn a_mac_receipt_names_the_releases_it_compares() {
         "shipped build and newest release"
     );
 }
+
+#[test]
+fn a_mac_build_whose_root_ran_out_takes_releases_under_a_renewed_root() {
+    let (mut f, _) = setup();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    f.root.issued_at = now - 200;
+    f.root.expires_at = now - 100;
+    let root = |f: &Fixture| String::from_utf8(f.bootstrap().root_bytes).unwrap();
+    let shipped = root(&f);
+    f.root.version = 2;
+    f.root.issued_at = now - 50;
+    f.root.expires_at = now + 3600;
+    let renewed = root(&f);
+
+    let resources = f.dir.path().join("resources");
+    let origin = f.dir.path().join("origin");
+    fs::create_dir(&resources).unwrap();
+    fs::create_dir(&origin).unwrap();
+    let assets = [("plan.bin", b"short".as_slice()), (VECTORS, b"".as_slice())];
+    let mut manifest = f.manifest(&assets);
+    let plan = FEATURE_HOSTS[0].plan_files(&manifest.assets);
+    manifest.linked_capabilities.extend(plan);
+    for (name, bytes) in assets {
+        fs::write(resources.join(name), bytes).unwrap();
+    }
+    let boot = |version: u64, root: &str| {
+        serde_json::to_vec(&serde_json::json!({
+            "domain":f.root.domain,"channel":f.root.channel,"origin":"https://updates.example/app",
+            "root_version":version,"root_text":root,"target":MAC_TARGET,
+            "runtime_abi":f.envelope.runtime_abi,"plan_format":f.envelope.plan_format,
+            "schema_version":1,"grants":f.envelope.grants,
+            "linked_capabilities":manifest.linked_capabilities
+        }))
+        .unwrap()
+    };
+    let path = f.dir.path().join("delivery.json");
+    fs::write(&path, boot(1, &shipped)).unwrap();
+    let installed = mac_build(&path).unwrap();
+    // The source of the app has the renewed root.
+    fs::write(resources.join("delivery.json"), boot(2, &renewed)).unwrap();
+    let listed = serde_json::to_vec(&manifest.assets).unwrap();
+    fs::write(resources.join("delivery-assets.json"), listed).unwrap();
+    let built = mac_manifest(&installed, &resources).unwrap();
+    assert_eq!(built.assets, manifest.assets);
+    // Another root 1 is not a renewal.
+    let mut other = Fixture::new();
+    other.root.issued_at += 1;
+    fs::write(resources.join("delivery.json"), boot(1, &root(&other))).unwrap();
+    let error = mac_manifest(&installed, &resources).unwrap_err();
+    assert!(error.to_string().contains("same delivery.json"), "{error}");
+
+    let publish = |sequence: u64, chain: &[&String]| {
+        let bytes = signed(&f, sequence, &manifest);
+        let mut update: host::SignedUpdateMetadata = serde_json::from_slice(&bytes).unwrap();
+        update.root_chain = chain.iter().map(|root| (*root).clone()).collect();
+        publish_mac(
+            &origin,
+            &resources,
+            &installed,
+            b"shipped",
+            sequence,
+            &manifest,
+            NEEDS,
+            || Ok(serde_json::to_vec(&update).unwrap()),
+        )
+    };
+    publish(1, &[&renewed]).unwrap();
+    assert_eq!(
+        publish(2, &[&renewed]).unwrap(),
+        "shipped build and newest release"
+    );
+    let error = publish(3, &[]).unwrap_err();
+    assert!(error.to_string().contains("newest roots.json"), "{error}");
+}

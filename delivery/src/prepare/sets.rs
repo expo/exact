@@ -14,6 +14,8 @@ pub struct SetReceipt {
     pub excluded: usize,
     pub unchanged: bool,
     pub saved_states: bool,
+    /// Of the newest roots of the changed routes, the one that runs out first.
+    pub root: Option<RootMetadata>,
 }
 
 #[derive(Deserialize)]
@@ -301,6 +303,7 @@ pub fn release_set(
     let mut inputs = Vec::with_capacity(plan.changes.len());
     let mut predecessors = Vec::with_capacity(plan.changes.len());
     let now = clock()?;
+    let mut soonest: Option<RootMetadata> = None;
     let mut until = u64::MAX;
     let mut scopes = BTreeSet::new();
     let mut checked = false;
@@ -370,9 +373,6 @@ pub fn release_set(
             let config = configuration(&app);
             let state = config.bootstrap.into_trust_state();
             let meta: SignedUpdateMetadata = serde_json::from_slice(&bytes)?;
-            if !meta.root_chain.is_empty() {
-                return Err(invalid("release sets require a fixed bootstrap root"));
-            }
             let current = authenticate(&state, &meta, now)?;
             let (id, new) = verify_head(&current, meta.manifest.as_bytes(), &config.envelope)?;
             for item in &plan.shared {
@@ -459,6 +459,12 @@ pub fn release_set(
             } else {
                 content(&src, &new, None)?;
             }
+            if soonest
+                .as_ref()
+                .is_none_or(|root| current.root.expires_at < root.expires_at)
+            {
+                soonest = Some(current.root.clone());
+            }
             until = until
                 .min(current.root.expires_at)
                 .min(current.targets.expires_at);
@@ -532,6 +538,7 @@ pub fn release_set(
         excluded: plan.exclude.len(),
         unchanged: replay,
         saved_states: !replay && saved_states.get(),
+        root: soonest,
     })
 }
 

@@ -5,7 +5,8 @@ use crate::{FEATURE_HOSTS, MAC_HOST, VECTORS};
 pub const MAC_TARGET: &str = "macos-arm64";
 
 pub fn mac_build(path: &Path) -> Result<DeliveryBootstrap> {
-    let (app, _) = DeliveryBootstrap::parse_and_validate_at(&input(path)?, clock()?)?;
+    // The root of a shipped build can have run out. A later root still leads on from it.
+    let (app, _) = DeliveryBootstrap::parse_for_launch(&input(path)?)?;
     if app.target != MAC_TARGET || !app.linked_capabilities.contains(MAC_HOST) {
         return Err(invalid("use a built macos-arm64 delivery.json with linked_capabilities from Contents/Resources"));
     }
@@ -87,6 +88,11 @@ pub fn mac_manifest(installed: &DeliveryBootstrap, resources: &Path) -> Result<B
             )));
         }
         return Err(error);
+    }
+    // A renewal gives the app's source a later root than the shipped build has.
+    if build.root_version != installed.root_version {
+        build.root_version = installed.root_version;
+        build.root_text.clone_from(&installed.root_text);
     }
     if &build != installed {
         return Err(invalid(
@@ -188,6 +194,10 @@ pub fn publish_mac(
         return Err(invalid("choose a sequence above the published Mac release"));
     }
     let signed = sign()?;
+    if let Some(head) = record::open(&origin.join("update.json"))? {
+        let prior = serde_json::from_slice(&bounded(head, METADATA_JSON_LIMIT)?)?;
+        check_history(&prior, &serde_json::from_slice(&signed)?)?;
+    }
     let blobs = Directory::open(origin)?.ensure("blobs")?;
     for (name, blob) in &manifest.assets {
         let hash = encode_hex(blob.sha256);

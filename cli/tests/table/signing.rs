@@ -1,7 +1,7 @@
 use super::*;
 use sha2::{Digest, Sha256};
 
-pub fn offline_signing() -> [String; 2] {
+pub fn offline_signing() -> [String; 3] {
     let config = br#"{"domain":"example.app","channel":"stable","origin":"https://example.org","target":"ios-arm64","runtime_abi":1,"plan_format":7,"schema_version":1}"#;
     let manifest = br#"{"target":"ios-arm64","runtime_abi":1,"plan_format":7,"grants":[],"linked_capabilities":[],"schema":{"min_read":1,"max_read":1,"writes":1},"assets":{}}"#;
     let dir = Scratch::new(&[("config.json", config), ("next/manifest.json", manifest)]);
@@ -74,5 +74,119 @@ pub fn offline_signing() -> [String; 2] {
         1
     );
     assert!(host.stage_metadata_json(&bytes, head.expires_at).is_err());
-    [keys, sign]
+    let renew = invoke("keys renew static/delivery.json --keys static --new-root-key");
+    [keys, renew, sign]
+}
+
+#[test]
+fn a_release_after_two_renewals_passes_push_and_reaches_the_first_install() {
+    use exact_delivery::encode_hex;
+    let config = br#"{"domain":"example.app","channel":"stable","origin":"http://127.0.0.1:8123/update.json","target":"android-arm64","runtime_abi":1,"plan_format":7,"schema_version":1}"#;
+    let state = br#"{"collections":{},"byte_store":{"min_reader_version":1,"written_version":1},"game_save":null}"#;
+    let blob = mobile::common::blob(state);
+    let manifest = serde_json::json!({
+        "target": "android-arm64", "runtime_abi": 1, "plan_format": 7, "grants": [],
+        "linked_capabilities": [], "schema": {"min_read": 1, "max_read": 1, "writes": 1},
+        "assets": {"evolution.json": blob}
+    })
+    .to_string();
+    let hash = encode_hex(blob.sha256);
+    let (prior, next) = (format!("prior/blobs/{hash}"), format!("next/blobs/{hash}"));
+    let dir = Scratch::new(&[
+        ("config.json", config),
+        ("prior/manifest.json", manifest.as_bytes()),
+        ("next/manifest.json", manifest.as_bytes()),
+        (&prior, state),
+        (&next, state),
+    ]);
+    let run = |line: &str| {
+        let args: Vec<_> = line.split_whitespace().map(String::from).collect();
+        exact_cli::run(&args, &dir.0)
+    };
+    let pass = |line: &str| {
+        let out = run(line);
+        assert_eq!(out.verdict, Verdict::Pass, "{line}: {:?}", out.findings);
+        assert!(out.findings.is_empty(), "{line}: {:?}", out.findings);
+        out
+    };
+    let digest = format!("{:x}", Sha256::digest(&manifest));
+    let sign = |folder: &str, seq: u32| {
+        format!("sign {folder}/manifest.json --keys private/release --bootstrap shipped.json --sha256 {digest} --sequence {seq} --commit r{seq}")
+    };
+    pass("keys config.json --out private");
+    std::fs::copy(
+        dir.0.join("private/delivery.json"),
+        dir.0.join("shipped.json"),
+    )
+    .unwrap();
+    pass(&sign("prior", 1));
+    pass("keys renew shipped.json --keys private --new-root-key");
+    let renewed =
+        pass("keys renew private/delivery.json --keys private --new-release-keys --signed-head");
+    assert_eq!(renewed.result["root_version"], 3);
+    assert_eq!(
+        renewed.result["release_files"],
+        serde_json::json!([
+            "private/release/roots.json",
+            "private/release/targets.3.pk8"
+        ])
+    );
+    pass(&sign("next", 2));
+    let pair = "--bootstrap shipped.json --recovery prior/update.json --candidate next";
+    let check = pass(&format!("push --check {pair}/manifest.json"));
+    let expect = check.result["comparison"].as_str().unwrap();
+    pass(&format!(
+        "push --stage {pair}/update.json --expect {expect} --out stage"
+    ));
+
+    let update = std::fs::read(dir.0.join("stage/candidate.json")).unwrap();
+    let signed: exact_delivery::host::SignedUpdateMetadata =
+        serde_json::from_slice(&update).unwrap();
+    assert_eq!(signed.root_chain.len(), 2);
+    let (_, head) = exact_trust::parse_targets(signed.targets.as_bytes()).unwrap();
+    let mut host = exact_delivery::host::HostSession::launch_bootstrap_assets_json(
+        &std::fs::read(dir.0.join("shipped.json")).unwrap(),
+        dir.0.join("store"),
+        dir.0.clone(),
+        b"{}",
+        exact_delivery::PriorTermination::Unknown,
+    )
+    .unwrap();
+    let day = head.issued_at + 2 * 86_400;
+    assert_eq!(
+        host.stage_metadata_json(&update, day).unwrap().0.sequence,
+        2
+    );
+
+    // Without the renewal's record the release would strand this install.
+    std::fs::remove_file(dir.0.join("next/update.json")).unwrap();
+    let mut roots: Vec<String> =
+        serde_json::from_slice(&std::fs::read(dir.0.join("private/roots.json")).unwrap()).unwrap();
+    roots.remove(1);
+    let record = dir.0.join("private/release/roots.json");
+    std::fs::write(record, serde_json::to_vec(&roots).unwrap()).unwrap();
+    let refused = run(&sign("next", 3));
+    assert_eq!(refused.findings[0].id, "sign.refused");
+    assert!(refused.findings[0]
+        .message
+        .contains("root 3 does not follow root 1"));
+}
+
+#[test]
+fn a_check_names_a_root_with_less_than_30_days_left() {
+    let pair = mobile::Pair::valid();
+    let (out, _) = run(mobile::CHECK, &pair.inputs());
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    let [warning] = &out.findings[..] else {
+        panic!("{:?}", out.findings)
+    };
+    assert_eq!(warning.severity, exact_diag::Severity::Warning);
+    assert!(
+        warning
+            .message
+            .contains("Root 1 runs out in less than a day")
+            && warning.message.contains("exact keys renew"),
+        "{}",
+        warning.message
+    );
 }
