@@ -1367,15 +1367,22 @@ fn seeded_only_the_app_sets_android_backup_exclusions() {
     let out = tmp.path().join("stage");
     stage_android_native_views(&plan, &root, &out).unwrap();
     let manifest = linked_manifest(&out, "dev.exact.sdk");
+    let sdk = crate::sdk::Sdk::for_verification(None).unwrap();
+    let tools = crate::verify::ApkTools {
+        sdk: &sdk,
+        workspace: None,
+        apk: &out.join("app.apk"),
+        scratch: tempfile::tempdir().unwrap(),
+    };
+    let files = ["res/xml/exact_backup.xml", "res/xml/exact_extraction.xml"];
+    let entries = files.map(|file| (file, b"xml".as_slice())).into();
+    let app = crate::hybrid_verify::app_manifest(&root).unwrap();
+    super::backup::verify(&manifest, &entries, Some(&app), Some(&root), &tools).unwrap();
     for (name, file, sections) in [
-        (
-            "fullBackupContent",
-            "res/xml/exact_backup.xml",
-            &["full-backup-content"][..],
-        ),
+        ("fullBackupContent", files[0], &["full-backup-content"][..]),
         (
             "dataExtractionRules",
-            "res/xml/exact_extraction.xml",
+            files[1],
             &["cloud-backup", "device-transfer"][..],
         ),
     ] {
@@ -1392,5 +1399,53 @@ fn seeded_only_the_app_sets_android_backup_exclusions() {
             }
         }
         assert!(blocks.next().is_none(), "{tree}");
+    }
+}
+
+#[test]
+fn seeded_generated_metadata_selects_staging_and_is_checked() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("app");
+    let generated = root.join(".shells");
+    fs::create_dir_all(&generated).unwrap();
+    fs::write(generated.join("app-source.sha256"), "none").unwrap();
+    let source = root.join("app.contract");
+    fs::write(&source, "component App:\n  view:\n    text \"SDK\"\n").unwrap();
+    let plan = contract::compile_path(&source).unwrap();
+    let config = |settings| {
+        let json = serde_json::json!({"app":{"id":"dev.exact.sdk","name":"SDK"},"host":{"android":settings}});
+        fs::write(generated.join("app.json"), json.to_string()).unwrap();
+    };
+    config(serde_json::json!({"metadata":{"sdk.id":"pub-1~2"}}));
+    let out = dir.path().join("stage");
+    stage_android_native_views(&plan, &root, &out).unwrap();
+    let xml = fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+    assert!(xml.contains("pub-1~2"), "{xml}");
+    config(serde_json::json!({"metadata":{"sdk.id":"?attr/id"}}));
+    let why = crate::check_manifests(&plan, &root, 29).unwrap_err();
+    assert!(why.contains("host.android.metadata.sdk.id"), "{why}");
+}
+
+#[test]
+fn seeded_resource_linking_names_the_unsupported_app_setting() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let source = root.join("app.contract");
+    fs::write(&source, "component App:\n  view:\n    text \"SDK\"\n").unwrap();
+    let plan = contract::compile_path(&source).unwrap();
+    for (name, value) in [
+        (
+            "backupExcludes",
+            serde_json::json!([{"domain":"file","path":"id"}]),
+        ),
+        ("metadata", serde_json::json!({"sdk.id":"pub-1~2"})),
+    ] {
+        let config = serde_json::json!({"app":{"id":"dev.exact.sdk","name":"SDK"},"host":{"android":{(name):value}}});
+        fs::write(root.join("app.json"), config.to_string()).unwrap();
+        let why = super::stage_or_check(&plan, root, None, None, false).unwrap_err();
+        assert!(
+            why.contains(&format!("host.android.{name}")) && why.contains("Linux"),
+            "{why}"
+        );
     }
 }

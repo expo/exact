@@ -1112,3 +1112,68 @@ fn seeded_an_app_can_supply_the_id_absent_from_a_library() {
         "{xml}"
     );
 }
+
+#[test]
+fn seeded_app_metadata_is_literal_and_agrees_with_selected_libraries() {
+    let entry = r#"<meta-data android:name="sdk.id" android:value="pub-1~2"/>"#;
+    let mut libs = super::selected(entry, &[("sdk", entry)]).unwrap();
+    let mut set = |name: &str, value: serde_json::Value| {
+        libs.metadata(&serde_json::json!({"metadata":{(name):value}}))
+    };
+    set("sdk.id", "pub-1~2".into()).unwrap();
+    for (name, value) in [("sdk.id", "other".into()), ("sdk.type", 123.into())] {
+        let error = set(name, value).unwrap_err();
+        assert!(
+            error.contains(&format!("host.android.metadata.{name}")),
+            "{error}"
+        );
+    }
+    for name in ["bad key", "sdk.EXACT_PACKAGE", "sdk..id"] {
+        assert!(set(name, "id".into()).is_err(), "{name}");
+    }
+    for value in [
+        "",
+        "  ",
+        "x\ny",
+        "@string/id",
+        "?attr/id",
+        "${id}",
+        "EXACT_PACKAGE",
+        "EXACT_APP_NAME",
+    ] {
+        assert!(set("sdk.key", value.into()).is_err(), "{value:?}");
+    }
+    assert_eq!(libs.approvals.selected.len(), 1);
+}
+
+#[test]
+fn seeded_remove_only_the_matching_query_intent() {
+    let queries = |body: &str| format!("</application><queries>{body}</queries><application>");
+    let bare = r#"<intent><action android:name="sdk.VIEW"/></intent>"#;
+    for tag in ["<action", "<intent"] {
+        let marker = bare.replace(tag, &format!(r#"{tag} tools:node="remove""#));
+        let xml = approved(&queries(&marker), &[("sdk.one", &queries(bare))]).unwrap();
+        assert!(!xml.contains("sdk.VIEW"), "{xml}");
+    }
+    let intent = r#"<intent><action android:name="sdk.VIEW"/><category android:name="sdk.BROWSE"/><data android:scheme="https"/></intent>"#;
+    let other = intent.replace("https", "sms");
+    let library = queries(&format!("{intent}{other}"));
+    let remove = intent.replace(
+        "<intent>",
+        r#"<intent tools:node="remove" tools:selector="sdk.one">"#,
+    );
+    let app = queries(&format!("{remove}{other}"));
+    let merged = approved(&app, &[("sdk.one", &library)]).unwrap();
+    assert!(
+        merged.contains(&other) && !merged.contains(intent),
+        "{merged}"
+    );
+    for wrong in [
+        app.replace("https", "http"),
+        app.replace("sdk.one", "sdk.two"),
+        app.replace("<intent tools:", r#"<intent android:name="extra" tools:"#),
+    ] {
+        assert!(approved(&wrong, &[("sdk.one", &library)]).is_err());
+    }
+    assert!(approved(&app, &[("sdk.one", &app)]).is_err());
+}

@@ -212,6 +212,16 @@ pub(super) fn merge_application_attrs(
     }
 
     if let Some(auth) = author {
+        for key in ["android:fullBackupContent", "android:dataExtractionRules"] {
+            if let Some(base) = merged.get(key) {
+                let changed = auth
+                    .app_attrs
+                    .get(key)
+                    .is_some_and(|a| a.value != base.value);
+                reject_if!(changed || auth.app_tools.remove_attrs.contains(key) =>
+                    "Remove {key} and its directives from AndroidManifest.xml beside app.kt. Set exclusions in host.android.backupExcludes.");
+            }
+        }
         apply_author_attrs(
             merged,
             "<application>",

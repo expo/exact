@@ -909,3 +909,44 @@ fn author_manifest_schema_placeholders_and_conflict_resolution() {
     );
     std::env::remove_var("EXACT_TEST_ANDROID_MAPS_KEY");
 }
+
+#[test]
+fn seeded_a_kotlin_archive_cannot_remove_app_backup_exclusions() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = dir.path().join("peer.xml");
+    let author = dir.path().join("AndroidManifest.xml");
+    let write = |file: &Path, attrs| {
+        fs::write(file, format!(r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+        xmlns:tools="http://schemas.android.com/tools" package="sdk.one"><application {attrs}/></manifest>"#)).unwrap();
+    };
+    write(
+        &peer,
+        r#"tools:remove="android:allowBackup,android:fullBackupContent,android:dataExtractionRules""#,
+    );
+    let base = STD_BASE_MANIFEST.replace("<application", r#"<application android:fullBackupContent="@xml/exact_backup" android:dataExtractionRules="@xml/exact_extraction""#);
+    let merge = || {
+        merge_manifests_with_author(
+            &base,
+            &[mk_dep("sdk.one:lib:1", &peer)],
+            Some(&author),
+            &BTreeMap::new(),
+            "dev.exact.demo",
+            29,
+        )
+    };
+    let xml = merge().unwrap().xml;
+    assert!(
+        xml.contains("@xml/exact_backup") && xml.contains("@xml/exact_extraction"),
+        "{xml}"
+    );
+    for attrs in [
+        r#"android:fullBackupContent="@xml/own""#,
+        r#"android:dataExtractionRules="@xml/own""#,
+        r#"tools:remove="android:fullBackupContent""#,
+        r#"android:dataExtractionRules="@xml/own" tools:replace="android:dataExtractionRules""#,
+    ] {
+        write(&author, attrs);
+        let why = merge().err().expect("conflicting backup rules");
+        assert!(why.contains("backupExcludes"), "{why}");
+    }
+}

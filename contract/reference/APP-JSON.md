@@ -63,7 +63,7 @@ Use `host.android.backupExcludes` to keep files or directories out of [Android A
 }
 ```
 
-Use an Android backup domain (`file`, `sharedpref`, `database`, `root`, their `device_` variants or `external`) and a path relative to that directory. Use letters, digits, underscores, hyphens and dots in names, with a slash between directories. Wildcards and `..` are refused. Exact writes both Android rule formats. Library backup settings have no effect. Omit the list to keep Android’s defaults.
+Use an Android backup domain (`file`, `sharedpref`, `database`, `root`, their `device_` variants or `external`) and a path relative to that directory. Use letters, digits, underscores, hyphens and dots in names, with a slash between directories. Wildcards and `..` are refused. Exact writes both Android rule formats. Library backup settings have no effect. Omit the list to keep Android’s defaults. When you use the list, leave `android:fullBackupContent` and `android:dataExtractionRules` out of the manifest beside `app.kt`. Build on macOS or Linux so Exact can generate the resources.
 
 Set `host.android.glesFallback` to `true` for a direct APK with an embedded game that can run on OpenGL ES 3.1. For example, to try [ChronoBounce](../../apps/chronobounce/app.json) on Android 11 or later, use this `host` entry in its `app.json` and run `android/hybrid/build.sh apps/chronobounce --out chrono.apk` from the checkout.
 

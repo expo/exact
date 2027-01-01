@@ -363,7 +363,7 @@ impl Receipt {
             let own = |name: &String| {
                 name == "resources.arsc"
                     || name == super::network::FILE
-                    || super::backup::FILES.contains(&name.as_str())
+                    || super::backup::owns(name)
                     || name == super::car::FILE
                     || name == crate::activity::LOCALES
                     || name.contains("/exact_app_icon.")

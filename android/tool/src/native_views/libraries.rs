@@ -557,14 +557,18 @@ impl Libraries {
     }
 
     /// An SDK's app-specific identifier is supplied by the app, never by its published archive.
-    pub(super) fn metadata(&mut self, config: &serde_json::Value) -> Result<()> {
-        let Some(entries) = config["host"]["android"]["metadata"].as_object() else {
+    pub(super) fn metadata(&mut self, settings: &serde_json::Value) -> Result<()> {
+        let Some(entries) = settings["metadata"].as_object() else {
             return Ok(());
         };
         for (name, entry) in entries {
             let value = entry
                 .as_str()
                 .ok_or_else(|| format!("Set host.android.metadata.{name} to a string."))?;
+            reject_if!(!approvals::identifier(name) || !approvals::literal(name) =>
+                "Use a dot-separated identifier for host.android.metadata.{name}, such as sdk.APP_ID.");
+            reject_if!(!approvals::literal(value) =>
+                "Set host.android.metadata.{name} to a nonempty literal string without references, escapes or placeholders.");
             let item = BundleContribution::AndroidMetadata {
                 name: name.clone(),
                 value: Metadata::Value(value.into()),
@@ -907,10 +911,32 @@ fn speech_query(intent: roxmltree::Node) -> Option<&'static str> {
     .find(|allowed| *allowed == name)
 }
 
-pub(super) fn has_metadata(config: &serde_json::Value) -> bool {
-    config["host"]["android"]["metadata"]
+/// Read generated settings and validate the fields that supply app-owned manifest entries.
+pub(super) fn settings(app: &Path, config: &serde_json::Value) -> Result<serde_json::Value> {
+    let android = &config["host"]["android"];
+    if android.get("metadata").is_none()
+        && android.get("backupExcludes").is_none()
+        && !app.join(".shells/app.json").is_file()
+    {
+        return Ok(serde_json::Value::Null);
+    }
+    Ok(crate::hybrid_verify::app_manifest(app)?.json["host"]["android"].take())
+}
+
+pub(super) fn staging_setting(settings: &serde_json::Value, icons: bool) -> Option<&'static str> {
+    if settings["backupExcludes"]
+        .as_array()
+        .is_some_and(|v| !v.is_empty())
+    {
+        Some("host.android.backupExcludes")
+    } else if settings["metadata"]
         .as_object()
         .is_some_and(|m| !m.is_empty())
+    {
+        Some("host.android.metadata")
+    } else {
+        icons.then_some("alternate_icons")
+    }
 }
 
 mod manifest;

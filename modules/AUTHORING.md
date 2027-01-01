@@ -4859,6 +4859,9 @@ then removes one library’s permission request.
 A library query can name a package, a provider or an intent with one literal action.
 Copy the whole intent, including its optional category and data. Two queries for
 `android.intent.action.VIEW` with different schemes need separate approvals.
+To omit one, copy its entire `<intent>` and add `tools:node="remove"` to
+the opening `<intent>` tag. Use `tools:selector` to pick one library when
+several declare the same intent.
 An intent can have one `<category>` and one `<data>` with literal `android:scheme`,
 `android:host`, `android:mimeType` or `android:path`. Exact matches a library’s
 path too, but [Android treats a query path as a wildcard](https://developer.android.com/training/package-visibility/declaring#intent-signature).
@@ -4866,7 +4869,6 @@ path too, but [Android treats a query path as a wildcard](https://developer.andr
 The app controls backup. Exact ignores a library’s `android:allowBackup`,
 `android:fullBackupContent` and `android:dataExtractionRules`. To keep a device ID
 on one device, set `host.android.backupExcludes` in [app.json](../contract/reference/APP-JSON.md).
-
 
 Inside `<application>`, copy a `<meta-data>` with a literal value or an
 [XML file](#name-an-xml-file-in-the-manifest), or a
@@ -4891,6 +4893,9 @@ on displays whose smallest width is at least 600 dp.
 Only requested declarations enter the app. To supply a value that the library
 leaves to the app, such as an ad network’s app ID, set `host.android.metadata`
 in `app.json` to an object such as `{"example.sdk.APP_ID":"pub-1~2"}`.
+Use dot-separated identifiers and nonempty literal strings. Resource references
+and placeholders are refused. If a selected library declares the same key,
+the value must match its approval.
 
 A module’s own manifest
 cannot approve a library. Besides permissions it can declare

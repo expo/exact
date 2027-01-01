@@ -313,8 +313,12 @@ impl Approvals {
                 // A bare action can also carry the app's removal marker.
                 node = first;
             } else {
+                let remove = app && node.attribute((TOOLS, "node")) == Some("remove");
+                if attributes(node) != 0 && !remove {
+                    return Err("Remove the attributes from the query intent. Only the app can mark it for removal.".into());
+                }
                 intent = Some(query_intent(node).ok_or(
-                    "Use one literal action per library query intent, with at most one category and one data element.",
+                    "Use one literal action per library query intent, with at most one category and one data element. Use only literal scheme, host, path or mimeType attributes on data.",
                 )?);
             }
         }
@@ -324,7 +328,11 @@ impl Approvals {
         let key = if own.is_some() {
             format!("permission {name}")
         } else if let Some(intent) = &intent {
-            format!("queries/{}", intent.xml())
+            if intent.category.is_none() && intent.data.is_empty() {
+                format!("queries/action {}", intent.action)
+            } else {
+                format!("queries/{}", intent.xml())
+            }
         } else {
             format!("{parent}{tag:?} {name}").trim_end().to_owned()
         };
@@ -342,7 +350,7 @@ impl Approvals {
                         | "service"
                         | "uses-library"
                 )
-                | ("queries/", "action" | "package" | "provider")
+                | ("queries/", "action" | "intent" | "package" | "provider")
         );
         let unsupported = || {
             let remedy = if removable && archive.is_some() {
@@ -394,8 +402,11 @@ impl Approvals {
         }
         if app && node.attribute((TOOLS, "node")) == Some("remove") {
             let selector = node.attribute((TOOLS, "selector"));
-            if node.first_element_child().is_some()
-                || node.attributes().len() != 2 + usize::from(selector.is_some())
+            // An intent is identified by its children. Other markers need android:name.
+            let named = intent.is_none();
+            if named && node.first_element_child().is_some()
+                || node.attributes().len()
+                    != 1 + usize::from(named) + usize::from(selector.is_some())
                 || selector == Some("")
                 || !removable
             {
@@ -660,7 +671,7 @@ fn own_permission(node: Node) -> Option<BundleContribution> {
     })
 }
 
-fn identifier(name: &str) -> bool {
+pub(super) fn identifier(name: &str) -> bool {
     !matches!(name, "EXACT_PACKAGE" | "EXACT_APP_NAME")
         && name.len() >= 2
         && name.split('.').all(identifier_part)
@@ -985,7 +996,7 @@ fn refused_child(node: Node) -> Option<String> {
 
 /// Whether the packaged manifest holds this text as it is written. `aapt2` reads a leading `@`
 /// or `?` as a reference and a backslash as an escape, and the build fills in placeholders.
-fn literal(value: &str) -> bool {
+pub(super) fn literal(value: &str) -> bool {
     !value.trim().is_empty()
         && !value.trim_start().starts_with(['@', '?'])
         && !value.contains(|c: char| c == '\\' || c.is_control())
@@ -1024,7 +1035,7 @@ fn query_intent(node: Node) -> Option<QueryIntent> {
             _ => return None,
         }
     }
-    (attributes(node) == 0 && !intent.action.is_empty()).then_some(intent)
+    (!intent.action.is_empty()).then_some(intent)
 }
 
 fn filter(node: Node) -> Option<String> {
