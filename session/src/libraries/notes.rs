@@ -45,7 +45,11 @@ impl Page {
         assert!(
             self.host.libraries.ask(
                 key,
-                LibraryCall { key, issued },
+                LibraryCall {
+                    key,
+                    issued,
+                    reader: None
+                },
                 name,
                 Value::list(args).to_bytes()
             ),
