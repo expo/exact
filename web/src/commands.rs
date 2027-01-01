@@ -34,6 +34,7 @@ const HELPER: [(bool, &str); 11] = [
 pub(crate) struct Selection {
     browser: bool,
     dialog: bool,
+    show_dialog: bool,
     close_dialog: bool,
     defer_dialog: bool,
     field_dialog: bool,
@@ -533,8 +534,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.show_file |= name == "showFile";
                     seen.copy_text |= name == "copyText" && plan.facts.modules.copies;
                     seen.fields |= matches!(name, "format" | "setRangeText");
-                    seen.dialog |=
-                        !plan.facts.mounted_refs && matches!(name, "showModal" | "close");
+                    seen.show_dialog |= name == "showModal";
                     seen.close_dialog |= name == "close";
                     let element = instruction.args[1] != 0;
                     seen.request_fullscreen |= name == "requestFullscreen" && element;
@@ -587,6 +587,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             || seen.open_here_answer
             || seen.fields;
         seen.browser |= seen.focus || seen.window_focus;
+        seen.dialog = !plan.facts.mounted_refs && (seen.show_dialog || seen.close_dialog);
         if seen.dialog {
             // Defer when one handler can both navigate and open a dialog.
             // A separate navigation button must preserve dialog rollback.
@@ -1005,6 +1006,70 @@ pub(crate) fn transactional(plan: &Plan) -> bool {
     selection.dialog && !(selection.ordered() || plan.facts.scoped_dialog.get())
 }
 
+/// Whether a reveal can meet percentage scroll padding, alone or in a calculation.
+fn reveal_padding(plan: &Plan) -> (bool, bool) {
+    use exact_kernel_style::{NodeType, PropId, StyleId::*};
+    use std::cell::LazyCell;
+    // A host or site stylesheet can set padding outside the Contract tree.
+    let options = &plan.facts.route_options;
+    if options.hosted || options.head_scroll_padding {
+        return (true, true);
+    }
+    let selection = selected(plan);
+    let named = |site| props::has_prop(plan, site, PropId::Id);
+    let ancestors = LazyCell::new(|| {
+        plan.ancestors_of(
+            plan.view_nodes()
+                .filter_map(|(site, node)| named(site).then_some((node.parent, node.arm))),
+        )
+    });
+    let probe = LazyCell::new(|| plan.unselected());
+    let mut percent = false;
+    let mut math = false;
+    for (site, node) in plan.view_nodes() {
+        for b in
+            crate::plan::bindings(plan, &node).filter(|b| b.kind == exact_plan::BindingKind::Style)
+        {
+            let id = exact_kernel_style::StyleId::from_bit(b.id.into());
+            if !matches!(
+                id,
+                Some(
+                    ScrollPaddingTop | ScrollPaddingRight | ScrollPaddingBottom | ScrollPaddingLeft
+                )
+            ) {
+                continue;
+            }
+            // A keyed jump measures the list itself. Only a completion checks outer scrollers.
+            let list = selection.seek && node.node_type == NodeType::List as u8 && named(site);
+            if !list
+                && !(selection.reveal_end && ancestors.contains(&exact_plan::NodesId(site as u32)))
+            {
+                break;
+            }
+            // Probe the printer's alternatives without adding its helpers to the page.
+            let mut scope = crate::expr::Scope::at_arm(&probe, node.arm);
+            scope.numeric_style = id;
+            scope.optional_style = true;
+            scope.string_choices = true;
+            let choices = crate::expr::finite(&probe, b.expr, &scope, &mut |value| {
+                let value = match value {
+                    exact_plan::Value::Option(Some(inner)) => inner.as_ref(),
+                    value => value,
+                };
+                if let Some(text) = value.as_str().filter(|s| s.contains('%')) {
+                    percent = true;
+                    math |= text.contains('(');
+                }
+                Ok(String::new())
+            });
+            if choices.is_err() || math {
+                return (true, true);
+            }
+        }
+    }
+    (percent, false)
+}
+
 pub(crate) fn wire(
     plan: &Plan,
     mut runtime: String,
@@ -1043,13 +1108,32 @@ pub(crate) fn wire(
         ));
     }
     let command_queue = scoped || selection.ordered() || selection.departing_dialog(plan);
+    // Ordered and mounted commands see the final tree. A dialog requesting
+    // focus itself takes precedence over its first button.
+    let self_focus = selection.show_dialog
+        && (command_queue || plan.facts.mounted_refs)
+        && crate::autofocus::dialog_target(plan, false);
+    if self_focus {
+        script.push_str(concat!(
+            "function showFocusedDialog(d){",
+            "if(!d.autofocus||d.inert)return d.showModal();",
+            "d.inert=true;try{d.showModal();}finally{d.inert=false;}",
+            "if(d.open)d.focus({preventScroll:true});}",
+        ));
+    }
+    let show = |mut template: String| -> Result<String, String> {
+        if self_focus {
+            template.patch("node.showModal();", "showFocusedDialog(node);")?;
+        }
+        Ok(template)
+    };
     if selection.dialog {
         if command_queue {
             // The choice inside another is selected first.
             let dialog = select_template(include_str!("focus-dialog.js"), "bound-dialog", bound);
             let dialog = select_template(&dialog, "exits", exits);
             let dialog = select_template(&dialog, "close-dialog", selection.close_dialog);
-            script.push_str(&select_template(&dialog, "scoped-dialog", scoped));
+            script.push_str(&show(select_template(&dialog, "scoped-dialog", scoped))?);
             if scoped
                 && !selection.ordered()
                 && (plan.facts.unscoped_dialog.get()
@@ -1069,6 +1153,11 @@ pub(crate) fn wire(
                     "{e.dispatchEvent(new Event('exact-open'));",
                 )?;
                 helper.after("e.showModal();}", "}")?;
+            }
+            // Opening can still fail the turn. Leave focus to reconcileDialogs once
+            // the new controls and their autofocus attributes are in the live tree.
+            if crate::autofocus::dialog_target(plan, true) {
+                helper.patch("e.showModal();", "if(e.inert)e.showModal();else{e.inert=true;try{e.showModal();}finally{e.inert=false;}}")?;
             }
             script.push_str(&helper);
         }
@@ -1113,7 +1202,16 @@ pub(crate) fn wire(
             let references = select_template(&references, "drawings", drawings);
             let names = idref::field::names(plan);
             let references = select_template(&references, "form", names.is_some());
-            script.push_str(&references.replace("FIELD_NAMES", &names.unwrap_or_default()));
+            script.push_str(&show(references)?.replace("FIELD_NAMES", &names.unwrap_or_default()));
+        }
+        let (percent, math) = if selection.seek || selection.reveal_end {
+            reveal_padding(plan)
+        } else {
+            (false, false)
+        };
+        if percent {
+            let px = select_template(include_str!("reveal-px.js"), "math", math);
+            script.push_str(&crate::events::compact_script(&px));
         }
         if selection.seek {
             script.push_str("const seekByKey=(()=>{");
@@ -1124,6 +1222,7 @@ pub(crate) fn wire(
             let across = crate::list_window::across(plan);
             // `glides` contains the others.
             for (choice, taken) in [
+                ("percent", percent),
                 ("across", across),
                 ("windows", windows),
                 ("holds-end", holds),
@@ -1133,14 +1232,15 @@ pub(crate) fn wire(
             ] {
                 row = select_template(&row, choice, taken);
             }
+            // ACROSS also turns the percentage basis in reveal-row.js from height to width on strips.
             let row = crate::list_window::turned(row, across);
             let leftward = crate::list_window::leftward(plan);
             script.push_str(&crate::list_window::mirrored(row, leftward));
             script.push_str("return seek;})();\n");
         }
         if selection.reveal_end {
-            let end = include_str!("reveal-end.js");
-            let end = select_template(end, "own", selection.own_reveal_end.get());
+            let end = select_template(include_str!("reveal-end.js"), "percent", percent);
+            let end = select_template(&end, "own", selection.own_reveal_end.get());
             script.push_str(&crate::events::compact_script(&end));
         }
         if selection.popover || selection.context {
