@@ -276,6 +276,7 @@ impl DevServer {
     }
 
     /// Build again and reload every open page.
+    #[cfg(test)]
     pub fn rebuild(&mut self) -> BuildOutcome {
         self.publish(true, None, || false)
     }
@@ -286,13 +287,15 @@ impl DevServer {
         self.publish(false, None, || false)
     }
 
-    /// Refresh after a save. The site stays as it is if a newer save has replaced this one.
+    /// Refresh after a save, or rebuild if a person asked for it. The site stays as it is if a
+    /// newer save has replaced this one.
     pub fn refresh_inputs(&mut self, inputs: &mut InputWatch) -> BuildOutcome {
         let only = inputs
             .changed()
             .filter(|paths| paths.len() == 1)
             .and_then(|paths| paths.first().cloned());
-        self.publish(false, only.as_deref(), || inputs.superseded())
+        let asked = inputs.changed().is_none();
+        self.publish(asked, only.as_deref(), || inputs.superseded())
     }
 
     fn publish(

@@ -316,12 +316,14 @@ pub fn run(request: &Request) -> Outcome {
             last_poll = Instant::now();
             let mut scan = last_poll;
             inputs.rebuild(manual, |inputs| {
+                // A save during the build that a person asked for starts another, which is a save's.
+                let manual = inputs.changed().is_none();
                 // A log of this output can be one of the watched files.
                 if interactive || server.is_none() {
                     eprintln!("exact dev: rebuilding...");
                 }
                 if let Some(s) = server.as_mut() {
-                    let built = if manual { s.rebuild() } else { s.refresh_inputs(inputs) };
+                    let built = s.refresh_inputs(inputs);
                     let superseded = built.superseded;
                     report_build(inputs, built);
                     // The other hosts would build the same old sources.

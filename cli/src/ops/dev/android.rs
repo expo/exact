@@ -220,10 +220,11 @@ impl AndroidRunner {
             return Ok(());
         };
         // Without a full success below, the next build is a whole one.
-        self.installed = None;
+        let installed = self.installed.take();
         let work = self.work(&device);
         let apk = self.build(device.abi, &work)?;
         if saved.is_some_and(InputWatch::superseded) {
+            self.installed = installed;
             return Ok(());
         }
         let settings = exact_android_tool::hybrid_settings(&self.app, false).map_err(refusal)?;

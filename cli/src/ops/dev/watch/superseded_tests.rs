@@ -134,3 +134,33 @@ fn seeded_the_next_build_covers_what_was_not_shown() {
     });
     assert_eq!(builds, 2);
 }
+
+/// Seed: with the contents of recent files alone, the first build is not shown.
+#[test]
+fn seeded_writing_an_older_file_again_holds_nothing_back() {
+    let mut dev = Loop::new();
+    let generated = dev.entry.with_file_name("words.json");
+    fs::write(&generated, "{}").unwrap();
+    dev.poll(false, |_, _| {});
+    dev.save("one");
+    dev.poll(false, |build, watch| {
+        if build == 1 {
+            // The last write of every file is now longer ago than a step of the clock.
+            watch.captured += TIME_STEP * 2;
+            watch.remember();
+            let copy = generated.with_file_name(".copy");
+            fs::write(&copy, "{}").unwrap();
+            fs::rename(copy, &generated).unwrap();
+        }
+    });
+    assert_eq!(dev.shown, ["one", "one"]);
+    dev.save("two");
+    dev.poll(false, |build, watch| {
+        if build == 1 {
+            watch.captured += TIME_STEP * 2;
+            watch.remember();
+            fs::write(&generated, "{ }").unwrap();
+        }
+    });
+    assert_eq!((dev.built.len(), &dev.shown[..]), (2, &["two".into()][..]));
+}

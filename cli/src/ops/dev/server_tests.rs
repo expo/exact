@@ -1289,3 +1289,39 @@ fn seeded_a_newer_save_keeps_the_published_site() {
         "{words}"
     );
 }
+
+/// Seed: if the build after a requested one counts as requested too, its site is published.
+#[test]
+fn seeded_a_save_during_a_requested_build_is_a_save() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path().canonicalize().unwrap();
+    let write = |path: &str, text: &str| fs::write(root.join(path), text).unwrap();
+    write("app.json", r#"{"app":{"id":"com.example.r","name":"R"}}"#);
+    let save = |title: &str| {
+        let text = format!("component App:\n  view:\n    text \"{title}\"\n");
+        write("app.contract", &text);
+    };
+    save("Zero");
+    let mut inputs = InputWatch::new(&root);
+    let mut server = DevServer::bind(root.clone(), Some(0), false, false).unwrap();
+    let first = server.refresh();
+    assert!(first.passed, "{}", first.summary);
+    let mut revisions = vec![first.revision];
+    let mut superseded = Vec::new();
+    inputs.rebuild(true, |inputs| {
+        if superseded.len() == 1 {
+            save("Second");
+        }
+        let built = server.refresh_inputs(inputs);
+        if superseded.is_empty() {
+            save("First");
+        }
+        superseded.push(built.superseded);
+        revisions.push(built.revision.clone());
+        super::super::report_build(inputs, built);
+    });
+    assert_eq!(superseded, [false, true, false]);
+    assert_ne!(revisions[0], revisions[1], "`r` reloads every page");
+    assert_eq!(revisions[1], revisions[2]);
+    assert_ne!(revisions[2], revisions[3]);
+}
