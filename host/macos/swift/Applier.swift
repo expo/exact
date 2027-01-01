@@ -1364,14 +1364,13 @@ extension SessionView {
           refreshAppMaterialAppearance(box, ap)
           guard needsCaptionRefresh(box) else { return }
         }
-        if let node = snapshot.node(id) {
-          do {
-            try configureView(view, id: id, node: node, snapshot: snapshot, fonts: &fonts)
-          } catch { presentRefusal(String(describing: error)) }
-          (view as? SceneLinkTextView)?.textView.needsDisplay = true
-          view.needsDisplay = true
-          if isMacScrollView(view) { applyAppBoxShadow(view, id, snapshot, self) }
-        }
+        guard let node = snapshot.node(id) else { return }
+        do {
+          try configureView(view, id: id, node: node, snapshot: snapshot, fonts: &fonts)
+        } catch { presentRefusal(String(describing: error)) }
+        (view as? SceneLinkTextView)?.textView.needsDisplay = true
+        view.needsDisplay = true
+        if isMacScrollView(view) { applyAppBoxShadow(view, id, snapshot, self) }
       }
     }
   }
