@@ -36,10 +36,29 @@ impl Ctx<'_> {
         if !arms.into_iter().all(draws) {
             return;
         }
-        let branch = self.branches.entry((index, span)).or_default();
-        branch.callers += 1;
-        branch.settled += usize::from(settled);
-        branch.kept += usize::from(!(picked || settled && self.mode.prunes()));
+        self.add_branch(
+            (index, span),
+            &Branch {
+                callers: 1,
+                settled: usize::from(settled),
+                kept: usize::from(!(picked || settled && self.mode.prunes())),
+            },
+        );
+    }
+
+    /// A repeated draw skips its inner calls. Keep their counts with the draw
+    /// so that each place adds them, including inside another repeated draw.
+    pub(super) fn add_branch(&mut self, key: (usize, Span), more: &Branch) {
+        let add = |branches: &mut Branches| {
+            let branch = branches.entry(key).or_default();
+            branch.callers += more.callers;
+            branch.settled += more.settled;
+            branch.kept += more.kept;
+        };
+        add(&mut self.branches);
+        for draw in &mut self.drawing {
+            add(draw.branches.get_or_insert_default());
+        }
     }
 
     fn write_branches(&self) -> String {

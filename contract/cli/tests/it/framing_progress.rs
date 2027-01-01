@@ -712,10 +712,11 @@ fn progress_counts_who_decides_a_branch_that_still_copies_its_fill() {
   state open = false
   view:
     column:
-      Frame(wide=true):
-        text "one"
-      Frame(wide=false):
-        text "two"
+      Outer(show=open):
+        Frame(wide=true):
+          text "one"
+        Frame(wide=false):
+          text "two"
       Frame(wide=open):
         text "three"
 component Frame(wide: bool):
@@ -728,6 +729,15 @@ component Frame(wide: bool):
     else:
       column:
         children
+component Outer(show: bool):
+  slot
+  view:
+    if show:
+      row:
+        children
+    else:
+      column:
+        children
 "#;
     let output = check(source, Some("progress"));
     assert!(output.status.success(), "{output:?}");
@@ -736,10 +746,11 @@ component Frame(wide: bool):
     assert!(!first["fills"].as_array().unwrap().is_empty());
     let branch = &first["branches"][0];
     assert_eq!(branch["name"], "Frame");
-    assert_eq!(branch["line"], 14);
-    assert_eq!(branch["callers"], 3);
-    assert_eq!(branch["settled"], 2);
-    assert_eq!(branch["kept"], 3);
+    assert!(first["held"].as_u64().unwrap() < first["sites"].as_u64().unwrap());
+    assert_eq!(branch["line"], 15);
+    assert_eq!(branch["callers"], 5);
+    assert_eq!(branch["settled"], 4);
+    assert_eq!(branch["kept"], 5);
     assert!(branch["hint"].as_str().unwrap().contains("two components"));
     assert_eq!(output.stdout, check(source, None).stdout);
 }

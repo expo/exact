@@ -222,7 +222,8 @@ fn wraps(nodes: &[Node], c: &Component) -> bool {
             ("button" | "column" | "row" | "view", []) => true,
             ("button", [a]) => a.name == "press" && matches!(a.value, Expr::Ident(..)),
             ("column" | "row" | "view", [a]) => {
-                a.name == "padding" && matches!(a.value, Expr::Number(n, _) if n >= 0.0)
+                a.name == "padding"
+                    && matches!(a.value, Expr::Number(n, _) if n >= 0.0 && (n as f32).is_finite())
             }
             _ => false,
         }
@@ -328,7 +329,8 @@ pub(super) fn wrapper<'n>(
     let name = &ctx.instances[ctx.instance as usize].component;
     let index = ctx.component_index[name.as_str()];
     let component = &ctx.file.components[index];
-    let simple = ctx.box_parent && wraps_twice(then, otherwise, component);
+    let simple = ctx.wrapper_parent == vnext::WrapperParent::Ordinary
+        && wraps_twice(then, otherwise, component);
     if !simple && ctx.progress_at == usize::MAX {
         return (node, None);
     }

@@ -21,7 +21,8 @@ pub(super) type Draws = RefCell<BTreeMap<Option<String>, Rc<Drawn>>>;
 /// What an expansion reads of the place where it draws a fill.
 #[derive(PartialEq)]
 pub(super) struct Place {
-    flags: [bool; 12],
+    wrapper_parent: super::vnext::WrapperParent,
+    flags: [bool; 11],
     /// The outlet arm around it, and whether the fill is directly in it.
     visit: Option<(String, u32, usize, bool)>,
     /// The owner of what the fill declares, if a request shares that owner.
@@ -52,6 +53,7 @@ pub(super) struct Drawn {
     /// [`Drawing::states`].
     pub(super) states: bool,
     copies: BTreeMap<Span, usize>,
+    branches: Option<Box<super::counts::Branches>>,
 }
 
 /// A draw that later ones can repeat.
@@ -72,6 +74,7 @@ pub(super) struct Drawing {
     call: usize,
     /// How many copies of each fill another such draw would add.
     copies: BTreeMap<Span, usize>,
+    pub(super) branches: Option<Box<super::counts::Branches>>,
 }
 
 /// The arms around a place, each with whether it is one of an `if` or a `match`.
@@ -117,9 +120,9 @@ impl Ctx<'_> {
     fn place(&self) -> Place {
         let owner = self.owner();
         Place {
+            wrapper_parent: self.wrapper_parent,
             flags: [
                 self.in_element,
-                self.box_parent,
                 self.popover_child,
                 self.first_root,
                 self.tabs,
@@ -217,6 +220,11 @@ impl Ctx<'_> {
         if ahead && self.look_ahead() {
             return Some(false);
         }
+        if let Some(branches) = &drawn.branches {
+            for (&key, branch) in branches.iter() {
+                self.add_branch(key, branch);
+            }
+        }
         self.copies.add(&drawn.copies);
         for draw in &mut self.drawing {
             for (&span, copies) in &drawn.copies {
@@ -246,6 +254,7 @@ impl Ctx<'_> {
             older: BTreeMap::new(),
             call: self.use_parents.len(),
             copies: BTreeMap::new(),
+            branches: None,
         };
         self.drawing.push(drawing);
     }
@@ -273,6 +282,7 @@ impl Ctx<'_> {
             use_parents: self.use_parents[draw.call..].to_vec(),
             states: draw.states,
             copies: draw.copies,
+            branches: draw.branches,
         }))
     }
 }

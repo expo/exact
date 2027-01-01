@@ -215,3 +215,75 @@ component Control(linked: bool):
         ("lower-dl-content", 13)
     );
 }
+
+fn wrapped(view: &str, excluded: &str) -> String {
+    format!(
+        r#"component App:
+  view:
+{view}
+component Control(linked: bool):
+  slot
+  view:
+    if linked:
+      {excluded}:
+        children
+    else:
+      column:
+        children
+"#
+    )
+}
+
+#[test]
+fn an_excluded_link_must_pass_the_android_hint_check_inside_a_row() {
+    let view = r#"    column:
+      button "Info" interestfor="tip"
+      column id="tip" popover="hint":
+        row:
+          Control(linked=false):
+            text "Help""#;
+    let source = wrapped(view, r#"link href="/help""#);
+    let path = std::path::Path::new("app.contract");
+    let report = contract::CompileSession::new().check_path_source_for_target(
+        path,
+        &source,
+        Some("android"),
+    );
+    assert!(!report.ok);
+    let error = &report.diagnostics[0].error;
+    assert_eq!(
+        (error.id.as_str(), error.span.line),
+        ("lower-attr-value", 13)
+    );
+    assert!(error.message.contains("Android hints show text only"));
+}
+
+#[test]
+fn a_grouped_header_checks_both_arms_of_a_settled_wrapper() {
+    let view = r#"    list listStyle="inset-grouped":
+      section:
+        header:
+          Control(linked=false):
+            text "Help"
+        row:
+          text "One""#;
+    let source = wrapped(view, r#"link href="/help""#);
+    let error = contract::compile(&source).unwrap_err();
+    assert_eq!(
+        (error.id.as_str(), error.span.line),
+        ("lower-grouped-list", 5)
+    );
+}
+
+#[test]
+fn an_excluded_wrappers_padding_must_fit_a_layout_length() {
+    let view = r#"    column:
+      Control(linked=false):
+        text "Help""#;
+    let source = wrapped(view, "column padding=1e40");
+    let error = contract::compile(&source).unwrap_err();
+    assert_eq!(
+        (error.id.as_str(), error.span.line),
+        ("lower-attr-value", 10)
+    );
+}

@@ -647,7 +647,7 @@ component Frame(wide: bool):
       children
 ```
 
-When the two controls do different jobs, let each call say which one it needs. Here the first call draws a button and the second draws a link. The compiler expands each label once from the first pass.
+When the two controls do different jobs, let each call say which one it needs. Here the first call draws a button and the second draws a link. This app has no `routes`, so the compiler expands each label once from the first pass. In an app with `routes`, the `href=none` call keeps both arms at first so the compiler can check the link’s destination.
 
 ```contract
 component App:
@@ -675,7 +675,7 @@ component Control(href: string?, onPress: action()):
 
 A value from state can require both arms. The compiler also expands both when it needs to check a handler's event type, a link destination, the enclosing element's rules or a second component beside `children`.
 
-When each arm of an `if` draws the unnamed slot once with `children`, look for `branches` on the line with `fills`. It lists the branches that still make the most copies. Each entry names the wrapper, points to its `if` and counts its `callers`. The `settled` count tells you how many calls supply values that decide the condition. The `kept` count tells you how many still expanded both arms in this pass. A call can count in both groups. If callers already know which control they need, two components with one `children` each can save those copies. Keep the branch when the control needs to change at runtime.
+When each arm of an `if` draws the unnamed slot once with `children`, look for `branches` on the line with `fills`. It lists the branches that still make the most copies. Each entry names the wrapper, points to its `if` and counts its `callers`. A call inside a repeated fill counts once at each place the fill appears, even when those places share nodes. The `settled` count tells you how many calls supply values that decide the condition. The `kept` count tells you how many still expanded both arms in this pass. A call can count in both groups. If callers already know which control they need, two components with one `children` each can save those copies. Keep the branch when the control needs to change at runtime.
 
 For other constant branches, the compiler checks both arms first. At `prune` it releases the full view and action bodies before expanding the chosen arm. A second `lower` after `prune` builds the smaller candidate. An error in the other arm still stops the build.
 
