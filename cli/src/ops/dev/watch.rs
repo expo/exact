@@ -7,20 +7,41 @@ use std::{
     ffi::OsStr,
     fs,
     hash::{DefaultHasher, Hasher},
-    io::ErrorKind,
+    io::{self, ErrorKind, Read},
     path::{Path, PathBuf},
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 use exact_engine_carrier::contents;
 use exact_module_schema::local::{linked, variant::selected};
 
+#[cfg(target_os = "macos")]
+mod fsevents;
 mod unwalked;
 pub(super) use unwalked::unwalked;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Input {
+    Key(u8),
+    Saved,
+    Timeout,
+    Closed,
+}
+
+impl Input {
+    pub(super) fn scan_due(self, last: Instant, interval: Duration) -> bool {
+        self == Self::Saved || last.elapsed() >= interval
+    }
+}
+
+pub fn idle(app: &Path) -> impl Fn(Duration) -> bool {
+    let wait = input(app, false);
+    move |delay| wait(delay) == Input::Saved
+}
+
 /// A save only wakes the next metadata scan. The timer still covers external
 /// inputs, deletions, unavailable watches and dropped events.
-pub fn idle(_app: &Path) -> impl Fn(Duration) -> bool {
+pub(super) fn input(_app: &Path, interactive: bool) -> impl Fn(Duration) -> Input {
     #[cfg(target_os = "linux")]
     let (root, events) = {
         use rustix::fs::inotify::{init, CreateFlags};
@@ -30,15 +51,34 @@ pub fn idle(_app: &Path) -> impl Fn(Duration) -> bool {
         });
         (_app.to_owned(), events.ok())
     };
+    #[cfg(target_os = "macos")]
+    let events = fsevents::Events::start(_app);
     move |delay: Duration| {
+        #[cfg(target_os = "macos")]
+        if let Some(events) = &events {
+            if let Ok(input) = events.wait(delay, interactive) {
+                return input;
+            }
+        }
+        let delay = if interactive {
+            let mut byte = [0];
+            match io::stdin().read(&mut byte) {
+                // Timeout from `stty min 0 time 1`, not EOF.
+                Ok(0) => Duration::ZERO,
+                Ok(_) => return Input::Key(byte[0]),
+                Err(_) => return Input::Closed,
+            }
+        } else {
+            delay
+        };
         #[cfg(target_os = "linux")]
         if let Some(fd) = &events {
             if let Ok(saved) = wait_for_input(fd, &root, delay) {
-                return saved;
+                return if saved { Input::Saved } else { Input::Timeout };
             }
         }
         std::thread::sleep(delay);
-        false
+        Input::Timeout
     }
 }
 
@@ -366,8 +406,18 @@ impl InputWatch {
         self.settled = settled;
     }
 
-    /// Whether the inputs that changed shortly before the last build still have their contents.
-    fn kept(&mut self) -> bool {
+    fn capture(&mut self) {
+        self.captured = SystemTime::now();
+        self.scratch.capture_into(
+            &self.root,
+            &self.surface_path,
+            self.readers.keys(),
+            self.data_dir.as_deref(),
+        );
+    }
+
+    /// Confirm a clean scan against the contents of recently written files.
+    fn confirm_unchanged(&mut self) -> bool {
         if self.fresh.files.is_empty() {
             return true;
         }
@@ -375,7 +425,11 @@ impl InputWatch {
         let inputs: BTreeSet<_> = self.stamped().collect();
         let mut files = self.fresh.files.iter();
         let kept = files.all(|(path, known)| !inputs.contains(path) || digest(path) == *known);
-        if kept && self.captured > self.fresh.since + TIME_STEP {
+        if !kept {
+            // A save between the walk and the contents check would give this build
+            // the old stamp and the new contents, starting a second build for one save.
+            self.capture();
+        } else if self.captured > self.fresh.since + TIME_STEP {
             self.fresh.files.clear();
         }
         kept
@@ -539,13 +593,7 @@ impl InputWatch {
         mut build: impl FnMut(&mut Self),
     ) -> bool {
         loop {
-            self.captured = SystemTime::now();
-            self.scratch.capture_into(
-                &self.root,
-                &self.surface_path,
-                self.readers.keys(),
-                self.data_dir.as_deref(),
-            );
+            self.capture();
             if !manual
                 && !self.skipped
                 && self.scratch == self.seen
@@ -557,7 +605,7 @@ impl InputWatch {
                     .data
                     .as_ref()
                     .is_none_or(|data| data.read() == data.seen)
-                && self.kept()
+                && self.confirm_unchanged()
             {
                 return true;
             }
