@@ -162,7 +162,8 @@ component App:
     column:
       text (top(nav).name == "detail" ? "Detail page" : "Home page")
 `;
-// The offsets of the window, the end of a spring that a script plays, and the window's own facts.
+// The window's scroll offsets, keyboard height and reduced motion setting.
+// The orientation request removes a resize listener as soon as the app mounts.
 const windowed = `routes nav:
   home "/"
 
@@ -181,7 +182,7 @@ component App:
   action said:
     log = "ended"
   view:
-    column height="100%":
+    column height="100%" orientationlock="portrait":
       header height=120:
         button "Further" press=further
         text \`\${log} \${device.keyboardHeight}\` testId="said"
