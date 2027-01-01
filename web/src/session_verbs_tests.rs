@@ -278,7 +278,7 @@ component App:
     let plain = source.replace("replaceCovered(nav, visit, url)", "replace(nav, url)");
     let (_, other) = session(&plain);
     assert!(
-        !other.contains("cover") && !other.contains("[6]"),
+        !other.contains("cover") && !other.contains(".was"),
         "{other}"
     );
     let (codec, js) = session(source);
@@ -306,12 +306,20 @@ const before=nav;
 console.log(JSON.stringify({cases}.map(([visit,url])=>{{
   let next=before,refused=false;
   try{{next=routeMove('replaceCovered',before,[visit,url]);}}catch{{refused=true;}}
-  return [refused,next===before,next.stack.map(e=>[e[0],e[1],e[2],e[5]]),next.stack.map(e=>e[6]||null)];
-}})));}})();"#,
+  return [refused,next===before,next.stack.map(e=>[e[0],e[1],e[2],e[5],e.length]),next.was||[]];
+}})));
+// A history entry of the visit opens its new address only from the address that it replaced.
+const changed=routeMove('replaceCovered',before,[1,'/notes/1?q=b']);
+console.log(JSON.stringify(['/notes/1','/notes/1?q=z'].map(url=>
+  routeMove('go',changed,url,undefined,{{tab:'home',stack:[[0,'home','/'],[1,'note',url]]}}).stack.at(-1)[2])));
+}})();"#,
         pushes = json!(pushes),
         cases = json!(cases),
     );
-    let web: serde_json::Value = serde_json::from_slice(&crate::tests::run_js(&script)).unwrap();
+    let output = String::from_utf8(crate::tests::run_js(&script)).unwrap();
+    let (web, arrivals) = output.split_once('\n').unwrap();
+    assert_eq!(arrivals.trim(), r#"["/notes/1?q=b","/notes/1?q=z"]"#);
+    let web: serde_json::Value = serde_json::from_str(web).unwrap();
 
     let compiled = contract::compile(source).unwrap();
     let plan = Plan::new(&compiled);
@@ -326,15 +334,14 @@ console.log(JSON.stringify({cases}.map(([visit,url])=>{{
             let (next, refusal) =
                 exact_route::replace_covered(table, start.clone(), visit, url, &["rev"]);
             let visits = |stack: &[exact_route::Entry]| -> Vec<serde_json::Value> {
-                let visit = |e: &exact_route::Entry| json!([e.id, e.name, e.url, e.fragment]);
+                let visit = |e: &exact_route::Entry| json!([e.id, e.name, e.url, e.fragment, 6]);
                 stack.iter().map(visit).collect()
             };
-            let was: Vec<_> = exact_route::stack(&start)
-                .iter()
-                .map(|e| match e.id == visit && next != start {
-                    true => json!([visit]),
-                    false => json!(null),
-                })
+            // The old ID and address of the changed visit, and the ID in its place.
+            let (old, new) = (exact_route::stack(&start), exact_route::stack(&next));
+            let was: Vec<_> = (old.iter().zip(new))
+                .filter(|(old, new)| old != new)
+                .map(|(old, new)| json!([old.id, old.url, new.id]))
                 .collect();
             json!([
                 refusal.is_some(),

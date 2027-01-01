@@ -745,7 +745,7 @@ component App:
   action showSaved(reply: Saved):
     nav = replaceCovered(nav, draftVisit, path("document", reply.id))
   action follow(url: string):
-    nav = push(nav, url)
+    nav = go(nav, url)
   provide:
     save = save
   view:

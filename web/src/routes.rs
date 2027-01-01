@@ -1238,7 +1238,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let module = options.data_module || options.has_continuation;
     let plain = direct && !module && !plan.facts.route_options.slide;
     let shared = plain && !plan.facts.development && crate::regions::data_blockers(plan).is_empty();
-    let source = select_template(&source, "inline-focus", plain && !shared);
+    let source = select_template(&source, "inline-focus", plain && !shared && !ops.cover);
     // Boot opens an empty stack. Later live writes on a single stack preserve its root.
     let source = select_template(&source, "empty-stack", expanded || native);
     let source = select_template(&source, "development", plan.facts.development);

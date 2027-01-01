@@ -507,7 +507,8 @@ pub(crate) fn scroll_session(
         (
             String::new(),
             format!("{SAVE}({FOCUS});}}"),
-            "",
+            // The browser puts the window where it was on the page that is gone.
+            "/*cover{*/if(routeStart===routeTop()[0])requestAnimationFrame(()=>scrollTo({left:0,top:0,behavior:'instant'}));routeStart=null;/*}else{*//*}cover*/",
             "if(published&&moved&&traversing!==true/*native-pop{*/&&!target/*}else{*//*}native-pop*/)scrollTo({left:0,top:0,behavior:'instant'});",
         )
     } else {
@@ -528,7 +529,7 @@ pub(crate) fn scroll_session(
                 crate::list_window::route_restore(&runtime, keep_rows, document_window, split)?
             },
             format!("let fields=focus.length?{FOCUS}:null;{key}if(/*scroll-peers{{*/movedPanes||/*}}else{{*//*}}scroll-peers*/{ready}){scroll}{waiting}if(fields){SAVE}(fields);"),
-            "routeScrollRestore(/*continuation{*/sameVisit?'same':/*}else{*//*}continuation*/true);",
+            "routeScrollRestore(/*cover{*/routeStart!==routeTop()[0]&&(/*}else{*//*}cover*//*continuation{*/sameVisit?'same':/*}else{*//*}continuation*/true/*cover{*/)/*}else{*//*}cover*/);/*cover{*/routeStart=null;/*}else{*//*}cover*/",
             if task {
                 // A first link installs the continuation before later panes can mount.
                 "if(moved/*native-pop{*/&&!target/*}else{*//*}native-pop*/&&traversing!==true){/*split-placement{*/routeScrollKeep=now.length<old.length/*tabs{*/&&!tabChanged/*}else{*//*}tabs*/&&old[0][0]===now[0][0]&&old[0][2]===now[0][2]&&/*split-decl{*/routeSplitShown/*}else{*/matchMedia(routeSplitMedia.media).matches/*}split-decl*/&&routeSplitRetained;/*}else{*//*}split-placement*/if(published&&r.isConnected/*split-placement{*/&&!routeScrollKeep/*}else{*//*split-top{*/&&!(routeSplitRetained&&now.length<old.length/*tabs{*/&&!tabChanged/*}else{*//*}tabs*/)/*}else{*//*}split-top*//*}split-placement*/){routeScrollRestore(false,true);}/*continuation{*//*}else{*/if(place)/*}continuation*/routeScrollRestore(!published&&!foreign);}"

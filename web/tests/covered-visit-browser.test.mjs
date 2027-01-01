@@ -3,7 +3,7 @@
 import {expect} from 'bun:test';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {publishedPages} from './support/published-pages.mjs';
+import {prose, publishedPages} from './support/published-pages.mjs';
 
 const {published} = publishedPages();
 const guide = readFileSync(join(import.meta.dir, '../../docs/site/pages/navigation.md'), 'utf8');
@@ -23,7 +23,7 @@ const path = page => new URL(page.url()).pathname;
 const shows = (page, name) => page.getByRole('heading', {name, exact: true}).waitFor();
 const entries = page => page.evaluate(() => [navigation.currentEntry.index, navigation.entries().length]);
 // Holds the reply to a save until the test asks for it.
-async function drafted(page) {
+async function drafted(page, url = '/documents/7') {
   let answer;
   const asked = new Promise(resolve => answer = resolve);
   const headers = {'access-control-allow-origin': '*', 'access-control-allow-headers': '*'};
@@ -40,7 +40,7 @@ async function drafted(page) {
     answer();
     await (await answered).finished();
     // The current entry records the stack, and the covered address shows nowhere else.
-    await page.waitForFunction(() => navigation.currentEntry.getState().router.stack.at(-2)[2] === '/documents/7');
+    await page.waitForFunction(url => navigation.currentEntry.getState().router.stack.at(-2)[2] === url, url);
   };
 }
 const contact = async page => {
@@ -114,4 +114,90 @@ published('a late save leaves a later draft alone', 'covered-late', source, '/',
   await shows(page, 'Draft');
   expect(path(page)).toBe('/draft');
   expect(await page.getByLabel('Message').inputValue()).toBe('Another');
+});
+
+// The draft and the document are taller than the window, and the link to the contact is at their end.
+const tall = replace(replace(source, '      link "Contact" href=path("contact")\n',
+  '      link "Contact" href=path("contact") margin-top=3000\n'),
+'      h1 `Document ${id}`\n', '      h1 `Document ${id}`\n      link "Contact" href=path("contact") margin-top=3000\n');
+// A page with a scroll box records the place of the window in its history entries.
+const boxed = replace(tall, '      button "Save" press=save(text)\n',
+  '      button "Save" press=save(text)\n      column height=40 overflow="auto":\n        text "Notes" margin-bottom=100\n');
+const blurs = replace(replace(boxed, 'aria-label="Message"\n', 'aria-label="Message" blur=left\n'),
+  '  state text = ""\n', '  state text = ""\n  state visits = 0\n  action left:\n    visits = visits + 1\n');
+// Enough text for a release to load each route from a file of its own.
+const split = blurs.replace(/(      (?:h1 "Inbox"|h1 "Draft"|h1 `Document \$\{id\}`|h1 "Contact")\n)/g,
+  (line, title) => title + prose.replaceAll('        text "', '      text "' + title.trim().slice(3, 6).replace(/\W/g, '')) + '\n');
+const hello = JSON.parse(readFileSync(join(import.meta.dir, '../../apps/hello/app.json'), 'utf8'));
+const shell = {'app.json': JSON.stringify({...hello, web_routes: {client_shell: true}})};
+const back = {
+  browser: page => page.goBack(),
+  app: page => page.getByRole('button', {name: 'Leave'}).click(),
+};
+// Follows the link at the end of the draft, and returns how far down the page that was.
+async function followed(page) {
+  await page.getByRole('link', {name: 'Contact'}).scrollIntoViewIfNeeded();
+  const place = await page.evaluate(() => scrollY);
+  await contact(page);
+  return place;
+}
+const settled = page => page.evaluate(() => new Promise(done => {
+  let frames = 10;
+  const next = () => frames-- ? requestAnimationFrame(next) : done([scrollY, document.activeElement?.textContent]);
+  next();
+}));
+
+for (const [kind, app, files] of [['plain', tall, {}], ['box', boxed, {}], ['blur', blurs, {}], ['shell', boxed, shell], ['split', split, {}]])
+  for (const [way, leave] of Object.entries(back))
+    published(`the document opens at its start (${kind}, ${way})`, `covered-start-${kind}-${way}`, app, '/', async page => {
+      const answer = await drafted(page);
+      const place = await followed(page);
+      expect(place).toBeGreaterThan(1000);
+      await answer();
+      await leave(page);
+      await shows(page, 'Document 7');
+      await page.waitForFunction(() => location.pathname === '/documents/7');
+      expect(await settled(page)).toEqual([0, 'Document 7']);
+    }, [], files);
+
+const query = replace(replace(replace(boxed, 'draft "/draft" Draft', 'draft "/draft" ?saved: string = "" Draft'),
+  'path("document", reply.id)', 'path("draft", saved=reply.id)'), 'component Draft:\n', 'component Draft(saved: string):\n');
+// The same component shows both visits, so a control of the old one has its like in the new one.
+const identity = replace(query, '?saved: string = ""', '?saved: string = "" identity');
+for (const [way, leave] of Object.entries(back))
+  published(`another visit of the same page opens at its start (${way})`, `covered-identity-${way}`, identity, '/', async page => {
+    const answer = await drafted(page, '/draft?saved=7');
+    expect(await followed(page)).toBeGreaterThan(1000);
+    await answer();
+    await leave(page);
+    await shows(page, 'Draft');
+    await page.waitForFunction(() => location.search === '?saved=7');
+    expect(await page.getByLabel('Message').inputValue()).toBe('');
+    expect(await settled(page)).toEqual([0, 'Draft']);
+  });
+for (const [way, leave] of Object.entries(back))
+  published(`a draft that keeps its visit keeps its text and place (${way})`, `covered-same-${way}`, query, '/', async page => {
+    const answer = await drafted(page, '/draft?saved=7');
+    const place = await followed(page);
+    await answer();
+    await leave(page);
+    await shows(page, 'Draft');
+    await page.waitForFunction(() => location.search === '?saved=7');
+    expect(await page.getByLabel('Message').inputValue()).toBe('Lunch on Friday');
+    expect((await settled(page))[0]).toBe(place);
+  });
+
+const idle = replace(replace(replace(source, '  action leave:\n', '  action again:\n    nav = replaceCovered(nav, 99, path("document", "8"))\n  action leave:\n'),
+  '    leave = leave\n', '    leave = leave\n    again = again\n'),
+'  inject:\n    leave: action()\n', '  inject:\n    leave: action()\n    again: action()\n')
+  .replace('      button "Leave" press=leave\n', '      button "Leave" press=leave\n      button "Again" press=again\n');
+published('a call that changes nothing leaves the history entry as it is', 'covered-idle', idle, '/', async page => {
+  await page.getByRole('link', {name: 'New draft'}).click();
+  await contact(page);
+  const state = () => page.evaluate(() => JSON.stringify(navigation.currentEntry.getState()));
+  await page.evaluate(() => scrollTo(0, 400));
+  const before = await state();
+  await page.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent === 'Again').click());
+  await settled(page);
+  expect(await state()).toBe(before);
 });
