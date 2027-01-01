@@ -10,17 +10,7 @@ from pathlib import Path
 LIMIT = 1_000_000
 MANY = f"it pairs more than {LIMIT} classes and types"
 ELSEWHERE = "a reference leads to a wildcard of another class in the list"
-src, provider, kotlin = map(Path, sys.argv[1:4])
-graph = json.loads((src / "ExactLibraries.json").read_bytes())
 files = {}
-for path in [*src.glob("*.jar"), provider, kotlin]:
-    jar = zipfile.ZipFile(path)
-    names = {n[:-6].replace("/", "."): (jar, n) for n in jar.namelist() if n.endswith(".class")}
-    files.update(names)
-    if path == provider:
-        # Exact's glue and modules are compiled with the provider code but belong to the host.
-        provided = {n for n in names if not n.startswith(("exact.android.", "exact.modules."))}
-
 # The class names that a rule can hold.
 NAME = re.compile(r"[\w$-]+(?:\.[\w$-]+)*")
 # A numbered wildcard is <1*>. A reference to it is <1>, as in the source.
@@ -193,29 +183,46 @@ def resolve(texts, scope):
                 yield MARK.sub(lambda m: m[2], rule).replace("\0", "*")
 
 
-with (src / "consumer.pro").open("x") as out:
-    for group in graph["rules"]:
-        scope = dict.fromkeys(sorted(provided.union(*(graph["classes"][key] for key in group["scope"]))))
-        for name in scope:
-            if not NAME.fullmatch(name):
-                sys.exit(f"{group['source']}: a rule cannot name {name!r}. Rename the class or choose another library.")
-        for head, spec, condition, line in group["directives"]:
-            if not spec:
-                print(head, file=out)
-                continue
-            texts = []
-            for option, classes in [condition or ("", ""), (head, spec)]:
-                names = re.match(r"(?:[^\s{,]+(?:\s*,\s*[^\s{,]+)*)?", classes)[0]
-                texts += [option, names, classes[len(names):]]
-            if condition:
-                texts[2] += "\n"
-            try:
-                rules = list(dict.fromkeys(resolve(texts, scope)))
-            except ValueError as error:
-                sys.exit(f"{group['source']}:{line}: {error}. Simplify the rule or choose another library.")
-            if rules:
-                print(*rules, sep="\n", file=out)
-            elif line:
-                print(f"Left out {group['source']}:{line}. It names no class of the library, "
-                      "its dependencies or its users.")
-    print("-keep class exact.android.app." + (src / "consumer-marker").read_text(), file=out)
+def render(src, graph, paths, provider=None):
+    provided = set()
+    for path in paths:
+        jar = zipfile.ZipFile(path)
+        names = {n[:-6].replace("/", "."): (jar, n) for n in jar.namelist() if n.endswith(".class")}
+        files.update(names)
+        if path == provider:
+            # Exact's glue and modules are compiled with the provider code but belong to the host.
+            provided = {n for n in names if not n.startswith(("exact.android.", "exact.modules."))}
+
+    with (src / "consumer.pro").open("x") as out:
+        for group in graph["rules"]:
+            scope = dict.fromkeys(sorted(provided.union(*(graph["classes"][key] for key in group["scope"]))))
+            for name in scope:
+                if not NAME.fullmatch(name):
+                    sys.exit(f"{group['source']}: a rule cannot name {name!r}. Rename the class or choose another library.")
+            for head, spec, condition, line in group["directives"]:
+                if not spec:
+                    print(head, file=out)
+                    continue
+                texts = []
+                for option, classes in [condition or ("", ""), (head, spec)]:
+                    names = re.match(r"(?:[^\s{,]+(?:\s*,\s*[^\s{,]+)*)?", classes)[0]
+                    texts += [option, names, classes[len(names):]]
+                if condition:
+                    texts[2] += "\n"
+                try:
+                    rules = list(dict.fromkeys(resolve(texts, scope)))
+                except ValueError as error:
+                    sys.exit(f"{group['source']}:{line}: {error}. Simplify the rule or choose another library.")
+                if rules:
+                    print(*rules, sep="\n", file=out)
+                elif line:
+                    print(f"Left out {group['source']}:{line}. It names no class of the library, "
+                          "its dependencies or its users.")
+        if provider:
+            print("-keep class exact.android.app." + (src / "consumer-marker").read_text(), file=out)
+
+
+if sys.argv[1] != "--kotlin":
+    src, provider, kotlin = map(Path, sys.argv[1:4])
+    graph = json.loads((src / "ExactLibraries.json").read_bytes())
+    render(src, graph, [*src.glob("*.jar"), provider, kotlin], provider)

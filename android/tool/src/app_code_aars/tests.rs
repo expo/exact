@@ -1191,3 +1191,73 @@ fn seeded_a_kotlin_library_has_its_native_code_for_every_chosen_abi() {
     merge(&["armeabi-v7a", "x86"], "armeabi-v7a").unwrap();
     assert!(temp.path().join("lib/armeabi-v7a/libkit.so").is_file());
 }
+
+#[test]
+fn kotlin_consumer_rules_reach_r8_only_in_library_scope() {
+    let tmp = tempfile::tempdir().unwrap();
+    let work = tmp.path();
+    let manifest = work.join("AndroidManifest.xml");
+    fs::write(&manifest, STD_BASE_MANIFEST).unwrap();
+    let jar = work.join("classes.jar");
+    let pg = work.join("proguard.txt");
+    let stage = work.join("stage");
+    let deps = serde_json::json!({"artifacts": [{
+        "coordinate": "g:a:1", "group": "g", "artifact": "a", "version": "1",
+        "packaging": "aar", "jars": [jar], "proguard_files": [pg]
+    }]});
+    fs::write(work.join("kotlin-deps.json"), deps.to_string()).unwrap();
+    let merge = || {
+        merge_kotlin_aars(&MergeArgs {
+            app_dir: None,
+            kotlin_work: work,
+            nv_src: &work.join("nv"),
+            stage: &stage,
+            base_manifest: &manifest,
+            package: "dev.exact.demo",
+            api_level: 29,
+            abis: "arm64-v8a",
+            lib_secrets: false,
+            lib_bg: false,
+            kotlin_stdlib: &work.join("stdlib.jar"),
+        })
+    };
+    let rules = "META-INF/proguard/sdk.pro";
+    let write = |rule: &[u8]| {
+        fs::write(
+            &jar,
+            build_stored_zip(&[("sdk/Api.class", vec![1]), (rules, rule.to_vec())]),
+        )
+        .unwrap()
+    };
+    write(b"-keep class **");
+    fs::write(&pg, "# sdk\n-dontobfuscate").unwrap();
+    let err = merge().unwrap_err();
+    assert!(
+        err.contains("g:a:1!/proguard.txt:2:") && err.contains("-dontobfuscate"),
+        "{err}"
+    );
+    fs::write(&pg, "-dontwarn **").unwrap();
+    write(b"\n-dontshrink");
+    let err = merge().unwrap_err();
+    assert!(
+        err.contains("g:a:1!/classes.jar!/META-INF/proguard/sdk.pro:2:"),
+        "{err}"
+    );
+    write(b"-keep class **");
+    merge().unwrap();
+    let list = |name| fs::read_to_string(stage.join("kotlin-aars").join(name)).unwrap();
+    let pg = list("proguard.list")
+        .lines()
+        .map(|p| fs::read_to_string(p).unwrap())
+        .collect::<String>();
+    assert!(
+        pg.contains("-keep class sdk.Api")
+            && pg.contains("-dontwarn sdk.Api")
+            && !pg.contains("**"),
+        "{pg}"
+    );
+    let bytes = fs::read(list("r8-jars.list").trim()).unwrap();
+    let entries = verify::library_entries(&bytes).unwrap();
+    assert!(entries.contains_key("sdk/Api.class"));
+    assert!(!entries.contains_key(rules));
+}
