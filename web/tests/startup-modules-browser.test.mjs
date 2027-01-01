@@ -39,6 +39,11 @@ const hardware = {
   'web/index.mjs': "export function implementation() { return {getInfo: async () => ({os: 'web'})}; }",
 };
 
+function installHardware(app) {
+  mkdirSync(join(app, 'modules/hardware/web'), {recursive: true});
+  for (const [name, text] of Object.entries(hardware)) writeFileSync(join(app, 'modules/hardware', name), text);
+}
+
 /** Publishes the app and opens it with its startup scripts held. */
 async function held(kind, gate, check, address = '', edit = text => text) {
   const [config, startup, write, parts] = {...kinds, ...mapped, ...parted}[kind];
@@ -48,10 +53,7 @@ async function held(kind, gate, check, address = '', edit = text => text) {
   try {
     mkdirSync(app);
     writeFileSync(join(app, 'app.json'), JSON.stringify({name: 'Labels', app: {id: 'dev.exact.labels', name: 'Labels'}, ...config}));
-    if (parts) {
-      mkdirSync(join(app, 'modules/hardware/web'), {recursive: true});
-      for (const [name, text] of Object.entries(hardware)) writeFileSync(join(app, 'modules/hardware', name), text);
-    }
+    if (parts) installHardware(app);
     writeFileSync(join(app, 'label.ts'), 'export const label = "Written by the app";');
     writeFileSync(join(app, 'app.ts'), "import {label} from './label'; export function load() { return label; } export async function save() { return label; }");
     writeFileSync(join(app, 'app.contract'), edit(source(gate, write, parts)));
@@ -268,3 +270,91 @@ window.requestIdleCallback = ${idle};`,
     });
   }, 30000);
 }
+
+test('a busy page prepares local packages, sounds and list images and cancels pending work on exit', async () => {
+  await withBrowserApp('busy', async (app, browser) => {
+    installHardware(app);
+    mkdirSync(join(app, 'assets'));
+    await Bun.write(join(app, 'assets/tick.wav'), Bun.file(join(import.meta.dir, '../../semantics/corpus/actions/assets/tick.wav')));
+    for (const width of [10, 20]) writeFileSync(join(app, `assets/row${width}.svg`),
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="10"/>`);
+    writeFileSync(join(app, 'app.json'), JSON.stringify({
+      app: {id: 'org.exact.busy', name: 'Busy'}, packages: ['local/hardware'],
+    }));
+    writeFileSync(join(app, 'app.contract'), `use getInfo, DeviceInfo from "local/hardware"
+sound "assets/tick.wav"
+component App:
+  mutation info as shape DeviceInfo
+  action inspect:
+    playSound("assets/tick.wav")
+    send info = getInfo()
+  view:
+    column:
+      button "Inspect" press=inspect
+      list listStyle="none" virtualized=true estimated-item-height=200 height=400 overflow-y="auto":
+        for n in range(60) key=n:
+          column height=200:
+            image (n < 8 ? "assets/row10.svg" : "assets/row20.svg") width=10 height=10 alt=""
+            text \`\${n}\`
+`);
+    const site = join(app, 'site');
+    const page = await publishedPage(app, site, browser, {
+      init: () => {
+        window.prepared = () => {
+          const asked = file => performance.getEntriesByType('resource').some(entry => entry.name.includes(file));
+          return asked('/exact-pkg/local/hardware/') && asked('/row20.') &&
+            [...document._exactSounds.buffers.values()].some(buffer => buffer instanceof AudioBuffer);
+        };
+        if (location.search === '?timer') {
+          window.requestIdleCallback = undefined;
+          return;
+        }
+        // No idle periods. Only the deadlines can release these callbacks.
+        const pending = window.pending = new Map();
+        let next = 0;
+        window.requestIdleCallback = (run, options) => {
+          pending.set(++next, {run, timeout: options?.timeout});
+          return next;
+        };
+        window.cancelIdleCallback = id => pending.delete(id);
+        window.advanceTo = ms => {
+          for (const [id, {run, timeout}] of pending) {
+            if (timeout <= ms) {
+              pending.delete(id);
+              run({didTimeout: true, timeRemaining: () => 0});
+            }
+          }
+          return pending.size;
+        };
+      },
+    });
+    const ready = () => page.waitForFunction(() => pending.size === 3);
+    await ready();
+    expect(await page.evaluate(async () => {
+      dispatchEvent(new PageTransitionEvent('pagehide', {persisted: true}));
+      const kept = pending.size;
+      // The last scroll can reach the list after the page has closed.
+      document.querySelector('[data-k=window-rail]').parentElement.scrollTop = 1200;
+      dispatchEvent(new PageTransitionEvent('pagehide'));
+      await new Promise(requestAnimationFrame);
+      return [kept, pending.size];
+    })).toEqual([3, 0]);
+    await page.reload();
+    await ready();
+    expect(await page.evaluate(() => [advanceTo(1999), advanceTo(2000)])).toEqual([3, 0]);
+    await page.waitForFunction(() => prepared());
+    await page.goto('https://app.test/?timer');
+    await page.waitForFunction(() => prepared());
+
+    // Leave during the import, before the session has a module host to destroy.
+    await page.route('**/exact-modules.*.mjs', async route => {
+      const file = join(site, new URL(route.request().url()).pathname);
+      await route.fulfill({contentType: 'text/javascript', body: await Bun.file(file).text() + `
+dispatchEvent(new PageTransitionEvent('pagehide'));
+requestAnimationFrame(() => window.afterImport = pending.size);`});
+    });
+    await page.goto('https://app.test/');
+    await page.waitForFunction(() => 'afterImport' in window);
+    expect(await page.evaluate(() => afterImport)).toBe(0);
+  });
+}, 30000);
