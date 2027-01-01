@@ -525,6 +525,7 @@ fn emit_swift_types(out: &mut String, types: &ReachableTypes, records: &BTreeMap
 fn emit_swift_content(out: &mut String, fields: &[FieldDecl], types: &ReachableTypes) {
     out.push_str(
         "    /// Compares strings by UTF-8 spelling, including in nested records.
+    @_alwaysEmitIntoClient
     public func hasSameContent(as other: Self) -> Swift.Bool {
 ",
     );

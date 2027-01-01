@@ -477,8 +477,10 @@ fn emitted_type_references_reserve_their_host_names() {
 #[cfg(target_os = "macos")]
 #[test]
 fn swift_reconfigures_a_row_once_when_a_nested_run_changes_spelling() {
+    use std::process::Command;
+
     let schema = meter_schema(
-        "type Run = { text: string? }
+        "type Run = { text: string?, links: Id<Card>[]? }
 type Line = { id: number, runs: Run[] }
 module:
   async read() -> Line
@@ -490,9 +492,41 @@ module:
         + r#"
 public protocol ExactModuleSlice {}
 public struct CallContext {}
+"#;
+    let app = App::new();
+    let path = app.0.join("main.swift");
+    fs::write(&path, &source).unwrap();
+    let unused = Command::new("swiftc")
+        .args([
+            "-parse-as-library",
+            "-Osize",
+            "-whole-module-optimization",
+            "-emit-assembly",
+            "-o",
+            "-",
+        ])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(
+        unused.status.success(),
+        "{}",
+        String::from_utf8_lossy(&unused.stderr)
+    );
+    assert!(!String::from_utf8_lossy(&unused.stdout).contains("hasSameContent"));
+
+    let source = source
+        + r#"
 func line(_ text: String?) -> Line {
-    Line(id: 7, runs: [Run(text: nil), Run(text: text)])
+    Line(id: 7, runs: [Run(text: nil, links: nil), Run(text: text, links: nil)])
 }
+func linked(_ id: String) -> Run {
+    Run(text: nil, links: [ExactId_Card(rawValue: id)])
+}
+let first = linked("\u{00E9}")
+let second = linked("e\u{0301}")
+precondition(first == second)
+print(first.hasSameContent(as: second))
 var displayed = line("\u{00E9}x")
 let next = line("e\u{0301}x")
 precondition(displayed == next)
@@ -509,17 +543,15 @@ for row in [next, next] {
 }
 print(updates)
 "#;
-    let app = App::new();
-    let path = app.0.join("main.swift");
     fs::write(&path, source).unwrap();
-    let run = std::process::Command::new("swift")
-        .arg(path)
-        .output()
-        .unwrap();
+    let run = Command::new("swift").arg(path).output().unwrap();
     assert!(
         run.status.success(),
         "{}",
         String::from_utf8_lossy(&run.stderr)
     );
-    assert_eq!(String::from_utf8(run.stdout).unwrap(), "2 3\n[7.0]\n");
+    assert_eq!(
+        String::from_utf8(run.stdout).unwrap(),
+        "false\n2 3\n[7.0]\n"
+    );
 }
