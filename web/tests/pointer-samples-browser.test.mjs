@@ -162,3 +162,18 @@ test('capture alone reads the pointer and only an isPrimary reader hears a secon
     expect(await page.getByTestId('log').textContent()).toBe('pad first next');
   });
 }, 30000);
+
+test('three listeners see the same down before the button, even when disabled', async () => {
+  await withBrowserApp('cards', async (site, browser) => {
+    const app = resolve(import.meta.dir, '../../apple/tool/tests/gestures/down-capture');
+    const page = await publishedPage(app, site, browser);
+    for (const [id, expected] of [
+      ['card', 'card M I D P'], ['stop', 'stop M P'], ['prevent', 'prevent M I D P'],
+      ['off', 'off M I D'], ['plain', 'plain M I'],
+    ]) {
+      const {x, y} = await page.getByTestId(id).boundingBox();
+      await page.mouse.click(x + 80, y + 25);
+      expect(await page.getByTestId('log').textContent()).toBe(expected);
+    }
+  });
+}, 30000);

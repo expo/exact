@@ -467,6 +467,13 @@ impl Plan {
             .any(|record| self.optional_fields(record).next().is_some())
     }
 
+    /// Capture needs the hit path even when no listener reads the target.
+    pub fn captures_down(&self) -> bool {
+        self.handlers
+            .iter()
+            .any(|h| h.event == crate::EventKind::Pointerdowncapture)
+    }
+
     fn pointer_has(&self, field: &str) -> bool {
         self.types.iter().any(|ty| {
             self.str(ty.name) == "PointerEvent"

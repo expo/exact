@@ -307,7 +307,7 @@ pub(crate) fn event_target_refusal(
         .map(|h| h.event)
         .find(|event| match event {
             ExactDetentChange => target != "ios",
-            Pointerdowncapture => target != "web",
+            Pointerdowncapture => !matches!(target, "web" | "ios" | "macos" | "android"),
             _ => false,
         })?;
     let span = map

@@ -927,7 +927,11 @@ impl Links {
         let desktop = matches!(host, AdmissionHost::Portable | AdmissionHost::Gtk);
         let routes = appkit
             || desktop && cfg!(not(exact_core_product))
-            || cfg!(any(not(exact_native), exact_key_routes));
+            || cfg!(any(
+                not(exact_native),
+                exact_key_routes,
+                exact_pointer_capture
+            ));
         let players = AUDIO_REPORTS && (apple || host == AdmissionHost::AndroidCanvas);
         let error_events = apple
             || host == AdmissionHost::Gtk
@@ -1159,6 +1163,7 @@ impl Links {
                 .or_else(|| (routes && key == "command.stopPropagation").then_some(Lower::Metadata))
                 .or_else(|| metadata((apple || authored || matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk)) && matches!(key,
                     "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup" | "handlers.event.pointercancel")))
+                .or_else(|| metadata(cfg!(exact_pointer_capture) && (apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.pointerdowncapture"))
                 // A list with `bind`, which the other hosts refuse, has it.
                 .or_else(|| metadata((apple || authored) && key == "handlers.event.delete"))
                 .or_else(|| metadata(appkit && (key == "timers.wait.2"

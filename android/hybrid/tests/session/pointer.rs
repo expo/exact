@@ -516,3 +516,60 @@ fn before_capture_the_mouse_hits_visible_boxes() {
     }
     assert_eq!(hits, ["card", "card", "child", "child", "card", "next"]);
 }
+
+#[cfg(all(
+    exact_android_canvas,
+    exact_android_pointer_facts,
+    exact_pointer_events
+))]
+#[test]
+fn three_listeners_hear_the_down_before_the_button() {
+    let plan = contract::compile(include_str!(
+        "../../../../apple/tool/tests/gestures/down-capture/app.contract"
+    ))
+    .unwrap();
+    let mut app = App::boot(&plan);
+    for (target, y, client_y, expected) in [
+        ("card", 25, 105, "card M I D"),
+        ("stop", 25, 155, "stop M"),
+        ("prevent", 25, 205, "prevent M I D"),
+        // A disabled button cannot take the touch. The canvas sends it to its container.
+        ("inner", 175, 255, "off M I D"),
+        ("inner", 225, 305, "plain M I"),
+    ] {
+        let sample = format!("80,{y},92,{client_y},0.5,1,16|6,9,0,0");
+        assert!(app.send(app.node(target), DOWN, &sample));
+        assert_eq!(app.text("log"), expected);
+    }
+}
+
+#[cfg(all(exact_android_canvas, exact_pointer_events))]
+#[test]
+fn capture_inside_a_drag_leaves_the_contact_with_the_pad() {
+    let plan = contract::compile(
+        r#"component App:
+  state log = ""
+  action capture:
+    log = "capture"
+  action down:
+    log = log + " down"
+  action motion:
+    log = log + " move"
+  action up:
+    log = log + " up"
+  view:
+    column:
+      column testId="pad" pointerdown=down pointermove=motion pointerup=up:
+        box testId="child" width=80 height=60 pointerdowncapture=capture
+      text log testId="log"
+"#,
+    )
+    .unwrap();
+    let mut app = App::boot(&plan);
+    let pad = app.node("pad");
+    assert_eq!(app.scene.nodes[&app.node("child").0].pointer, None);
+    assert!(app.send(pad, DOWN, "10,10,10,10,0.5,1,16"));
+    assert!(app.send(pad, MOVE, "120,10,120,10,0.5,1,16"));
+    assert!(app.send(pad, UP, "120,10,120,10,0,0,16"));
+    assert_eq!(app.text("log"), "capture down move up");
+}

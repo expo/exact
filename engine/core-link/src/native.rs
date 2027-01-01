@@ -404,6 +404,7 @@ pub fn enable_plan_updates(links: &mut String) {
         LAYOUT_READS,
         LEAF_REFRESH,
         NATIVE_SLOTS,
+        POINTER_CAPTURE,
         TEXT_FIT,
         TEXT_TRANSFORM,
         HYPHENS,

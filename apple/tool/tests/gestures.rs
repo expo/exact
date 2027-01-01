@@ -316,6 +316,12 @@ fn a_pointer_pad_separates_two_strokes() -> Result<()> {
     )
 }
 
+#[test]
+#[ignore = "presses the same cards as the browser on an owned simulator"]
+fn three_listeners_hear_the_down_before_the_button() -> Result<()> {
+    drag_test("gestures/down-capture", "down-capture", "testDownCapture")
+}
+
 fn drag_test(dir: &str, app: &str, test: &str) -> Result<()> {
     drag_test_on(dir, app, test, Simulator::named_for_automation)
 }

@@ -775,7 +775,19 @@ pub(super) fn keyframe_anim_row(
 }
 
 #[cfg(all(exact_native, any(exact_host_appkit, exact_pointer_events)))]
-pub(super) fn uses_pointer(uses: &exact_core_plan::Counts) -> bool {
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum PointerListeners {
+    Direct,
+    #[cfg(exact_pointer_capture)]
+    Capture,
+}
+
+#[cfg(all(exact_native, any(exact_host_appkit, exact_pointer_events)))]
+pub(super) fn uses_pointer(uses: &exact_core_plan::Counts) -> Option<PointerListeners> {
+    #[cfg(exact_pointer_capture)]
+    if uses.contains_key("handlers.event.pointerdowncapture") {
+        return Some(PointerListeners::Capture);
+    }
     [
         "style.cursor",
         "handlers.event.pointerdown",
@@ -788,6 +800,7 @@ pub(super) fn uses_pointer(uses: &exact_core_plan::Counts) -> bool {
     ]
     .iter()
     .any(|key| uses.contains_key(*key))
+    .then_some(PointerListeners::Direct)
 }
 
 #[cfg(all(exact_native, exact_host_appkit))]
@@ -856,6 +869,8 @@ pub(super) fn pointer_target(
     node: u32,
     cursor: exact_schema::Cursor,
     pressable: bool,
+    #[cfg(all(exact_pointer_capture, not(exact_host_appkit)))] listeners: PointerListeners,
+    #[cfg(all(exact_pointer_capture, not(exact_host_appkit)))] enclosing_contact: impl FnOnce() -> bool,
     sides: &mut exact_scene::Sides,
 ) {
     use exact_plan::{EventKind, NodesId};
@@ -866,7 +881,9 @@ pub(super) fn pointer_target(
     let mut flags = [0u32; 5];
     for id in item.handlers.iter() {
         match plan.handler(id).event {
-            EventKind::Pointerdown => flags[0] = 1,
+            EventKind::Pointerdown => flags[0] |= 1,
+            #[cfg(exact_pointer_capture)]
+            EventKind::Pointerdowncapture => flags[0] |= 2,
             EventKind::Pointermove => flags[1] = 1,
             EventKind::Pointerup | EventKind::Pointercancel => flags[2] |= 1,
             // A pressed element hears its double-click after the press.
@@ -884,6 +901,16 @@ pub(super) fn pointer_target(
         exact_schema::Cursor::Auto => "",
         _ => cursor.name(),
     };
+    #[cfg(all(exact_pointer_capture, not(exact_host_appkit)))]
+    if flags[0] == 2 && flags[1] | flags[2] == 0 && enclosing_contact() {
+        // A capture-only child must leave a surrounding drag with its original holder.
+        return;
+    }
+    // A move or release listener can own the contact below a capture listener.
+    #[cfg(all(exact_pointer_capture, not(exact_host_appkit)))]
+    if listeners == PointerListeners::Capture && flags[0] == 0 && flags[1] | flags[2] != 0 {
+        flags[0] = 2;
+    }
     let [down, motion, up, wheel, history] = flags;
     if down | motion | up | wheel | history != 0 || !cursor.is_empty() {
         let row = exact_scene::PointerTarget::new(node, down, motion, up, wheel, 0, 0);

@@ -1275,12 +1275,47 @@ impl<const SELECT: u32> Sites<SELECT> {
             );
         }
         #[cfg(all(exact_native, any(exact_host_appkit, exact_pointer_events)))]
-        if self.pointer {
+        if let Some(_listeners) = self.pointer {
             // Only macOS shows an authored cursor.
             let cursor = paint.as_ref().filter(|_| cfg!(exact_host_appkit));
             let cursor = cursor.map(|p| p.cursor).unwrap_or_default();
             let pressable = flags & exact_scene::flag::PRESSABLE != 0;
-            crate::carried::pointer_target(&self.plan, site, node, cursor, pressable, sides);
+            #[cfg(all(exact_pointer_capture, not(exact_host_appkit)))]
+            let enclosing_contact = || {
+                use exact_plan::EventKind::*;
+                core.reader()
+                    .ancestor(row.id, |slot| {
+                        if slot == row.id {
+                            return false;
+                        }
+                        let Some((_, parent)) = self.site(core, slot) else {
+                            return false;
+                        };
+                        if parent.declaration == exact_core_plan::lists::VIEW {
+                            return false;
+                        }
+                        let node = self.plan.node(exact_plan::NodesId(parent.declaration));
+                        node.handlers.iter().any(|h| {
+                            matches!(
+                                self.plan.handler(h).event,
+                                Pointerdown | Pointermove | Pointerup | Pointercancel
+                            )
+                        })
+                    })
+                    .is_some()
+            };
+            crate::carried::pointer_target(
+                &self.plan,
+                site,
+                node,
+                cursor,
+                pressable,
+                #[cfg(all(exact_pointer_capture, not(exact_host_appkit)))]
+                _listeners,
+                #[cfg(all(exact_pointer_capture, not(exact_host_appkit)))]
+                enclosing_contact,
+                sides,
+            );
         }
         self.publish_labels(
             core,

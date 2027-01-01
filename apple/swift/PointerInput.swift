@@ -124,7 +124,7 @@ extension SessionView {
     guard let target else { return }
     let value =
       "\(point.position),\(ending ? 0 : pressure),\(ending ? "0" : "1"),\(flags),\(contacts.id)"
-    let drags = row.down != 0 && row.motion != 0 && row.up != 0
+    let drags = row.down & 1 != 0 && row.motion != 0 && row.up != 0
     host?.nativeInput(target, event, value: point.facts.value(value, drags) + point.samples.take())
   }
 

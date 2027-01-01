@@ -287,3 +287,14 @@ fn choice_keys_on_appkit() {
         );
     }
 }
+
+#[test]
+#[ignore = "sends mouse events through an AppKit window"]
+fn three_listeners_hear_the_down_before_the_button() {
+    exercise_list_fixture(
+        false,
+        "DownCapture",
+        include_str!("../../../../apple/tool/tests/gestures/down-capture/app.contract"),
+        include_str!("DownCaptureWindow.swift"),
+    );
+}
