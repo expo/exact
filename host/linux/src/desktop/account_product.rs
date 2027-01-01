@@ -222,6 +222,7 @@ fn run_with<const MOTION: bool>(
     let answers = Answers {
         images: app.images.clone(),
         catalogue: vector::decode(&app)?,
+        shows: false,
         pictures: pictures.then(|| -> super::pictures::Open {
             Box::new(move || super::account_reads(&app, &folder, super::cache_root))
         }),

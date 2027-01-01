@@ -91,6 +91,8 @@ struct Answers {
     images: api::Images,
     /// The app's drawings and symbols.
     catalogue: vector::Catalogue,
+    /// Whether there are any of these two, which [`run`] hands to the worker.
+    shows: bool,
     /// Opens what fetches the pictures of an app that shows some.
     pictures: Option<pictures::Open>,
     #[cfg(feature = "script")]
@@ -820,7 +822,7 @@ fn start<'a, B: LeasedBackend + 'static>(
 ) -> Result<Session<'a, B>, String> {
     Transport::for_issuer(&config.auth.issuer)?;
     let pictures = answers.pictures.take().map(|open| open()).transpose()?;
-    let shows = pictures.is_some() || !answers.images.empty() || !answers.catalogue.is_empty();
+    let shows = pictures.is_some() || answers.shows;
     let calls = answers.open(&channels.input)?;
     let transport = Arc::new(ServiceTransport::new(&config.auth));
     let issuer = config.auth.issuer.clone();
@@ -887,10 +889,12 @@ fn run<const MOTION: bool, B: LeasedBackend + 'static>(
     mut channels: worker::Channels,
     size: (u32, u32),
     dev: bool,
-    answers: Answers,
+    mut answers: Answers,
 ) -> Result<(), String> {
     let row = font.row;
-    let (images, catalogue) = (answers.images.clone(), answers.catalogue.clone());
+    let images = std::mem::take(&mut answers.images);
+    let catalogue = std::mem::take(&mut answers.catalogue);
+    answers.shows = !images.empty() || !catalogue.is_empty();
     let session = start(
         config,
         store,
