@@ -432,8 +432,12 @@ impl Work {
         #[cfg(not(any(exact_app_http, exact_no_actor_modules)))]
         let dispatched = Ok(());
         #[cfg(not(exact_no_actor_modules))]
-        self.modules
-            .finish_turn(&mut self.vm, std::mem::take(&mut self.activated), &mut batch, dispatched);
+        self.modules.finish_turn(
+            &mut self.vm,
+            std::mem::take(&mut self.activated),
+            &mut batch,
+            dispatched,
+        );
         for (_, fault) in self.vm.take_diagnostics() {
             log(fault);
         }
