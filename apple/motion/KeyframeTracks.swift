@@ -236,20 +236,36 @@ extension AppleKeyframeTracks {
         }
         append(end, b, curve)
       } else {
-        // For two different nonzero alphas, sample the timing curve in parameter
-        // space to keep extra stops near steep ends.
+        // Subdivide where straight interpolation misses the premultiplied
+        // colour, especially near transparent ends and overshoot crossings.
         var p = [Float](repeating: 0, count: 2)
         var q = p
         curve.getControlPoint(at: 1, values: &p)
         curve.getControlPoint(at: 2, values: &q)
-        for step in 1...32 {
-          let t = Double(step) / 32
+        typealias Sample = (time: Double, color: UInt32)
+        func sample(_ t: Double) -> Sample {
           let u = 1 - t
           func point(_ axis: Int) -> Double {
             t * (3 * u * (u * Double(p[axis]) + t * Double(q[axis])) + t * t)
           }
-          append(start + (end - start) * point(0), lerpPackedRGBA(a, b, point(1)), linearTiming)
+          return (start + (end - start) * point(0), lerpPackedRGBA(a, b, point(1)))
         }
+        func refine(_ left: Sample, _ right: Sample, _ t: Double, _ span: Double, _ depth: Int) {
+          let mid = sample(t)
+          let ratio = (mid.time - left.time) / (right.time - left.time)
+          func misses(_ shift: UInt32) -> Bool {
+            func byte(_ value: UInt32) -> Double { Double((value >> shift) & 255) }
+            let first = byte(left.color)
+            return abs(first + ratio * (byte(right.color) - first) - byte(mid.color)) > 0.9
+          }
+          if depth < 3 || (depth < 12 && (misses(0) || misses(8) || misses(16) || misses(24))) {
+            refine(left, mid, t - span, span / 2, depth + 1)
+            refine(mid, right, t + span, span / 2, depth + 1)
+          } else {
+            append(right.time, right.color, linearTiming)
+          }
+        }
+        refine((start, a), (end, b), 0.5, 0.25, 0)
       }
     }
     return ResolvedTrack(times: times, values: values, timings: timings)

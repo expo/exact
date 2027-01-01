@@ -280,6 +280,10 @@ class SceneBoxView: SceneLayerNode {
   }
 
   override func updateLayer() {
+    updateLayer(animatingFill: macKeyframeFill(self))
+  }
+
+  func updateLayer(animatingFill: @autoclosure () -> Bool) {
     guard !macosIsUniform, let layer = paintSurface.layer else { return }
     let dark = macViewIsDark(self)
     let scale = macRasterScale(
@@ -318,7 +322,7 @@ class SceneBoxView: SceneLayerNode {
       let width = uniformWidth(p, dark, scale, in: bounds)
       let bColor = width > 0 ? packedCGColor(border.colors[0]) : nil
       let draws = clampedR > 0 && (bgColor != nil || bColor != nil || hasLayerExtras)
-      if !clips && border.maxRadius > 0 && (draws || macKeyframeFill(self)) {
+      if !clips && border.maxRadius > 0 && (draws || animatingFill()) {
         MacBoxBorder.paintUniform(layer)
         _ = plainFill(in: layer, scale: scale)
       } else {
@@ -332,7 +336,7 @@ class SceneBoxView: SceneLayerNode {
     MacBoxBorder.paintUniform(layer)
     let draws = bgColor != nil || backgroundTransition.active || NativeGradient.current(self) != nil
     // A collapsed box still owns its running animation and its clock.
-    if (draws && !bounds.isEmpty) || macKeyframeFill(self) {
+    if (draws && !bounds.isEmpty) || animatingFill() {
       if border.anyRadius {
         let shape = attachFill(
           (fillLayer as? CAShapeLayer) ?? MacBoxBorder.suppress(CAShapeLayer()), in: layer,

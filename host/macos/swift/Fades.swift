@@ -3,10 +3,8 @@ private let scaleAxes: [String: CAValueFunctionName] = [
 ]
 
 @MainActor func macKeyframeFill(_ box: SceneBoxView) -> Bool {
-  guard macFillKeyframes, let scene = box.enclosingSessionView()?.snapshot,
-    let _: ExactSceneKeyframeAnim = scene.row(box.nodeId, .keyframeanim)
-  else { return false }
-  return true
+  macFillKeyframes && box.fillLayer != nil
+    && box.enclosingSessionView()?.fades.hasFill(box.nodeId) == true
 }
 
 @MainActor func refreshKeyframeFills(
@@ -276,7 +274,8 @@ private let scaleAxes: [String: CAValueFunctionName] = [
         }
         if parent == nil {
           depart(
-            layer, old.fill ?? layer, old.exit, old.wire, old.basis, shown(old, layer), old.turn,
+            view, layer, old.fill ?? layer, old.exit, old.wire, old.basis, shown(old, layer),
+            old.turn,
             scale: host.textScale,
             finish: macExitResult(host, id))
         }
@@ -325,9 +324,13 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       if macFillKeyframes && hasFill() {
         basis.dark = macViewIsDark(view)
         // AppKit may defer painting until after the animation has started.
-        if let box = view as? SceneBoxView {
+        if let link = view as? SceneLinkTextView {
+          let label = link.textView
+          label.displayIfNeeded()
+          fill = macShadowBackground(label) ?? label.layer
+        } else if let box = view as? SceneBoxView {
           if states[id]?.fill == nil { box.invalidateLayer() }
-          box.updateLayer()
+          box.updateLayer(animatingFill: true)
           fill = box.fillLayer ?? box.paintSurface.layer
         } else {
           view.displayIfNeeded()
@@ -347,6 +350,13 @@ private let scaleAxes: [String: CAValueFunctionName] = [
         if !reduced, let turn = old?.turn {
           let now = layer.convertTime(CACurrentMediaTime(), from: nil)
           play([], layer, basis, now, fill: fill, clocks: [], turn: turn)
+          #if MAC_EXITS
+            if let old, let clock = turn.returns[\.background], now < turn.start + clock.duration {
+              states[id] = State(
+                layer: layer, fill: fill, generation: node.generation, start: old.start, wire: "",
+                enter: [], exit: [], channels: Channels([]), clocks: [], basis: basis, turn: turn)
+            }
+          #endif
         }
         continue
       }
@@ -881,7 +891,8 @@ private let scaleAxes: [String: CAValueFunctionName] = [
     // Only the image outlives the view. An exiting card neither receives
     // events nor remains in AppKit's accessibility tree.
     private func depart(
-      _ source: CALayer, _ fill: CALayer, _ specs: [MotionAnimSpec], _ wire: String, _ b: Basis,
+      _ view: NSView, _ source: CALayer, _ fill: CALayer, _ specs: [MotionAnimSpec], _ wire: String,
+      _ b: Basis,
       _ pose: Pose?, _ turn: Turn?, scale: CGFloat, finish: @autoclosure () -> (Bool) -> Void
     ) {
       let visible = specs.contains {
@@ -918,6 +929,8 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       var picture: CALayer = ghost
       var basis = pose?.basis ?? b.shown(live.affineTransform())
       if macFillKeyframes, Channels(specs).background != nil {
+        // Finish pending appearance changes before taking the fill off the box.
+        if let box = view as? SceneBoxView { box.updateLayer(animatingFill: true) }
         let shape = fill as? CAShapeLayer
         let saved = shape?.fillColor ?? fill.backgroundColor
         let displayed = fill.presentation() ?? fill
@@ -950,7 +963,12 @@ private let scaleAxes: [String: CAValueFunctionName] = [
           target.cornerCurve = fill.cornerCurve
         }
         if let shape { shape.fillColor = nil } else { fill.backgroundColor = nil }
-        source.render(in: context)
+        // AppKit can repaint a clipped label during capture, even after displayIfNeeded.
+        if let label = (view as? SceneLinkTextView)?.textView ?? (view as? SceneTextView) {
+          label.withoutTextBackground { source.render(in: context) }
+        } else {
+          source.render(in: context)
+        }
         if let shape { shape.fillColor = saved } else { fill.backgroundColor = saved }
       } else {
         source.render(in: context)
