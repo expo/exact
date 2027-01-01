@@ -1,6 +1,6 @@
 /*route-scroll{*/addEventListener('pagehide',()=>historyEntry().getState()?.scope===routeScope&&routeCapture());/*}else{*//*}route-scroll*/
 /*continuation{*//*}else{*//*embed-leave{*/routeOnLeave(routeCapture);/*}else{*/navigation.addEventListener('navigate',/*private-rows{*/e=>{if(e.navigationType!=='replace'||!e.destination.sameDocument)routeCapture(e);}/*}else{*/routeCapture/*}private-rows*/);/*}embed-leave*//*}continuation*/
-/*native-pop{*//*cover{*/const routeStood=(old,id,path)=>old[0]===id&&old[2].split('?',1)[0]===path.split('?',1)[0]||routeTook(nav,old,[id]);
+/*native-pop{*//*cover{*/const routeStood=(old,id,path)=>old?.[0]===id&&old[2].split('?',1)[0]===path.split('?',1)[0]||routeTook(nav,old,[id]);
 /*}else{*//*}cover*//*owner-kept{*//*}else{*//*recent-push{*/let recentPush;
 /*}else{*//*}recent-push*//*}owner-kept*/function routeTarget([id,,path]){
   const at=historyEntry().index,url=location.origin+path;

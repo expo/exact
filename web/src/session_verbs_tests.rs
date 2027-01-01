@@ -259,9 +259,12 @@ component App:
     nav = replaceCovered(nav, visit, url)
   action open(url: string):
     nav = push(nav, url)
+  action leave:
+    nav = reset(nav, "/")
   view:
     row:
       button "Open" press=open("/notes/1")
+      button "Leave" press=leave
       button "Change" press=change(0, "/")
 "#;
     let session = |source: &str| {
@@ -286,6 +289,8 @@ component App:
     let cases = [
         (1, "/notes/9"),
         (1, "/notes/1?q=b#end"),
+        (1, "/notes/1"),
+        (1, "/notes/1#end"),
         (2, "/notes/2?q=a&rev=b"),
         (2, "/about"),
         (3, "/notes/9"),
@@ -296,10 +301,11 @@ component App:
     ];
     let script = format!(
         r#"(()=>{{{codec}
-const r={{isConnected:false,querySelector:()=>null}};
+const r={{isConnected:false,querySelector:()=>null,addEventListener(){{}}}};
 globalThis.navigation={{currentEntry:{{key:'k0',index:0,getState:()=>({{}})}},entries:()=>[],updateCurrentEntry(){{}},addEventListener(){{}}}};
 const location={{pathname:'/',search:'',hash:'',origin:'http://localhost'}};
 const history={{pushState(){{}},replaceState(){{}}}},addEventListener=()=>{{}},turn=fn=>fn();
+globalThis.MutationObserver=class{{observe(){{}}disconnect(){{}}}};
 {js}
 for(const url of {pushes})nav=routeMove('push',nav,url);
 const before=nav;
@@ -312,13 +318,18 @@ console.log(JSON.stringify({cases}.map(([visit,url])=>{{
 const changed=routeMove('replaceCovered',before,[1,'/notes/1?q=b']);
 console.log(JSON.stringify(['/notes/1','/notes/1?q=z'].map(url=>
   routeMove('go',changed,url,undefined,{{tab:'home',stack:[[0,'home','/'],[1,'note',url]]}}).stack.at(-1)[2])));
+// After a sign-out, no later history entry names an address that was replaced.
+console.log(JSON.stringify([changed.was.length,routeMove('reset',changed,'/').was??null]));
 }})();"#,
         pushes = json!(pushes),
         cases = json!(cases),
     );
     let output = String::from_utf8(crate::tests::run_js(&script)).unwrap();
-    let (web, arrivals) = output.split_once('\n').unwrap();
-    assert_eq!(arrivals.trim(), r#"["/notes/1?q=b","/notes/1?q=z"]"#);
+    let [web, arrivals, signed_out] = output.lines().collect::<Vec<_>>()[..] else {
+        panic!("{output}");
+    };
+    assert_eq!(arrivals, r#"["/notes/1?q=b","/notes/1?q=z"]"#);
+    assert_eq!(signed_out, "[1,null]");
     let web: serde_json::Value = serde_json::from_str(web).unwrap();
 
     let compiled = contract::compile(source).unwrap();

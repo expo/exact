@@ -264,9 +264,11 @@ pub(crate) fn scrolls(plan: &Plan) -> bool {
 }
 
 /// Browser restoration alone can run before a fade reveals the page. A stack of sheets
-/// can also keep the page in the window across several history entries.
+/// can also keep the page in the window across several history entries. A covered visit takes
+/// its new address as the person arrives, which ends the restoration in Firefox.
 pub(crate) fn places(plan: &Plan) -> bool {
     plan.facts.route_options.page_fade
+        || crate::routes::operations(plan).cover
         || !plan.scroll_sites().automatic.is_empty()
         || crate::routes::split::stacked_sheets(plan) && crate::output::page_in_flow(plan)
 }
@@ -507,8 +509,7 @@ pub(crate) fn scroll_session(
         (
             String::new(),
             format!("{SAVE}({FOCUS});}}"),
-            // The browser puts the window where it was on the page that is gone.
-            "/*cover{*/if(routeStart===routeTop()[0])requestAnimationFrame(()=>scrollTo({left:0,top:0,behavior:'instant'}));routeStart=null;/*}else{*//*}cover*/",
+            "",
             "if(published&&moved&&traversing!==true/*native-pop{*/&&!target/*}else{*//*}native-pop*/)scrollTo({left:0,top:0,behavior:'instant'});",
         )
     } else {
@@ -617,6 +618,7 @@ function routeRefocus(record){/*native-pop{*/record=routeTop()[opener]||record||
     let source = select_template(&source, "focus-only", simple && !places);
     let source = select_template(&source, "recent-push", simple && (!places || single));
     let source = select_template(&source, "private-rows", paths.is_some());
+    let source = select_template(&source, "cover-place", covers);
     let embed = places && plan.facts.embed_non_doc.get();
     let source = select_template(&source, "embed-leave", embed);
     let claims = crate::commands::selected(plan).claims_focus;

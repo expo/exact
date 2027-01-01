@@ -48,7 +48,7 @@ function routeNext(op,live,raw,d,arrival,capture){
   /*}else{*//*}document-scroll*//*split-push{*/routeSplitPush=false;/*}else{*//*}split-push*//*continuation{*//*}else{*//*route-scroll{*/d||(fresh=0);/*}else{*//*}route-scroll*//*}continuation*//*project-router{*/if(capture)/*}else{*//*}project-router*/routeCapture();
   /*guard-reset{*/}/*}else{*//*}guard-reset*//*cover{*/}/*}else{*//*}cover*/
   const out=/*tabs{*/routeShape({tabs:live.tabs.map(t=>[...t]),tab:live.tab,next:live.next})/*}else{*/{...live},routeRoot=/*fallback.root*//*}tabs*/;
-  /*cover{*/out.was=live.was;/*}else{*//*}cover*//*saved-router{*/out.next=Math.max(live.next,nav.next);/*}else{*//*}saved-router*/
+  /*cover{*/out.was=op==='reset'?void 0:live.was;/*}else{*//*}cover*//*saved-router{*/out.next=Math.max(live.next,nav.next);/*}else{*//*}saved-router*/
   const mint=(row,url/*visit-params{*/,params/*}else{*//*}visit-params*//*tabs{*/,tab=out.tab/*}else{*//*}tabs*/,frag/*mint-id{*/,id=out.next++/*}else{*//*}mint-id*/)=>[/*mint-id{*/id/*}else{*/out.next++/*}mint-id*/,row.name,url,/*tabs{*/tab/*}else{*/routeRoot.name/*}tabs*/,/*path-params{*/paramNames.map(n=>params?.[n]||'')/*}else{*/[]/*}path-params*/,frag];
   /*redo{*/if(arrival){
     /*other-tabs{*/const tab=routeTab(out.tabs,arrival.tab);if(tab)out.tab=tab[0];/*}else{*//*}other-tabs*/
@@ -93,7 +93,8 @@ function routeNext(op,live,raw,d,arrival,capture){
     if(last===0&&old[1]!==d.row.name)throw Error('replace cannot change the root route');
     const next=mint(d.row,d.url/*visit-params{*/,d.params/*}else{*//*}visit-params*//*tabs{*/,old[3]/*}else{*//*}tabs*/,d.fragment||'',old[0]);
     if(old[1]!==next[1]/*path-params{*/||next[4].some((v,i)=>v!==old[4][i])/*}else{*//*}path-params*//*id-queries{*/||d.row.idQ?.some(([k,def])=>(routeQ(old[2],k)??def)!==(routeQ(d.url,k)??def))/*}else{*//*}id-queries*/)next[0]=out.next++;
-    out.stack=stack.slice();out.stack[last]=next;
+/*cover{*/    if(cover!==undefined&&next[2]===old[2]&&next[5]===old[5])return live;
+/*}else{*//*}cover*/    out.stack=stack.slice();out.stack[last]=next;
 /*cover{*/    if(cover!==undefined){
       const was=(out.was||[]).filter(w=>w[0]!==old[0]||w[1]!==old[2]).map(([id,url,to])=>[id,url,to===old[0]?next[0]:to]);
       out.was=[...was,[old[0],old[2],next[0]]].filter(w=>routeVisits(out).some(e=>e[0]===w[2]));
@@ -228,7 +229,10 @@ let routeStart;
 /*}else{*//*}cover*/function stamp(url,push/*retry-receipt{*/,received/*}else{*//*}retry-receipt*/){
 /*cover{*/  const anew=!push&&routeAnew();
   if(anew)[routeStart,,url]=routeTop();
-/*}else{*//*}cover*//*private-rows{*//*cover{*/  if(anew)captures.delete(historyEntry().key);
+/*}else{*//*}cover*//*cover-place{*/  /* A visit that only changed its address keeps the place and focus that its entry recorded. */
+  const stays=url&&!push&&!anew&&routeHeir()===routeTop(),
+    {focus,focusVisit,focusFrame,scroll}=stays?/*private-rows{*/entryPaths/*}else{*/current/*}private-rows*/():{};
+/*}else{*//*}cover-place*//*private-rows{*//*cover{*/  if(anew)captures.delete(historyEntry().key);
 /*}else{*//*}cover*//*}else{*//*}private-rows*/  /*commit-blur{*/const arrival=/*cover{*/!anew&&/*}else{*//*}cover*/url&&(traversing===true||traversing==='link')?readRecord():null;/*}else{*//*keep-arrival{*/const arrival=/*cover{*/!anew&&/*}else{*//*}cover*/traversing===true&&url?current():null;/*}else{*//*}keep-arrival*//*}commit-blur*//*commit-blur{*//*private-rows{*/
   const key=arrival&&historyEntry().key,paths=arrival&&captures.get(key);/*}else{*//*}private-rows*//*}else{*//*}commit-blur*/
   /*stacked{*/const presenters=sheetPresenters(url);
@@ -242,7 +246,8 @@ let routeStart;
   /*stamp-skip{*/if(!url&&published&&record?.router===nav/*local-fence{*/&&!routeFenceNext/*}else{*//*}local-fence*//*owner-kept{*/&&!keptVersion/*}else{*//*}owner-kept*/)return;
   /*}else{*//*}stamp-skip*//*owner-kept{*/const router=nav,version=keptVersion,kept=keptCopy();/*}else{*//*}owner-kept*/
   writeRecord({/*commit-blur{*//*}else{*//*keep-arrival{*/...arrival,/*}else{*//*}keep-arrival*//*}commit-blur*//*cover{*/...anew&&{focus:void 0,scroll:void 0},/*}else{*//*}cover*/scope:routeScope,router:nav/*stacked{*/,presenters/*}else{*//*}stacked*//*owner-kept{*/,kept/*}else{*//*}owner-kept*/}/*retry-stamp{*/,published&&(url||traversing/*retry-receipt{*/||received/*}else{*//*}retry-receipt*/)/*}else{*//*}retry-stamp*//*commit-blur{*/,arrival/*}else{*//*}commit-blur*/);
-  /*local-fence{*/if(routeFenceNext)routeFenceCommit();/*}else{*//*}local-fence*/
+  /*cover-place{*/if(stays)/*private-rows{*/savePaths/*}else{*/writeRecord/*}private-rows*/({focus,focusVisit,focusFrame,scroll});
+  /*}else{*//*}cover-place*//*local-fence{*/if(routeFenceNext)routeFenceCommit();/*}else{*//*}local-fence*/
   /*owner-kept{*/if(keptVersion===version){
     keptVersion=0;
     if(nav===router)for(const id in keptRows){

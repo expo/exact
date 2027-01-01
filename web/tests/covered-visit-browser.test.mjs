@@ -52,6 +52,7 @@ published('Back shows the document that a covered draft became, and Forward the 
   const answer = await drafted(page);
   await contact(page);
   await page.getByLabel('Note').fill('Call at six');
+  await settled(page);
   await page.evaluate(() => scrollTo(0, 400));
   const before = await entries(page);
   await answer();
@@ -120,7 +121,7 @@ published('a late save leaves a later draft alone', 'covered-late', source, '/',
 const tall = replace(replace(source, '      link "Contact" href=path("contact")\n',
   '      link "Contact" href=path("contact") margin-top=3000\n'),
 '      h1 `Document ${id}`\n', '      h1 `Document ${id}`\n      link "Contact" href=path("contact") margin-top=3000\n');
-// A page with a scroll box records the place of the window in its history entries.
+// The draft has a scroll box of its own.
 const boxed = replace(tall, '      button "Save" press=save(text)\n',
   '      button "Save" press=save(text)\n      column height=40 overflow="auto":\n        text "Notes" margin-bottom=100\n');
 const blurs = replace(replace(boxed, 'aria-label="Message"\n', 'aria-label="Message" blur=left\n'),
@@ -147,7 +148,8 @@ const settled = page => page.evaluate(() => new Promise(done => {
   next();
 }));
 
-for (const [kind, app, files] of [['plain', tall, {}], ['box', boxed, {}], ['blur', blurs, {}], ['shell', boxed, shell], ['split', split, {}]])
+const kinds = [['plain', tall, {}], ['box', boxed, {}], ['blur', blurs, {}], ['shell', boxed, shell], ['split', split, {}]];
+for (const [kind, app, files] of kinds)
   for (const [way, leave] of Object.entries(back))
     published(`the document opens at its start (${kind}, ${way})`, `covered-start-${kind}-${way}`, app, '/', async page => {
       const answer = await drafted(page);
@@ -160,10 +162,11 @@ for (const [kind, app, files] of [['plain', tall, {}], ['box', boxed, {}], ['blu
       expect(await settled(page)).toEqual([0, 'Document 7']);
     }, [], files);
 
-const query = replace(replace(replace(boxed, 'draft "/draft" Draft', 'draft "/draft" ?saved: string = "" Draft'),
+// The saved draft has an address of its own, and keeps its visit unless `saved` identifies it.
+const queried = app => replace(replace(replace(app, 'draft "/draft" Draft', 'draft "/draft" ?saved: string = "" Draft'),
   'path("document", reply.id)', 'path("draft", saved=reply.id)'), 'component Draft:\n', 'component Draft(saved: string):\n');
 // The same component shows both visits, so a control of the old one has its like in the new one.
-const identity = replace(query, '?saved: string = ""', '?saved: string = "" identity');
+const identity = replace(queried(boxed), '?saved: string = ""', '?saved: string = "" identity');
 for (const [way, leave] of Object.entries(back))
   published(`another visit of the same page opens at its start (${way})`, `covered-identity-${way}`, identity, '/', async page => {
     const answer = await drafted(page, '/draft?saved=7');
@@ -175,17 +178,43 @@ for (const [way, leave] of Object.entries(back))
     expect(await page.getByLabel('Message').inputValue()).toBe('');
     expect(await settled(page)).toEqual([0, 'Draft']);
   });
-for (const [way, leave] of Object.entries(back))
-  published(`a draft that keeps its visit keeps its text and place (${way})`, `covered-same-${way}`, query, '/', async page => {
-    const answer = await drafted(page, '/draft?saved=7');
-    const place = await followed(page);
-    await answer();
-    await leave(page);
-    await shows(page, 'Draft');
-    await page.waitForFunction(() => location.search === '?saved=7');
-    expect(await page.getByLabel('Message').inputValue()).toBe('Lunch on Friday');
-    expect((await settled(page))[0]).toBe(place);
+const notes = page => page.getByText('Notes', {exact: true}).locator('..');
+for (const [kind, app, files] of kinds)
+  for (const [way, leave] of Object.entries(back))
+    published(`a draft that keeps its visit keeps its text, place and focus (${kind}, ${way})`, `covered-same-${kind}-${way}`, queried(app), '/', async page => {
+      const answer = await drafted(page, '/draft?saved=7');
+      if (kind !== 'plain') await notes(page).evaluate(box => box.scrollTo(0, 30));
+      const place = await followed(page);
+      await answer();
+      await leave(page);
+      await shows(page, 'Draft');
+      await page.waitForFunction(() => location.search === '?saved=7');
+      expect(await page.getByLabel('Message').inputValue()).toBe('Lunch on Friday');
+      expect(await settled(page)).toEqual([place, 'Contact']);
+      if (kind !== 'plain') expect(await notes(page).evaluate(box => box.scrollTop)).toBe(30);
+    }, [], files);
+
+const closes = replace(replace(source, 'component Document(id: string):\n', 'component Document(id: string):\n  inject:\n    leave: action()\n'),
+  '      h1 `Document ${id}`\n', '      h1 `Document ${id}`\n      button "Close" press=leave\n');
+published('Back passes a history entry that records no page', 'covered-bare', closes, '/', async page => {
+  await page.getByRole('link', {name: 'New draft'}).click();
+  await shows(page, 'Draft');
+  await page.goBack();
+  await shows(page, 'Inbox');
+  await page.evaluate(() => {
+    const {router, ...state} = navigation.currentEntry.getState();
+    navigation.updateCurrentEntry({state});
   });
+  const answer = await drafted(page);
+  await contact(page);
+  await answer();
+  await page.getByRole('button', {name: 'Leave'}).click();
+  await shows(page, 'Document 7');
+  await page.waitForFunction(() => location.pathname === '/documents/7');
+  await page.getByRole('button', {name: 'Close'}).click();
+  await page.waitForFunction(() => location.pathname === '/');
+  await shows(page, 'Inbox');
+});
 
 const idle = replace(replace(replace(source, '  action leave:\n', '  action again:\n    nav = replaceCovered(nav, 99, path("document", "8"))\n  action leave:\n'),
   '    leave = leave\n', '    leave = leave\n    again = again\n'),
