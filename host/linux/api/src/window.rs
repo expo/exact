@@ -128,6 +128,8 @@ const fn tables<const DRAWN: bool>() -> NativeTables {
     let window = window.with_gtk_video();
     #[cfg(feature = "popover-commands")]
     let window = window.with_popover_commands();
+    #[cfg(feature = "sounds")]
+    let window = window.with_sounds();
     window
 }
 
