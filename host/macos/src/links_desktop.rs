@@ -3,7 +3,7 @@
 use crate::build::SelectedPlan;
 use crate::links::{bindings, hooks, optional};
 use crate::links_window::{emit_window_links, emit_window_page};
-use exact_apple_tool::swift_sources;
+use exact_apple_tool::{build::text_language, swift_sources};
 use std::fmt::Write;
 
 pub(crate) const PICKER_VALUE: &str = include_str!("../../../apple/scene/PickerValue.swift");
@@ -497,9 +497,8 @@ struct MacExportCommand {
 @inline(__always) func readRoom(_: Snapshot, _: UInt32) -> RunRoom { RunRoom() }
 "#);
     if selected.archive_plan.text_line_ink {
-        use exact_apple_tool::build::text_language::{AUTO_UNDERLINE, LINE_INK};
-        header.push_str(LINE_INK);
-        swift_sources!(swift; selected.underline_offset => [include_str!("../../../apple/fonts/UnderlinePosition.swift")] else AUTO_UNDERLINE);
+        header.push_str(text_language::LINE_INK);
+        swift_sources!(swift; selected.underline_offset => [include_str!("../../../apple/fonts/UnderlinePosition.swift")] else text_language::AUTO_UNDERLINE);
     }
     swift_sources!(swift; selected.archive_plan.text_line_ink => [
         include_str!("../../../apple/fonts/TextLineInk.swift")
@@ -511,7 +510,7 @@ struct MacExportCommand {
 }
 "#);
     if selected.archive_plan.text_language {
-        header.push_str(exact_apple_tool::build::text_language::HEADER);
+        header.push_str(text_language::HEADER);
     }
     swift_sources!(swift; selected.archive_plan.text_language => [
         include_str!("../../../apple/fonts/TextLanguage.swift"),
