@@ -61,6 +61,17 @@ impl<
     }
 
     pub(super) fn activate_menu(&mut self, binding: Binding) {
+        #[cfg(feature = "popover-commands")]
+        if let Some(depth) = self.menus.stack.iter().position(|b| b.root == binding.root) {
+            let button = binding.opener.node;
+            if self.companion.only_shows(button) {
+                return;
+            }
+            if self.companion.toggles(button, &self.menus.stack[depth]) {
+                self.dismiss_menu(depth);
+                return;
+            }
+        }
         let closes =
             panel(&self.companion, binding.root.node).and_then(|_| self.menus.closes(&binding));
         if let Some(depth) = closes {
@@ -94,7 +105,7 @@ impl<
     }
 
     /// Run `showPopover`, `hidePopover` or `togglePopover`.
-    #[cfg(all(feature = "status-item", feature = "dialogs"))]
+    #[cfg(feature = "popover-actions")]
     pub(super) fn run_popover_command(&mut self, name: &str, arguments: &[Value]) {
         let (area, arguments) = match arguments {
             [Value::Record(area), rest @ ..] => (Some(area), rest),
@@ -103,6 +114,7 @@ impl<
         // The same action can have opened the dialog that holds the popover. The dialog takes
         // the focus first, so that the popover returns it there.
         self.show_dialogs();
+        #[cfg(feature = "dialogs")]
         self.follow_dialogs();
         // A page or a dialog under the open one stays mounted and can have the same ids. A closed
         // popover is hidden, so only a source has to be seen.
@@ -119,6 +131,11 @@ impl<
         let Some(root) = named(0).flatten() else {
             return;
         };
+        // The build refuses these by their literal names. A computed name can still be theirs.
+        #[cfg(feature = "popover-commands")]
+        if !self.companion.opens_from_action(root) {
+            return;
+        }
         let open = self.menus.stack.iter().position(|b| b.root.node == root);
         if name == "hidePopover" || name == "togglePopover" && open.is_some() {
             if let Some(depth) = open {
@@ -154,8 +171,20 @@ impl<
         }
     }
 
+    /// Keep the order in which an action opens and closes popovers and dialogs.
+    #[cfg(feature = "popover-actions")]
+    pub(super) fn note_moved(&mut self, name: &str, arguments: &[Value]) {
+        let target = match name {
+            "showModal" | "close" | "hidePopover" => 0,
+            "showPopover" | "togglePopover" => arguments.len().saturating_sub(2),
+            _ => return,
+        };
+        let id = arguments.get(target).and_then(Value::as_str);
+        self.moved.extend(id.map(str::to_owned));
+    }
+
     /// The rectangle of a `DOMRect` if some of it lies in `source`.
-    #[cfg(all(feature = "status-item", feature = "dialogs"))]
+    #[cfg(feature = "popover-actions")]
     fn area(&self, source: u32, area: &[Value]) -> Option<[f32; 4]> {
         let source = self.snapshot.item(source)?.node;
         let mut part = [0.; 4];
@@ -168,7 +197,7 @@ impl<
     }
 
     /// Keep what was pressed with each popover that its action opened since `serial`.
-    #[cfg(all(feature = "status-item", feature = "dialogs"))]
+    #[cfg(feature = "popover-actions")]
     pub(super) fn note_presser(&mut self, presser: Option<(u32, u32)>, serial: u64) {
         let commands = self.menus.stack.iter_mut().flat_map(|b| &mut b.command);
         for command in commands.filter(|c| c.serial > serial) {
@@ -177,7 +206,7 @@ impl<
     }
 
     /// The open popovers, and then the dialogs with `popover` that are open as modal dialogs.
-    #[cfg(all(feature = "status-item", feature = "dialogs"))]
+    #[cfg(feature = "popover-actions")]
     fn open_popovers(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
         let menus = self.menus.stack.iter();
         let menus = menus.map(|b| (b.root.node, b.root.generation));
@@ -190,31 +219,26 @@ impl<
     }
 
     /// Whether a popover opened or closed since the app was last told.
-    #[cfg(feature = "status-item")]
+    #[cfg(any(feature = "status-item", feature = "popover-actions"))]
     fn popovers_changed(&self) -> bool {
-        #[cfg(feature = "dialogs")]
+        #[cfg(feature = "popover-actions")]
         {
-            let told = self.dialogs.as_ref().map_or(&[][..], |d| &d.popovers);
-            !self.open_popovers().eq(told.iter().copied())
+            !self.open_popovers().eq(self.popovers.iter().copied())
         }
-        #[cfg(not(feature = "dialogs"))]
+        #[cfg(not(feature = "popover-actions"))]
         false
     }
 
     /// Send `toggle` to each popover that opened or closed since the last call, in the order of
     /// the commands that did it. Returns whether there was one.
-    #[cfg(all(feature = "status-item", feature = "dialogs"))]
+    #[cfg(feature = "popover-actions")]
     pub(super) fn tell_popovers(&mut self) -> Result<bool, String> {
+        let moved = std::mem::take(&mut self.moved);
         if !self.popovers_changed() {
-            if let Some(dialogs) = &mut self.dialogs {
-                dialogs.moved.clear();
-            }
             return Ok(false);
         }
         let now: Vec<_> = self.open_popovers().collect();
-        let dialogs = self.dialogs.get_or_insert_default();
-        let told = std::mem::replace(&mut dialogs.popovers, now.clone());
-        let moved = std::mem::take(&mut dialogs.moved);
+        let told = std::mem::replace(&mut self.popovers, now.clone());
         let closed = told.iter().rev().filter(|p| !now.contains(p));
         let opened = now.iter().filter(|p| !told.contains(p));
         let changes = closed
@@ -229,6 +253,15 @@ impl<
             self.engine.terminal_popover_event(popover, open)?;
         }
         Ok(true)
+    }
+
+    /// Let the app hear at once that an input opened or closed a popover.
+    #[cfg(feature = "popover-commands")]
+    pub(crate) fn settle_popovers(&mut self) -> Result<(), String> {
+        match self.popovers_changed() {
+            true => self.settle(),
+            false => Ok(()),
+        }
     }
 
     fn last_automatic(&self) -> Option<usize> {

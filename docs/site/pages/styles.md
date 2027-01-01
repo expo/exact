@@ -378,6 +378,19 @@ A text that wraps shrinks until three things hold:
 
 A text that is still too large at the limit is cut off there. The `text` elements inside a paragraph shrink by the same share as the paragraph. iOS, macOS and Linux refuse `markup` and images in it. The size follows the words, the box and the reader's text size.
 
+To scroll through the rest, give the `scroll` a height and the text the same `min-height` in points. A positive minimum in points gives `text-fit` a target. The text can grow past it. Leave off `height`, `max-height` and `line-clamp` on the text.
+
+```contract
+component App:
+  state panel = 96
+  state words = "A long flashcard sentence that wraps across lines and should shrink to fit\nLast line"
+  view:
+    scroll height=panel:
+      text words white-space="pre-wrap" font-size=24 min-height=panel flex-shrink=0 text-fit="shrink 75%" user-select="text"
+```
+
+Here the text shrinks from 24 to 18 points. If the lines still need more than 96 points, `flex-shrink=0` keeps the paragraph at its full height so you can scroll to the last line. Widen the window and the same paragraph fits again at a larger size.
+
 The host measures a text that wraps 15 to 35 times to find its size, and again only when one of these changes. In a virtualized list, that happens for the rows near the screen.
 
 The title of a native button can shrink on iOS and macOS, and in part on the web: see [Buttons](controls.md#buttons).
@@ -1165,7 +1178,7 @@ On every host except Windows, each sample keeps its width and baseline while sta
 
 ### Keep a button as wide as its longest title
 
-Name the titles a button can show in `-exact-sizing-titles`. It takes a list of one-line strings, written or computed.
+Name the titles a native button can show in `-exact-sizing-titles`. It takes a list of one-line strings, written or computed.
 
 ```text
 button (revealed ? "Hide" : "Reveal character") press=toggle
@@ -1173,6 +1186,30 @@ button (revealed ? "Hide" : "Reveal character") press=toggle
 ```
 
 The button is as wide as the longest of these titles and its own, in its current font, style and control size. On iOS, macOS, Android and Windows its height comes from the tallest. On the web, every space in a named title counts. An authored `width` wins. On the web, iOS, macOS, Android and Windows, `text-align` places the shown title. VoiceOver, copy and Find read only the shown title. The button must show one `text`, itself or in an `if`. It can show one symbol beside the text, and the width holds the symbol and the `gap` you write once. The symbol has to stay the same: write the `image` outside every `if`, with one literal source. A Linux button already has one size for every title, and iOS sizes a button in a native bar itself. See the [exercise row](../../@main/contract/reference/docs/recipes/content-design.md#keep-the-next-button-in-place). If the button can take all the remaining space in a full-width row, use `flex=1 min-width=0`.
+
+For a custom button whose labels use different weights, put both labels in the same grid cell. Each contributes its width in its own font. Changing opacity keeps both in layout, so Next stays in place when playback starts or stops.
+
+```contract
+component App:
+  state playing = false
+  state french = false
+  derive play = french ? "Lire" : "Play"
+  derive pause = french ? "Mettre en pause" : "Pause"
+  action toggle:
+    playing = !playing
+  action translate:
+    french = !french
+  view:
+    row align-items="center":
+      button "Previous" disabled=true
+      button appearance="none" display="grid" padding=8 press=toggle aria-label=(playing ? pause : play):
+        text play grid-row=1 grid-column=1 text-align="center" opacity=(playing ? 0 : 1) aria-hidden=true
+        text pause grid-row=1 grid-column=1 text-align="center" font-weight=700 opacity=(playing ? 1 : 0) aria-hidden=true
+      button "Next" disabled=true
+      button "Translate" press=translate
+```
+
+Press Translate to size the cell for the French labels. The button has one hit target. Its `aria-label` names the current action, and `aria-hidden=true` keeps both text nodes out of the accessibility tree.
 
 ## Icons and symbols
 

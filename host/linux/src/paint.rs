@@ -686,8 +686,8 @@ impl Effect {
 }
 
 mod paint_scene;
-pub(crate) use paint_scene::*;
 pub use paint_scene::part_of_source;
+pub(crate) use paint_scene::*;
 
 /// The open dialogs' nodes, in the order they were opened.
 pub(crate) fn open_dialogs(companion: &TerminalCompanion) -> impl Iterator<Item = u32> + '_ {
