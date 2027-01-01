@@ -177,14 +177,59 @@ impl ItemCode {
 In the screen, write `use normalize from "local/item-code"` and
 call `normalize(value=" ab ")` to get `"AB"`. Exact generates
 the options record from the named arguments. Each module builds as a
-separate library with its own state per session. Give each source its
-own name across the app and its modules. A web build includes the
-WebAssembly library automatically.
+separate library with its own state per session. The build qualifies the
+operation as `local/item-code.normalize`. Two modules can export the same
+name. Import them with different aliases when you use both in one file.
+Put each module's compiler settings in `module.json` beside the declaration.
+Approve grants in the app's `app.json`. A web build includes the WebAssembly
+library automatically.
 
 Use the same services as in the app's own `app.rs`. For example,
 `exact_app::files::dirs().await?.module_dir("item-code")?` gives the
 native path under the app's data folder. Create the folder before the
 first write. On the web use [private files](#read-and-write-files).
+
+The web publisher runs a library that uses `blocking` in a worker of its
+own. The page continues to draw and handles requests for host services.
+A direct function must answer its caller in the same JavaScript step, so a
+library with a direct export runs on the page. Put slow work in a separate
+module. Use `{"code":{"restartable":true}}` only if a fresh instance can
+continue after the last caller cancels. A search can discard a cache. An
+editor must keep unsaved changes.
+
+### Decode a picture in compiled code
+
+Add `decodeImage` after the semicolon in the module's export list,
+for example `exact_app::export!(Dots: name; decodeImage);` alongside
+the declared operation `name`. The host tries
+its built-in readers first. It lends the decoder the file and the target
+width and height in device pixels. The decoder can run on an image thread,
+so it must work without session state. A browser image worker uses a fresh
+instance for each picture.
+
+Here a file holds the letters `DOT` and the three colour bytes of one pixel.
+
+```rust
+fn decodeImage(file: &[u8], _width: f64, _height: f64) -> Vec<u8> {
+    let Some(rgb) = file.strip_prefix(b"DOT") else {
+        return Vec::new();
+    };
+    if rgb.len() != 3 {
+        return [0u32.to_le_bytes().as_slice(), b"expected RGB"].concat();
+    }
+    let mut out = 1u32.to_le_bytes().repeat(4);
+    out.extend_from_slice(rgb);
+    out.push(255);
+    out
+}
+```
+
+Return no bytes to let the next decoder try. For a damaged file, return
+a zero 32-bit word followed by a UTF-8 reason. For a picture, return four
+unsigned 32-bit little-endian words giving original width, original height,
+raster width and raster height. Follow them with upright sRGB pixels in
+row order from the top left, four bytes per pixel in RGBA order with
+straight alpha. A reduced picture must keep the original proportions.
 
 ## Match the types
 
@@ -529,7 +574,7 @@ while let Some(change) = watcher.next().await {
 - **`files::pick` and `files::open_picked`** open user-chosen files or folders through security-scoped URL bookmarks on macOS/iOS, Storage Access Framework (`takePersistableUriPermission` + detached POSIX file descriptor) on Android, `xdg-desktop-portal` file chooser + `org.freedesktop.portal.Documents` persistent document grants on Linux, and native file/folder pickers with persistent bookmarks on Windows, returning a `PickedHandle` whose `path` or `fd` native code opens across launches. Apple Watch has no document picker and returns `E_UNSUPPORTED`.
 - **`files::asset` and `files::asset_string`** read bundled files under `assets/`.
 - **`files::watch(path, recursive)`** delivers OS file-change events (`FSEvents` on macOS, `kqueue` on iOS and Apple Watch, shared per-session `inotify` on Linux and Android with no Exact watch cap, and `ReadDirectoryChangesW` on Windows).
-- **`exact_app::blocking(closure).await`** runs blocking I/O or CPU work on a per-opening worker pool on native hosts (and inline on the web) and wakes the turn when done.
+- **`exact_app::blocking(closure).await`** runs blocking I/O or CPU work on a worker pool on native hosts and wakes the turn when done.
 - **`files::private`** (`read`, `write`, `remove`, `list`) works identically on native hosts (`dirs.data/private`) and on the web (backed by the browser's Origin Private File System, `navigator.storage.getDirectory()`).
 
 ## Run work in the background

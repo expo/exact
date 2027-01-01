@@ -136,6 +136,22 @@ In Chrome, a source in Rust or C answered in 3.2 to 3.6 µs and a direct functio
 
 *Settled by:* step 1, which still reads this on the oldest phones that Exact supports and then sets the limit for a turn.
 
+A compiled module exports its operations under its package name. Only
+the package may answer them. The declaration fixes types, grants and stream
+policy. On the web the page owns the carrier and host services. A library
+using `blocking` with no direct exports runs its turns in a dedicated worker.
+Transfer batches and copy borrowed views before transfer. If the instance
+can restart without losing state and its only call was cancelled, a new
+call can start in a fresh worker.
+
+A picture decoder uses a direct function with a fixed signature. Invoke
+`decodeImage` with a borrowed byte span and two binary64 target dimensions.
+The returned byte span is empty for an unknown format. A zero first word
+precedes a UTF-8 error. Otherwise four little-endian unsigned 32-bit words
+give the original and raster dimensions, width before height, followed by
+upright straight-alpha sRGB RGBA bytes. The host checks the dimensions
+and byte count before accepting pixels. The image thread needs no turn.
+
 ### D2. Native, and a restart for an edit
 
 | Build | How the code runs |
