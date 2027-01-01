@@ -58,6 +58,7 @@ pub(super) fn publish(
     grants: GrantedCapabilities,
     inputs: &Inputs,
     modules: &[(String, BTreeSet<String>)],
+    packages: &stateless::ImportSites,
     maps: Option<&[SourceMap]>,
     mut private: Option<&mut PrivateMaps>,
     cache: Option<&mut AppBundleCache>,
@@ -75,9 +76,18 @@ pub(super) fn publish(
         mode: BuildMode::Release,
     };
     let linked: Vec<_> = modules.iter().map(|(js, _)| js.as_str()).collect();
-    let calls = stateless::bundle(&tools, &req, inputs, &linked, maps, cache, |path| {
-        let _ = resolve(path);
-    })?;
+    let calls = stateless::bundle(
+        &tools,
+        &req,
+        inputs,
+        &linked,
+        packages,
+        maps,
+        cache,
+        |path| {
+            let _ = resolve(path);
+        },
+    )?;
     let mut assets = BTreeMap::new();
     for module in calls.modules {
         let path = format!("assets/{}", module.name);
@@ -112,6 +122,7 @@ pub(super) fn publish(
         });
     }
     if account || calls.entries.values().any(|source| source.uses_package) {
+        entry += APP_CODE;
         entry += include_str!("app-stateless.js");
     }
     let exports = exports.join(",");

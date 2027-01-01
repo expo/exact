@@ -42,13 +42,18 @@ pub struct Entry {
     pub uses_package: bool,
 }
 
+/// App files that import each (package specifier, export) pair.
+pub type ImportSites = BTreeMap<(String, String), BTreeSet<String>>;
+
 /// Bundle the linked app once per source, leaving imports external. Only bindings still used in
 /// that source enter its package bundle. A save with the same imports needs only the first pass.
+#[allow(clippy::too_many_arguments)]
 pub fn bundle(
     tools: &Tools,
     req: &BuildRequest<'_>,
     inputs: &BTreeMap<String, Vec<u8>>,
     linked: &[&str],
+    sites: &ImportSites,
     maps: Option<&[SourceMap]>,
     cache: Option<&mut AppBundleCache>,
     mut observe: impl FnMut(&Path),
@@ -168,9 +173,11 @@ pub fn bundle(
                 Some(module) => module,
                 None => {
                     fs::write(stage.join(NATIVE_ENTRY), &entry)?;
-                    let (meta, raw, map) = run(Target::Packages)?;
-                    let module =
-                        admit_package(req.grants, &snapshot, meta, &raw, &map, maps.is_some())?;
+                    let module = run(Target::Packages)
+                        .and_then(|(meta, raw, map)| {
+                            admit_package(req.grants, &snapshot, meta, &raw, &map, maps.is_some())
+                        })
+                        .map_err(|error| imports.locate(sites, error))?;
                     cache.builds += 1;
                     module
                 }
@@ -216,6 +223,7 @@ fn admit_package(
     let inputs: Vec<_> = meta.inputs.keys().map(String::as_str).collect();
     for path in &inputs {
         if *path != NATIVE_ENTRY
+            && *path != bindings::EMPTY
             && !path.starts_with("node_modules/")
             && !path.starts_with("(disabled):")
         {
@@ -289,6 +297,35 @@ impl Imports {
             }
         }
         Ok(imports)
+    }
+
+    fn locate(&self, sites: &ImportSites, mut error: BuildError) -> BuildError {
+        // A mapped refusal can identify a direct dependency. For a transitive error
+        // or one without a location, retain the imports reached by this source.
+        let package = error
+            .location
+            .as_ref()
+            .and_then(|at| node_module_pkg(at.file.to_str()?))
+            .filter(|pkg| {
+                self.bindings
+                    .keys()
+                    .any(|(path, _)| Path::new(path).starts_with(pkg))
+            });
+        let mut imports = Vec::new();
+        for key @ (path, name) in self.bindings.keys() {
+            if package.is_some_and(|pkg| !Path::new(path).starts_with(pkg)) {
+                continue;
+            }
+            if let Some(files) = sites.get(key) {
+                for file in files {
+                    imports.push(format!("{file} imports {name} from {path:?}"));
+                }
+            }
+        }
+        if !imports.is_empty() {
+            error.message = format!("{}: {}", imports.join("; "), error.message);
+        }
+        error
     }
 
     fn entry(&self) -> String {

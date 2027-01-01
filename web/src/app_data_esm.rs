@@ -171,7 +171,7 @@ pub(crate) fn prepare_with_direct(
     let mut maps = private.as_ref().map(|_| Vec::new());
     let mut grants = GrantedCapabilities::default();
     let mut local = false;
-    let mut packages = BTreeSet::new();
+    let mut packages = exact_js_ts_build::stateless::ImportSites::new();
     let mut iterator_sources = BTreeSet::new();
     let mut direct_fns = BTreeSet::new();
     let mut direct_table = false;
@@ -262,10 +262,12 @@ pub(crate) fn prepare_with_direct(
                 return Ok(specifier.to_string());
             }
             if exact_js_ts_build::stateless::is_package(specifier) {
-                packages.insert(format!(
-                    "{name} imports {} from {specifier:?}",
-                    names.join(", ")
-                ));
+                for imported in names {
+                    packages
+                        .entry((specifier.to_owned(), imported))
+                        .or_default()
+                        .insert(name.clone());
+                }
                 return Ok(specifier.to_owned());
             }
             let path = relative_module(root, parent, specifier, resolve)?;
@@ -343,20 +345,13 @@ pub(crate) fn prepare_with_direct(
             grants,
             &inputs,
             &modules,
+            &packages,
             maps.as_deref(),
             private,
             cache,
             resolve,
             account,
-        )
-        .map_err(|error| {
-            error.app(|why| {
-                format!(
-                    "{}: {why}",
-                    packages.into_iter().collect::<Vec<_>>().join("; ")
-                )
-            })
-        })?;
+        )?;
         // The entry names the digests of the calls, which name those of their dependencies.
         inputs.insert(
             module.asset_path.clone(),
@@ -1038,6 +1033,8 @@ pub(crate) fn resource_row(plan: &Plan, row: &ResourcesRow) -> Result<String, St
     ))
 }
 
+const APP_CODE: &str = r#"function $appCode(e){try{for(let o=e,n=0;o&&(typeof o==='object'||typeof o==='function')&&n<32;n++,o=Object.getPrototypeOf(o)){const d=Object.getOwnPropertyDescriptor(o,'code');if(d)return 'value' in d&&typeof d.value==='string'&&/^[\x21-\x7e]{1,64}$/.test(d.value)?d.value:'error';}}catch{}return 'error';}"#;
+
 /// Emit the lazy ESM dispatcher for app exports and typed package operations.
 pub(crate) fn runtime(plan: &Plan) -> String {
     if !enabled(plan) {
@@ -1292,7 +1289,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     // Rollback replaces the pending row. Mark its spent answer before the recovery snapshot.
     format!(
         "{stream}{fields}function $appMessage(e){{try{{return String(e?.message??e)}}catch{{return 'module failure'}}}}\
-         function $appCode(e){{try{{for(let o=e,n=0;o&&(typeof o==='object'||typeof o==='function')&&n<32;n++,o=Object.getPrototypeOf(o)){{const d=Object.getOwnPropertyDescriptor(o,'code');if(d)return 'value' in d&&typeof d.value==='string'&&/^[\\x21-\\x7e]{{1,64}}$/.test(d.value)?d.value:'error';}}}}catch{{}}return 'error';}}\
+         {APP_CODE}\
          let $appMod=null,$appModP=null,{counter}$appPending=[];{wasm_decl}\
          {dispatch}{loader}\
          function appEsmSync(clear=true{selection}){{\

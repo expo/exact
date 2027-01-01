@@ -85,6 +85,18 @@ impl App {
         fs::write(self.temp.path().join("app").join(name), text).unwrap();
     }
 
+    fn refusal(&mut self) -> String {
+        let options = Build {
+            app: self.temp.path().join("app"),
+            out: self.temp.path().join("refused"),
+            development: true,
+            fragment: None,
+        };
+        let result = crate::build_dev(&options, &mut self.session);
+        assert_eq!(result.exit_code, 1, "{:?}", result.findings);
+        result.findings[0].message.clone()
+    }
+
     fn built(&mut self, session: Option<&mut DevSession>) -> (Files, serde_json::Value) {
         self.builds += 1;
         let out = self.temp.path().join(format!("site-{}", self.builds));
@@ -179,30 +191,19 @@ fn a_type_error_outside_the_edited_file_fails_every_build_until_it_is_repaired()
     let mut app = App::new(BUNDLED, PAGE, source);
     app.write("word.ts", "export const word: string = 'Hello ';\n");
     let (first, _) = app.build();
-    let refusal = |app: &mut App| {
-        let options = Build {
-            app: app.temp.path().join("app"),
-            out: app.temp.path().join("refused"),
-            development: true,
-            fragment: None,
-        };
-        let result = crate::build_dev(&options, &mut app.session);
-        assert_eq!(result.exit_code, 1, "{:?}", result.findings);
-        result.findings[0].message.clone()
-    };
     app.write(
         "app.ts",
         &source.replace("word + name", "word.trim() + name"),
     );
     app.write("word.ts", "export const word: number = 1;\n");
-    let error = refusal(&mut app);
+    let error = app.refusal();
     assert!(
         error.contains("app.ts") && error.contains("TS2339"),
         "{error}"
     );
     // This edit is in the other file, and leaves the error where it is.
     app.write("word.ts", "export const word: number = 2;\n");
-    assert_eq!(refusal(&mut app), error);
+    assert_eq!(app.refusal(), error);
     app.write("word.ts", "export const word: string = 'Welcome ';\n");
     let (repaired, _) = app.build();
     assert!(repaired != first);
@@ -400,14 +401,7 @@ fn stateless_packages_follow_their_inputs_across_saves() {
         ("import {read} from 'https://example.org/read'; export function label(n: string) { return read(n) }", "https://example.org/read"),
     ] {
         app.write(file, code);
-        let result = crate::build_dev(&Build {
-            app: app.temp.path().join("app"),
-            out: app.temp.path().join("refused"),
-            development: true,
-            fragment: None,
-        }, &mut app.session);
-        assert_eq!(result.exit_code, 1);
-        let error = &result.findings[0].message;
+        let error = app.refusal();
         for part in ["app.ts", "@test/words", reason] {
             assert!(error.contains(part), "{error}");
         }
@@ -470,4 +464,64 @@ fn a_page_without_sources_pays_nothing_for_a_package() {
     );
     let (after, _) = app.built(Some(&mut DevSession::default()));
     assert_eq!(before, after);
+}
+
+#[test]
+fn swapping_two_helpers_for_a_package_updates_the_document_policy() {
+    let local = "import {word} from './helper'\nexport function greet(name: string) { return word() + name }";
+    let mut app = App::new(MANIFEST, PAGE, local);
+    app.write(
+        "helper.ts",
+        "import {label} from './label'\nexport function word() { return label }",
+    );
+    app.write("label.ts", "export const label = 'Hello'");
+    fs::create_dir_all(app.temp.path().join("app/node_modules/words")).unwrap();
+    app.write(
+        "node_modules/words/index.ts",
+        "export function word() { return 'Hi' }",
+    );
+    let package = local.replace("./helper", "words");
+    for source in [local, &package, local] {
+        app.write("app.ts", source);
+        // Both versions emit three modules. Only the package needs a worker policy.
+        let (files, _) = app.build();
+        assert_eq!(
+            files.keys().filter(|path| path.ends_with(".mjs")).count(),
+            3
+        );
+    }
+}
+
+#[test]
+fn stateless_refusals_name_only_the_reached_imports() {
+    let entry = "import {word} from './helper'\nimport {other} from 'sibling'\nexport function unused() {return other}\nexport function greet(name: string) {return word(name)}";
+    let mut app = App::new(MANIFEST, PAGE, entry);
+    app.write(
+        "helper.ts",
+        "import {label} from 'words'\nexport function word(n: string) {return label(n)}",
+    );
+    for name in ["words", "sibling"] {
+        fs::create_dir_all(app.temp.path().join("app/node_modules").join(name)).unwrap();
+    }
+    app.write("node_modules/sibling/index.ts", "export const other = 1");
+    let file = "node_modules/words/index.ts";
+    app.write(file, "export function label(n: string) {return eval(n)}");
+    let error = app.refusal();
+    assert!(
+        error.contains(r#"helper.ts imports label from "words""#) && !error.contains("sibling"),
+        "{error}"
+    );
+    app.write("app.ts", &entry.replace("word(name)", "word(name + other)"));
+    let error = app.refusal();
+    assert!(
+        error.contains("words") && !error.contains("sibling"),
+        "{error}"
+    );
+    app.write(file, "export function label(n: string) {return n}");
+    app.write("app.ts", &entry.replace("word(name)", "word(42)"));
+    let error = app.refusal();
+    assert!(
+        error.contains("TS2345") && !error.contains(" imports "),
+        "{error}"
+    );
 }

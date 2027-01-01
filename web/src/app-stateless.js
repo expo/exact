@@ -29,12 +29,12 @@ function start() {
       }
       if (random) root.crypto = entropy;
       // Freezing an inherited data property also blocks assignment on the instance.
-      // Let an error set its own name and an object supply its own conversions.
+      // Keep ordinary overrides such as error.name and array.toString writable.
       const define = Object.defineProperty;
       function allowOverrides(proto) {
         for (const key of Object.getOwnPropertyNames(proto)) {
           const descriptor = Object.getOwnPropertyDescriptor(proto, key);
-          if (!descriptor.writable || key === 'constructor') continue;
+          if (!descriptor.writable || !descriptor.configurable || key === 'constructor') continue;
           define(proto, key, {
             get() { return descriptor.value; },
             set(value) { define(this, key, {value, writable: true, configurable: true, enumerable: true}); }
@@ -44,29 +44,33 @@ function start() {
       for (const value of [...constructors, ...Array.from(keep, key => root[key])]) {
         if (value && value !== root) {
           const proto = value.prototype;
-          if (value === Object || value === Error || proto instanceof Error) allowOverrides(proto);
-          if (proto) Object.freeze(proto);
+          if (proto) {
+            allowOverrides(proto);
+            Object.freeze(proto);
+          }
           Object.freeze(value);
         }
       }
       const source = await import(url);
       reply([true, await source[name](...args)]);
     } catch (error) {
-      reply([false, String(error)]);
+      let message;
+      try { message = String(error); } catch { message = 'module failure'; }
+      reply([false, message, $appCode(error)]);
     }
   }, {once: true});
 }
 
 function call(file, name, args, clock, random) {
   return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(new Blob(['(', start.toString(), ')()'], {type: 'text/javascript'}));
+    const url = URL.createObjectURL(new Blob([$appCode.toString(), '(', start.toString(), ')()'], {type: 'text/javascript'}));
     let worker;
-    function finish(ok, result) {
+    function finish(ok, result, code) {
       clearTimeout(deadline);
       worker?.terminate();
       URL.revokeObjectURL(url);
       if (ok) resolve(result);
-      else reject(Error(result));
+      else reject(Object.assign(Error(result), {code}));
     }
     // The first call also downloads and initializes both modules.
     const deadline = setTimeout(() => finish(false, 'Source timed out'), 30000);
