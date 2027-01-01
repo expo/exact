@@ -336,3 +336,64 @@ fn seeded_an_action_opens_a_popover_of_the_page() {
     let message = refused(&plan(&page));
     assert!(message.contains("the menu of an icon"), "{message}");
 }
+
+/// A secondary click opens a menu of the system, from any element but a field.
+#[test]
+fn seeded_a_secondary_click_opens_a_menu_of_the_page() {
+    const PAGE: &str = r#"component App:
+  state name = "actions"
+  action save:
+    name = "other"
+  view:
+    column:
+      row id="row" contextPopover="actions":
+        box contextPopover=""
+        text "Report"
+      column id="actions" popover="auto" role="menu":
+        button "Save" press=save
+"#;
+    for (from, to) in [
+        ("", ""),
+        ("contextPopover=\"actions\"", "contextPopover=name"),
+        ("id=\"actions\"", "id=name"),
+        ("row id", "row contextmenu=save id"),
+    ] {
+        let page = plan(&PAGE.replacen(from, to, 1));
+        let runner = admit(&page, &App::default());
+        assert_eq!(runner.unwrap(), Runner::Standard, "{to}");
+    }
+    let menu = "on a text field, whose own menu opens there";
+    for (from, to, reason) in [
+        (
+            "contextPopover=\"actions\"",
+            "contextPopover=\"row\"",
+            "give `contextPopover` the `id`",
+        ),
+        (" role=\"menu\"", "", "give `contextPopover` the `id`"),
+        (
+            "text \"Report\"",
+            "input aria-label=\"Name\" contextPopover=\"actions\"",
+            menu,
+        ),
+        (
+            "text \"Report\"",
+            "text:\n          text \"Report\" contextPopover=\"actions\"",
+            menu,
+        ),
+        (
+            "button \"Save\"",
+            "button \"Save\" contextPopover=\"actions\"",
+            menu,
+        ),
+        (
+            "text \"Report\"",
+            "button \"Icon\" -exact-menu=\"status\" popovertarget=\"actions\"",
+            "of its own",
+        ),
+    ] {
+        let page = PAGE.replacen(from, to, 1);
+        assert_ne!(page, PAGE, "{from}");
+        let message = refused(&plan(&page));
+        assert!(message.contains(reason), "{to}: {message}");
+    }
+}
