@@ -10,11 +10,14 @@
     }
     CATransaction.flush()
   }
-  func expect(_ expected: [String]) {
+  func waitForAnswers(_ count: Int) {
     let limit = Date().addingTimeInterval(3)
-    while answers.count < expected.count && Date() < limit {
+    while answers.count < count && Date() < limit {
       _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
     }
+  }
+  func expect(_ expected: [String]) {
+    waitForAnswers(expected.count)
     guard answers == expected else { fatalError("expected \(expected), got \(answers)") }
   }
 
@@ -54,5 +57,26 @@
     guard results.groups[id] == nil else { fatalError("new wait for " + name) }
     expect([name])
     guard CACurrentMediaTime() - began >= 0.15 else { fatalError("early answer for " + name) }
+  }
+  change("none")
+  change("held")
+  let held = host.views[id]!.layer.opacity
+  host.clockOrigin -= 1000
+  change("edit")
+  let edited = host.views[id]!.layer.opacity
+  host.clockOrigin += 1000
+  var observed: [String] = []
+  for name in ["filled", "filling", "edit"] {
+    answers.removeAll()
+    change("none")
+    let began = CACurrentMediaTime()
+    change(name)
+    follow(name)
+    waitForAnswers(1)
+    observed += answers
+    if CACurrentMediaTime() - began < 0.2 { observed.append("early") }
+  }
+  guard held == edited, observed == ["filled", "filling", "edit"] else {
+    fatalError("paused opacity \(held) became \(edited), covered answers \(observed)")
   }
 }

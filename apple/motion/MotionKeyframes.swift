@@ -493,7 +493,8 @@ extension MotionHost: AppleKeyframeTracks {
     _ spec: MotionAnimSpec, index idx: Int, initialLocalTime: Double, nodeId: UInt32,
     runToken: UInt64, layers: [CALayer], bgLayer: CALayer, basis: KeyframeBasis,
     restingBg: CGColor?, isDark: Bool, isExit: Bool,
-    watchDelay: Bool = false, observe: (CAAnimation, Bool) -> Void = { _, _ in },
+    watchDelay: Bool = false, watchClock: Bool = false,
+    observe: (CAAnimation, Bool) -> Void = { _, _ in },
     exitDelayDelegate: CAAnimationDelegate? = nil
   ) -> AttachSpecOutcome {
     if spec.stops.isEmpty { return .none }
@@ -595,11 +596,11 @@ extension MotionHost: AppleKeyframeTracks {
         let now = cachedNows ? (li == 0 ? now0 : siblingTime(li, now1)) : nil
         let (anim, commit) = makeAppleKeyframe(
           spec, path, times, values, timings, target, effectiveDelay, isExit, now: now)
-        if commit && li == 0 {
+        if commit && li == 0 && !watchClock {
           anim.delegate = MotionCompletionDelegate(
             host: self, nodeId: nodeId, specIndex: idx, runToken: runToken)
         }
-        if !spec.infinite && li == 0 { observe(anim, addedKeys.isEmpty) }
+        if !spec.infinite && li == 0 && !watchClock { observe(anim, addedKeys.isEmpty) }
         target.add(anim, forKey: key)
       }
       if !targets.isEmpty { addedKeys.append(key) }
@@ -664,7 +665,22 @@ extension MotionHost: AppleKeyframeTracks {
         to: [bgLayer], cachedNows: layers.first === bgLayer)
     }
 
-    return addedKeys.isEmpty ? .none : .running(addedKeys)
+    guard !addedKeys.isEmpty else { return .none }
+    if watchClock {
+      // A later held pose can remove every painted property before this entry ends.
+      let target = layers.first ?? bgLayer
+      let clock = CAAnimationGroup()
+      clock.duration = effectiveDelay + totalActive
+      if spec.fillsAfter {
+        clock.delegate = MotionCompletionDelegate(
+          host: self, nodeId: nodeId, specIndex: idx, runToken: runToken)
+      }
+      observe(clock, true)
+      let key = "exact.keyframe.\(idx).clock"
+      target.add(clock, forKey: key)
+      addedKeys.append(key)
+    }
+    return .running(addedKeys)
   }
 
   // MARK: - Helpers

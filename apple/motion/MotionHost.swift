@@ -952,11 +952,17 @@ final class MotionHost: NSObject {
       backgroundLayer: CALayer, basis: KeyframeBasis, background: CGColor?
     ) -> Bool {
       let spec = state.enterSpecs[idx]
+      let mayBeCovered =
+        watchesEntries(session) && !spec.infinite
+        && enterSpecs[(idx + 1)...].contains { later in
+          Self.channelMask(of: later) & Self.channelMask(of: spec) != 0
+            || (!later.transforms.isEmpty && !spec.transforms.isEmpty)
+        }
       let outcome = attachSingleKeyframeSpec(
         spec, index: idx, initialLocalTime: time, nodeId: id, runToken: state.runToken,
         layers: layers, bgLayer: backgroundLayer, basis: basis, restingBg: background,
         isDark: isDark, isExit: false,
-        watchDelay: watchesEntries(session),
+        watchDelay: watchesEntries(session), watchClock: mayBeCovered,
         observe: { watchMotion(session, id, $0, enterSpecs.entryKey(idx), reattaching, $1) })
       let holdsPose: Bool
       switch outcome {
@@ -1165,7 +1171,9 @@ final class MotionHost: NSObject {
         var elapsed = now - attachedAt
         var resumes = false
         if let prior, let old = enterSpecs.predecessor(idx, in: prior.enterSpecs) {
-          if start == nil {
+          if start != nil, enterSpecs[idx].paused, let held = prior.pausedTimes[old] {
+            elapsed = held
+          } else if start == nil {
             let began = prior.specStartTimes[old] ?? begin(prior, at: now)
             elapsed = prior.pausedTimes[old] ?? max(0, now - began)
             state.specStartTimes[idx] = now - elapsed
