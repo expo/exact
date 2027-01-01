@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {staticPublication, webContentType} from '../serve/serve.mjs';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
-import {checkResponsePolicy, refusesToListen, withPublicationHost} from './route-loading/publication-host.mjs';
+import {checkResponsePolicy, policyOf, refusesToListen, withPublicationHost} from './route-loading/publication-host.mjs';
 import {publishedPage, scriptIn, webPublisher} from './support/browser.mjs';
 
 const root = resolve(import.meta.dir, '../..');
@@ -210,6 +210,8 @@ test('a publication loads preview paths only from the origin that app.json names
       [`src="/story" ${isolated}`, {paths:stories}, null],
       [`src="/story" ${isolated}`, {paths:stories, origin:'https://other.example'}, null],
       ['src="https://other.example/" sandbox=""', {paths:'dev', origin:'https://other.example'}, null, false],
+      ['src="https://other.example/" sandbox=""', {paths:stories, origin:'https://other.example'}, null, false, stories],
+      [`src="/story" ${isolated}`, {paths:stories}, 'different from app.origin', true, stories],
       [`src=url ${isolated}`, {paths:'dev'}, 'no origin for its previews'],
       ['src=url sandbox="allow-scripts"', {paths:stories}, 'Add allow-same-origin'],
       ['src="/story" sandbox=""', {paths:stories}, 'Add allow-same-origin'],
@@ -225,10 +227,10 @@ test('a publication loads preview paths only from the origin that app.json names
       const result = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), ...args], {cwd:app});
       return {passed:result.exitCode === 0, text:result.stdout.toString()};
     };
-    for (const [index, [attributes, web_previews, refusal, separate = true]] of cases.entries()) {
+    for (const [index, [attributes, web_previews, refusal, separate = true, origin]] of cases.entries()) {
       const site = join(app, 'out-' + index);
       writeFileSync(join(app, 'app.json'),
-        JSON.stringify({name:'Gallery', app:{id:'dev.exact.gallery', name:'Gallery'}, web_previews}));
+        JSON.stringify({name:'Gallery', app:{id:'dev.exact.gallery', name:'Gallery', origin}, web_previews}));
       writeFileSync(join(app, 'app.contract'),
         `component App:\n  state url = "/story"\n  view:\n    iframe ${attributes} title="Story"\n`);
       const {passed, text} = run('--static-web', 'build', app, '--out', site, '--json');
@@ -341,18 +343,59 @@ test('a published reader with preview paths requires a separate HTTPS editor', (
   }
 });
 
-test('a preview listener resolves opening requests against the frame origin', async () => {
+test('a preview listener answers opening requests from the frame origin', async () => {
   const app = mkdtempSync(join(tmpdir(), 'exact-preview-data-'));
+  const key = join(app, 'key'), cert = join(app, 'cert');
+  let data;
   try {
-    writeReader(app, {paths, editor});
+    const made = Bun.spawnSync(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=127.0.0.1',
+      '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', key, '-out', cert]);
+    expect(made.exitCode, made.stderr.toString()).toBe(0);
+    const asked = [];
+    data = Bun.serve({hostname:'127.0.0.1', port:0, tls:{key:Bun.file(key), cert:Bun.file(cert)}, fetch(request) {
+      // Without a CORS header only a page of this origin can read the reply.
+      asked.push([new URL(request.url).pathname, request.headers.get('referer')]);
+      return Response.json({value:'From the frame origin'});
+    }});
+    const {origin} = data.url;
+    writeGallery(app, origin);
+    const manifest = JSON.parse(readFileSync(join(app, 'app.json')));
+    manifest.web_previews.editor = editor;
+    writeFileSync(join(app, 'app.json'), JSON.stringify(manifest));
+    writeFileSync(join(app, 'app.contract'), `routes nav:
+  gallery "/":
+    story "/story"
+
+type Reply = {
+  value: string,
+}
+
+source title() -> Reply:
+  url "${origin}/title"
+
+component App:
+  resource reply = title() as shape Reply else empty()
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=\`\${top(nav).id}\` navigate=follow:
+      text reply.value
+      iframe src="/story" title="Story" sandbox="allow-scripts allow-same-origin"
+`);
     const site = publishReader(app, 'site');
-    const mode = origin => ['--preview-origin', paths, '--page-data', origin, '--publication'];
+    const mode = page => ['--preview-origin', origin, '--page-data', page, '--publication'];
     await refusesToListen(site, /--page-data.*--preview-origin/, {mode:mode(editor)});
     await withPublicationHost(site, async url => {
-      expect((await fetch(url, {method:'HEAD'})).headers.get('content-security-policy'))
-        .toContain('frame-ancestors ' + editor);
-    }, {mode:mode(paths)});
+      const reply = await fetch(url + 'story');
+      const html = await reply.text();
+      expect(html).toContain('<!--exact-answer 0 ');
+      expect(html).toContain('From the frame origin');
+      expect(asked).toEqual([['/title', origin + '/story']]);
+      const policy = reply.headers.get('content-security-policy');
+      expect(policy).toBe(policyOf(html).replace("frame-ancestors 'self'", 'frame-ancestors ' + editor));
+    }, {mode:mode(origin), settings:{NODE_EXTRA_CA_CERTS:cert}});
   } finally {
+    data?.stop(true);
     rmSync(app, {recursive:true, force:true});
   }
 });

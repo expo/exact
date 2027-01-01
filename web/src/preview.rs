@@ -276,7 +276,7 @@ pub fn managed(plan: &Plan, node: &NodesRow) -> bool {
             || retains_origin(plan, node))
 }
 
-fn declared(policy: &Value, served: bool, site: Option<&str>) -> Result<Policy, &'static str> {
+fn declared(policy: &Value, served: bool) -> Result<Policy, &'static str> {
     const FIELDS: &str =
         "Set exactly one of web_previews.origin or a nonempty web_previews.origins list.";
     const CANONICAL: &str = "Each web_previews origin must be a canonical HTTPS or loopback HTTP origin without a path, \"'self'\" for root-relative paths, or \"data:\" for local documents.";
@@ -309,9 +309,6 @@ fn declared(policy: &Value, served: bool, site: Option<&str>) -> Result<Policy, 
                 "Set web_previews.paths to an HTTPS origin different from web_previews.editor.",
             );
         }
-    }
-    if paths.is_some() && site.and_then(url_origin).as_deref() == paths {
-        return Err("Set web_previews.paths to an origin different from app.origin.");
     }
     let paths = match paths {
         None => None,
@@ -454,7 +451,7 @@ impl Previews {
     ) -> Result<Self, Box<exact_diag::Diagnostic>> {
         let declared = manifest
             .get("web_previews")
-            .map(|policy| declared(policy, served, manifest["app"]["origin"].as_str()))
+            .map(|policy| declared(policy, served))
             .transpose()
             .map_err(|message| {
                 let mut error = crate::diagnostic::refusal(
@@ -541,6 +538,13 @@ impl Previews {
         let Some(paths) = self.paths.as_ref().filter(|_| !served) else {
             return Ok(None);
         };
+        let site = manifest["app"]["origin"].as_str();
+        if site.and_then(url_origin).as_ref() == Some(paths) {
+            return Err(crate::diagnostic::invalid(
+                "Set web_previews.paths to an origin different from app.origin.",
+                "Serve the previews at an origin of their own, such as https://stories.example.",
+            ));
+        }
         match manifest["web_previews"]["editor"].as_str() {
             Some(editor) => Ok(Some(Box::new(Deployment {
                 paths: paths.clone(),
