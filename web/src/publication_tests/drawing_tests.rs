@@ -74,5 +74,22 @@ if (!/^script-src [^;]* 'wasm-unsafe-eval'.*; worker-src [^;]*blob:;/.test(polic
         ));
         let error = String::from_utf8_lossy(&run.stderr);
         assert!(run.status.success(), "{name} {error}");
+        if name == "head" {
+            let mut stale = serde_json::to_string(&built).unwrap();
+            stale = stale
+                .replace(" 'wasm-unsafe-eval'", "")
+                .replace("; worker-src blob:", "");
+            fs::write(request.out.with_extension("json"), stale).unwrap();
+            let run = crate::tests::bun::run(&format!(
+                "import {{staticPublication}} from './serve/static-publication.mjs'; staticPublication({});",
+                json!(request.out)
+            ));
+            let error = String::from_utf8_lossy(&run.stderr);
+            assert!(!run.status.success());
+            assert!(
+                error.contains("blocks web_drawers") && error.contains("exact build web --release"),
+                "{error}"
+            );
+        }
     }
 }

@@ -640,6 +640,8 @@ fn an_app_with_app_rs_or_modules_web_keeps_the_published_shell() {
         let server = prepared_with(manifest, &source, &[file], &[]).unwrap();
         let page = render_interactive(&server, "/details/7", LIMITS, no_get).unwrap();
         assert_eq!(page.status, 500, "{page:?}");
+        assert!(page.html.contains("This route cannot be served"));
+        assert!(!page.html.contains("lookup"));
         let why = page.refusal.unwrap();
         assert_eq!(why, "Serve the published shell for lookup()");
         let refused: Vec<_> = server.refusals().collect();

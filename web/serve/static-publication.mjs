@@ -263,7 +263,8 @@ export function staticPublication(dist, {previewOrigin} = {}) {
   // The marker of a game whose build is not finished holds null. Its mixer can still be missing here.
   const unfinished = [...files.keys()].some(file => /^worlds\/ready\/[0-9a-f]{64}\.json$/.test(file) && JSON.parse(checked(file)) === null);
   // A worker started from text runs the module of a provider, of the app's sources or of a drawing.
-  const blobWasm = [...files.keys()].some(file => /^(?:exact-pkg\/local\/[a-z0-9-]+\/[0-9a-f]{64}|exact-app-modules\/[0-9a-f]{12}\/exact-rust|drawers\/[A-Za-z0-9_-]{22}[0-9]+)\.wasm$/.test(file));
+  const drawers = [...files.keys()].some(file => /^drawers\/[A-Za-z0-9_-]{22}[0-9]+\.wasm$/.test(file));
+  const blobWasm = drawers || [...files.keys()].some(file => /^(?:exact-pkg\/local\/[a-z0-9-]+\/[0-9a-f]{64}|exact-app-modules\/[0-9a-f]{12}\/exact-rust)\.wasm$/.test(file));
   const stateless = [...files.keys()].some(file => /^assets\/call\.[0-9a-f]{12}\.mjs$/.test(file));
   const head = !!(result.head_policies || result.web_previews);
   const shape = policyShape(head, !!views);
@@ -278,6 +279,10 @@ export function staticPublication(dist, {previewOrigin} = {}) {
         || (worker && loadsBlobs(policy))
         || /; worker-src [^;]*blob:;/.test(policy) !== (blobWasm || stateless)
         || !(unfinished && !wasm) && policy.includes(" 'wasm-unsafe-eval'") !== (blobWasm || wasm || readerWasm && !plain.has(file))) {
+      if (drawers && typeof policy === 'string' &&
+          (!policy.includes(" 'wasm-unsafe-eval'") || !/; worker-src [^;]*blob:;/.test(policy))) {
+        throw Error('The recorded policy for ' + file + ' blocks web_drawers. Rebuild from the app directory with exact build web --release --out dist --json > dist.json');
+      }
       throw Error('Invalid recorded policy for ' + file);
     }
   }

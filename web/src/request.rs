@@ -513,7 +513,13 @@ impl Server {
         };
         let (opening, atom_css) = match policy {
             Policy::Shell => return None,
-            Policy::Refuse(why) => return Some(Answer::refused(why)),
+            Policy::Refuse(why) => {
+                eprintln!("Cannot serve {}: {why}", routes.table.routes[route].pattern);
+                return Some(Answer {
+                    html: "<!doctype html><title>Server error</title><h1>This route cannot be served</h1>".into(),
+                    ..Answer::refused(why)
+                });
+            }
             Policy::Render(opening, _) if opening.ask_host && resolve.is_none() => return None,
             Policy::Render(opening, css) => (opening, css),
         };
