@@ -199,7 +199,17 @@ component App:
 
 On native hosts, calculate a corner radius with pixels, percentages and viewport lengths. A radius such as `1rem` also works on its own.
 
-Use at most two decimal places for a native grid track’s percentage, as in `grid-template-columns="33.33% 1fr"`. A native track can take a percentage or a pixel length. Only the web accepts their sum in a track, as in `calc(33.33% + 1px)`. To divide the width into three equal parts, write `grid-template-columns="repeat(3, 1fr)"`.
+Use at most two decimal places for a native grid track’s percentage, as in `grid-template-columns="33.33% 1fr"`. After simplification, a native track calculation must give one length in `px` or `rem`, a percentage, or `min()` of two such values. A sum such as `calc(1rem + 2px)` needs the web, even inside `min()`. So do `max()` and `clamp()` when their result still depends on the available space. To divide the width into three equal parts, write `grid-template-columns="repeat(3, 1fr)"`.
+
+This grid caps the first column at 12rem and gives the rest of the width to the second column.
+
+```contract
+component App:
+  view:
+    box display="grid" grid-template-columns="min(50%, 12rem) 1fr":
+      text "Item"
+      text "Description"
+```
 
 ### Choose a style from state
 
@@ -540,7 +550,7 @@ macOS draws one `text-shadow` on a standalone `text` with visible overflow. `exa
 - **On a `text` with any `overflow` other than `visible`.** Keep the overflow visible.
 - **On a `text` whose digits roll with `-exact-content-transition`.** Remove one of the two.
 
-macOS refuses `drop-shadow()`. Use `text-shadow` on a label or `box-shadow` on a box. Windows and Linux draw both shadows in an app with the [uniform renderer](platforms/windows.md#before-you-ship). In their other apps and in a terminal, set the text on a contrasting `background-color`.
+macOS refuses `drop-shadow()`. Use `text-shadow` on a label or `box-shadow` on a box. Windows and Linux draw both shadows in an app with the [uniform renderer](platforms/windows.md#before-you-ship). There, what scrolls inside the element is not in its `drop-shadow()`. In their other apps and in a terminal, set the text on a contrasting `background-color`.
 
 iOS draws one of these shadows for each element:
 
@@ -549,7 +559,7 @@ iOS draws one of these shadows for each element:
 - To combine a shadow with `blur()`, put the `blur()` on the inner element and the `drop-shadow()` on an element around it. iOS refuses a `blur()` around an element that has a shadow.
 - An element that clips or scrolls cannot cast either shadow. This includes `scroll`, `list` and any `overflow` other than `visible`. Put a `drop-shadow()` on an element around it.
 
-For a caption over video, give the letters a contrasting outline. On the web and on standalone iOS and macOS labels, `-webkit-text-stroke` draws the outlines before filling the letters. This keeps the fill visible even where letters touch. Half of the stroke extends outside the letters, so leave room around them. A width of `0` removes it.
+For a caption over video, give the letters a contrasting outline. On the web, on standalone iOS and macOS labels, and on Linux and Windows with the [uniform renderer](platforms/windows.md#before-you-ship), `-webkit-text-stroke` draws the outlines before filling the letters. This keeps the fill visible even where letters touch. Half of the stroke extends outside the letters, so leave room around them. A width of `0` removes it.
 
 ```contract
 component App:
@@ -557,7 +567,7 @@ component App:
     text "On the air" font-size=36 color="light-dark(#ffffff, #101010)" -webkit-text-stroke="6px light-dark(#101010, #ffffff)" text-shadow="0 1px 3px #00000066"
 ```
 
-Use a width in pixels and a colour or a `light-dark()` pair. The two colours above swap roles in dark mode. On iOS and macOS, use a single horizontal `text` with the platform renderer. Keep it outside buttons and other text, without selection, markup, an ellipsis or rolling digits. For Android, Linux and Windows, omit the stroke. The web also accepts an explicit `paint-order`.
+Use a width in pixels and a colour or a `light-dark()` pair. The two colours above swap roles in dark mode. On iOS, macOS, Linux and Windows, use a single horizontal `text`. Keep it outside buttons and other text, without selection, markup, an ellipsis or rolling digits. For Android, and for other Linux and Windows apps, omit the stroke. The web also accepts an explicit `paint-order`.
 
 ### Blur a picture
 

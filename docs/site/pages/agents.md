@@ -151,7 +151,7 @@ component App:
 - After the name, write `reads`, `writes` or `destroys`. Only `writes` takes `additive` (a write that never overwrites). Use `idempotent` if repeating the call changes nothing and `closed` if the tool touches only the app's data.
 - `returns` is the answer to the caller. `fails when` is true after the action if it failed. `available when` is false while the tool cannot be called. Write them in this order.
 
-To test the root action without a host, save this as `app.test.contract` beside the shopping app and run `exact test`. Pass arguments as a JSON object. Use `{}` for a tool with no arguments. In both `with` and `returns`, give each key only once per object.
+To test the root action without a host, save this as `app.test.contract` beside the shopping app and run `exact test`. [`exact verify`](testing.md#walk-the-app-with-exact-verify) runs the same test and lists the tools its generated walk left uncalled. Pass arguments as a JSON object. Use `{}` for a tool with no arguments. In both `with` and `returns`, give each key only once per object.
 
 ```contract-test
 test "Add milk once":
@@ -325,7 +325,7 @@ curl -fsSL -H 'Accept: text/markdown' https://exact.expo.dev/docs/start
 
 ## Terminal lookups
 
-After [installing the CLI](start.md#install-exact), run `exact help` to list its commands. Use `exact help build` to inspect build options, `exact ops build --json` for schemas and `exact explain` followed by a diagnostic ID to look up an error.
+After [installing the CLI](start.md#install-exact), run `exact help` to list its commands. Use `exact help build` to inspect build options, `exact ops build --json` for schemas and `exact explain` followed by a diagnostic ID to look up an error. Two-word verbs need no quotes. Try `exact help keys renew` or `exact ops studio tick --json`.
 
 ## Feedback
 

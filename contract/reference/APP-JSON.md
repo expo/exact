@@ -193,16 +193,7 @@ On Android devices with certain graphics drivers, including Huawei's, Exact auto
 
 `exact check` refuses `"uniform"` for the web in every app, and for Linux in an app with a game or with `host.linux.drawing`.
 
-Leave the key out, or write `"platform"`, for an app that is refused because of this setting. Do the same for an app that needs something that the renderer leaves out:
-
-- **On iOS and macOS:** a `text` with a vertical `writing-mode`. It is shown in the platform's font.
-
-The app's log names each of these after `The uniform renderer leaves this out:`. The log does not name these, which are missing too:
-
-- **On iOS and macOS:** the curve of `corner-shape="squircle"` and `"-exact-continuous"`. The corners are round.
-- **On iOS:** what scrolls, in the shadow of a `drop-shadow()` on an element around it.
-- **On Windows:** the course of a `transition` of `color` or `border-color` that a state such as `:hover` sets.
-- **On Windows:** `box-shadow` and `outline` in `:hover` and `:focus-visible`.
+Leave the key out, or write `"platform"`, for an app that is refused because of this setting. Do the same for an app that needs something that the renderer leaves out. The app's log names what a page lacks after `The uniform renderer leaves this out:`.
 
 ## System integration
 

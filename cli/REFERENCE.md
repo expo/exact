@@ -140,8 +140,8 @@ exact help: Print help for exact or for one verb.
 
 Usage: exact help [verb]
 
-Lists verbs, hosts and global flags. With a verb, describes it, as
-`exact <verb> --help` does.
+Lists verbs, hosts and global flags. Try `exact help keys renew`
+or `exact keys renew --help`.
 
 Hosts: none; it takes no host.
 Target: <verb>, optional. The verb to describe.
@@ -239,10 +239,9 @@ exact ops: Print the operation table and each operation's schemas.
 
 Usage: exact ops [verb]
 
-Prints every row of the operation table, or one verb's: its hosts, target,
-flags, side effects, progress, cancellation and refusals, with the JSON schema
-of its input and of the envelope it returns. With --json, the schemas are data
-for a tool to read.
+Lists each verb's hosts, target, flags, side effects, progress, cancellation,
+refusals and schemas for its input and result envelope. For one row as JSON,
+try `exact ops studio tick --json`.
 
 Hosts: none; it takes no host.
 Target: <verb>, optional. Print only this verb's row.
@@ -4987,7 +4986,8 @@ exact test: Run Contract tests in fresh sessions.
 
 Usage: exact test [host] [file]... [--target <string>]...
 
-iOS needs a Mac with Xcode.
+iOS needs a Mac with Xcode. Web runs Chromium sandboxed by default.
+Only for trusted tests in isolated CI, `CHROME_NO_SANDBOX=1` disables the sandbox.
 
 Hosts: web, ios, windows; optional (with none, runs hostless).
 Target: <file>, optional. Test or component files or folders (default app.test.contract).
@@ -6075,6 +6075,13 @@ Its result, when it passes:
     "bootstrap": {
       "type": "string"
     },
+    "next_sequence": {
+      "description": "The first sequence of a release under new release keys. It assumes that the signing machine signed none above release/sequence in the keys folder. Null if the keys stay, if the root opens none above theirs, or if release/sequence is not above the targets_seq_floor in delivery.json, as before the first release.",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
     "release_files": {
       "items": {
         "type": "string"
@@ -6088,7 +6095,8 @@ Its result, when it passes:
   "required": [
     "bootstrap",
     "root_version",
-    "release_files"
+    "release_files",
+    "next_sequence"
   ],
   "type": "object"
 }
@@ -6099,7 +6107,7 @@ Its result, when it passes:
 ```text
 exact sign: Sign an update manifest offline.
 
-Usage: exact sign <manifest> --keys <string> --bootstrap <path> --sha256 <string> --sequence <integer> --commit <string>
+Usage: exact sign <manifest> --keys <string> --bootstrap <path> --sha256 <string> [--sequence <integer>] --commit <string>
 
 Reserve the sequence. Write update.json beside the manifest.
 
@@ -6109,7 +6117,7 @@ Arguments:
   --keys <string>  required. Release keys folder.
   --bootstrap <path>  required. Bundled delivery.json.
   --sha256 <string>  required. Approved SHA-256 in lowercase hex.
-  --sequence <integer>  required. Above the last signed value.
+  --sequence <integer>  optional. Default: the next one.
   --commit <string>  required. Source revision.
 Global flags: --json, --strict, --help.
 Side effects: writes-files.
@@ -6153,7 +6161,7 @@ Target: none.
 Optional arguments:
   --against <string>  iOS --check RECORD_SHA256:EXECUTABLE or Mac .app.
   --keys <string>  Release keys folder.
-  --sequence <integer>  Next sequence.
+  --sequence <integer>  Default: the next.
   --commit <string>  Source revision.
   --set <path>  Release set JSON.
   --ios-build <string>  Prepared iOS update. Use RECORD_SHA256:EXECUTABLE.
