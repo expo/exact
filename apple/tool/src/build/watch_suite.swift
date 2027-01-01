@@ -27,6 +27,7 @@ private final class SuiteModules {
         continue
       }
       let ok = operation != fail
+      if !ok { fail = nil }
       let data = ok ? reply : Data("PermissionDenied".utf8)
       Task { _ = await post(.finish(context.requestId, ok, data)) }
     }
@@ -65,6 +66,7 @@ func report(_ message: String) {
 @MainActor
 private final class Screen {
   let model: WatchModel
+  private(set) var failedSource: String?
   var ack: AnyCancellable?
   var error: AnyCancellable?
   private var observation: AnyCancellable?
@@ -81,8 +83,12 @@ private final class Screen {
     if model.frame == nil {
       model.post(.size(WatchSize(width: 198, height: 242, font: 17)))
     }
-    ack = model.$frame.sink { [weak model] frame in
-      if let frame { model?.post(.shown(frame.ack)) }
+    ack = model.$frame.sink { [weak self] frame in
+      guard let self, let frame else { return }
+      if let source = frame.items.first(where: { $0.name == "suite-failure" }) {
+        failedSource = source.title
+      }
+      self.model.post(.shown(frame.ack))
     }
     error = model.$failure.sink { reason in
       if let reason { report("ERROR " + Program.plan + " " + reason) }
@@ -99,6 +105,36 @@ private final class Screen {
       }
     }
     throw WatchRefusal(step)
+  }
+}
+
+// watch_server.mjs provides these responses. It withholds success until the
+// method, body or WebSocket message matches. A changed fixture needs a new answer.
+private func servedByLoopback(_ line: String) -> Bool {
+  switch line {
+  case #"answer fetch "https://api.example.test/stream" with 200 header "x-mode" "chunked" parts ["#,
+    #"at 0 "alpha-","#,
+    #"at 0 "beta-","#,
+    #"at 0 "gamma""#,
+    #"]"#,
+    #"answer fetch "https://api.example.test/stream-up" method POST with 201 "stream-ok""#,
+    #"answer fetch "https://api.example.test/file-up" method PUT with 200 "file-ok""#,
+    #"answer fetch "https://api.example.test/range-up" method PUT with 200 "range-ok""#,
+    #"answer fetch "https://api.example.test/download" method GET with 200 "saved-payload""#,
+    #"expect request POST "https://api.example.test/stream-up" {"part": "A-B"}"#,
+    #"expect request PUT "https://api.example.test/file-up" {"v": 123456}"#,
+    #"expect request PUT "https://api.example.test/range-up" 123456"#,
+    #"answer fetch "https://api.example.test/archive.bin" with 200 "archive-bytes""#,
+    #"answer fetch "https://api.example.test/slow.bin" with 200 "slow-bytes""#,
+    #"defer fetch "https://api.example.test/slow.bin""#,
+    #"answer socket "wss://chat.example.test/live" with ["#,
+    #"at 0 "hi-1","#,
+    #"at 0 "hi-2""#,
+    #"] close 1000 at 500"#,
+    #"expect sent "wss://chat.example.test/live" == "ping-from-app""#:
+    return true
+  default:
+    return false
   }
 }
 
@@ -133,11 +169,22 @@ extension Program {
       let quoted = line.components(separatedBy: "\"")
       let step = label + " " + line
       report(step)
-      if line.hasPrefix("answer call ") {
-        screen.model.modules.answer(quoted[1], with: line.components(separatedBy: " with ")[1])
-      } else if line.hasPrefix("fail call ") {
+      if quoted.count == 3, quoted[0] == "test ", quoted[2] == ":" { continue }
+      if line == "expect no failures" {
+        if let failure = screen.model.failure ?? screen.failedSource {
+          throw WatchRefusal(step + " failed: " + failure)
+        }
+      } else if quoted.count >= 3, quoted[0] == "answer call ", quoted[2].hasPrefix(" with "),
+        let separator = line.range(of: " with ")
+      {
+        let answer = String(line[separator.upperBound...])
+        _ = try JSONSerialization.jsonObject(with: Data(answer.utf8), options: .fragmentsAllowed)
+        screen.model.modules.answer(quoted[1], with: answer)
+      } else if quoted.count == 5, quoted[0] == "fail call ", quoted[2] == " as error ",
+        quoted[3] == "E_DENIED", quoted[4] == " times 1"
+      {
         screen.model.modules.refuse(quoted[1])
-      } else if line.hasPrefix("tap ") {
+      } else if quoted.count == 3, quoted[0] == "tap ", quoted[2].isEmpty {
         let name = quoted[1]
         if label == "rs-supplement" && name == "events" {
           delegate.applicationDidEnterBackground()
@@ -153,16 +200,21 @@ extension Program {
           throw WatchRefusal(step)
         }
         screen.model.post(.press(target))
-      } else if line.hasPrefix("expect text ") {
+      } else if quoted.count == 5, quoted[0] == "expect text ", quoted[2] == " == ",
+        quoted[4].isEmpty
+      {
         let value = quoted[3].replacingOccurrences(
           of: "platform:hostless:", with: "platform:watchos:"
         ).replacingOccurrences(of: "refused:E_DENIED", with: "refused:PermissionDenied")
         _ = try await screen.expect(quoted[1], value, step)
-      } else if line.hasPrefix("expect tree has ") {
+      } else if quoted.count == 3, quoted[0] == "expect tree has ", quoted[2].isEmpty {
         _ = try await screen.expect(quoted[1], nil, step)
       } else if line == "reload" {
         screen = Screen(delegate)
-      } else if line.hasPrefix("stored secret ") || line.hasPrefix("expect stored secret ") {
+      } else if (quoted.count == 5 && quoted[0] == "stored secret " && quoted[2] == " "
+        && quoted[4].isEmpty)
+        || (quoted.count == 3 && quoted[0] == "expect stored secret " && quoted[2] == " none")
+      {
         var key: [CFString: Any] = [
           kSecClass: kSecClassGenericPassword, kSecAttrAccount: quoted[1],
           kSecAttrService: Bundle.main.bundleIdentifier! + "/exact.secrets",
@@ -188,6 +240,8 @@ extension Program {
       } else if line.hasPrefix("clock +"), let ms = Int(line.dropFirst(7)) {
         // Preserve the authored pending checks and slow-reader pauses on the real clock.
         try await Task.sleep(for: .milliseconds(ms))
+      } else if !servedByLoopback(line) {
+        throw WatchRefusal("Unknown Watch suite step: " + step)
       }
     }
   }

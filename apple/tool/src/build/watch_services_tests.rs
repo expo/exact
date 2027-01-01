@@ -178,7 +178,22 @@ fn suite_app(dir: &Path, row: &str, ext: &str, port: u16) -> contract::Manifest 
     if row == "modules" {
         copy_dir_all(&suite.join("modules"), &dir.join("modules")).unwrap();
     }
-    let contract = read("app.contract").replace("testId=", "aria-label=");
+    let mut contract = read("app.contract").replace("testId=", "aria-label=");
+    if read("app.test.contract").contains("expect no failures") {
+        // Surface each resource or mutation failure in the same frame as its value.
+        let mut checks = String::new();
+        for line in contract.lines() {
+            let mut words = line.split_whitespace();
+            if matches!(words.next(), Some("resource" | "mutation")) {
+                let name = words.next().unwrap();
+                checks.push_str(&format!(
+                    "\n      if failed({name}):\n        text \"{name}\" aria-label=\"suite-failure\""
+                ));
+            }
+        }
+        assert!(!checks.is_empty() && contract.contains("    column:"));
+        contract = contract.replacen("    column:", &format!("    column:{checks}"), 1);
+    }
     for file in ["app.contract", "watch.contract"] {
         fs::write(dir.join(file), &contract).unwrap();
     }
