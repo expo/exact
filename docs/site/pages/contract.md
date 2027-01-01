@@ -728,7 +728,11 @@ component App:
 
 ### Long lists
 
-`list virtualized=true` creates rows in and around the visible area. Limit its height with `height`, `max-height` or `flex` (`lower-collection-unbounded`). `height="auto"` and `height="max-content"` follow the content and don't count as a limit, so give the list one such as `height=400`. In a [`scroll document`](navigation.md#going-back) the window is the limit: write `display="block" max-height="none"`, and the list keeps the rows near the window. It holds exactly one `for` and nothing beside it (`lower-collection-template`), so a header or a loading row is an item of the list. Before a row is drawn, the list takes its height from the numeric `height`, `min-height` and `max-height` of the element under the `for`. When the content decides the height, write a typical one as `estimated-item-height`, which the list uses instead. A list that reads a declared collection always needs it written.
+`list virtualized=true` creates rows in and around the visible area. Limit its height with `height`, `max-height` or `flex` (`lower-collection-unbounded`). `height="auto"` and `height="max-content"` follow the content and don't count as a limit, so give the list one such as `height=400`. In a [`scroll document`](navigation.md#going-back) the window is the limit: write `display="block" max-height="none"`, and the list keeps the rows near the window. Give it one direct `for` (`lower-collection-template`). Include a header or a loading row in the collection. Before a row is drawn, the list takes its height from the numeric `height`, `min-height` and `max-height` of the element under the `for`. When the content decides the height, write a typical one as `estimated-item-height`, which the list uses instead. A list that reads a declared collection always needs it written.
+
+On the web a vertical list with `height` and `listStyle="none"` can also hold one empty `view` before the loop, one after it, or both. For example, `view height=1 intersect=edgeSeen` calls `edgeSeen` when the mark enters or leaves the viewport. Give the view a positive numeric height. It also accepts `testId` and `background-color`. Keep it outside any `if`. Leave `class`, `display`, `role`, snapping, selection, refresh and reordering off the list.
+
+These views scroll with the rows and count toward the content height. Only rows get item numbers and keys. A jump to the first row passes the leading view. The ends for `reachstart`, `reachend`, `scroll-start="end"` and `scrollFollowEnd` include both views. On other hosts that support lists, leave the views out and use `reachstart` or `reachend` on the list to load rows.
 
 `max-height="none"` makes a list scroll with the window, which only the web does. A build for another host refuses it, so write a height for the list there.
 
@@ -1205,7 +1209,7 @@ component Feed(title: string):
         children
 ```
 
-Each virtualized list needs `listStyle="none"` and an `estimated-item-height`. Put only `children` inside the list. A list with a `class`, `display`, `scroll-snap-type`, `keep-mounted`, `bind`, `refresh` or a reorder handler is copied for each use, even with `display="block"`. Each use supplies one `for`, whose rows are a box, a text, an image, a link or a button. A use gets a copy of its own in these cases:
+Each virtualized list needs `listStyle="none"` and an `estimated-item-height`. Put `children` inside the list. On the web the same [fixed views](#long-lists) can go beside `children` as beside a loop, in one arm or both. A list with a `class`, `display`, `scroll-snap-type`, `keep-mounted`, `bind`, `refresh` or a reorder handler is copied for each use, even with `display="block"`. Each use supplies one `for`, whose rows are a box, a text, an image, a link or a button. A use gets a copy of its own in these cases:
 
 - The row has a `position`, an offset, a `transform`, a `max-height`, or a `height` in percent.
 - The row has a computed `height`, and also a margin or a `min-height`, or the list has a border.
@@ -1866,11 +1870,43 @@ component About:
     text "Open every day"
 ```
 
-- Exact sends both requests at the same time, also when [`keep`](#show-rows-without-a-connection) has an answer to show. With a `when`, both wait for it.
+- Outside a keyed row, Exact sends both requests at the same time, even when [`keep`](#show-rows-without-a-connection) has an answer to show. With a `when`, both wait for it.
 - `pending`, `failed`, `failure`, `match` and `refresh` mean the first source. To show that the second one failed too, declare it as a resource of its own.
 - After the first answer, the second source’s answer never shows again while the resource stays open. A `null` from the first source counts as no answer.
 - Declare the first source with `source`. In `app.ts`, call the second function where the first one fails. The second source can be either. `exact check linux` refuses an `app.ts` function in a window that also reads a declared `source`, so declare both there.
-- The arguments of the second source are constants. A resource in a `for` row and a stream in `event_streams` can use only `else empty()`.
+- Both calls can take arguments from the component. A stream in `event_streams` can use only `else empty()`.
+
+In a [keyed row](contract-grammar.md#a-read-per-keyed-row), Exact asks the second source only when the first request fails for that key. If the read for `b` fails, the app asks `second("b")` and leaves `a` and `c` alone.
+
+```contract
+source first(id: string) -> string:
+  url "https://notes.example/first/{id}"
+source second(id: string) -> string:
+  url "https://notes.example/second/{id}"
+
+type Note = {
+  id: string,
+}
+
+component App:
+  state notes = [Note(id="a"), Note(id="b"), Note(id="c")]
+  view:
+    scroll width="100%" height="100%":
+      for row in notes key=row.id:
+        Card(row=row)
+
+component Card(row: Note):
+  resource note = first(row.id) as shape string else second(row.id)
+  action again:
+    refresh note
+  view:
+    column:
+      text note testId=row.id
+      if failed(note):
+        button "Try again" press=again testId=`again-${row.id}`
+```
+
+The retry button stays visible while the second answer shows. Pressing it asks `first` again and keeps that answer on screen while `pending(note)` is true. Moving a row keeps its requests and answers. Removing the key or closing the row’s `when` cancels outstanding requests and clears both answers.
 
 ### Keep what loaded when a request fails
 

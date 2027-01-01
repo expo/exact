@@ -443,7 +443,7 @@ impl FieldHost for Window {
         self.move_to(view.offset.saturating_add(delta as i32))
     }
 
-    unsafe fn traverse(&self, from: HWND, back: bool) -> Result<()> {
+    unsafe fn traverse(&self, from: HWND, back: bool, _: LPARAM) -> Result<()> {
         self.tab(Some(from), back)
     }
 
@@ -791,6 +791,7 @@ impl Window {
             field.set_width(face.area.w)?;
             field.fit_text(view.text_scale, view.dpi, r)?;
             field.set_limit(face.max_length);
+            field.set_hint(face.placeholder.as_ref())?;
             field.revision.set(page.revision);
             let clipped = field.line.set_vertical_clip(r, view.pixels.1);
             if field.area.replace(r) != r {

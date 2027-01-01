@@ -154,7 +154,7 @@ pub(super) fn build(
     // These builds have a secret store, so the bytecode keeps the `secret.keep` lines that the
     // account door and the request headers leave free.
     let keeps = match options.target {
-        Some("android") => stateless_native,
+        Some("android") => stateless_native || actor_native,
         Some("linux") => actor_native,
         _ => false,
     };
@@ -189,6 +189,9 @@ pub(super) fn build(
         "system_locale": matches!(options.target, Some("ios" | "macos" | "android" | "windows")).then_some(true),
         "actor": actor,
         "actor_native": actor_native,
+        // Only Android links the module calls of an actor apart from those of other sources.
+        "actor_sources": (actor_native && options.target == Some("android"))
+            .then(|| manifest.map(|m| m.data_actor())),
         "app_dir": parent(module),
         "contract_dts": types,
         "settings": map.app_settings().map_err(|message| error("contract-ts-public-env", message, module.to_str()))?,
