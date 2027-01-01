@@ -80,18 +80,28 @@ impl Depths {
             .chain(sides)
     }
 
-    /// What the box takes after `pass`, in which it had `used` and measured these: at first what
-    /// its steps lead to. After that no length gets smaller, so that the layout settles.
-    fn settle(&mut self, pass: usize, [mut before, mut used, mut whole]: [Self; 3]) {
-        let known = before.lengths().zip(used.lengths()).zip(whole.lengths());
-        for (length, ((before, used), whole)) in self.lengths().zip(known) {
-            let [last, step] = [*used - *before, *length - *used].map(i64::from);
-            *length = if pass > MEASURED_PASSES || last * step < 0 {
-                let all = step > 0 && pass >= LAST_STEPS;
-                (*used).max(*length).max(if all { *whole } else { 0 })
-            } else if step.abs() < last.abs() {
+    /// What the box takes after `pass`, in which it had `used` and measured these. Before the limit
+    /// only even steps count, and at the limit all steps. After that no length gets smaller, so that
+    /// the layout settles.
+    fn settle(&mut self, pass: usize, [first, before, used, whole]: [&mut Self; 4]) {
+        let known = first.lengths().zip(before.lengths());
+        let known = known.zip(used.lengths()).zip(whole.lengths());
+        for (length, (((first, before), used), whole)) in self.lengths().zip(known) {
+            let steps = [*before - *first, *used - *before, *length - *used];
+            let [first, last, step] = steps.map(i64::from);
+            let smaller = last * step >= 0 && step.abs() < last.abs();
+            // Rounding changes each step by up to 1 unit. Where the steps hardly get smaller, that
+            // hides their end, which can then be far off.
+            let even = (first * step - last * last).abs() <= 4 * first.abs()
+                && 8 * step.abs() <= 5 * last.abs();
+            *length = if smaller && (pass == MEASURED_PASSES || pass < MEASURED_PASSES && even) {
                 let end = i64::from(*used) + step * last / (last - step);
                 end.clamp(0, i64::from(*whole)) as i32
+            } else if pass < MEASURED_PASSES {
+                *length
+            } else if pass > MEASURED_PASSES || last * step < 0 {
+                let all = step > 0 && pass >= LAST_STEPS;
+                (*used).max(*length).max(if all { *whole } else { 0 })
             } else if last == 0 || step.abs() < 16 {
                 // One step, or steps too small and rounded to tell more.
                 *length
@@ -445,6 +455,8 @@ impl CoreLayoutDriver {
             Some(r) => state.owners.insert(id, r).is_none(),
             None => state.owners.remove(&id).is_some(),
         };
+        // The layers in the page are published from its place, which changes with the controller.
+        self.refixed |= changed_space;
         if let Some(meta) = self
             .nodes
             .find(&slot_key(id))
@@ -653,7 +665,7 @@ impl CoreLayoutDriver {
         local_box: Option<(OwnerBlock, i64, i64)>,
         most: [i32; 4],
         pass: usize,
-        before: &mut BTreeMap<SlotId, Depths>,
+        before: &mut BTreeMap<(SlotId, usize), Depths>,
     ) -> Option<(Depths, Option<Depths>)> {
         let old = state.readers.get(&slot)?;
         let node = self.nodes.find(&slot_key(slot))?;
@@ -758,15 +770,24 @@ impl CoreLayoutDriver {
             return None;
         }
         let measured = seen.measured.clone();
-        if pass + 1 == MEASURED_PASSES {
-            before.insert(slot, old.clone());
-        }
         if pass < MEASURED_PASSES {
-            return Some((measured, None));
+            before.insert((slot, pass), old.clone());
+            if pass < 3 {
+                return Some((measured, None));
+            }
         }
         let mut next = measured.clone();
-        let before = before.get(&slot).unwrap_or(old).clone();
-        next.settle(pass, [before, old.clone(), seen.whole.clone()]);
+        let used = |ago| before.get(&(slot, pass - ago)).unwrap_or(old).clone();
+        let known = [
+            &mut used(2),
+            &mut used(1),
+            &mut old.clone(),
+            &mut seen.whole.clone(),
+        ];
+        next.settle(pass, known);
+        if pass < MEASURED_PASSES {
+            return Some((next, None));
+        }
         if pass == MEASURED_PASSES {
             return Some((measured, Some(next)));
         }
@@ -797,10 +818,15 @@ impl CoreLayoutDriver {
         };
         let mut from = 0;
         let mut around = above(meta);
-        if POSITION[usize::from(meta.style.position)] == Position::Fixed {
+        let fixed = |meta: &NodeMeta| POSITION[usize::from(meta.style.position)] == Position::Fixed;
+        if fixed(meta) {
             // Only the box that contains a fixed one scrolls it. The host adds up the offsets of
             // the boxes between them, so this one takes back what those have moved.
             while let Some(up) = around.filter(|up| !contains_fixed(up.kind, &up.style)) {
+                // A fixed box and those around it together move by the container's own travel.
+                if fixed(up) {
+                    return -from;
+                }
                 from += self.moved_right(up);
                 around = above(up);
             }
@@ -888,7 +914,7 @@ impl CoreLayoutDriver {
         slices: &LayoutCheckpoints,
         dirty_emit: &mut Vec<SlotId>,
         released: &mut BTreeMap<SlotId, u8>,
-        before: &mut BTreeMap<SlotId, Depths>,
+        before: &mut BTreeMap<(SlotId, usize), Depths>,
         pass: usize,
     ) -> Result<bool, CoreFault> {
         let Some(state) = self.observations.as_ref().filter(|s| {
@@ -1019,6 +1045,18 @@ impl CoreLayoutDriver {
             }
         }
         Ok(dirty)
+    }
+
+    /// Whether all that boxes read is as two rounds ago, from what those that changed had `before`.
+    /// Expansions and the margins of lists are not in it, so a page with them never is.
+    pub(super) fn swings(&self, before: &BTreeMap<(SlotId, usize), Depths>, pass: usize) -> bool {
+        let state = self.observations.as_ref().filter(|s| {
+            s.expansions.is_empty() && s.card_ports.is_empty() && s.readable_lists.is_empty()
+        });
+        let mut had = before.iter().filter(|&(&(id, at), _)| {
+            at + 1 == pass || at == pass && !before.contains_key(&(id, pass - 1))
+        });
+        state.is_some_and(|s| had.all(|((id, _), had)| s.readers.get(id) == Some(had)))
     }
 
     /// Whether a box starts the turn with insets or margins from the one before.
