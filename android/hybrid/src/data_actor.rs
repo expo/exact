@@ -17,10 +17,10 @@ use exact_js_ibex::{
 use exact_js_ibex::{IbexActorRuntime, IbexAppCarrier};
 #[cfg(exact_app_http)]
 use exact_service_http::HttpCalls;
-#[cfg(exact_app_http)]
+#[cfg(exact_actor_sockets)]
 use exact_service_sockets::{AsyncWebSocketClient, WsEvent};
 use std::collections::BTreeMap;
-#[cfg(exact_app_http)]
+#[cfg(exact_actor_sockets)]
 use std::net::{IpAddr, SocketAddr};
 #[cfg(not(exact_no_actor_modules))]
 use std::sync::atomic::AtomicU64;
@@ -28,18 +28,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 #[cfg(exact_app_http)]
 use std::sync::{Mutex, MutexGuard, Weak};
-#[cfg(any(test, exact_app_http))]
+#[cfg(any(test, exact_actor_sockets))]
 use std::time::Duration;
 
 mod work;
 type OwnerWake = Arc<dyn Fn() + Send + Sync>;
 
-#[cfg(exact_app_http)]
+#[cfg(exact_actor_sockets)]
 /// The addresses that a WebSocket to this URL may dial. The client dials these and does not look
 /// the name up again. A lookup can block.
 pub type ActorRoute = Arc<dyn Fn(&str) -> Result<Vec<SocketAddr>, String> + Send + Sync>;
 
-#[cfg(exact_app_http)]
+#[cfg(exact_actor_sockets)]
 /// How the module opens WebSockets.
 pub struct ActorSockets {
     /// The addresses of a host name.
@@ -51,13 +51,13 @@ pub struct ActorSockets {
     pub silence: Duration,
 }
 
-#[cfg(exact_app_http)]
+#[cfg(exact_actor_sockets)]
 type MakeSockets =
     dyn Fn(ActorRoute) -> Result<Arc<dyn AsyncWebSocketClient>, String> + Send + Sync;
 
 enum Job {
     Reset(Arc<Scope>, mpsc::Sender<Vec<Event>>),
-    #[cfg(exact_app_http)]
+    #[cfg(exact_actor_sockets)]
     Socket(u64, WsEvent),
     #[cfg(exact_app_http)]
     Fetched(FetchReply),
@@ -98,6 +98,8 @@ struct Pending {
 #[derive(Default)]
 struct Scope {
     over: AtomicBool,
+    #[cfg(exact_app_secrets)]
+    changing_secret: std::sync::Mutex<()>,
     #[cfg(exact_app_http)]
     requests: Mutex<Vec<Weak<HttpCalls<()>>>>,
 }
@@ -109,10 +111,27 @@ impl Scope {
         self.requests.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Cancel the requests, even while the worker is busy.
+    #[cfg(exact_app_secrets)]
+    fn secret_guard(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.changing_secret
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[cfg(exact_app_secrets)]
+    fn check_secret(&self) -> Result<(), String> {
+        if self.over() {
+            return Err("secret EREVOKED: the session ended".into());
+        }
+        Ok(())
+    }
+
+    /// Revoke access even while the worker is busy.
     fn end(&self) {
         #[cfg(exact_app_http)]
         let requests = self.requests();
+        #[cfg(exact_app_secrets)]
+        let _guard = self.secret_guard();
         self.over.store(true, Ordering::Release);
         #[cfg(exact_app_http)]
         Self::cancel(requests);
@@ -129,7 +148,7 @@ impl Scope {
         self.over.load(Ordering::Acquire)
     }
 
-    #[cfg(exact_app_http)]
+    #[cfg(exact_actor_sockets)]
     /// Hand something to the network, unless the scope is over. An end waits for `send`, so nothing
     /// of the scope leaves after it.
     fn sends(&self, send: impl FnOnce()) {
@@ -216,7 +235,7 @@ struct Host {
     #[cfg(exact_app_http)]
     /// The client of `exact:http`. The worker starts once there is one.
     http: Option<Sender<()>>,
-    #[cfg(exact_app_http)]
+    #[cfg(exact_actor_sockets)]
     sockets: Option<Arc<ActorSockets>>,
     wake: OwnerWake,
     /// The worker posted something since the last wake.
@@ -252,7 +271,7 @@ impl Actor {
             host: Host {
                 #[cfg(exact_app_http)]
                 http: None,
-                #[cfg(exact_app_http)]
+                #[cfg(exact_actor_sockets)]
                 sockets: None,
                 wake,
                 posted: Arc::default(),
@@ -556,7 +575,7 @@ impl Actor {
     }
 }
 
-#[cfg(exact_app_http)]
+#[cfg(exact_actor_sockets)]
 impl Session {
     /// Give the module of `dataActor` its WebSockets. Call this before
     /// [`Session::install_app_http`], which starts the worker.
@@ -581,6 +600,7 @@ fn retire(vm: &mut IbexActorRuntime) {
     vm.take_diagnostics();
     #[cfg(exact_app_http)]
     while vm.take_fetch().is_some() {}
+    #[cfg(exact_actor_sockets)]
     vm.take_sockets();
 }
 

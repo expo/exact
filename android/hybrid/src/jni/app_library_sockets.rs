@@ -2,7 +2,7 @@
 //! (`LibrarySocketsFactory` / `LibrarySocketsPool`, LLP 1279 step 5b, P9, P12).
 
 use super::raw::{exception_pending, read_byte_array, throw_refusal};
-#[cfg(all(feature = "data-actor", exact_app_http))]
+#[cfg(exact_actor_sockets)]
 use super::window::JniCallback;
 use super::{
     clear_exception, delete_global_ref, delete_local_ref, env_fn, new_global_ref, new_jstring,
@@ -10,7 +10,7 @@ use super::{
     FN_CALL_VOID_METHOD_A, FN_GET_JAVA_VM, FN_GET_METHOD_ID, FN_GET_OBJECT_CLASS,
     FN_NEW_DIRECT_BYTE_BUFFER, JNI_OK,
 };
-#[cfg(all(feature = "data-actor", exact_app_http))]
+#[cfg(exact_actor_sockets)]
 use crate::data_actor::ActorRoute;
 #[cfg(exact_app_library)]
 use crate::Session;
@@ -37,7 +37,7 @@ const WS_PING: i32 = 3;
 const WS_PONG: i32 = 4;
 
 pub(super) struct WsPoolState {
-    #[cfg(all(feature = "data-actor", exact_app_http))]
+    #[cfg(exact_actor_sockets)]
     pub(super) route: Option<ActorRoute>,
     sockets: Mutex<BTreeMap<u64, OnWsEvent>>,
 }
@@ -112,13 +112,13 @@ unsafe fn call_close_on_local(env: JNIEnv, obj: JObject, close_method: Option<JM
 impl JniSocketsFactory {
     fn open_client(
         &self,
-        #[cfg(all(feature = "data-actor", exact_app_http))] route: Option<ActorRoute>,
+        #[cfg(exact_actor_sockets)] route: Option<ActorRoute>,
     ) -> Result<Arc<dyn AsyncWebSocketClient>, String> {
         let guard = unsafe { ScopedEnv::attach(self.vm) }
             .ok_or("could not attach JVM thread for WebSocket pool")?;
         let env = guard.raw();
         let state = Arc::new(WsPoolState {
-            #[cfg(all(feature = "data-actor", exact_app_http))]
+            #[cfg(exact_actor_sockets)]
             route,
             sockets: Mutex::default(),
         });
@@ -561,7 +561,7 @@ pub(crate) unsafe fn factory_from_jni(
     });
     Ok(Arc::new(move || {
         factory.open_client(
-            #[cfg(all(feature = "data-actor", exact_app_http))]
+            #[cfg(exact_actor_sockets)]
             None,
         )
     }))
@@ -579,7 +579,7 @@ session_jni!(Java_exact_android_LibrarySocketsNative_install(
 
 /// Opens a client whose pool asks [`WsPoolState::route`] for the addresses that it may dial. Throws
 /// when `factory` is not a `LibrarySocketsFactory`.
-#[cfg(all(feature = "data-actor", exact_app_http))]
+#[cfg(exact_actor_sockets)]
 pub(super) unsafe fn routed_sockets(
     env: JNIEnv,
     factory: JObject,

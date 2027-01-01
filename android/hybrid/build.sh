@@ -778,7 +778,7 @@ if [ "$has_app_http" = 1 ]; then
     rustflags="--cfg exact_app_http $rustflags"
 fi
 if [ "${has_actor_sockets:-0}" = 1 ]; then
-    rustflags="--cfg exact_app_sockets $rustflags"
+    rustflags="--cfg exact_actor_sockets --cfg exact_app_sockets $rustflags"
 fi
 if [ "$has_app_upload" = 1 ]; then
     rustflags="--cfg exact_app_upload $rustflags"

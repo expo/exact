@@ -31,13 +31,11 @@ tier2-text = ["dep:exact-text-android", "dep:exact-layout"]
 # The uniform renderer draws the page, so layout measures its font (LLP 1172.023.007 D4).
 uniform = ["tier2-text", "exact-core-engine/uniform", "dep:exact-uniform-text"]
 ibex-carrier = ["exact-core-engine/ibex-carrier", "dep:exact-js-api", "dep:exact-js-ibex"]
-data-actor = ["ibex-carrier", "app-modules", "dep:sha2", "dep:exact-grants", "dep:exact-service-sockets"]
+data-actor = ["ibex-carrier", "app-modules", "dep:sha2"]
 
 [dependencies]
 exact-service-http = { path = "../../services/http" }
 sha2 = { version = "0.10", optional = true }
-exact-grants = { path = "../../grants", optional = true }
-exact-service-sockets = { path = "../../services/sockets", optional = true }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard", optional = true }
 exact-uniform-text = { path = "../../uniform/text", optional = true }
 exact-text-android = { path = "../../text/android", optional = true }
@@ -66,6 +64,10 @@ exact-library-session = { path = "../../app-library/session" }
 
 [target.'cfg(all(exact_app_library, exact_app_http))'.dependencies]
 exact-library-session = { path = "../../app-library/session", features = ["http"] }
+
+[target.'cfg(exact_actor_sockets)'.dependencies]
+exact-grants = { path = "../../grants" }
+exact-service-sockets = { path = "../../services/sockets" }
 
 [target.'cfg(all(exact_app_library, exact_app_sockets))'.dependencies]
 exact-library-session = { path = "../../app-library/session", features = ["sockets"] }
@@ -362,6 +364,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_app_streams)',
   'cfg(exact_app_refresh)',
   'cfg(exact_app_sockets)',
+  'cfg(exact_actor_sockets)',
   'cfg(exact_app_code_dev)',
   'cfg(exact_app_http)',
   'cfg(exact_app_upload)',

@@ -7,17 +7,17 @@ use crate::app_http::{NoRequests, Sender};
 use exact_core_engine::Capability;
 use exact_engine_api::{Call, Reply};
 use exact_js_api::{ActorIdentity, EngineConfig, ExecutionMode};
-#[cfg(exact_app_http)]
+#[cfg(exact_actor_sockets)]
 use exact_js_ibex::actor::sockets::{SocketEvent, SocketMessage, SocketRequest, MESSAGE_LIMIT};
 use exact_js_ibex::actor::ActorRead;
 #[cfg(exact_app_http)]
 use exact_js_ibex::actor::{http::Fetch, ActorInstance};
-#[cfg(exact_app_http)]
+#[cfg(exact_actor_sockets)]
 use exact_js_ibex::socket_grants;
 use exact_js_ibex::{IbexActorRuntime, IbexAppCarrier};
-#[cfg(exact_app_http)]
+#[cfg(exact_actor_sockets)]
 use exact_service_http::SocketGrants;
-#[cfg(exact_app_http)]
+#[cfg(exact_actor_sockets)]
 use exact_service_sockets::{
     AsyncWebSocketClient, SocketOpenRequest, WsEvent, WsFrame, WsMessageKind,
 };
@@ -28,14 +28,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::thread::Builder;
 use std::time::Duration;
-#[cfg(exact_app_http)]
+#[cfg(exact_actor_sockets)]
 use std::time::Instant;
 
-#[cfg(exact_app_http)]
+#[cfg(exact_actor_sockets)]
 /// How long the connections of a session that ends wait for their closing handshake.
 const GOODBYE: Duration = Duration::from_secs(1);
 
-#[cfg(exact_app_http)]
+#[cfg(exact_actor_sockets)]
 struct Socket {
     open: bool,
     /// The last sign of life, or the ping that asked for one.
@@ -43,7 +43,42 @@ struct Socket {
     pinged: bool,
 }
 
+#[cfg(exact_app_secrets)]
+struct Secrets {
+    files: crate::kept_secrets::KeptFiles<crate::kept_secrets::Keystore>,
+    // Only the worker switches this handle. The owner ends the scope directly.
+    scope: std::sync::Mutex<Arc<Scope>>,
+}
+
+#[cfg(exact_app_secrets)]
+impl exact_service_secrets::SecretStore for Secrets {
+    fn read(&self, name: &str) -> Result<Option<String>, String> {
+        let scope = self.scope.lock().unwrap().clone();
+        scope.check_secret()?;
+        let result = self.files.read(name);
+        scope.check_secret()?;
+        result
+    }
+
+    fn write(
+        &self,
+        name: &str,
+        seen: Option<Option<&str>>,
+        value: Option<&str>,
+    ) -> Result<bool, String> {
+        let scope = self.scope.lock().unwrap().clone();
+        scope.check_secret()?;
+        self.files.write_while(name, seen, value, || {
+            let guard = scope.secret_guard();
+            scope.check_secret()?;
+            Ok(guard)
+        })
+    }
+}
+
 struct Work {
+    #[cfg(exact_app_secrets)]
+    secrets: Arc<Secrets>,
     app: IbexAppCarrier,
     vm: IbexActorRuntime,
     #[cfg(not(exact_no_actor_modules))]
@@ -56,11 +91,11 @@ struct Work {
     digest: [u8; 32],
     #[cfg(exact_app_http)]
     http: Sender<()>,
-    #[cfg(exact_app_http)]
+    #[cfg(exact_actor_sockets)]
     dial: Box<dyn Fn() -> Result<Arc<dyn AsyncWebSocketClient>, String> + Send>,
-    #[cfg(exact_app_http)]
+    #[cfg(exact_actor_sockets)]
     client: Option<Arc<dyn AsyncWebSocketClient>>,
-    #[cfg(exact_app_http)]
+    #[cfg(exact_actor_sockets)]
     silence: Duration,
     wake: OwnerWake,
     posted: Arc<AtomicBool>,
@@ -71,7 +106,7 @@ struct Work {
     answers: mpsc::Sender<Vec<Event>>,
     /// The engine's ticket for each call of the module.
     calls: BTreeMap<u64, u64>,
-    #[cfg(exact_app_http)]
+    #[cfg(exact_actor_sockets)]
     sockets: BTreeMap<u64, Socket>,
 }
 
@@ -85,7 +120,7 @@ pub(super) fn spawn(
     let wake = host.wake.clone();
     #[cfg(exact_app_http)]
     let http = host.http.clone().unwrap();
-    #[cfg(exact_app_http)]
+    #[cfg(exact_actor_sockets)]
     let sockets = host.sockets.clone();
     #[cfg(exact_app_http)]
     let jobs = _worker.jobs.clone();
@@ -95,16 +130,21 @@ pub(super) fn spawn(
     let (last_posted, last_wake) = (posted.clone(), wake.clone());
     let work = move || -> Result<(), String> {
         let digest = Sha256::digest(&code).into();
-        #[cfg(exact_app_http)]
+        #[cfg(exact_actor_sockets)]
         let grants = SocketGrants::parse(&socket_grants(&code).map_err(|e| e.to_string())?)?;
-        #[cfg(exact_app_http)]
+        #[cfg(exact_actor_sockets)]
         let grants = Arc::new(grants);
         let app = IbexAppCarrier::from_plan(plan, code, EngineConfig::default())?;
         #[cfg(exact_app_http)]
         // A request goes out through [`Work::fetch`], never from inside a call.
         let app = app.with_http_transport(Arc::new(NoRequests))?;
         #[cfg(exact_app_secrets)]
-        let app = crate::kept_secrets::keep(app)?;
+        let secrets = Arc::new(Secrets {
+            files: crate::kept_secrets::files()?,
+            scope: std::sync::Mutex::new(scope.clone()),
+        });
+        #[cfg(exact_app_secrets)]
+        let app = app.with_secret_store(secrets.clone())?;
         let (config, mode) = (EngineConfig::default(), ExecutionMode::StatefulActor);
         let vm = IbexActorRuntime::new(config, 0, mode, []).map_err(|e| e.to_string())?;
         #[cfg(exact_app_http)]
@@ -114,6 +154,8 @@ pub(super) fn spawn(
             vm
         };
         Work {
+            #[cfg(exact_app_secrets)]
+            secrets,
             app: app.with_local_arrays(),
             #[cfg(exact_app_http)]
             instance: vm.instance(),
@@ -128,9 +170,9 @@ pub(super) fn spawn(
             digest,
             #[cfg(exact_app_http)]
             http,
-            #[cfg(exact_app_http)]
+            #[cfg(exact_actor_sockets)]
             silence: sockets.as_ref().map_or(Duration::MAX, |s| s.silence),
-            #[cfg(exact_app_http)]
+            #[cfg(exact_actor_sockets)]
             dial: Box::new(move || {
                 let sockets = sockets.clone();
                 let sockets = sockets.ok_or("This app has no WebSocket client")?;
@@ -139,7 +181,7 @@ pub(super) fn spawn(
                     grants.addresses(url, &*sockets.resolve)
                 }))
             }),
-            #[cfg(exact_app_http)]
+            #[cfg(exact_actor_sockets)]
             client: None,
             wake,
             posted,
@@ -148,7 +190,7 @@ pub(super) fn spawn(
             scope,
             answers,
             calls: BTreeMap::new(),
-            #[cfg(exact_app_http)]
+            #[cfg(exact_actor_sockets)]
             sockets: BTreeMap::new(),
         }
         .run(&asked);
@@ -203,8 +245,12 @@ impl Work {
                     self.calls.clear();
                     #[cfg(not(exact_no_actor_modules))]
                     self.modules.retire();
-                    #[cfg(exact_app_http)]
+                    #[cfg(exact_actor_sockets)]
                     self.leave();
+                    #[cfg(exact_app_secrets)]
+                    {
+                        *self.secrets.scope.lock().unwrap() = scope.clone();
+                    }
                     (self.scope, self.answers) = (scope, answers);
                     continue;
                 }
@@ -227,7 +273,7 @@ impl Work {
                         self.calls.remove(&ticket.id);
                     }
                 }
-                #[cfg(exact_app_http)]
+                #[cfg(exact_actor_sockets)]
                 Some(Job::Socket(id, event)) => self.hear(id, event),
                 #[cfg(exact_app_http)]
                 Some(Job::Fetched(reply)) => self.vm.complete_fetch(reply),
@@ -237,7 +283,7 @@ impl Work {
                 }
             }
             // A busy queue can supply a job even when the wait is zero.
-            #[cfg(exact_app_http)]
+            #[cfg(exact_actor_sockets)]
             self.watch();
             self.settle(batch);
             if !self.scope.over() && self.vm.run_timer().is_some() {
@@ -245,11 +291,11 @@ impl Work {
             }
         }
         self.vm.begin_shutdown();
-        #[cfg(exact_app_http)]
+        #[cfg(exact_actor_sockets)]
         self.shutdown(asked);
     }
 
-    #[cfg(exact_app_http)]
+    #[cfg(exact_actor_sockets)]
     fn shutdown(&mut self, asked: &mpsc::Receiver<Job>) {
         let mut left = self.leave();
         let deadline = Instant::now() + GOODBYE;
@@ -272,9 +318,9 @@ impl Work {
         }
         let timer = self.vm.next_timer_ms();
         let timer = timer.map(|ms| Duration::from_secs_f64(ms / 1000.));
-        #[cfg(not(exact_app_http))]
+        #[cfg(not(exact_actor_sockets))]
         return timer;
-        #[cfg(exact_app_http)]
+        #[cfg(exact_actor_sockets)]
         {
             let heard = self.sockets.values().filter(|s| s.open).map(|s| s.heard);
             let silent = heard
@@ -284,7 +330,7 @@ impl Work {
         }
     }
 
-    #[cfg(exact_app_http)]
+    #[cfg(exact_actor_sockets)]
     /// Ask each silent connection for a sign of life, and give up on one that gave none.
     fn watch(&mut self) {
         let Some(client) = &self.client else {
@@ -309,13 +355,13 @@ impl Work {
         }
     }
 
-    #[cfg(exact_app_http)]
+    #[cfg(exact_actor_sockets)]
     fn fail(&mut self, id: u64, why: &str) {
         self.sockets.remove(&id);
         self.vm.hear_socket(id, SocketEvent::Failed(why.into()));
     }
 
-    #[cfg(exact_app_http)]
+    #[cfg(exact_actor_sockets)]
     /// Close the connections of the module that ends. Nobody hears how they end.
     fn leave(&mut self) -> BTreeMap<u64, Socket> {
         let left = std::mem::take(&mut self.sockets);
@@ -365,9 +411,7 @@ impl Work {
 
     /// Carry what the turn asked for, and post what it answered.
     fn settle(&mut self, mut batch: Vec<Event>) {
-        if (cfg!(exact_no_actor_modules) && self.vm.has_requests())
-            || (!cfg!(exact_app_http) && !self.vm.take_sockets().is_empty())
-        {
+        if cfg!(exact_no_actor_modules) && self.vm.has_requests() {
             self.vm.retire();
         }
         #[cfg(exact_app_http)]
@@ -418,7 +462,7 @@ impl Work {
             (self.wake)();
         }
         // After everything that can end the module, which closes its sockets.
-        #[cfg(exact_app_http)]
+        #[cfg(exact_actor_sockets)]
         {
             let scope = self.scope.clone();
             for (id, request) in self.vm.take_sockets() {
@@ -443,8 +487,10 @@ impl Work {
         let thread = Builder::new().name("exact-actor-http".into()).spawn(send);
         thread.map(drop)
     }
+}
 
-    #[cfg(exact_app_http)]
+#[cfg(exact_actor_sockets)]
+impl Work {
     fn ask(&mut self, id: u64, request: SocketRequest) {
         if let SocketRequest::Open { url, protocols } = request {
             if let Err(why) = self.open(id, url, protocols) {
@@ -475,7 +521,6 @@ impl Work {
         }
     }
 
-    #[cfg(exact_app_http)]
     fn open(&mut self, id: u64, url: String, protocols: Vec<String>) -> Result<(), String> {
         let origin = exact_grants::origin_of(&url)?;
         let client = match &self.client {
@@ -503,7 +548,6 @@ impl Work {
         Ok(())
     }
 
-    #[cfg(exact_app_http)]
     fn hear(&mut self, id: u64, event: WsEvent) {
         let (Some(client), Some(socket)) = (self.client.clone(), self.sockets.get_mut(&id)) else {
             // An open that failed has no client.

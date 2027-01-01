@@ -1,6 +1,6 @@
 #[cfg(exact_app_http)]
 use exact_android::app_http::HttpClient;
-#[cfg(exact_app_http)]
+#[cfg(exact_actor_sockets)]
 use exact_android::data_actor::ActorSockets;
 use exact_android::{BootInputs, FixedMeasure, Session};
 use exact_engine_api::{SafeAreaInsets, Viewport};
@@ -9,7 +9,7 @@ use std::time::Duration;
 
 mod wire;
 
-#[cfg(exact_app_http)]
+#[cfg(exact_actor_sockets)]
 #[path = "data_actor/network.rs"]
 mod network;
 
@@ -80,7 +80,7 @@ fn open(
     open_bytes(plan, code.bytes, sources)
 }
 
-#[cfg(exact_app_http)]
+#[cfg(exact_actor_sockets)]
 fn no_sockets() -> ActorSockets {
     ActorSockets {
         resolve: Arc::new(|_| Err("no names here".into())),
@@ -100,7 +100,7 @@ fn open_bytes(
         sources,
         #[cfg(exact_app_http)]
         Arc::new(|_, _, _| None),
-        #[cfg(exact_app_http)]
+        #[cfg(exact_actor_sockets)]
         no_sockets(),
         || {},
     )
@@ -111,7 +111,7 @@ fn boot(
     code: Vec<u8>,
     sources: &[&str],
     #[cfg(exact_app_http)] http: HttpClient,
-    #[cfg(exact_app_http)] sockets: ActorSockets,
+    #[cfg(exact_actor_sockets)] sockets: ActorSockets,
     woken: impl Fn() + Send + Sync + 'static,
 ) -> (Session, wire::Mirror, mpsc::Receiver<()>) {
     let (tx, rx) = mpsc::channel();
@@ -164,7 +164,7 @@ fn boot(
     // The page is up before the host has a network.
     let mut mirror = wire::Mirror::default();
     mirror.apply(&session.take_and_acknowledge_delta().unwrap());
-    #[cfg(exact_app_http)]
+    #[cfg(exact_actor_sockets)]
     session.install_actor_sockets(sockets);
     #[cfg(exact_app_http)]
     session.install_app_http(http, Arc::new(|| {}));
@@ -514,8 +514,15 @@ export {notes};"#;
             _ => None,
         }
     });
-    let (mut session, mut mirror, rx) =
-        boot(&plan, code.bytes, &["notes"], client, no_sockets(), || {});
+    let (mut session, mut mirror, rx) = boot(
+        &plan,
+        code.bytes,
+        &["notes"],
+        client,
+        #[cfg(exact_actor_sockets)]
+        no_sockets(),
+        || {},
+    );
     for _ in 0..2 {
         started
             .recv_timeout(Duration::from_secs(10))

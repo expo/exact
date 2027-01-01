@@ -570,7 +570,10 @@ fn port_zero_opens_nothing_even_under_a_wide_grant() {
     let mut page = Page::on(&script, grants, &[], WAIT);
     page.press("open");
     page.press("ask");
-    page.until(0, "error Add `net.websocket ws://127.0.0.1:0` to the grants of app.ts to open this WebSocket|close 1006 |");
+    page.until(
+        0,
+        "error The WebSocket port must be between 1 and 65535|close 1006 |",
+    );
     assert!(page.asked.try_recv().is_err(), "a connection");
 }
 

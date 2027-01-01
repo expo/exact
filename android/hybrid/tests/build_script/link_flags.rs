@@ -118,8 +118,16 @@ echo $rustflags
             "0",
             "0",
             "0",
-            "--cfg exact_app_sockets --cfg exact_app_http --cfg exact_no_actor_modules \
+            "--cfg exact_actor_sockets --cfg exact_app_sockets --cfg exact_app_http --cfg exact_no_actor_modules \
              --cfg exact_no_module_calls --cfg exact_local_calls",
+        ),
+        (
+            "ts actor",
+            "1",
+            "0",
+            "0",
+            "0",
+            "--cfg exact_app_http --cfg exact_no_actor_modules --cfg exact_no_module_calls --cfg exact_local_calls",
         ),
         (
             "ts actor",

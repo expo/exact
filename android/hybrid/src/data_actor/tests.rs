@@ -135,31 +135,48 @@ fn intercept(disconnect: bool) {
     assert!(actor.worker.is_none());
 }
 
-#[cfg(all(exact_app_secrets, exact_app_http))]
+#[cfg(all(exact_app_secrets, exact_actor_sockets))]
 #[test]
 fn actor_keeps_only_granted_secrets() {
     use exact_js_ibex_compile::{compile_bundle, BundleInput};
     let dir = tempfile::tempdir().unwrap();
     let (writes, written) = mpsc::channel();
     let (opens, opened) = mpsc::channel();
+    let wait = Duration::from_secs(10);
+    let (entered, blocked) = mpsc::channel();
+    let (resume, proceed) = mpsc::channel();
+    let proceed = std::sync::Mutex::new(proceed);
     // The Android store calls the Keystore through this boundary.
     crate::kept_secrets::install(
         dir.path().into(),
-        Arc::new(move |seal, _, bytes| {
+        Arc::new(move |seal, name, bytes| {
             if seal {
                 writes.send(()).unwrap();
+            }
+            if (name == "slow.token" && bytes == b"read") || (seal && bytes == b"late") {
+                entered.send(()).unwrap();
+                proceed.lock().unwrap().recv_timeout(wait).unwrap();
             }
             Ok(Some(bytes.to_vec()))
         }),
     );
     let source = r#"import { read, write, remove } from "exact:secrets";
 async function notes() {
+  const results = [];
+  let slow;
+  try { slow = await read("slow.token"); } catch (error) { results.push(error.code); }
+  if (slow !== null) {
+    try { await write("notes.token", "late"); } catch (error) { results.push(error.code); }
+    try { await read("other.token"); } catch (error) { results.push(error.code); }
+    try { await remove("other.token"); } catch (error) { results.push(error.code); }
+    return results.join(",");
+  }
   __exact_turn_host("@actor.open", "wss://feed.test/", "", () => {});
   await write("notes.token", "saved");
   const saved = await read("notes.token");
   await remove("notes.token");
   if (saved !== "saved" || await read("notes.token") !== null) return "wrong token";
-  try { await read("other.token"); return "wrong grant"; }
+  try { await read("denied.token"); return "wrong grant"; }
   catch (error) { return error.code; }
 }
 export { notes };"#;
@@ -171,10 +188,14 @@ export { notes };"#;
     let module = compile_bundle("app.bundle.mjs", &input, Some(range))
         .unwrap()
         .with_fetch_grants(&["net.websocket wss://feed.test".into()])
-        .with_secret_grants(&["secret.keep notes.token".into()])
+        .with_secret_grants(&[
+            "secret.keep notes.token".into(),
+            "secret.keep slow.token".into(),
+            "secret.keep other.token".into(),
+        ])
         .confined_actor();
     // Reset after queuing the boot call, before the launcher supplies the transport.
-    let mut session = waiting_session(reader_plan(), module.bytes, Arc::new(|| {}));
+    let mut session = waiting_session(reader_plan(), module.bytes.clone(), Arc::new(|| {}));
     let actor = session.data_actor.as_mut().unwrap();
     actor.worker.as_mut().unwrap().epoch ^= 1;
     assert!(actor.reset(&mut session.engine));
@@ -209,6 +230,34 @@ export { notes };"#;
         reply,
         Reply::Called(Ok(exact_plan::Value::str("CAP_DENIED").to_bytes()))
     );
+
+    // Pause in the read, then in the seal with the lease already held. Keep
+    // the old reply channel to check each refusal in the running turn.
+    for (pause, count) in [("read", 4), ("seal", 3)] {
+        std::fs::write(dir.path().join("k-slow.token"), pause).unwrap();
+        let other = dir.path().join("k-other.token");
+        std::fs::write(&other, "next").unwrap();
+        let mut session = boot_fixture((reader_plan(), module.bytes.clone()));
+        blocked.recv_timeout(wait).unwrap();
+        let actor = session.data_actor.as_mut().unwrap();
+        let worker = actor.worker.as_mut().unwrap();
+        let old = std::mem::replace(&mut worker.events, mpsc::channel().1);
+        worker.epoch ^= 1;
+        assert!(actor.reset(&mut session.engine));
+        resume.send(()).unwrap();
+        let mut batch = old.recv_timeout(wait).unwrap();
+        let Some(Event::Answer(_, reply)) = batch.pop() else {
+            panic!("expected a reply")
+        };
+        assert!(!dir.path().join("k-notes.token").exists(), "late write");
+        assert_eq!(std::fs::read_to_string(other).unwrap(), "next");
+        assert!(!dir.path().join(".staged-k-notes.token").exists());
+        let denied = vec!["CAP_DENIED"; count].join(",");
+        assert_eq!(
+            reply,
+            Reply::Called(Ok(exact_plan::Value::str(&denied).to_bytes()))
+        );
+    }
 }
 
 #[test]
