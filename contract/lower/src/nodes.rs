@@ -730,6 +730,13 @@ impl Lowerer<'_> {
         crate::scroll_zoom::check(tag, expanded, children, *span)?;
         crate::image_fade::check(tag, positional.first(), expanded)?;
         controls::check_zero_size(tag, expanded, children, *span)?;
+        let defaults = crate::system_spacing::stack_default(
+            tag,
+            expanded,
+            &self.inherited_styles,
+            &mut carried,
+        )?;
+        let expanded = defaults.as_deref().unwrap_or(expanded);
         let site = self.sites.as_mut().map(|s| &mut s.system_spacing);
         let spaced = crate::system_spacing::lower(tag, expanded, self.cx.shortcut_platform, site)?;
         let expanded = spaced.as_deref().unwrap_or(expanded);

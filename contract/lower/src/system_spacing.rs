@@ -4,6 +4,63 @@ use super::{err, Attr, Expr, LowerError, Span};
 use contract_syntax::TemplatePart;
 use exact_kernel_style::spacing::{BETWEEN_BOXES, NAME, PADDING};
 
+pub(crate) const DEFAULT_GAP: &str = "-exact-default-gap";
+
+pub(super) fn declaration(attrs: &[Attr]) -> Option<&Attr> {
+    attrs.iter().rfind(|a| a.name == DEFAULT_GAP)
+}
+
+pub(super) fn stack_default(
+    tag: &str,
+    attrs: &[Attr],
+    frames: &[Vec<Attr>],
+    carried: &mut Vec<Attr>,
+) -> Result<Option<Vec<Attr>>, LowerError> {
+    let mut rows = None;
+    let own = declaration(attrs);
+    if let Some(attr) = own {
+        if !matches!(&attr.value, Expr::Str(word, _) if word == NAME)
+            && !matches!(attr.value, Expr::Number(0., _))
+        {
+            return err(
+                "lower-attr-value",
+                format!(
+                    r#"Use `{DEFAULT_GAP}="{NAME}"` for system spacing or `{DEFAULT_GAP}=0` to restore the usual stack defaults."#
+                ),
+                attr.span,
+            );
+        }
+        carried.push(attr.clone());
+        rows = Some(
+            attrs
+                .iter()
+                .filter(|a| a.name != DEFAULT_GAP)
+                .cloned()
+                .collect::<Vec<_>>(),
+        );
+    }
+    // A gap on a radio group can turn a segmented control into separate buttons.
+    if matches!(tag, "row" | "column")
+        && !attrs.iter().any(|a| is_gap(&a.name))
+        && !matches!(
+            crate::menu_rows::literal(attrs, "role"),
+            Some("radiogroup" | "tablist")
+        )
+    {
+        let default = own.or_else(|| frames.iter().rev().find_map(|frame| declaration(frame)));
+        if let Some(attr) =
+            default.filter(|a| matches!(&a.value, Expr::Str(word, _) if word == NAME))
+        {
+            rows.get_or_insert_with(|| attrs.to_vec()).push(Attr {
+                name: "gap".into(),
+                written: crate::IMPLIED,
+                ..attr.clone()
+            });
+        }
+    }
+    Ok(rows)
+}
+
 fn is_gap(name: &str) -> bool {
     matches!(name, "gap" | "row-gap" | "column-gap")
 }

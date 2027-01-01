@@ -258,3 +258,104 @@ fn inline_web_resolves_shared_spacing() {
     };
     assert!(build(&path) == build(&numeric));
 }
+
+#[test]
+fn stack_defaults_cross_components_and_stop_at_a_reset() {
+    use exact_core_plan::BindingKey;
+    use exact_kernel_style::StyleId;
+    let source = r#"style Joined:
+  gap=0
+component App:
+  state saved = false
+  action cancel:
+    saved = false
+  action save:
+    saved = true
+  view:
+    column:
+      column DEFAULT:
+        Heading()
+        row AUTO:
+          button "Cancel" press=cancel
+          button "Save" press=save
+        column gap=0:
+          row class=Joined
+          row column-gap=3
+          row AUTO
+        row role="radiogroup" aria-label="Choice":
+          button "One" role="radio" aria-checked=saved press=save
+          button "Two" role="radio" aria-checked=(!saved) press=cancel
+        view RESET:
+          row
+        row AUTO
+      row
+
+component Heading:
+  view:
+    column AUTO:
+      text "Account" font="-exact-headline"
+      text "Visible to other members" font="-exact-caption1"
+"#;
+    let implicit = source
+        .replace(" DEFAULT", r#" -exact-default-gap="-exact-system""#)
+        .replace(" RESET", " -exact-default-gap=0")
+        .replace(" AUTO", "");
+    let explicit = source
+        .replace(" DEFAULT", " AUTO")
+        .replace(" RESET", "")
+        .replace(" AUTO", r#" gap="-exact-system""#);
+    let files = crate::diagnostics::App::new();
+    let inherited = files.write("implicit.contract", &implicit);
+    let written = files.write("written.contract", &explicit);
+    for target in ["ios", "macos", "web", "android", "linux", "windows"] {
+        let build = |path: &std::path::Path| {
+            let contract::PortCompiled::Ordinary(mut plan, _) =
+                compile_path_ported_for_target(path, target)
+                    .unwrap_or_else(|e| panic!("{target}: {e:?}"))
+            else {
+                panic!()
+            };
+            // The default supplies the same bindings, marked as implied.
+            for row in plan.bindings.to_mut() {
+                if row.is_style(StyleId::RowGap) || row.is_style(StyleId::ColumnGap) {
+                    row.written = false;
+                }
+            }
+            plan.encode()
+        };
+        assert!(build(&written) == build(&inherited), "{target}");
+    }
+}
+
+#[test]
+fn stack_default_requires_a_literal_and_checks_the_inherited_gap() {
+    for (boxes, remedy) in [
+        ("view -exact-default-gap=size", "-exact-default-gap=0"),
+        (
+            r#"column -exact-default-gap="-exact-system" flex-wrap="wrap""#,
+            r#"flex-wrap="nowrap""#,
+        ),
+    ] {
+        let error = compile(&app(boxes)).err().unwrap();
+        assert!(error.message.contains(remedy), "{error}");
+    }
+}
+
+#[test]
+fn keyed_stack_takes_the_callers_default() {
+    let source = r#"component App:
+  state selected = "account"
+  view:
+    view -exact-default-gap="-exact-system":
+      Heading() key=selected
+
+component Heading:
+  state count = 0
+  view:
+    column:
+      text "Account"
+      text `Members: ${count}`
+"#;
+    let plan = compile(source).unwrap_or_else(|e| panic!("{e}"));
+    assert!(exact_core_plan::needs_system_spacing(&plan));
+}
