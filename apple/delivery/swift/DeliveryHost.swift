@@ -9,7 +9,7 @@ import Foundation
 ) -> Bool { true }
 @inline(__always) private func deliveryPlanFiles<T>(_: T) -> [String] { [] }
 
-@inline(__always) private func attachPictureLoader<T>(_ host: DeliveryHost?, to owner: T) {}
+@inline(__always) private func deliveryOwner<T: AnyObject>(_ owner: T) -> AnyObject { owner }
 
 /// Coordinates cancellation from `DeliveryHost.close()` into any active `BoundedDeliveryFetcher`.
 private final class DeliveryCancelGate: @unchecked Sendable {
@@ -481,16 +481,16 @@ public final class DeliveryHost: @unchecked Sendable {
   /// The host `owner` holds for its session. It hangs off the owner (a session's view), so an
   /// app that never attaches one stores nothing for it.
   public static func attached(to owner: AnyObject) -> DeliveryHost? {
-    objc_getAssociatedObject(owner, key) as? DeliveryHost
+    objc_getAssociatedObject(deliveryOwner(owner), key) as? DeliveryHost
   }
 
   public static func attach(_ host: DeliveryHost?, to owner: AnyObject) {
-    if let previous = attached(to: owner), previous !== host {
+    let storage = deliveryOwner(owner)
+    if let previous = objc_getAssociatedObject(storage, key) as? DeliveryHost, previous !== host {
       let id = ObjectIdentifier(owner)
       previous.queue.async { [weak previous] in previous?.observers[id] = nil }
     }
-    attachPictureLoader(host, to: owner)
-    objc_setAssociatedObject(owner, key, host, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    objc_setAssociatedObject(storage, key, host, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
 
   /// Closes the host `owner` holds and detaches it.

@@ -336,7 +336,8 @@ fn signed_pictures_need_a_reader_and_keep_their_vectors() {
   view:
     column:
       image "./assets/mark.png" alt=""
-      image "./assets/icon.svg" alt=""
+      image "./assets//icon.svg" alt=""
+      image "assets/./cover" alt=""
       svg width=24 height=24 viewBox="0 0 24 24":
         path d="M5 12h14"
 "#,
@@ -345,7 +346,11 @@ fn signed_pictures_need_a_reader_and_keep_their_vectors() {
     let mut old = update.linked_capabilities.clone();
     assert!(old.remove(capability));
     assert!(stage(&old, &plan, update.linked_capabilities.clone()).contains(capability));
-    for path in ["assets/mark.png", "ExactImages/assets/icon.svg.3x.png"] {
+    for path in [
+        "assets/mark.png",
+        "assets/cover",
+        "ExactImages/assets/icon.svg.3x.png",
+    ] {
         update.assets.insert(path.into(), blob(b"image"));
         check_ios_update(None, &plan, &update).unwrap();
         update.linked_capabilities.remove(capability);
@@ -417,6 +422,13 @@ fn signed_pictures_select_only_page_assets() {
         let (plan, mut update) = drawing(&format!("component App:\n  view:\n    {node}\n"));
         let selected = update.linked_capabilities.remove(PICTURES);
         assert_eq!(selected, needed, "{node}");
+        update
+            .assets
+            .insert("assets/other.png".into(), blob(b"icon"));
+        update
+            .assets
+            .insert("ExactImages/assets/other.svg.png".into(), blob(b"icon"));
+        check_ios_update(Some(&plan), &plan, &update).unwrap();
         for delivery in [
             swift_hooks::DeliveryHooks::View,
             swift_hooks::DeliveryHooks::None,

@@ -259,7 +259,11 @@ pub(super) fn release_pictures(
 }
 
 fn named_picture(source: &str, update: Option<&exact_delivery::BundleManifest>) -> bool {
-    let path = source.trim_start_matches("./");
+    let relative = source.trim_start_matches("./");
+    let normalized: PathBuf = Path::new(relative).components().collect();
+    let Some(path) = normalized.to_str() else {
+        return false;
+    };
     if !path.starts_with("assets/") || !exact_plan::is_portable_asset_path(path) {
         return false;
     }
@@ -280,7 +284,7 @@ fn picture_file(name: &str) -> bool {
     }
     const FORMATS: &[&str] = &[
         "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "avif", "bmp", "tif", "tiff", "ico",
-        "svg",
+        "svg", "jp2", "apng",
     ];
     name.starts_with("assets/")
         && name.rsplit_once('.').is_some_and(|(_, ext)| {

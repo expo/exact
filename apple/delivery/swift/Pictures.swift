@@ -1,15 +1,17 @@
-func attachPictureLoader(_ host: DeliveryHost?, to owner: AnyObject) {
-  guard let view = owner as? SessionView else { return }
-  MainActor.assumeIsolated { DeliveryHost.attach(host, to: view.imageLoader) }
+// The view and its loader share the same delivery host association.
+func deliveryOwner(_ owner: AnyObject) -> AnyObject {
+  guard let view = owner as? SessionView else { return owner }
+  return MainActor.assumeIsolated { view.imageLoader }
 }
 
-func releasePictureReader(_ loader: ImageLoader, _ name: String) -> (() throws -> (Data, CGFloat)?)?
-{
-  var name = name
-  while name.hasPrefix("./") { name.removeFirst(2) }
-  guard name.hasPrefix("assets/"), !name.split(separator: "/").contains(".."),
+func releasePictureReader(_ loader: ImageLoader, _ source: String) -> (
+  () throws -> (Data, CGFloat)?
+)? {
+  let parts = (source as NSString).pathComponents.filter { $0 != "." }
+  guard parts.first == "assets", parts.count > 1, !parts.contains(".."),
     let host = DeliveryHost.attached(to: loader)
   else { return nil }
+  let name = parts.joined(separator: "/")
   return {
     if name.suffix(4).lowercased() == ".svg" {
       for (suffix, scale) in [(".3x.png", 3), (".png", 1)] {
