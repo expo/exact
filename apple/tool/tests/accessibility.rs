@@ -2,6 +2,8 @@
 //! equal a hand-built UIKit screen of the same content before and after each state change.
 #[path = "accessibility/banner.rs"]
 mod banner;
+#[path = "accessibility/combobox.rs"]
+mod combobox;
 #[path = "accessibility/duplicate.rs"]
 mod duplicate;
 #[path = "hourly/mod.rs"]

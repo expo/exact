@@ -1081,6 +1081,14 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                             }))
                 }
                 Role::Spinbutton if hosts_spinbutton(plan, &node) => true,
+                Role::Combobox if node.node_type == NodeType::TextInput as u8 => {
+                    !exact_core_plan::vertical_input(plan, &node)
+                        && last_prop(plan, &node, PropId::SemanticTag).is_none_or(|b| {
+                            selection::literal_string(plan, b.expr) != Some("textarea")
+                        })
+                        && last_prop(plan, &node, PropId::Type)
+                            .is_none_or(|b| selection::literal_string(plan, b.expr) == Some("text"))
+                }
                 Role::Combobox | Role::Slider | Role::Spinbutton => native_role == Some(role),
                 Role::Menu | Role::Menuitem | Role::Menuitemradio | Role::Menuitemcheckbox => {
                     role.presented(Host::Uikit) && popovers.menus.contains(&node_id)
@@ -1111,6 +1119,12 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                                 key,
                                 "UIKit needs a container for `role=\"toolbar\"`.".into(),
                                 "Put the role on a row or column and the press action on each button. Omit `toolbarPlacement` in the page or use `bottom` for the native bar.",
+                            );
+                        } else if role == Role::Combobox {
+                            refuse(
+                                key,
+                                r#"UIKit needs a text field for `role="combobox"`."#.into(),
+                                r#"Put role="combobox" on a single-line input with type="text" or no type."#,
                             );
                         } else if role == Role::Row {
                             refuse(
