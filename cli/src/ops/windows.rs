@@ -484,7 +484,10 @@ fn screen_capture_test_provider(
         exact_module_schema::local::install::check_display_fixture(&schema)?;
         let module = dir.join("modules/screen-capture");
         let files = exact_module_schema::local::install::files("screen-capture")?;
-        for (name, text) in files {
+        for (name, mut text) in files {
+            if name == "windows/Cargo.toml" {
+                text.push_str("\nserde_json = \"1\"\n");
+            }
             let path = module.join(&name);
             fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
             let contents = if name == "windows/capture.rs" {
