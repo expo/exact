@@ -182,6 +182,7 @@ final class Snapshot {
 
 @MainActor
 final class SessionView: UIView, UINavigationControllerDelegate {
+  func accessibleContent(_ id: UInt32?, forAutomation: Bool, inside: Bool) -> [Any] { [] }
   var snapshot: Snapshot?
   enum Input { case contextmenu }
   var aimed: UInt32?
