@@ -1310,7 +1310,7 @@ internal class NioLibrarySocketsPool(
                         return
                     }
                     if (fin) {
-                        if (opcode == OP_TEXT && validateUtf8Strict(payload) == null) {
+                        if (opcode == OP_TEXT && !validWsText(payload)) {
                             protocolCloseAndFail(conn, 1007, "invalid UTF-8 in WebSocket text frame")
                             return
                         }
@@ -1340,7 +1340,7 @@ internal class NioLibrarySocketsPool(
                         conn.fragOpcode = -1
                         val full = conn.fragOut.toByteArray()
                         conn.fragOut = ByteArrayOutputStream()
-                        if (startOp == OP_TEXT && validateUtf8Strict(full) == null) {
+                        if (startOp == OP_TEXT && !validWsText(full)) {
                             protocolCloseAndFail(conn, 1007, "invalid UTF-8 in fragmented WebSocket text frame")
                             return
                         }
