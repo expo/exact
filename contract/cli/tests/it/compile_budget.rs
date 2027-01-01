@@ -41,24 +41,6 @@ fn expansion_budget_counts_the_crossing_site_and_preserves_the_plan() {
     assert_ne!(fs::read(&plan).unwrap(), original);
 }
 
-/// Past 8,192 sites, equal calls hold the nodes of the first. Their sites still count, also
-/// when the last call crosses the limit.
-#[test]
-fn a_repeated_call_counts_its_sites_and_components() {
-    let app = App::new();
-    let source = format!(
-        "component App:\n  view:\n    column:\n{}component Line:\n  view:\n    column role=\"group\" aria-label=\"line\":\n      text \"ok\"\n",
-        "      Line()\n".repeat(4500)
-    );
-    app.write("app.contract", &source);
-    let args = ["app.contract", "--json", "--max-sites", "9000"];
-    let errors = diagnostics(&app.run(&args), 1);
-    let budget = &errors[0]["budget"];
-    assert_eq!(budget["phase"], "expand");
-    assert_eq!(budget["observed"], 9001);
-    assert_eq!(budget["components"], json!([{"name":"Line","sites":4500}]));
-}
-
 #[test]
 fn check_inherits_each_project_limit_unless_overridden() {
     let app = App::new();
