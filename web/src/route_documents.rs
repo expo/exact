@@ -57,6 +57,8 @@ pub(crate) fn drops_documents(
         && standalone
         && !snapshot
         && !census.edit_only
+        // The request renderer compares its first HTML with the published documents.
+        && census.prepare_requests.is_none()
         && !plan.facts.route_options.client_shell
         && !plan.facts.replies.enabled()
         && !(census.sdui_document || census.split_regions || census.tx_split)
@@ -1061,7 +1063,10 @@ pub(crate) fn threads(
         .unwrap_or(available);
     // Each worker holds what it found out about the whole plan, and the plan of a check can be
     // several times the published one.
-    let available = if shared.drops_documents && plan.nodes.len() > build_prepare::LARGE_PLAN {
+    let large = plan.nodes.len() > build_prepare::LARGE_PLAN;
+    #[cfg(test)]
+    let large = large || census.publication_work.large_plan;
+    let available = if shared.drops_documents && large {
         available.min(4)
     } else {
         available

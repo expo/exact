@@ -40,6 +40,7 @@ pub(crate) struct ActivationInput {
 }
 
 /// Complete output written by `resource::script` onto `Page` and `Census`.
+#[derive(Default)]
 struct ActivationOutput {
     activation: Arc<String>,
     activation_view: Option<Range<usize>>,
@@ -190,7 +191,11 @@ impl SharedActivationCache {
     /// Release cached activation payloads once all route projections have completed,
     /// before `cache_session` / `tx_lazy` / `region_tx` allocate their own copies.
     pub(crate) fn clear_entries(&self) {
-        self.lock().entries.clear();
+        let mut cache = self.lock();
+        cache.entries.clear();
+        if let Some(bounded) = &mut cache.bounded {
+            *bounded = Default::default();
+        }
     }
 
     /// The output for `key`, or the right to compute it.

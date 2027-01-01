@@ -220,3 +220,22 @@ component Both(loading: bool, press: action):
         assert_eq!(found.len(), 3, "development {development}: {found:?}");
     }
 }
+
+/// Each worker holds what it found out about the whole plan, so a check of a large plan starts at
+/// most four. Publishing it, or checking a small one, starts as many as it may.
+#[test]
+fn a_check_of_a_large_plan_starts_at_most_four_workers() {
+    let (_temp, mut request) = fixture(&site(32, false));
+    request.development = true;
+    let workers = [(true, true), (true, false), (false, true)].map(|(check_only, large)| {
+        let mut census = crate::census::Census::default();
+        census.check_only = check_only;
+        let work = std::rc::Rc::get_mut(&mut census.publication_work).unwrap();
+        work.available_threads = Some(8);
+        work.large_plan = large;
+        crate::prepare_recorded(&request, &mut census).unwrap();
+        let threads = census.publication_work.projection_threads.borrow();
+        threads.len()
+    });
+    assert_eq!(workers, [4, 8, 8]);
+}
