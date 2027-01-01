@@ -1,7 +1,7 @@
 tool_build = "cargo build --locked -p exact-cli --bin exact"
-check = "env EXACT_REQUIRE_ALL_LANGS=1 cargo test -p exact-android --test phone_check_emulator -- --ignored --exact compiled_apps_with_delivery_device_and_collection --nocapture"
+check = "env EXACT_REQUIRE_ALL_LANGS=1 cargo test -p exact-android --test phone_check_emulator -- --ignored --test-threads=1 compiled_apps_ --nocapture"
 
-builds = "Build the Swift and Kotlin releases on a fresh Android emulator."
+builds = "Build release APKs and run the compiled sources on fresh Android emulators."
 exclusive = ["android-emulator", "build-directory", "build:android-tool-apk"]
 
 gate = false

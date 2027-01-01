@@ -1006,6 +1006,10 @@ fn three_listeners_hear_the_down_before_the_button() {
 
 #[path = "../../../app-library/fixtures/combined/cases.rs"]
 mod combined;
+#[path = "../../../app-library/fixtures/combined/pixel.rs"]
+mod pixel;
+#[path = "../../../app-library/fixtures/combined/updates.rs"]
+mod updates;
 
 #[test]
 #[ignore = "builds signed-update APKs and a Kotlin collection and runs them on a fresh emulator"]
@@ -1017,6 +1021,8 @@ fn compiled_apps_with_delivery_device_and_collection() {
         ("collection", "kt", "note:tea"),
         ("delivery", "kt", "kotlin:android:1:10"),
         ("delivery", "swift", "swift:android:1:10"),
+        ("actor", "kt", "kotlin:android:1:10"),
+        ("actor", "swift", "swift:android:1:10"),
         ("query", "kt", "kotlin:android:1:42"),
         ("query", "swift", "swift:android:1:42"),
     ] {
@@ -1026,39 +1032,111 @@ fn compiled_apps_with_delivery_device_and_collection() {
             combined::collection(&app, ext);
             "dev.exact.suite.collections"
         } else {
-            if name == "query" {
-                combined::query(&app, ext);
-            } else {
-                combined::score(&app, ext, Some("android-arm64"));
+            match name {
+                "query" => combined::query(&app, ext),
+                "actor" => {
+                    combined::score(&app, ext, None);
+                    fs::write(app.join("app.ts"), ACTOR).unwrap();
+                }
+                _ => updates::prepare(&app, ext, "android-arm64"),
             }
             "dev.exact.combined"
         };
         let out = work.path().join(format!("out-{}", apps.len()));
         build_release(&root, &app, &out);
         let apk = out.join("app.apk");
-        if app.join("delivery.json").exists() {
-            let delivery = Command::new("unzip")
-                .arg("-p")
+        if name == "delivery" {
+            let resources = out.join("unpacked/assets");
+            let unpack = Command::new("unzip")
+                .arg("-q")
                 .arg(&apk)
-                .arg("assets/delivery.json")
-                .output()
+                .args(["assets/*", "-d"])
+                .arg(out.join("unpacked"))
+                .status()
                 .unwrap();
-            assert!(delivery.status.success());
-            assert!(String::from_utf8(delivery.stdout)
-                .unwrap()
-                .contains("host.android.v1.app-code#"));
+            assert!(unpack.success());
+            updates::check(
+                &app,
+                ext,
+                &resources,
+                "app.plan",
+                exact_delivery::ANDROID_APP_CODE,
+            );
         }
-        apps.push((apk, id, expected));
+        apps.push((apk, id, expected, name));
     }
 
+    drive_apps(apps);
+}
+
+#[test]
+#[ignore = "runs an actor beside Rust, C, C++, Zig and Laser S in a release APK"]
+fn compiled_apps_share_an_android_actor() {
+    let root = repo_root();
+    let work = tempfile::tempdir().unwrap();
+    let app = work.path().join("app");
+    fs::create_dir(&app).unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.combined","name":"Combined"},
+            "dataActor":{"scope":"session-reset","sources":["nextScore"]}}"#,
+    )
+    .unwrap();
+    fs::write(app.join("app.ts"), ACTOR).unwrap();
+    let suite = root.join("app-library/suite/resource");
+    for ext in ["rs", "c", "cpp", "zig", "lsr"] {
+        let file = format!("app.{ext}");
+        let source = fs::read_to_string(suite.join(&file)).unwrap();
+        fs::write(
+            app.join(file),
+            source.replace("greet", &format!("greet{ext}")),
+        )
+        .unwrap();
+    }
+    fs::write(
+        app.join("app.contract"),
+        r#"component App:
+  state step = 1
+  resource score = nextScore(step) as shape number
+  resource rs = greetrs("rs") as shape string
+  resource c = greetc("c") as shape string
+  resource cpp = greetcpp("cpp") as shape string
+  resource zig = greetzig("zig") as shape string
+  resource lsr = greetlsr("lsr") as shape string
+  action bump:
+    step = step + 1
+  view:
+    column padding=24 gap=12:
+      text `${rs} ${c} ${cpp} ${zig} ${lsr}:${step}:${score}` testId="status"
+      button "Bump" press=bump testId="bump"
+"#,
+    )
+    .unwrap();
+    let out = work.path().join("out");
+    build_release(&root, &app, &out);
+    drive_apps(vec![(
+        out.join("app.apk"),
+        "dev.exact.combined",
+        "hello:rs hello:c hello:cpp hello:zig hello:lsr:1:10",
+        "actor",
+    )]);
+}
+
+// An Android actor can share the screen with compiled sources but cannot import exact:app.
+const ACTOR: &str =
+    "let total = 0\nexport function nextScore(n: number): number { return total += n * 10 }";
+
+fn drive_apps(apps: Vec<(PathBuf, &str, &str, &str)>) {
     let emu = OwnedEmulator::boot_fresh();
     let serial = &emu.serial;
-    for (apk, id, expected) in apps {
+    for (apk, id, expected, name) in apps {
         let (ok, out, err) = adb(serial, &["install", apk.to_str().unwrap()]);
         assert!(ok, "{out} {err}");
         let activity = format!("{id}/exact.android.ExactActivity");
         let (ok, out, err) = adb(serial, &["shell", "am", "start", "-W", "-n", &activity]);
         assert!(ok, "{out} {err}");
+        let mut expected = expected.to_owned();
+        let mut pressed = false;
         let deadline = Instant::now() + Duration::from_secs(45);
         loop {
             let nodes = dump_tree(serial);
@@ -1066,6 +1144,32 @@ fn compiled_apps_with_delivery_device_and_collection() {
                 .iter()
                 .any(|n| n.text == expected || n.content_desc == expected)
             {
+                if name == "query" {
+                    let (ok, views, err) = adb(serial, &["shell", "dumpsys", "activity", "top"]);
+                    assert!(ok, "{err}");
+                    let canvas = views.split("ACTIVITY ").any(|section| {
+                        section.starts_with(&activity)
+                            && section.contains("android.view.TextureView{")
+                    });
+                    let capture = Command::new(adb_bin())
+                        .args(["-s", serial, "exec-out", "screencap", "-p"])
+                        .output()
+                        .unwrap();
+                    assert!(capture.status.success());
+                    if !canvas || !pixel::blue_surface(&capture.stdout) {
+                        assert!(
+                            Instant::now() < deadline,
+                            "missing shader in {activity}, TextureView present: {canvas}"
+                        );
+                        continue;
+                    }
+                }
+                if name == "actor" && !pressed {
+                    tap_button(serial, "bump", "Bump");
+                    pressed = true;
+                    expected = expected.replace(":1:10", ":2:30");
+                    continue;
+                }
                 break;
             }
             assert!(Instant::now() < deadline, "{expected}: {nodes:?}");
