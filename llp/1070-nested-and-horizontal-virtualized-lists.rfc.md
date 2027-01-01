@@ -66,9 +66,12 @@ saved offset from the maximum travel.
 
 A keyed reveal takes its edge from `inline`, whose default is `nearest`. `block`
 names the edge of a vertical list. A reveal keeps clear the scroll padding of the list and
-the scroll margin of the item. On native hosts and in the test runner a key names the
-box that the window puts around an item, and the margin is read from the item inside it.
-On the web, a reveal first builds the item and
+the scroll margin of the item. On either axis, align the item's border box.
+Ordinary margins affect the distance between items. They add no clearance.
+On native hosts and in the test runner a key names a wrapper, so subtract
+the distance from each wrapper edge to the item from that edge's scroll margin.
+On the web a vertical list uses the mounted item's bounds once it reaches the
+estimated row. A strip first builds the item and
 puts it in its measured place. Then it calls the item's own `scrollIntoView` with
 the arguments that the app gave, so scroll padding, scroll margins and the
 scrollers around the strip count as for any element.

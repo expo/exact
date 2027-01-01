@@ -15,7 +15,7 @@ ${cases.map(([block], i) => `  action to${block}:
     column width=300:
       list id="rows" testId="rows" virtualized=true listStyle="none" height=200 scroll-padding-top=30 scroll-padding-bottom=10 ${row}:
         for n in range(1000) key=n:
-          text \`Row \${n}\` testId=\`row-\${n}\` height=40
+          text \`Row \${n}\` testId=\`row-\${n}\` height=40 ${behavior === 'smooth' ? 'scroll-margin-top=5 scroll-margin-bottom=3' : ''}
 ${[...cases.map(([block]) => 'to' + block), 'offset'].map(name => `      button "${name}" press=${name}\n`).join('')}`;
 
 const place = (page, row) => page.evaluate(row => {
@@ -28,14 +28,15 @@ for (const [kind, row, behavior] of [['fixed rows', 'estimated-item-height=40', 
   published(`a keyed reveal keeps scroll-padding clear: ${kind}`, `padding-${kind.replaceAll(' ', '-')}`, page(row, behavior), '/', async page => {
     for (const [i, [block, top]] of cases.entries()) {
       await page.getByRole('button', {name: `to${block}`}).click();
+      const wanted = behavior === 'smooth' ? [35, 147, 91, 147][i] : top;
       let at, last;
       // A smooth scroll passes near the place before it rests there.
-      for (let tries = 0; tries < 60 && !(at === last && Math.abs(at - top) < 1); tries++) {
+      for (let tries = 0; tries < 60 && !(at === last && Math.abs(at - wanted) < 1); tries++) {
         await page.waitForTimeout(50);
         last = at;
         at = await place(page, 300 + i * 150);
       }
-      expect(Math.round(at), block).toBe(top);
+      expect(Math.round(at), block).toBe(wanted);
     }
     // An offset counts from the row itself.
     await page.getByRole('button', {name: 'offset'}).click();

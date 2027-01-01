@@ -607,7 +607,7 @@ fn admit(
         glides: fixed.is_none()
             && (crate::commands::selected(plan).smooth_seek
                 || crate::commands::selected(plan).seek && scrolls_smoothly(plan)),
-        goals: across && crate::commands::selected(plan).seek,
+        goals: crate::commands::selected(plan).seek,
         padded,
         keep,
         estimate,
