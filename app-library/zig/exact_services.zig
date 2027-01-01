@@ -1087,24 +1087,39 @@ pub const platform = struct {
     pub const MainRunCb = *const fn (?*anyopaque, *const PlatformHandles) void;
 
     const MainSlot = struct {
+        const running: u8 = 1;
+        const dropped: u8 = 2;
+
         refs: std.atomic.Value(usize),
+        state: std.atomic.Value(u8),
         run: MainRunCb,
         on_done: SvcCb,
         on_drop: ?exact.DropCb,
         ctx: ?*anyopaque,
 
         fn release(self: *MainSlot) void {
-            if (self.refs.fetchSub(1, .acq_rel) == 1) {
-                const on_drop = self.on_drop;
-                const ctx = self.ctx;
-                exact.allocator.destroy(self);
-                if (on_drop) |f| f(ctx);
-            }
+            if (self.refs.fetchSub(1, .acq_rel) == 1) exact.allocator.destroy(self);
         }
 
         fn cRun(ud: ?*anyopaque, h: ?*const PlatformHandles) callconv(.c) void {
             const self: *MainSlot = @ptrCast(@alignCast(ud orelse return));
-            if (h) |handles| self.run(self.ctx, handles);
+            if (h) |handles| {
+                if (self.state.fetchOr(running, .acq_rel) & dropped == 0) {
+                    self.run(self.ctx, handles);
+                    if (self.state.fetchAnd(~running, .acq_rel) & dropped != 0) self.callDrop();
+                }
+            }
+            self.release();
+        }
+
+        fn callDrop(self: *MainSlot) void {
+            if (self.on_drop) |f| f(self.ctx);
+        }
+
+        fn cDropOp(ud: ?*anyopaque) callconv(.c) void {
+            const self: *MainSlot = @ptrCast(@alignCast(ud orelse return));
+            // While `run` uses the context on the main thread, that thread drops it afterwards.
+            if (self.state.fetchOr(dropped, .acq_rel) & running == 0) self.callDrop();
             self.release();
         }
 
@@ -1131,6 +1146,9 @@ pub const platform = struct {
         }
     };
 
+    /// Calls `run` on the host's main thread, then exactly one of `on_done` (on the turn thread)
+    /// and `on_drop`. When the call ends while `run` is running, `on_drop` follows `run` on the
+    /// main thread, so it may use `ctx` only.
     pub fn mainThread(
         call: *exact.Call,
         ctx: ?*anyopaque,
@@ -1141,6 +1159,7 @@ pub const platform = struct {
         const s = exact.allocator.create(MainSlot) catch @trap();
         s.* = .{
             .refs = std.atomic.Value(usize).init(2),
+            .state = std.atomic.Value(u8).init(0),
             .run = run,
             .on_done = on_done,
             .on_drop = on_drop,
@@ -1152,7 +1171,7 @@ pub const platform = struct {
             MainSlot.cDropCtx,
             s,
             MainSlot.cDone,
-            MainSlot.cDropCtx,
+            MainSlot.cDropOp,
             s,
         );
     }

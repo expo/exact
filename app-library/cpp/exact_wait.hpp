@@ -113,8 +113,15 @@ struct WaitList {
         return nullptr;
     }
 
+    /* The waiter's frame is about to be destroyed with its call or the library. */
+    static bool ending(const WaitNode *n) noexcept {
+        const PromiseBase *p = n->parent;
+        return p && p->rt
+            && (p->rt->closing || (p->rt->dropping && p->rt->dropping_call == p->call_id));
+    }
+
     static void resume_ok(WaitNode *n) {
-        if (!n) return;
+        if (!n || ending(n)) return;
         auto h = n->coro;
         n->coro = nullptr;
         n->parent = nullptr;
@@ -122,7 +129,7 @@ struct WaitList {
     }
 
     static void resume_err(WaitNode *n, const Error &err) {
-        if (!n) return;
+        if (!n || ending(n)) return;
         auto h = n->coro;
         auto *p = n->parent;
         bool unwrap = n->unwrap_error;
@@ -252,12 +259,17 @@ struct SvcSlot {
     PromiseBase *parent = nullptr;
     std::coroutine_handle<> caller{};
     std::optional<Result<SvcReply>> *outcome = nullptr;
+    exact_runtime *rt = nullptr;
     void release() noexcept { if (--refs == 0) delete this; }
 };
 
 inline void svc_on_reply_(exact_call *, const exact_svc_reply *r, void *ud) {
     auto *slot = static_cast<SvcSlot *>(ud);
-    if (!slot->active) { slot->release(); return; }
+    if (!slot->active) {
+        exact_svc_give_back_(slot->rt, r);
+        slot->release();
+        return;
+    }
     slot->active = false;
     PromiseBase *parent = slot->parent;
     auto caller = slot->caller;
@@ -318,7 +330,7 @@ template <class StartFn> struct SvcAwaitable {
     }
     bool await_ready() const noexcept { return false; }
     std::coroutine_handle<> await_suspend(std::coroutine_handle<> h, PromiseBase *p) {
-        slot = new SvcSlot{ 2, true, unwrap_error, p, h, &outcome };
+        slot = new SvcSlot{ 2, true, unwrap_error, p, h, &outcome, p->rt };
         exact_call scratch{};
         exact_call *call = resolve_call(p->rt, p->call_id, &scratch);
         start(call, &svc_on_reply_, &svc_on_drop_, slot);

@@ -16,6 +16,7 @@ const MainCtx = struct {
 
     fn onDone(call: *exact.Call, rep: exact.SvcReply, ud: ?*anyopaque) void {
         const self: *MainCtx = @ptrCast(@alignCast(ud orelse return));
+        defer exact.allocator.destroy(self);
         if (!rep.ok) {
             call.fail("E_UNSUPPORTED", "platform main_thread failed");
             return;

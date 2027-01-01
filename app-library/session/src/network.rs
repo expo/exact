@@ -272,8 +272,11 @@ impl Services for Network {
         ) {
             Ok(exchange) => exchange.with_tag(token.call_id()),
             Err(why) => {
-                let (_, msg) = format_error(&url, why);
-                self.0.replies.give(token, Err(msg));
+                let (kind, reason) = format_error(&url, why);
+                let kind = kind as u8;
+                self.0
+                    .replies
+                    .give(token, Err(ReplyFailure { kind, reason }));
                 return;
             }
         };
@@ -585,7 +588,7 @@ impl Shared {
                 mode: DeliveryMode,
                 hop_url: String,
             },
-            GiveReply(Token, Result<Reply, String>),
+            GiveReply(Token, Result<Reply, ReplyFailure>),
             PushHttp(Token, HttpStreamEvent),
             PushHttpTwo(Token, HttpStreamEvent, HttpStreamEvent),
             FailAndCancel {
@@ -807,7 +810,8 @@ impl Shared {
                     };
                     let (kind, reason) = removed.exchange.fail_hop(&removed.admitted, error);
                     if matches!(removed.mode, DeliveryMode::Buffered { .. }) {
-                        Action::GiveReply(removed.token, Err(reason))
+                        let kind = kind as u8;
+                        Action::GiveReply(removed.token, Err(ReplyFailure { kind, reason }))
                     } else {
                         Action::PushHttp(
                             removed.token,
@@ -906,7 +910,8 @@ impl Shared {
             } => {
                 cancel.cancel(hop_id);
                 if buffered {
-                    self.replies.give(token, Err(reason));
+                    let kind = kind as u8;
+                    self.replies.give(token, Err(ReplyFailure { kind, reason }));
                 } else {
                     self.replies.push_http(
                         token,
@@ -922,7 +927,8 @@ impl Shared {
 
     fn deliver_error(&self, token: Token, mode: &DeliveryMode, kind: NetErrorKind, reason: String) {
         if matches!(mode, DeliveryMode::Buffered { .. }) {
-            self.replies.give(token, Err(reason));
+            let kind = kind as u8;
+            self.replies.give(token, Err(ReplyFailure { kind, reason }));
         } else {
             self.replies.push_http(
                 token,

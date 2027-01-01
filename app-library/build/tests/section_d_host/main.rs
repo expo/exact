@@ -7,9 +7,9 @@ use exact_library_abi as abi;
 use exact_library_build::{host_target, ContractPlans, CrateType, Language, Package};
 use exact_library_carrier::{
     BgReply, Carrier, ClockSample, FileChangeEvent, FileReply, HttpBodySpec, HttpStreamEvent,
-    Library, LifeEvent, PackageReply, Replies, Request, SecretReply, ServiceOp, ServiceReply,
-    Services, StreamEvent, StreamSample, Table, Token, TransferEventWire, TransferReply,
-    WsEventWire,
+    Library, LifeEvent, PackageReply, Replies, ReplyFailure, Request, SecretReply, ServiceOp,
+    ServiceReply, Services, StreamEvent, StreamSample, Table, Token, TransferEventWire,
+    TransferReply, WsEventWire,
 };
 use exact_plan::Value;
 use std::{
@@ -46,6 +46,9 @@ fn build_plans() -> ContractPlans {
         "probeStream",
         "probeRefresh",
         "probePlatform",
+        "probeMainStop",
+        "probeDropStop",
+        "probeSendKind",
         "probePackage",
     ] {
         b.source(name, &[], string);
@@ -150,7 +153,10 @@ struct MockHost {
 }
 
 impl Services for MockHost {
-    fn send(&mut self, _: Token, _: Request) {}
+    fn send(&mut self, token: Token, _: Request) {
+        let (kind, reason) = (abi::net_error_kind::TIMEOUT, "too slow".to_owned());
+        self.replies.give(token, Err(ReplyFailure { kind, reason }));
+    }
     fn stop(&mut self, _: Token) {}
     fn close_opening(&mut self, _: u64) {}
     fn clock(&mut self) -> Option<ClockSample> {
@@ -158,6 +164,7 @@ impl Services for MockHost {
     }
     fn service(&mut self, op: ServiceOp) {
         match op {
+            ServiceOp::TimerSet { delay, .. } if delay >= Duration::from_secs(3600) => {}
             ServiceOp::TimerSet {
                 opening, timer_id, ..
             } => {
@@ -656,11 +663,27 @@ fn run_all_section_d_probes(lang: Language) {
         "{lang:?} probeRefresh"
     );
 
+    // A main-thread function that stops ends only its own request (Zig cannot catch a panic, so
+    // it checks that `on_done` is not followed by `on_drop`)
+    for _ in 0..2 {
+        assert_eq!(
+            ask_str(&carrier, "probeMainStop"),
+            "main:stopped",
+            "{lang:?} probeMainStop"
+        );
+    }
+
     // 9. platform main_thread on another OS thread with all 11 PlatformHandles fields
     assert_eq!(
         ask_str(&carrier, "probePlatform"),
         "plat:2617",
         "{lang:?} probePlatform"
+    );
+
+    assert_eq!(
+        ask_str(&carrier, "probeSendKind"),
+        "send:1:too slow",
+        "{lang:?} probeSendKind"
     );
 
     // 10. Raw package call + resolve_bytes
@@ -670,6 +693,13 @@ fn run_all_section_d_probes(lang: Language) {
         "{lang:?} probePackage"
     );
 
+    // `on_drop` of this call stops while the library closes
+    carrier.ask(
+        "probeDropStop",
+        Value::list(vec![]).to_bytes(),
+        vec![],
+        |_| {},
+    );
     carrier.close();
 
     // Verify all host-side wire assertions!

@@ -210,6 +210,7 @@ extern fn exact_lsr_reply_header_len(rep: u64, name: u8[]) -> u32
 extern fn exact_lsr_reply_header_copy(rep: u64, name: u8[], edit dst: u8[])
 extern fn exact_lsr_reply_error_len(rep: u64) -> u32
 extern fn exact_lsr_reply_error_copy(rep: u64, edit dst: u8[])
+extern fn exact_lsr_reply_error_kind(rep: u64) -> u32
 
 extern fn exact_lsr_table_open(table_h: u64, schema_id: u64, stride: u32, need_null_mask: bool) -> u32
 extern fn exact_lsr_table_retain(table_h: u64) -> u64
@@ -344,6 +345,9 @@ fn reply_error(rep: HttpReply) -> u8[+]:
 		out.add_many(n, 0)
 		exact_lsr_reply_error_copy(rep.handle, edit out[0..<n])
 	return out
+
+fn reply_error_kind(rep: HttpReply) -> u32:
+	return exact_lsr_reply_error_kind(rep.handle)
 
 fn slab_str(view_h: u64, row: u32, stride: u32, offset: u32) -> u8[+]:
 	let n = exact_lsr_slab_str_len(view_h, row, stride, offset)

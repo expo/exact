@@ -23,7 +23,13 @@ typedef struct {
     uint64_t task_id; /* populated for EXACT_LIFE_TASK_RESULT */
     bool has_remaining_ms;
     double remaining_ms;
+    uint8_t grant; /* internal: `EXACT_GRANT_*_` */
 } exact_svc_reply;
+
+/* What a successful reply hands over. Exact's kits give it back when nobody waits any more. */
+#define EXACT_GRANT_TASK_ 1u
+#define EXACT_GRANT_WATCH_ 2u
+#define EXACT_GRANT_PICKED_ 3u
 
 typedef struct {
     bool ok;
@@ -46,6 +52,15 @@ typedef void (*exact_stream_demand_cb)(exact_call *call, uint32_t credits, void 
 typedef void (*exact_wake_cb)(exact_runtime *rt, void *userdata);
 typedef exact_shared_ exact_refresher;
 
+/* ChaCha20 generator seeded with the 256 bits of `EXACT_CLOCK`, the same as in `app.rs`. */
+typedef struct {
+    uint32_t key[8];
+    uint64_t counter;
+    uint8_t buf[64];
+    size_t pos;
+    bool seeded;
+} exact_rng_;
+
 typedef struct exact_svc_timer_ {
     uint64_t call_id;
     uint64_t timer_id;
@@ -57,6 +72,7 @@ typedef struct exact_svc_timer_ {
 
 typedef struct exact_svc_op_ {
     uint8_t event_kind;
+    uint8_t grant;
     uint64_t call_id;
     uint64_t req_id;
     exact_svc_cb on_reply;
@@ -105,7 +121,7 @@ struct exact_svc_state_ {
     uint64_t next_pkg_sub;
     uint64_t next_wake_sub;
     uint32_t wake_dispatch_depth;
-    uint64_t rng_counter;
+    exact_rng_ rng;
     exact_svc_timer_ *timers;
     exact_svc_op_ *ops;
     exact_pkg_sub_ *pkg_subs;
@@ -155,25 +171,62 @@ static inline uint64_t exact_mono_ns(exact_runtime *rt) {
     return s * 1000000000ULL + ns;
 }
 
+static inline uint32_t exact_rotl32_(uint32_t v, int n) { return (v << n) | (v >> (32 - n)); }
+
+static inline void exact_rng_quarter_(uint32_t *x, int a, int b, int c, int d) {
+    x[a] += x[b]; x[d] = exact_rotl32_(x[d] ^ x[a], 16);
+    x[c] += x[d]; x[b] = exact_rotl32_(x[b] ^ x[c], 12);
+    x[a] += x[b]; x[d] = exact_rotl32_(x[d] ^ x[a], 8);
+    x[c] += x[d]; x[b] = exact_rotl32_(x[b] ^ x[c], 7);
+}
+
+static inline void exact_rng_reseed_(exact_rng_ *g, const uint32_t entropy[8]) {
+    for (int i = 0; i < 8; i++) g->key[i] = exact_rotl32_(g->key[i], 7) ^ entropy[i];
+    g->counter++;
+    g->pos = sizeof(g->buf);
+    g->seeded = true;
+}
+
+static inline void exact_rng_refill_(exact_rng_ *g) {
+    uint32_t state[16] = { 0x61707865u, 0x3320646eu, 0x79622d32u, 0x6b206574u };
+    for (int i = 0; i < 8; i++) state[4 + i] = g->key[i];
+    state[12] = (uint32_t)g->counter;
+    state[13] = (uint32_t)(g->counter >> 32);
+    state[14] = 0x65786163u;
+    state[15] = 0x7433726eu;
+    g->counter++;
+    uint32_t x[16];
+    memcpy(x, state, sizeof(x));
+    for (int i = 0; i < 10; i++) {
+        exact_rng_quarter_(x, 0, 4, 8, 12);
+        exact_rng_quarter_(x, 1, 5, 9, 13);
+        exact_rng_quarter_(x, 2, 6, 10, 14);
+        exact_rng_quarter_(x, 3, 7, 11, 15);
+        exact_rng_quarter_(x, 0, 5, 10, 15);
+        exact_rng_quarter_(x, 1, 6, 11, 12);
+        exact_rng_quarter_(x, 2, 7, 8, 13);
+        exact_rng_quarter_(x, 3, 4, 9, 14);
+    }
+    for (int i = 0; i < 64; i++) {
+        uint32_t word = x[i / 4] + state[i / 4];
+        g->buf[i] = (uint8_t)(word >> (8 * (i % 4)));
+    }
+    g->pos = 0u;
+}
+
+static inline void exact_rng_fill_(exact_rng_ *g, uint8_t *out, size_t len) {
+    if (!g->seeded) abort(); /* Without a seed anybody could predict the bytes. */
+    for (size_t i = 0u; i < len; i++) {
+        if (g->pos == sizeof(g->buf)) exact_rng_refill_(g);
+        out[i] = g->buf[g->pos++];
+    }
+}
+
+/* Cryptographically secure random bytes, from the system's source (in `exact test`, from a fixed
+ * seed). */
 static inline void exact_random_bytes(exact_runtime *rt, uint8_t *out, size_t len) {
     if (!out || len == 0u) return;
-    struct exact_svc_state_ *svc = exact_svc_ensure_(rt);
-    uint64_t s0 = ((uint64_t)svc->clock.entropy[0] << 32) | svc->clock.entropy[1];
-    uint64_t s1 = ((uint64_t)svc->clock.entropy[2] << 32) | svc->clock.entropy[3];
-    uint64_t s2 = ((uint64_t)svc->clock.entropy[4] << 32) | svc->clock.entropy[5];
-    uint64_t s3 = ((uint64_t)svc->clock.entropy[6] << 32) | svc->clock.entropy[7];
-    uint64_t st = s0 ^ (s1 * 0x9e3779b97f4a7c15ULL) ^ s2 ^ (s3 << 1)
-        ^ (++svc->rng_counter * 0xbf58476d1ce4e5b9ULL);
-    for (size_t i = 0u; i < len; ) {
-        st += 0x9e3779b97f4a7c15ULL;
-        uint64_t z = st;
-        z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
-        z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
-        z ^= (z >> 31);
-        for (int b = 0; b < 8 && i < len; b++, i++) {
-            out[i] = (uint8_t)((z >> (b * 8)) & 0xffu);
-        }
-    }
+    exact_rng_fill_(&exact_svc_ensure_(rt)->rng, out, len);
 }
 
 static inline int exact_life_state(exact_runtime *rt) {
@@ -290,7 +343,8 @@ static inline void exact_life_begin_task(
 ) {
     exact_runtime *rt = call->rt;
     uint64_t req_id = ++rt->next_req;
-    exact_svc_push_op_(rt, EXACT_LIFE_TASK_RESULT, call->id, req_id, on_reply, on_drop, userdata);
+    exact_svc_push_op_(rt, EXACT_LIFE_TASK_RESULT, call->id, req_id, on_reply, on_drop, userdata)
+        ->grant = EXACT_GRANT_TASK_;
     exact_work_item_ *item = (exact_work_item_ *)calloc(1, sizeof(exact_work_item_));
     if (!item) abort();
     item->call_id = call->id;
@@ -322,7 +376,10 @@ static inline void exact_svc_send_view_op_(
 ) {
     exact_runtime *rt = call->rt;
     uint64_t req_id = ++rt->next_req;
-    exact_svc_push_op_(rt, event_kind, call->id, req_id, on_reply, on_drop, userdata);
+    exact_svc_op_ *op = exact_svc_push_op_(
+        rt, event_kind, call->id, req_id, on_reply, on_drop, userdata);
+    if (work_kind == EXACT_FILE && action == EXACT_FILE_WATCH_START) op->grant = EXACT_GRANT_WATCH_;
+    if (work_kind == EXACT_FILE && action == EXACT_FILE_OPEN_PICKED) op->grant = EXACT_GRANT_PICKED_;
     exact_work_item_ *item = (exact_work_item_ *)calloc(1, sizeof(exact_work_item_));
     if (!item) abort();
     item->call_id = call->id;
@@ -350,6 +407,49 @@ static inline void exact_svc_send_view_op_(
         item->tail_len = tail_len;
     }
     exact_work_push_(rt, item);
+}
+
+#if !defined(__wasm__) && !defined(_WIN32)
+/* `close` under a name that no function of an app can clash with. */
+#define EXACT_SYMBOL_TEXT_(s) #s
+#define EXACT_SYMBOL_PREFIX_(p) EXACT_SYMBOL_TEXT_(p)
+EXACT_EXTERN_C_ int exact_fd_close_(int fd)
+    __asm__(EXACT_SYMBOL_PREFIX_(__USER_LABEL_PREFIX__) "close");
+#endif
+
+/* Ends what a reply handed over when its call is gone or stopped waiting. */
+static inline void exact_svc_give_back_(exact_runtime *rt, const exact_svc_reply *rep) {
+    if (!rep->ok || rep->grant == 0u || rt->closing) return;
+    if (rep->grant == EXACT_GRANT_TASK_) {
+        if (rep->task_id != 0u) exact_life_end_task(rt, rep->task_id);
+        return;
+    }
+    exact_val_r r = { rep->meta.data, rep->meta.length, 0 };
+    double id = 0.0;
+    uint32_t fields = 0u;
+    if (rep->grant == EXACT_GRANT_PICKED_ && (!exact_val_r_list(&r, &fields) || fields != 3u)) return;
+    if (!exact_val_r_f64(&r, &id)) return;
+#if !defined(__wasm__) && !defined(_WIN32)
+    bool some = false;
+    double fd = -1.0;
+    if (rep->grant == EXACT_GRANT_PICKED_ && exact_val_r_skip(&r) && exact_val_r_opt_tag(&r, &some)
+        && some && exact_val_r_f64(&r, &fd) && fd >= 0.0) {
+        (void)exact_fd_close_((int)fd);
+    }
+#endif
+    if (id <= 0.0) return;
+    exact_call session;
+    memset(&session, 0, sizeof(session));
+    session.rt = rt;
+    session.id = EXACT_SESSION;
+    exact_buf extra;
+    exact_buf_init(&extra);
+    exact_val_w_f64(&extra, id);
+    exact_svc_send_view_op_(
+        &session, EXACT_FILE, EXACT_FILE_RESULT,
+        rep->grant == EXACT_GRANT_WATCH_ ? EXACT_FILE_WATCH_STOP : EXACT_FILE_CLOSE_PICKED,
+        "", NULL, 0u, extra.data, extra.len, NULL, NULL, NULL);
+    exact_buf_free(&extra);
 }
 
 static inline void exact_secret_send(
@@ -886,7 +986,7 @@ static inline void exact_stream_end(exact_call *call) {
 }
 
 /* --- Resource waking / refresh (LLP 1279 step 5c) --- */
-static inline void exact_refresh_many(
+static inline void exact_refresh_emit_(
     exact_runtime *rt, const char *const *names, size_t count
 ) {
     exact_work_item_ *item = (exact_work_item_ *)calloc(1, sizeof(exact_work_item_));
@@ -902,13 +1002,19 @@ static inline void exact_refresh_many(
     exact_work_push_(rt, item);
 }
 
+static inline void exact_refresh_many(
+    exact_runtime *rt, const char *const *names, size_t count
+) {
+    if (names && count > 0u) exact_refresh_emit_(rt, names, count);
+}
+
 static inline void exact_refresh(exact_runtime *rt, const char *name) {
     if (!name || !name[0]) return;
     exact_refresh_many(rt, &name, 1u);
 }
 
 static inline void exact_refresh_all(exact_runtime *rt) {
-    exact_refresh_many(rt, NULL, 0u);
+    exact_refresh_emit_(rt, NULL, 0u); /* an empty list means every source */
 }
 
 static inline void exact_shared_release_(exact_shared_ *sh);
@@ -945,7 +1051,7 @@ static inline void exact_refresher_notify_(exact_refresher *r, bool wake_now, ex
 #endif
 }
 
-static inline void exact_refresher_refresh_many(
+static inline void exact_refresher_push_(
     exact_refresher *r, const char *const *names, size_t count
 ) {
     if (!r) return;
@@ -976,13 +1082,19 @@ static inline void exact_refresher_refresh_many(
     exact_refresher_notify_(r, wake_now, host);
 }
 
+static inline void exact_refresher_refresh_many(
+    exact_refresher *r, const char *const *names, size_t count
+) {
+    if (names && count > 0u) exact_refresher_push_(r, names, count);
+}
+
 static inline void exact_refresher_refresh(exact_refresher *r, const char *name) {
     if (!name || !name[0]) return;
     exact_refresher_refresh_many(r, &name, 1u);
 }
 
 static inline void exact_refresher_refresh_all(exact_refresher *r) {
-    exact_refresher_refresh_many(r, NULL, 0u);
+    exact_refresher_push_(r, NULL, 0u);
 }
 
 static inline void exact_refresher_wake(exact_refresher *r) {

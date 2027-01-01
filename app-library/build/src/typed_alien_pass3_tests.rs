@@ -771,6 +771,7 @@ fn audit_platform_fields(
         "exact_http_open_opts",
         "exact_http_stream_cbs",
         "exact_ws_cbs",
+        "exact_transfer_opts",
         "exact_transfer_reply",
         "exact_transfer_info",
         "exact_file_dirs_info",
@@ -797,6 +798,8 @@ fn audit_platform_fields(
                 ("exact_svc_reply", "task_id") => has_field("LifeTask", "id"),
                 ("exact_svc_reply", "has_remaining_ms") => has_field("LifeTask", "has-remaining"),
                 ("exact_svc_reply", "remaining_ms") => has_field("LifeTask", "remaining-ms"),
+                // Says what to give back when nobody takes the reply; Alien's runtime does that.
+                ("exact_svc_reply", "grant") => true,
                 ("exact_svc_reply", _) => has_field("SvcReply", &kebab),
                 ("exact_pkg_reply", "view_count") => has_field("PkgReply", "views"),
                 ("exact_pkg_reply", _) => has_field("PkgReply", &kebab),

@@ -9,7 +9,16 @@ namespace socket {
 
 using ErrorKind = exact::NetErrorKind;
 
+enum class MessageKind : int {
+    Text = EXACT_WS_TEXT,
+    Binary = EXACT_WS_BINARY,
+    Ping = EXACT_WS_PING,
+    Pong = EXACT_WS_PONG,
+};
+
+/* `text` holds a text message, `bytes` the payload of every other kind. */
 struct Message {
+    MessageKind kind = MessageKind::Text;
     bool is_binary = false;
     std::string text;
     std::vector<uint8_t> bytes;
@@ -40,8 +49,9 @@ struct WsState {
     bool closed = false;
     std::string protocol;
     std::vector<http::Header> headers;
-    ClosedInfo closed_info;
+    std::optional<ClosedInfo> closed_info;
     std::optional<Error> error;
+    bool read_in_flight = false;
     exact::detail::Queue<Message> msgs;
 
     exact::detail::WaitList open_waiters;
@@ -68,14 +78,15 @@ struct WsState {
         exact_runtime *, uint64_t, int kind, exact_bytes payload, void *ud
     ) {
         auto *st = static_cast<WsState *>(ud);
+        st->read_in_flight = false;
         Message m;
-        if (kind == EXACT_WS_BINARY) {
-            m.is_binary = true;
+        m.kind = static_cast<MessageKind>(kind);
+        m.is_binary = kind == EXACT_WS_BINARY;
+        if (kind != EXACT_WS_TEXT) {
             if (payload.length > 0 && payload.data) {
                 m.bytes = std::vector<uint8_t>(payload.data, payload.data + payload.length);
             }
         } else {
-            m.is_binary = false;
             if (payload.length > 0 && payload.data) {
                 m.text.assign(reinterpret_cast<const char *>(payload.data), payload.length);
             }
@@ -83,7 +94,14 @@ struct WsState {
         st->msgs.push(std::move(m));
         st->retain();
         st->recv_waiters.wake_one();
+        if (!st->recv_waiters.empty()) st->want_message();
         st->release();
+    }
+    /* Asks for one message at a time, so that a wait that timed out leaves no second one due. */
+    void want_message() {
+        if (read_in_flight || closed) return;
+        read_in_flight = true;
+        exact_ws_read(rt, sock_id, 1u);
     }
     static void on_sent(
         exact_runtime *, uint64_t, uint64_t seq, bool ok, exact_str reason, void *ud
@@ -126,7 +144,7 @@ struct WsState {
         st->open_waiters.fail_all(copy);
         st->recv_waiters.fail_all(copy);
         st->send_waiters.fail_all(copy);
-        st->close_waiters.wake_all();
+        st->close_waiters.fail_all(copy);
         st->release();
         st->release();
     }
@@ -138,7 +156,7 @@ struct WsState {
         st->open_waiters.fail_all(closed_err);
         st->recv_waiters.wake_all();
         st->send_waiters.fail_all(closed_err);
-        st->close_waiters.wake_all();
+        st->close_waiters.fail_all(closed_err);
         st->release();
         st->release();
     }
@@ -168,9 +186,9 @@ public:
         return http::detail_net::find_header(st_->headers, name);
     }
 
-    std::optional<ClosedInfo> closed_info() const noexcept {
-        if (!st_ || !st_->closed) return std::nullopt;
-        return st_->closed_info;
+    /* How the peer closed. Empty while the socket is open, and after a connection failed. */
+    std::optional<ClosedInfo> closed_info() const {
+        return st_ ? st_->closed_info : std::nullopt;
     }
 
     void drop_now() noexcept {
@@ -200,7 +218,7 @@ public:
                 return h;
             }
             st->recv_waiters.push(&wait, h, p, 0u, true);
-            exact_ws_read(st->rt, st->sock_id, 1u);
+            st->want_message();
             return std::noop_coroutine();
         }
         std::optional<Message> await_resume() {
@@ -258,18 +276,20 @@ public:
 
         CloseAwaitable(detail_ws::WsState *s, uint16_t c, std::string r)
             : st(s), code(c), reason(std::move(r)) {}
-        bool await_ready() const noexcept { return !st || st->closed; }
+        bool await_ready() const noexcept { return st && st->closed_info.has_value(); }
         std::coroutine_handle<> await_suspend(
             std::coroutine_handle<> h, exact::detail::PromiseBase *p
         ) {
-            if (!st || st->closed) return h;
-            st->close_waiters.push(&wait, h, p, 0u, false);
+            if (!st || st->closed) {
+                p->error = st && st->error
+                    ? *st->error : Error::code("E_CLOSED", "websocket closed");
+                return p->complete_or_propagate();
+            }
+            st->close_waiters.push(&wait, h, p, 0u, true);
             exact_ws_close(st->rt, st->sock_id, code, reason.c_str());
             return std::noop_coroutine();
         }
-        ClosedInfo await_resume() {
-            return st ? st->closed_info : ClosedInfo{ code, reason, true };
-        }
+        ClosedInfo await_resume() { return *st->closed_info; }
     };
     CloseAwaitable close(uint16_t code = 1000, std::string_view reason = "") const {
         return CloseAwaitable(st_, code, std::string(reason));

@@ -318,6 +318,7 @@ typedef struct {
     size_t header_count;
     exact_bytes body;
     exact_str error;
+    int error_kind; /* `EXACT_NET_ERR_*` when `ok` is false */
     exact_runtime *rt;
 } exact_http_reply;
 
@@ -434,6 +435,11 @@ struct exact_svc_state_;
 struct exact_net_state_;
 
 struct exact_runtime {
+    /* While a call is dropped or the library closes, C++ leaves the waiting coroutines asleep:
+     * their frames are destroyed right after, and must not run on. */
+    bool closing;
+    bool dropping;
+    uint64_t dropping_call;
     exact_shared_ *shared;
     exact_hooks_ hooks;
     exact_event_cb on_event;
@@ -834,6 +840,8 @@ static inline bool exact_f64_to_u64_(double v, uint64_t *out) {
 #include "exact_net.h"
 
 static inline void exact_rt_drop_call_(exact_runtime *rt, uint64_t call_id) {
+    rt->dropping = true;
+    rt->dropping_call = call_id;
     for (exact_work_item_ **p = &rt->work_head; *p; ) {
         if ((*p)->call_id == call_id) {
             exact_work_item_ *d = *p;
@@ -863,6 +871,7 @@ static inline void exact_rt_drop_call_(exact_runtime *rt, uint64_t call_id) {
     exact_net_drop_call_(rt, call_id);
     exact_call *c = exact_call_find_(rt, call_id);
     if (c) exact_call_unlink_(rt, c, true);
+    rt->dropping = false;
 }
 
 static inline int32_t exact_turn_bad_(exact_runtime *rt) {
@@ -1003,6 +1012,7 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
                     rep.header_count = hcount;
                     rep.body = body;
                     rep.error = exact_str_lit("");
+                    rep.error_kind = 0;
                     rep.rt = rt;
                     if (hit->on_reply) hit->on_reply(call, &rep, hit->userdata);
                 } else if (hit->on_drop) {
@@ -1010,12 +1020,12 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
                 }
                 free(hit);
             }
-        } else if (kind == EXACT_REPLY_FAILED && fields == 3u) {
-            double req_f = 0.0;
+        } else if (kind == EXACT_REPLY_FAILED && fields == 4u) {
+            double req_f = 0.0, why_f = 0.0;
             uint64_t req_id = 0;
             exact_str why = { NULL, 0 };
             if (!exact_val_r_f64(&r, &req_f) || !exact_f64_to_u64_(req_f, &req_id)
-                || !exact_val_r_str(&r, &why)) {
+                || !exact_val_r_str(&r, &why) || !exact_val_r_f64(&r, &why_f)) {
                 return exact_turn_bad_(rt);
             }
             exact_pending_req_ *hit = NULL;
@@ -1030,6 +1040,7 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
                     memset(&rep, 0, sizeof(rep));
                     rep.ok = false;
                     rep.error = why;
+                    rep.error_kind = (int)why_f;
                     rep.rt = rt;
                     if (hit->on_reply) hit->on_reply(call, &rep, hit->userdata);
                 } else if (hit->on_drop) {
@@ -1317,6 +1328,7 @@ static inline void exact_shared_release_(exact_shared_ *sh) {
 static inline void exact_rt_close_(void *raw) {
     exact_runtime *rt = (exact_runtime *)raw;
     if (!rt) return;
+    rt->closing = true;
     while (rt->reqs) {
         exact_pending_req_ *p = rt->reqs;
         rt->reqs = p->next;

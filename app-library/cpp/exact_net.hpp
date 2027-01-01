@@ -627,7 +627,9 @@ struct HttpAwaitable {
         auto *out = s->outcome;
         s->release();
         if (!r->ok) {
-            Error err = Error::code("E_NETWORK", exact::detail::from_exact_str(r->error));
+            Error err = Error::network(
+                exact_http_error_code(r->error_kind), static_cast<NetErrorKind>(r->error_kind),
+                exact::detail::from_exact_str(r->error));
             if (unwrap) {
                 parent->error = std::move(err);
                 auto next = parent->complete_or_propagate();

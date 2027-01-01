@@ -158,6 +158,7 @@ pub const CHttpReply = extern struct {
     header_count: usize,
     body: Bytes,
     error_msg: CStr,
+    error_kind: c_int,
 };
 
 pub const CDropCb = *const fn (?*anyopaque) callconv(.c) void;
@@ -317,6 +318,8 @@ pub const HttpReply = struct {
     headers: []const Header,
     body: []const u8,
     err_msg: []const u8,
+    /// Why a request failed, when `ok` is false.
+    err_kind: @import("exact_net.zig").ErrorKind = .other,
 
     pub fn header(self: HttpReply, name: []const u8) ?[]const u8 {
         for (self.headers) |h| {
@@ -367,6 +370,7 @@ const HttpThunk = struct {
             .headers = hdrs,
             .body = rep.body.slice(),
             .err_msg = rep.error_msg.slice(),
+            .err_kind = @import("exact_net.zig").ErrorKind.fromWire(rep.error_kind),
         };
         if (on_call) |cb| {
             if (call) |c| cb(c, zrep, ctx);

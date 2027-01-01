@@ -597,7 +597,7 @@ fn build_blood() -> Library {
                 "cdylib",
                 "--dev",
                 "--rt-prefix",
-                "rules_blood_rt",
+                "exact_blood",
                 "-o",
             ])
             .arg(&out)

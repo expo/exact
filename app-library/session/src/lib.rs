@@ -945,7 +945,8 @@ pub struct NoNetwork(pub Replies);
 impl Services for NoNetwork {
     fn send(&mut self, token: Token, _: Request) {
         let why = "Add a net.fetch line for this address to grants in app.json";
-        self.0.give(token, Err(why.into()));
+        let (kind, reason) = (abi::net_error_kind::REFUSED_BY_GRANT, why.to_owned());
+        self.0.give(token, Err(ReplyFailure { kind, reason }));
     }
 
     fn stop(&mut self, _: Token) {}

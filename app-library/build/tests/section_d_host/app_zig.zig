@@ -12,11 +12,15 @@ pub const exact_sources = .{
     "probeStream",
     "probeRefresh",
     "probePlatform",
+    "probeMainStop",
+    "probeDropStop",
+    "probeSendKind",
     "probePackage",
 };
 
 pub const App = struct {
     rt: *exact.Runtime,
+    main_drops: u32 = 0,
     life_call: u64 = 0,
     life_count: u32 = 0,
     life_bg: bool = false,
@@ -407,6 +411,30 @@ pub const App = struct {
         const out = std.fmt.bufPrint(&buf, "plat:{d}", .{self.plat_sum.load(.acquire)}) catch "err";
         call.answer(out);
     }
+
+    pub fn probeMainStop(self: *App, call: *exact.Call) void {
+        exact.platform.mainThread(call, self, onMainRun, onMainOnce, onMainDropped);
+    }
+    fn onMainOnce(call: *exact.Call, _: exact.SvcReply, ud: ?*anyopaque) void {
+        const self: *App = @ptrCast(@alignCast(ud orelse return));
+        call.answer(if (self.main_drops == 0) "main:stopped" else "main:dropped after done");
+    }
+    fn onMainDropped(ud: ?*anyopaque) void {
+        const self: *App = @ptrCast(@alignCast(ud orelse return));
+        self.main_drops += 1;
+    }
+
+    pub fn probeSendKind(_: *App, call: *exact.Call) void {
+        var req = exact.http.get("https://api.test/slow");
+        req.send(call, null, onSlow, null);
+    }
+    fn onSlow(call: *exact.Call, rep: exact.HttpReply, _: ?*anyopaque) void {
+        var buf: [64]u8 = undefined;
+        const kind = @intFromEnum(rep.err_kind);
+        call.answer(std.fmt.bufPrint(&buf, "send:{d}:{s}", .{ kind, rep.err_msg }) catch "err");
+    }
+
+    pub fn probeDropStop(_: *App, _: *exact.Call) void {}
 
     pub fn probePackage(self: *App, call: *exact.Call) void {
         var abuf: std.ArrayList(u8) = .empty;

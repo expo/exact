@@ -565,6 +565,11 @@ uint32_t exact_lsr_reply_error_len(uint64_t rep_h) {
     return r ? (uint32_t)r->error.len : 0u;
 }
 
+uint32_t exact_lsr_reply_error_kind(uint64_t rep_h) {
+    const exact_http_reply *r = (const exact_http_reply *)(uintptr_t)rep_h;
+    return r ? (uint32_t)r->error_kind : 0u;
+}
+
 void exact_lsr_reply_error_copy(uint64_t rep_h, uint8_t *dst, uint32_t n_dst) {
     const exact_http_reply *r = (const exact_http_reply *)(uintptr_t)rep_h;
     if (r && r->error.data && n_dst > 0 && n_dst <= r->error.len) {

@@ -37,6 +37,7 @@ pub(super) fn render_bridge_c(
              \x20   uint64_t *turn_inputs;\n\
              \x20   size_t turn_inputs_len;\n\
              \x20   size_t turn_inputs_cap;\n\
+             \x20   bool stopped;\n\
              } exact_lsr_state_;\n\n\
              static void exact_lsr_release_inputs_from_(exact_lsr_state_ *st, size_t from) {\n\
              \x20   if (!st) return;\n\
@@ -60,8 +61,9 @@ pub(super) fn render_bridge_c(
              }\n\
              static void exact_lsr_dispatch_drop_(void *app_state, uint64_t tag, uint64_t ctx) {\n\
              \x20   exact_lsr_state_ *st = (exact_lsr_state_ *)app_state;\n\
+             \x20   if (!st || st->stopped) return;\n\
              \x20   exact_lsr_scope_ *prev = exact_lsr_active_scope_;\n\
-             \x20   if (st) exact_lsr_active_scope_ = &st->scope;\n\
+             \x20   exact_lsr_active_scope_ = &st->scope;\n\
              \x20   DOOR(exact_laser_drop)(&st->box, tag, ctx);\n\
              \x20   exact_lsr_active_scope_ = prev;\n\
              }\n\
@@ -197,7 +199,7 @@ pub(super) fn render_bridge_c(
              \x20   if (!st) return;\n\
              \x20   exact_lsr_scope_ *prev = exact_lsr_active_scope_;\n\
              \x20   exact_lsr_active_scope_ = &st->scope;\n\
-             \x20   end_ExactAppBox(&st->box);\n\
+             \x20   if (!st->stopped) end_ExactAppBox(&st->box);\n\
              \x20   exact_lsr_release_inputs_from_(st, 0u);\n\
              \x20   free(st->turn_inputs);\n\
              \x20   st->turn_inputs = NULL;\n\
@@ -312,7 +314,15 @@ pub(super) fn render_bridge_c(
     };
     let trap_cleanup = if has_sources {
         "        st_ = (rt_ && rt_->app) ? (exact_lsr_state_ *)rt_->app : NULL;\n\
+         \x20       if (st_) st_->stopped = true;\n\
          \x20       exact_lsr_release_inputs_from_(st_, 0u);\n"
+    } else {
+        ""
+    };
+    // A handler that stops ends the app's own code; the second pass frees what is left.
+    let stop_in_close = if has_sources {
+        "        st_ = (rt_ && rt_->app) ? (exact_lsr_state_ *)rt_->app : NULL;\n\
+         \x20       if (st_) st_->stopped = true;\n"
     } else {
         ""
     };
@@ -348,7 +358,18 @@ pub(super) fn render_bridge_c(
          static void exact_lsr_release_(void *raw) {{ exact_rt_release_(raw); }}\n\
          static void exact_lsr_close_(void *raw) {{\n\
          {scope_bind}\
+         #ifndef __wasm__\n\
+         \x20   EXACT_LSR_JMPBUF_ jb;\n\
+         \x20   EXACT_LSR_JMPBUF_ *prev = exact_lsr_jmp_;\n\
+         \x20   exact_lsr_jmp_ = &jb;\n\
+         \x20   if (EXACT_LSR_SETJMP_(jb) != 0) {{\n\
+         {stop_in_close}\
+         \x20   }}\n\
          \x20   exact_rt_close_(raw);\n\
+         \x20   exact_lsr_jmp_ = prev;\n\
+         #else\n\
+         \x20   exact_rt_close_(raw);\n\
+         #endif\n\
          \x20   exact_lsr_active_scope_ = prev_sc_;\n\
          }}\n"
     );

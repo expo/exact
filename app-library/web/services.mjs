@@ -832,9 +832,10 @@ export class Events {
       }
       this.addView(handle, asBytes(reply.body));
     } else {
-      this.begin(EVENT_REPLY_FAILED, 2);
+      this.begin(EVENT_REPLY_FAILED, 3);
       this.writer.number(request);
       this.writer.text(String(reply.reason));
+      this.writer.number(reply.errorKind ?? NET_ERR_OTHER);
     }
   }
 

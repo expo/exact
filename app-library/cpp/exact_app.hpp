@@ -11,6 +11,7 @@
 #ifdef __wasm__
 #include "exact_wasm_std.hpp"
 #else
+#include <algorithm>
 #include <coroutine>
 #include <cstddef>
 #include <cstdint>

@@ -573,6 +573,7 @@ template <class Fn, class R> struct MainThreadAwaitable {
     struct Slot {
         volatile int64_t refs = 3; /* 1 for run/drop_ctx, 1 for on_done/on_drop, 1 for awaitable */
         volatile int32_t cancelled = 0;
+        volatile int32_t threw = 0;
         Fn fn;
         detail::PromiseBase *parent = nullptr;
         std::coroutine_handle<> caller{};
@@ -626,14 +627,21 @@ template <class Fn, class R> struct MainThreadAwaitable {
     static void run_on_main(void *ud, const exact_platform_handles *handles) {
         auto *s = static_cast<Slot *>(ud);
         if (exact_flag_get_(&s->cancelled) == 0) {
-            if constexpr (std::is_void_v<R>) {
-                s->fn(Platform(handles));
-                s->result.emplace(Unit{});
-            } else {
-                s->result.emplace(s->fn(Platform(handles)));
-            }
+#ifdef __cpp_exceptions
+            try { run_fn(s, handles); } catch (...) { exact_flag_set_(&s->threw, 1); }
+#else
+            run_fn(s, handles);
+#endif
         }
         s->release();
+    }
+    static void run_fn(Slot *s, const exact_platform_handles *handles) {
+        if constexpr (std::is_void_v<R>) {
+            s->fn(Platform(handles));
+            s->result.emplace(Unit{});
+        } else {
+            s->result.emplace(s->fn(Platform(handles)));
+        }
     }
     static void drop_ctx(void *ud) { static_cast<Slot *>(ud)->release(); }
     static void on_done(exact_call *, const exact_svc_reply *rep, void *ud) {
@@ -645,11 +653,14 @@ template <class Fn, class R> struct MainThreadAwaitable {
             s->release();
             return;
         }
-        if (!rep->ok) {
+        bool threw = exact_flag_get_(&s->threw) != 0;
+        if (!rep->ok || threw) {
             exact_flag_set_(&s->cancelled, 1);
             s->release();
-            parent->error = Error::code(
-                detail::from_exact_str(rep->code), detail::from_exact_str(rep->message));
+            parent->error = threw
+                ? Error::code("E_PANIC", "uncaught C++ exception on the main thread")
+                : Error::code(
+                    detail::from_exact_str(rep->code), detail::from_exact_str(rep->message));
             auto next = parent->complete_or_propagate();
             if (next && next != std::noop_coroutine()) next.resume();
             return;

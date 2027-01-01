@@ -59,17 +59,16 @@ static inline size_t exact_svc_push_slab_view_(
 
 static inline void exact_svc_sweep_wakes_(struct exact_svc_state_ *svc) {
     if (!svc || svc->wake_dispatch_depth > 0u) return;
-    for (exact_wake_sub_ **p = &svc->wake_subs; *p; ) {
-        if ((*p)->dead) {
-            exact_wake_sub_ *hit = *p;
-            *p = hit->next;
-            exact_drop_cb dr = hit->on_drop;
-            void *ud = hit->userdata;
-            free(hit);
-            if (dr) dr(ud);
-        } else {
-            p = &(*p)->next;
-        }
+    for (;;) {
+        exact_wake_sub_ **p = &svc->wake_subs;
+        while (*p && !(*p)->dead) p = &(*p)->next;
+        exact_wake_sub_ *hit = *p;
+        if (!hit) return;
+        *p = hit->next;
+        exact_drop_cb dr = hit->on_drop;
+        void *ud = hit->userdata;
+        free(hit);
+        if (dr) dr(ud); /* may remove other subscriptions, so the walk starts again */
     }
 }
 
@@ -227,6 +226,18 @@ static inline exact_svc_op_ *exact_svc_take_op_(exact_runtime *rt, uint8_t ev_ki
     return NULL;
 }
 
+/* `call` is NULL for session work and for a call that has ended. */
+static inline void exact_svc_deliver_(
+    exact_runtime *rt, const exact_svc_op_ *op, exact_call *call, const exact_svc_reply *rep
+) {
+    if (op->on_reply && (op->call_id == EXACT_SESSION || call)) {
+        op->on_reply(call, rep, op->userdata);
+        return;
+    }
+    exact_svc_give_back_(rt, rep);
+    if (op->on_drop) op->on_drop(op->userdata);
+}
+
 static inline void exact_svc_drop_call_(exact_runtime *rt, uint64_t call_id) {
     if (!rt->svc) return;
     for (;;) {
@@ -245,8 +256,19 @@ static inline void exact_svc_drop_call_(exact_runtime *rt, uint64_t call_id) {
             if ((*p)->call_id == call_id) { d = *p; *p = d->next; break; }
         }
         if (!d) break;
-        if (d->on_drop) d->on_drop(d->userdata);
-        free(d);
+        exact_drop_cb dr = d->on_drop;
+        void *ud = d->userdata;
+        if (d->grant != 0u) {
+            /* The reply may already be under way: keep the entry, to give back what it brings. */
+            d->call_id = EXACT_SESSION;
+            d->on_reply = NULL;
+            d->on_drop = NULL;
+            d->next = rt->svc->ops;
+            rt->svc->ops = d;
+        } else {
+            free(d);
+        }
+        if (dr) dr(ud);
     }
     for (;;) {
         exact_pkg_sub_ *d = NULL;
@@ -343,6 +365,7 @@ static inline int exact_svc_handle_event_(
             if (k < 8u) svc->clock.entropy[k] = (uint32_t)w;
         }
         svc->clock.valid = true;
+        exact_rng_reseed_(&svc->rng, svc->clock.entropy);
         return 1;
     }
     if (kind == EXACT_TIMER_FIRED && fields == 2u) {
@@ -392,14 +415,13 @@ static inline int exact_svc_handle_event_(
         exact_svc_op_ *hit = exact_svc_take_op_(rt, EXACT_LIFE_TASK_RESULT, (uint64_t)reqf);
         if (hit) {
             exact_call *c = hit->call_id == EXACT_SESSION ? NULL : exact_call_find_(rt, hit->call_id);
-            if (hit->call_id == EXACT_SESSION || c != NULL) {
-                exact_svc_reply rep;
-                memset(&rep, 0, sizeof(rep));
-                rep.ok = ok; rep.task_id = (uint64_t)tidf;
-                rep.has_remaining_ms = has_rem; rep.remaining_ms = rem;
-                rep.code = code; rep.message = msg;
-                if (hit->on_reply) hit->on_reply(c, &rep, hit->userdata);
-            } else if (hit->on_drop) hit->on_drop(hit->userdata);
+            exact_svc_reply rep;
+            memset(&rep, 0, sizeof(rep));
+            rep.ok = ok; rep.task_id = (uint64_t)tidf;
+            rep.has_remaining_ms = has_rem; rep.remaining_ms = rem;
+            rep.code = code; rep.message = msg;
+            rep.grant = hit->grant;
+            exact_svc_deliver_(rt, hit, c, &rep);
             free(hit);
             return 1;
         }
@@ -423,28 +445,27 @@ static inline int exact_svc_handle_event_(
         exact_svc_op_ *hit = exact_svc_take_op_(rt, (uint8_t)kind, (uint64_t)reqf);
         if (hit) {
             exact_call *c = hit->call_id == EXACT_SESSION ? NULL : exact_call_find_(rt, hit->call_id);
-            if (hit->call_id == EXACT_SESSION || c != NULL) {
-                exact_svc_reply rep;
-                memset(&rep, 0, sizeof(rep));
-                rep.ok = ok; rep.has_data = has_data;
-                rep.meta.data = r->data + meta_start;
-                rep.meta.length = meta_end - meta_start;
-                rep.code = code; rep.message = msg;
-                if (has_data) {
-                    const exact_view *v = &events->views[(size_t)placef];
-                    rep.data.length = v->bytes.length;
-                    if (v->bytes.length > 0) {
+            exact_svc_reply rep;
+            memset(&rep, 0, sizeof(rep));
+            rep.ok = ok; rep.has_data = has_data;
+            rep.meta.data = r->data + meta_start;
+            rep.meta.length = meta_end - meta_start;
+            rep.code = code; rep.message = msg;
+            rep.grant = hit->grant;
+            if (has_data) {
+                const exact_view *v = &events->views[(size_t)placef];
+                rep.data.length = v->bytes.length;
+                if (v->bytes.length > 0) {
 #ifdef __wasm__
-                        uint8_t *copy = (uint8_t *)exact_arena_alloc(rt, v->bytes.length);
-                        if (!exact_view_read(v, 0, v->bytes.length, copy)) { free(hit); return -1; }
-                        rep.data.data = copy;
+                    uint8_t *copy = (uint8_t *)exact_arena_alloc(rt, v->bytes.length);
+                    if (!exact_view_read(v, 0, v->bytes.length, copy)) { free(hit); return -1; }
+                    rep.data.data = copy;
 #else
-                        rep.data.data = v->bytes.data;
+                    rep.data.data = v->bytes.data;
 #endif
-                    }
                 }
-                if (hit->on_reply) hit->on_reply(c, &rep, hit->userdata);
-            } else if (hit->on_drop) hit->on_drop(hit->userdata);
+            }
+            exact_svc_deliver_(rt, hit, c, &rep);
             free(hit);
             return 1;
         }

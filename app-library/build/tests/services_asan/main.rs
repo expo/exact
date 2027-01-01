@@ -743,6 +743,7 @@ EXACT_EMIT_LIBRARY_NAMED_(
 "#;
 
 const BLOOD_BRIDGE_ASAN_C: &str = r#"#include "exact_blood_bridge.h"
+int32_t exact_blood_last_trap_code(void) { return 0; }
 
 static const exact_sch_table exact_bld_schema_ = { NULL, 0u, NULL, 0u, NULL, 0u, NULL, 0u };
 static const exact_sch_table *exact_bld_schema_ptr_(void) { return &exact_bld_schema_; }

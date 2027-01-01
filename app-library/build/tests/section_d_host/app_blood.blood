@@ -1,7 +1,7 @@
 // Blood 0.0.28 host behavioral test covering every Section D capability on a real Carrier.
 namespace app
 
-pub const EXACT_SOURCES: str = "probeLife, probeFiles, probeProgress, probeTransfer, probeWs, probeSecretsBg, probeStream, probeRefresh, probePlatform, probePackage"
+pub const EXACT_SOURCES: str = "probeLife, probeFiles, probeProgress, probeTransfer, probeWs, probeSecretsBg, probeStream, probeRefresh, probePlatform, probeMainStop, probeDropStop, probeSendKind, probePackage"
 
 pub extern service BgHelper {
     fn spawn_bg_refresh(refresher: u64) = "sec_d_spawn_bg_refresh"
@@ -258,8 +258,33 @@ pub fn probePlatform(mut app: App, call: exact.Call) needs { exact.Host } {
     exact.platform_main_thread(call, 1, 0)
 }
 
-pub fn on_main(handles: exact.PlatformHandles, tag: u64, ctx: u64) -> u64 {
+pub fn probeMainStop(mut app: App, call: exact.Call) needs { exact.Host } {
+    exact.platform_main_thread(call, 2, 0)
+}
+
+pub fn probeDropStop(mut app: App, call: exact.Call) needs { exact.Host } {
+    let _ = exact.timer_set(call, 3600000, 99, 0)
+}
+
+pub fn on_drop(mut app: App, tag: u64, ctx: u64) needs { exact.Host } {
+    let _ = ctx
+    assert tag != 99
+}
+
+pub fn probeSendKind(mut app: App, call: exact.Call) needs { exact.Host } {
+    exact.http_send(exact.http_get("https://api.test/slow"), call, 1, 0)
+}
+
+pub fn on_http(mut app: App, call: exact.Call, tag: u64, ctx: u64, reply: exact.HttpReply) needs { exact.Host } {
     let _ = (tag, ctx)
+    let kind = exact.reply_error_kind(reply)
+    let why = exact.reply_error(reply)
+    exact_types.answer_probeSendKind(call, "send:${kind}:${why}")
+}
+
+pub fn on_main(handles: exact.PlatformHandles, tag: u64, ctx: u64) -> u64 {
+    let _ = ctx
+    assert tag != 2
     handles.platform_kind.to_u64()
         + handles.android_application + handles.android_activity
         + handles.java_vm + handles.class_loader
@@ -268,7 +293,11 @@ pub fn on_main(handles: exact.PlatformHandles, tag: u64, ctx: u64) -> u64 {
 }
 
 pub fn on_platform(mut app: App, call: exact.Call, tag: u64, ctx: u64, result: u64, ok: bool) needs { exact.Host } {
-    let _ = (tag, ctx, ok)
+    let _ = ctx
+    if tag == 2 {
+        exact_types.answer_probeMainStop(call, if ok { "main:answered" } else { "main:stopped" })
+        return
+    }
     exact_types.answer_probePlatform(call, "plat:${result}")
 }
 

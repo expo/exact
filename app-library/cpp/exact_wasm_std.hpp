@@ -662,6 +662,8 @@ const typename var_nth_<I, Ts...>::type &get(const variant<Ts...> &v) {
     return *reinterpret_cast<const typename var_nth_<I, Ts...>::type *>(v.raw_buf_());
 }
 
+template <class T> constexpr const T &min(const T &a, const T &b) { return b < a ? b : a; }
+
 } /* namespace std */
 
 #endif /* __wasm__ */

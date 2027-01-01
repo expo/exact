@@ -727,3 +727,130 @@ int main(void) {{
     );
     assert!(String::from_utf8_lossy(&out.stdout).contains("step5c all ok"));
 }
+
+#[test]
+fn what_arrives_after_its_call_ended_is_given_back() {
+    if !crate::test_compiler(Language::Alien) {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut b = exact_plan::builder::PlanBuilder::new(0, 0);
+    let string = b.primitive(exact_plan::TypeKind::String);
+    for source in ["beginTask", "startWatch", "openPicked"] {
+        b.source(source, &[], string);
+    }
+    let plans = ContractPlans::from_plan(b.finish().unwrap());
+    let app = r#"(import exact_app)
+(import exact_pv)
+
+(def exact-sources () -> str "beginTask, startWatch, openPicked")
+
+(def begin-task () -> Task
+  (task-do (_ <- (life-begin-task "sync")) (task-ok "")))
+
+(def start-watch () -> Task
+  (task-do (_ <- (file-watch-start "/tmp/x")) (task-ok "")))
+
+(def open-picked () -> Task
+  (task-do (_ <- (file-call (FILE_OPEN_PICKED) "tok" "" nil (PvBool nil))) (task-ok "")))
+"#;
+    let app_json = r#"{"app":{"id":"dev.exact.alnlate","name":"AlienLate"}}"#;
+    let library = build_alien_app(dir.path(), app_json, app, &plans);
+    let driver = r#"#include "exact_app.h"
+#include <dlfcn.h>
+#include <stdio.h>
+#include <unistd.h>
+
+static void no_wake(void *c, uint64_t o) { (void)c; (void)o; }
+static const exact_library *lib;
+static void *app;
+static double seen[8]; /* the last work record's numbers */
+
+static void begin(exact_buf *e, uint32_t fields, int kind) {
+    exact_buf_init(e);
+    exact_val_w_list(e, 1u);
+    exact_val_w_list(e, fields);
+    exact_val_w_f64(e, kind);
+}
+static int turn(exact_buf *e) {
+    exact_batch in = { { e->data, e->len }, NULL, 0u }, w = { { NULL, 0u }, NULL, 0u };
+    int rc = lib->turn(app, &in, &w);
+    exact_buf_free(e);
+    exact_val_r r = { w.records.data, w.records.length, 0 };
+    uint32_t n = 0, fields = 0;
+    for (int i = 0; i < 8; i++) seen[i] = -1;
+    if (w.records.length) exact_val_r_list(&r, &n);
+    while (n--) {
+        exact_val_r_list(&r, &fields);
+        for (uint32_t i = 0; i < fields; i++) {
+            size_t at = r.pos;
+            seen[i] = -1;
+            if (!exact_val_r_f64(&r, &seen[i])) { r.pos = at; exact_val_r_skip(&r); }
+        }
+    }
+    lib->release(app);
+    return rc;
+}
+static double call_and_drop(int id, const char *source) {
+    exact_buf e;
+    begin(&e, 5, EXACT_CALL);
+    exact_val_w_f64(&e, id);
+    exact_val_w_cstr(&e, source);
+    exact_val_w_list(&e, 0u);
+    exact_val_w_list(&e, 0u);
+    turn(&e);
+    double request = seen[2];
+    begin(&e, 2, EXACT_DROPPED);
+    exact_val_w_f64(&e, id);
+    turn(&e);
+    return request;
+}
+static void end(exact_buf *e) { exact_val_w_cstr(e, ""); exact_val_w_cstr(e, ""); }
+
+int main(int argc, char **argv) {
+    (void)argc;
+    void *h = dlopen(argv[1], RTLD_NOW);
+    if (!h) { puts(dlerror()); return 1; }
+    exact_platform plat = { NULL, NULL };
+    lib = ((exact_library_entry *)dlsym(h, "exact_library_alien"))(&plat);
+    exact_host host = { 1u, NULL, no_wake };
+    app = lib->open(&host);
+    exact_buf e;
+
+    double request = call_and_drop(7, "beginTask");
+    begin(&e, 7, EXACT_LIFE_TASK_RESULT);
+    exact_val_w_f64(&e, request); exact_val_w_bool(&e, true); exact_val_w_f64(&e, 55);
+    exact_val_w_none(&e); end(&e);
+    if (turn(&e) || seen[0] != EXACT_LIFE_END_TASK || seen[1] != 55) return 2;
+
+    request = call_and_drop(8, "startWatch");
+    begin(&e, 7, EXACT_FILE_RESULT);
+    exact_val_w_f64(&e, request); exact_val_w_bool(&e, true); exact_val_w_none(&e);
+    exact_val_w_f64(&e, 9); end(&e);
+    if (turn(&e) || seen[0] != EXACT_FILE || seen[3] != EXACT_FILE_WATCH_STOP || seen[6] != 9) return 3;
+
+    int fds[2];
+    if (pipe(fds)) return 4;
+    request = call_and_drop(9, "openPicked");
+    begin(&e, 7, EXACT_FILE_RESULT);
+    exact_val_w_f64(&e, request); exact_val_w_bool(&e, true); exact_val_w_none(&e);
+    exact_val_w_list(&e, 3u); exact_val_w_f64(&e, 4); exact_val_w_none(&e);
+    exact_val_w_some(&e); exact_val_w_f64(&e, fds[1]); end(&e);
+    if (turn(&e) || seen[0] != EXACT_FILE || seen[3] != EXACT_FILE_CLOSE_PICKED || seen[6] != 4) return 5;
+    if (write(fds[1], "x", 1) == 1) return 6;
+    lib->close(app);
+    return 0;
+}
+"#;
+    let out = Command::new(compile_c_driver(dir.path(), driver))
+        .arg(&library)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{:?}\n{}{}",
+        out.status,
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

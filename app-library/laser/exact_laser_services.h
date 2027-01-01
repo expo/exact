@@ -813,7 +813,24 @@ typedef struct exact_lsr_main_ctx_ {
     uint64_t tag;
     uint64_t ctx;
     uint64_t result;
+    bool stopped; /* `on_main` stopped, so there is no result */
 } exact_lsr_main_ctx_;
+
+static void exact_lsr_main_enter_(exact_lsr_main_ctx_ *m, const exact_platform_handles *handles) {
+    m->result = exact_lsr_dispatch_on_main_(
+        handles->platform_kind,
+        (uint64_t)(uintptr_t)handles->android_application,
+        (uint64_t)(uintptr_t)handles->android_activity,
+        (uint64_t)(uintptr_t)handles->java_vm,
+        (uint64_t)(uintptr_t)handles->class_loader,
+        (uint64_t)(uintptr_t)handles->ios_window_scene,
+        (uint64_t)(uintptr_t)handles->ios_window,
+        (uint64_t)(uintptr_t)handles->ios_view_controller,
+        (uint64_t)(uintptr_t)handles->macos_window,
+        (uint64_t)(uintptr_t)handles->windows_hwnd,
+        (uint64_t)(uintptr_t)handles->linux_gtk_window,
+        m->tag, m->ctx);
+}
 
 static void exact_lsr_main_release_(exact_lsr_main_ctx_ *m) {
     if (m && exact_ref_dec_(&m->refs) == 0) free(m);
@@ -821,19 +838,18 @@ static void exact_lsr_main_release_(exact_lsr_main_ctx_ *m) {
 static void exact_lsr_main_run_(void *ud, const exact_platform_handles *handles) {
     exact_lsr_main_ctx_ *m = (exact_lsr_main_ctx_ *)ud;
     if (m && handles && exact_flag_get_(&m->cancelled) == 0) {
-        m->result = exact_lsr_dispatch_on_main_(
-            handles->platform_kind,
-            (uint64_t)(uintptr_t)handles->android_application,
-            (uint64_t)(uintptr_t)handles->android_activity,
-            (uint64_t)(uintptr_t)handles->java_vm,
-            (uint64_t)(uintptr_t)handles->class_loader,
-            (uint64_t)(uintptr_t)handles->ios_window_scene,
-            (uint64_t)(uintptr_t)handles->ios_window,
-            (uint64_t)(uintptr_t)handles->ios_view_controller,
-            (uint64_t)(uintptr_t)handles->macos_window,
-            (uint64_t)(uintptr_t)handles->windows_hwnd,
-            (uint64_t)(uintptr_t)handles->linux_gtk_window,
-            m->tag, m->ctx);
+#ifndef __wasm__
+        EXACT_LSR_JMPBUF_ jb;
+        EXACT_LSR_JMPBUF_ *prev = exact_lsr_jmp_;
+        bool was_trapped = exact_lsr_trapped_;
+        exact_lsr_jmp_ = &jb;
+        if (EXACT_LSR_SETJMP_(jb) != 0) m->stopped = true;
+        else exact_lsr_main_enter_(m, handles);
+        exact_lsr_jmp_ = prev;
+        exact_lsr_trapped_ = was_trapped;
+#else
+        exact_lsr_main_enter_(m, handles);
+#endif
     }
     exact_lsr_main_release_(m);
 }
@@ -853,11 +869,12 @@ static void exact_lsr_main_done_(exact_call *call, const exact_svc_reply *rep, v
     bool active = exact_flag_get_(&m->cancelled) == 0;
     exact_runtime *rt = m->rt;
     uint64_t tag = m->tag, ctx = m->ctx;
-    uint64_t result = active ? m->result : 0u;
+    bool ok = rep && rep->ok && active && !m->stopped;
+    uint64_t result = ok ? m->result : 0u;
     exact_lsr_main_release_(m);
     if (active && rt && rt->app) {
         exact_lsr_dispatch_platform_(
-            rt->app, (uint64_t)(uintptr_t)call, tag, ctx, result, rep ? rep->ok : false);
+            rt->app, (uint64_t)(uintptr_t)call, tag, ctx, result, ok);
     }
 }
 

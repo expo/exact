@@ -3,7 +3,7 @@ use exact_app
 use exact_types
 use text
 
-const EXACT_SOURCES = "probeLife, probeFiles, probeProgress, probeTransfer, probeWs, probeSecretsBg, probeStream, probeRefresh, probePlatform, probePackage"
+const EXACT_SOURCES = "probeLife, probeFiles, probeProgress, probeTransfer, probeWs, probeSecretsBg, probeStream, probeRefresh, probePlatform, probeMainStop, probeDropStop, probeSendKind, probePackage"
 
 extern fn sec_d_spawn_bg_refresh(refresher: u64)
 
@@ -270,10 +270,34 @@ fn on_wake(edit app: App, rt: u64, tag: u64, ctx: u64):
 fn probePlatform(edit app: App, call: u64):
 	platform_main_thread(call, 1, 0)
 
+fn probeMainStop(edit app: App, call: u64):
+	platform_main_thread(call, 2, 0)
+
+fn probeDropStop(edit app: App, call: u64):
+	let _ = timer_set(call, 3600000, 99, 0)
+
+fn on_drop(edit app: App, tag: u64, ctx: u64):
+	assert tag != 99
+
+fn probeSendKind(edit app: App, call: u64):
+	http_get("https://api.test/slow").send(call, 1, 0)
+
+fn on_http(edit app: App, call: u64, tag: u64, ctx: u64, reply: HttpReply):
+	var out: u8[+]
+	out.add_all("send:")
+	out.add_number(reply_error_kind(reply))
+	out.add(':')
+	out.add_all(reply_error(reply))
+	answer_probeSendKind(call, out)
+
 fn on_main(handles: PlatformHandles, tag: u64, ctx: u64) -> u64:
+	assert tag != 2
 	return u64(handles.platform_kind) + handles.android_application + handles.android_activity + handles.java_vm + handles.class_loader + handles.ios_window_scene + handles.ios_window + handles.ios_view_controller + handles.macos_window + handles.windows_hwnd + handles.linux_gtk_window
 
 fn on_platform(edit app: App, call: u64, tag: u64, ctx: u64, result: u64, ok: bool):
+	if tag == 2:
+		answer_probeMainStop(call, "main:answered" if ok else "main:stopped")
+		return
 	var out: u8[+]
 	out.add_all("plat:")
 	out.add_number(result)

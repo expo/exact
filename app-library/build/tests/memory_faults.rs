@@ -673,7 +673,7 @@ int main(void) {
     compile_and_run(
         "clang",
         &[
-            "-std=c11",
+            "-std=gnu11", // sigsetjmp, which strict C hides on Linux
             "-fsanitize=address",
             "-fno-omit-frame-pointer",
             "-g",
@@ -696,6 +696,7 @@ fn c4_blood_life_event_second_turn_asan() {
     // 2. Blood C4: life_on_event across two turns under ASan
     let blood_c4 = r#"
 #include "exact_blood_bridge.h"
+int32_t exact_blood_last_trap_code(void) { return 0; }
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -759,7 +760,7 @@ int main(void) {
     compile_and_run(
         "clang",
         &[
-            "-std=c11",
+            "-std=gnu11", // sigsetjmp, which strict C hides on Linux
             "-fsanitize=address",
             "-fno-omit-frame-pointer",
             "-g",
@@ -879,7 +880,7 @@ int main(void) {
     compile_and_run(
         "clang",
         &[
-            "-std=c11",
+            "-std=gnu11", // sigsetjmp, which strict C hides on Linux
             "-fsanitize=thread",
             "-fno-omit-frame-pointer",
             "-g",
@@ -901,6 +902,7 @@ fn c3_blood_main_ctx_cancel_tsan() {
     let root = repo_root();
     let blood_c3 = r#"
 #include "exact_blood_bridge.h"
+int32_t exact_blood_last_trap_code(void) { return 0; }
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -998,7 +1000,7 @@ int main(void) {
     compile_and_run(
         "clang",
         &[
-            "-std=c11",
+            "-std=gnu11", // sigsetjmp, which strict C hides on Linux
             "-fsanitize=thread",
             "-fno-omit-frame-pointer",
             "-g",
@@ -1136,7 +1138,7 @@ int main(void) {
     compile_and_run(
         "clang",
         &[
-            "-std=c11",
+            "-std=gnu11", // sigsetjmp, which strict C hides on Linux
             "-fsanitize=address",
             "-fno-omit-frame-pointer",
             "-g",
@@ -1200,7 +1202,7 @@ int main(void) {
     compile_and_run(
         "clang",
         &[
-            "-std=c11",
+            "-std=gnu11", // sigsetjmp, which strict C hides on Linux
             "-fsanitize=address",
             "-fno-omit-frame-pointer",
             "-g",

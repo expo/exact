@@ -146,6 +146,26 @@ struct SecDApp {
         co_return "woken";
     }
 
+    static exact::Task<int> throw_on_main() {
+        co_return co_await exact::platform::main_thread([](exact::platform::Platform) -> int {
+            return std::vector<int>().at(3);
+        });
+    }
+    exact::Task<std::string> probeMainStop() {
+        auto r = co_await exact::try_(throw_on_main());
+        co_return r.is_err() && r.error().code_str() == "E_PANIC" ? "main:stopped" : "main:answered";
+    }
+    exact::Task<std::string> probeSendKind() {
+        auto r = co_await exact::http::get("https://api.test/slow").try_send();
+        if (r.is_ok()) co_return "ok";
+        co_return "send:" + std::to_string(static_cast<int>(r.error().kind())) + ":"
+            + std::string(r.error().message());
+    }
+    exact::Task<std::string> probeDropStop() {
+        co_await exact::sleep_ms(3600000);
+        co_return "";
+    }
+
     exact::Task<std::string> probePlatform() {
         auto sum = co_await exact::platform::main_thread([](exact::platform::Platform p) -> uint64_t {
             return static_cast<uint64_t>(p.kind())
@@ -185,5 +205,5 @@ struct SecDApp {
 EXACT_EXPORT(
     SecDApp,
     probeLife, probeFiles, probeProgress, probeTransfer, probeWs,
-    probeSecretsBg, probeStream, probeRefresh, probePlatform, probePackage
+    probeSecretsBg, probeStream, probeRefresh, probePlatform, probeMainStop, probeDropStop, probeSendKind, probePackage
 );

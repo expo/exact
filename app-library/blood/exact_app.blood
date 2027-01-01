@@ -214,6 +214,7 @@ pub extern service Host {
     fn reply_header_copy(rep: u64, name: [u8], mut dst: [u8]) = "exact_bld_reply_header_copy"
     fn reply_error_len(rep: u64) -> u32 = "exact_bld_reply_error_len"
     fn reply_error_copy(rep: u64, mut dst: [u8]) = "exact_bld_reply_error_copy"
+    fn reply_error_kind(rep: u64) -> u32 = "exact_bld_reply_error_kind"
 
     fn table_open(table_h: u64, schema_id: u64, stride: u32, need_null_mask: bool) -> u32 = "exact_bld_table_open"
     fn table_retain(table_h: u64) -> u64 = "exact_bld_table_retain"
@@ -561,6 +562,10 @@ pub fn reply_error(rep: HttpReply) -> str needs { Host } {
     let b = std.bytes.Bytes.zeroed(n)
     Host.reply_error_copy(rep.raw, mut b.slice_mut(0, n))
     b.into_str_lossy()
+}
+
+pub fn reply_error_kind(rep: HttpReply) -> u32 needs { Host } {
+    Host.reply_error_kind(rep.raw)
 }
 
 pub fn slab_str(view_h: u64, row: u32, stride: u32, offset: u32) -> str needs { Host } {

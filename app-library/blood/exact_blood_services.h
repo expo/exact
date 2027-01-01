@@ -825,6 +825,7 @@ typedef struct exact_bld_main_ctx_ {
     uint64_t tag;
     uint64_t ctx;
     uint64_t result;
+    bool stopped; /* `on_main` trapped, so there is no result */
 } exact_bld_main_ctx_;
 
 static void exact_bld_main_release_(exact_bld_main_ctx_ *m) {
@@ -846,6 +847,9 @@ static void exact_bld_main_run_(void *ud, const exact_platform_handles *handles)
             (uint64_t)(uintptr_t)handles->windows_hwnd,
             (uint64_t)(uintptr_t)handles->linux_gtk_window,
             m->tag, m->ctx);
+#if !defined(__wasm__)
+        m->stopped = exact_blood_last_trap_code() != 0;
+#endif
     }
     exact_bld_main_release_(m);
 }
@@ -865,12 +869,13 @@ static void exact_bld_main_done_(exact_call *call, const exact_svc_reply *rep, v
     bool active = exact_flag_get_(&m->cancelled) == 0;
     exact_runtime *rt = m->rt;
     uint64_t tag = m->tag, ctx = m->ctx;
-    uint64_t result = active ? m->result : 0u;
+    bool ok = rep && rep->ok && active && !m->stopped;
+    uint64_t result = ok ? m->result : 0u;
     exact_bld_main_release_(m);
     if (active && rt && rt->app) {
         exact_bld_dispatch_platform_(
             (exact_bld_app_box_ *)rt->app, (uint64_t)(uintptr_t)call,
-            tag, ctx, result, rep ? rep->ok : false);
+            tag, ctx, result, ok);
     }
 }
 
