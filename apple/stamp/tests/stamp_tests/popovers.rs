@@ -302,7 +302,7 @@ component App:
   action toggle:
     favorite = !favorite
   view:
-    main:
+    main navigationKey=`${top(nav).id}`:
       for e in stack(nav) key=e.id:
         column navigationKey=`${e.id}`:
           header:
@@ -318,6 +318,33 @@ component App:
         let inspect = inspect_app(sdk);
         let result = inspect(source);
         assert!(result.stampable, "{:?}", result.native_reasons);
+        let nested = source.replace(
+            r#"button "Favorite" role="menuitem" press=toggle popovertarget="actions""#,
+            r#"button "More" role="menuitem" popovertarget="sub"
+          column id="sub" popover="auto" role="menu":
+            button "Favorite" role="menuitem" press=toggle popovertarget="sub""#,
+        );
+        assert!(inspect(&nested).stampable);
+        let boxed = inspect(&nested.replace("width=24", "width=20"));
+        assert!(
+            boxed
+                .native_reasons
+                .iter()
+                .any(|r| r.detail.contains("`width`")),
+            "{:?}",
+            boxed.native_reasons
+        );
+        for action in ["", r#" popovertargetaction="toggle""#] {
+            let result = inspect(&source.replace(r#" popovertargetaction="hide""#, action));
+            assert!(
+                result
+                    .native_reasons
+                    .iter()
+                    .any(|r| r.detail.contains(r#"Set `popovertargetaction="hide"`"#)),
+                "{action}: {:?}",
+                result.native_reasons
+            );
+        }
         for (from, to, token) in [
             ("height=24", "height=20", "width"),
             ("width=24 height=24", "color=\"red\"", "color"),

@@ -179,7 +179,8 @@ final class Snapshot {
   var generations: [UInt32: UInt32] = [:]
 
   func place(_ id: UInt32) -> Int? { all.firstIndex(of: id) }
-  func font(_ id: UInt32) -> Float? { id == 91 ? 24 : nil }
+  var gearPoints: Float = 24
+  func font(_ id: UInt32) -> Float? { id == 91 ? gearPoints : nil }
   func children(_ id: UInt32) -> [UInt32] { kids[id] ?? [] }
   func inert(_ id: UInt32) -> Bool { inertNodes.contains(id) }
   func node(_ id: UInt32) -> ExactSceneNode? {
@@ -323,9 +324,7 @@ final class SessionView: UIView {
   var symbolPoints: CGFloat = 0
   func symbolImage(_ key: String, points: CGFloat = 17) -> UIImage? {
     if !key.isEmpty { symbolPoints = points }
-    return key.isEmpty
-      ? nil
-      : UIImage(systemName: key, withConfiguration: UIImage.SymbolConfiguration(pointSize: points))
+    return key.isEmpty ? nil : UIImage(systemName: key)
   }
   func entryGroups() -> [UInt32: [ExactSceneEntry]] { entriesByOutlet }
   func modalEntryGroups() -> [(
@@ -848,6 +847,16 @@ struct ChromeBarItemsMain {
       "expected 1 leading item 'Edit', got \(leftItems.count)")
 
     check(session.symbolPoints == 24, "lost the bar symbol point size")
+    func checkGear(_ points: CGFloat) {
+      let expected = UIImage(
+        systemName: "gearshape", withConfiguration: UIImage.SymbolConfiguration(pointSize: points))
+      let gear = detailVC.navigationItem.rightBarButtonItem?.image
+      check(gear != nil && gear?.size == expected?.size, "wrong gear size at \(points) points")
+    }
+    checkGear(24)
+    snap.gearPoints = 16
+    session.applyNavigationChrome(changed: false, coverage: [], touched: [91], ancestors: [24])
+    checkGear(16)
     checkTitles(session, nav.navigationBar, detailVC.navigationItem)
 
     let screen = ScreenController()

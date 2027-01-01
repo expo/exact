@@ -333,17 +333,33 @@ pub fn menu_button_error(plan: &Plan, refused: &[NodesId]) -> Option<(NodesId, S
             .parent
             .filter(|&p| word(p, AccessibilityRole).as_deref() == Some("menu"));
         if let Some(menu) = parent {
-            if word(menu, Id)
+            if let Some((_, target)) = word(menu, Id)
                 .zip(word(id, Popovertarget))
-                .is_some_and(|(name, target)| name != target)
+                .filter(|(name, target)| name != target)
             {
+                if node.handlers.len == 0
+                    && prop(id, Popovertargetaction).is_none()
+                    && refused.iter().any(|&at| {
+                        word(at, Id).as_ref() == Some(&target)
+                            && prop(at, Popover).is_some()
+                            && word(at, AccessibilityRole).as_deref() == Some("menu")
+                    })
+                {
+                    continue;
+                }
                 return Some((
                     id,
                     "Set `popovertarget` on this menu action to its menu's `id`.".into(),
                 ));
             }
-            if !action.as_deref().is_some_and(is_popover_hide_action) {
+            if action.as_deref().is_some_and(is_popover_show_action) {
                 return Some((id, r#"A menu action cannot show its own menu. Use `popovertargetaction="hide"` on the action and "show" on the button that opens the menu."#.into()));
+            }
+            if !action.as_deref().is_some_and(is_popover_hide_action) {
+                return Some((
+                    id,
+                    r#"Set `popovertargetaction="hide"` on this menu action."#.into(),
+                ));
             }
             if !node
                 .handlers
