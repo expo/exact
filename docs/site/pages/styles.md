@@ -324,6 +324,41 @@ component App:
 
 Each child is one version. Put your preferred version first. With `"horizontal"`, a version fits when its natural width, including margins, is at most the width inside the box's padding. Text counts with its longest unwrapped line. A percentage in the width, margin or padding of a version adds nothing to its natural width.
 
+Use `-exact-view-that-fits="horizontal-group"` inside sibling buttons to change their contents together. Put one such view directly inside each button. Marked views with the same grandparent share a choice. A button hidden with `display="none"` takes no part. A second row makes a separate group.
+
+```contract
+component App:
+  state status = ""
+  action save:
+    status = "Saved"
+  action send:
+    status = "Sent"
+  view:
+    column:
+      row gap=8:
+        button appearance="none" flex=1 min-width=0 padding=4 press=save aria-label="Save draft" aria-keyshortcuts="F3":
+          view -exact-view-that-fits="horizontal-group":
+            row gap=8:
+              text "↓"
+              text "Save draft"
+            row gap=2:
+              text "↓"
+              text "Save"
+        button appearance="none" flex=1 min-width=0 padding=4 press=send aria-label="Send now" aria-keyshortcuts="F2":
+          view -exact-view-that-fits="horizontal-group":
+            row gap=8:
+              text "↑"
+              text "Send now"
+            row gap=2:
+              text "↑"
+              text "Send"
+      text status
+```
+
+Each button offers its content width after padding. If either first row needs more room, both buttons show their second rows. Widen the pair and both first rows return as soon as they fit. Focus, shortcuts and press handlers stay on the buttons. On the web, enable shortcuts with `"web_shortcuts": {}` in `app.json`.
+
+With more than two versions, the group tries each position in order until every view fits. A view that reaches its last child keeps that fallback for all later positions.
+
 Use `-exact-view-that-fits="vertical"` to choose by height. In this panel the button keeps its place and its focus. The picture appears only when the message fits below it.
 
 ```contract
@@ -551,7 +586,7 @@ This app passes `exact check` on the web, iOS, macOS and Android. Each host take
 - **Windows and Linux** take the gradients of iOS in an app with the [uniform renderer](platforms/windows.md#before-you-ship).
 - **Other Windows and Linux apps and terminal apps** refuse `background-image`. Use `background-color` instead.
 
-On iOS, macOS and Android, each gradient can expand to at most 16 stops (stops after `0%` or before `100%`, `transparent` stops and transitions between different nonzero alphas add extra stops). Use fixed colors or `light-dark()`. On Android, write stop positions as percentages or omit them. These hosts accept `background-image` only on box containers such as `view`, `column` or `row`, and refuse it on other elements such as `text`, `button` or `scroll`. Put it on a container around the element.
+On iOS, macOS and Android, each gradient can expand to at most 16 stops (stops after `0%` or before `100%`, `transparent` stops and transitions between different nonzero alphas add extra stops). Use fixed colors, `light-dark()` or [tokens with a platform colour](forma.md). UIKit and AppKit resolve each named stop before mixing the colours. On Android, write stop positions as percentages or omit them. These hosts accept `background-image` only on box containers such as `view`, `column` or `row`, and refuse it on other elements such as `text`, `button` or `scroll`. Put it on a container around the element.
 
 Write each `background-image` as a complete literal. To switch gradients, choose between complete literals, as in `background-image=(on ? "linear-gradient(45deg, navy, teal)" : "linear-gradient(90deg, navy, teal)")`. `exact check` refuses an interpolated angle or color on the web, iOS and Android, a built macOS app cannot parse one at run time, and the web also refuses a gradient read from a string state. iOS and Android also refuse a `match` between gradients. Write a condition such as `saved == none` instead.
 
@@ -882,6 +917,8 @@ component App:
         font-size=16
 ```
 
+On Android, iOS and macOS, you can write `field-sizing="fixed"` on the search input above. This is the default. The field stays on one line, and the size of the hint does not change the field’s height.
+
 On iOS, macOS and Linux, use a whole number from 1 to 127 on a text input or a textarea. A one-line hint shares the entered text’s baseline. A textarea hint starts at the top of the text area and wraps at its own size. Leave out the hint size in a system search bar or a field with `field-sizing="content"`.
 
 On Android, use the same range on text inputs and textareas with fixed bounds. Leave out the hint size on growing textareas and vertical inputs because the field measures its content in the editor’s font. Here the hint stays at 16dp when the reader changes the body size.
@@ -1034,7 +1071,7 @@ component Price:
       text "$48" color="-exact-secondary-label" text-decoration="line-through light-dark(#c0392b, #ff8a7a)"
 ```
 
-`text-decoration-color` sets the colour alone, for example from state: `text-decoration-color=(late ? "light-dark(#c0392b, #ff8a7a)" : "currentcolor")`. Without a colour, or with `currentcolor`, the line has the colour of the letters. Both take a token from a theme. The line then follows the colour scheme, an [app mode](forma.md#app-modes) and a [dial that changes while the app runs](forma.md#let-a-person-change-a-dial). In a native app the token cannot name a system colour, such as `-exact-label`, in any of its modes, and `exact check` refuses one that does.
+`text-decoration-color` sets the colour alone, for example from state: `text-decoration-color=(late ? "light-dark(#c0392b, #ff8a7a)" : "currentcolor")`. Without a colour, or with `currentcolor`, the line has the colour of the letters. Both take a token from a theme. In a UIKit or AppKit view, a [token with a platform colour](forma.md) can give the line its own system colour. The line then follows the colour scheme, an [app mode](forma.md#app-modes) and a [dial that changes while the app runs](forma.md#let-a-person-change-a-dial). In a native app the token cannot name a system colour, such as `-exact-label`, in any of its modes, and `exact check` refuses one that does.
 
 An inner `text` stands on the line of the `text` around it, in that line's colour. A link in it keeps its own underline.
 
@@ -1439,6 +1476,26 @@ component App:
 ```
 
 Use the same attributes in a shared view or style. On the web, Android, Linux and Windows, the compiler gives `-exact-system` the fixed values `gap=8` and `padding=16`. The gap also applies between wrapped rows. You can use the word on either axis with `row-gap` or `column-gap`.
+
+Set `-exact-default-gap="-exact-system"` on a container to give it and its descendants system spacing wherever a `row` or `column` omits the gap. This includes stacks inside components and adds no padding. A `button`, `link` or `summary` can also set the default for stacks inside it.
+
+```contract
+component App:
+  view:
+    column -exact-default-gap="-exact-system":
+      Heading()
+      row gap=0:
+        text "First"
+        text "Second"
+
+component Heading:
+  view:
+    column:
+      text "Account" font="-exact-headline"
+      text "Visible to other members" font="-exact-caption1"
+```
+
+Here the title and caption get system spacing. The two labels in the row touch. A `gap`, `row-gap` or `column-gap` on a stack, including one from a class, overrides the default for that stack alone. To stop the default for a whole subtree, set `-exact-default-gap=0` on its container. Controls keep their internal spacing. If a stack’s role can be `radiogroup` or `tablist`, the compiler leaves its gap alone even when the role is conditional.
 
 On iOS and macOS, the distance in a column depends on the two boxes that meet. It follows the size of the text next to it, also when the reader changes the text size:
 
