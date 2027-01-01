@@ -108,8 +108,11 @@ internal fun ExactFieldHost.FieldBinding.syncHintSize(node: SceneNode, density: 
     val fixedPitch = multiline && lineOf(node.lineHeight) > 0f
     val editorPitch = hintPitch(lineOf(node.lineHeight), density)
     val growingPitch = if (node.growsWithContent) hintPitch(lineOf(node.fieldHints?.hintLineHeight ?: 0f), density) else null
-    val next = if (node.fieldHints?.hintChoices == true) fitHint(node.placeholder, pixels) else node.placeholder
+    val choices = node.fieldHints?.hintChoices == true
+    val next = if (choices) fitHint(node.placeholder, pixels) else node.placeholder
     if (hint == next) {
+        // Plain hints sync before traits change. Lists sync after padding and need the installed span.
+        if (!choices && size == 0 && fieldHints ushr 25 == 0) return
         val current = (view.hint as? Spanned)?.getSpans(0, 0, HintSize::class.java)?.firstOrNull()
         if (size == 0 && current == null) return
         if (current != null && current.pixels == pixels && current.multiline == multiline &&
