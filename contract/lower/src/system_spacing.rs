@@ -20,7 +20,14 @@ impl crate::Lowerer<'_> {
         let mut rows = None;
         let own = declaration(attrs);
         if let Some(attr) = own {
-            if !matches!(&attr.value, Expr::Str(word, _) if word == NAME)
+            if tag == "hr" || !crate::attrs::sizing::container(tag) {
+                return err(
+                    "lower-attr-value",
+                    format!("Move `{DEFAULT_GAP}` from `{tag}` to a container such as `column` or `view`."),
+                    attr.span,
+                );
+            }
+            if !matches!(&attr.value, Expr::Str(word, _) if word.trim() == NAME)
                 && !matches!(attr.value, Expr::Number(0., _))
             {
                 return err(

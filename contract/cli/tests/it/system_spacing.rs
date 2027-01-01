@@ -49,6 +49,7 @@ fn system_gaps_allow_wrapping_rows_and_single_line_columns() {
         r#"column gap=(wide ? "-exact-system" : 4)"#,
         r#"view display="flex" flex-direction="column" gap="-exact-system""#,
         r#"column gap=" -exact-system ""#,
+        r#"column -exact-default-gap=" -exact-system ""#,
         "column class=Apart",
     ] {
         let plan = compile(&app(boxes)).unwrap_or_else(|e| panic!("{boxes}: {e}"));
@@ -285,6 +286,9 @@ component App:
         row role="radiogroup" aria-label="Choice":
           button "One" role="radio" aria-checked=saved press=save
           button "Two" role="radio" aria-checked=(!saved) press=cancel
+        row role="tablist":
+          button "First" role="tab" aria-selected=saved press=save
+          button "Second" role="tab" aria-selected=(!saved) press=cancel
         view RESET:
           row
         row AUTO
@@ -380,4 +384,57 @@ component Group:
 "#;
     let plan = compile(source).unwrap_or_else(|e| panic!("{e}"));
     assert!(exact_core_plan::needs_system_spacing(&plan));
+}
+
+#[test]
+fn repeated_unkeyed_calls_pass_the_default_to_their_fills() {
+    let source = r#"component App:
+  view:
+    column:
+      Group():
+        column:
+          text "Account"
+          text "Members"
+      Group():
+        row:
+          text "A"
+          text "B"
+component Group:
+  slot
+  view:
+    view -exact-default-gap="-exact-system":
+      children
+"#;
+    assert!(exact_core_plan::needs_system_spacing(
+        &compile(source).unwrap()
+    ));
+}
+
+#[test]
+fn a_type_error_does_not_make_the_default_gap_unknown() {
+    let src = r#"component App:
+  state n = 1 + "a"
+  view:
+    column -exact-default-gap="-exact-system"
+"#;
+    let report = contract::check_path_source(std::path::Path::new("app.contract"), src);
+    let ids: Vec<_> = report
+        .diagnostics
+        .iter()
+        .map(|d| d.error.id.as_str())
+        .collect();
+    assert_eq!(ids, ["type-operand"]);
+}
+
+#[test]
+fn leaf_elements_refuse_a_stack_default() {
+    for leaf in [
+        r#"text "One""#,
+        "hr",
+        r#"image "https://example.com/a.png" alt="""#,
+    ] {
+        let src = format!("component App:\n  view:\n    {leaf} -exact-default-gap=0\n");
+        let error = compile(&src).unwrap_err();
+        assert!(error.message.contains("container"), "{error}");
+    }
 }
