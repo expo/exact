@@ -22,6 +22,7 @@ cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --ex
 cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact provider::recognition_keeps_the_last_words_of_one_foreground_take
 cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact speech_ranges_belong_to_the_current_utterance
 cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact provider::kv_storage_keeps_drafts_in_the_session_and_preferences_in_app_files
+cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact provider::face_tracking_follows_the_camera_and_activity
 cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact audio_mixes_before_replacement_and_retires_pending_starts
 cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact midi_notes_keep_their_time_across_split_and_running_messages
 cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact microphone_samples_keep_their_time_across_drops_and_pauses

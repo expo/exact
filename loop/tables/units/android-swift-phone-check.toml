@@ -1,0 +1,18 @@
+prepare = "cargo fetch --locked"
+check = "cargo test -p exact-android --test swift_phone_check_emulator -- --ignored --nocapture"
+
+builds = "Build the host tools, the release APK of Phone Check in Swift and the Swift fixture suite for Android."
+exclusive = ["android-emulator", "build-directory", "build:android-tool-apk", "target/phone-check"]
+
+gate = false
+daily = true
+platform = "macos"
+package = "exact-android"
+paths = ["android/hybrid", "android/tool", "app-library", "services", "modules/packages/background", "tools/browser/cargo.rs"]
+requires = [
+    "command -v adb",
+    "command -v java",
+    '''test -d "$EXACT_SWIFT_ANDROID_SDK" || find "$HOME/Library/org.swift.swiftpm/swift-sdks" "$HOME/.swiftpm/swift-sdks" -maxdepth 1 -name '*_android.artifactbundle' | grep -q .''',
+]
+
+reason = "Run every service of compiled app code from app.swift in a release APK on a fresh emulator, then the network rules and the Swift fixture suite on the same emulator."

@@ -1,0 +1,15 @@
+check = "cargo test -p exact-apple-tool --test kotlin_phone_check_simulator -- --ignored --nocapture"
+
+builds = "Build Phone Check in Kotlin for a fresh iOS simulator and for a device without a signature."
+exclusive = ["simulator", "cache:apple-session", "target/phone-check"]
+prebuilt = ["cache:apple-simulator", "cache:apple-device"]
+simulator_slots = 1
+
+gate = false
+daily = true
+platform = "macos"
+package = "exact-apple-tool"
+paths = ["apple", "app-library", "services", "modules/packages/background"]
+requires = ["xcrun --find simctl", "xcrun --sdk iphoneos --show-sdk-path", 'test -x "$EXACT_KOTLIN_NATIVE_HOME/bin/konanc"']
+
+reason = "Run every service of compiled app code from app.kt in a release app on a fresh iOS simulator, and check the platform of the device build."
