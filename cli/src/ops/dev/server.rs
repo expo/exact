@@ -297,6 +297,13 @@ impl DevServer {
         self.generation
     }
 
+    pub fn initial_build(&mut self) -> BuildOutcome {
+        let mut first = self.refresh();
+        self.advance_ios(true);
+        first.repeated = false;
+        first
+    }
+
     /// Build again and reload every open page.
     #[cfg(test)]
     pub fn rebuild(&mut self) -> BuildOutcome {

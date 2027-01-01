@@ -150,8 +150,7 @@ pub fn run(request: &Request) -> Outcome {
                 open_browser(server.url());
             }
         }
-        let mut first = server.refresh();
-        first.repeated = false;
+        let first = server.initial_build();
         if !warm {
             eprintln!("exact dev: serving {}", server.url());
         }

@@ -247,6 +247,65 @@ mod tests {
 
     const DECLARED: &str = r#"{"app":{"id":"org.example.edits","name":"Edits"},"variants":{"test":{"idSuffix":".test","name":"Test"}}}"#;
 
+    #[test]
+    fn ios_activation_from_environment() {
+        const CHILD: &str = "EXACT_TEST_IOS_MODE";
+        let Ok(mode) = std::env::var(CHILD) else {
+            for mode in ["", "unknown", "on-demand", "1"] {
+                let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+                command
+                    .arg("ios_activation_from_environment")
+                    .env(CHILD, mode)
+                    .env_remove("EXACT_DEV_EMIT_IOS");
+                if !mode.is_empty() {
+                    command.env("EXACT_DEV_EMIT_IOS", mode);
+                }
+                let output = command.output().unwrap();
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                assert!(
+                    output.status.success() && stdout.contains("1 passed"),
+                    "{mode:?}: {stdout}"
+                );
+            }
+            return;
+        };
+        let app = tempfile::tempdir().unwrap();
+        fs::write(app.path().join("app.json"), DECLARED).unwrap();
+        fs::write(
+            app.path().join("app.contract"),
+            "component App:\n  view:\n    text \"Start\"\n",
+        )
+        .unwrap();
+        let mut server = DevServer::bind(app.path().into(), Some(0), false, false).unwrap();
+        let built = server.initial_build();
+        assert!(built.passed, "{}", built.summary);
+        assert_eq!(server.ios.is_some(), mode == "1");
+        if mode == "1" {
+            return;
+        }
+        let poll = |port| {
+            let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+            let (status, _, body) = super::super::super::dev_tests::http_request(
+                stream,
+                "GET",
+                "/__exact_dev/ios/version?old",
+                "",
+            );
+            assert_eq!(status, 200);
+            assert!(body.is_empty());
+        };
+        if mode == "on-demand" {
+            fs::write(app.path().join("exact-preview.x.mjs"), "previewPaths").unwrap();
+            server.serve_previews(app.path()).unwrap();
+            poll(server.preview_port.unwrap());
+            server.advance_ios(true);
+            assert!(server.ios.is_none());
+        }
+        poll(server.port());
+        server.advance_ios(true);
+        assert_eq!(server.ios.is_some(), mode == "on-demand");
+    }
+
     fn preview(app: &Path) -> (DevServer, InputWatch) {
         fs::write(app.join("app.json"), DECLARED).unwrap();
         fs::write(
