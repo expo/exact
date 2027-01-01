@@ -137,8 +137,10 @@ const SERVICES: &[&str] = &[
 // The shared rows cover foreground state and private files. Keep the Watch-only
 // delegate transitions, asset lookup, file notification and picker refusal.
 fn row_path(row: &str) -> PathBuf {
-    if row == "supplement" {
-        root().join("apple/tool/tests/fixtures/watch-supplement")
+    if matches!(row, "supplement" | "shared" | "modules") {
+        root()
+            .join("apple/tool/tests/fixtures")
+            .join(format!("watch-{row}"))
     } else {
         root().join("app-library/suite").join(row)
     }
@@ -149,6 +151,8 @@ fn rows(lang: &str) -> impl Iterator<Item = &'static str> {
         .iter()
         .copied()
         .chain((lang == "rs").then_some("supplement"))
+        .chain((lang == "rs").then_some("shared"))
+        .chain((lang == "swift").then_some("modules"))
 }
 
 fn suite_app(dir: &Path, row: &str, ext: &str, port: u16) -> contract::Manifest {
@@ -170,6 +174,9 @@ fn suite_app(dir: &Path, row: &str, ext: &str, port: u16) -> contract::Manifest 
     fs::write(dir.join(&code), read(&code)).unwrap();
     if row == "tcp_udp" {
         fs::copy(suite.join("tcp_udp_worker.c"), dir.join("tcp_udp_worker.c")).unwrap();
+    }
+    if row == "modules" {
+        copy_dir_all(&suite.join("modules"), &dir.join("modules")).unwrap();
     }
     let contract = read("app.contract").replace("testId=", "aria-label=");
     for file in ["app.contract", "watch.contract"] {
@@ -286,6 +293,13 @@ fn build_row(work: &Path, bundle: &Path, row: &str, lang: &str, port: u16) {
     fs::write(bundle.join(format!("{label}.plan")), product.plan.encode()).unwrap();
     let selected = product.services;
     let linked = match row {
+        "shared" => !selected.packages && product.plan.modules.is_empty(),
+        "modules" => {
+            product.app_code
+                && product
+                    .provider_inputs()
+                    .any(|p| p.ends_with("pulse/watchos/Pulse.swift"))
+        }
         "supplement" => selected.background && selected.life && selected.files,
         "timers" => selected.timers,
         "life" => selected.life,
@@ -360,7 +374,13 @@ fn run_programs(work: &Path, bundle: &Path, port: u16) {
     let app = work.join("rs-packages");
     let manifest = contract::Manifest::read(&app).unwrap();
     let entry = manifest.watch().unwrap().unwrap();
-    let product = all_services(&app, &entry);
+    let mut product = all_services(&app, &entry);
+    let local = work.join("swift-modules");
+    let local_plan =
+        exact_plan::Plan::decode(&fs::read(bundle.join("swift-modules.plan")).unwrap()).unwrap();
+    for id in exact_module_schema::local::provider_ids(&local_plan) {
+        product.modules.select(&local, &local_plan, id).unwrap();
+    }
     let plat = platform(true);
     let phone = PlistOptions::minimal("dev.exact.suite", "Suite");
     let watch = Watch {
