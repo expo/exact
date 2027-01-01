@@ -1426,3 +1426,29 @@ fn a_list_with_a_query_answers_with_the_row_keys_of_the_published_page() {
         }
     }
 }
+
+#[test]
+fn request_markup_keeps_the_row_targets_of_the_published_script() {
+    let source = edit(&[
+        (
+            "  action again:",
+            r#"  action edit:
+    focus("entry")
+    showPopover("tip", source="anchor")
+  action again:"#,
+        ),
+        (
+            "        SaveButton()",
+            r#"        for key in ["a", "b"] key=key:
+          button key id="anchor" press=edit
+          input id="entry" aria-label="Entry"
+          column id="tip" popover="manual":
+            text key"#,
+        ),
+    ]);
+    let page = ask(&server(&source), LIMITS, |_| Ok(json!({"title":"Lamp"})));
+    assert_eq!((page.status, &page.refusal), (200, &None));
+    for name in ["entry", "anchor", "tip"] {
+        assert_eq!(page.html.matches(&format!(r#"id="{name}@"#)).count(), 2);
+    }
+}
