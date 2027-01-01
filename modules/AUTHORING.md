@@ -3851,6 +3851,19 @@ declaration and use the usual `exact.app`, `exact.types` and `exact.packages`
 imports. Exact assigns each module its own Kotlin package, so two modules
 can both call their class `Hand`.
 
+Keep compiled inputs in the module folder. For files elsewhere, list
+paths relative to `module.json`, for example
+`{"code":{"inputs":["../../shared/rates.csv"]}}`. You can list a folder.
+Exact also follows declared source files, include folders, libraries and
+local packages. A signed update pins those files and this host's module
+files, excluding Contract text and build output. Changing a screen keeps
+the digest stable when the compiled interface stays the same.
+
+Exact checks outside paths reported by Rust, C, C++ and Swift. A build
+script or compiler plugin may read files it never reports. Zig, Laser S,
+Blood and Kotlin do not report every file they read. Declare those inputs
+too so their contents count when publishing an update.
+
 Choose one implementation per host. A root compiled entry and a host
 adapter such as `web/index.ts` would compete for the same call. For a
 desktop module, `linux/app.rs` and `windows/app.rs` can implement the

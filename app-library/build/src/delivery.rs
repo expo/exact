@@ -7,8 +7,8 @@
 //! digest and refuses the update until a new binary ships.
 
 use crate::{
-    capabilities, cargo_toml, code_config, direct, grants, kotlin, kotlin_maven, providers, swift,
-    swift_pkg, Language,
+    capabilities, cargo_toml, code_config, direct, grants, kotlin_maven, providers, swift_pkg,
+    Language,
 };
 use exact_plan::{Plan, TypeKind, TypesId, Value};
 use sha2::{Digest, Sha256};
@@ -19,8 +19,10 @@ use std::path::{Path, PathBuf};
 const DOMAIN: &[u8] = b"exact.app-code.v2\0";
 
 use crate::Host;
+#[cfg(test)]
+mod build_tests;
 mod inputs;
-pub(super) use inputs::record;
+pub(super) use inputs::check;
 
 fn config_target(host: Host) -> &'static str {
     match host {
@@ -79,9 +81,6 @@ pub fn delivery_digest(
         let text =
             fs::read_to_string(main_file).map_err(|e| format!("{}: {e}", main_file.display()))?;
         let folder = main_file.parent().unwrap_or(app);
-        let module = providers::module_folder(folder);
-        let root = module.unwrap_or(app);
-        let app_canon = root.canonicalize().map_err(|e| e.to_string())?;
         if let Some(id) = crate::provider_package(main_file) {
             feed(id.as_bytes());
         }
@@ -89,13 +88,7 @@ pub fn delivery_digest(
         let manifest = if folder == app {
             manifest
         } else {
-            let path = code_config::manifest_path(folder);
-            local = match fs::read(&path) {
-                Ok(bytes) => serde_json::from_slice(&bytes)
-                    .map_err(|e| format!("{}: {e}", path.display()))?,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::Value::Null,
-                Err(e) => return Err(format!("{}: {e}", path.display())),
-            };
+            local = inputs::manifest(folder)?;
             &local
         };
         let mut exported = crate::source_names(app, main_file, *lang, &text)?;
@@ -111,96 +104,11 @@ pub fn delivery_digest(
             feed(name.as_bytes());
         }
 
-        let mut files = BTreeMap::new();
-        for path in inputs::reported(app, host, main_file, *lang, &app_canon)? {
-            insert_input(&app_canon, &path, &mut files)?;
-        }
-        match lang {
-            Language::Rust => {
-                collect_rust_modules(&app_canon, main_file, &mut files)?;
-                let author = cargo_toml::load(main_file.parent().unwrap_or(app))?;
-                feed(&[u8::from(author.present)]);
-                if author.present {
-                    for path in &author.files {
-                        if path.is_file() {
-                            let key = display_rel(&app_canon, path);
-                            let bytes =
-                                fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-                            files.insert(key, bytes);
-                        }
-                        if path.file_name().and_then(|n| n.to_str()) == Some("Cargo.toml")
-                            && path.parent().is_some_and(|p| p != folder && p != app_canon)
-                        {
-                            if let Some(dep_root) = path.parent() {
-                                let prefix = display_rel(&app_canon, dep_root);
-                                collect_dir_ext(&prefix, dep_root, dep_root, "rs", &mut files)?;
-                            }
-                        }
-                    }
-                }
-            }
-            Language::C | Language::Cpp => {
-                collect_c_includes(&app_canon, main_file, &mut files)?;
-                let cfg_json = collect_code_config(
-                    host,
-                    folder,
-                    &app_canon,
-                    manifest,
-                    lang.id(),
-                    true,
-                    &mut files,
-                )?;
-                feed(cfg_json.as_bytes());
-            }
-            Language::Zig => {
-                collect_zig_imports(&app_canon, main_file, &mut files)?;
-                let cfg_json = collect_code_config(
-                    host,
-                    folder,
-                    &app_canon,
-                    manifest,
-                    lang.id(),
-                    false,
-                    &mut files,
-                )?;
-                feed(cfg_json.as_bytes());
-            }
-            Language::Laser | Language::Blood => {
-                files.insert(display_rel(&app_canon, main_file), text.into_bytes());
-                let siblings =
-                    fs::read_dir(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-                for entry in siblings {
-                    let path = entry.map_err(|e| e.to_string())?.path();
-                    if path.is_file()
-                        && path != *main_file
-                        && path.extension() == main_file.extension()
-                        && path.file_name().is_some_and(|name| name != "package.blood")
-                    {
-                        insert_file(&app_canon, &path, &mut files)?;
-                    }
-                }
-                let cfg_json = collect_code_config(
-                    host,
-                    folder,
-                    &app_canon,
-                    manifest,
-                    lang.id(),
-                    false,
-                    &mut files,
-                )?;
-                feed(cfg_json.as_bytes());
-            }
-            Language::Swift | Language::Kotlin => {
-                if *lang == Language::Swift {
-                    collect_swift_inputs(host, folder, &app_canon, main_file, &mut files)?;
-                } else {
-                    collect_kotlin_inputs(host, folder, &app_canon, main_file, &mut files)?;
-                }
-                feed(settings(manifest, lang.id(), host).to_string().as_bytes());
-            }
-        }
+        feed(settings(manifest, lang.id(), host).to_string().as_bytes());
+        let files = inputs::files(folder, *lang, host, manifest)?;
         feed(&(files.len() as u64).to_le_bytes());
-        for (key, bytes) in files {
+        for (key, path) in files {
+            let bytes = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             feed(key.as_bytes());
             feed(&bytes);
         }
@@ -243,134 +151,6 @@ pub fn delivery_digest(
     Ok(Some(format!("{:x}", hash.finalize())))
 }
 
-/// Helper files, `Package.swift`, its lock file and every file of a local package. A remote
-/// package is pinned by its settings and the lock file.
-fn collect_swift_inputs(
-    host: Host,
-    app: &Path,
-    app_canon: &Path,
-    main_file: &Path,
-    files: &mut BTreeMap<String, Vec<u8>>,
-) -> Result<(), String> {
-    {
-        let target = config_target(host);
-        let cfg = swift_pkg::load_swift_config(app, target)?;
-        for path in swift::collect_swift_sources(app, main_file, &cfg)?
-            .iter()
-            .chain(&cfg.watch)
-        {
-            insert_input(app_canon, path, files)?;
-        }
-        for package in &cfg.packages {
-            if let swift_pkg::SwiftPackageDep::Local { path, .. } = package {
-                collect_dir_all(&display_rel(app_canon, path), path, path, files)?;
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Helper files, local archives and the lock file, which pins every downloaded package.
-fn collect_kotlin_inputs(
-    host: Host,
-    app: &Path,
-    app_canon: &Path,
-    main_file: &Path,
-    files: &mut BTreeMap<String, Vec<u8>>,
-) -> Result<(), String> {
-    {
-        let target = config_target(host);
-        let cfg = kotlin_maven::load_kotlin_config(app, target)?;
-        for path in kotlin::collect_kotlin_sources(app, main_file, &cfg)?
-            .iter()
-            .chain(&cfg.local_jars)
-        {
-            insert_input(app_canon, path, files)?;
-        }
-    }
-    let lock = app.join(kotlin_maven::LOCK_FILE);
-    if lock.is_file() {
-        insert_input(app_canon, &lock, files)?;
-    }
-    Ok(())
-}
-
-/// Adds one input. `app.json` is left out: its settings and grants are read on their own, and the
-/// rest of it may change in an update.
-fn insert_input(
-    app_canon: &Path,
-    path: &Path,
-    out: &mut BTreeMap<String, Vec<u8>>,
-) -> Result<(), String> {
-    if path
-        .file_name()
-        .is_some_and(|name| name == "app.json" || name == "module.json")
-        || !path.is_file()
-    {
-        return Ok(());
-    }
-    insert_file(app_canon, path, out)
-}
-
-fn collect_code_config(
-    host: Host,
-    app: &Path,
-    app_canon: &Path,
-    manifest: &serde_json::Value,
-    lang_id: &str,
-    scan_c_includes: bool,
-    files: &mut BTreeMap<String, Vec<u8>>,
-) -> Result<String, String> {
-    let section = settings(manifest, lang_id, host);
-    let canonical = serde_json::to_string(&section).unwrap_or_default();
-    if section.is_null() {
-        return Ok(canonical);
-    }
-    {
-        let target = config_target(host);
-        let cfg = code_config::load(app, lang_id, target)?;
-        for src in &cfg.sources {
-            if scan_c_includes {
-                collect_c_includes(app_canon, src, files)?;
-            } else {
-                insert_file(app_canon, src, files)?;
-            }
-        }
-        for inc_dir in &cfg.includes {
-            let prefix = display_rel(app_canon, inc_dir);
-            collect_dir_all(&prefix, inc_dir, inc_dir, files)?;
-        }
-        for dep in &cfg.libraries {
-            match dep {
-                code_config::LibraryDep::Archive(path) => insert_file(app_canon, path, files)?,
-                code_config::LibraryDep::Named { path, .. } => {
-                    if path.is_dir() {
-                        let prefix = display_rel(app_canon, path);
-                        collect_dir_all(&prefix, path, path, files)?;
-                    } else {
-                        insert_file(app_canon, path, files)?;
-                    }
-                }
-                code_config::LibraryDep::Framework(_) | code_config::LibraryDep::System(_) => {}
-            }
-        }
-    }
-    Ok(canonical)
-}
-
-fn insert_file(
-    app_canon: &Path,
-    path: &Path,
-    out: &mut BTreeMap<String, Vec<u8>>,
-) -> Result<(), String> {
-    let key = display_rel(app_canon, path);
-    if !out.contains_key(&key) {
-        let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        out.insert(key, bytes);
-    }
-    Ok(())
-}
-
 /// Names `path` relative to the app, with `..` for a file outside it, so that every checkout of
 /// one commit gives the same digest.
 fn display_rel(root: &Path, path: &Path) -> String {
@@ -386,221 +166,6 @@ fn display_rel(root: &Path, path: &Path) -> String {
         .skip(shared)
         .map(|part| part.as_os_str().to_string_lossy().into_owned());
     up.chain(down).collect::<Vec<_>>().join("/")
-}
-
-fn collect_dir_all(
-    prefix: &str,
-    base: &Path,
-    dir: &Path,
-    out: &mut BTreeMap<String, Vec<u8>>,
-) -> Result<(), String> {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return Ok(());
-    };
-    let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
-    paths.sort();
-    for path in paths {
-        if path.is_dir() {
-            if matches!(
-                path.file_name().and_then(|n| n.to_str()),
-                Some("target" | ".git" | ".exact" | ".build")
-            ) {
-                continue;
-            }
-            collect_dir_all(prefix, base, &path, out)?;
-        } else if path.is_file() {
-            let rel = path
-                .strip_prefix(base)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .replace('\\', "/");
-            let key = format!("{prefix}/{rel}");
-            if !out.contains_key(&key) {
-                let bytes = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-                out.insert(key, bytes);
-            }
-        }
-    }
-    Ok(())
-}
-
-fn collect_dir_ext(
-    prefix: &str,
-    base: &Path,
-    dir: &Path,
-    ext: &str,
-    out: &mut BTreeMap<String, Vec<u8>>,
-) -> Result<(), String> {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return Ok(());
-    };
-    let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
-    paths.sort();
-    for path in paths {
-        if path.is_dir() {
-            if path.file_name().and_then(|n| n.to_str()) == Some("target") {
-                continue;
-            }
-            collect_dir_ext(prefix, base, &path, ext, out)?;
-        } else if path.extension().and_then(|s| s.to_str()) == Some(ext) {
-            let rel = path
-                .strip_prefix(base)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .replace('\\', "/");
-            let key = format!("{prefix}/{rel}");
-            let bytes = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            out.insert(key, bytes);
-        }
-    }
-    Ok(())
-}
-
-fn collect_rust_modules(
-    app_root: &Path,
-    file: &Path,
-    out: &mut BTreeMap<String, Vec<u8>>,
-) -> Result<(), String> {
-    let key = display_rel(app_root, file);
-    if out.contains_key(&key) {
-        return Ok(());
-    }
-    let bytes = fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let text = String::from_utf8_lossy(&bytes).into_owned();
-    out.insert(key, bytes);
-    let Ok(parsed) = syn::parse_file(&text) else {
-        return Ok(());
-    };
-    let Some(dir) = file.parent() else {
-        return Ok(());
-    };
-    let is_root_file = file
-        .file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n == "app.rs" || n == "mod.rs");
-    let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-    let sub_dir = if is_root_file {
-        dir.to_path_buf()
-    } else {
-        dir.join(stem)
-    };
-    for path in inputs::includes(&parsed, dir) {
-        if path.extension().is_some_and(|e| e == "rs") {
-            collect_rust_modules(app_root, &path, out)?;
-        } else {
-            insert_file(app_root, &path, out)?;
-        }
-    }
-    for item in parsed.items {
-        let syn::Item::Mod(m) = item else {
-            continue;
-        };
-        if m.content.is_some() {
-            continue;
-        }
-        let explicit = m.attrs.iter().find_map(|attr| {
-            if !attr.path().is_ident("path") {
-                return None;
-            }
-            let syn::Meta::NameValue(nv) = &attr.meta else {
-                return None;
-            };
-            let syn::Expr::Lit(syn::ExprLit {
-                lit: syn::Lit::Str(s),
-                ..
-            }) = &nv.value
-            else {
-                return None;
-            };
-            Some(s.value())
-        });
-        let name = m.ident.to_string();
-        let candidate = if let Some(rel) = explicit {
-            let p = dir.join(&rel);
-            p.is_file().then_some(p)
-        } else {
-            [
-                sub_dir.join(format!("{name}.rs")),
-                sub_dir.join(&name).join("mod.rs"),
-            ]
-            .into_iter()
-            .find(|p| p.is_file())
-        };
-        if let Some(child) = candidate {
-            let canon = child.canonicalize().unwrap_or(child);
-            collect_rust_modules(app_root, &canon, out)?;
-        }
-    }
-    Ok(())
-}
-
-fn collect_c_includes(
-    app_root: &Path,
-    file: &Path,
-    out: &mut BTreeMap<String, Vec<u8>>,
-) -> Result<(), String> {
-    let key = display_rel(app_root, file);
-    if out.contains_key(&key) {
-        return Ok(());
-    }
-    let bytes = fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let text = String::from_utf8_lossy(&bytes).into_owned();
-    out.insert(key, bytes);
-    let Some(dir) = file.parent() else {
-        return Ok(());
-    };
-    for line in text.lines() {
-        let trimmed = line.trim_start();
-        let Some(rest) = trimmed.strip_prefix("#include") else {
-            continue;
-        };
-        let rest = rest.trim_start();
-        let Some(rest) = rest.strip_prefix('"') else {
-            continue;
-        };
-        let Some((inc, _)) = rest.split_once('"') else {
-            continue;
-        };
-        let candidate = dir.join(inc);
-        if candidate.is_file() {
-            let canon = candidate.canonicalize().unwrap_or(candidate);
-            collect_c_includes(app_root, &canon, out)?;
-        }
-    }
-    Ok(())
-}
-
-fn collect_zig_imports(
-    app_root: &Path,
-    file: &Path,
-    out: &mut BTreeMap<String, Vec<u8>>,
-) -> Result<(), String> {
-    let key = display_rel(app_root, file);
-    if out.contains_key(&key) {
-        return Ok(());
-    }
-    let bytes = fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let text = String::from_utf8_lossy(&bytes).into_owned();
-    out.insert(key, bytes);
-    let Some(dir) = file.parent() else {
-        return Ok(());
-    };
-    let mut rest = text.as_str();
-    while let Some(idx) = rest.find("@import(\"") {
-        rest = &rest[idx + 9..];
-        let Some((spec, after)) = rest.split_once('"') else {
-            break;
-        };
-        rest = after;
-        if spec.ends_with(".zig") {
-            let candidate = dir.join(spec);
-            if candidate.is_file() {
-                let canon = candidate.canonicalize().unwrap_or(candidate);
-                collect_zig_imports(app_root, &canon, out)?;
-            }
-        }
-    }
-    Ok(())
 }
 
 fn encode_type(plan: &Plan, ty: TypesId, depth: usize, out: &mut Vec<u8>) -> Result<(), String> {
@@ -911,7 +476,7 @@ mod tests {
                 "#include \"exact_app.h\"\n#include \"../../shared/shared.h\"\nEXACT_EXPORT(App, f);\n",
             )
             .unwrap();
-            let manifest = json!({ "app": { "id": "dev.exact.s", "name": "S" } });
+            let manifest = json!({ "app": { "id": "dev.exact.s", "name": "S" }, "code":{"inputs":["../../shared/shared.h"]} });
             let plan = plan_with_source("f", exact_plan::TypeKind::String, None);
             delivery_digest(&app, crate::Host::Ios, &plan, &manifest)
                 .unwrap()
@@ -952,22 +517,11 @@ mod tests {
         let linux = digest(crate::Host::Linux);
         fs::write(&data, "second").unwrap();
         assert_ne!(linux, digest(crate::Host::Linux));
-        // A build script or macro may select another file that the source
-        // scan cannot infer. Only the target whose compiler read it pins it.
         let selected = module.join("linux/selected.dat");
         fs::write(&selected, b"one").unwrap();
-        let entry = module.join("linux/app.rs");
-        super::record(
-            app,
-            crate::Host::Linux,
-            &entry,
-            crate::Language::Rust,
-            &[selected.clone()],
-        )
-        .unwrap();
-        let after_build = digest(crate::Host::Linux);
+        let before_edit = digest(crate::Host::Linux);
         fs::write(selected, b"two").unwrap();
-        assert_ne!(after_build, digest(crate::Host::Linux));
+        assert_ne!(before_edit, digest(crate::Host::Linux));
         assert_eq!(ios, digest(crate::Host::Ios));
     }
 

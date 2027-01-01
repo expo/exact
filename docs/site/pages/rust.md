@@ -188,6 +188,12 @@ a module with a root `app.rs` cannot also have a `web/index.ts` provider.
 A module with separate `linux/app.rs` and `windows/app.rs` can implement
 the same operation on both.
 
+A signed update pins the files in the module folder and its declared
+inputs. It skips Contract text and build output. For a file read from
+outside the folder, add `{"code":{"inputs":["../../shared/words.txt"]}}`
+to `module.json`. An app's own `app.rs` uses paths relative to `app.json`.
+Include files read by build scripts even when Cargo cannot report them.
+
 Import direct functions from the module's own specifier in `app.ts`.
 
 ```ts

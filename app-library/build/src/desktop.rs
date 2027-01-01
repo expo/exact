@@ -302,7 +302,7 @@ pub fn build_shared(
                 library.build_entry(*lang, source, release, symbol)
             }
         })?;
-        crate::delivery::record(app, host, source, *lang, &built.files)?;
+        crate::delivery::check(&provider, source, *lang, &built.files)?;
         files.extend(built.files);
         link_flags.extend(built.link_flags);
         if grouped && windows {
@@ -332,7 +332,10 @@ pub fn build_shared(
     if let Some(source) = blood {
         let others: Vec<_> = archives.into_iter().map(|(_, lib)| lib).collect();
         files.extend(pkg.for_source(source, |library| {
-            library.build_blood_windows_dll(release, &entry, &others, &link_flags, out_lib)
+            let files =
+                library.build_blood_windows_dll(release, &entry, &others, &link_flags, out_lib)?;
+            crate::delivery::check(library, source, Language::Blood, &files)?;
+            Ok::<_, String>(files)
         })?);
         return Ok(files);
     }

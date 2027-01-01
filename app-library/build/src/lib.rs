@@ -1027,7 +1027,9 @@ impl Package<'_> {
             ));
         }
         self.for_source(&source, |pkg| {
-            pkg.build_entry(lang, &source, release, lang.entry_symbol())
+            let built = pkg.build_entry(lang, &source, release, lang.entry_symbol())?;
+            delivery::check(pkg, &source, lang, &built.files)?;
+            Ok(built)
         })
     }
 
@@ -1089,13 +1091,7 @@ impl Package<'_> {
                 }
                 _ => pkg.build_entry(lang, &source, release, entry),
             })?;
-            delivery::record(
-                self.app,
-                Host::from_triple(self.target),
-                &source,
-                lang,
-                &built.files,
-            )?;
+            delivery::check(self, &source, lang, &built.files)?;
             out.push((lang, built));
         }
         Ok(out)
