@@ -882,6 +882,7 @@ impl World<DeviceEvent> for HostedWorld {
         let frame_started = std::time::Instant::now();
         self.healthy()?;
         let mut answer = FrameAnswer {
+            arrival_upload: false,
             next: Next::Rest,
             inputs: Default::default(),
             occupancy: self.queue.occupancy(),
@@ -902,6 +903,7 @@ impl World<DeviceEvent> for HostedWorld {
             #[cfg(not(target_arch = "wasm32"))]
             self.session.reuse(std::mem::take(out));
             *out = self.session.upload().map_err(session_refusal)?;
+            answer.arrival_upload = true;
             answer.next = Next::Frame;
             return Ok(answer);
         }
