@@ -199,7 +199,8 @@ extension FocusGroup {
         let mut kinds = Vec::new();
         // A dynamic core links every reader. Its placeholder plan cannot select them.
         if matches!(self.delivery, DeliveryHooks::Account { .. }) {
-            let links = crate::build::delivery::LinkedValues::account(plan)?;
+            let links =
+                crate::build::delivery::LinkedValues::account(plan, own.config.any_expression)?;
             kinds = links.installed_kinds().unwrap().to_vec();
             own.delivery = Some(links);
         } else if !own.is_dynamic_core() && (self.canvas || !own.is_core()) {

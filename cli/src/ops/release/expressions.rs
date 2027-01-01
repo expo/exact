@@ -99,7 +99,9 @@ impl Build {
             contract::PortCompiled::Ordinary(plan, map) => ("hello.plan", plan.encode(), map),
             contract::PortCompiled::Collection(app) => ("origin.plan", app.envelope, app.map),
         };
-        let plan = self.verify_plan(None, &bootstrap, &[], (name, &candidate))?;
+        let direct =
+            self.record.compiled_sources.is_none() && exact_library_build::uses_direct(cwd);
+        let plan = self.verify_plan(None, &bootstrap, &[], (name, &candidate), direct)?;
         if let Some(installed) = &self.record.compiled_sources {
             let current = exact_library_build::sources(cwd)?;
             for name in exact_core_plan::app_source_names(&plan) {
@@ -107,15 +109,23 @@ impl Build {
                     return Err(format!("The installed app lacks the compiled function `{name}`. Ship a new binary or remove the call."));
                 }
             }
-            let script = if self.record.reads_script && exact_core_plan::has_app_sources(&plan) {
-                exact_apple_tool::build::resolve_app_bytecode(cwd, &plan, &map, false, false)?
-            } else {
-                None
-            };
-            self.record.check_sources(&plan, script.as_deref())?;
-        } else if exact_core_plan::has_app_sources(&plan) || exact_library_build::uses_direct(cwd) {
-            self.notes.borrow_mut().unknown_compiled.push(None);
         }
+        let script = if self.record.reads_script {
+            // Once the last scripted call is gone the build omits the module, but
+            // the installed carrier still opens the file supplied for delivery.
+            let sidecar = cwd.join("app.ibc");
+            match exact_apple_tool::build::resolve_app_bytecode(cwd, &plan, &map, false, false)? {
+                None if sidecar.is_file() => Some(
+                    std::fs::read(&sidecar)
+                        .map_err(|e| format!("Cannot read app.ibc ({e}). Restore the script."))?,
+                ),
+                script => script,
+            }
+        } else {
+            None
+        };
+        self.check_http(None, script.as_deref())?;
+        self.record.check_sources(&plan, script.as_deref())?;
         let installed: exact_delivery::DeliveryBootstrap = serde_json::from_slice(&bytes)
             .map_err(|e| format!("Restore delivery.json from the selected build ({e})."))?;
         let needs = exact_apple_tool::build::delivery::ios_source_needs(cwd, &plan)?;
@@ -148,22 +158,25 @@ impl Build {
                 notes.unrecorded.join("; ")
             ));
         }
-        if !notes.unknown_compiled.is_empty() {
-            out.result["ios_compiled"] = json!({"status":"not checked"});
-            for route in &notes.unknown_compiled {
-                let prefix = route_prefix(route.as_deref());
-                out.text.push_str(&format!(" {prefix}This older record does not list compiled functions. Test the signed update on that build before publication."));
+        for (key, routes, feature) in [
+            (
+                "ios_compiled",
+                &notes.unknown_compiled,
+                "the installed library’s compiled functions",
+            ),
+            ("ios_http", &notes.unknown_http, "support for exact:http"),
+        ] {
+            if routes.is_empty() {
+                continue;
             }
-        }
-        if !notes.unknown_http.is_empty() {
-            out.result["ios_http"] = json!({"status":"not checked"});
-            let routes: Vec<_> = notes.unknown_http.iter().flatten().collect();
-            if !routes.is_empty() {
-                out.result["ios_http"]["routes"] = json!(routes);
+            out.result[key] = json!({"status":"not checked"});
+            let named: Vec<_> = routes.iter().flatten().collect();
+            if !named.is_empty() {
+                out.result[key]["routes"] = json!(named);
             }
-            for route in &notes.unknown_http {
+            for route in routes {
                 let prefix = route_prefix(route.as_deref());
-                out.text.push_str(&format!(" {prefix}This older record cannot confirm support for exact:http. Test the signed update on that build before publication."));
+                out.text.push_str(&format!(" {prefix}This older record cannot confirm {feature}. Test the signed update on that build before publication."));
             }
         }
         out
@@ -255,41 +268,40 @@ impl PlanCheck for Build {
         plan: (&str, &[u8]),
         script: Option<&[u8]>,
     ) -> Result<(), String> {
-        let compared = self.verify_plan(route, bootstrap_sha256, prior, plan);
-        let sends = exact_apple_tool::build::app_http(script);
-        // A refusal of this build's plan leaves the transport just as uncertain.
-        let same_build = !matches!(self.coverage.get(), Coverage::Unchecked);
-        if sends && same_build && self.record.app_http.is_none() {
-            let mut notes = self.notes.borrow_mut();
-            notes.unknown_http.push(route.map(String::from));
-        }
+        let direct =
+            self.record.compiled_sources.is_none() && exact_apple_tool::build::app_direct(script);
+        let compared = self.verify_plan(route, bootstrap_sha256, prior, plan, direct);
+        let transport = self.check_http(route, script);
         let candidate = compared?;
-        if self.record.compiled_sources.is_none()
-            && (exact_core_plan::has_app_sources(&candidate)
-                || exact_apple_tool::build::app_direct(script))
-        {
-            self.notes
-                .borrow_mut()
-                .unknown_compiled
-                .push(route.map(String::from));
-        }
+        transport?;
         if self.record.reads_script && script.is_none() {
             return Err("The selected build opens app.ibc of every update, also when no call is left, but the manifest omits it. Include the app.ibc of the earlier release.".into());
-        }
-        if sends && self.record.app_http == Some(false) {
-            return Err("app.ibc needs exact:http (net.fetch). Ship an iOS build with the HTTP transport or remove the request from app.ts.".into());
         }
         self.record.check_sources(&candidate, script)
     }
 }
 
 impl Build {
+    fn check_http(&self, route: Option<&str>, script: Option<&[u8]>) -> Result<(), String> {
+        if !matches!(self.coverage.get(), Coverage::Unchecked)
+            && exact_apple_tool::build::app_http(script)
+        {
+            match self.record.app_http {
+                Some(false) => return Err("app.ibc needs exact:http (net.fetch). Ship an iOS build with the HTTP transport or remove the request from app.ts.".into()),
+                None => self.notes.borrow_mut().unknown_http.push(route.map(String::from)),
+                Some(true) => (),
+            }
+        }
+        Ok(())
+    }
+
     fn verify_plan(
         &self,
         route: Option<&str>,
         bootstrap_sha256: &str,
         prior: &[u8],
         (name, bytes): (&str, &[u8]),
+        direct: bool,
     ) -> Result<exact_plan::Plan, String> {
         self.coverage.set(Coverage::Unchecked);
         if self.record.bootstrap_sha256.as_deref() != Some(bootstrap_sha256) {
@@ -301,6 +313,14 @@ impl Build {
             return Err(format!("The selected build does not open {name}. Check the update against the build that opens this plan."));
         }
         let plan = self.record.decode_update(bytes)?;
+        if self.record.compiled_sources.is_none()
+            && (direct || exact_core_plan::has_app_sources(&plan))
+        {
+            self.notes
+                .borrow_mut()
+                .unknown_compiled
+                .push(route.map(String::from));
+        }
         self.record
             .admit_update(&plan)
             .inspect_err(|_| self.coverage.set(Coverage::AdmissionRefused))?;
@@ -417,7 +437,7 @@ fn ios_update_checks_target_admission_even_when_the_build_has_a_length_reader() 
         notes: RefCell::default(),
     };
     let check = |p: &exact_plan::Plan| {
-        build.verify_plan(None, &bootstrap, &[], ("hello.plan", &p.encode()))
+        build.verify_plan(None, &bootstrap, &[], ("hello.plan", &p.encode()), false)
     };
     check(&plan(r#""-21474836.47%""#)).unwrap();
     let mut refused = 0;

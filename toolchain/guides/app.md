@@ -805,7 +805,9 @@ script must export `heading`. A direct import from `exact:app` needs the
 same name and types in the installed library. Changing that library
 requires a new binary. If an older record omits the list of compiled
 functions, `ios_compiled.status` reads `not checked` for a plan with app
-calls. Test the signed update on that build before publication.
+calls. In a release set, `ios_compiled.routes` names the affected routes,
+even when another comparison refuses the update. Test the signed update
+on that build before publication.
 
 ```sh
 exact push --check --ios-build "$record_sha256:App.app/App" \
@@ -813,28 +815,32 @@ exact push --check --ios-build "$record_sha256:App.app/App" \
   --candidate next/manifest.json --json
 ```
 
-With `--ios-build`, the prepared check refuses an `app.ibc` that needs
-`exact:http` if the selected build lacks the TypeScript HTTP transport.
+Both checks refuse a script that needs `exact:http` if the selected build
+lacks the TypeScript HTTP transport.
 Remove the request or ship a new build. For an older record that omits
 this field, `ios_http.status` reads `not checked`. Test the signed update
 on that build before publication.
 
-Without `--ios-build`, the check cannot compare transports. It checks
+Without `--ios-build`, the prepared check cannot compare transports. It checks
 TypeScript exports for plans named `hello.plan` and `origin.plan` when
 TypeScript supplies all the sources. It does not establish that a plan
 named `origin.plan` has the collection format the app needs. Other
 `.plan` files are refused. With `--ios-build`, use `hello.plan` for a
 standalone view and `origin.plan` for an account collection. The account
-check opens the envelope and compares the view and registry entries with
-those in the build. Account views read style values dynamically.
+check opens the envelope and compares the view, registry entries and
+expression readers with those in the build. For example, an app that
+formats decimal numbers may lack the file size formatter. Build with
+`"expressions": "any"` to include it. Account views read style values
+dynamically.
 
 An installed app that loads TypeScript opens `app.ibc` from every update.
 Removing the last call from your source does not change that. The app
 quarantines an update without the file. Include the `app.ibc` of the
-earlier release. Its unused functions do no harm. With `--ios-build`, the
-check refuses a manifest without the file when the record says that the
-build loads TypeScript. Older records do not say it, and a check without
-`--ios-build` cannot know it.
+earlier release. Put it beside `app.contract` to have the source check
+verify its imports. With `--ios-build`, the prepared check refuses a
+manifest without the file when the record says that the build loads
+TypeScript. Older records do not say it, and a check without `--ios-build`
+cannot know it.
 
 Run the check for each installed build. When the recorded keys match,
 `result.ios_expressions.status` reads `checked` and `result.ios_styles.status`

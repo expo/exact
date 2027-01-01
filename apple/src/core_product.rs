@@ -452,7 +452,9 @@ fn shared_delivery_admits_every_kind_in_the_account_build() {
     };
     let plan = required_links::account_update(&app.envelope).unwrap();
     assert!(required_links::account_update(&plan.encode()).is_err());
-    let admitted = required_links::account_links(&plan)
+    let links = required_links::account_links(&plan);
+    assert_eq!(links.style_column, Some(Column::Web));
+    let admitted = links
         .admit_update::<SESSION_DATA, SESSION_SELECTION>(
             exact_core_plan::AdmissionHost::UIKit,
             &plan,
@@ -556,6 +558,10 @@ pub unsafe extern "C" fn exact_apple_check_update(
             let needed = needed
                 .into_iter()
                 .chain(required_links::registry_kinds(plan));
+            #[cfg(all(exact_delivery_check, exact_update_collection))]
+            let needed = needed.chain(required_links::account_readers(
+                exact_core_link::archive_code(plan),
+            ));
             for kind in needed {
                 if !own
                     .split(|&b| b == b' ')

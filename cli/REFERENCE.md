@@ -6272,6 +6272,13 @@ Its result, when it passes:
     "ios_compiled": {
       "description": "An older record cannot establish which functions the installed library supplies.",
       "properties": {
+        "routes": {
+          "description": "Routes whose compiled functions the record cannot confirm.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "status": {
           "enum": [
             "not checked"

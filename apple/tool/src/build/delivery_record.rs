@@ -37,15 +37,21 @@ pub struct AnyExpression {
     pub kinds: Vec<String>,
 }
 
-fn account_kinds(plan: &exact_plan::Plan) -> std::result::Result<Vec<String>, String> {
+fn account_kinds(plan: &exact_plan::Plan, any: bool) -> std::result::Result<Vec<String>, String> {
     let mut kinds = exact_core_link::kinds(plan)?;
     kinds.extend(crate::selection::registry_kinds(plan));
+    let code = exact_core_link::archive_code(plan);
+    kinds.extend(crate::selection::account_readers(if any {
+        code.with_any_expression()
+    } else {
+        code
+    }));
     kinds.sort_unstable();
     Ok(kinds)
 }
 
 impl LinkedValues {
-    pub fn account(plan: &exact_plan::Plan) -> std::result::Result<Self, String> {
+    pub fn account(plan: &exact_plan::Plan, any: bool) -> std::result::Result<Self, String> {
         Ok(Self {
             account: true,
             native_controls: true,
@@ -55,7 +61,7 @@ impl LinkedValues {
             kinds: None,
             any_expression: Some(AnyExpression {
                 instructions: exact_core_link::Reach::instructions(plan),
-                kinds: account_kinds(plan)?,
+                kinds: account_kinds(plan, any)?,
             }),
         })
     }
@@ -373,7 +379,7 @@ impl BuildRecord {
             "iOS plan kinds not checked. Rebuild the app to record the controls it links.",
         )?;
         let mut kinds = if self.links.account {
-            account_kinds(plan)?
+            account_kinds(plan, false)?
         } else {
             exact_core_link::kinds(plan)?
         };

@@ -138,3 +138,21 @@ pub(crate) fn registry_kinds(plan: &Plan) -> impl Iterator<Item = String> {
         .into_iter()
         .map(|row| format!("registry.{row}"))
 }
+
+/// An account evaluator accepts new bodies, but the archive can omit their readers.
+/// Shared derives only cache results and never change what the plan can run.
+pub(crate) fn account_readers(
+    code: exact_plan::code_links::Archive,
+) -> impl Iterator<Item = String> {
+    [
+        (code.scalars, "scalars"),
+        (code.dates, "dates"),
+        (code.full_dates, "full-dates"),
+        (code.file_sizes, "file-sizes"),
+        (code.first_day, "first-day"),
+        (code.send_keys, "send-keys"),
+        (code.action_calls, "action-calls"),
+    ]
+    .into_iter()
+    .filter_map(|(needed, name)| needed.then(|| format!("archive.{name}")))
+}
