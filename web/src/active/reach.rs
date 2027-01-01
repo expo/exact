@@ -29,7 +29,11 @@ pub(crate) fn reads_context(plan: &Plan, codes: Vec<Code>) -> bool {
     };
     let mut reads = Reached::default();
     visit_bodies(plan, codes, |_, ops, inputs, pending| {
-        reads.router_reads(plan, router, &live_operations(plan, ops));
+        let live = live_operations(plan, ops);
+        reads.router_reads(plan, router, &live);
+        // A state shows what it starts with, which can be a part of the router.
+        let slots = live.iter().filter(|i| i.op == Opcode::LoadSlot);
+        pending.extend(slots.map(|i| plan.slots[i.args[0] as usize].init));
         pending.extend_from_slice(inputs);
     });
     reads.shows_stack() || reads.visit_id

@@ -60,6 +60,36 @@ ${session ? '      link "Posts" href="/posts"\n' : ''}`, address, async page => 
   }
 }
 
+for (const [read, saved, home] of [
+  ['top(nav).tab', 'saved', 'home'],
+  ['`${top(nav).id}`', '2', '3'],
+  ['`${depth(nav)}`', '2', '3'],
+]) {
+  published(`a page built ahead shows a state that starts with ${read}`, 'address-state-' + read.replace(/\W/g, ''), `routes nav:
+  tab home "/":
+    posts "/posts":
+      post "/posts/one" render=build
+  tab saved "/saved"
+  notfound render=build
+component App:
+  state opened = ${read}
+  state count = 0
+  action next:
+    count = count + 1
+  view:
+    column:
+      text opened testId="visit"
+      if top(nav).name == "posts":
+        button "Next" press=next
+        text \`\${count}\`
+`, savedPost, async page => {
+    const visit = () => page.getByTestId('visit').textContent();
+    expect(await visit()).toBe(saved);
+    await page.goto(new URL('/posts/one', page.url()).href);
+    expect(await visit()).toBe(home);
+  });
+}
+
 test('only a page that shows its place loads a script to read its context', () => {
   const routes = query => `routes nav:
   tab home "/":
