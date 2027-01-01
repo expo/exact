@@ -60,6 +60,8 @@ struct TabReuse {
       || view.isAccessibilityElement && !(view is UITextField) && !(view is UITextView)
   }
   // A whole revision names no removals, so every candidate is checked before it can be pooled.
-  let members = leaving.union(candidates).filter { host.views[$0] != nil && insideTabList(scene, $0) }
+  let members = leaving.union(candidates).filter {
+    host.views[$0] != nil && insideTabList(scene, $0)
+  }
   return TabReuse(members: members, moving: moving)
 }
