@@ -1007,6 +1007,8 @@ test('a page loads a language once, with its formats, and a switch keeps what th
   const languages = {
     en: { hi: 'Hello' }, de: { hi: 'Hallo SENTINEL-de' }, ar: { hi: 'SENTINEL-ar' }, ja: { hi: 'SENTINEL-ja' },
   };
+  // Keep the month on a fixed line height. A taller Arabic font can otherwise
+  // make the browser scroll to keep the focused draft in place.
   const app = localized('switch', {}, `routes nav:
   home "/" render=build
   detail "/detail" render=build
@@ -1024,8 +1026,8 @@ component App:
       if top(nav).name == "home":
         link "Detail" href=path("detail")
       else:
-        text t("hi") height=28 testId="hi"
-        text formatDate("2026-12-24", 0, "month") height=28 testId="month"
+        text t("hi") testId="hi"
+        text formatDate("2026-12-24", 0, "month") line-height="20px" testId="month"
         text formatNumber(1234.5, "decimal") testId="number"
         input value=draft input=edit aria-label="Draft"
         for tag in ["de", "ar", "en"] key=tag:
