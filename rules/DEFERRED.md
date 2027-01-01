@@ -264,7 +264,7 @@ than the beta still needs that reason answered.
   pending owner ratification, for the session client port. It covers one
   actor in standalone iOS development apps and standalone macOS apps. The owner
   waiver of 2026-12-23 lets 1 to 32 sources share that actor, and
-  `exact test` runs it. The owner also released it in Android development
+  `exact test` runs it. The same waiver covers Android development
   APKs, with secrets in the Keystore store. Release APKs refuse it by name.
   In macOS account apps and iOS account development builds, the owner
   released per-window actors with shared in-memory state, grant-scoped requests with `exact:http`
