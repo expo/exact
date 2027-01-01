@@ -62,6 +62,7 @@ Verbs:
   swift            Select Swift inputs for an app-owned session.
   build            Build an app.
   keys             Create root and release keys.
+  keys renew       Replace the root before it runs out.
   sign             Sign an update manifest offline.
   push             Check, stage or publish local updates.
   symbolicate      Resolve a release fault record offline against a sidecar symbol archive.
@@ -128,7 +129,7 @@ Run `exact --static-web build APP --out DIRECTORY` to publish a site. Add `--dev
 - [Requests, records and checkpoints](#requests-records-and-checkpoints): [`requests`](#requests), [`answer`](#answer), [`record`](#record), [`why`](#why), [`checkpoint`](#checkpoint), [`reopen`](#reopen), [`leases`](#leases), [`handles`](#handles)
 - [Studio scenarios](#studio-scenarios): [`studio declare`](#studio-declare), [`studio select`](#studio-select), [`studio deselect`](#studio-deselect), [`studio input`](#studio-input), [`studio edit`](#studio-edit), [`studio tick`](#studio-tick), [`studio show`](#studio-show)
 - [Test and verify](#test-and-verify): [`test`](#test), [`verify`](#verify)
-- [Build and release](#build-and-release): [`build`](#build), [`swift`](#swift), [`cache`](#cache), [`release`](#release), [`keys`](#keys), [`sign`](#sign), [`push`](#push), [`symbolicate`](#symbolicate)
+- [Build and release](#build-and-release): [`build`](#build), [`swift`](#swift), [`cache`](#cache), [`release`](#release), [`keys`](#keys), [`keys renew`](#keys-renew), [`sign`](#sign), [`push`](#push), [`symbolicate`](#symbolicate)
 
 ## Help and feedback
 
@@ -5006,6 +5007,45 @@ Its result, when it passes:
       "items": {
         "additionalProperties": false,
         "properties": {
+          "canvases": {
+            "description": "The Rust canvases of a Windows test, each with the adapter that drew it.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "adapter": {
+                  "type": "string"
+                },
+                "failed": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "step": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "step",
+                    "reason",
+                    "message"
+                  ],
+                  "type": "object"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "carrier_asks": {
             "type": "integer"
           },
@@ -5075,6 +5115,10 @@ Its result, when it passes:
               "type": "object"
             },
             "type": "array"
+          },
+          "stderr": {
+            "description": "The file with the app's last errors, after a Windows test that did not pass.",
+            "type": "string"
           },
           "unknown": {
             "description": "Why the test could not run.",
@@ -5378,42 +5422,43 @@ Its result, when it passes:
 ```text
 exact build: Build an app.
 
-Usage: exact build [host] [--variant <string>] [--abis <string>] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-key <string>] [--notary-key-id <string>] [--notary-issuer <string>] [--notary-profile <string>] [--sign-identity <string>] [--installer-identity <string>] [--provisioning-profile <string>]... [--device <string>] [--release] [--plan] [--unsigned] [--link-resources] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
+Usage: exact build [host] [--variant <string>] [--abis <string>] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-key <string>] [--notary-key-id <string>] [--notary-issuer <string>] [--notary-profile <string>] [--sign-identity <string>] [--installer-identity <string>] [--extension-product <string>]... [--provisioning-profile <string>]... [--device <string>] [--release] [--plan] [--unsigned] [--link-resources] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
 
 Stores need --release, --store-input, --expect and a fresh --out.
-Linux builds a GTK 4 app, Windows a folder. Releases add an unsigned
-.deb (--version) or zip. Share IPA/APK with --profile app-drop.
+Linux GTK 4 releases add an unsigned .deb (--version), Windows a zip.
+Share IPA/APK with --profile app-drop.
 
 Hosts: web, ios, android, macos, windows, linux, tvos; optional (with none, builds for the web).
 Target: none.
 Arguments:
-  --variant <string>  optional. One of `variants`.
+  --variant <string>  optional. Variant name.
   --abis <string>  optional. Android ABIs, comma-separated.
-  --store-input <string>  optional. Play module or App Store archive.
+  --store-input <string>  optional. Play module or iOS archive.
   --expect <string>  optional. Approved input.json SHA-256.
   --profile <string>  optional. app-store, play, enterprise, app-drop or direct.
   --sdk <string>  optional. iOS device or simulator (dataActor default). tvOS simulator.
   --out <string>  optional. Output directory.
-  --host-pack <string>  optional. Trusted native host pack.
+  --host-pack <string>  optional. Trusted host pack.
   --bundle-id <string>  optional. CFBundleIdentifier.
-  --version <string>  optional. Debian version or CFBundleShortVersionString.
-  --build-number <string>  optional. Linux number or CFBundleVersion.
+  --version <string>  optional. Debian or CFBundleShortVersionString.
+  --build-number <string>  optional. Linux or CFBundleVersion.
   --notary-key <string>  optional. Developer ID only. App Store Connect .p8 (EXACT_NOTARY_KEY).
   --notary-key-id <string>  optional. EXACT_NOTARY_KEY_ID.
-  --notary-issuer <string>  optional. Team issuer UUID (EXACT_NOTARY_ISSUER).
-  --notary-profile <string>  optional. Mac Keychain profile.
+  --notary-issuer <string>  optional. Issuer UUID (EXACT_NOTARY_ISSUER).
+  --notary-profile <string>  optional. Keychain profile.
   --sign-identity <string>  optional. Mac identity or iOS certificate fingerprint.
-  --installer-identity <string>  optional. Mac App Store package signer.
-  --provisioning-profile <string>  optional. One per provisioned iOS or macOS bundle.
+  --installer-identity <string>  optional. Mac App Store signer.
+  --extension-product <string>  optional. iOS bundleId=/path/Product.appex.
+  --provisioning-profile <string>  optional. One per provisioned bundle.
   --device <string>  optional. iPhone UDID.
 Flags:
-  --release                   Release build.
-  --plan                      Blockers and source errors.
+  --release                   Release.
+  --plan                      Report blockers.
   --unsigned                  Unsigned .app.
   --link-resources            Relink Android pack resources on Windows.
   --allow-unpinned-host-pack  Allow other iOS commits. Check ABI and digest.
-  --export-host-pack          Export Mac Core and manifest.
-  --dmg                       Mac release disk image.
+  --export-host-pack          Mac Core and manifest.
+  --dmg                       Mac release image.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, network, spawns.
 Progress: events. Cancellation: per-file.
@@ -5969,6 +6014,58 @@ Its result, when it passes:
   },
   "required": [
     "bootstrap"
+  ],
+  "type": "object"
+}
+```
+
+### `keys renew`
+
+```text
+exact keys renew: Replace the root before it runs out.
+
+Usage: exact keys renew <delivery> --keys <string> [--new-root-key] [--new-release-keys] [--signed-head]
+
+Works offline. Installed apps follow with the next release.
+
+Hosts: none; it takes no host.
+Target: <delivery>, required. The app's delivery.json.
+Arguments:
+  --keys <string>  required. Folder with the root key.
+Flags:
+  --new-root-key      Replace the root key.
+  --new-release-keys  Replace the release keys.
+  --signed-head       Change to static hosting, up to 30 days.
+Global flags: --json, --strict, --help.
+Side effects: writes-files.
+Progress: none. Cancellation: per-file.
+Refusals: sign.refused, and the parser's.
+`exact explain <id>` explains a refusal.
+```
+
+Its result, when it passes:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "bootstrap": {
+      "type": "string"
+    },
+    "release_files": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "root_version": {
+      "type": "integer"
+    }
+  },
+  "required": [
+    "bootstrap",
+    "root_version",
+    "release_files"
   ],
   "type": "object"
 }

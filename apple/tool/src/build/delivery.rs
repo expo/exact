@@ -942,6 +942,8 @@ pub(super) struct AccountArchive<'a> {
     pub app_socket: bool,
     pub app_code: bool,
     pub app_http: bool,
+    pub picture_cache: bool,
+    pub app_services: exact_library_build::ServicesNeed,
     pub restoration_state: bool,
     pub catalogue: &'a str,
     pub archive: crate::selection::OriginArchive,
@@ -1015,8 +1017,10 @@ fn archive_variant(
 ) -> Result<(std::process::Command, Vec<String>)> {
     let root = root();
     let package = format!("exact-apple-{unit}");
+    let kept = unit == "development" || account.is_some_and(|a| a.archive.kept_mutations);
     let suffix: String = selected([
         (development, "-development"),
+        (kept, "-kept"),
         (
             refusals || account.is_some_and(|a| a.archive.update_refusals),
             "-refusals",
@@ -1077,6 +1081,7 @@ fn archive_variant(
             account.is_some_and(|a| a.archive.root_settings),
             "-settings",
         ),
+        (account.is_some_and(|a| a.picture_cache), "-pictures"),
         (account.is_some_and(|a| a.restoration_state), "-restore"),
         (account.is_some_and(|a| a.archive.wall_clock), "-clock"),
         (account.is_some_and(|a| a.archive.page), "-page"),
@@ -1178,6 +1183,9 @@ fn archive_variant(
     if account.is_some_and(|a| a.app_socket) {
         name.push_str("-socket");
     }
+    if let Some(account) = account.filter(|a| a.app_code) {
+        name.push_str(&account.app_services.folder_suffix());
+    }
     let actor = account
         .filter(|a| !a.origin.account_actor.is_empty())
         .map(|a| a.origin.account_actor.join("\n"));
@@ -1197,7 +1205,12 @@ fn archive_variant(
     if refusals {
         args.extend(strings(&["--features", "refusals"]));
     }
-    let mut flags = Vec::new();
+    let mut flags: Vec<_> = cfgs([
+        (kept, "exact_kept_mutations"),
+        (kept && !development, "exact_kept_release"),
+        (development, "exact_preview_clock"),
+    ])
+    .collect();
     if let Some(account) = account {
         let app = account.origin;
         super::streams::archive(&app.account_streams, &mut args, &mut flags);
@@ -1245,6 +1258,7 @@ fn archive_variant(
             (account.live_options, "exact_live_options"),
             (account.search_tokens, "exact_search_tokens"),
             (account.archive.root_settings, "exact_root_settings"),
+            (account.picture_cache, "exact_picture_cache"),
             (account.restoration_state, "exact_restoration_state"),
             (account.archive.wall_clock, "exact_wall_clock"),
             (
@@ -1287,6 +1301,9 @@ fn archive_variant(
             (account.app_code, "exact_app_library"),
             (account.app_code && account.app_http, "exact_app_http"),
         ]));
+        if account.app_code {
+            flags.extend(account.app_services.cfgs().flat_map(|name| ["--cfg", name]));
+        }
         let clipboard = app.account_clipboard;
         for feature in selected([
             (clipboard, "exact-apple-session/clipboard-writer"),

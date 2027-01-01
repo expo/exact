@@ -353,7 +353,7 @@ pub(crate) fn row_key(
     span: Span,
 ) -> (Expr, Option<String>) {
     use crate::inline::routes::{ROUTE_ENTRY_VAR, ROUTE_TAB_VAR};
-    let encoded = Expr::Call(LOCAL_ID_KEY.into(), vec![key.clone()], span);
+    let encoded = Expr::Call(LOCAL_ID_KEY.into(), vec![key.clone()].into(), span);
     if keyed_call
         || matches!(var, ROUTE_ENTRY_VAR | ROUTE_TAB_VAR)
         || matches!(list, Expr::List(items, _) if items.len() <= 1)
@@ -376,7 +376,8 @@ pub(crate) fn row_key(
             list,
             Expr::Number(0., span),
             Expr::Ident(position.clone(), span),
-        ],
+        ]
+        .into(),
         span,
     );
     let prior = crate::inline::subst_values(
@@ -396,8 +397,8 @@ pub(crate) fn row_key(
         )),
         span,
     };
-    let same = Expr::Call("filter".into(), vec![prefix, matches], span);
-    let ordinal = Expr::Call("length".into(), vec![same], span);
+    let same = Expr::Call("filter".into(), vec![prefix, matches].into(), span);
+    let ordinal = Expr::Call("length".into(), vec![same].into(), span);
     (
         Expr::Template(
             vec![
@@ -421,7 +422,7 @@ pub(crate) fn bind_source(node: &mut Node, source: Option<String>) {
     *node = Node::Let {
         name,
         value,
-        body,
+        body: body.into(),
         span,
     };
 }
@@ -461,13 +462,13 @@ pub(crate) fn push_key(
 pub(crate) fn bind_key(body: &mut Vec<Node>, capture: Option<Binding>) {
     if let Some(Binding { name, expr, span }) = capture {
         let body = match body.as_mut_slice() {
-            [Node::Element { children, .. }] => children,
+            [Node::Element { children, .. }] => &mut **children,
             _ => body,
         };
         *body = vec![Node::Let {
             name,
             value: expr,
-            body: std::mem::take(body),
+            body: std::mem::take(body).into(),
             span,
         }];
     }

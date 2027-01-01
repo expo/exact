@@ -96,6 +96,8 @@ mod present;
 mod raster;
 #[cfg(feature = "reader")]
 pub mod reader;
+#[cfg(feature = "gtk-refresh")]
+mod refresh;
 #[cfg(feature = "showcase")]
 pub mod regions;
 mod reorder;
@@ -237,6 +239,8 @@ mod start;
 mod surface;
 #[cfg(feature = "videos")]
 mod video;
+#[cfg(all(feature = "providers", feature = "commands"))]
+pub use start::run_provider_windows;
 #[cfg(feature = "queries")]
 pub use start::run_queries;
 #[cfg(all(feature = "query-clock", feature = "commands"))]
@@ -275,6 +279,9 @@ async fn session(
     };
     #[cfg(not(feature = "commands"))]
     let window = new_window(&name);
+    // GTK asks the last controller of a window first, so a shortcut of the app comes before it.
+    #[cfg(feature = "gtk-refresh")]
+    refresh::hear_key(&window);
     #[cfg(feature = "providers")]
     if let Some((width, height)) = options.size {
         window.set_default_size(width, height);
@@ -380,6 +387,7 @@ async fn session(
         glib::Propagation::Proceed
     });
     window.add_controller(keys);
+    native::yields::watch(&window);
     scroll::wheel::route(&window);
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
     let follow_canvas_scale = options.follow_canvas_scale;

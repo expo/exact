@@ -4,7 +4,7 @@
 pub(crate) mod updates;
 
 use crate::build::SelectedPlan;
-use exact_apple_tool::build::{appkit, image_loader_swift, LinkSelection, TIER2_TEXT_C_HEADER};
+use exact_apple_tool::build::{appkit, LinkSelection, TIER2_TEXT_C_HEADER};
 use exact_apple_tool::swift_sources;
 use exact_scene::state::{DISPLAYNONE, VALUED};
 use std::fmt::Write;
@@ -264,6 +264,7 @@ class MacMenuView: SceneSelectView {
     }
     emit_session_and_input_links(selected, &mut header, &mut swift);
     emit_transport_and_clock_links(selected, &mut header, &mut swift);
+    swift_sources!(swift; selected.archive_plan.kept_mutations => [include_str!("../../../apple/transport/KeptProtection.swift")]);
     emit_feature_flags_and_rows(selected, &mut header, &mut swift);
     emit_dialog_and_origin_links(selected, &mut swift);
     swift_sources!(swift; selected.archive_plan.editor_find && selected.field => [
@@ -465,11 +466,16 @@ class MacMenuView: SceneSelectView {
             true,
             selected.archive_plan.images,
             selected.account.is_some(),
+            selected.picture_cache.as_ref(),
         );
     }
     crate::links_uniform::emit_uniform_links(selected, &mut swift);
     crate::reader::emit(selected, &mut header, &mut swift);
     crate::native_views::emit(selected, &mut header, &mut swift);
+    bindings! { header, swift, selected.view_prefix();
+        selected.archive_plan.development && selected.origin && selected.account.is_none() && selected.radio_strips,
+            "bool", "development_sites", "void *, const uint8_t *, size_t" => "let exact_session_development_sites";
+    }
     emit_font_links(selected, &mut swift);
     let observers = selected.archive_plan.geometry_observers;
     if observers {
@@ -675,14 +681,14 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
                 native: selected.native_hints,
                 reports: selected.scroll,
                 development: selected.archive_plan.development,
-                navigation: !selected.worker_engine && (selected.router || selected.multi_window),
+                navigation: !selected.worker_engine && (selected.router || selected.shared_app),
                 back_history: selected.video_picture,
                 dialog_owner: selected.dialog_sheets && !selected.worker_engine,
                 slot_owner: (selected.native_slots
                     || selected.archive_plan.mac_sidebar_content
                     || selected.custom_sidebar)
                     && !selected.worker_engine,
-                core_in_app: !selected.worker_engine && selected.multi_window,
+                core_in_app: !selected.worker_engine && selected.shared_app,
                 styled: selected.styled_measure,
                 worker: selected.worker_engine,
                 ..LinkSelection::default()
@@ -1033,7 +1039,7 @@ fn emit_dialog_and_origin_links(selected: &SelectedPlan, swift: &mut String) {
         include_str!("../swift/PopoverRect.swift")
     ] else "typealias MacSourceRect = Never\n@inline(__always) func macSourceRect(_: UnsafePointer<Double>?) -> Never? { nil }\n");
     swift_sources!(swift; selected.dialogs || selected.origin => ["struct MacDialogCommand { let target, action, generation, source, sourceGeneration: UInt32\n var sourceRect: MacSourceRect? = nil }\n"]);
-    if selected.account.is_some() || selected.origin && selected.multi_window {
+    if selected.account.is_some() || selected.origin && selected.shared_app {
         return;
     }
     hooks! { swift, selected.origin;
@@ -1402,10 +1408,8 @@ func matchesMacFieldView(_ view: NSView, _ node: ExactSceneNode, _ scene: Snapsh
         @MainActor "configureMacGlyphTextView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?, _ pointerNone: Bool) -> Bool" => [r#"{
   guard let glyphView = view as? MacGlyphTextView else { return false }
   let ink = platformPair(host, snapshot, id, true) ?? snapshot.textInk(id)
-  var inks: [ExglWire.Ink] = []
-  snapshot.visitGlyphTexts(id) { child, bytes in
-    let pair = platformPair(host, snapshot, child, true) ?? snapshot.textInk(child)
-    if let (light, dark) = pair { inks.add(bytes, light, dark) }
+  let inks = snapshot.glyphInks(host, id) { child, _ in
+    platformPair(host, snapshot, child, true) ?? snapshot.textInk(child)
   }
   glyphView.axHidden = snapshot.isAccessibilityHidden(id)
   nameMacText(glyphView, snapshot, id)
@@ -1432,20 +1436,16 @@ func matchesMacFieldView(_ view: NSView, _ node: ExactSceneNode, _ scene: Snapsh
 const IMAGE_PIXELS: &str = include_str!("../../../apple/image-pipeline/ImagePixels.swift");
 const IMAGE_LOAD: &str = include_str!("../../../apple/swift/ImageLoad.swift");
 
-pub(crate) fn hash_shared_images(hash: &mut sha2::Sha256) {
-    use sha2::Digest;
-    hash.update(IMAGE_PIXELS);
-    hash.update(include_str!(
-        "../../../apple/image-pipeline/SourcePictures.swift"
-    ));
-    hash.update(image_loader_swift(true, true));
-    hash.update(IMAGE_LOAD);
-}
-
 mod media;
 use media::emit_media_and_vector_links;
 
 fn emit_font_links(selected: &SelectedPlan, swift: &mut String) {
+    hooks! { swift, selected.archive_plan.development;
+        @MainActor "prepareMacDevelopment(_ host: SessionView, _ session: UnsafeMutableRawPointer)" => [r#"{
+  if macTabContainer(.radiogroup) { loadMacSites(host, session) }
+  applyAppFixturesIfRequested(session)
+}"#];
+    }
     hooks! { swift, selected.archive_plan.development && !selected.origin;
         "applyAppFixturesIfRequested(_ session: UnsafeMutableRawPointer)" => [r#"{
   let args = ProcessInfo.processInfo.arguments
@@ -1462,6 +1462,8 @@ fn emit_font_links(selected: &SelectedPlan, swift: &mut String) {
         hooks! { swift, !selected.origin && !selected.worker_engine;
             "readMacSession(_ session: UnsafeMutableRawPointer, _ query: [UInt8]) -> String" =>
                 "query.withUnsafeBufferPointer { bytes in stringBytes { exact_session_drive(session, bytes.baseAddress, bytes.count, $0) } }", r#""{}""#;
+        }
+        hooks! { swift, !selected.worker_engine && (!selected.origin || selected.radio_strips);
             "installMacSites(_ session: UnsafeMutableRawPointer, _ sites: Data) -> Bool" =>
                 "sites.withUnsafeBytes { exact_session_development_sites(session, $0.bindMemory(to: UInt8.self).baseAddress, $0.count) }", "false";
         }

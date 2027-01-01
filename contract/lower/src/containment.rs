@@ -53,6 +53,9 @@ pub(crate) fn check_content_visibility(
                 check(some, name, some.span())?;
                 check(none, name, none.span())
             }
+            Expr::EnumMatch { arms, .. } => arms
+                .iter()
+                .try_for_each(|arm| check(&arm.body, name, arm.body.span())),
             Expr::Let { body, .. } => check(body, name, body.span()),
             _ => err(
                 "lower-attr-value",
@@ -77,7 +80,7 @@ pub(crate) fn check_view_that_fits(tag: &str, a: &Attr, attrs: &[Attr]) -> Resul
     {
         return err(
             "lower-attr-value",
-            format!("`{name}` takes the literal \"horizontal\", \"vertical\" or \"none\""),
+            format!("`{name}` takes the literal \"horizontal\", \"vertical\", \"horizontal-group\" or \"none\""),
             a.span,
         );
     }
@@ -147,6 +150,23 @@ fn rewrite(e: &Expr, name: &str, span: Span) -> Result<Expr, LowerError> {
             none: Box::new(rewrite(none, name, none.span())?),
             span: *s,
         }),
+        Expr::EnumMatch {
+            subject,
+            outcome,
+            arms,
+            span: s,
+        } => {
+            let mut arms = arms.clone();
+            for arm in &mut arms {
+                arm.body = rewrite(&arm.body, name, arm.body.span())?;
+            }
+            Ok(Expr::EnumMatch {
+                subject: subject.clone(),
+                outcome: outcome.clone(),
+                arms,
+                span: *s,
+            })
+        }
         Expr::Let {
             name: binding,
             value,

@@ -37,7 +37,8 @@ function windowRows(node,row){
         if(state.heights?.seen)for(const key of state.heights.seen.keys())if(!state.keys.has(key))state.heights.seen.delete(key);
         /*}else{*//*}row-content*//*}else{*//*}window-kept*//*lazy-scopes{*/for(const s of state.slots.values())if(s._windowScope){scopeRetire(s._windowScope,null);s._windowScope=null;}/*}else{*//*}lazy-scopes*//*recycle{*/state.pool.length=0;/*}else{*//*}recycle*/abort.abort();observer.disconnect();cancelAnimationFrame(state.frame);/*fragments{*/windowFragmentLists.delete(state);/*}else{*//*}fragments*/}
     };
-    const observer=new ResizeObserver(/*measured{*/entries=>{if(state.resize/*either-extent{*/?./*}else{*//*}either-extent*/(entries)&&state.rows===state.next)windowBand(node,state,/*landing{*/undefined,/*}else{*//*}landing*/true);queue();}/*}else{*/queue/*}measured*/);
+    /*images{*//*either-images{*/if(state.fetches)/*}else{*//*}either-images*/windowImageLifetime(state,signal);
+    /*}else{*//*}images*/const observer=new ResizeObserver(/*measured{*/entries=>{if(state.resize/*either-extent{*/?./*}else{*//*}either-extent*/(entries)&&state.rows===state.next)windowBand(node,state,/*landing{*/undefined,/*}else{*//*}landing*/true);queue();}/*}else{*/queue/*}measured*/);
     /*either-extent{*/if(row.windowEstimate)/*}else{*//*}either-extent*//*measured{*/measuredWindowExtent(state,observer,/*direct-width{*//*}else{*//*either-port{*/port===node?port:rail/*}else{*//*document-port{*/rail/*}else{*/port/*}document-port*//*}either-port*/,/*}direct-width*/signal,scrollTarget);/*}else{*//*}measured*/
     /*baked{*//*staged{*/if(node._bakedSlots)delete node._bakedSlots;else /*}else{*//*}staged*/windowAdopt(state,rows);/*}else{*//*}baked*/
     /*options{*/if(node.role==='listbox')node._options={
@@ -185,7 +186,14 @@ function windowBand(node,state/*landing{*/,landing/*}else{*//*}landing*//*measur
   /*held-rows{*/if(state.refused)windowRows(node,state.refused);/*}else{*//*}held-rows*/
   const {rail,port,slots,next:rows,rowAt,offsetAt}=state;
   if(!node.isConnected/*keep{*/&&!state.requestPins/*}else{*//*}keep*/)return;
-  /*covered{*/if(state.covered=node.closest('[data-route-pane=""][inert]'))return;/*}else{*//*}covered*/
+  /*covered{*//*presented{*/const rested=state.covered;/*}else{*//*}presented*/if(state.covered=node.closest('[data-route-pane=""][inert]/*presented{*/:not([data-route-presenter])/*}else{*//*}presented*/'))return;/*presented{*/
+  // A page that shows again under a modal gets its scroll position back within a few frames, from
+  // the browser and then from the router. Rows that change before that would not keep their place.
+  if(rested&&rested!==1&&node.closest('[data-route-presenter]')){
+    state.covered=Math.abs(scrollY-state.at)<1?1:rested>1?rested-1:20;
+    return state.queue();
+  }
+  state.at=scrollY;/*}else{*//*}presented*//*}else{*//*}covered*/
   const height=/*saves-height{*/state.height=/*}else{*//*}saves-height*/port.clientHeight;/*either-port{*/const rect=port===node?null:rail.getBoundingClientRect();/*}else{*//*document-port{*/const rect=rail.getBoundingClientRect();/*}else{*//*}document-port*//*}either-port*//*padded{*/state.inset=/*loose{*/(state.slip||0)+(/*}else{*//*}loose*/state.padded?parseFloat(getComputedStyle(node).paddingTop)||0:0/*loose{*/)/*}else{*//*}loose*/;/*}else{*//*}padded*/
   /*holds-end{*/if(state.hold)windowMoved(state);/*}else{*//*}holds-end*/let actual=/*padded{*/(/*}else{*//*}padded*//*either-port{*/rect?-rect.top:port.scrollTop/*}else{*//*document-port{*/-rect.top/*}else{*/port.scrollTop/*}document-port*//*}either-port*//*padded{*/)-(state.inset??0)/*}else{*//*}padded*/;/*snaps{*/if(state.was!==undefined){actual=state.was-(state.inset??0);state.was=undefined;}/*}else{*//*}snaps*//*exact{*/
   // The browser has already moved the offset to a place in the old layout. The item at rest keeps its place.

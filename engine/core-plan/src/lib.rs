@@ -20,6 +20,8 @@ mod catalog;
 pub mod clipboard_identity;
 pub mod native_tables;
 #[cfg(not(exact_core_no_std))]
+pub mod picture_cache;
+#[cfg(not(exact_core_no_std))]
 pub mod presentation;
 pub mod remote;
 #[cfg(not(exact_core_no_std))]
@@ -150,6 +152,8 @@ const REVEAL_RESULTS: bool = cfg!(any(not(exact_core_product), exact_reveal_resu
 pub const SWIPE_TOGGLES: bool = cfg!(any(not(exact_core_product), exact_swipe_toggles));
 /// Whether this build sends the fields of an event record that only some apps read.
 pub const EVENT_FACTS: bool = cfg!(any(not(exact_core_product), exact_event_facts));
+/// A fixed plan with no capture listeners omits the capture route.
+pub const DOWN_CAPTURE: bool = cfg!(exact_pointer_capture);
 /// Whether a field gives an action its range and takes it back (LLP 1258.001 D3.2).
 const TEXT_RANGES: bool = cfg!(any(not(exact_core_product), exact_text_ranges));
 /// Whether an action can ask which elements are under a point.
@@ -373,8 +377,6 @@ pub use regions::{
     option_groups, option_lines, paragraph_regions, refreshes_leaves, select_mounts,
     DescriptionMargins, RegionLinks, RegionTree,
 };
-#[cfg(not(exact_core_no_std))]
-pub use theme::uses_platform_paint;
 pub use theme::{
     colour_with as theme_colour_with, css_colours as theme_css_colours, designs_accent,
     fixed_literal as theme_fixed_literal, fixed_number as theme_fixed_number,
@@ -383,6 +385,8 @@ pub use theme::{
     platform_name, platform_paints, scheme_colour, surface_colour, surface_colour_value,
     surface_colours, surface_role, takes_number as theme_takes_number, SurfaceColour, FULL_THEME,
 };
+#[cfg(not(exact_core_no_std))]
+pub use theme::{uses_platform_gradient, uses_platform_paint};
 mod theme;
 use columns::rule_of;
 
@@ -925,7 +929,11 @@ impl Links {
         let desktop = matches!(host, AdmissionHost::Portable | AdmissionHost::Gtk);
         let routes = appkit
             || desktop && cfg!(not(exact_core_product))
-            || cfg!(any(not(exact_native), exact_key_routes));
+            || cfg!(any(
+                not(exact_native),
+                exact_key_routes,
+                exact_pointer_capture
+            ));
         let players = AUDIO_REPORTS && (apple || host == AdmissionHost::AndroidCanvas);
         let error_events = apple
             || host == AdmissionHost::Gtk
@@ -1157,6 +1165,7 @@ impl Links {
                 .or_else(|| (routes && key == "command.stopPropagation").then_some(Lower::Metadata))
                 .or_else(|| metadata((apple || authored || matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk)) && matches!(key,
                     "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup" | "handlers.event.pointercancel")))
+                .or_else(|| metadata(DOWN_CAPTURE && (apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.pointerdowncapture"))
                 // A list with `bind`, which the other hosts refuse, has it.
                 .or_else(|| metadata((apple || authored) && key == "handlers.event.delete"))
                 .or_else(|| metadata(appkit && (key == "timers.wait.2"
@@ -1409,3 +1418,6 @@ pub use tabs::{
 };
 #[cfg(test)]
 use tests::{admit, boot, DYNAMIC};
+
+#[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+pub use state::kept_mutations;

@@ -731,6 +731,25 @@ test.each([['TypeScript', inScript], ['Rust', inRust]])('a picture that a source
   }
 }, 300_000);
 
+test('a page keeps the picture that its decoder can read', async () => {
+  const kept = answered.replace('?key={token}', '').replace('  state id = "blue"', '  state userId = "ada"\n  state id = "blue"');
+  const manifest = {...JSON.parse(files['app.json']), host: {web: {pictureCache: {account: 'userId', sources: ['photo']}}}};
+  const site = publish('answered-kept', {...inScript, 'app.contract': kept, 'app.json': JSON.stringify(manifest)});
+  const {page, asked, log, press, close} = await open(site, watched);
+  try {
+    await log('400x300 1');
+    for (const loads of [2, 3]) {
+      await press('Damaged');
+      await page.getByTestId('log').filter({hasText: 'error: the dot ends early'}).waitFor();
+      await press('Blue');
+      await log(`400x300 ${loads}`);
+    }
+    expect(asked.filter(path => path.startsWith('/photos/'))).toEqual(['blue', 'damaged', 'damaged'].map(id => `/photos/${id}.dot`));
+  } finally {
+    await close();
+  }
+}, 60_000);
+
 test('a route whose launch script has the transport reads an answered picture', async () => {
   const routed = answered.replace('component App:', 'type Album = {name: string}\nsource album() -> Album:\n  origin serving\n  url "/photos/album.json"\nroutes nav\n  tab home "/"\n  tab other "/other"\ncomponent App:\n  resource about = album()')
     .replace('      text label\n', '      text label\n      text about.name\n' + '      text "row"\n'.repeat(1200));
@@ -1123,3 +1142,52 @@ component App:`).replace('        image shot', '        if top(nav).name == "det
     await close();
   }
 }, 60_000);
+
+test('page scripts keep their helpers off window', async () => {
+  const source = `use name from "local/dots"
+keyframes fade:
+  from opacity=1
+  to opacity=0
+component App:
+  resource label = name() as shape string else empty()
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column height="100%" orientationlock="portrait" wakelock="screen":
+      header height=40:
+        button "Help" interestfor="tip" aria-keyshortcuts="Control+K" press=add
+        text "Tip" id="tip" role="tooltip" popover="hint"
+      scroll document flex=1 min-height=0:
+        text label
+        text count.toString() font-size=28 text-fit="shrink 25%"
+        view -exact-view-that-fits="horizontal":
+          text "Details"
+          text "More"
+        scroll overflow-x="scroll" overflow-y="hidden" scroll-start="end" width=200 height=80:
+          box width=600 height=40 animation="fade 2s linear" -exact-animation-start-time=0
+        scroll height=100 -exact-max-zoom=3:
+          image "/photos/blue.dot" width=100 height=100 alt="Photo" fadeDuration=100
+        scroll swipeContent="word" swipeTrailing=SwipeActions(ids=["archive"]):
+          button "Word" id="word" press=add
+          button "Archive" id="archive" press=add
+        dialog id="panel" aria-label="Panel" -exact-exit-animation="fade 400ms linear":
+          text "Panel"
+`;
+  const site = publish('globals', {
+    'app.json': JSON.stringify({...JSON.parse(files['app.json']), web_shortcuts: {}}),
+    'app.contract': source, 'app.ts': null,
+  });
+  const app = await open(site, page => page.addInitScript(() => {
+    // Save data properties without invoking browser getters on the empty page.
+    const before = Object.getOwnPropertyDescriptors(window);
+    document.changedNames = () => Object.getOwnPropertyNames(window).filter(key =>
+      !Object.hasOwn(before, key) || !Object.is(before[key].value, Object.getOwnPropertyDescriptor(window, key).value));
+  }));
+  try {
+    expect(await app.page.evaluate(() => document.changedNames())).toEqual([]);
+    expect(app.logs.filter(line => line.startsWith('pageerror'))).toEqual([]);
+  } finally {
+    await app.close();
+  }
+});

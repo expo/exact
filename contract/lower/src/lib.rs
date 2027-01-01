@@ -129,6 +129,9 @@ pub mod params;
 mod plurals;
 mod popover_surface;
 mod region_nodes;
+mod repeats;
+#[cfg(test)]
+mod repeats_tests;
 mod resource_args;
 mod roles;
 pub use roles::applied as applied_role;
@@ -816,6 +819,7 @@ fn lower_body<'a>(
         };
         l.local_write(a, ex.action_instances[i], &mut writes);
         l.pane_writes(&a.body, &mut writes)?;
+        l.visit_asks(&a.body, root, &mut writes)?;
         writes.sort_unstable_by_key(|slot| slot.0);
         writes.dedup();
         let id = l.b.action(&a.name, &params_ref, &writes, placeholder);
@@ -915,6 +919,17 @@ fn lower_body<'a>(
     // A continuation can read the row item or visit that supplies its props.
     // Its lexical scope becomes available when the view has been lowered.
     let mut callbacks = BTreeMap::new();
+    for (i, slot) in root.states.iter().enumerate() {
+        if let Some(key) = slot.name.strip_prefix("@report:") {
+            if let owner @ Owner::Arm { .. } = ex.owners[i] {
+                let action = format!("@read:{key}");
+                callbacks.insert(
+                    l.action_names[action.as_str()],
+                    ((owner, ex.state_instances[i]), false),
+                );
+            }
+        }
+    }
     for m in &root.mutations {
         if ex.instance_mutations.contains(&m.name) {
             for (name, _) in m.continuations() {

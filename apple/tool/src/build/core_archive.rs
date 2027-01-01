@@ -182,6 +182,7 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
     }
     catalogue_flags(&mut flags, &plan.catalogue, plan.images);
     // AppKit module packs need these callbacks even without a per-plan links file.
+    flags.extend(plan.app_services.cfgs().flat_map(|name| ["--cfg", name]));
     flags.extend(cfgs([
         (
             plan.ibex_carrier && plan.uikit.delivery_check,
@@ -195,16 +196,6 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
         (plan.app_code, "exact_app_library"),
         (plan.app_direct, "exact_app_direct"),
         (plan.app_http, "exact_app_http"),
-        (plan.app_services.timers, "exact_app_timers"),
-        (plan.app_services.life, "exact_app_life"),
-        (plan.app_services.secrets, "exact_app_library_secrets"),
-        (plan.app_services.files, "exact_app_files"),
-        (plan.app_services.background, "exact_app_background"),
-        (plan.app_services.packages, "exact_app_packages"),
-        (plan.app_services.platform, "exact_app_platform"),
-        (plan.app_services.streams, "exact_app_streams"),
-        (plan.app_services.refresh, "exact_app_refresh"),
-        (plan.app_services.sockets, "exact_app_sockets"),
         (plan.module_emissions, "exact_module_emissions"),
         (plan.uikit.push_wakes, "exact_push_wakes"),
         (plan.app_upload, "exact_app_upload"),
@@ -252,6 +243,11 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
         (plan.forget, "exact_forget"),
         (plan.uikit.watch_state, "exact_watch_state"),
         (plan.restoration_state, "exact_restoration_state"),
+        (plan.kept_mutations, "exact_kept_mutations"),
+        (
+            plan.kept_mutations && !plan.development,
+            "exact_kept_release",
+        ),
         (plan.uikit.app_intents, "exact_app_intents"),
         (plan.glass_availability, "exact_glass_availability"),
         (plan.screen_turn, "exact_screen_turn"),
@@ -343,6 +339,7 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
             (plan.field_graphemes, "exact_field_graphemes"),
             (plan.editor_find, "exact_editor_find"),
             (plan.hint_size, "exact_apple_hint_size"),
+            (plan.uikit.hint_choices, "exact_apple_hint_choices"),
             (
                 product && (plan.visibility || plan.mac_dynamic(linked)),
                 "exact_canvas_visibility",
@@ -396,6 +393,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_canvas_visibility"),
         (true, DYNAMIC),
         (host.phone, "exact_phone_saves"),
+        (host.config.native_measure, "exact_native_measure"),
         (true, "exact_layout_pan"),
         (true, "exact_pinch"),
         (true, "exact_selection_events"),
@@ -435,6 +433,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_field_graphemes"),
         (true, "exact_editor_find"),
         (true, "exact_apple_hint_size"),
+        (true, "exact_apple_hint_choices"),
         (true, "exact_apple_backdrop"),
         (true, "exact_backdrop_colour"),
         (true, "exact_platform_paint"),
@@ -630,6 +629,7 @@ pub struct UIKitFeatures {
     pub(super) keyboard_context: bool,
     pub(super) keyboard_accessory: bool,
     pub(super) inline_cancel: bool,
+    pub(super) hint_choices: bool,
     pub(super) number_field: bool,
     pub(super) orientationlock: bool,
     pub(super) brightness: bool,
@@ -805,6 +805,7 @@ pub struct CoreArchivePlan {
     pub event_facts: bool,
     pub mac_characters: bool,
     pub mac_before_unload: bool,
+    pub mac_reports: bool,
     pub mac_relaunch: bool,
     pub mac_text_export: bool,
     pub mac_show_file: bool,
@@ -843,6 +844,7 @@ pub struct CoreArchivePlan {
     pub shared_streams: bool,
     pub lossless_changes: bool,
     pub app_module_views: bool,
+    pub native_measure: bool,
     /// The local or account collection shares one writer across windows (LLP 1172.009.001).
     pub account_windows: bool,
     pub clipboard_writer: bool,
@@ -931,8 +933,10 @@ pub struct CoreArchivePlan {
     pub text_size_limit: bool,
     pub text_line_ink: bool,
     pub forget: bool,
+    pub picture_cache: bool,
     pub root_settings: bool,
     pub restoration_state: bool,
+    pub kept_mutations: bool,
     /// A plan that opens a second window or scene and persists root state: its
     /// windows tell each other about a save (`exact_shared_settings`, LLP 1172.009 E7).
     pub shared_settings: bool,
@@ -1087,6 +1091,7 @@ impl CoreArchivePlan {
             && !self.event_facts
             && !self.root_settings
             && !self.restoration_state
+            && !self.kept_mutations
             && !self.uikit.watch_state
             && !self.uikit.button_metrics
             && !self.uikit.widget_values
@@ -1138,6 +1143,8 @@ pub fn core_archive_recipe(
 pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static str> {
     let mac = plan.appkit_host;
     cfgs([
+        (plan.picture_cache, "exact_picture_cache"),
+        (plan.native_measure, "exact_native_measure"),
         (plan.visible_visits, "exact_visible_visits"),
         (plan.uikit.widget_values, "exact_widget_values"),
         (plan.uikit.tile_reorder, "exact_tile_reorder"),
@@ -1305,6 +1312,7 @@ fn host_cfgs(plan: &CoreArchivePlan, linkage: Linkage) -> impl Iterator<Item = &
         (mac && plan.mac_replacements, "exact_mac_replacements"),
         (mac && plan.toolbar_changes, "exact_mac_toolbar_changes"),
         (mac && plan.mac_before_unload, "exact_mac_before_unload"),
+        (mac && plan.mac_reports, "exact_mac_reports"),
         (mac && plan.mac_relaunch, "exact_mac_relaunch"),
         (mac && plan.mac_text_export, "exact_mac_text_export"),
         (plan.document_commands, "exact_document_commands"),

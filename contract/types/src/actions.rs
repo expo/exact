@@ -169,7 +169,13 @@ impl Cx<'_, '_> {
                 continue;
             }
             if let Stmt::Let { name, expr, span } = stmt {
-                let declared = self.declare(name, *span, &here, &scope);
+                let declared = if matches!(expr, Expr::Ident(slot, _) if slot.starts_with("@collect:"))
+                    && scope.lookup(name).is_some()
+                {
+                    err("type-duplicate-name", format!("The collector `{name}` shares a name with a declaration in this action's scope. Rename one of them."), *span)
+                } else {
+                    self.declare(name, *span, &here, &scope)
+                };
                 self.sink.keep_unit(declared);
                 let ty = self.sink.keep(infer(expr, &scope, self.shapes));
                 // A refused `let` still binds, so what reads it is not
@@ -487,7 +493,7 @@ impl Cx<'_, '_> {
                     );
                 }
             }
-            Stmt::Retry { target, span } => {
+            Stmt::Retry { target, span, .. } => {
                 if !matches!(scope.lookup(target), Some((Ref::Resource(i), _)) if (i as usize) < c.resources.len())
                 {
                     return err(
@@ -497,7 +503,7 @@ impl Cx<'_, '_> {
                     );
                 }
             }
-            Stmt::Refresh { target, span } => {
+            Stmt::Refresh { target, span, .. } => {
                 let served = (self.shapes.collections.as_ref())
                     .and_then(|collections| collections.collection(target, *span))
                     .is_some_and(|decl| decl.served.is_some());

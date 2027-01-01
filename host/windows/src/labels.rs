@@ -4,6 +4,8 @@ pub(crate) mod ground;
 #[cfg(feature = "quads")]
 pub mod hardware;
 mod kept;
+#[cfg(feature = "forms")]
+mod lines;
 #[cfg(exact_markdown_labels)]
 mod markdown;
 mod runs;
@@ -294,7 +296,8 @@ fn language(view: &View<'_>, id: u32) -> Language {
         .map_or_else(Language::default, |(_, tag)| Language::parse(tag))
 }
 
-type Shape = (Style, i32, i32, bool, u32, bool, Language);
+/// The last part is the size of a hint that has its own.
+type Shape = (Style, i32, i32, bool, u32, bool, Language, Option<u8>);
 
 /// One label's layout, and the last frame that drew it.
 struct Laid {
@@ -306,7 +309,7 @@ struct Laid {
     frame: u64,
 }
 
-fn hash(text: &str, (style, w, h, single, alignment, ellipsis, lang): &Shape) -> u64 {
+fn hash(text: &str, (style, w, h, single, alignment, ellipsis, lang, _): &Shape) -> u64 {
     let mut hasher = DefaultHasher::new();
     let face = &style.face;
     let real = [face.size, face.spacing, style.height.unwrap_or(-1.)].map(f32::to_bits);
@@ -452,6 +455,14 @@ impl Labels {
             Some(runs) => runs.spans[0].face,
             None => Face::of(view, id),
         };
+        #[cfg(feature = "forms")]
+        let hint = meta.and_then(|m| label.hint_size(view, m));
+        #[cfg(not(feature = "forms"))]
+        let hint = None;
+        let shown = Face {
+            size: hint.map_or(face.size, f32::from),
+            ..face
+        };
         // Measurement also takes the line height from the first run.
         let lead = match label.runs {
             [] => Some(facts),
@@ -473,7 +484,7 @@ impl Labels {
         let (label, scrolled) = match label.field(view) && label.white_space == WhiteSpace::PreWrap
         {
             true => {
-                let pitch = height.unwrap_or(face.size);
+                let pitch = height.unwrap_or(shown.size);
                 let top = self
                     .fields
                     .get(&label.id)
@@ -522,10 +533,14 @@ impl Labels {
         };
         let ellipsis = meta.is_some_and(|m| m.text_overflow == 1) && !style.wraps();
         let lang = language(view, label.face);
-        let key = (style, rect.w, rect.h, !body, alignment, ellipsis, lang);
+        let key = (
+            style, rect.w, rect.h, !body, alignment, ellipsis, lang, hint,
+        );
         // The same layout may still be in a displayed text layer. Set its
         // alignments only on a miss. Every paint recomputes origin and clip.
         let plain = nested.as_ref().is_none_or(Runs::plain);
+        #[cfg(feature = "forms")]
+        let plain = plain && label.runs.iter().all(|run| run.line_look.is_none());
         #[cfg(feature = "field-decorations")]
         let decorations = self.fields.get_mut(&label.id).and_then(|paint| {
             let start = scrolled.as_ref().map_or(0, |part| part.start);
@@ -537,11 +552,11 @@ impl Labels {
                 .is_some_and(|item| item.node.flags & flag::DISABLED != 0);
             crate::forms::decorations::visible(runs, start, label.text, _opacity, disabled)
         });
-        // Keep a separate slot for each decorated input, even for equal strings.
+        // Keep a separate slot for each decorated input and each hint with its own size, even for
+        // equal strings.
+        let per_field = several || hint.is_some();
         #[cfg(feature = "field-decorations")]
-        let per_field = several || decorations.is_some();
-        #[cfg(not(feature = "field-decorations"))]
-        let per_field = several;
+        let per_field = per_field || decorations.is_some();
         let place = if per_field {
             label.id.into()
         } else {
@@ -575,7 +590,11 @@ impl Labels {
             let runs = if let Some(runs) = &nested {
                 runs
             } else {
-                own = style.single(label.text, lang);
+                own = Style {
+                    face: shown,
+                    ..style
+                }
+                .single(label.text, lang);
                 &own
             };
             let size = (rect.w as f32, rect.h as f32);
@@ -594,12 +613,14 @@ impl Labels {
                     layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING)?;
                 }
                 if label.field(view) {
+                    // A hint in one line has the baseline of the text that replaces it.
+                    let lead = if several { shown } else { face };
                     let (height, baseline) = line_box(
                         &self.measure.factory,
-                        &face,
+                        &lead,
                         style.height,
                         #[cfg(feature = "forms")]
-                        self.measure.list(&face)?.as_ref(),
+                        self.measure.list(&lead)?.as_ref(),
                     )?;
                     let uniform = DWRITE_LINE_SPACING_METHOD_UNIFORM;
                     layout.SetLineSpacing(uniform, height, baseline)?;
@@ -697,8 +718,15 @@ impl Labels {
                 }
             })?;
         }
+        #[cfg(feature = "forms")]
+        let rules = match &nested {
+            Some(runs) if !hidden => lines::rules(&layout, label, runs)?,
+            _ => Vec::new(),
+        };
         // The brush of a run holds its own opacity.
         let mixed = !inks.is_empty();
+        #[cfg(feature = "forms")]
+        let mixed = mixed || !rules.is_empty();
         if hidden || !mixed && label.ink & 255 == 0 {
             return Ok(None);
         }
@@ -724,10 +752,19 @@ impl Labels {
                     .right
                     .max(text.left + text.widthIncludingTrailingWhitespace - text.layoutWidth);
             }
+            #[cfg(feature = "forms")]
+            for rule in &rules {
+                let [top, right, bottom, left] =
+                    rule.reach(layout.GetMaxWidth(), layout.GetMaxHeight());
+                edges.top = edges.top.max(top);
+                edges.right = edges.right.max(right);
+                edges.bottom = edges.bottom.max(bottom);
+                edges.left = edges.left.max(left);
+            }
             let edge = |v: f32| -(v.ceil() as i32) - 2;
             let ink = rect.inset([
                 edge(edges.top * sy + above),
-                edge((edges.right - spare) * sx),
+                edge((edges.right + shift - spare) * sx),
                 edge(edges.bottom * sy - above),
                 edge(edges.left * sx),
             ]);
@@ -745,6 +782,8 @@ impl Labels {
                 transform: Matrix3x2::scale(sx, sy)
                     * Matrix3x2::translation(rect.x as f32 + shift * sx, rect.y as f32 - above),
                 inks,
+                #[cfg(feature = "forms")]
+                rules,
                 color: color(if mixed { label.ink } else { label.ink | 255 }),
                 opacity: if mixed { 255 } else { label.ink & 255 },
                 clip,
@@ -883,6 +922,9 @@ pub(super) struct Ink {
     transform: Matrix3x2,
     /// Runs with their own ink. The label's ink covers the rest.
     inks: Vec<(DWRITE_TEXT_RANGE, u32)>,
+    /// The lines that DirectWrite does not draw.
+    #[cfg(feature = "forms")]
+    rules: Vec<lines::Rule>,
     color: D2D1_COLOR_F,
     opacity: u32,
     clip: Clip,
@@ -909,11 +951,14 @@ impl Ink {
     fn draw(&self, target: &ID2D1RenderTarget, brush: &ID2D1SolidColorBrush, x: i32, y: i32) {
         // Translate a tile without changing the logical line breaks.
         unsafe {
-            target.SetTransform(&Matrix3x2 {
+            let to = Matrix3x2 {
                 M31: self.transform.M31 - x as f32,
                 M32: self.transform.M32 - y as f32,
                 ..self.transform
-            });
+            };
+            #[cfg(feature = "forms")]
+            self.rule(target, brush, &to, false);
+            target.SetTransform(&to);
             brush.SetColor(&self.color);
             target.DrawTextLayout(
                 Vector2::default(),
@@ -921,6 +966,28 @@ impl Ink {
                 brush,
                 D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
             );
+            #[cfg(feature = "forms")]
+            self.rule(target, brush, &to, true);
+        }
+    }
+
+    /// Draw its own lines under the letters, or those over them.
+    #[cfg(feature = "forms")]
+    fn rule(
+        &self,
+        target: &ID2D1RenderTarget,
+        brush: &ID2D1SolidColorBrush,
+        to: &Matrix3x2,
+        over: bool,
+    ) {
+        let mut rules = self
+            .rules
+            .iter()
+            .filter(|rule| rule.over == over)
+            .peekable();
+        if rules.peek().is_some() {
+            unsafe { target.SetTransform(&Matrix3x2::identity()) };
+            rules.for_each(|rule| rule.draw(target, brush, to));
         }
     }
 }

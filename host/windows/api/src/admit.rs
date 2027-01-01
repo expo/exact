@@ -23,6 +23,8 @@ use lists::*;
 use menus::{hint, Menus, MENU};
 use styles::{ANY, ONLY, UNFRAMED, VALUES};
 
+const REFRESH: &str = "This Windows program cannot handle `refresh` or `refreshing`. Build the app with `exact build windows` to link `pull-refresh`.";
+
 /// The smallest prebuilt program that covers a plan (LLP 1271.000 D1).
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Runner {
@@ -117,7 +119,7 @@ impl From<String> for Refusal {
 struct Report<'a> {
     plan: &'a Plan,
     refusals: Vec<Refusal>,
-    /// The page has a control that the plain program does not draw.
+    /// The page has a control or a style that the plain program does not draw.
     controls: bool,
     head: bool,
     /// Some box has a transform.
@@ -507,6 +509,17 @@ impl Report<'_> {
                 }
                 continue;
             }
+            if let Some(why) =
+                exact_core_plan::swipes::delete_refusal(self.plan, &binding, "Windows")
+            {
+                self.refuse(why, Some(site));
+                continue;
+            }
+            // A grouped list names a size for the switch in a row. Only the Mac has a smaller one
+            // there, and Windows draws its one size.
+            if exact_core_plan::implicit_control_size(&binding) {
+                continue;
+            }
             match MENU.iter().any(|p| binding.is_prop(*p)) {
                 true => self.menu(node, &binding, site),
                 false if binding.is_prop(PropId::TabIndex) => {
@@ -522,7 +535,9 @@ impl Report<'_> {
                             || exact_core_plan::backdrops::only_block(self.plan, node)
                             || exact_core_plan::presentation::only_fits_document(
                                 self.plan, node,
-                            )) => {}
+                            )
+                            || exact_core_plan::presentation::only_hint_size(self.plan, node)
+                                .is_some()) => {}
                 false => self.binding(kind, &binding, site),
             }
         }
@@ -563,6 +578,7 @@ impl Report<'_> {
                 }
                 Some(PropId::Decorations | PropId::DecorationStyles) => (),
                 Some(PropId::ButtonStyle) if on == NodeType::Control && b.direct_text(self.plan) == Some("bordered-prominent") => (),
+                Some(PropId::Refreshing) if cfg!(feature = "pull-refresh") => (),
                 Some(prop) if PROPS.contains(&prop) => (),
                 // A slider marks its suggestions. A text field cannot offer any.
                 Some(PropId::List) if on == NodeType::Control => (),
@@ -585,6 +601,7 @@ impl Report<'_> {
                                 .expect("a repair")
                                 .into()
                         }
+                        None if prop == PropId::Refreshing => REFRESH.into(),
                         None if prop == PropId::SmartInsertDelete => {
                             "Only iOS and macOS turn off the spaces around a pasted word. Omit `-exact-smart-insert-delete` from the Windows entry.".into()
                         }
@@ -731,6 +748,10 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         report.node(NodesId(index as u32), &node, &leaf);
     }
     for (index, handler) in plan.handlers.iter().enumerate() {
+        #[cfg(feature = "pull-refresh")]
+        if handler.event == EventKind::Refresh {
+            continue;
+        }
         if !EVENTS.contains(&handler.event) {
             let owner = plan
                 .nodes
@@ -771,9 +792,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                     && exact_core_plan::node_bindings(plan, &plan.node(n))
                         .any(|b| b.is_prop(PropId::Popover))
             });
-            // `showModal` can open a dialog too, and sends no `toggle`.
-            let modal = |n| literal(plan, &plan.node(n), PropId::SemanticTag) == Some("dialog");
-            if popover.is_some_and(|n| report.menus.holds(n) && !modal(n)) {
+            if popover.is_some_and(|n| report.menus.holds(n)) {
                 continue;
             }
             if handler.event == EventKind::Paste {
@@ -795,6 +814,8 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                     "Windows does not support `toggle` on a row with swipe actions. Only iOS, Android and macOS report it. Use explicit action buttons.".into()
                 } else if handler.event == EventKind::Capture {
                     "On Windows put `capture` on a `canvas` with a Rust `surface` listed in app.json.".into()
+                } else if handler.event == EventKind::Refresh {
+                    REFRESH.into()
                 } else if handler.event == EventKind::Keyup {
                     "Windows does not deliver `keyup` yet. Use `keydown`.".into()
                 } else if handler.event == EventKind::Keycapture {
@@ -818,6 +839,8 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     let commands = [
         PropId::MenuPlacement,
         PropId::Popovertarget,
+        PropId::ContextPopover,
+        PropId::Popover,
         PropId::AccessibilityKeyShortcuts,
         PropId::Interestfor,
     ];
@@ -825,6 +848,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     // Its keys leave out most characters that a person types.
     let keys = plan.handlers.iter().any(|h| h.event == EventKind::Key);
     let mut outside = keys;
+    outside |= cfg!(feature = "pull-refresh") && exact_core_link::plan_uses_refresh(plan);
     outside |= bindings.any(|b| commands.iter().any(|prop| b.is_prop(*prop)));
     outside |= plan.bindings.iter().any(|b| {
         let href = b.kind == BindingKind::Prop && b.id == PropId::Href as u16;
@@ -935,7 +959,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             let known = COMMANDS.iter().any(|(command, _)| *command == name);
             let message = match known {
                 _ if matches!(name, "canOpenURL" | "openURL") => format!("Windows cannot report a result for `{name}`. Use `openURL(url)` with the web link."),
-                true if name.ends_with("Popover") => menus::PART_OF_SOURCE.into(),
+                true if name.ends_with("Popover") => menus::RANGE_OF_SOURCE.into(),
                 true => format!("Windows does not run `{name}` with these arguments yet."),
                 false if name == "captureScreenshot" => "Windows does not run the command `captureScreenshot` without a Rust surface. Give it the id of a `canvas` whose drawer is listed in `surfaces` in app.json.".into(),
                 false => {
@@ -1136,7 +1160,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         [NodeType::Image as u8, NodeType::Svg as u8].contains(&n.node_type)
     };
     let art = plan.nodes.iter().any(drawn);
-    let saved = plan.root_settings_required();
+    let saved = plan.root_settings_required() || plan.has_kept_mutations();
     let controls = report.controls;
     // The plain program has no reader for font files.
     let fonts = !plan.faces.is_empty();

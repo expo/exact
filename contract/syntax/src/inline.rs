@@ -17,6 +17,8 @@ use crate::ast::{
 use crate::notfound::{implicit_notfound, implicit_notfound_view, undrawn_notfound};
 use crate::parser::SyntaxError;
 use crate::scope::local_ids;
+use crate::Nodes;
+use ascribe::{ascribe_input, ascribe_use_args, untyped_leaf};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use use_node::Provided;
@@ -31,12 +33,16 @@ pub fn visible_prop<'a>(c: &'a Component, name: &str, locals: &[&str]) -> Option
 
 mod ahead;
 mod arms;
+mod ascribe;
 pub mod calls;
 mod counts;
 mod derives;
 pub mod forget;
 mod owned;
 mod rename;
+mod repeats;
+#[cfg(test)]
+mod repeats_tests;
 pub mod routes;
 #[cfg(test)]
 mod routes_tests;
@@ -48,10 +54,10 @@ pub mod visit_visible;
 mod vnext;
 
 pub use arms::settled;
-use arms::{inline_when, Expansion};
+use arms::{inline_when, Expansion, Places};
 pub use derives::resolved_derives;
 use owned::Gate;
-pub use owned::{inlines_shared_calls, or_shared, Refusal, COPIES};
+pub use owned::{draws_window_rows, inlines_shared_calls, or_shared, Refusal, COPIES};
 pub use rename::attribute_values;
 pub(crate) use rename::map_attr_value;
 use rename::map_positional;
@@ -149,6 +155,7 @@ pub struct Expanded {
     /// Instance indices in a separately expanded shared body are local to that body.
     pub body_instances: BTreeMap<String, Vec<Instance>>,
     /// Enclosing instance index in `instances` for each retained `Node::Use` in `root.view`, in walk order.
+    /// With [`Self::repeats`], the calls in nodes that places share are here once.
     pub use_parents: Vec<u32>,
     /// Same for retained `Node::Use`s inside each separately expanded shared body (indexes `body_instances[name]`).
     pub body_use_parents: BTreeMap<String, Vec<u32>>,
@@ -199,13 +206,21 @@ pub struct Expanded {
     pub too_large: bool,
     /// Whether the page passes the copy limit without the bodies that the checks add.
     pub certain: bool,
+    /// Whether places share the nodes of a fill, with one set of names and instances. Lowering
+    /// expands such a page again, because each place needs its own.
+    pub repeats: bool,
+    /// Whether the page has so many `thunks` that an expansion for the checks, which do not read
+    /// them, has none.
+    pub thunks_left_out: bool,
+    /// For each instance, at how many places it stands. Those past its end stand at one.
+    times: Vec<usize>,
 }
 
 impl Expanded {
     /// The size of the root for a record of [`crate::progress`].
     pub fn counts(&self) -> [(&'static str, usize); 3] {
         [
-            ("nodes", Node::walk(&self.root.view).count()),
+            ("nodes", Node::walk_once(&self.root.view).count()),
             ("instances", self.instances.len()),
             ("resources", self.root.resources.len()),
         ]
@@ -313,7 +328,7 @@ fn first((expanded, mut errors): (Expanded, Vec<SyntaxError>)) -> Result<Expande
 
 /// Expand a verification program with its declaration identities and no caller locations.
 pub fn expand_for_verification(file: &File) -> Result<Expanded, SyntaxError> {
-    first(expand_hygienic(file, (false, Expansion::Full)))
+    first(expand_hygienic(file, (false, Expansion::Full(Places::Own))))
 }
 
 /// Expand, recording every use that cannot be expanded and going on: a use
@@ -323,7 +338,7 @@ pub fn expand_for_verification(file: &File) -> Result<Expanded, SyntaxError> {
 /// when no error is returned; a file without a component returns an empty
 /// expansion and a refusal. Instance ownership is preserved for lowering.
 pub fn expand_all(file: &File, _mapped: bool) -> (Expanded, Vec<SyntaxError>) {
-    expand_hygienic(file, (true, Expansion::Full))
+    expand_hygienic(file, (true, Expansion::Full(Places::Own)))
 }
 
 fn expand_hygienic(file: &File, flags: (bool, Expansion)) -> (Expanded, Vec<SyntaxError>) {
@@ -335,24 +350,28 @@ fn expand_hygienic(file: &File, flags: (bool, Expansion)) -> (Expanded, Vec<Synt
 /// [`expand_all`] before [`hygiene`]: what the type pass checks, so a
 /// caller's own names are still the author's when a `let` is refused.
 pub fn expand_checked(file: &File, _mapped: bool) -> (Expanded, Vec<SyntaxError>) {
-    expand_with_sites(file, (true, Expansion::Full), None)
+    expand_with_sites(file, (true, Expansion::Full(Places::Own)), None)
 }
 
-/// [`expand_checked`] keeping closed-interface components in `unexpanded` uninlined so
+/// [`expand_checked`] as the checks read it. With `repeats`, a fill that its component draws at
+/// several places is expanded once ([`Expanded::repeats`]). Closed-interface components in
+/// `unexpanded` stay uninlined so
 /// frontend checking never pays $O(2^D)$ `slot` blowup or $O(U \cdot |C|)$ expansion cost
 /// (`LLP 1243.002` D4 / Wave 4).
 pub fn expand_checked_selective(
     file: &File,
     capture_callers: bool,
     unexpanded: &BTreeSet<String>,
+    repeats: bool,
 ) -> (Expanded, Vec<SyntaxError>) {
     let compiled = (!unexpanded.is_empty()).then_some(unexpanded);
-    let flags = |mode| (capture_callers, mode);
-    let (mut expanded, mut errors) = expand_with_sites(file, flags(Expansion::Checked), compiled);
+    let places = Places::checked(repeats);
+    let checked = |bodies| (capture_callers, Expansion::Checked { bodies, places });
+    let (mut expanded, mut errors) = expand_with_sites(file, checked(true), compiled);
     // The shown bodies can pass a limit that the page itself keeps.
     let limit = |e: &SyntaxError| e.id.starts_with("syntax-inline-");
     if compiled.is_some() && !expanded.certain && errors.iter().any(limit) {
-        (expanded, errors) = expand_with_sites(file, flags(Expansion::Full), compiled);
+        (expanded, errors) = expand_with_sites(file, checked(false), compiled);
     }
     expanded.unexpanded = unexpanded.clone();
     (expanded, errors)
@@ -360,7 +379,7 @@ pub fn expand_checked_selective(
 
 /// Expand with ownership identities but without retaining component caller spans.
 pub fn expand_checked_for_verification(file: &File) -> (Expanded, Vec<SyntaxError>) {
-    expand_with_sites(file, (false, Expansion::Full), None)
+    expand_with_sites(file, (false, Expansion::Full(Places::Own)), None)
 }
 
 /// [`expand_all`] with every typed prop's and inject's argument ascribed
@@ -373,15 +392,18 @@ pub fn expand_typed(file: &File) -> (Expanded, Vec<SyntaxError>) {
 }
 
 /// Expand for publication without the arms that constant conditions exclude, and keep the calls
-/// that the `checked` expansion left unexpanded.
+/// that the `checked` expansion left unexpanded. With `repeats`, places can share the nodes of a
+/// fill ([`Expanded::repeats`]).
 pub fn expand_pruned(
     file: &File,
     capture_callers: bool,
     checked: &Expanded,
+    repeats: bool,
 ) -> (Expanded, Vec<SyntaxError>) {
     let kept = &checked.unexpanded;
     let compiled = (!kept.is_empty()).then_some(kept);
-    let flags = (capture_callers, Expansion::Pruned { owning: false });
+    let (owning, places) = (false, Places::checked(repeats));
+    let flags = (capture_callers, Expansion::Pruned { owning, places });
     let (mut expanded, errors) = expand_with_sites(file, flags, compiled);
     hygiene(&mut expanded, file);
     expanded.unexpanded = kept.clone();
@@ -411,11 +433,14 @@ pub fn expand_selective_sites(
         capture_callers,
         checked,
         &BTreeMap::new(),
+        false,
     )
 }
 
 /// [`expand_selective_sites`], where every retained call of a component in `dead_empty_guards`
 /// passes `""` or `false` for the props named there. The arms that need more leave its body.
+/// With `repeats`, places can share the nodes of a fill ([`Expanded::repeats`]), here also those in
+/// a shared body.
 pub fn expand_selective_sites_with_guards(
     file: &File,
     compiled: &BTreeSet<String>,
@@ -423,15 +448,17 @@ pub fn expand_selective_sites_with_guards(
     capture_callers: bool,
     checked: &Expanded,
     dead_empty_guards: &BTreeMap<String, BTreeSet<String>>,
+    repeats: bool,
 ) -> (Expanded, Vec<Component>, Vec<SyntaxError>) {
     let (called, mut errors) = calls::expand_file(file);
     let mut called = called.into_owned();
     if checked.too_large {
         called.names.vnext_mut().share_all_calls = true;
     }
+    let places = if repeats { Places::Shared } else { Places::Own };
     let mode = match (checked.decided_arms, checked.owning_arms) {
-        (true, true) => Expansion::Full,
-        (_, owning) => Expansion::Pruned { owning },
+        (true, true) => Expansion::Full(places),
+        (_, owning) => Expansion::Pruned { owning, places },
     };
     let flags = (capture_callers, mode);
     // Inlining a prepared body would substitute caller actions into nested defaults.
@@ -451,8 +478,9 @@ pub fn expand_selective_sites_with_guards(
             }
         }
     }
-    let (body_instances, body_use_parents, body_errors) =
+    let (body_instances, body_use_parents, body_repeats, body_errors) =
         vnext::inline_non_compiled_body_uses(&mut called, compiled, sites, flags);
+    expanded.repeats |= body_repeats;
     let records = record_constructors(&called);
     let declarations: BTreeMap<_, _> = file
         .components
@@ -487,51 +515,13 @@ pub fn expand_selective_sites_with_guards(
 /// A kept body can stay as written. A call in it to a component that draws no `children` needs no
 /// fill, as in the expanded root: no host would mount the fill's nodes or its handlers.
 fn drop_undrawn_fills(nodes: &mut [Node], discarded: &BTreeSet<String>) {
-    let mut stack: Vec<&mut Node> = nodes.iter_mut().collect();
-    while let Some(node) = stack.pop() {
-        match node {
-            Node::Use { name, children, .. } if discarded.contains(name) => children.clear(),
-            _ => stack.extend(node.child_lists_mut().flatten()),
-        }
-    }
-}
-
-fn ascribe_use_args(nodes: &mut [Node], file: &File, declarations: &BTreeMap<&str, &Component>) {
-    let mut stack: Vec<&mut Node> = nodes.iter_mut().collect();
-    while let Some(node) = stack.pop() {
-        if let Node::Use { name, args, .. } = node {
-            if let Some(c) = declarations.get(name.as_str()) {
-                use_node::fill_prop_defaults(file, c, args);
-                for arg in args {
-                    let prop = c.props.iter().find(|p| p.name == arg.name);
-                    let Some(ty) = prop.and_then(|p| p.ty.as_ref()) else {
-                        continue;
-                    };
-                    let defaulted = file.prop_default(name, &arg.name).is_some();
-                    if !is_action(ty)
-                        && !matches!(arg.value, Expr::Typed(..))
-                        && (defaulted || untyped_leaf(&arg.value) || ty.contains_enum())
-                    {
-                        let span = arg.value.span();
-                        let v = std::mem::replace(&mut arg.value, Expr::None(span));
-                        arg.value = ascribe_input(v, ty, defaulted);
-                    }
-                }
+    Nodes::change_once(nodes, &mut |node| {
+        if let Node::Use { name, children, .. } = node {
+            if discarded.contains(name) {
+                *children = Nodes::new();
             }
         }
-        for kids in node.child_lists_mut() {
-            stack.extend(kids.iter_mut());
-        }
-    }
-}
-
-/// Keep matching scalar literals visible to lowering.
-fn ascribe_input(value: Expr, ty: &TypeExpr, defaulted: bool) -> Expr {
-    if defaulted && value.all_results(&mut |e| e.is_literal_of(ty)) {
-        return value;
-    }
-    let span = value.span();
-    Expr::Typed(Box::new(value), ty.clone(), span)
+    });
 }
 
 /// Rename apart the parameters and binders of every action that calls
@@ -548,17 +538,6 @@ fn record_constructors(file: &File) -> BTreeSet<String> {
         .filter(|name| !file.fns.iter().any(|f| &f.name == *name))
         .cloned()
         .collect()
-}
-
-/// Whether `e` holds a `none` or a `[]` outside an [`Expr::Typed`]: a leaf
-/// whose element type only a declaration can say.
-fn untyped_leaf(e: &Expr) -> bool {
-    match e {
-        Expr::None(_) => true,
-        Expr::List(items, _) if items.is_empty() => true,
-        Expr::Typed(..) | Expr::Arrow { .. } => false,
-        _ => e.operands().any(untyped_leaf),
-    }
 }
 
 /// `action`: a prop that names an action, never a value.
@@ -782,6 +761,11 @@ fn expand_once<'a>(
         sites: 0,
         count_at: usize::MAX,
         copies: owned::Copies::default(),
+        drawing: Vec::new(),
+        times: Vec::new(),
+        repeated: 0,
+        repeats: false,
+        thunks_left_out: false,
         popover_child: false,
         in_element: false,
         reach: std::cell::OnceCell::new(),
@@ -826,6 +810,9 @@ fn expand_once<'a>(
     root.tasks.extend(ctx.extra_tasks);
     owned::check_task_actions(&root, &owners, &ctx.requests, &mut ctx.errors);
     let early = owned::early_states(&root, &owners, &ctx.owned, &mut ctx.errors);
+    for action in &root.actions {
+        routes::shared_refreshes(&action.body, &root.resources, &ctx.visits, &mut ctx.errors);
+    }
     let visit_inputs = routes::visit_inputs(&root, &owners, &ctx.visits, &mut ctx.errors);
     let errors = ctx.errors;
     let expanded = Expanded {
@@ -865,6 +852,9 @@ fn expand_once<'a>(
         owning_arms: mode.owning(),
         too_large: false,
         certain: ctx.certain,
+        repeats: ctx.repeats,
+        thunks_left_out: ctx.thunks_left_out,
+        times: ctx.times,
     };
     (expanded, errors, misplaced)
 }
@@ -988,6 +978,16 @@ struct Ctx<'a> {
     /// The number of sites at which the next [`Ctx::count`] is due.
     count_at: usize,
     copies: owned::Copies,
+    /// The draws around the current site that a later one can repeat, outermost first.
+    drawing: Vec<repeats::Drawing>,
+    /// See [`Expanded::times`]. Instances past its end stand once.
+    times: Vec<usize>,
+    /// How many of `sites` hold the nodes of earlier ones.
+    repeated: usize,
+    /// See [`Expanded::repeats`].
+    repeats: bool,
+    /// See [`Expanded::thunks_left_out`].
+    thunks_left_out: bool,
     popover_child: bool,
     /// Whether the current site is a child of an element of the same component and region arm.
     in_element: bool,
@@ -1017,6 +1017,8 @@ struct Fill {
     /// Whether `children` stays as written, in the copy of a body that a kept call holds.
     unknown: bool,
     local_ids: bool,
+    /// What each slot drew first, when its component can draw it again.
+    draws: Option<repeats::Draws>,
     nodes: Vec<Node>,
     named: BTreeMap<String, Vec<Node>>,
     subst: BTreeMap<String, Expr>,
@@ -1043,7 +1045,7 @@ impl Ctx<'_> {
     /// Whether this call to a component with or without a `slot` shows its body.
     fn shows(&mut self, name: &str, slot: bool) -> bool {
         let component = (self.component_index.get(name)).map(|&i| &self.file.components[i]);
-        matches!(self.mode, Expansion::Checked)
+        matches!(self.mode, Expansion::Checked { bodies: true, .. })
             && component.is_some_and(|c| c.slot == slot && self.shown.insert(&c.name))
     }
 
@@ -1103,7 +1105,7 @@ impl Ctx<'_> {
 #[inline(never)]
 fn inline_match(
     subject: &Expr,
-    some: &(String, Vec<Node>),
+    some: &(String, Nodes),
     none: &[Node],
     span: crate::Span,
     subst: &mut Subst<'_, Expr>,
@@ -1118,8 +1120,8 @@ fn inline_match(
     out.push(Node::Match {
         tag,
         subject: subst_expr(subject, subst),
-        some: (some.0.clone(), body),
-        none,
+        some: (some.0.clone(), body.into()),
+        none: none.into(),
         span,
     });
 }
@@ -1155,11 +1157,17 @@ fn inline_nodes(nodes: &[Node], subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) 
                 children,
                 span,
             } if ctx.retained(name, *span, ctx.popover_child)
-                && !(Node::has_local_id_calls(children) && ctx.parts_fill(name))
-                && !ctx.lifts_state(children)
-                && !ctx.shows(name, false) =>
+                && !(Node::has_local_id_calls(children) && ctx.parts_fill(name)) =>
             {
-                vnext::inline_compiled_use(name, args, children, *span, subst, ctx, &mut out)
+                let rows = ctx.window_rows(name, children);
+                if ctx.lifts_state(children, rows) || ctx.shows(name, false) {
+                    use_node::inline_use(n, subst, ctx, &mut out);
+                } else {
+                    let blocked = ctx.row_blocked;
+                    ctx.row_blocked |= rows;
+                    vnext::inline_compiled_use(name, args, children, *span, subst, ctx, &mut out);
+                    ctx.row_blocked = blocked;
+                }
             }
             Node::Use { .. } => use_node::inline_use(n, subst, ctx, &mut out),
             Node::Children { span } => vnext::inline_fill(None, *span, ctx, &mut out),

@@ -396,6 +396,41 @@ component Save:
       text "Saving" animation=(saving ? "breathe 1.6s ease-in-out infinite" : "none")
 ```
 
+You can also choose between blocks, in a `derive` or in the argument of a function. Each name in the choice needs its own `keyframes`, or is `none`.
+
+```contract
+keyframes breathe:
+  50% opacity=0.4
+keyframes nudge:
+  50% translate="6px 0"
+
+fn looped(name: string) -> string = `${name} 1.6s ease-in-out infinite`
+
+component Status:
+  state late = false
+  derive motion = looped(late ? "nudge" : "breathe")
+  action toggle:
+    late = !late
+  view:
+    column padding=16 gap=12:
+      button "Change" press=toggle
+      text (late ? "Running late" : "Saving") animation=motion
+```
+
+`exact check` refuses such a choice when it contains a name without `keyframes` (`lower-animation-name`). A name from state or data is read while the app runs, and one without `keyframes` plays nothing. In a longhand, write each choice as CSS does: `animation-direction=(back ? "reverse" : "normal")`, and a time with its unit.
+
+To fade a box to its platform colour, put the colour name on the box and leave the last stop out. A keyframe takes a CSS colour or a `light-dark()` pair. On macOS the animation changes the box’s fill. Choose text that contrasts with the fill in both appearances throughout the animation.
+
+```contract
+keyframes settle:
+  from background-color="light-dark(#ffdf91, #684711)"
+
+component App:
+  view:
+    box background-color="Canvas" padding=12 animation="settle 900ms ease-out":
+      text "Saved" color="CanvasText"
+```
+
 A `translate` in a keyframe takes pixels and percentages of the box. For a distance that follows the window, bind a state to the box’s `translate`.
 
 A keyframe also takes a `transform` list. Give each stop the same functions in the same order, or `none`. Exact can split these lists into individual properties if they use only `translate()`, `rotate()` and `scale()`, each at most once and in that order. The boxes that play them must have no `transform`, `translate`, `rotate` or `scale` of their own, no `gesture` and no other animation that sets different ones. The app must also not use `reorderdrop`, `reorderFor`, `transformDragFor` or a state block that scales a named child, because each can move any box. A computed `animation`, such as a template with a duration, can name any keyframes, so an app with one keeps the list too.
@@ -423,7 +458,7 @@ component App:
 - Android plays `opacity`, `visibility`, `translate`, `scale`, `rotate`, `transform` and `background-color` tracks. Use [visibility stops](#hide-a-panel-after-it-has-closed) on a box around an SVG drawing to hide the whole drawing. A `light-dark()` colour follows the scheme of its box, also while it plays. A box that a `gesture` or `transformDragFor` moves plays no `animation`, and `exact check android` warns at it, except with `--strict`. An animation on a covered page starts when the page shows. An endless one stops drawing while its page is covered or the app is hidden, and its clock goes on. A box that keyframes hold at zero opacity takes no press, and TalkBack skips it. Video and native views take no `opacity` from keyframes.
 - The web prints CSS `@keyframes` that the browser runs, so a page with only constant animations can ship no JavaScript. iOS animates `opacity`, `translate`, `scale`, `rotate`, `transform` and `background-color` tracks.
 - iOS and macOS also play a `visibility` track, [on its own or beside `opacity`](#hide-a-panel-after-it-has-closed). Those keyframes cannot set any other property.
-- macOS plays `opacity`, `translate`, `scale`, `transform` and planar `rotate` tracks. Scale keyframes use the center of the layer, and a view with a static scale of zero stays hidden. A view can move off its center if it changes size while `scale` keyframes play. A `scale` or layout transition can also move it off if the keyframes or the view's own `scale` give a factor for each axis. Keyframes that already play on a view go on during its `rotate` transition, and the part of the turn that is left adds to the angle of `rotate` keyframes.
+- macOS plays `background-color`, `opacity`, `translate`, `scale`, `transform` and planar `rotate` tracks. Scale keyframes use the center of the layer, and a view with a static scale of zero stays hidden. A view can move off its center if it changes size while `scale` keyframes play. A `scale` or layout transition can also move it off if the keyframes or the view's own `scale` give a factor for each axis. Keyframes that already play on a view go on during its `rotate` transition, and the part of the turn that is left adds to the angle of `rotate` keyframes.
 - Linux plays `opacity`, `translate`, `scale`, `rotate`, `transform`, `visibility` and `background-color` tracks, and refuses an `animation` or `-exact-exit-animation` whose `keyframes` have any other.
 - Windows plays `opacity`, `translate`, `scale`, `rotate`, `transform`, `visibility` and `background-color` tracks. It refuses `keyframes` with any other property, `opacity` keyframes on an `iframe` and an `animation` on a text field.
 
@@ -1006,11 +1041,9 @@ component App:
 
 On Android, iOS, macOS, Linux and Windows, keep the parent mounted and keep `-exact-exit-animation` on the returning element. If you hide Tooltip again while it fades back in, the next return includes the time left on the interrupted fade, up to two seconds in this example.
 
-On Android, iOS, Linux and Windows, try `to opacity=0 translate="100px 0"` in `leave`. Press Toggle again after 800 ms. Tooltip has moved 40 pixels and reached 60% opacity. It slides and fades back from there over 800 ms. On Android and iOS, use the individual `translate`, `scale` and `rotate` properties for transforms. Linux and Windows also return a `transform` list. A row in a `for` loop picks up its own exit when it returns with the same key.
+On Android, iOS, macOS, Linux and Windows, try `to opacity=0 translate="100px 0"` in `leave`. Press Toggle again after 800 ms. Tooltip has moved 40 pixels and reached 60% opacity. It slides and fades back from there over 800 ms. On Android, iOS and macOS, use the individual `translate`, `scale` and `rotate` properties for transforms. Linux and Windows also return a `transform` list. A row in a `for` loop picks up its own exit when it returns with the same key.
 
-For a fade on macOS, leave opacity out of the entrance. An entrance that sets opacity starts at its own first frame. Transforms also keep their authored start.
-
-On Android, iOS, Linux, Windows and the web, you can set a separate entrance duration. The same `if` brings the hint back. If it had faded to half opacity, it starts there and takes 300 ms to reach full opacity. A row that returns with the same key works the same way. Try `animation="appear 300ms linear 100ms"`. The returning hint holds its opacity for the 100 ms delay, then fades in over 300 ms. On Android, iOS, Linux and Windows the slide has no first frame during the delay, so it starts after it. Add `both` to hold that frame too. On the web the hint was already in place, so it only fades.
+On Android, iOS, macOS, Linux, Windows and the web, you can set a separate entrance duration. The same `if` brings the hint back. If it had faded to half opacity, it starts there and takes 300 ms to reach full opacity. A row that returns with the same key works the same way. Try `animation="appear 300ms linear 100ms"`. The returning hint holds its opacity for the 100 ms delay, then fades in over 300 ms. The exit only fades, so the slide keeps its own first frame. It starts 24 pixels down after the delay. Add `both` to hold that frame during the delay too.
 
 ```contract
 keyframes appear:
@@ -1030,8 +1063,7 @@ component App:
         text "Hint" animation="appear 300ms ease-out both" -exact-exit-animation="leave 2s linear both"
 ```
 
-- An entrance that plays once in the normal direction picks up the current value of each property the exit animates. On Android and iOS these are opacity, `translate`, `scale` and `rotate`. iOS also picks up background color. On iOS a `transform` list and an entrance driven by a timeline start from their first keyframe. On Android a negative delay starts the return partway through the entrance. The box moves from its displayed value to the next stop in the time left. If a drag controls the entrance, Android returns to the current position of the drag. On Linux and Windows an entrance that has an `-exact-animation-start-time` or follows a drag keeps its own keyframes. Other properties, such as a background color that only the entrance changes, keep their authored keyframes.
-- On the web the entrance also picks up the opacity and the transforms on screen if the exit leaves them alone.
+- An entrance that plays once in the normal direction picks up the current value of each property the exit animates. On Android, iOS and macOS these are opacity, `translate`, `scale` and `rotate`. iOS and macOS also pick up background color. On macOS, leave `-exact-animation-start-time` off the entrance. On iOS and macOS a `transform` list and an entrance driven by a timeline start from their first keyframe. On Android and macOS a negative delay starts the return partway through the entrance. The box moves from its displayed value to the next stop in the time left. If a drag controls the entrance, Android returns to the current position of the drag. On Linux and Windows an entrance that has an `-exact-animation-start-time` or follows a drag keeps its own keyframes. Other properties, such as a background color that only the entrance changes, keep their authored keyframes.
 - If several entrances animate one property, the last one that has started or fills its delay continues from the screen, as in CSS. If all of them wait without a fill, the property holds its value until the first one starts.
 - Each property the entrance leaves alone returns with its exit's easing, over the time that animation has played, up to one iteration. A delay counts if the exit holds an explicit first frame of that property during it. Remove `animation` in the example and a hint that faded for one second takes one second to come back.
 - The returning element is new. State inside it, such as typed text, starts again.
@@ -1207,6 +1239,27 @@ To let the distance follow the width of the element, write it as a percentage: w
 Omit `commit` to return to the starting position. On iOS, macOS, Android and the web, the element follows your finger or the mouse. With reduced motion on, it jumps directly to its target on release or cancellation. Turning on reduced motion during a return finishes it immediately. The threshold stays the same. A 40-point swipe calls neither handler and a 90-point swipe calls one. Linux restores the starting position on release regardless of `commit`.
 
 On iOS, macOS, Android, Linux and the web, a released `pan(...)` returns the element to its `translate`. To leave it where the finger or mouse let go, add the `dx` and `dy` of the [`PanEvent`](#tell-one-pan-from-another) to that position in `panrelease`.
+
+The element can change its look during the drag. This card darkens while it is held, and the swipe goes on:
+
+```contract
+component Card:
+  state held = false
+  state done = 0
+  action hold:
+    held = true
+  action release:
+    held = false
+  action finish:
+    done = done + 1
+  view:
+    column gap=12:
+      box width=280 height=80 background-color=(held ? "#c7d2fe" : "#e0e7ff") gesture="swipe(both, knee=64)" swipeleft=finish swiperight=finish pointerdown=hold pointerup=release pointercancel=release:
+        text "Swipe this card away"
+      text `${done} done`
+```
+
+On Linux, the drag ends and the element returns when an answer to a request arrives or when the app gives the element another `translate`, `scale` or width. A drag with a mouse or a finger can begin on the text of the element. A double click there selects a word.
 
 A drag that starts on a button moves the element without pressing the button. The button can be inside the element or around it. On iOS and the web, a finger or mouse that moves less than 10 pixels can still press the button, and the release action also runs once the drag has begun (after 4 pixels, or the clause's `slop`). On iOS, a short flick that sends the element 10 points or more away does not press it, and a `swipe(...)` that does not commit does. On Android, a finger that moves past the system's touch slop presses nothing. On macOS, neither does a mouse that moves more than 4 pixels. On Linux, a drag or a swipe takes the press as soon as it begins.
 
@@ -1493,7 +1546,7 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `prop.gesture.haptic` | Linux | Omit `haptic` or use `haptic=none`. |
 | `value.style.press_haptic` | Android, Linux | `-exact-press-haptic`. |
 | `style-binding.computed` | iOS, macOS, Android, Linux | A computed `animation` value on iOS, or a computed `touch-action` on macOS, Android or Linux. |
-| `host.macos.keyframe-animations` | macOS | An entry or exit animation uses an unsupported track, such as `background-color`. |
+| `host.macos.keyframe-animations` | macOS | An entry or exit animation uses an unsupported track, such as `border-color`. |
 | `host.macos.touch-action` | macOS | A combination such as `pan-y pinch-zoom` on an element with `pan` or on a `canvas`. Omit `pinch-zoom` to keep the directions. |
 
 An id appears in the finding's message or in its `actual` field. Linux reports some refusals as plain messages, such as "Linux turns a box about the z axis only. Remove the other axis from rotate".

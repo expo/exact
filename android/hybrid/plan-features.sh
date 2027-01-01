@@ -74,6 +74,7 @@ read_plan_features() {
         has_keyboard_dismissal:--has-keyboard-dismissal \
         has_animation_start:--has-animation-start \
         has_keyframes:--has-keyframes \
+        has_kept_mutations:--has-kept-mutations \
         has_layout_motion:--has-layout-motion \
         has_line_room:--has-line-room \
         has_link_role:--has-link-role \
@@ -143,6 +144,7 @@ read_plan_features() {
         has_slider:--has-slider \
         has_snap_changes:--has-snap-changes \
         sound_session:--has-sounds= \
+        picture_cache:--has-android-picture-cache= \
         has_source_pictures:--has-source-pictures \
         has_status_bar:--has-status-bar-style \
         has_swipe_rows:--has-swipe-rows \
@@ -199,8 +201,13 @@ read_plan_features() {
 }
 
 read_plan_features
+export EXACT_ANDROID_PICTURE_CACHE="$picture_cache"
+picture_recipe=
+if [ "$picture_cache" != 0 ]; then picture_recipe=":pictures=$picture_cache"; fi
 has_field_toolbar=$has_markdown_field
 if [ "$has_set_range_text" = 1 ]; then has_field_toolbar=1; fi
+# A kept request is sent again and settled by the clock.
+if [ "$has_kept_mutations" = 1 ]; then has_clock=1; fi
 # The paragraph's measurer takes the language of a plain text too.
 if [ "$has_text_language" = 1 ]; then has_paragraphs=1; fi
 # A font file in the app counts, whether or not a style names its family.

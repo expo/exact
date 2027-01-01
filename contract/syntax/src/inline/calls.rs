@@ -259,7 +259,7 @@ pub fn field_choice(stmt: &Stmt, is_slot: impl Fn(&str) -> bool) -> Option<Stmt>
         target,
         expr: Expr::RecordUpdate {
             base: Box::new(base),
-            fields: vec![Expr::NamedArg(key, Box::new(choice), site)],
+            fields: vec![Expr::NamedArg(key, Box::new(choice), site)].into(),
             span: update,
         },
         span: *span,
@@ -656,6 +656,9 @@ fn apart(
             | Stmt::Retry { target, .. } => {
                 if let Some(renamed) = env.get(target) {
                     target.clone_from(renamed);
+                }
+                if let Stmt::Refresh { visit, .. } | Stmt::Retry { visit, .. } = stmt {
+                    visit.iter_mut().for_each(apply);
                 }
             }
             Stmt::If {

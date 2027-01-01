@@ -4,6 +4,7 @@
 //! mounted while it is closed, as in HTML, and the summary shows the platform's symbol.
 
 use super::*;
+use contract_syntax::Nodes;
 
 const FORM: &str = "write `details open=expanded toggle=changed:` with `summary \"…\"` as its first child, and set the state with `expanded = e.newState == \"open\"` in `action changed(e: ToggleEvent)`";
 
@@ -113,7 +114,7 @@ fn indicator(host: Option<&str>, open: &Expr, gap: f64, span: Span, instance: u3
         tag: "image".into(),
         positional: vec![symbol],
         attrs,
-        children: Vec::new(),
+        children: Nodes::new(),
         span,
         instance,
     }
@@ -220,12 +221,13 @@ impl Lowerer<'_> {
                 vec![
                     field("oldState", state("open", "closed")),
                     field("newState", state("closed", "open")),
-                ],
+                ]
+                .into(),
                 toggle.span,
             ));
         }
         let expanded = attr(EXPANDED, open.value.clone(), open.span);
-        let press = Expr::Call(name.to_owned(), args, toggle.span);
+        let press = Expr::Call(name.to_owned(), args.into(), toggle.span);
         let class = self.class_rows(label)?;
         let mut own = class.iter().flat_map(|(_, rows)| rows).chain(label);
         let laid_out = own.any(|a| a.name == "display");
@@ -264,8 +266,11 @@ impl Lowerer<'_> {
             children.push(Node::Element {
                 tag: "column".into(),
                 positional: Vec::new(),
-                attrs: vec![attr("display", shown, span)],
-                children: content,
+                attrs: vec![
+                    attr("display", shown, span),
+                    crate::system_spacing::wrapper(span),
+                ],
+                children: content.into(),
                 span,
                 instance,
             });

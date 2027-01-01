@@ -13,6 +13,8 @@ Author app logic on the `Contract -> .ts -> Rust` ladder:
 - **Durable local rows** on hosts with an origin collection port use Contract `collection` and `write`. For static publication, see [Offline data on the web](#offline-data-on-the-web).
 - **TypeScript (`app.ts`)** exports one named function per Contract source. Declare [clock and UUID grants](../docs/site/pages/typescript.md#what-a-function-can-use) in the entry module to use those operations in a function. Share helpers with named relative imports such as `import { label } from "./effects/label"`, which the web resolves to `effects/label.ts` or else `effects/label/index.ts`. Static web checks every imported `.ts` file inside the app, up to 256 KiB per file, and publishes the group as browser ES modules. A relative file reached only through type imports, such as `import type { Name } from "./types"` or `import("./types").Name`, joins the signature check and is not published. Use declared Contract sources for HTTP mutations and authenticated requests. A keyed resource can call the same export for each item. For example, `resource answers = read(id) for id in ids as shape string` calls `read(id)` and returns answers in the order of `ids`.
 
+For a pure calculation, use a [named import from an installed npm package](../docs/site/pages/typescript.md#split-code-into-files). The browser loads the package when a source needs it and runs each call in a fresh worker. A package that needs access to the page requires [trusted browser sources](#trusted-browser-sources).
+
 With the TypeScript tools installed, `exact check web` and static publication check the selected `app.ts` files against the same generated source declarations as `contract build`. A call such as `greet(name)` cannot use an export requiring both `name` and `suffix`. Supply the second argument or make it optional in the export. Editor checks use the supplied Contract buffers.
 
 When the installed toolchain pins the TypeScript tools, Exact fetches them on first use and stops if it cannot verify them. With a source build or a release without that pin, [install the tools locally](../docs/site/pages/start.md#typescript-tools). If the local tools are unavailable, `web.ts-check-skipped` reports the missing signature check. The publisher still checks imports, exports and purity.
@@ -70,7 +72,52 @@ A keyed read can use a declared HTTP source or a pure TypeScript export. Members
 
 To copy plain text from a button press, call `copyText(value)` and declare the `clipboard.write` grant in `app.json`. On account pages the same grant also allows `writeText` and `writeHtml` from the [clipboard package](../modules/PACKAGES.md#exactclipboard). In Contract, `writeText` has no reply. Send `writeHtml` to a string mutation to check whether the browser allowed the copy. When the login changes, Exact drops queued writes and ignores late answers. It cannot undo a write already handed to the browser.
 
-Use `openURL(url)` to open a new tab or `share(title=, text=, url=)` to ask the browser to share a link. Both need an active user gesture. URLs must use HTTP or HTTPS, or start with a single `/`. The web host rejects credentials in URLs and completion handlers for `openURL`.
+Use `openURL(url)` to open a new tab or `share(title=, text=, url=)` to ask the browser to share a link. Both need an active user gesture. An address passes if it starts with `http://` or `https://`, or with a single `/` for a page of the same origin. It can hold no user name or password, and no space, tab, line break, other control character or backslash. So `javascript:`, `data:`, `mailto:`, `//host` and `checkout` are refused, and the console says so without the address. On the web, `openURL(url, id)` needs `target="_self"`.
+
+### Open a hosted checkout in this tab
+
+`openURL(url, target="_self")` opens the address in the current tab. It opens no window, so it needs no active gesture and can follow the answer to a request.
+
+```contract
+type Checkout = { url: string }
+api store:
+  url "https://api.example.com"
+  source checkout() -> Checkout:
+    post "/checkout"
+
+component App:
+  state blocked = false
+  mutation order as shape Checkout then follow
+  action start:
+    blocked = false
+    send order = store.checkout()
+  action cancel:
+    order = none
+  action follow:
+    match order:
+      case some(v)
+        openURL(v.url, "pay", target="_self")
+      case none
+        cancel()
+  action opened(result: string):
+    blocked = result == "failed"
+  view:
+    column id="pay" change=opened:
+      button "Continue" press=start
+      button "Cancel" press=cancel
+      if pending(order):
+        text "Preparing checkout"
+      if failed(order) || blocked:
+        text "Could not open checkout"
+```
+
+- `follow` does not run for a request that `cancel` ended, for one that a second Continue replaced, or after the component that declares `order` has left the screen. In an app with routes, declare the mutation in a component that only the checkout page shows.
+- The address passes the same checks as for a new tab. Any `https://` host passes, so let your server choose the address.
+- An address of your own site loads from the server, also where the app has a route for it. To move inside the app, set its router, as in `nav = push(nav, "/cart")`.
+- With an `id`, which must name one element on the page, that element's `change` receives `"failed"` if the address is refused and `"opened"` if the browser took it. `"opened"` does not say that the page loaded or that anybody paid.
+- Every other host opens the address as `openURL` without `target` does. Only iOS and macOS answer an `id` there, so leave it out in an app that you share with Android, Windows or Linux.
+- `target` takes `"_self"` or `"_blank"`, written out. `"_blank"` is the default.
+- A build with `--embed` or `--fragment` refuses `target="_self"`, because the page around the app is not the app's own and can hold unsaved work.
 
 ### Trusted browser sources
 

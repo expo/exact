@@ -79,6 +79,8 @@ mod pan;
 mod pictures;
 #[cfg(feature = "pointing")]
 pub mod pointing;
+#[cfg(feature = "pull-refresh")]
+pub mod pull;
 #[cfg(feature = "scroll-rests")]
 mod rests;
 pub mod reveal;
@@ -292,6 +294,10 @@ pub struct Host<
     /// The popovers that were last told that they are open, by node and generation.
     #[cfg(feature = "popover-actions")]
     popovers: Vec<focus::Mount>,
+    /// What each command of an action for a popover or a dialog opened (true) and closed since
+    /// then, by `id`.
+    #[cfg(feature = "popover-actions")]
+    moved: Vec<Vec<(String, bool)>>,
     #[cfg(feature = "shortcut-menu")]
     shortcut: Option<Arc<shortcut::Shortcut>>,
     /// The buttons placed outside the page, in a plan that has one.
@@ -307,6 +313,9 @@ pub struct Host<
     /// The movement of the scrollers, in an app that hears it.
     #[cfg(feature = "scroll-rests")]
     rests: Option<Box<rests::Rests>>,
+    /// The pulls and signs of an app with `refresh` or `refreshing`.
+    #[cfg(feature = "pull-refresh")]
+    pulls: Option<Box<pull::Pulls>>,
     /// The revision applied and not yet presented.
     unshown: Option<std::num::NonZeroU64>,
     awaiting_display: bool,
@@ -977,6 +986,8 @@ impl<
                     self.focus = None;
                 }
                 self.refresh();
+                #[cfg(feature = "pull-refresh")]
+                self.follow_refreshing();
                 #[cfg(feature = "artwork")]
                 if self.report_artwork()? {
                     continue;

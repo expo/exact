@@ -112,6 +112,7 @@ pub(super) const ANY: &[StyleId] = {
         TextTransform,
         WhiteSpace,
         TextWrapStyle,
+        TextUnderlineOffset,
         OverflowWrap,
         // CSS leaves hyphenation to the platform's dictionaries. There are none here.
         Hyphens,
@@ -133,6 +134,7 @@ pub(super) const ONLY: &[(&[NodeType], &[StyleId])] = {
             &[Text],
             &[
                 StyleId::TextDecorationLine,
+                StyleId::TextDecorationColor,
                 StyleId::TextOverflow,
                 StyleId::LineClamp,
             ],
@@ -271,6 +273,13 @@ impl Report<'_> {
             }
             self.controls = true;
         }
+        // The plain program draws every line where the font puts it, in the colour of the letters.
+        if matches!(
+            style,
+            StyleId::TextDecorationColor | StyleId::TextUnderlineOffset
+        ) {
+            self.controls = true;
+        }
         let name = css(style);
         let drawn = |(nodes, styles): &(&[NodeType], &[StyleId])| {
             styles.contains(&style).then(|| {
@@ -307,6 +316,12 @@ impl Report<'_> {
                         Some(site),
                     );
                 }
+                if style == StyleId::ControlSize {
+                    return self.refuse(
+                        "Windows draws its controls at one size. Remove `-exact-control-size` from the Windows entry.".into(),
+                        Some(site),
+                    );
+                }
                 if style == StyleId::MaxTextSize {
                     return self.refuse(
                         "Omit `-exact-max-text-size` from the Windows entry. Let the row wrap with `flex-wrap=\"wrap\"`.".into(),
@@ -320,11 +335,7 @@ impl Report<'_> {
                     );
                 }
                 let mut message = format!("Windows does not draw the style `{name}` yet.");
-                if style == StyleId::TextDecorationColor {
-                    message.push_str(" Remove it from the Windows entry. `text-decoration` draws the line in the text's own colour.");
-                } else if style == StyleId::TextUnderlineOffset {
-                    message.push_str(" Remove it from the Windows entry. The underline is where the font puts it.");
-                } else if style == StyleId::SymbolEffect {
+                if style == StyleId::SymbolEffect {
                     message.push_str(" Remove `-exact-symbol-effect` from the Windows entry.");
                 }
                 return self.refuse(message, Some(site));

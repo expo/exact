@@ -4,7 +4,7 @@ use crate::components::component_inputs;
 #[cfg(test)]
 use crate::components_admit::AdmissionWork;
 use crate::components_frames::{bundled_family, style_prop_reads, style_results};
-use contract_syntax::{Attr, Component, Expr, Node, Span, VisitSpans};
+use contract_syntax::{Attr, Component, Expr, Node, Nodes, Span, VisitSpans};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::mem::discriminant;
@@ -225,15 +225,13 @@ pub(crate) fn bind_nested_inputs(
         return;
     }
     for c in called.iter_mut().skip(1).filter(|c| keep.contains(&c.name)) {
-        let mut stack: Vec<_> = c.view.iter_mut().collect();
-        while let Some(node) = stack.pop() {
+        Nodes::change_once(&mut c.view, &mut |node| {
             if let Node::Use { args, span, .. } = node {
                 if let Some(inputs) = bindings.get(span) {
                     args.extend_from_slice(inputs);
                 }
             }
-            stack.extend(node.child_lists_mut().flatten());
-        }
+        });
     }
 }
 
@@ -666,7 +664,7 @@ pub(crate) fn shared_inputs<'a>(
             }
         }
     }
-    if inputs.hidden_prop && crate::a11y_merge::needs_pass(&c.view) {
+    if inputs.hidden_prop && crate::a11y_merge::needs_pass(Node::walk(&c.view)) {
         return None;
     }
     if !inputs.tint_props.is_empty()
@@ -1001,7 +999,9 @@ pub(crate) fn expanded_input_refusals<'a>(
     };
     let mut leaves = HashMap::new();
     let mut expressions: HashMap<(StyleCheck, u64), Vec<(Expr, bool)>> = HashMap::new();
-    for node in Node::walk(&root.view) {
+    // Every candidate is checked against the same root scope and design. A second path
+    // to a list supplies no new value, even when different parents draw it.
+    for node in crate::repeats::held(expanded) {
         #[cfg(test)]
         {
             work.nodes += 1;

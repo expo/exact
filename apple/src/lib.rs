@@ -48,6 +48,8 @@ mod drive;
 #[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
 pub mod identifiers;
+#[cfg(all(target_vendor = "apple", exact_kept_mutations, not(exact_core_no_std)))]
+pub mod kept_folder;
 #[cfg(any(
     exact_text_language,
     all(
@@ -79,6 +81,8 @@ mod combobox;
 mod focus_look;
 #[cfg(all(exact_native, exact_glass_unions))]
 mod glass_unions;
+#[cfg(exact_platform_paint)]
+mod gradient;
 #[cfg(exact_hover_look)]
 mod hover_look;
 #[cfg(exact_image_fade)]
@@ -95,6 +99,8 @@ mod list_rotors;
 mod meter;
 #[cfg(exact_motion_transaction)]
 mod motion_transaction;
+#[cfg(exact_picture_cache)]
+pub mod picture_cache;
 #[cfg(all(exact_native, exact_route_motion))]
 mod route_motion;
 #[cfg(exact_scroll_clip)]
@@ -1076,6 +1082,8 @@ mod core_product;
     all(exact_button_metrics, any(exact_core_dynamic, not(exact_core_product)))
 ))]
 mod session_dates;
+#[cfg(all(exact_native_measure, not(exact_core_product)))]
+pub use core_product::measure_native;
 #[cfg(all(target_os = "ios", exact_button_subtitles, not(exact_core_product)))]
 pub use core_product::prepare_buttons;
 #[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
@@ -1411,6 +1419,8 @@ mod http_cookies;
 pub mod ibex_carrier;
 #[cfg(exact_app_secrets)]
 pub mod kept_secrets;
+#[cfg(any(test, exact_app_library))]
+mod library_factory;
 #[cfg(all(exact_app_library, exact_app_http))]
 mod library_http;
 #[cfg(any(

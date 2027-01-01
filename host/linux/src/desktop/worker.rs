@@ -34,16 +34,6 @@ impl Control {
     }
 }
 
-impl Control {
-    /// Where the content of a box at `left` starts. Leftward content starts at its right end.
-    pub fn content_left(&self, left: i32) -> i32 {
-        match &self.port {
-            Some(port) if port.leftward => left - (port.extent.0 - self.rect.w).max(0),
-            _ => left,
-        }
-    }
-}
-
 pub(super) struct Control {
     pub palette: paint::Palette,
     pub around: Option<Box<Around>>,
@@ -121,6 +111,8 @@ pub(super) struct Control {
     pub parent: Option<Target>,
     pub group: bool,
     pub passive: bool,
+    /// A text in a button that the app leaves to the pointer. A press on it is the button's.
+    pub in_button: bool,
     pub modal: bool,
     #[cfg(feature = "custom-sidebar")]
     pub sidebar: bool,
@@ -135,7 +127,7 @@ pub(super) struct Control {
 #[derive(Clone, PartialEq, Default)]
 pub(super) struct Inner {
     pub parts: inline::Parts,
-    /// Set when the box clips what it contains.
+    /// The border of a box that clips what it contains, or of a field that clips its hint.
     pub clip: Option<[i32; 4]>,
     /// The padding and border around the box's own text.
     pub text: [f32; 4],
@@ -221,7 +213,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
 ) -> Result<(), String> {
     #[cfg(feature = "commands")]
     let ticket = windows::Ticket::for_port(port.as_ref());
-    let drain_on_close = drain_on_close || settings.is_some();
+    let drain_on_close = drain_on_close || settings.as_ref().is_some_and(|s| s.has_settings());
     let read_only = settings.is_some_and(|s| !s.writable());
     let mut live = LiveRegions::default();
     #[cfg_attr(not(feature = "reader"), allow(unused_mut))]
@@ -278,6 +270,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut sizes = sizes::Sizes::default();
         let mut around_exits = std::collections::HashSet::new();
         let mut drawn_lines = None;
+        #[cfg(feature = "gtk-refresh")]
+        let mut pulls = refresh::Pulls::default();
         let mut resume_input = false;
         let mut queued = std::collections::VecDeque::new();
         let mut downs = keydown::Downs::default();
@@ -294,7 +288,6 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut fence = video::Fence::default();
         #[cfg(feature = "surfaces")]
         let mut drawn = surface::Told::default();
-        let mut hold = None;
         let mut edit = 0;
         let mut previous = None;
         let mut activated = false;
@@ -342,7 +335,6 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     pending = None;
                     shown = None;
                     previous = None;
-                    hold = None;
                     edit = 0;
                     changed = true;
                     resume_input = false;
@@ -428,7 +420,6 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                     resume_input = false;
                     previous = None;
-                    hold = None;
                     live = LiveRegions::default();
                     #[cfg(feature = "videos")]
                     {
@@ -519,9 +510,12 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     shown = None;
                     watch = Default::default();
                     sizes = Default::default();
+                    #[cfg(feature = "gtk-refresh")]
+                    {
+                        pulls = Default::default();
+                    }
                     previous = None;
                     live = LiveRegions::default();
-                    hold = None;
                     last_positions = None;
                     edit = 0;
                     #[cfg(feature = "videos")]
@@ -602,9 +596,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             // Even a reply with identical pixels ends the contact.
             if MOTION && receipt.deliveries != host.deliveries() {
                 changed = true;
-                hold = None;
-                receipt.hold = None;
             }
+            #[cfg(feature = "gtk-refresh")]
+            pulls.look(&surface, &mut changed);
             #[cfg(feature = "transfers")]
             if can_stage && !changed && ground.is_none() && !host.stale() {
                 changed = transfers.lifts_changed(surface.engine);
@@ -808,7 +802,6 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 receipt.id += 1;
                 receipt.revision = scene.header.revision;
                 *serial = receipt.id;
-                receipt.hold = hold.take();
                 #[cfg(feature = "surfaces")]
                 if let Some(frame) = drawn.stage(&surface, &controls) {
                     if frames.unbounded_send(Ok(frame)).is_err() {
@@ -1234,15 +1227,16 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 continue;
             }
+            let enabled = |t: Target| {
+                let node = surface.view.snapshot.item(t.node)?.node;
+                (live(t) && node.flags & flag::DISABLED == 0).then_some(node)
+            };
             let shown = |t: Target| {
-                let n = surface.view.snapshot.item(t.node)?.node;
-                if !live(t)
-                    || n.flags & flag::DISABLED != 0
-                    || !surface.presented?.controls.iter().any(|c| c.node == t.node)
-                {
+                let node = enabled(t)?;
+                if !surface.presented?.controls.iter().any(|c| c.node == t.node) {
                     return None;
                 }
-                Kind::of(n.kind)
+                Kind::of(node.kind)
             };
             #[cfg(feature = "commands")]
             if let Action::Files(job) = action {
@@ -1294,27 +1288,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 Action::Context(t, ..) if live(*t) => {}
                 Action::Hint(opener) if opener.is_none_or(live) => {}
                 Action::Height(t, _) if MOTION && live(*t) => {}
-                Action::Gesture(t, frame, kind)
-                    if MOTION && live(*t) && receipt.accepts(*t, *frame) =>
+                // The frame of a pan can come before the release of its photo, but no reply can.
+                Action::Gesture(t, deliveries, _)
+                    if MOTION && live(*t) && *deliveries == host.deliveries() =>
                 {
-                    use exact_motion::gesture::GestureCommitKind::{
-                        LongPress, PanRelease, TransformRelease,
-                    };
-                    // A pan can follow the hold, and a photo's transform its pan. The first
-                    // action stages a frame that the second must outlive.
-                    let still = !changed && !host.stale();
-                    let admitted = match kind {
-                        // Pictures that the pan's action shows can ask for a frame of their own.
-                        TransformRelease { .. } if *frame != receipt.id => true,
-                        PanRelease { .. } => still,
-                        _ => still && *frame == receipt.id,
-                    };
-                    if !admitted {
-                        continue;
-                    }
-                    if matches!(kind, LongPress | PanRelease { .. }) {
-                        hold = Some((*t, *frame));
-                    }
                     changed = true;
                 }
                 Action::Dismiss(v, serial, depth)
@@ -1433,6 +1410,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
                 Action::FieldKey(t, ..) if shown(*t) == Some(Kind::Field) => {}
+                #[cfg(feature = "gtk-refresh")]
+                Action::Refresh(t) if enabled(*t).is_some() => {}
                 Action::RefreshField(t) if live(*t) => {
                     changed = true;
                     continue;

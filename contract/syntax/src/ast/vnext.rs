@@ -5,7 +5,7 @@
 //! while multi-file `use` merges carry declarations across files automatically.
 
 use crate::ast::{Action, Attr, Binding, Component, Expr, Node, Param, Stmt, TypeExpr};
-use crate::Span;
+use crate::{Nodes, Span};
 use std::collections::BTreeMap;
 
 /// The start of the name that the compiler gives the action behind `prop: action = noop`. The
@@ -35,9 +35,11 @@ impl Expr {
 }
 
 impl Action {
-    /// Whether the file declares it, rather than a prop's default or a run-time dial.
+    /// Whether the author wrote this action.
     pub fn is_authored(&self) -> bool {
-        !self.name.starts_with(NOOP) && !crate::scope::dial_word(&self.name)
+        !self.name.starts_with(NOOP)
+            && !self.name.starts_with("@read:")
+            && !crate::scope::dial_word(&self.name)
     }
 }
 
@@ -75,7 +77,7 @@ impl FieldDefault {
             FieldLiteral::Number(value, _) => Expr::Number(*value, self.span),
             FieldLiteral::String(value) => Expr::Str(value.clone(), self.span),
             FieldLiteral::None => return Expr::None(self.span),
-            FieldLiteral::EmptyList => Expr::List(Vec::new(), self.span),
+            FieldLiteral::EmptyList => Expr::List(Default::default(), self.span),
         };
         if self.optional {
             Expr::Some(Box::new(scalar), self.span)
@@ -244,7 +246,7 @@ pub struct ViewMatchArm {
     /// Pattern matched by this arm.
     pub pattern: MatchPattern,
     /// Arm view body.
-    pub body: Vec<Node>,
+    pub body: Nodes,
     /// Where.
     pub span: Span,
 }

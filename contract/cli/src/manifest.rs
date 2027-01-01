@@ -29,9 +29,9 @@ pub use activities::{Activity, LiveUpdate};
 pub use car::CarAppService;
 pub use icons::{AlternateIcon, LauncherIcons, RELEASED_ICONS};
 pub use streams::{EventStream, ResolvedStream};
-#[cfg(feature = "exact-delivery")]
-pub use variants::delivery_bootstrap;
 pub use variants::{apply_variant, delivery_file, for_variant, macos_name, variant, VARIANT};
+#[cfg(feature = "exact-delivery")]
+pub use variants::{delivery_bootstrap, shipped_bootstrap};
 mod watch;
 pub use watch::{WatchEntry, WATCH_KIND};
 
@@ -231,7 +231,7 @@ impl Manifest {
         supported_profile: bool,
     ) -> Result<(), String> {
         if !self.data_actor().is_empty() && !(standalone && supported_profile) {
-            return Err("app.json/dataActor requires the web, Linux, standalone macOS or a standalone development build for iOS. Omit host packs. On a Mac with Xcode, run `exact build macos`, `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` for a phone and sign separately. iOS release builds await testing on a physical iPhone. Remove dataActor for other products.".into());
+            return Err("app.json/dataActor requires the web, Linux, a standalone Android APK, standalone macOS or a standalone development build for iOS. Omit host packs. On a Mac with Xcode, run `exact build macos`, `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` for a phone and sign separately. iOS release builds await testing on a physical iPhone. Remove dataActor for other products.".into());
         }
         Ok(())
     }

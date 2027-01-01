@@ -156,10 +156,14 @@ impl Lowerer<'_> {
             (None, None, None, None);
         let (mut sheet, mut unmarked) = (Vec::new(), None);
         let mut grouped_heading = false;
+        let mut wrapper = false;
         if attrs
             .iter()
             .any(|a| a.name.starts_with(grouped::MARK) || a.name.starts_with('$'))
         {
+            wrapper = attrs
+                .iter()
+                .any(|a| a.name == crate::system_spacing::WRAPPER);
             grouped_heading = attrs.iter().any(|a| a.name == grouped::HEADING);
             if grouped_heading {
                 // The section supplies the font even when the title is a heading.
@@ -455,12 +459,21 @@ impl Lowerer<'_> {
         // compose with their shorthand.
         let timed = crate::motion::attrs(expanded, crate::theme::motion_tokens(&self.cx));
         let expanded = timed.as_deref().unwrap_or(expanded);
+        self.check_longhands(expanded, scope)?;
         let composed = self.compose_animation(expanded)?;
         if shadow_part == Some(false) {
             grouped::shadow::check_animations(expanded, &self.keyframes)?;
         }
         let expanded = composed.as_deref().unwrap_or(expanded);
-        self.check_required_row(n, attrs, expanded, placed_row, native_button)?;
+        let mut segments = None;
+        if let Some(required) = attrs.iter().find(|a| a.name == grouped::REQUIRES) {
+            if matches!(&required.value, Expr::Str(value, _) if value == "segmented-control") {
+                self.require_segments(n, expanded, control_size.as_deref(), required.span)?;
+                segments = Some(required.span);
+            } else {
+                self.check_required_row(n, required, expanded, placed_row, native_button)?;
+            }
+        }
         let in_svg = svg::in_svg(self.svg_depth > 0, parent_tag);
         decorations::check_target(tag, expanded, !in_text && !in_svg && children.is_empty())?;
         svg::check_authored_names(tag, in_svg, expanded)?;
@@ -499,7 +512,7 @@ impl Lowerer<'_> {
         if let Some(a) = (boxed.iter().flatten()).find(|a| a.name == "transform") {
             self.note_transform(&a.value, a.span);
         }
-        self.check_svg(tag, parent_tag, expanded)?;
+        self.check_svg(tag, parent_tag, expanded, scope)?;
         self.check_video_cuts(tag, positional, expanded)?;
         let vertical =
             self.check_inline_content(tag, parent_tag, attrs, expanded, in_text, in_svg)?;
@@ -730,6 +743,8 @@ impl Lowerer<'_> {
         crate::scroll_zoom::check(tag, expanded, children, *span)?;
         crate::image_fade::check(tag, positional.first(), expanded)?;
         controls::check_zero_size(tag, expanded, children, *span)?;
+        let defaults = self.stack_default(tag, *span, wrapper, expanded, &mut carried)?;
+        let expanded = defaults.as_deref().unwrap_or(expanded);
         let site = self.sites.as_mut().map(|s| &mut s.system_spacing);
         let spaced = crate::system_spacing::lower(tag, expanded, self.cx.shortcut_platform, site)?;
         let expanded = spaced.as_deref().unwrap_or(expanded);
@@ -1117,6 +1132,8 @@ impl Lowerer<'_> {
                 self.errors.push(e);
                 continue;
             }
+            let choices = self.placeholder_choices(tag, expanded, a)?;
+            let a = choices.as_ref().unwrap_or(a);
             let scoped = self.hint_ids.scoped(a, *instance, arm);
             if let Err(e) = self.attr(
                 tag,
@@ -1341,6 +1358,9 @@ impl Lowerer<'_> {
                 .iter()
                 .find(|(node, _)| node == span)
                 .map(|(_, identity)| identity.clone());
+            if let Some(at) = segments {
+                sites.required_segments.push((id.0, at));
+            }
             sites.nodes.push(site);
             for (row, choice) in row_choices {
                 sites.pending.push(crate::selection::Pending {

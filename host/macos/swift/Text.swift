@@ -754,6 +754,15 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
 
   private var boxPaint: LabelPaint?
 
+  func withoutTextBackground(_ capture: () -> Void) {
+    guard let boxPaint else { return capture() }
+    let saved = boxPaint.row
+    defer { boxPaint.row = saved }
+    boxPaint.row.background_light = 0
+    boxPaint.row.background_dark = 0
+    capture()
+  }
+
   func resetForRecycle(live: Bool = false) {
     removeMacTextShadow(self)
     clearMacCollection()
@@ -916,7 +925,9 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
       let ink =
         macSelectionColour(self, lightInk, darkInk)
         ?? (hasAuthoredInk ? packedCGColor(dark ? darkInk : lightInk) : macLabelInk(drawing))
-      if trimInk != nil || reader != nil || paintsSelection || waitsForAtoms(label.runs) {
+      if needsUnderlineEdges(self, label) || trimInk != nil || reader != nil || paintsSelection
+        || waitsForAtoms(label.runs)
+      {
         return self.drawText(label, ink, scale, space)
       }
       return appRowImage(
@@ -926,6 +937,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
   }
 
   override func clearDisplay() {
+    clearUnderlineEdges(self)
     _ = strokeTarget(self, 0)
     super.clearDisplay()
   }
@@ -1097,19 +1109,22 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
       }
       for i in 0..<limit {
         let (line, baseline) = (lines[i], bitmapHeight - origins[i].y)
-        if i == limit - 1 && truncates {
-          let start = CTLineGetStringRange(line).location
-          let end =
-            label.cutsMiddle
-            ? attr.length
-            : macTruncationEnd(lines, from: i, width: rect.width, text: attr.string as NSString)
-          drawTruncatedTail(
-            attr, from: start, to: end, label: label, ink: ink, baseline: baseline, in: ctx)
-        } else {
-          ctx.textPosition = CGPoint(x: origins[i].x, y: baseline)
-          drawHighlights(label.runs, line, in: ctx)
-          drawAtoms(line, rect, ctx)
-          CTLineDraw(line, ctx)
+        drawWithUnderlineEdges(self, line, baseline, ctx, scale, colorSpace) { ctx in
+          if i == limit - 1 && truncates {
+            let start = CTLineGetStringRange(line).location
+            let end =
+              label.cutsMiddle
+              ? attr.length
+              : macTruncationEnd(lines, from: i, width: rect.width, text: attr.string as NSString)
+            drawTruncatedTail(
+              attr, from: start, to: end, label: label, ink: ink, baseline: baseline, in: ctx)
+          } else {
+            ctx.textPosition = CGPoint(x: origins[i].x, y: baseline)
+            drawHighlights(label.runs, line, in: ctx)
+            drawAtoms(line, rect, ctx)
+            drawUnderlines(line, ctx)
+            CTLineDraw(line, ctx)
+          }
         }
       }
       return ctx.makeImage()
@@ -1164,7 +1179,9 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     ]
     if label.runs.joined != nil {
       let tail = shortenedLine(text, from: start, to: end, label)
-      tail.text.draw(with: lineRect(tail.ascent, tail.descent, tail.leading), options: options)
+      let rect = lineRect(tail.ascent, tail.descent, tail.leading)
+      if drawOffsetTail(tail.text, baseline, rect, context) { return }
+      tail.text.draw(with: rect, options: options)
       return
     }
     let paragraph = NSMutableParagraphStyle()
@@ -1177,9 +1194,13 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     let font = label.font
     var attrs = text.attributes(at: start, effectiveRange: nil)
     (attrs[.paragraphStyle], attrs[.foregroundColor]) = (paragraph, NSColor(cgColor: ink))
-    ((text.string as NSString).substring(with: range) as NSString).draw(
-      with: lineRect(font.ascender, -font.descender, font.leading), options: options,
-      attributes: attrs)
+    let words = (text.string as NSString).substring(with: range)
+    let rect = lineRect(font.ascender, -font.descender, font.leading)
+    if drawOffsetTail(NSAttributedString(string: words, attributes: attrs), baseline, rect, context)
+    {
+      return
+    }
+    (words as NSString).draw(with: rect, options: options, attributes: attrs)
   }
 
   override func isAccessibilityElement() -> Bool {
@@ -1287,6 +1308,16 @@ class SceneDrawingView: SceneIdentifiedView {
   }
 }
 
+@inline(__always) private func drawOffsetTail<T>(
+  _: @autoclosure () -> T, _: CGFloat, _: CGRect, _: CGContext
+) -> Bool { false }
+@inline(__always) private func clearUnderlineEdges<T>(_: T) {}
+@inline(__always) private func needsUnderlineEdges<T, L>(_: T, _: L) -> Bool { false }
+@inline(__always) private func drawWithUnderlineEdges<T>(
+  _: T, _: CTLine, _: CGFloat, _ ctx: CGContext, _: CGFloat, _: CGColorSpace,
+  _ draw: (CGContext) -> Void
+) { draw(ctx) }
+@inline(__always) private func drawUnderlines<T>(_: T, _: CGContext) {}
 @inline(__always) private func strokeTarget<T>(_: T, _: CGFloat) -> CALayer? { nil }
 @inline(__always) private func strokeRadius<T>(_: T) -> CGFloat { 0 }
 @inline(__always) private func strokeLine<T>(

@@ -303,7 +303,9 @@ pub(super) fn text_companions(
             "fonts/ShownWords",
         );
         sources.swift(
-            reloadable || needs_ink_edges(plan, &mounts),
+            reloadable
+                || needs_ink_edges(plan, &mounts)
+                || super::text_language::underline_offset(plan),
             "fonts/LineHeight",
         );
         let numerals = reloadable || selection::numerals(plan);
@@ -709,6 +711,7 @@ pub(super) fn select_opt_in_hosts(
     hooks.inset_clip = reloadable || exact_core_plan::inset::inset_clip(plan);
     hooks.text_size_limit = reloadable || exact_core_plan::text_size_limit(plan);
     hooks.text_line_ink = reloadable || exact_core_plan::decoration_ink(plan);
+    hooks.underline_offset = reloadable || super::text_language::underline_offset(plan);
     hooks.symbol_variants = reloadable || selection::symbol_variants(plan);
     hooks.middle_ellipsis = reloadable || selection::middle_ellipsis(plan);
     hooks.line_room = reloadable || selection::line_room(plan);
@@ -724,7 +727,7 @@ pub(super) fn select_opt_in_hosts(
         "text-size/TextSizeCategory",
     );
     sources.swift(hooks.text_size_limit, "text-size/TextSizeLimit");
-    sources.swift(hooks.text_line_ink, "fonts/TextLineInk");
+    super::text_language::link_ink(&hooks, sources);
     sources.swift(hooks.native_tab_bar, "tabs/TabBarHost");
     sources.swift(hooks.native_tab_bar, "tabs/TabBarLayout");
     sources.swift(hooks.native_tab_bar, "tabs/TabAccessory");
@@ -852,6 +855,7 @@ pub(super) fn host_defines(
     flags: &SwiftFlags,
 ) -> impl IntoIterator<Item = (bool, &'static str)> {
     [
+        (hooks.picture_cache.is_some(), "KEPT_PICTURES"),
         (hooks.scroll, "SCROLL"),
         (flags.accessibility_hidden, "ACCESSIBILITY_HIDDEN"),
         (hooks.row_recycle, "REPORTS"),
@@ -928,6 +932,7 @@ pub(super) struct SwiftFlags {
 }
 
 pub(super) struct SwiftLinkInputs<'a> {
+    pub staged: &'a extensions::Staged,
     pub share_code: Option<&'a share_target::ShareCode>,
     pub shared_host: bool,
     pub app: &'a str,

@@ -21,6 +21,14 @@ fn main() {
     product::marked("exact_text_language", product::code_links::TEXT_LANGUAGE);
     product::marked("exact_text_transform", product::code_links::TEXT_TRANSFORM);
     product::marked("exact_run_room", product::code_links::RUN_ROOM);
+    product::marked(
+        "exact_tab_stack_reads",
+        product::code_links::TAB_STACK_READS,
+    );
+    product::marked(
+        "exact_component_calls",
+        product::code_links::COMPONENT_CALLS,
+    );
     product::marked("exact_list_refresh", product::code_links::LIST_REFRESH);
     product::marked("exact_moved_rows", product::code_links::MOVED_ROWS);
     let modes = product::marked("exact_theme_modes", product::code_links::THEME_MODES);
@@ -57,8 +65,7 @@ fn main() {
     }
     write!(
         out,
-        "];\nconst BODY_COUNT: usize = {};\nstatic BODIES: [f32; BODY_COUNT] = {bodies:?};\nstatic ROWS: [Row; {}] = [\n",
-        bodies.len(),
+        "];\nstatic ROWS: [Row; {}] = [\n",
         exact_schema::TEXT_STYLES.len()
     )
     .unwrap();
@@ -164,4 +171,10 @@ const LENGTHS: &[[f32; BODY_COUNT]] = &["
     .unwrap();
     let dest = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     fs::write(dest.join("fonts.rs"), out).unwrap();
+    // A limit on the text size reads the bodies without the styles' rows.
+    let count = bodies.len();
+    let bodies = format!(
+        "pub(super) const BODY_COUNT: usize = {count};\npub(super) static BODIES: [f32; BODY_COUNT] = {bodies:?};\n"
+    );
+    fs::write(dest.join("bodies.rs"), bodies).unwrap();
 }

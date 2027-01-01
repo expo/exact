@@ -459,17 +459,9 @@ fn window_gap<'a>(
     };
     let end = end || desktop;
     let windows_across = ACROSS && (presents || links.regions.is_some_and(|r| r.hostless_lists()));
-    // The other hosts take only a strip that always starts at the left (LLP 1070 H6).
-    let mirrors = links.regions.is_some_and(|r| r.hostless_lists())
-        || matches!(
-            host.presenter(),
-            AdmissionHost::Gtk | AdmissionHost::Portable | AdmissionHost::AndroidCanvas
-        )
-        || crate::handles(p, &p.node(id), EventKind::Reorderdrop);
-    let unsupported = across && !(windows_across && (mirrors || !can_run_left(p, id)));
     let padding = places_vertical_padding(host, links);
     move |b| {
-        if unsupported {
+        if across && !windows_across {
             return b.is_style(StyleId::Display).then_some("list.window-axis");
         }
         if !across && unsupported_window_inset(p, b, padding) {
@@ -1309,7 +1301,7 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("handlers.selectionchange-target", "On iOS, `selectionchange` works on an `input`, a `textarea` or a `text` with `user-select=\"text\"`. On Android and Linux it works on a `text` with `user-select=\"text\"` and no link, `tabindex` or `press` of its own. On Linux the `text` is also outside a button and any other `text`, and has no other handler"),
         #[cfg(not(exact_core_product))]
-        ("handlers.pointer-source", "Android, iOS and Linux send no pointer events from a text field, an `iframe`, a native view or a `text` inside another `text`. For a field use `focus`, `input` and `change`. For a word in a paragraph, put the handlers on the outer `text`"),
+        ("handlers.pointer-source", "Android, iOS and Linux send no pointer events from a text field, an `iframe`, a native view or a `text` inside another `text`. For `pointerdowncapture` on iOS, Android and macOS, put the listener on the container. For a field use `focus`, `input` and `change`. For a word in a paragraph, put the handlers on the outer `text`"),
         #[cfg(not(exact_core_product))]
         (crate::support::LIST_SELECTION, "Remove `bind` and toggle selected IDs in app state, or build a virtualized list for iOS or macOS"),
         ("list.window-unlinked", "Regenerate the product links with the virtual-window entry"),
@@ -1335,7 +1327,7 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         ("list.root-inset", "Place the list inside a positioned container and move that container"),
         ("list.root-direction", "Put the right-to-left list inside a full-width container"),
         ("list.percentage-box", "Give the list fixed lengths for percentage flex basis, horizontal flex padding and rounded corners"),
-        ("list.window-axis", "Use a vertical block list, or omit `virtualized=true` and `estimated-item-width` to build every item. A virtualized strip needs one unwrapped row in key order. If the app can run from right to left, the strip also needs `direction=\"ltr\"` on iOS and macOS unless it has `reorderdrop`"),
+        ("list.window-axis", "Use a vertical block list, or omit `virtualized=true` and `estimated-item-width` to build every item. A virtualized strip needs one unwrapped row in key order"),
         ("list.window-insets", "Put padding and spacing inside each row"),
         ("list.keep-mounted", "Omit `keep-mounted` on this host. For a bounded collection, use a keyed loop in a `scroll` to keep every row mounted."),
         ("list.window-policy", "Use `scroll-start=\"start\"`, or `\"end\"` on iOS, Linux and Windows or in standalone macOS and Android apps, and omit `scroll-restoration` and `estimated-item-width`. `scrollFollowEnd` controls later updates separately."),

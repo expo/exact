@@ -6,6 +6,7 @@
 
 use crate::ast::{Attr, EnumMatchArm, Expr, Node, Stmt, TemplatePart, ViewMatchArm};
 use crate::stack::Stack;
+use crate::Nodes;
 
 /// The names a node or an expression binds over one list or operand under
 /// it: a `for`'s item and position over its body, a `match`'s `some(x)` or
@@ -110,16 +111,16 @@ pub enum ScopedChildListsMut<'a> {
     /// Fixed 0..=2 mutable child lists.
     Fixed {
         /// First child list.
-        first: Option<(&'a mut Vec<Node>, Binds<'a>)>,
+        first: Option<(&'a mut Nodes, Binds<'a>)>,
         /// Second child list.
-        second: Option<(&'a mut Vec<Node>, Binds<'a>)>,
+        second: Option<(&'a mut Nodes, Binds<'a>)>,
     },
     /// Multi-arm match mutable child lists.
     Arms(std::slice::IterMut<'a, ViewMatchArm>),
 }
 
 impl<'a> Iterator for ScopedChildListsMut<'a> {
-    type Item = (&'a mut Vec<Node>, Binds<'a>);
+    type Item = (&'a mut Nodes, Binds<'a>);
 
     fn next(&mut self) -> Option<Self::Item> {
         match self {
@@ -314,6 +315,51 @@ impl Node {
             stack: Stack::new(nodes),
         }
     }
+
+    /// The first node of each nonempty child list held in several places. These addresses
+    /// identify lists only while the view stays alive and unchanged. Skip the walk if
+    /// [`crate::Expanded::repeats`] rules out sharing.
+    pub fn repeated_lists(view: &[Node], repeats: bool) -> std::collections::HashSet<*const Node> {
+        use std::collections::HashSet;
+        let (mut met, mut several) = (HashSet::new(), HashSet::new());
+        let mut pending = Vec::from_iter(repeats.then_some(view));
+        while let Some(nodes) = pending.pop() {
+            for list in nodes.iter().flat_map(Node::child_lists) {
+                if list.is_empty() {
+                    continue;
+                }
+                if met.insert(list.as_ptr()) {
+                    pending.push(list);
+                } else {
+                    several.insert(list.as_ptr());
+                }
+            }
+        }
+        several
+    }
+
+    /// [`Node::walk`], where a list of nodes that several places share comes once.
+    pub fn walk_once(nodes: &[Node]) -> impl Iterator<Item = &Node> {
+        let mut seen = std::collections::HashSet::new();
+        let mut pending = vec![(nodes, true)];
+        std::iter::from_fn(move || loop {
+            let (list, first) = pending.pop()?;
+            // Mark on entry. An earlier arm can reach a list already pending in a later arm.
+            if first && !seen.insert(list.as_ptr()) {
+                continue;
+            }
+            let (node, rest) = list.split_first()?;
+            if !rest.is_empty() {
+                pending.push((rest, false));
+            }
+            for child in node.child_lists().rev() {
+                if !child.is_empty() {
+                    pending.push((child, true));
+                }
+            }
+            return Some(node);
+        })
+    }
 }
 
 impl Stmt {
@@ -328,7 +374,8 @@ impl Stmt {
             }
             Self::Command { args, .. } | Self::Call { args, .. } => (None, args, None),
             Self::Send { args, key, .. } => (None, args, key.as_ref()),
-            Self::Refresh { .. } | Self::More { .. } | Self::Retry { .. } => (None, &[], None),
+            Self::Refresh { visit, .. } | Self::Retry { visit, .. } => (visit.as_ref(), &[], None),
+            Self::More { .. } => (None, &[], None),
         };
         first.into_iter().chain(args).chain(key)
     }
@@ -343,7 +390,10 @@ impl Stmt {
             }
             Self::Command { args, .. } | Self::Call { args, .. } => (None, args, None),
             Self::Send { args, key, .. } => (None, args, key.as_mut()),
-            Self::Refresh { .. } | Self::More { .. } | Self::Retry { .. } => (None, &mut [], None),
+            Self::Refresh { visit, .. } | Self::Retry { visit, .. } => {
+                (visit.as_mut(), &mut [], None)
+            }
+            Self::More { .. } => (None, &mut [], None),
         };
         first.into_iter().chain(args).chain(key)
     }
@@ -678,6 +728,31 @@ mod tests {
                 Node::Slot { name, .. } => format!("@{}", name.as_deref().unwrap_or("slot")),
             })
             .collect()
+    }
+
+    #[test]
+    fn a_shared_list_appears_at_its_first_place_in_source_order() {
+        let mut nodes = view(
+            "component App
+  view
+    if true
+      row
+        text \"first\"
+      text \"second\"
+",
+        );
+        let [Node::When {
+            then, otherwise, ..
+        }] = nodes.as_mut_slice()
+        else {
+            unreachable!()
+        };
+        let Node::Element { children, .. } = &then[0] else {
+            unreachable!()
+        };
+        otherwise.clone_from(children);
+        let lines: Vec<_> = Node::walk_once(&nodes).map(|n| n.span().line).collect();
+        assert_eq!(lines, [3, 4, 5, 6]);
     }
 
     #[test]

@@ -476,6 +476,8 @@ impl Host {
         hooks.backdrop_colour =
             hooks.apple_backdrop && exact_core_plan::backdrops::names_colour(plan, "ios");
         hooks.platform_paint = exact_core_plan::uses_platform_paint(plan, "ios");
+        hooks.background_layers = selection::background_layers(plan);
+        swift_hooks::window_hooks::attach_gradients(hooks, plan, false, &mut sources);
         hooks.layout_pan = swift_hooks::layout_pan(plan).or(hooks.layout_pan);
         hooks.tap_positions = plan.uses_tap_positions();
         // An embedded host can receive its first swipe after the seed plan.
@@ -503,6 +505,7 @@ impl Host {
         hooks.select_system_actions(plan, false);
         hooks.text_size_limit = exact_core_plan::text_size_limit(plan);
         hooks.text_line_ink = exact_core_plan::decoration_ink(plan);
+        hooks.underline_offset = super::text_language::underline_offset(plan);
         hooks.symbol_variants = selection::symbol_variants(plan);
         hooks.symbol_value = hooks.images && selection::symbol_value(plan);
         hooks.symbol_modes = hooks.images && selection::symbol_modes(plan);
@@ -538,11 +541,11 @@ impl Host {
             sources.swift(!hooks.growing_textarea, "swift/GrowingTextArea");
             hooks.growing_textarea = true;
             hooks.resize_textarea = exact_core_link::plan_uses_growing_textarea(plan);
-            hooks.font_lines = exact_core_link::plan_uses_custom_fonts(plan);
-            sources.swift(hooks.font_lines, "fonts/NormalBox");
-            sources.swift(hooks.font_lines, "fonts/NormalLine");
-            hooks.select_line_layout(&mut sources);
         }
+        hooks.font_lines = exact_core_link::plan_uses_custom_fonts(plan);
+        sources.swift(hooks.font_lines, "fonts/NormalBox");
+        sources.swift(hooks.font_lines, "fonts/NormalLine");
+        hooks.select_line_layout(&mut sources, editor);
         super::system_colours::attach_colours(hooks, plan, false, false, &mut sources);
         let mut selected = Selected::default();
         let vectors = selected
@@ -554,6 +557,7 @@ impl Host {
         }
         let number = hooks.field && selection::number_field(plan);
         let hint_size = hooks.field && exact_core_plan::native_tables::hint_size(plan);
+        let hint_choices = hooks.field && exact_core_plan::native_tables::hint_choices(plan);
         let editor_find = hooks.textarea && exact_core_plan::native_tables::editor_find(plan);
         let open_editor_find = editor_find && exact_core_plan::opens_find(plan);
         let language = exact_core_plan::text_language(plan);
@@ -594,6 +598,7 @@ impl Host {
                 (hooks.apple_backdrop, "exact_apple_backdrop"),
                 (hooks.backdrop_colour, "exact_backdrop_colour"),
                 (hooks.platform_paint, "exact_platform_paint"),
+                (hooks.background_layers, "exact_background_layers"),
                 (hooks.box_transforms, "exact_box_transforms"),
                 (hooks.list_transitions, "exact_list_transitions"),
                 (hooks.popover_side, "exact_popover_side"),
@@ -627,6 +632,7 @@ impl Host {
                 (number, "exact_number_field"),
                 (editor_find, "exact_editor_find"),
                 (hint_size, "exact_apple_hint_size"),
+                (hint_choices, "exact_apple_hint_choices"),
                 (open_editor_find, "exact_document_commands"),
                 (exact_core_plan::pinches(plan), "exact_pinch"),
                 (
@@ -643,6 +649,10 @@ impl Host {
             (hooks.vectors, SWIFT_VECTORS),
             (hooks.images, SWIFT_IMAGES),
             (hooks.native_hints, SWIFT_NATIVE_HINTS),
+            (
+                hooks.background_layers,
+                &["-Xcc", "-DEXACT_BACKGROUND_LAYERS"],
+            ),
             (flags.scene_admission, SWIFT_SCENE_ADMISSION),
             (hooks.apple_backdrop, SWIFT_APPLE_BACKDROP),
             (hooks.box_transforms, &["-Xcc", "-DEXACT_BOX_TRANSFORMS"]),
@@ -692,6 +702,7 @@ impl Host {
         files.swift(self.title_sizing || vertical, "swift/FittingWidth");
         files.swift(self.scene_sizing, "embedding/SceneSurface");
         hooks.layout_sources(hooks.field, files);
+        files.swift(hooks.background_layers, "gradient/BackgroundLayers");
         files.swift(hooks.button, "glass/ButtonConfiguration");
         files.swift(
             hooks.button && exact_core_plan::shrinking_titles(plan),
@@ -712,7 +723,7 @@ impl Host {
             "text-size/TextSizeCategory",
         );
         files.swift(hooks.text_size_limit, "text-size/TextSizeLimit");
-        files.swift(hooks.text_line_ink, "fonts/TextLineInk");
+        super::text_language::link_ink(hooks, files);
         files.swift(hooks.key_releases, "keyboard/KeyRelease");
         if let Some(pan) = hooks.layout_pan {
             pan.companions(files);
@@ -849,6 +860,7 @@ impl Host {
             files.swift(hooks.field_length, "controls/FieldLength");
             files.swift(editor_find, "keyboard/TextAreaFind");
             files.swift(hint_size, "controls/HintSize");
+            files.swift(hint_choices, "controls/HintChoices");
             if open_editor_find {
                 files.focus(true);
                 files.swift(true, "keyboard/OpenEditorFind");

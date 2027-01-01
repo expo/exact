@@ -16,6 +16,8 @@ use std::collections::BTreeMap;
 
 const CHOOSES: (StylePropId, StyleValue) = (StylePropId::VIEW_THAT_FITS, StyleValue::Keyword(1));
 
+type Declared = (StylePropId, StyleValue);
+
 fn width(units: i32) -> (StylePropId, StyleValue) {
     (StylePropId::WIDTH, px(units))
 }
@@ -558,6 +560,126 @@ fn a_box_as_wide_as_its_first_version_settles() {
     }
 }
 
+/// The work of a new page and of a resize to `wide`. In a row that centers it, a box with the style
+/// `title` has a first version with an inset, which holds a box of `content` and one 60 wide.
+fn work_in_the_middle(wide: i32, title: &[Declared], content: &[Declared]) -> [usize; 2] {
+    let mut s = session_with_inset();
+    let ids = s.turn(|t| {
+        let root = t.layout_node("", None, LayoutKind::Container, window(wide), site(&[]))?;
+        let mut add = |parent, style: &[_]| {
+            t.layout_node("", Some(parent), LayoutKind::Container, NONE, site(style))
+        };
+        let center = (StylePropId::JUSTIFY, StyleValue::Keyword(3));
+        let flex = (StylePropId::DISPLAY, StyleValue::Display(Display::Flex));
+        let row = add(root, &[flex, center])?;
+        let chooses = add(row, title)?;
+        let first = add(chooses, &[(StylePropId::PAD_LEFT, INSET)])?;
+        add(first, content)?;
+        add(first, &[width(60), height(10)])?;
+        Ok([root, first, add(chooses, &[height(5)])?])
+    });
+    let root = ids.unwrap()[0];
+    let new = s.layout_counters().solver_work;
+    s.turn(|t| t.constrain_root(root, window(wide + 10)))
+        .unwrap();
+    s.turn(|t| t.constrain_root(root, window(wide))).unwrap();
+    [new, s.layout_counters().solver_work].map(|work| work as usize)
+}
+
+/// The box moves by half of its padding, which grows in steps of 15, 7.5, 3.75 and so on, to 30.
+#[test]
+fn a_box_in_the_middle_settles_in_a_few_layouts() {
+    for title in [&[][..], &[CHOOSES]] {
+        let [once, _] = work_in_the_middle(300, title, &[height(10)]);
+        for work in work_in_the_middle(130, title, &[height(10)]) {
+            assert!(work <= 6 * once, "{work} against {once} without an inset");
+        }
+    }
+}
+
+/// The inset of the content changes the steps of the one around it, until both are at their end.
+/// Taking an end from such steps would only add a layout.
+#[test]
+fn insets_that_change_each_other_settle_without_another_layout() {
+    let content = [height(10), width(60), (StylePropId::PAD_LEFT, INSET)];
+    let [once, _] = work_in_the_middle(300, &[], &content);
+    let [work, _] = work_in_the_middle(80, &[], &content);
+    assert!(work <= 5 * once, "{work} against {once} without an inset");
+}
+
+/// The margin moves the box out of its inset, and without the inset it is back. The same two rounds
+/// follow each other until the limit, so they are laid out once.
+#[test]
+fn a_box_that_goes_to_and_fro_settles_in_a_few_layouts() {
+    let works = |safe: i32| {
+        let mut s = session_with_inset();
+        let mut env = LayoutEnv {
+            safe_area: [0., 0., 0., safe as f32],
+            viewport: [200., 400.],
+            ..Default::default()
+        };
+        s.turn(|t| t.set_layout_env(env)).unwrap();
+        let ids = s.turn(|t| {
+            let root = t.layout_node("", None, LayoutKind::Container, window(200), site(&[]))?;
+            let margin = [(StylePropId::MARGIN_LEFT, INSET), height(10)];
+            let id = t.layout_node("", Some(root), LayoutKind::Container, NONE, site(&margin))?;
+            Ok([root, id])
+        });
+        let [root, id] = ids.unwrap();
+        let new = s.layout_counters().solver_work;
+        env.viewport[0] = 210.;
+        s.turn(|t| {
+            t.set_layout_env(env)?;
+            t.constrain_root(root, window(210))
+        })
+        .unwrap();
+        assert_eq!(rect(&s, id).x, safe * 64);
+        [new, s.layout_counters().solver_work]
+    };
+    let ([new_once, kept_once], [new, kept]) = (works(0), works(50));
+    assert!(new <= 6 * new_once && kept <= 11 * kept_once);
+}
+
+/// The first version grows to its inset, is too wide with it, is hidden and measured without it, and
+/// grows again. That ends when it is as wide as before. A kept page begins with the hidden version and
+/// a new one without insets, so an end must be found as early in both.
+#[test]
+fn a_version_that_grows_too_wide_settles_in_a_kept_page_too() {
+    let mut s = session_with_inset();
+    let ids = s.turn(|t| {
+        let root = t.layout_node("", None, LayoutKind::Container, window(240), site(&[]))?;
+        let mut add = |parent, style: &[_]| {
+            t.layout_node("", Some(parent), LayoutKind::Container, NONE, site(style))
+        };
+        let center = (StylePropId::JUSTIFY, StyleValue::Keyword(3));
+        let flex = (StylePropId::DISPLAY, StyleValue::Display(Display::Flex));
+        let row = add(root, &[flex, center])?;
+        let chooses = add(row, &[CHOOSES])?;
+        let first = add(chooses, &[(StylePropId::PAD_LEFT, INSET)])?;
+        add(first, &[width(150), height(10)])?;
+        let ids = [root, first, add(chooses, &[height(10)])?];
+        add(
+            row,
+            &[width(44), (StylePropId::MIN_WIDTH, px(44)), height(10)],
+        )?;
+        Ok(ids)
+    });
+    let ids = ids.unwrap();
+    assert_eq!(shown(&s, ids), LAST);
+    let new = s.layout_counters().solver_work;
+    s.turn(|t| {
+        t.set_layout_env(LayoutEnv {
+            safe_area: [50., 20., 0., 50.],
+            viewport: [200., 400.],
+            ..Default::default()
+        })
+    })
+    .unwrap();
+    assert_eq!(shown(&s, ids), LAST);
+    let kept = s.layout_counters().solver_work;
+    assert!(kept <= new, "{kept} against {new} for a new page");
+}
+
 /// The row runs from the right, so the padding of the first version takes the box further into the
 /// safe area, by 8 in each round. It is too wide only in the last round but one before the limit.
 #[test]
@@ -746,4 +868,50 @@ fn a_limit_of_a_version_does_not_follow_the_box() {
             assert_eq!(shown(&s, ids), version, "{case:?}");
         }
     }
+}
+
+/// The box is as high as the version that it shows, and higher while it measures the edited one. The
+/// other hidden version has not changed.
+#[test]
+fn an_edit_in_one_hidden_version_keeps_what_another_measured() {
+    let vertical = (StylePropId::VIEW_THAT_FITS, StyleValue::Keyword(2));
+    for edited in [3, 4] {
+        let (mut s, ids) = blocks(&[
+            (0, LayoutKind::Container, &[vertical]),
+            (1, LayoutKind::Container, &[height(20)]),
+            (1, LayoutKind::Container, &[height(30)]),
+            (1, LayoutKind::Container, &[height(40)]),
+            (1, LayoutKind::Container, &[height(5)]),
+        ]);
+        let heights = |s: &CoreSession| [1, 2, 3, 4, 5].map(|i| rect(s, ids[i]).height / 64);
+        assert_eq!(heights(&s), [20, 20, 0, 0, 0]);
+        s.turn(|t| t.set_layout_style(ids[edited], site(&[height(50)])))
+            .unwrap();
+        assert_eq!(heights(&s), [20, 20, 0, 0, 0], "version {edited}");
+    }
+}
+
+#[test]
+fn a_peer_keeps_its_fallback_while_a_long_label_is_measured_again() {
+    let group = (StylePropId::VIEW_THAT_FITS, StyleValue::Keyword(3));
+    let work = |peer_width| {
+        let (mut s, ids) = blocks(&[
+            (0, LayoutKind::Container, &[width(100)]),
+            (1, LayoutKind::Container, &[group]),
+            (2, LayoutKind::Container, &[width(101), height(10)]),
+            (2, LayoutKind::Container, &[height(5)]),
+            (0, LayoutKind::Container, &[width(100)]),
+            (5, LayoutKind::Container, &[group]),
+            (6, LayoutKind::Container, &[width(peer_width), height(10)]),
+            (6, LayoutKind::Container, &[height(5)]),
+        ]);
+        let heights = |s: &CoreSession| [3, 4, 7, 8].map(|i| rect(s, ids[i]).height / 64);
+        assert_eq!(heights(&s), [0, 5, 0, 5]);
+        s.turn(|t| t.set_layout_style(ids[3], site(&[width(102), height(10)])))
+            .unwrap();
+        assert_eq!(heights(&s), [0, 5, 0, 5]);
+        s.layout_counters().solver_work
+    };
+    // Neither edit needs to lay out the other control's hidden version.
+    assert_eq!(work(90), work(110));
 }

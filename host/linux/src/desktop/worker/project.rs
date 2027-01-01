@@ -79,6 +79,14 @@ pub(super) struct Pictures<'a> {
 }
 
 impl Control {
+    /// Where the content of a box at `left` starts. Leftward content starts at its right end.
+    pub fn content_left(&self, left: i32) -> i32 {
+        match &self.port {
+            Some(port) if port.leftward => left - (port.extent.0 - self.rect.w).max(0),
+            _ => left,
+        }
+    }
+
     /// A box that takes a press itself, such as an `option` that the app builds from texts.
     pub fn pressed_box(&self) -> bool {
         self.kind == Kind::Box && self.meta.has_press
@@ -397,6 +405,7 @@ pub(super) fn project<const MOTION: bool>(
         let row = lines.and_then(|rows| rows.get(&node)).copied();
         let mut group = false;
         let mut passive = false;
+        let mut in_button = false;
         let mut port = None;
         // The box that holds a fixed box is the first that can move it.
         let above = |id| fixed(id).map_or(scene.parent(id), |f| f.holder().filter(|_| !f.pinned));
@@ -485,6 +494,11 @@ pub(super) fn project<const MOTION: bool>(
                         hears.then_some((named(id)?, layers::crosses(meta)))
                     })
                     .collect(),
+                looks: path
+                    .clone()
+                    .filter(|id| owners.contains(id) || paint::hover_paints(scene, companion, *id))
+                    .filter_map(named)
+                    .collect(),
             };
             around.hears().then(|| Box::new(around))
         });
@@ -542,7 +556,13 @@ pub(super) fn project<const MOTION: bool>(
             Inner::read(host, item.node, background)
         } else if kind == Kind::Field {
             companion.insets.get(&node).map(|&text| {
+                // The page paints the border below the widget, which has to keep a large hint off it.
+                let clip = text::hint_size(&meta).and_then(|_| {
+                    let (p, _) = scene.row::<exact_scene::Paint>(node)?;
+                    Some([p.top, p.right, p.bottom, p.left].map(|edge| edge.ceil() as i32))
+                });
                 Box::new(Inner {
+                    clip,
                     text,
                     ..Default::default()
                 })
@@ -582,7 +602,7 @@ pub(super) fn project<const MOTION: bool>(
             _ => Some(node),
         };
         let mut runs = Vec::new();
-        let mut line_inks = Vec::new();
+        let mut line_looks = Vec::new();
         let mut caption = || {
             let mut shown = item.children.iter().filter(|&&id| !scene.display_none(id));
             if let Some(&child) = shown.next() {
@@ -598,7 +618,7 @@ pub(super) fn project<const MOTION: bool>(
                     &mut parts,
                     false,
                 );
-                line_inks = parts.line_inks;
+                line_looks = parts.line_looks;
                 if shown.next().is_none() && !runs.is_empty() {
                     return text;
                 }
@@ -647,7 +667,7 @@ pub(super) fn project<const MOTION: bool>(
                         inline::spoken(scene, &text, &parts.spaces)
                     };
                 }
-                if !parts.is_empty() || !parts.line_inks.is_empty() || !parts.links.is_empty() {
+                if !parts.is_empty() || !parts.line_looks.is_empty() || !parts.links.is_empty() {
                     for part in &mut parts.spaces {
                         if part.space.height > 0. {
                             part.graphic = drawings.remove(&part.node);
@@ -769,6 +789,8 @@ pub(super) fn project<const MOTION: bool>(
                         opens,
                         follows: list.is_some_and(|list| list.end_slack > 0.),
                         contains: host.engine.contains_scroll(node),
+                        #[cfg(feature = "gtk-refresh")]
+                        pull: host.engine.pull_state(node),
                         page: if across { rect.w } else { rect.h },
                     },
                     joins_press: host.joins_press,
@@ -839,9 +861,9 @@ pub(super) fn project<const MOTION: bool>(
                 return false;
             }
         };
-        if !line_inks.is_empty() {
+        if !line_looks.is_empty() {
             let parts = &mut inner.get_or_insert_with(Default::default).parts;
-            parts.line_inks = line_inks;
+            parts.line_looks = line_looks;
         }
         let spills = (MOTION || hovers || fades) && !clips;
         // A box that has lost its last child still holds that child's exit, one with `hover` tells
@@ -918,6 +940,7 @@ pub(super) fn project<const MOTION: bool>(
             let links = inner.as_ref().is_some_and(|i| !i.parts.links.is_empty());
             let own = links || meta.has_press || meta.href.is_some();
             if inside == Within::Button || inside == Within::Box && !own {
+                in_button = inside == Within::Button && !meta.pointer_ignored;
                 meta.pointer_ignored = true;
                 if let Some(inner) = &mut inner {
                     inner.parts.links.clear();
@@ -981,6 +1004,14 @@ pub(super) fn project<const MOTION: bool>(
                 _ => None,
             }
         };
+        let enabled = resolved
+            && (!host.inert(node) || group && host.nav.holds_modal(scene, companion, node))
+            && flags & flag::DISABLED == 0
+            && (routed || meta.href.as_deref().is_none_or(api::web_link) || meta.has_press);
+        #[cfg(feature = "gtk-refresh")]
+        if let Some(port) = &mut port {
+            port.end.pull.pulls &= enabled;
+        }
         controls.push(Control {
             palette,
             around,
@@ -1066,12 +1097,10 @@ pub(super) fn project<const MOTION: bool>(
             multiline,
             state: authored.state,
             value: authored.value,
-            enabled: resolved
-                && (!host.inert(node) || group && host.nav.holds_modal(scene, companion, node))
-                && flags & flag::DISABLED == 0
-                && (routed || meta.href.as_deref().is_none_or(api::web_link) || meta.has_press),
+            enabled,
             group,
             passive,
+            in_button,
             modal: in_dialog,
             #[cfg(feature = "custom-sidebar")]
             sidebar: in_sidebar.get(),

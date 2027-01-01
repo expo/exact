@@ -179,6 +179,7 @@ impl Model {
         c: &Control,
         r: Rect,
         context: &pango::Context,
+        hint_size: Option<u8>,
     ) -> Result<(), String> {
         let ink = c.ink.or_else(|| c.palette.role(ColourRole::FieldText));
         let ink = ink.unwrap_or(0x202020ff);
@@ -193,32 +194,45 @@ impl Model {
                 (0, 0, false)
             }
         };
-        let r = field_box(c, r);
         ctx.save().map_err(|e| e.to_string())?;
-        path(ctx, r);
-        ctx.clip();
+        let r = field_box(c, r);
+        // A hint with a size of its own reaches into the padding.
+        if hint_size.is_none() {
+            path(ctx, r);
+            ctx.clip();
+        }
         let place = |layout: &pango::Layout| {
             let (_, logical) = layout.pixel_extents();
             let y = r.y + (r.h - logical.height()).div_euclid(2) - logical.y();
             (y, logical)
         };
+        let (y, logical) = place(&layout);
         let hint = c.meta.placeholder.as_deref().filter(|h| !h.is_empty());
         if let Some(hint) = hint.filter(|_| layout.text().is_empty()) {
+            let baseline = layout.baseline();
             let layout = layout.copy();
             layout.set_ellipsize(pango::EllipsizeMode::End);
             layout.set_width(r.w.saturating_mul(pango::SCALE));
-            let pair = c.meta.preferences.as_ref();
-            let tint = pair.and_then(|p| p.placeholder_colour);
+            let prefs = c.meta.preferences.as_ref();
+            let tint = prefs.and_then(|p| p.placeholder_colour);
             // An attribute would win over the color set for this text.
             let attrs = text::attrs(c);
             let ink = tint.map_or(crate::frame::faded(ink, 128), |p| c.palette.pick(p));
-            text::Run::opening(0, ink).apply(&attrs, 0);
+            text::Run::opening(hint_size.unwrap_or(0).into(), ink).apply(&attrs, 0);
             layout.set_attributes(Some(&attrs));
             layout.set_text(hint);
-            ctx.move_to(r.x.into(), place(&layout).0.into());
+            // Letters of another size stand on the baseline of the text.
+            let top = match hint_size {
+                None => place(&layout).0,
+                Some(_) => y + (baseline - layout.baseline()).div_euclid(pango::SCALE),
+            };
+            ctx.move_to(r.x.into(), top.into());
             show_layout(ctx, &layout);
         }
-        let (y, logical) = place(&layout);
+        if hint_size.is_some() {
+            path(ctx, r);
+            ctx.clip();
+        }
         let mut x = r.x;
         if let Some(e) = editor {
             let at = layout.cursor_pos(cursor as i32).0.x() / pango::SCALE;
@@ -427,8 +441,8 @@ impl Model {
             });
             let version = art.version;
             let program = c.port.as_ref().and_then(|port| port.program.as_ref());
-            // Long glyphs and tight lines can reach outside the box.
-            let reach = c.runs.iter().fold(16, |n, r| n.max(r.reach()));
+            // Long glyphs, tight lines and moved underlines can reach outside the box.
+            let reach = c.runs.iter().fold(16, |n, r| n.max(r.reach())) + text::most_moved(c);
             let near = !p.rect.inset([-reach; 4]).intersect(p.within).is_empty();
             if !c.title.is_empty() && c.kind != Kind::Field && near {
                 let caption = art
@@ -605,6 +619,12 @@ impl Model {
         }
         // Text keeps layout pixels, starting from the control's own corner.
         ctx.save().map_err(failed)?;
+        let hint_size = text::hint_size(&c.meta).filter(|_| c.kind == Kind::Field);
+        if hint_size.is_some() {
+            // Large letters end at the border.
+            inner.path(ctx);
+            ctx.clip();
+        }
         ctx.translate(device.x.into(), device.y.into());
         ctx.scale(scale, sy.into());
         ctx.translate((-p.rect.x).into(), (-p.rect.y).into());
@@ -612,7 +632,7 @@ impl Model {
             let owner = Some(c.target);
             self.rows(ctx, p.rect, program, self.row_run()?, owner)?;
         } else if c.kind == Kind::Field {
-            self.draw_field(ctx, c, p.rect, context)?;
+            self.draw_field(ctx, c, p.rect, context, hint_size)?;
         } else if let Some(caption) = &art.caption {
             let role = if c.kind == Kind::Button {
                 ColourRole::ButtonText
@@ -638,8 +658,7 @@ impl Model {
             if let Some(s) = self.selection.filter(|s| s.target == c.target) {
                 caption.highlight(ctx, x, y, s.ordered(), highlight(c.palette));
             }
-            color(ctx, ink);
-            caption.draw(ctx, x, y);
+            caption.draw(ctx, (x, y), ink).map_err(failed)?;
             if let Some(parts) = inline::parts(c).filter(|p| !p.spaces.is_empty()) {
                 let (dark, ink) = (c.palette.dark, raster::rgba(ink));
                 for (line, x, y) in caption.placed((x, y)) {

@@ -490,6 +490,10 @@ pub struct TestResult {
     pub request_mismatches: Vec<(u32, Vec<Request>)>,
     pub turns: Vec<Recorded>,
     pub checkpoint: Option<String>,
+    /// What an app's window said of its Rust canvases.
+    pub canvases: Vec<serde_json::Value>,
+    /// The file with the last errors that the app itself printed.
+    pub stderr: Option<String>,
     pub(crate) watch: unarranged::Unarranged,
 }
 
@@ -578,6 +582,7 @@ pub fn run<T>(
 #[derive(Clone)]
 pub(super) struct Case {
     pub(super) faults: Faults,
+    pub(super) kept: exact_kept_store::Memory,
     pub(super) settings: Option<Arc<Settings>>,
     pub(super) clock: Option<(WallTime, String)>,
     pub(super) locale: Option<String>,
@@ -599,7 +604,10 @@ impl Case {
                 }
                 plan
             }
-            AppPlan::Collection(app) => app.plan(),
+            AppPlan::Collection(app) => {
+                table.prepare_streams(app.plan(), app.source_map())?;
+                app.plan()
+            }
         };
         let zone = self.clock.as_ref().map_or("UTC", |(_, name)| name.as_str());
         table.time_zone = Some(Arc::new(
@@ -665,6 +673,7 @@ fn run_case<T>(
     let settings = reloads(test) || initial.iter().any(|s| matches!(s, Step::Stored { .. }));
     let mut case = Case {
         faults: faults.clone(),
+        kept: exact_kept_store::Memory::new(0),
         settings: settings.then(|| Arc::new(Settings::new(mode.platform()))),
         clock: launch::time(initial).map_err(&at_line)?,
         locale: launch::locale(initial).map_err(&at_line)?,
