@@ -470,3 +470,69 @@ component BoxWrap(shrink: number):
         snap_tree(&boot(m_inline.redecode().unwrap()).unwrap()),
     );
 }
+
+#[test]
+fn a_vertical_panel_shares_its_scroll_across_calls() {
+    let source = r#"component App:
+  view:
+    column:
+      Panel(message="first")
+      Panel(message="second")
+component Panel(message: string):
+  view:
+    view -exact-view-that-fits="vertical" height=240:
+      view height=300
+      scroll:
+        text message
+"#;
+    let plan = contract::compile(source).unwrap();
+    assert_eq!(plan.component_uses.len(), 2);
+}
+
+#[test]
+fn a_keyed_panel_gives_its_height_to_the_scroll_in_its_slot() {
+    let source = r#"component App:
+  view:
+    column:
+      Panel(tall=60) key="a":
+        scroll:
+          view height=500
+      Panel(tall=80) key="b":
+        scroll:
+          view height=500
+component Panel(tall: number):
+  slot
+  view:
+    view -exact-view-that-fits="vertical" height=tall:
+      children
+"#;
+    let plan = contract::compile(source).unwrap();
+    assert_eq!(plan.component_uses.len(), 2);
+    let explicit = source.replace("scroll:", "scroll height=\"100%\":");
+    let expected = boot(contract::compile(&explicit).unwrap()).unwrap();
+    assert_eq!(snap_tree(&boot(plan).unwrap()), snap_tree(&expected));
+}
+
+#[test]
+fn a_scroll_gets_the_panel_height_only_where_it_is_a_version() {
+    let source = r#"component App:
+  view:
+    column:
+      Panel():
+        scroll:
+          view height=500
+      Panel():
+        scroll:
+          view height=500
+component Panel:
+  slot
+  view:
+    column height=300:
+      view -exact-view-that-fits="vertical" height=60:
+        children
+      children
+"#;
+    let inline = boot(contract::compile_inline(source).unwrap()).unwrap();
+    let shared = boot(contract::compile(source).unwrap()).unwrap();
+    assert_eq!(snap_tree(&shared), snap_tree(&inline));
+}

@@ -1364,3 +1364,29 @@ fn only_an_unsized_scroll_in_a_bounded_vertical_box_gets_its_height() {
         );
     }
 }
+
+#[test]
+fn a_flex_panel_only_sizes_its_scroll_in_a_bounded_column() {
+    for parent in ["column", "view", "row height=240", "column height=240"] {
+        let source = format!(
+            r#"component App:
+  view:
+    {parent}:
+      view -exact-view-that-fits="vertical" flex=1 min-height=0:
+        view height=300
+        scroll:
+          view height=500
+"#
+        );
+        let result = contract::compile(&source);
+        if parent == "column height=240" {
+            result.unwrap();
+        } else {
+            assert_eq!(
+                result.err().map(|e| e.id).as_deref(),
+                Some("lower-scroll-unbounded"),
+                "{source}"
+            );
+        }
+    }
+}

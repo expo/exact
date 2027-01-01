@@ -20,7 +20,7 @@ pub(crate) const SCRIPT: BoxScript = BoxScript {
 };
 
 /// Until the script has chosen, a box shows its first child. The script then marks the box
-/// `data-exact-fit`. The grid measures natural widths in columns and wrapped heights in rows.
+/// `data-exact-fit`. The grid measures natural widths in columns and wrapped heights in one cell.
 /// A dialog or a popover is in the viewport and is no version.
 pub(crate) const RULE: &str = concat!(
     ":where([data-exact-fit]){contain:inline-size;min-width:0}",
@@ -30,8 +30,8 @@ pub(crate) const RULE: &str = concat!(
     "[data-exact-fit-measure]>:not(dialog,[popover]){position:relative!important}",
     "[data-exact-fit-measure='']{grid-auto-flow:column!important;grid-auto-columns:max-content!important}",
     "[data-exact-fit-measure='']>:not(dialog,[popover]){grid-area:1/auto!important}",
-    "[data-exact-fit-measure=h]{grid-template-columns:minmax(0,1fr)!important;grid-auto-rows:max-content!important;align-content:start!important}",
-    "[data-exact-fit-measure=h]>:not(dialog,[popover]){grid-area:auto/1!important}",
+    "[data-exact-fit-measure=h]{grid-template:minmax(0,1fr)/minmax(0,1fr)!important}",
+    "[data-exact-fit-measure=h]>:not(dialog,[popover]){grid-area:1/1!important;align-self:start!important}",
 );
 
 pub(crate) fn axis(plan: &Plan, node: &NodesRow) -> Option<&'static str> {

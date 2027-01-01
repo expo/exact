@@ -13,6 +13,8 @@ enum Stand {
     Hidden,
     /// At its natural width.
     Measured,
+    /// At the offered width alongside the other versions, to measure its height.
+    Wrapping,
 }
 
 #[derive(Clone, Copy)]
@@ -290,12 +292,11 @@ impl CoreLayoutDriver {
         settle: bool,
     ) -> Result<bool, CoreFault> {
         let mut changed = false;
-        // Versions that stand at their natural widths are below one another, and their heights can
-        // take room from a box. A choice made here does not bind the next one. One in a hidden
-        // version can wait at its natural width and takes no room.
+        // Both measurements stack versions. A sibling may get less room than it will
+        // after the choice, so no choice in this layout binds the next one.
         let measuring = self.versions().is_some_and(|state| {
             state.of.iter().any(|(&id, version)| {
-                version.stand == Stand::Measured
+                matches!(version.stand, Stand::Measured | Stand::Wrapping)
                     && matches!(self.nodes.find(&slot_key(id)), Some(meta) if meta.participates)
             })
         });
@@ -526,7 +527,7 @@ impl CoreLayoutDriver {
             };
             let tall = match version.wrapped {
                 Some((at, tall)) if at == width && version.stand == Stand::Hidden => tall,
-                _ if version.stand == Stand::Shown => {
+                _ if matches!(version.stand, Stand::Shown | Stand::Wrapping) => {
                     let tall = self.outer_size(id, key, width)?.height;
                     if version.wrapped != Some((width, tall)) {
                         version.wrapped = Some((width, tall));
@@ -535,7 +536,7 @@ impl CoreLayoutDriver {
                     tall
                 }
                 _ => {
-                    version.stand = Stand::Shown;
+                    version.stand = Stand::Wrapping;
                     self.stand(id, version)?;
                     measuring = true;
                     continue;

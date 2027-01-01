@@ -739,3 +739,61 @@ fn vertical_counts_margins_inside_the_padding_and_keeps_the_last_resort() {
         &[("less", &["second"]), ("less", &["last"])],
     );
 }
+
+#[test]
+fn vertical_measuring_three_versions_leaves_the_other_panel_its_share() {
+    let mut app = App::open(
+        r#"component App:
+  state wide = 100
+  state limit = 40
+  action grow:
+    wide = 150
+    limit = 100
+  view:
+    view:
+      column height=200 width=wide:
+        view -exact-view-that-fits="vertical" max-height=limit flex-shrink=0:
+          view height=80 testId="art"
+          view height=60 testId="small"
+          view height=20 testId="last"
+        view -exact-view-that-fits="vertical" flex=1 min-height=0 testId="box":
+          view height=120 testId="full"
+          view height=20 testId="short"
+      button "Grow" press=grow testId="grow"
+"#,
+    );
+    let ids = ["art", "small", "last", "full", "short"];
+    assert_eq!(app.shown(&ids), ["last", "full"]);
+    app.press("grow");
+    let node = app.node("box");
+    assert_eq!(app.scene.item(node).unwrap().node.height, 120.);
+    assert_eq!(app.shown(&ids), ["art", "full"]);
+}
+
+#[test]
+fn vertical_resolves_percentages_and_nested_boxes_at_the_offered_height() {
+    let mut app = App::open(
+        r#"component App:
+  state tall = 60
+  action grow:
+    tall = 80
+  view:
+    column:
+      view -exact-view-that-fits="vertical" height=tall:
+        view height=100 testId="art"
+        scroll testId="port":
+          view height=500
+        view height=10 testId="last"
+      view -exact-view-that-fits="vertical" height=tall:
+        view -exact-view-that-fits="vertical" height="100%":
+          view height=80 testId="full"
+          view height=20 testId="short"
+        view height=20 testId="outer"
+      button "Grow" press=grow testId="grow"
+"#,
+    );
+    let ids = ["art", "port", "last", "full", "short", "outer"];
+    assert_eq!(app.shown(&ids), ["port", "short"]);
+    app.press("grow");
+    assert_eq!(app.shown(&ids), ["port", "full"]);
+}

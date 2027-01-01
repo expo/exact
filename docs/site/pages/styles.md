@@ -342,7 +342,7 @@ component App:
       button "Continue" press=next
 ```
 
-The box gets the space left after the button. Exact wraps each version at the available width and compares its height, including margins, with the height inside the box's padding. A `scroll` directly inside a vertical box with `height` or `flex=1` fills that space unless you give it a height or maximum height. Without a height constraint the box can grow with its first version.
+The box gets the space left after the button. Exact wraps each version at the available width and compares its height, including margins, with the height inside the box's padding. A `scroll` directly inside a vertical box fills that space unless you give the scroll a height or maximum height. Give the box a height or use `flex=1 min-height=0` in a column with a height limit. Without a height constraint the box can grow with its first version.
 
 - The choice is part of layout. It is made again when the box, a text, a font or the reader's text size changes, and no frame shows two versions.
 - Only the version on screen is drawn, takes presses and focus, and is read by a screen reader. If the focus is in a version that goes away, it is lost.

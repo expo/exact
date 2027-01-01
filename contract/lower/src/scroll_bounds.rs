@@ -122,9 +122,8 @@ impl Parents {
 
     /// The element itself as a parent, at each place where it is drawn.
     pub(crate) fn inside(self, tag: &str, fixed: &[(StyleId, &str)], attrs: &[Attr]) -> Self {
-        let fits = attrs.iter().rfind(|a| a.name == "-exact-view-that-fits");
-        if fits.is_some_and(|a| is_keyword(&a.value, "vertical"))
-            && (flex_bounds(attrs)
+        if vertical(attrs)
+            && (flex_bounds(attrs) && self.each().all(|(bounded, _)| bounded)
                 || attrs
                     .iter()
                     .rfind(|a| a.name == "height")
@@ -140,14 +139,16 @@ impl Parents {
         })
     }
 
-    /// A scroll that is itself a version takes the space left for the message (LLP 1186.009).
-    pub(crate) fn scroll_version(self, tag: &str, attrs: &[Attr], span: Span) -> Option<Vec<Attr>> {
-        if tag != "scroll"
-            || self != Self::VERTICAL
-            || attrs
+    fn sizes_scroll(self, attrs: &[Attr]) -> bool {
+        self == Self::VERTICAL
+            && !attrs
                 .iter()
                 .any(|a| matches!(a.name.as_str(), "height" | "max-height"))
-        {
+    }
+
+    /// A scroll that is itself a version takes the space left for the message (LLP 1186.009).
+    pub(crate) fn scroll_version(self, tag: &str, attrs: &[Attr], span: Span) -> Option<Vec<Attr>> {
+        if tag != "scroll" || !self.sizes_scroll(attrs) {
             return None;
         }
         let mut attrs = attrs.to_vec();
@@ -159,6 +160,13 @@ impl Parents {
         });
         Some(attrs)
     }
+}
+
+pub(crate) fn vertical(attrs: &[Attr]) -> bool {
+    attrs
+        .iter()
+        .rfind(|a| a.name == "-exact-view-that-fits")
+        .is_some_and(|a| is_keyword(&a.value, "vertical"))
 }
 
 impl crate::Lowerer<'_> {
@@ -184,15 +192,20 @@ impl crate::Lowerer<'_> {
                     found = found.and(parents);
                     continue;
                 }
-                // Such a body is shared only to keep the frame of a call with `key=`.
-                Node::Element { attrs, .. } if sized_by_call(component, attrs) => Parents::COMPUTED,
                 Node::Element { tag, attrs, .. } => {
                     let mut rows = self
                         .class_rows(attrs)?
                         .map_or_else(Vec::new, |(_, rows)| rows);
                     rows.extend(attrs.iter().cloned());
                     let fixed = crate::tags::tag(tag).map_or(&[][..], |tag| tag.fixed_styles);
-                    parents.inside(tag, fixed, &rows)
+                    let inside = parents.inside(tag, fixed, &rows);
+                    // A keyed call keeps its frame. A height prop still gives a vertical
+                    // version a percentage basis, whatever value the caller supplies.
+                    if inside != Parents::VERTICAL && sized_by_call(component, attrs) {
+                        Parents::COMPUTED
+                    } else {
+                        inside
+                    }
                 }
                 Node::Use { name, children, .. } if !children.is_empty() => {
                     self.fill_parents(name, parents)?
@@ -253,7 +266,9 @@ pub(crate) fn bounded_anywhere(c: &Component, styles: &BTreeMap<&str, &[Attr]>) 
             rows.extend(attrs.iter().cloned());
             let named =
                 (positional.iter()).any(|word| contract_syntax::is_scroll_document(tag, word));
-            let unbounded = tag == "scroll" && check(&rows, named, parents, *span).is_err();
+            let unbounded = tag == "scroll"
+                && !parents.sizes_scroll(&rows)
+                && check(&rows, named, parents, *span).is_err();
             if named || unbounded || rows.iter().any(from_call) {
                 return false;
             }

@@ -10,10 +10,14 @@ const root=/*root*/null,name='data-exact-view-that-fits',shown='data-exact-fits'
 // Forgets the changes that this script makes. A page that never changes has no need of it.
 let settle=()=>{};
 const px=value=>parseFloat(value)||0;
+const edges=s=>px(s.paddingTop)+px(s.paddingBottom)+px(s.borderTopWidth)+px(s.borderBottomWidth);
+function outerHeight(version){
+  const s=getComputedStyle(version);
+  return px(s.height)+(s.boxSizing==='border-box'?0:edges(s))+px(s.marginTop)+px(s.marginBottom);
+}
 function room(box,vertical){
   const style=getComputedStyle(box);
-  if(vertical)return px(style.height)-(style.boxSizing==='border-box'?
-    px(style.paddingTop)+px(style.paddingBottom)+px(style.borderTopWidth)+px(style.borderBottomWidth):0);
+  if(vertical)return px(style.height)-(style.boxSizing==='border-box'?edges(style):0);
   return px(style.width)-(style.boxSizing==='border-box'?
     px(style.paddingLeft)+px(style.paddingRight)+px(style.borderLeftWidth)+px(style.borderRightWidth):0);
 }
@@ -62,15 +66,15 @@ function fit(boxes){
     }
     for(const {box,widths} of level)known.get(box).rule.style.setProperty(intrinsic,(widths[0]??0)+'px','important');
   }
-  // Give vertical versions one row each at the offered width. Choose inside them before
-  // reading the row heights, since a nested choice can change a version's height.
+  // Give every version the same grid area so percentage heights resolve against the panel.
+  // A nested choice can change a version's height, so read the inner boxes first.
   for(const level of order.reverse()){
     for(const item of level)if(item.vertical)item.box.setAttribute(measuring,'h');
     show(level.filter(item=>!item.vertical));
   }
   for(const level of order.reverse()){
     const rows=level.filter(item=>item.vertical);
-    for(const item of rows)item.heights=getComputedStyle(item.box).gridTemplateRows.split(' ').map(px);
+    for(const item of rows)item.heights=item.versions.map(outerHeight);
     show(rows);
   }
 }
@@ -95,9 +99,16 @@ function show(level){
   }
 }
 function refit(boxes,observing=now=>now()){
-  // A choice can show or hide the boxes inside the versions, so they choose with it.
+  // A resized child can change which version fits a vertical ancestor. Every box that
+  // ancestor might reveal has to choose in the same frame.
   const changed=new Set(boxes);
-  boxes=[...known.keys()].filter(box=>box.isConnected&&box.hasAttribute(name)&&(changed.has(box)||boxes.some(outer=>outer.contains(box))));
+  for(const box of boxes)for(let p=box.parentElement;p;p=p.parentElement)
+    if(known.has(p)&&vertical(p))changed.add(p);
+  boxes=[...known.keys()].filter(box=>{
+    if(!box.isConnected||!box.hasAttribute(name))return false;
+    for(let p=box;p;p=p.parentElement)if(changed.has(p))return true;
+    return false;
+  });
   if(!boxes.length)return;
   const sheets=root.getRootNode().adoptedStyleSheets;
   if(!sheets.includes(sheet))sheets.push(sheet);
