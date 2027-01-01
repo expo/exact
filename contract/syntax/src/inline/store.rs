@@ -36,6 +36,12 @@ pub(crate) fn instance(store: &Component, alias: &str, args: &BTreeMap<String, E
     };
     let member =
         |(name, span): &(String, crate::Span)| (names.get(name).unwrap_or(name).clone(), *span);
+    // A parameter stands for the resource that the `store` line passes, which `stores` has checked.
+    let refreshed = |(name, span): &(String, crate::Span)| {
+        let value = subst_expr(&Expr::Ident(name.clone(), *span), &mut subst());
+        let name = crate::stores::name_alone(&value).unwrap_or(name);
+        (name.to_owned(), *span)
+    };
     Component {
         states: store.states.iter().map(binding).collect(),
         derives: store.derives.iter().map(binding).collect(),
@@ -49,7 +55,7 @@ pub(crate) fn instance(store: &Component, alias: &str, args: &BTreeMap<String, E
             .map(|m| {
                 let mut m: MutationDecl = m.clone();
                 m.name = names[&m.name].clone();
-                m.refreshes = m.refreshes.iter().map(member).collect();
+                m.refreshes = m.refreshes.iter().map(refreshed).collect();
                 m.then = m.then.as_ref().map(member);
                 m.failed = m.failed.as_ref().map(member);
                 if let Some(owner) = m.keep.as_mut().and_then(|k| k.owner.as_mut()) {

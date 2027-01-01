@@ -264,7 +264,7 @@ pub fn check_all(checked: &Checked<'_>) -> Result<Analysis, Vec<AnalyzeError>> {
     // In the copy that an owner has of a store, a name that the store does not declare would be
     // the owner's.
     let before = errors.len();
-    for (store, ct) in file.stores().iter().zip(&types.stores) {
+    for (store, ct) in types.called_stores.iter().zip(&types.stores) {
         errors.extend(check_tasks(store));
         errors.extend(check_mutation_continuations(store, ct));
         errors.extend(sends::check(store));

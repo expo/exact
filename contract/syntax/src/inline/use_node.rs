@@ -500,6 +500,7 @@ fn prepare_use<'a>(
     }
     ctx.instances.push(Instance {
         component: name.clone(),
+        number: n,
         parent: Some(ctx.instance),
         call: *span,
         span: ctx.capture_callers.then_some(*span),

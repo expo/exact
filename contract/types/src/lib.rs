@@ -649,6 +649,8 @@ pub struct Types {
     pub components: Vec<ComponentTypes>,
     /// Per store, in the order of [`File::stores`].
     pub stores: Vec<ComponentTypes>,
+    /// The stores themselves as they were checked, each call of an own action expanded.
+    pub called_stores: Vec<Component>,
 }
 
 impl Types {
@@ -1135,6 +1137,7 @@ fn check_with_sites(
         shapes,
         components: Vec::new(),
         stores: Vec::new(),
+        called_stores: Vec::new(),
     };
     let root = &file.components[0];
     // The root's entry stands in until the root itself is checked.
@@ -1185,7 +1188,7 @@ fn check_with_sites(
     let Some(stores) = stores::check(file, &mut types, &mut sink) else {
         return (Err(sink.errors), sink.holes);
     };
-    types.stores = stores;
+    (types.called_stores, types.stores) = stores.into_iter().unzip();
     for a in &ambiguous {
         sink.push(TypeError::new(
             contract_syntax::inline::calls::Ambiguous::ID,

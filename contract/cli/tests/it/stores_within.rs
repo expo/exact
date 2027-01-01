@@ -453,3 +453,199 @@ fn the_type_of_a_kept_state_is_checked_in_the_store() {
         assert_eq!(error.id, "type-persist-type", "{error}");
     }
 }
+
+/// A parameter that a mutation refreshes stands for the resource that the `store` line passes, and
+/// not for one of the owner with the parameter's name.
+#[test]
+fn a_mutation_refreshes_the_resource_that_a_parameter_stands_for() {
+    let inner = "store Inner(order: string):\n  mutation sent as shape string refreshes order\n  action go:\n    send sent = save(1)\n\n";
+    let two = |second: &str| {
+        format!("  resource order = load(1) as shape string else empty()\n  resource other = load(2) as shape string else {second}\n")
+    };
+    let sends = |target: &str| {
+        format!("  mutation sent as shape string refreshes {target}\n  action go:\n    send sent = save(1)\n")
+    };
+    let view = |read: &str| format!("  view:\n    button `${{order}} ${{other}}` press={read}go\n");
+    for second in ["empty()", "load(3)"] {
+        // A component owns the store.
+        let by_hand = format!(
+            "{SOURCES}component App:\n{}{}{}",
+            two(second),
+            sends("other"),
+            view("")
+        );
+        let owned = format!(
+            "{SOURCES}{inner}component App:\n{}  store inner = Inner(other)\n{}",
+            two(second),
+            view("inner.")
+        );
+        same(&owned, &by_hand, &[("inner.", "")]);
+        // A store owns it, and passes its own resource or its own parameter on.
+        let desk = |by_hand: bool, line: &str| {
+            let (inner, members) = match by_hand {
+                true => ("", sends("other")),
+                false => (inner, format!("  store inner = Inner({line})\n")),
+            };
+            let go = if by_hand { "go" } else { "inner.go" };
+            format!("{SOURCES}{inner}store Desk:\n{}{members}  derive shown = order + other\n  action run:\n    {go}()\n\ncomponent App:\n  store desk = Desk()\n  view:\n    button desk.shown press=desk.run\n", two(second))
+        };
+        same(
+            &desk(false, "other"),
+            &desk(true, ""),
+            &[("desk.inner.", "desk.")],
+        );
+        let through = format!(
+            "{SOURCES}{inner}store Desk(order: string):\n  store inner = Inner(order)\n  action run:\n    inner.go()\n\ncomponent App:\n{}  store desk = Desk(other)\n  view:\n    button `${{order}} ${{other}}` press=desk.run\n",
+            two(second)
+        );
+        let through_by_hand = format!(
+            "{SOURCES}component App:\n{}{}  action run:\n    go()\n  view:\n    button `${{order}} ${{other}}` press=run\n",
+            two(second),
+            sends("other")
+        );
+        same(
+            &through,
+            &through_by_hand,
+            &[("desk.inner.", ""), ("desk.", "")],
+        );
+    }
+    // The resource of a store beside it, of one above the owner, and one that a prop carries.
+    for (app, reader) in [
+        (
+            "  store feed = Feed()\n  store inner = Inner(feed.news)\n  view:\n    button feed.news press=inner.go\n",
+            "",
+        ),
+        (
+            "  store inner = Inner(feed.news)\n  store feed = Feed()\n  view:\n    button feed.news press=inner.go\n",
+            "",
+        ),
+        (
+            "  store feed = Feed()\n  provide:\n    feed\n  view:\n    Reader()\n",
+            "component Reader:\n  inject:\n    feed: Feed\n  store inner = Inner(feed.news)\n  view:\n    button \"Go\" press=inner.go\n",
+        ),
+        (
+            "  store feed = Feed()\n  view:\n    Reader(news=feed.news)\n",
+            "component Reader(news: string):\n  store inner = Inner(news)\n  view:\n    button \"Go\" press=inner.go\n",
+        ),
+    ] {
+        let source = format!("{SOURCES}{inner}store Feed:\n  resource news = load(1) as shape string else empty()\n\ncomponent App:\n{app}\n{reader}");
+        let plan = plan(&source, &[]);
+        // The app has one resource, so a list that is not empty names it.
+        assert!(plan.contains("mutation_refreshes: [\n"), "{source}");
+    }
+    // What is not the name of a resource is refused where it is passed.
+    for (members, line, at) in [
+        ("  state text = \"\"\n", "store inner = Inner(text)", "text"),
+        (ORDER, "store inner = Inner(order + \"\")", "order + \"\""),
+        ("", "store inner = Inner(\"a\")", "\"a\""),
+        (
+            "  store feed = Feed()\n",
+            "store inner = Inner(feed.draft)",
+            "draft",
+        ),
+    ] {
+        for owner in ["component App", "store Desk"] {
+            let rest = match owner {
+                "component App" => "  view:\n    text \"x\"\n",
+                _ => "\ncomponent App:\n  view:\n    text \"x\"\n",
+            };
+            let source = format!("{SOURCES}{inner}store Feed:\n  state draft = \"\"\n\n{owner}:\n{members}  {line}\n{rest}");
+            let error = refused(&source);
+            assert_eq!(error.id, "type-refreshes-not-resource", "{error}");
+            assert!(error.message.contains("`sent`"), "{error}");
+            let row = source.lines().position(|l| l.trim() == line).unwrap();
+            let column = source.lines().nth(row).unwrap().rfind(at).unwrap();
+            let span = error.span;
+            assert_eq!(
+                (span.line, span.col),
+                (row as u32 + 1, column as u32 + 1),
+                "{error}"
+            );
+        }
+    }
+}
+
+/// An argument that a store passes to a store inside it came with the line of the outer one.
+#[test]
+fn an_argument_inside_a_store_is_refused_with_the_store_line() {
+    let app = |line: &str| {
+        refused(&format!("store Inner(at: string):\n  derive open = at\n\nstore Desk:\n  store inner = Inner(top(nav).name)\n  derive shown = inner.open\n\nroutes nav:\n  home \"/\" Home\n\ncomponent App:\n  view:\n    column:\n      Row()\n      main:\n        outlet\n\ncomponent Home:\n  view:\n    text \"h\"\n\ncomponent Row:\n  store desk = {line}\n  view:\n    text \"x\"\n"))
+    };
+    let error = app("Desk()");
+    assert_eq!(error.id, "type-unknown-name");
+    assert_eq!(error.message, "`Row` cannot use the router `nav`, which only the root component and the screens of `routes` can. `desk.inner.open` comes from the line `store desk = Desk(…)` in `Row`. Move that line to the component that can own it, `provide` the store there and take it here with `inject`.");
+    // The component wrote this one itself.
+    let own = app("Inner(top(nav).name)");
+    assert_eq!(own.id, "type-unknown-name");
+    assert!(!own.message.contains("store desk"), "{own}");
+}
+
+/// A chain of stores has a length that is checked before anything descends it.
+#[test]
+fn a_chain_of_stores_is_bounded() {
+    let chain = |stores: usize, needs: fn(usize) -> String, inner_first: bool| {
+        let mut all: Vec<String> = (1..=stores)
+            .map(|n| match n {
+                1 => "store S1:\n  derive v = 1\n\n".to_owned(),
+                _ => format!("store S{n}:\n{}  derive v = 1\n\n", needs(n - 1)),
+            })
+            .collect();
+        if !inner_first {
+            all.reverse();
+        }
+        let source = format!("{}component App:\n  view:\n    text \"x\"\n", all.concat());
+        // The stack of a thread that an editor or a server gives the compiler.
+        let small = std::thread::Builder::new().stack_size(2 << 20);
+        let compiled = small.spawn(move || contract::compile(&source).map(|_| ()));
+        compiled.unwrap().join().unwrap()
+    };
+    let owns: fn(usize) -> String = |n| format!("  store s = S{n}()\n");
+    let injects: fn(usize) -> String = |n| format!("  inject:\n    s{n}: S{n}\n");
+    for needs in [owns, injects] {
+        for inner_first in [false, true] {
+            chain(64, needs, inner_first).unwrap();
+            // Where the inner ones come first, the walk never descends.
+            let long = if inner_first { 66 } else { 5_000 };
+            for stores in [65, long] {
+                let error = chain(stores, needs, inner_first).unwrap_err();
+                assert_eq!(error.id, "syntax-store-size", "{error}");
+                assert!(error.message.contains("64 is the most"), "{error}");
+            }
+        }
+    }
+}
+
+/// The calls of an action are followed in the store itself, before a component owns it.
+#[test]
+fn a_store_without_an_owner_is_refused_a_send_through_a_helper() {
+    let twice = "  action again:\n    helper()\n    helper()\n";
+    for (then, more, id) in [
+        (" then done", "", "analyze-then-self-send"),
+        (
+            "\n    on failed(e):\n      helper()",
+            "",
+            "analyze-then-self-send",
+        ),
+        ("", twice, "analyze-send-twice"),
+    ] {
+        for line in ["", "  store desk = Desk()\n"] {
+            let error = refused(&format!("{SOURCES}store Desk:\n  mutation sent as shape string{then}\n  action done:\n    helper()\n  action helper:\n    send sent = save(1)\n{more}\ncomponent App:\n{line}  view:\n    text \"x\"\n"));
+            assert_eq!(error.id, id, "{line}{error}");
+            assert!(!error.message.contains("desk."), "{error}");
+        }
+    }
+}
+
+/// The component of a refused member is found also where calls before it stay unexpanded, as those
+/// of a component with many uses do.
+#[test]
+fn the_owner_of_a_refused_member_is_found_after_unexpanded_calls() {
+    let own = "  derive next = order.length\n  resource order = load(next) as shape string else empty()\n";
+    for labels in [0, 8] {
+        let labels = "      Label(t=\"a\")\n".repeat(labels);
+        let error = refused(&format!("{SOURCES}store Desk:\n{own}\nroutes nav:\n  home \"/\" Row\n\ncomponent App:\n  view:\n    column:\n{labels}      main:\n        outlet\n\ncomponent Label(t: string):\n  view:\n    text t\n\ncomponent Row:\n  store desk = Desk()\n  view:\n    text \"x\"\n"));
+        assert_eq!(error.id, "syntax-child-request-state", "{error}");
+        let line = "`desk.order` comes from the line `store desk = Desk(…)` in `Row`.";
+        assert!(error.message.contains(line), "{labels}: {error}");
+    }
+}

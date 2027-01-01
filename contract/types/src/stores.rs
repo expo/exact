@@ -141,13 +141,14 @@ pub fn type_injects(file: &mut File) {
     });
 }
 
-/// Check every member of every store, whether or not a component reads it, and return the types of
-/// `file.stores()`. [`crate::refinements`] checks each `where` with them.
+/// Check every member of every store, whether or not a component reads it, and return
+/// `file.stores()` with their calls expanded, and the types of each. [`crate::refinements`] checks
+/// each `where` with them, and `contract-analyze` the sends.
 pub(crate) fn check(
     file: &File,
     types: &mut Types,
     sink: &mut Sink,
-) -> Option<Vec<ComponentTypes>> {
+) -> Option<Vec<(Component, ComponentTypes)>> {
     let before = sink.errors.len();
     let stores = check_members(file, types, sink);
     for (store, ct) in &stores {
@@ -194,7 +195,7 @@ pub(crate) fn check(
             }
         }
     }
-    (sink.errors.len() == before).then(|| stores.into_iter().map(|(_, ct)| ct).collect())
+    (sink.errors.len() == before).then_some(stores)
 }
 
 /// Check the arguments of the `store` lines that `c` wrote against the parameters of each store.

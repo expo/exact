@@ -272,9 +272,10 @@ impl File {
                 .filter(move |part| holds(*part, span))
                 .map(move |part| member_shown(name(part)))
         }
-        // An argument stands in the members too, but its author wrote it in the `store` line.
+        // An argument stands in the members too, but `c` itself wrote it in its `store` line. Those
+        // that a store passes to one inside it are not among these.
         if c.stores.written().next().is_none()
-            || c.stores.lifted.iter().any(|used| holds(&used.args, span))
+            || c.stores.written().any(|used| holds(&used.args, span))
         {
             return message;
         }
@@ -495,6 +496,7 @@ fn lift_into(file: &mut File, index: usize) -> Result<(), SyntaxError> {
         let store = store.expect("the owner is checked").clone();
         let mut args = arguments(used, &store, file)?;
         let owner = &file.components[index];
+        refreshed_arguments(file, owner, &owned, used, &store, &args)?;
         bound_arguments(used, &store, &args)?;
         args.extend(file.hidden_data(owner, &store, used.span));
         let instance = crate::inline::store::instance(&store, &used.alias, &args);
@@ -507,6 +509,62 @@ fn lift_into(file: &mut File, index: usize) -> Result<(), SyntaxError> {
     let lifted = &mut file.components[index].stores.lifted;
     lifted.extend(owned);
     lifted.extend(inner);
+    Ok(())
+}
+
+/// The name that `value` is, whatever type a parameter gave it.
+pub(crate) fn name_alone(value: &Expr) -> Option<&str> {
+    match value {
+        Expr::Typed(value, ..) => name_alone(value),
+        Expr::Ident(name, _) => Some(name),
+        _ => None,
+    }
+}
+
+/// Refuse an argument of `used` that a mutation of `store` refreshes, unless it names a resource of
+/// `owner` or of a store that `owner` reads. What a parameter or an inject of `owner` stands for is
+/// known, and checked, where `owner` is used.
+fn refreshed_arguments(
+    file: &File,
+    owner: &Component,
+    owned: &[StoreUse],
+    used: &StoreUse,
+    store: &Component,
+    args: &BTreeMap<String, Expr>,
+) -> Result<(), SyntaxError> {
+    let is_resource = |name: &str| {
+        let inputs = owner.props.iter().chain(&owner.injects);
+        if (owner.resources.iter().map(|r| &r.name))
+            .chain(inputs.map(|p| &p.name))
+            .any(|own| own == name)
+        {
+            return true;
+        }
+        let Some((alias, member)) = name.split_once('.') else {
+            return false;
+        };
+        let of = (owned.iter().map(|used| (&used.alias, &used.store)))
+            .chain((owner.stores.injected.iter()).map(|i| (&i.alias, &i.store)))
+            .find(|(own, _)| *own == alias);
+        of.and_then(|(_, of)| file.components.iter().find(|c| c.name == *of))
+            .is_some_and(|c| c.resources.iter().any(|r| r.name == member))
+    };
+    for m in &store.mutations {
+        for (param, _) in &m.refreshes {
+            let Some(at) = store.props.iter().position(|p| p.name == *param) else {
+                continue;
+            };
+            if name_alone(&args[param]).is_some_and(is_resource) {
+                continue;
+            }
+            let of = store.declared_name();
+            return refuse(
+                "type-refreshes-not-resource",
+                format!("The mutation `{}` of `{of}` refreshes `{param}`, so `{param}` takes the name of a resource alone, as in `store {} = {of}(order)`", m.name, used.alias),
+                used.args.get(at).map_or(used.span, Expr::span),
+            );
+        }
+    }
     Ok(())
 }
 
@@ -545,12 +603,15 @@ fn inject_above(
 }
 
 /// The places of `components`, each after the stores that it owns. A store that needs itself,
-/// inside it or above it, could never be made.
+/// inside it or above it, could never be made. A chain of more than [`MAX_CHAIN`] is refused
+/// before the walk, which recurses, descends it.
 fn owned_first(components: &[Component]) -> Result<Vec<usize>, SyntaxError> {
     struct Walk<'a> {
         components: &'a [Component],
         order: Vec<usize>,
         path: Vec<usize>,
+        /// How many stores the longest chain from each walked store has, with itself.
+        chains: BTreeMap<usize, usize>,
     }
     impl Walk<'_> {
         fn visit(&mut self, index: usize) -> Result<(), SyntaxError> {
@@ -560,6 +621,9 @@ fn owned_first(components: &[Component]) -> Result<Vec<usize>, SyntaxError> {
             let owned = (c.stores.owned.iter()).map(|used| (&used.store, used.span, "owns"));
             let injected = c.stores.injected.iter();
             let injected = injected.map(|i| (&i.store, i.span, "injects"));
+            // Only a store is needed, so a component can stand only at the top.
+            let above = self.path.len() - usize::from(!components[self.path[0]].stores.declared);
+            let mut longest = 0;
             for (store, span, needs) in owned.chain(injected) {
                 let store = components.iter().position(|c| c.name == *store);
                 let store = store.expect("the owners are checked");
@@ -570,10 +634,20 @@ fn owned_first(components: &[Component]) -> Result<Vec<usize>, SyntaxError> {
                         span,
                     );
                 }
-                if !self.order.contains(&store) {
+                let chain = self.chains.get(&store).copied();
+                if above + chain.unwrap_or(1) > MAX_CHAIN {
+                    return refuse(
+                        "syntax-store-size",
+                        format!("the chain of stores through `{}` has more than {MAX_CHAIN} stores that each own or inject the next, and {MAX_CHAIN} is the most. Pass values as arguments, or let one store own several of them side by side", components[store].declared_name()),
+                        span,
+                    );
+                }
+                if chain.is_none() {
                     self.visit(store)?;
                 }
+                longest = longest.max(self.chains[&store]);
             }
+            self.chains.insert(index, longest + 1);
             self.path.pop();
             self.order.push(index);
             Ok(())
@@ -583,9 +657,10 @@ fn owned_first(components: &[Component]) -> Result<Vec<usize>, SyntaxError> {
         components,
         order: Vec::new(),
         path: Vec::new(),
+        chains: BTreeMap::new(),
     };
     for index in 0..components.len() {
-        if !walk.order.contains(&index) {
+        if !walk.chains.contains_key(&index) {
             walk.visit(index)?;
         }
     }
@@ -611,6 +686,8 @@ fn cycle(components: &[Component], path: &[usize], needs: &str) -> String {
     format!("{}, so none of them can be made first. Move what they share into a store of its own, or pass values as arguments", links.join(" and "))
 }
 
+/// The most stores in one chain in which each owns or injects the next.
+const MAX_CHAIN: usize = 64;
 /// The most members that one component or store can have of the stores that it owns. Each `store`
 /// line is a copy, so a few stores that each own two of the one before would fill the memory.
 const MAX_MEMBERS: usize = 4096;

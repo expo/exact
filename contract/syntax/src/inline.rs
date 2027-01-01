@@ -267,6 +267,9 @@ pub enum Owner {
 pub struct Instance {
     /// The component instantiated.
     pub component: String,
+    /// The number in the names of its members (see [`lifted`]). It is 0 for the root and for a call
+    /// that is not expanded, whose members are not in the root.
+    pub number: u32,
     /// The instance whose view holds the use; `None` for the root.
     pub parent: Option<u32>,
     /// The call in the parent's view, which names the same use in two expansions of a file.
@@ -667,6 +670,7 @@ fn expand_once<'a>(
         missing_injects: HashMap::new(),
         instances: vec![Instance {
             component: source.name.clone(),
+            number: 0,
             parent: None,
             call: source.span,
             span: None,
@@ -1042,8 +1046,9 @@ impl<'a> Ctx<'a> {
 /// The component that declares a member of the expanded root. The number in the member's `name` is
 /// that of its instance.
 pub fn declaring<'a>(file: &'a File, instances: &[Instance], name: &str) -> Option<&'a Component> {
-    let instance = name.rsplit_once('#').and_then(|(_, n)| n.parse().ok());
-    let component = &instances.get(instance.unwrap_or(0))?.component;
+    let number = name.rsplit_once('#').and_then(|(_, n)| n.parse().ok());
+    let number = number.unwrap_or(0);
+    let component = &instances.iter().find(|i| i.number == number)?.component;
     file.components.iter().find(|c| c.name == *component)
 }
 

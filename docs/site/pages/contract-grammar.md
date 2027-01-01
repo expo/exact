@@ -706,10 +706,11 @@ A `store` holds the state, derived values, resources, mutations, actions and tas
 - Each member has the [place](#where-members-can-go) that its kind has without a store. The message for one that cannot stand in the owner also names the `store` line. Only the root and the screen of a route can own a store that reads the router.
 - A store has no `view`, `props`, `slot`, `provide` or `sequence`, and its actions have no `write` to a collection (`syntax-store-member`).
 - `inject:` in a store takes only other stores, from a component above the owner. An owner that has a store of the same name itself is refused (`syntax-store-inject`). Pass any other value as an argument.
-- A `store-use` line in a store gives it a store of its own, which no component reads. Stores that own or inject each other in a circle are refused (`syntax-store-cycle`).
+- A `store-use` line in a store gives it a store of its own, which no component reads. Stores that own or inject each other in a circle are refused (`syntax-store-cycle`), and so is a chain of more than 64 stores that each own or inject the next (`syntax-store-size`).
 - Each `store-use` line makes every member again, also those of the stores inside. A component or store can have at most 4,096 members of the stores that it owns, and the expressions of one instance at most 65,536 parts (`syntax-store-size`).
 - The alias shares one set of names with the other members of its component and with the file's `api` names, also where `inject:` takes the store. A store and a type of the app cannot have one name (`syntax-store-name`).
 - A `where` on a parameter holds for each argument. One on a state or on a parameter of an action holds in the store and in every call, also from a component that takes the store with `inject:`. It is checked in the store by itself, so a parameter that gives such a state its value needs a `where` too. An action whose parameter has a `where` can only be called, with all of its arguments. An event, a prop, `provide:` or the `then` of a mutation cannot take it, as in `input=desk.edit` or `pick = desk.edit("7")`. Write an action without the `where` that checks the value with `if` and then calls `desk.edit`.
+- A mutation of a store can refresh a parameter, as in `store Editor(note: string)` with `refreshes note`. Each `store-use` line then passes the name of a resource alone (`type-refreshes-not-resource`).
 - `store` is a word of the language only at the start of a declaration or a member, so an `api`, an action or a state can be named `store`.
 
 ### app
