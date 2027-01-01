@@ -29,6 +29,8 @@ pub(crate) mod attention;
 mod class;
 #[cfg(feature = "before-unload")]
 mod closing;
+#[cfg(feature = "drops")]
+mod drops;
 mod engine;
 #[cfg(feature = "app-windows")]
 mod family;
@@ -508,7 +510,7 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         caption: app.program.caption.then(Default::default),
         #[cfg(feature = "post-attention")]
         attention: C::POST_ATTENTION.is_some().then(Default::default),
-        ..Default::default()
+        ..Targets::for_program::<C>(&app.program)
     };
     #[cfg(all(feature = "titlebar", not(feature = "warp")))]
     let cutout = const {
@@ -649,7 +651,7 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         windows::Win32::UI::Shell::DragAcceptFiles(windows::Win32::Foundation::HWND(hwnd), true);
     }
     // A late answer must not keep the input channel connected after close.
-    let platform_events = cfg!(feature = "system-theme");
+    let platform_events = targets.platform_events();
     #[cfg(feature = "player")]
     let platform_events = platform_events || app.calls.media().is_some();
     #[cfg(feature = "controls")]
@@ -663,6 +665,13 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     if let Some(seat) = &app.seat {
         family::join(seat, hwnd, &targets, &sender);
     }
+    #[cfg(feature = "drops")]
+    let _drops = targets
+        .tree
+        .drops
+        .is_some()
+        .then(|| drops::register(hwnd, &targets, sender.clone()))
+        .transpose()?;
     #[cfg(feature = "system-theme")]
     let _theme = theme::watch(settings.as_ref(), targets.clone(), sender.clone().unwrap());
     #[cfg(feature = "appearance")]
@@ -1002,6 +1011,11 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     }
     #[cfg(feature = "copy-text")]
     let foreground = || in_foreground(hwnd);
+    #[cfg(feature = "drops")]
+    if message == drops::FAILED {
+        drops::report(hwnd, &targets);
+        return 0;
+    }
     #[cfg(feature = "controls")]
     if message == options::FAILED {
         options::report(hwnd, wparam);
