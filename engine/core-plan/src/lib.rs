@@ -181,6 +181,8 @@ pub const PASTES: bool = cfg!(any(
 ));
 /// Whether a fixed product can validate sheets and publish dialog rows.
 pub const DIALOG_ROWS: bool = cfg!(exact_dialog_rows);
+/// Whether a corner calculation can read the viewport when the scene is painted.
+pub const CORNER_MATH: bool = cfg!(exact_corner_math);
 /// Whether the host tells the hours that a person chose.
 pub const FORMAT_HOURS: bool = cfg!(exact_format_hours);
 /// Whether the host tells the first day of the week that a person chose.
@@ -886,10 +888,11 @@ impl Links {
     }
 
     fn admission_host(self) -> AdmissionHost {
-        // The test runner can select UIKit and Linux can select GTK. An APK always
-        // uses its compiled presenter, even when it can load another plan.
+        // The test runner can select UIKit and Linux can select GTK. A mobile product
+        // keeps its compiled presenter even when it can load another plan.
         #[cfg(all(
             not(target_os = "android"),
+            not(all(target_os = "ios", exact_core_product)),
             any(not(exact_core_product), not(exact_native), target_os = "linux")
         ))]
         if let Some(host) = self.native.and_then(|t| t.host) {

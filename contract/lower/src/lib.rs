@@ -34,7 +34,7 @@ pub(crate) use binding_rows::{prop_row, style_row, IMPLIED};
 mod box_transform;
 mod bundled;
 mod labelled_by;
-pub use bundled::{image_svg_paths, SvgImages};
+pub use bundled::{image_svg_paths, visit_image_sources, SvgImages};
 mod button_spinner;
 mod buttons;
 mod cells;
@@ -46,8 +46,10 @@ mod components;
 mod components_admit;
 mod components_admit_sites;
 mod components_census;
+mod components_costs;
 pub use components_admit::preview_types;
 pub use components_census::{ComponentCensus, FramingCensus, FramingStage};
+pub use components_costs::CostOutput;
 mod components_drawings;
 mod components_empty;
 mod components_frames;
@@ -65,7 +67,7 @@ mod containment;
 mod control_roles;
 pub mod controls;
 pub mod cx;
-pub use cx::{LowerCapture, LowerOptions, LowerReads, StopMode, HOSTLESS_KEYBOARD};
+pub use cx::{LowerCapture, LowerOptions, LowerReads, StopMode, HOSTLESS_KEYBOARD, LINT_VIEWPORT};
 pub mod dataset;
 mod decorations;
 mod disabled_look;
@@ -150,6 +152,7 @@ mod shorthands;
 mod sites;
 mod skipped_lists;
 mod sounds;
+mod spacing;
 mod spelling;
 mod state_looks;
 mod states;
@@ -435,6 +438,8 @@ pub(crate) struct Lowerer<'a> {
     route_entry_var: Option<String>,
     /// Active route arm name when lowering `if e.name == "<route>"` inside a route stack loop.
     route_arm_name: Option<String>,
+    /// Set when each view of a route gets room to grow.
+    pub(crate) spacing: Option<spacing::Spacing>,
     anchors: values::Anchors,
     hint_ids: menu_rows::HintIds,
     host_transforms: std::collections::BTreeSet<(Span, u32)>,
@@ -484,7 +489,7 @@ fn lower_with_sites(
     types: &contract_types::Types,
     full_ex: &contract_syntax::Expanded,
     carried_rows: &[Attr],
-    (asset_root, targets, original): (Option<&Path>, Vec<icons::Target>, Option<&Plan>),
+    (asset_root, targets): (Option<&Path>, Vec<icons::Target>),
     capture: CaptureSites,
     profile: Profile,
     text_styles: Option<&mut warnings::TextStyles>,
@@ -594,6 +599,7 @@ fn lower_with_sites(
         fills: Vec::new(),
         route_entry_var: None,
         route_arm_name: None,
+        spacing: None,
         anchors: Default::default(),
         hint_ids: Default::default(),
         host_transforms: Default::default(),
@@ -643,19 +649,10 @@ fn lower_with_sites(
                 sites.expansions = std::mem::take(&mut l.b.expansions);
             }
             l.anchors.check()?;
-            // A drawing surface can request any declared face by name.
-            if !l.b.plan().surfaces.is_empty() {
-                for font in &file.fonts {
-                    l.single_family(&font.name);
-                }
-            } else if let Some(full) = original {
-                // A caller can exclude a view arm. Keep the fonts of every
-                // checked arm so an edit can reuse their published files.
-                for family in &full.families {
-                    if family.faces.len > 0 {
-                        l.single_family(full.str(family.name));
-                    }
-                }
+            // A canvas, a module's element or the site's own style sheet can ask for a
+            // declared family by name, which no style of the view shows.
+            for font in &file.fonts {
+                l.single_family(&font.name);
             }
             let mut plan = std::mem::take(&mut l.b).finish().map_err(|e| LowerError {
                 id: "lower-invalid-plan",
@@ -1080,6 +1077,9 @@ fn lower_body<'a>(
             &ex.owners,
             &prep.keyed,
         )?;
+    }
+    if let Some(routes) = file.routes.as_ref().filter(|_| l.cx.spaced_views) {
+        l.spacing = Some(spacing::Spacing::new(&routes.slot, root));
     }
     let view = l.scene_view(view);
     l.list_menus(&view, &scope)?;

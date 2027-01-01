@@ -581,12 +581,14 @@ function __faces(doc,signal){{\n\
         crate::wakelock::SCRIPT,
         crate::swipes::SCRIPT,
         crate::text_fit::SCRIPT,
+        crate::hint_fit::SCRIPT,
         crate::view_that_fits::SCRIPT,
     ] {
         if script.selected(plan) {
             adapter.push_str(&script.embedded(plan));
         }
     }
+    adapter.extend(crate::autofocus::embedded(plan));
     if page.boot.widget_press {
         adapter.push_str(&crate::press_keys::install("r,routeEmbedAc.signal"));
     }
@@ -720,8 +722,8 @@ const __url=id=>'url("#'+CSS.escape(__named(id))+'")';
 const __drawing=el=>{
   const href=el.ownerSVGElement&&el.getAttribute('href');
   if(href?.startsWith('#')){
-    const next='#'+__named(href.slice(1));
-    if(next!==href)el.setAttribute('href',next);
+    const id=href.slice(1),next=__named(id);
+    if(next!==id)el.setAttribute('href','#'+next);
   }
   const css=el.getAttribute('style');
   if(css?.includes('url(')){

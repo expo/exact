@@ -686,14 +686,16 @@ Back and Forward within the same document use the reader's saved position instea
 
 On the web, `scroll document` makes a screen's scroller the page itself: the window scrolls it, so Page Down works from the first moment and a phone's browser hides its toolbar. Around it, use `column` boxes with the height of the window, with `height="100%"`, `flex=1 min-height=0` or `position="absolute" inset=0`. A `header` before the scroller stays at the top. A box with `position="fixed"` can stand beside it too. Move any other box into the header or into the scroller, where `position="sticky"` with `bottom=0` pins it. A web app built with `--embed` can use the word when it also has `--history document`, and its offsets then begin where the app is mounted. On the other platforms the word changes nothing.
 
-In a standalone web app, opening a screen with `navigationPresentation="modal"` over `scroll document` holds the window still. The modal is at most as high as the window and scrolls what does not fit. In an embedded app with `--history document`, the host can still scroll the window. Going back from the modal leaves the reader at the new position. A modal opened from its own address has no earlier visit to return to, so closing it shows the page from its start.
+In a standalone web app, opening a screen with `navigationPresentation="modal"` over `scroll document` holds the window still. The modal is at most as high as the window and scrolls what does not fit. In an embedded app with `--history document`, the host can still scroll the window. When Close reveals the same `scroll document` page, the window stays where the reader last saw it. A wheel step during Back starts there too.
+
+Open `/compose` directly in the example below. Because `compose` is a child of `inbox`, the inbox is visible behind the modal. It takes no input, but a script can still scroll the list. With no earlier history entry to restore, Close keeps the list where the script left it. This applies to stacks without a split layout. If the inbox uses `scroll document`, Close keeps the window in place too.
 
 A list directly under the modal keeps its measured row heights and continues to fetch pictures just beyond the visible rows when the browser is idle. This works whether the list scrolls with the window or in its own box. In a hand-written stack, give the root and each page a `navigationKey`. Scroll down the inbox, open Compose, press Send and then close it. The new message appears at the end of the list and the same message stays in view.
 
 ```contract
 routes nav:
-  inbox "/"
-  compose "/compose"
+  inbox "/":
+    compose "/compose"
 
 component App:
   state count = 400
@@ -709,7 +711,7 @@ component App:
         if e.name == "inbox":
           column navigationKey=`${e.id}`:
             button "Compose" press=open("/compose")
-            list virtualized=true height=400 estimated-item-height=40 overflow-y="auto":
+            list aria-label="Messages" virtualized=true height=400 estimated-item-height=40 overflow-y="auto":
               for i in range(count) key=i:
                 row:
                   text `Message ${i}` height=50
@@ -825,9 +827,11 @@ Only a visit under the top of the selected stack changes. Otherwise the router s
 - The draft is on top. Use `replace` for that case, as in `nav = top(nav).id == draftVisit ? replace(nav, url) : replaceCovered(nav, draftVisit, url)`.
 - The draft is in the stack of another tab.
 
-As with `replace`, a location that no route matches is refused, and the first screen of a stack keeps its route or changes to a [peer](#change-a-filter-or-section) of its tab.
+If no route matches the path and the app has no `notfound` route, `replaceCovered` and `replace` leave the router as it was. The other writes in the action still take effect. The first screen of a stack keeps its route or changes to a [peer](#change-a-filter-or-section) of its tab.
 
-On the web, the browser's history keeps the draft's address until the person goes back to it. The page then shows the document and puts its address in place of the old one.
+On the web, the browser can change only the current history entry. The draft's entry keeps its old address until you return to it. For example, if the save returns `7`, Back from Contact opens `/documents/7` and corrects the address. This also works after a reload or a jump back from another site. If a second save replaces Document 7 with Document 8 while Contact is still open, Back opens `/documents/8`. Forward returns to the same visit to Contact. If the browser discards the history entry’s state and blocks tab storage, only the original address remains.
+
+If you change only the fragment, as in `nav = replaceCovered(nav, draftVisit, "/draft#saved")`, Back opens the same draft at its new address. A link to `/draft` still opens a draft.
 
 ### Change a filter or section
 

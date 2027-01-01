@@ -2,7 +2,7 @@
 //! using the same shared work folder as `exact check` (LLP 1279.000 D6).
 
 use crate::{
-    alien, blood, c, cargo_toml, check_work_dir, code_config, codegen, cpp, direct, fingerprint,
+    blood, c, cargo_toml, check_work_dir, code_config, codegen, cpp, direct, fingerprint,
     host_target, kotlin, laser, lock_work, swift, zig, ContractPlans, CrateType, Host, Language,
     Package,
 };
@@ -28,6 +28,11 @@ pub fn build_host_libraries(
     root: &Path,
     plans: Option<&ContractPlans>,
 ) -> Result<Vec<BuiltHostLibrary>, String> {
+    // Swift resolves relative header paths and MinGW parses drive letters using Win32 syntax.
+    #[cfg(windows)]
+    let (app, root) = (c::msvc_path(app), c::msvc_path(root));
+    #[cfg(windows)]
+    let (app, root) = (app.as_path(), root.as_path());
     let langs = crate::detect_all_for(app, Host::Hostless)?;
     if langs.is_empty() {
         return Err(format!("no compiled app code file in {}", app.display()));
@@ -43,9 +48,6 @@ pub fn build_host_libraries(
 
     let mut results = Vec::with_capacity(langs.len());
     for (lang, source) in langs {
-        if lang == Language::Swift && !cfg!(target_os = "macos") {
-            return Err("exact test can build app.swift only on macOS.".into());
-        }
         let source_canon = source.canonicalize().unwrap_or(source);
         let cache_dir = work.join("host-test").join(lang.id());
         let stamp_path = cache_dir.join("stamp.txt");
@@ -104,12 +106,6 @@ pub fn build_host_libraries(
                     "app.kt requires compiled Contract plans for exact.types.".to_owned()
                 })?;
                 Some(kotlin::kotlin_types_source(&app_canon, plans)?)
-            }
-            Language::Alien => {
-                let plans = plans.ok_or_else(|| {
-                    "app.aln requires compiled Contract plans for exact_types.aln.".to_owned()
-                })?;
-                Some(alien::alien_types_source(&app_canon, plans)?)
             }
         };
 
@@ -189,6 +185,9 @@ pub fn build_host_libraries(
         })?;
         fs::rename(&tmp_lib, &cached_lib)
             .map_err(|e| format!("rename {}: {e}", cached_lib.display()))?;
+        if lang == Language::Swift && !cfg!(target_os = "macos") {
+            crate::swift_desktop::stage_swift_desktop_runtime(&target, &cached_lib, &[])?;
+        }
 
         if let Ok(entries) = fs::read_dir(&cache_dir) {
             for entry in entries.flatten() {
@@ -256,22 +255,6 @@ fn compute_stamp(
     } else if lang == Language::Blood {
         let cfg = code_config::load(app, "blood", target)?;
         content.extend(cfg.watch);
-    } else if lang == Language::Alien {
-        let cfg = code_config::load(app, "alien", target)?;
-        content.extend(cfg.watch);
-        if let Ok(entries) = fs::read_dir(app) {
-            let mut siblings: Vec<PathBuf> = entries
-                .flatten()
-                .map(|e| e.path())
-                .filter(|p| {
-                    p.is_file()
-                        && p.extension().and_then(|s| s.to_str()) == Some("aln")
-                        && p.file_name().and_then(|s| s.to_str()) != Some("app.aln")
-                })
-                .collect();
-            siblings.sort();
-            content.extend(siblings);
-        }
     } else if lang == Language::Kotlin {
         let cfg = crate::kotlin_maven::load_kotlin_config(app, target)?;
         content.extend(crate::kotlin::collect_kotlin_sources(app, source, &cfg)?);
@@ -323,28 +306,6 @@ fn compute_stamp(
             }
         }
     }
-    if lang == Language::Alien {
-        for hdr in [
-            "app-library/alien/exact_alien_bridge.h",
-            "app-library/alien/exact_abi.aln",
-            "app-library/alien/exact_plat_native.aln",
-            "app-library/alien/exact_plat_wasm.aln",
-            "app-library/alien/exact_pv.aln",
-            "app-library/alien/exact_slab.aln",
-            "app-library/alien/exact_json.aln",
-            "app-library/alien/exact_app.aln",
-            "app-library/alien/exact_rt.aln",
-            "app-library/alien/exact_net.aln",
-            "app-library/alien/exact_svc.aln",
-            "app-library/alien/exact_step.aln",
-            "app-library/alien/exact_turn.aln",
-        ] {
-            let p = root.join(hdr);
-            if p.is_file() {
-                meta.push(p);
-            }
-        }
-    }
     if lang == Language::Laser {
         for hdr in [
             "app-library/laser/exact_app.lsr",
@@ -373,6 +334,9 @@ fn compute_stamp(
         }
     }
     if lang == Language::Swift {
+        if cfg!(any(target_os = "linux", target_os = "windows")) {
+            meta.push(root.join("app-library/build/src/swift_desktop.rs"));
+        }
         if let Ok(sdk_files) =
             crate::collect_ext(&root.join("app-library/swift/Sources/ExactApp"), "swift")
         {
@@ -383,14 +347,20 @@ fn compute_stamp(
         for sub in [
             "app-library/kotlin/src/common",
             "app-library/kotlin/src/jvm",
+            "app-library/kotlin/src/native",
         ] {
             if let Ok(sdk_files) = crate::collect_ext(&root.join(sub), "kt") {
                 meta.extend(sdk_files);
             }
         }
-        let shim = root.join("app-library/kotlin/shim/exact_kotlin_app.c");
-        if shim.is_file() {
-            meta.push(shim);
+        for shim_rel in [
+            "app-library/kotlin/shim/exact_kotlin_app.c",
+            "app-library/kotlin/shim/exact_kotlin_native.c",
+        ] {
+            let shim = root.join(shim_rel);
+            if shim.is_file() {
+                meta.push(shim);
+            }
         }
     }
     let meta_refs: Vec<&Path> = meta.iter().map(PathBuf::as_path).collect();
