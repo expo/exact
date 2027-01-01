@@ -611,6 +611,12 @@ binary knows which functions the compiled code supplies. It checks the
 remaining exports before selection. Use the bundled bootstrap, which can
 differ from the source file.
 
+```sh
+exact push --check --ios-build "$record_sha256:App.app/App" \
+  --bootstrap App.app/delivery.json --recovery prior/update.json \
+  --candidate next/manifest.json --json
+```
+
 The check reads each plan in the manifest: `hello.plan`, or `origin.plan`
 for an app with an origin collection. If a manifest has both, `app.ibc`
 must supply the functions of both. The check refuses any other `.plan`
@@ -624,12 +630,6 @@ earlier release. Its unused functions do no harm. With `--ios-build`, the
 check refuses a manifest without the file when the record says that the
 build loads TypeScript. Older records do not say it, and a check without
 `--ios-build` cannot know it.
-
-```sh
-exact push --check --ios-build "$record_sha256:App.app/App" \
-  --bootstrap App.app/delivery.json --recovery prior/update.json \
-  --candidate next/manifest.json --json
-```
 
 Run the check for each installed build. When the recorded keys match,
 `result.ios_expressions.status` reads `checked` and `result.ios_styles.status`
@@ -672,6 +672,7 @@ it. For any other such reader the check still passes, and the text says
 that the record is too old to tell. `ios_styles.unrecorded` lists each
 element, property and offset. Test the update on that build, or make the
 build again with this version of Exact and check against the new record.
+
 Dynamic world products and separate Canvas archives have no fixed record.
 A build with [`"expressions": "any"`](#let-updates-use-new-expressions)
 records the instructions and functions of its evaluator and the kinds of
