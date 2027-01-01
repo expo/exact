@@ -1,6 +1,11 @@
 use super::*;
 use exact_apple_stamp::drag_files::needs_drag_reads;
+use exact_core_link::StyleReader;
 use sha2::{Digest, Sha256};
+
+#[path = "delivery_mac.rs"]
+mod mac;
+pub use mac::*;
 
 pub const EXPRESSION_RECORD: &str = "linked-expressions.json";
 
@@ -12,6 +17,9 @@ pub struct LinkedValues {
     #[serde(default)]
     pub native_controls: bool,
     pub styles: Vec<String>,
+    /// The names of the style readers that the recording linker knew. Older records omit them.
+    #[serde(default)]
+    pub readers: Vec<String>,
     /// A fixed evaluator records these beside its bodies. Older records omit the list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kinds: Option<Vec<String>>,
@@ -50,7 +58,7 @@ impl LinkedValues {
         if any_expression.is_some() {
             styles.insert(length_reader_key());
         }
-        each_style(plan, |_, key| {
+        each_style(plan, |_, key, _| {
             styles.insert(key);
         })?;
         Ok(Self {
@@ -62,6 +70,7 @@ impl LinkedValues {
                 None
             },
             styles: styles.into_iter().collect(),
+            readers: StyleReader::NAMES.iter().map(|&name| name.into()).collect(),
             any_expression,
         })
     }
@@ -88,6 +97,19 @@ impl LinkedValues {
         expression_instructions(body)
             .all(|name| name.is_some_and(|name| instructions.binary_search(&name).is_ok()))
     }
+
+    fn has_style(&self, key: &str, reader: Option<StyleReader>) -> bool {
+        // An evaluator that takes any expression links the guard calls.
+        (reader == Some(StyleReader::GuardCalls) && self.any_expression.is_some())
+            || (self.styles)
+                .binary_search_by(|own| own.as_str().cmp(key))
+                .is_ok()
+    }
+
+    /// Whether the record can tell if the build has this reader.
+    fn names(&self, reader: Option<StyleReader>) -> bool {
+        reader.is_none_or(|reader| self.readers.iter().any(|name| name == reader.name()))
+    }
 }
 
 /// The same wire names identify a candidate's instructions on both Apple hosts.
@@ -105,18 +127,15 @@ pub fn expression_instructions(body: &[u8]) -> impl Iterator<Item = Option<Strin
 }
 
 fn length_reader_key() -> String {
-    format!(
-        "{:x}",
-        Sha256::digest(exact_core_plan::update_lengths::READER)
-    )
+    digest(exact_core_plan::update_lengths::READER)
 }
 
 fn each_style(
     plan: &exact_plan::Plan,
-    mut visit: impl FnMut(exact_plan::BindingsId, String),
+    mut visit: impl FnMut(exact_plan::BindingsId, String, Option<StyleReader>),
 ) -> std::result::Result<(), String> {
-    exact_core_link::each_uikit_style(plan, &mut |id, key| {
-        visit(id, format!("{:x}", Sha256::digest(key.as_bytes())));
+    exact_core_link::each_uikit_style(plan, &mut |id, key, reader| {
+        visit(id, digest(key), reader);
     })
 }
 
@@ -128,7 +147,22 @@ pub struct BuildRecord<L = LinkedValues> {
     pub target: String,
     pub executable_sha256: String,
     pub bootstrap_sha256: Option<String>,
+    /// Whether the build opens `app.ibc` of every update. Older records omit it.
+    #[serde(default)]
+    pub reads_script: bool,
+    /// Whether the installed carrier can bind `exact:http`. Older records omit this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_http: Option<bool>,
     pub links: L,
+}
+
+/// What a build record says of the style values and readers that a plan needs.
+#[derive(Default)]
+pub struct StyleGaps {
+    /// The build has no code for these.
+    pub missing: Vec<exact_plan::BindingsId>,
+    /// The record is from before their readers had names.
+    pub unrecorded: Vec<exact_plan::BindingsId>,
 }
 
 impl<L> BuildRecord<L> {
@@ -139,6 +173,8 @@ impl<L> BuildRecord<L> {
             target: "ios-arm64".into(),
             executable_sha256: digest(executable),
             bootstrap_sha256: bootstrap.map(digest),
+            reads_script: false,
+            app_http: Some(false),
             links,
         }
     }
@@ -172,37 +208,41 @@ impl BuildRecord {
         mut missing: impl FnMut(&'static str, u32),
     ) -> std::result::Result<(), String> {
         use exact_core_plan::BindingKey;
-        self.each_missing_style_binding(plan, |id| {
+        for id in self.style_gaps(plan)?.missing {
             let row = plan.binding(id);
             missing(
                 row.style_id().map_or("style", |id| id.name()),
                 row.expr.offset,
             );
-        })
+        }
+        Ok(())
     }
 
-    /// Preserve the binding identity so a diagnostic can name its element.
-    pub fn each_missing_style_binding(
-        &self,
-        plan: &exact_plan::Plan,
-        mut missing: impl FnMut(exact_plan::BindingsId),
-    ) -> std::result::Result<(), String> {
-        let lengths = self
-            .links
-            .styles
-            .binary_search(&length_reader_key())
-            .is_ok();
-        let mut last = None;
-        each_style(plan, |id, key| {
-            if last != Some(id) && self.links.styles.binary_search(&key).is_err() {
-                last = Some(id);
-                let row = plan.binding(id);
-                if lengths && exact_core_link::reads_update_length(plan, &row) {
-                    return;
-                }
-                missing(id);
+    /// Keep the binding identity so a diagnostic can name its element.
+    pub fn style_gaps(&self, plan: &exact_plan::Plan) -> std::result::Result<StyleGaps, String> {
+        let links = &self.links;
+        let lengths = links.has_style(&length_reader_key(), None);
+        let mut gaps = std::collections::BTreeMap::new();
+        each_style(plan, |id, key, reader| {
+            if links.has_style(&key, reader)
+                || (reader.is_none()
+                    && lengths
+                    && exact_core_link::reads_update_length(plan, &plan.binding(id)))
+            {
+                return;
             }
-        })
+            // A known missing key wins over an unknown reader on the same binding.
+            *gaps.entry(id).or_insert(false) |= links.names(reader);
+        })?;
+        let mut out = StyleGaps::default();
+        for (id, missing) in gaps {
+            if missing {
+                out.missing.push(id);
+            } else {
+                out.unrecorded.push(id);
+            }
+        }
+        Ok(out)
     }
 
     /// The kinds in `plan` that the build has no code for.
@@ -281,6 +321,7 @@ pub(super) fn record_links(
     product: &Product,
     bootstrap: Option<&[u8]>,
     links: Option<&LinkedValues>,
+    hooks: &swift_hooks::SwiftHooks,
 ) -> Result<()> {
     let path = product.bundle.with_file_name(EXPRESSION_RECORD);
     let Some(links) = links else {
@@ -290,7 +331,11 @@ pub(super) fn record_links(
         return Ok(());
     };
     let executable = fs::read(&product.executable)?;
-    let record = BuildRecord::new(&executable, bootstrap, links);
+    let record = BuildRecord {
+        reads_script: hooks.checks_script(),
+        app_http: Some(hooks.ibex_http()),
+        ..BuildRecord::new(&executable, bootstrap, links)
+    };
     let dir = path.parent().unwrap();
     let temp = tempfile::NamedTempFile::new_in(dir)?;
     let mut writer = std::io::BufWriter::new(temp);
@@ -387,6 +432,7 @@ pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> 
         .chain(routes)
         .chain(exact_core_plan::confirms_leave(plan).then(|| CONFIRM_LEAVE.into()))
         .chain(selection::glass_availability(plan).then(|| GLASS_AVAILABILITY.to_owned()))
+        .chain(selection::button_symbols(plan).then(|| BUTTON_SYMBOLS.into()))
         .chain(selection::menu_pictures(plan).then(|| MENU_PICTURES.into()))
         .chain(screen)
         .chain((models != Ok(None)).then(|| WORLD_MODELS.into()))
@@ -448,6 +494,7 @@ pub fn font_table(table: &[u8]) -> String {
     format!("file:font-stacks.json#{:x}", Sha256::digest(table))
 }
 
+const BUTTON_SYMBOLS: &str = "host.ios.v1.button_symbols";
 const MENU_PICTURES: &str = "host.ios.v1.menu_pictures";
 const SHARE_TEMPLATE: &str = "host.ios.v1.share_template";
 const SHARE_FILES: &str = "host.ios.v1.share_files";
@@ -560,14 +607,59 @@ fn source_needs(
 
 /// The signed manifest must name the store so that the installed app can check its links
 /// before loading the code. A publisher can omit this name even from a valid manifest.
+/// `linked` is the plan of a release that brought no `app.ibc`. The code in that app, such as the
+/// Rust crate of `rust.module.package`, answers the sources that this plan calls.
 pub fn check_ios_bytecode(
     manifest: &exact_delivery::BundleManifest,
-    bytes: &[u8],
+    plan: Option<&exact_plan::Plan>,
+    bytes: Option<&[u8]>,
+    linked: Option<&exact_plan::Plan>,
 ) -> std::result::Result<(), String> {
+    // Only the installed app knows which sources its compiled code answers.
+    let script_plan = plan.filter(|_| {
+        !manifest
+            .linked_capabilities
+            .iter()
+            .any(|key| key.starts_with(exact_delivery::IOS_APP_CODE))
+    });
+    let Some(bytes) = bytes else {
+        let answered: Vec<_> = linked
+            .into_iter()
+            .flat_map(exact_core_plan::app_source_names)
+            .collect();
+        if let Some(name) = script_plan
+            .into_iter()
+            .flat_map(exact_core_plan::app_source_names)
+            .find(|name| !answered.contains(name))
+        {
+            return Err(format!(
+                "The update plan calls `{name}` but the manifest omits app.ibc. Compile app.ts with the plan and include app.ibc in the update."
+            ));
+        }
+        return Ok(());
+    };
     let grants = exact_js_ibex::secret_grants(bytes)
         .map_err(|e| format!("Cannot verify app.ibc ({e:?}). Recompile the app's TypeScript."))?;
     if !grants.is_empty() && !manifest.linked_capabilities.contains(SECRET_STORE) {
         return Err(format!("app.ibc needs exact:secrets. Ship a binary with the Keychain store and copy {SECRET_STORE} from its delivery.json into the update."));
+    }
+    if let Some(plan) = script_plan {
+        use exact_js_ibex::IbexAppCarrier;
+        // With a pinned build the record check has already admitted the HTTP grant.
+        let loaded = match (
+            super::app_http(Some(bytes)),
+            manifest.linked_capabilities.contains(SECRET_STORE),
+        ) {
+            (true, true) => IbexAppCarrier::verify_sending_and_keeping(plan, bytes, &[]),
+            (true, false) => IbexAppCarrier::verify_sending(plan, bytes, &[]),
+            (false, true) => IbexAppCarrier::verify_keeping(plan, bytes, &[]),
+            (false, false) => IbexAppCarrier::verify_plan_exports(plan, bytes),
+        };
+        loaded.map_err(|why| {
+            format!(
+                "Cannot load app.ibc for the update plan. {why}. Recompile app.ts with the plan."
+            )
+        })?;
     }
     Ok(())
 }
@@ -681,6 +773,9 @@ pub fn check_ios_update(
         Some(name) if name.starts_with(CONTROL) => Err(format!(
             "plan.kind-unlinked: {} needs a native control absent from the recovery release. Ship a new binary. {COPY}", &name[CONTROL.len()..]
         )),
+        Some(name) if name == BUTTON_SYMBOLS => Err(format!(
+            "The update puts an image or a `progress` spinner inside a button. Ship a binary with the button symbol reader. {COPY}"
+        )),
         Some(name) if name == GLASS_AVAILABILITY => Err(format!(
             "The update reads liquidGlassAvailable. Ship a binary that reads this field from exactViewport(). {COPY}"
         )),
@@ -704,86 +799,12 @@ pub fn check_ios_update(
     }
 }
 
-/// Records the Mac host features a build linked in its bundled `delivery.json`, bound to the
-/// `plan.bin` and `vectors.bin` it ships. The installed app and the signer refuse an update
-/// whose list names a feature the installed executable lacks (LLP 1172.014 E2).
-pub fn record_mac_host<'a>(
-    bootstrap: &[u8],
-    linked: impl IntoIterator<Item = &'a str>,
-    bundle: &Path,
-    (source, plan): (&exact_plan::Plan, &[u8]),
-    vectors: &[u8],
-) -> Result<Vec<u8>> {
-    use exact_delivery::{DeliveryBootstrap, FEATURE_HOSTS, MAC_HOST, VECTORS};
-    let mut cfg: DeliveryBootstrap = serde_json::from_slice(bootstrap)?;
-    let caps = &mut cfg.linked_capabilities;
-    if caps.iter().any(|cap| cap.starts_with("host.macos.")) {
-        return Err("delivery.json cannot declare host.macos capabilities; the Mac build records the features it links".into());
-    }
-    caps.insert(MAC_HOST.into());
-    file_grants(caps, MAC_HOST, bundle, source)?;
-    caps.extend(linked.into_iter().map(|name| format!("{MAC_HOST}.{name}")));
-    let [host, _] = &FEATURE_HOSTS;
-    if caps.contains(exact_delivery::MAC_ORIGIN) {
-        if caps.contains("host.macos.v1.core.ibex_carrier") {
-            caps.insert(mac_plan_binding(
-                "app.ibc",
-                &fs::read(bundle.join("app.ibc"))?,
-            ));
-        }
-        let opened = crate::selection::open_collection(plan)?;
-        let layout = exact_engine_origin::installation_layout(&opened)?;
-        let clock = exact_engine_origin::ClockEntries::for_plan(&opened).bits();
-        let stamps = exact_engine_origin::notebook_write_stamps(&opened);
-        caps.insert(format!(
-            "{MAC_HOST}.collection#{}",
-            digest(format!("{layout} {clock} {stamps}"))
-        ));
-    }
-    let files = [
-        (exact_delivery::mac_plan_name(caps), plan),
-        (VECTORS, vectors),
-    ];
-    caps.extend(
-        host.plan_files(
-            &files
-                .map(|(name, bytes)| (name.to_owned(), blob(bytes)))
-                .into(),
-        ),
-    );
-    let bytes = serde_json::to_vec(&cfg).map_err(|e| format!("serialize delivery.json: {e}"))?;
-    DeliveryBootstrap::parse_and_validate(&bytes)
-        .map_err(|e| format!("generated delivery.json: {e}"))?;
-    Ok(bytes)
-}
-
 pub(crate) fn check_ios(
     plan: &exact_plan::Plan,
     linked: impl FnOnce() -> Result<bool>,
 ) -> Option<(&'static str, String)> {
     let (key, missing) = exact_apple_stamp::classify::unlinked_delivery(plan)?;
     check_request(plan, key, missing, linked)
-}
-
-pub use exact_delivery::{mac_plan_binding, mac_plan_name};
-
-pub fn check_mac(
-    plan: &exact_plan::Plan,
-    app_dir: &Path,
-    standalone: bool,
-) -> Option<(&'static str, String)> {
-    let (key, missing) = if exact_core_plan::calls_command(plan, exact_core_plan::MAC_RELAUNCH) {
-        ("command.relaunch", "To use relaunch() on macOS, add a signed delivery.json beside app.contract and build a standalone app.")
-    } else if let Some(key) = exact_core_plan::delivery_check_key(plan) {
-        (key, "To use deliveryCheck() or checkStatus on macOS, add a signed delivery.json beside app.contract and build a standalone app.")
-    } else {
-        return configured(app_dir)
-            .err()
-            .map(|error| ("delivery.json", error.to_string()));
-    };
-    check_request(plan, key, missing, || {
-        configured(app_dir).map(|enabled| standalone && enabled)
-    })
 }
 
 fn check_request(
@@ -946,18 +967,17 @@ pub fn record(
 /// adds only its own code and replaces nothing the app links (P9).
 pub(super) fn link(
     args: &mut Vec<String>,
-    delivery: bool,
+    hooks: Option<&swift_hooks::SwiftHooks>,
     simulator: bool,
     refusals: bool,
 ) -> Result<()> {
-    if delivery {
+    if let Some(hooks) = hooks {
         let (cargo, flags) = archive_variant(
             catalogue::target(simulator),
             "delivery",
             None,
             false,
-            refusals,
-            false,
+            Stage::of(hooks, refusals),
         )?;
         let archive = core_product::run_archive(cargo, &flags, "exact_apple_delivery")?;
         args.push(archive.display().to_string());
@@ -966,14 +986,19 @@ pub(super) fn link(
 }
 
 /// Build the same delivery runtime on a non-UIKit Apple target.
-pub fn target_archive(plan: &CoreArchivePlan) -> Result<PathBuf> {
+pub fn target_archive(plan: &CoreArchivePlan, script: bool, vectors: bool) -> Result<PathBuf> {
     let (cargo, flags) = archive_variant(
         &plan.target,
         "delivery",
         None,
         plan.development,
-        plan.update_refusals,
-        plan.piece == "origin",
+        Stage {
+            refusals: plan.update_refusals,
+            origin: false,
+            mac_collection: plan.piece == "origin",
+            script,
+            vectors,
+        },
     )?;
     core_product::run_archive(cargo, &flags, "exact_apple_delivery")
 }
@@ -1050,7 +1075,30 @@ pub(super) fn archive_command(
     account: Option<AccountArchive<'_>>,
     development: bool,
 ) -> Result<(std::process::Command, Vec<String>)> {
-    archive_variant(target, unit, account, development, false, false)
+    archive_variant(target, unit, account, development, Stage::default())
+}
+
+#[derive(Default)]
+struct Stage {
+    refusals: bool,
+    /// The app opens `origin.plan`.
+    origin: bool,
+    /// The same on macOS, whose manifest also names the collection.
+    mac_collection: bool,
+    script: bool,
+    vectors: bool,
+}
+
+impl Stage {
+    fn of(hooks: &swift_hooks::SwiftHooks, refusals: bool) -> Self {
+        Self {
+            refusals,
+            origin: hooks.delivery != swift_hooks::DeliveryHooks::View,
+            mac_collection: false,
+            script: hooks.checks_script(),
+            vectors: hooks.vectors,
+        }
+    }
 }
 
 fn archive_variant(
@@ -1058,22 +1106,27 @@ fn archive_variant(
     unit: &str,
     account: Option<AccountArchive<'_>>,
     development: bool,
-    refusals: bool,
-    mac_collection: bool,
+    stage: Stage,
 ) -> Result<(std::process::Command, Vec<String>)> {
     let root = root();
     let package = format!("exact-apple-{unit}");
     let kept = unit == "development" || account.is_some_and(|a| a.archive.kept_mutations);
+    let http = account.is_some_and(|a| a.app_code && a.app_http);
+    let update_http = account.is_some_and(|a| a.update_script && a.origin.actor_http);
     let suffix: String = selected([
         (development, "-development"),
-        (mac_collection, "-collection"),
+        (stage.mac_collection, "-collection"),
         (kept, "-kept"),
         (
-            refusals || account.is_some_and(|a| a.archive.update_refusals),
+            stage.refusals || account.is_some_and(|a| a.archive.update_refusals),
             "-refusals",
         ),
+        (stage.script, "-script"),
+        (stage.origin, "-origin"),
+        (stage.vectors, "-vectors"),
         (account.is_some_and(|a| a.app_modules), "-app-modules"),
         (account.is_some_and(|a| a.update_script), "-update-script"),
+        (update_http, "-update-http"),
         (account.is_some_and(|a| a.link_moves), "-link-moves"),
         (account.is_some_and(|a| a.drag_results), "-drag-results"),
         (account.is_some_and(|a| a.press_detail), "-press-detail"),
@@ -1215,10 +1268,7 @@ fn archive_variant(
         (account.is_some_and(|a| a.native_measure), "-native-measure"),
         (account.is_some_and(|a| a.uniform), "-uniform"),
         (account.is_some_and(|a| a.app_code), "-app-code"),
-        (
-            account.is_some_and(|a| a.app_code && a.app_http),
-            "-app-http",
-        ),
+        (http, "-app-http"),
     ])
     .collect();
     // The account archive publishes the scene. Its array IDs must match Scene.swift.
@@ -1251,11 +1301,17 @@ fn archive_variant(
         .unwrap_or_else(|| root.join("target/skelios").join(&name));
     let directory = target_dir.to_str().ok_or("the archive path is not UTF-8")?;
     let mut args = rust_archive_in(target, directory, &package);
-    if mac_collection {
-        args.extend(strings(&["--features", "mac-collection"]));
-    }
-    if refusals {
-        args.extend(strings(&["--features", "refusals"]));
+    if unit == "delivery" {
+        args.push("--no-default-features".into());
+        for feature in selected([
+            (stage.refusals, "refusals"),
+            (stage.origin, "origin"),
+            (stage.mac_collection, "mac-collection"),
+            (stage.script, "script"),
+            (stage.vectors, "vectors"),
+        ]) {
+            args.extend(strings(&["--features", feature]));
+        }
     }
     let mut flags: Vec<_> = cfgs([
         (kept, "exact_kept_mutations"),
@@ -1319,6 +1375,8 @@ fn archive_variant(
             ),
             (account.archive.frame_counts, "exact_frame_counts"),
             (account.update_script, "exact_update_script"),
+            (account.update_script, "exact_update_collection"),
+            (update_http, "exact_update_http"),
             (app.account_secrets, "exact_app_secrets"),
             (account.archive.localized, "exact_localized"),
             (account.archive.text_language, "exact_text_language"),
@@ -1353,7 +1411,7 @@ fn archive_variant(
             (account.native_measure, "exact_native_measure"),
             (account.uniform, origin_product::TEXT),
             (account.app_code, "exact_app_library"),
-            (account.app_code && account.app_http, "exact_app_http"),
+            (http, "exact_app_http"),
         ]));
         if account.app_code {
             flags.extend(account.app_services.cfgs().flat_map(|name| ["--cfg", name]));
@@ -1389,7 +1447,7 @@ fn archive_variant(
 #[cfg(test)]
 #[allow(dead_code)]
 #[path = "../../../../delivery/tests/common/mod.rs"]
-mod signed;
+pub(super) mod signed;
 
 #[cfg(test)]
 #[path = "any_expression_tests.rs"]

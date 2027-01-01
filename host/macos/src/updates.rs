@@ -176,29 +176,10 @@ pub(super) fn emit_workspace_check(
     }
     if selected.origin {
         if selected.archive_plan.ibex_carrier {
-            header.push_str(
-                "bool exact_ibex_update_loads(const uint8_t *, size_t, uint8_t *, size_t);\n\
-                 bool exact_delivery_check_script(void *, uint64_t, const uint8_t *, size_t, bool (*)(const uint8_t *, size_t));\n",
-            );
+            header.push_str("bool exact_ibex_update_loads(const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);\n");
             swift.push_str(include_str!(
                 "../../../apple/delivery/swift/ScriptCheck.swift"
             ));
-            swift.push_str(
-                r#"
-func deliveryAdmitsScript(
-  _ host: UnsafeMutableRawPointer, _ sequence: UInt64, _ digest: UnsafeBufferPointer<UInt8>
-) -> Bool {
-  exact_delivery_check_script(host, sequence, digest.baseAddress, digest.count) { bytes, count in
-    guard let bytes else { return false }
-    let script = Data(
-      bytesNoCopy: UnsafeMutableRawPointer(mutating: bytes), count: count, deallocator: .none)
-    guard let reason = deliveryScriptRefusal(Data(), { script }) else { return true }
-    NSLog("ExactDelivery: %@", reason)
-    return false
-  }
-}
-"#,
-            );
         }
         header.push_str(
             "bool exact_origin_check_update(const uint8_t *, size_t, const uint8_t *, size_t);\n",
@@ -383,6 +364,14 @@ pub(super) fn emit(
     vectors: bool,
     origin: bool,
 ) {
+    if delivery {
+        use std::fmt::Write;
+        writeln!(
+            swift,
+            "private let deliveryStageFiles = (script: {ibex}, vectors: {vectors})"
+        )
+        .unwrap();
+    }
     if vectors {
         emit_vectors(swift, delivery);
     }
@@ -1007,6 +996,7 @@ fn a_mac_update_needs_the_departure_prompt_in_the_binary() {
 
 #[test]
 fn signed_mac_updates_refuse_every_style_gap_in_target_admission() {
+    use exact_core_plan::AdmissionSite;
     use exact_schema::StyleId;
 
     let config = crate::MacosAppConfig::defaults_for("Reader");
@@ -1026,8 +1016,10 @@ fn signed_mac_updates_refuse_every_style_gap_in_target_admission() {
             }
             refused += 1;
             let reason = evaluator_features(&selected, &wire, true).unwrap_err();
+            let site = AdmissionSite::Binding(exact_plan::BindingsId(index as u32));
+            let location = site.style_location(&wire).unwrap();
             assert!(
-                reason.contains(&id.name().replace('_', "-")) && reason.contains("View"),
+                location.starts_with("View element 0, ") && reason.contains(&location),
                 "{id:?}: {reason}"
             );
         }

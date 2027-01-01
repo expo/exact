@@ -628,60 +628,21 @@ fn host_clock() -> Option<u64> {
         .filter(|&secs| secs > 0)
 }
 
-/// Check the verified stage, including a plan reused from the blob store.
+/// Check a verified stage, including files reused from the blob store.
 /// The caller activates the same sequence and manifest only on success.
 ///
 /// # Safety
-/// The handle is exclusive, the digest is readable and the callback may
-/// borrow the plan only for the call. It must not reenter the host.
+/// The handle is exclusive and the digest readable. The callback may borrow
+/// the plan and script only for the call. It must not reenter the host.
 #[no_mangle]
-pub unsafe extern "C" fn exact_delivery_check_plan(
+pub unsafe extern "C" fn exact_delivery_check_stage(
     raw: *mut c_void,
     sequence: u64,
     manifest_hex: *const u8,
     manifest_len: usize,
-    accepts: extern "C" fn(*const u8, usize) -> bool,
-) -> bool {
-    let name = if cfg!(feature = "mac-collection") {
-        "origin.plan"
-    } else if cfg!(target_os = "macos") {
-        "plan.bin"
-    } else {
-        "hello.plan"
-    };
-    check_stage_asset(raw, sequence, manifest_hex, manifest_len, name, accepts)
-}
-
-/// Check the bytecode from the same verified stage as the collection envelope.
-///
-/// # Safety
-/// The same borrowing rules as `exact_delivery_check_plan` apply.
-#[cfg(feature = "mac-collection")]
-#[no_mangle]
-pub unsafe extern "C" fn exact_delivery_check_script(
-    raw: *mut c_void,
-    sequence: u64,
-    manifest_hex: *const u8,
-    manifest_len: usize,
-    accepts: extern "C" fn(*const u8, usize) -> bool,
-) -> bool {
-    check_stage_asset(
-        raw,
-        sequence,
-        manifest_hex,
-        manifest_len,
-        "app.ibc",
-        accepts,
-    )
-}
-
-unsafe fn check_stage_asset(
-    raw: *mut c_void,
-    sequence: u64,
-    manifest_hex: *const u8,
-    manifest_len: usize,
-    name: &str,
-    accepts: extern "C" fn(*const u8, usize) -> bool,
+    script: bool,
+    vectors: bool,
+    accepts: extern "C" fn(*const u8, usize, *const u8, usize) -> bool,
 ) -> bool {
     let Some(holder) = raw.cast::<AppleDeliveryHost>().as_mut() else {
         return false;
@@ -694,16 +655,44 @@ unsafe fn check_stage_asset(
     holder
         .perform(|session, _refusals| {
             let store = session.store();
-            let result = store.staged_asset(id, name).and_then(|plan| {
-                let bytes = plan.as_ref();
-                if accepts(bytes.as_ptr(), bytes.len()) {
-                    return Ok(());
+            let inspect = || {
+                let name = if cfg!(feature = "origin") {
+                    "origin.plan"
+                } else if cfg!(target_os = "macos") {
+                    "plan.bin"
+                } else {
+                    "hello.plan"
+                };
+                let plan = store.staged_asset(id, name)?;
+                if cfg!(feature = "vectors") && vectors {
+                    store.staged_asset(id, exact_delivery::VECTORS)?;
                 }
+                let code = (cfg!(feature = "script") && script)
+                    .then(|| store.staged_asset(id, "app.ibc"))
+                    .transpose()?;
+                let bytes = plan.as_ref();
+                let (ibc, len) = code.as_ref().map_or((std::ptr::null(), 0), |asset| {
+                    let bytes = asset.as_ref();
+                    (bytes.as_ptr(), bytes.len())
+                });
+                Ok(accepts(bytes.as_ptr(), bytes.len(), ibc, len))
+            };
+            // Only a missing manifest entry or a definite loader refusal makes
+            // this revision incompatible. A failed disk read can be retried.
+            let reject = |reason| {
                 store.reject_staged(id)?;
-                Err(exact_delivery::Error::Envelope(format!(
-                    "the installed app cannot open {name} of the update"
-                )))
-            });
+                Err(exact_delivery::Error::Envelope(reason))
+            };
+            let result = match inspect() {
+                Ok(true) => Ok(()),
+                Ok(false) => {
+                    reject("the installed app cannot open the update plan or its files".into())
+                }
+                Err(exact_delivery::Error::MissingAsset(name)) => reject(format!(
+                    "the installed app cannot open the update plan without {name}"
+                )),
+                Err(error) => Err(error),
+            };
             #[cfg(feature = "refusals")]
             if let Err(error) = &result {
                 _refusals.failed(session, exact_delivery::Refusal::new(error, sequence));
