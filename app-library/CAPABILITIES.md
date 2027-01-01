@@ -34,7 +34,8 @@ What app code beside `app.contract` can do across languages and hosts. TypeScrip
 | Data actor beside app code | Run a TypeScript dataActor in app.ts beside compiled app code, including direct exact:app calls and session-reset cleanup. | `none` | **Host support for dataActor:** dataActor is supported on hostless exact test, macOS, iOS, and the web; Linux offers it without compiled app code beside it; Android, Windows, and watchOS do not offer it. |
 | Build-time web rendering | Evaluate pure compiled app code sources natively for render=build and web.url_states pages while keeping impure sources live on render=client routes. | `none` | **Purity on build-time routes:** Build-time HTML rendering requires deterministic pure sources with no HTTP, clock, or cross-call state; impure sources run on render=client routes. |
 | Device packages and package events | Call every shipped device package operation and receive package events, several at once, through generated typed bindings. | `package grants declared in app.json` | **Browser user activation on the web:** Each package operation runs through the same host provider, permission checks, and target refusals as app.ts; native hosts run activation-declared operations whenever compiled code calls them, while the web requires browser transient user activation inside a press-started action. |
-| Platform handles on the main thread | Run a closure on the host main thread with borrowed OS handles (Activity/Application/JavaVM on Android, UIWindowScene/UIWindow/UIViewController on iOS, NSWindow on macOS, HWND on Windows, GtkWindow on Linux). | `none` | **Starting a process:** Desktop providers can start a child with their language’s process API and wait off the turn thread. A packaged app remains subject to its sandbox. Browser pages cannot launch a native process. **Closure-scoped lifetime:** Handles are borrowed strictly for the duration of the main-thread closure (enforced by Rust lifetimes and Swift ~Copyable, and documented for C) so a closed screen or destroyed Activity cannot dangle. **Native hosts only:** Web pages have no native UI handles and refuse exact_app::platform::main_thread at runtime with E_UNSUPPORTED. |
+| Start a desktop process | Start a child with the native language’s process API and wait off the turn thread. The Rust platform program in app-library/suite/platform checks its exit status. | `none` | **Process authority:** Native code has the app’s OS permissions. The installed process module checks process.run before starting a command for a Contract caller. A browser page cannot launch a desktop program. |
+| Platform handles on the main thread | Run a closure on the host main thread with borrowed OS handles (Activity/Application/JavaVM on Android, UIWindowScene/UIWindow/UIViewController on iOS, NSWindow on macOS, HWND on Windows, GtkWindow on Linux). | `none` | **Closure-scoped lifetime:** Handles are borrowed strictly for the duration of the main-thread closure (enforced by Rust lifetimes and Swift ~Copyable, and documented for C) so a closed screen or destroyed Activity cannot dangle. **Native hosts only:** Web pages have no native UI handles and refuse exact_app::platform::main_thread at runtime with E_UNSUPPORTED. |
 | Streams to a screen | Answer a Contract resource from any thread using latest-value coalescing, lossless delivery, or a bounded Rust queue that drops the oldest pending sample, delivering tables without copying and bytes by borrowed handle into base64 string resources. | `none` | **Frame coalescing and backpressure:** Latest-value streams overwrite pending values without holding the producer back and commit on each host's display frame source while visible (with a coalesced fallback when hidden or windowless); every-value streams deliver immediately and hold the producer back at the bounded credit window until the screen drains each value. |
 | Wake and refresh owned resources | Request the host to re-run one or all Contract resources owned by the library, from any thread, on every host and the web. | `none` | **Owned sources only:** A library can refresh only resources whose source it exports, preventing cross-library interference. |
 
@@ -810,6 +811,66 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.swift` on watchOS (2026-12-31): watchOS device package dispatch for compiled app code is not wired yet.
 - `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
 - `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
+
+### Start a desktop process
+
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Refused | Refused | Refused | Refused | Gap (2027-01-01) | Refused | Refused | Refused |
+| Rust (`app.rs`) | Works | Works | Refused | Refused | Gap (2027-01-01) | Refused | Works | Works |
+| C (`app.c`) | Gap (2027-01-01) | Gap (2027-01-01) | Refused | Refused | Gap (2027-01-01) | Refused | Gap (2027-01-01) | Gap (2027-01-01) |
+| C++ (`app.cpp`) | Gap (2027-01-01) | Gap (2027-01-01) | Refused | Refused | Gap (2027-01-01) | Refused | Gap (2027-01-01) | Gap (2027-01-01) |
+| Zig (`app.zig`) | Gap (2027-01-01) | Gap (2027-01-01) | Refused | Refused | Gap (2027-01-01) | Refused | Gap (2027-01-01) | Gap (2027-01-01) |
+| Laser S (`app.lsr`) | Gap (2027-01-01) | Gap (2027-01-01) | Refused | Refused | Gap (2027-01-01) | Refused | Gap (2027-01-01) | Gap (2027-01-01) |
+| Blood (`app.blood`) | Gap (2027-01-01) | Gap (2027-01-01) | Refused | Refused | Gap (2027-01-01) | Refused | Gap (2027-01-01) | Gap (2027-01-01) |
+| Swift (`app.swift`) | Gap (2027-01-01) | Gap (2027-01-01) | Refused | Refused | Gap (2027-01-01) | Refused | Gap (2027-01-01) | Gap (2027-01-01) |
+| Kotlin (`app.kt`) | Gap (2027-01-01) | Gap (2027-01-01) | Refused | Refused | Gap (2027-01-01) | Refused | Gap (2027-01-01) | Gap (2027-01-01) |
+| Alien (`app.aln`) | Gap (2027-01-01) | Gap (2027-01-01) | Refused | Refused | Gap (2027-01-01) | Refused | Gap (2027-01-01) | Gap (2027-01-01) |
+
+**Gaps**
+
+- `app.ts` on Android (2027-01-01): Launching a packaged executable under Android app permissions has no suite check.
+- `app.rs` on Android (2027-01-01): Launching a packaged executable under Android app permissions has no suite check.
+- `app.c` on exact test (2027-01-01): The suite has no child exit status check for this language on this host.
+- `app.c` on macOS (2027-01-01): The suite has no child exit status check for this language on this host.
+- `app.c` on Android (2027-01-01): Launching a packaged executable under Android app permissions has no suite check.
+- `app.c` on Linux (2027-01-01): The suite has no child exit status check for this language on this host.
+- `app.c` on Windows (2027-01-01): The suite has no child exit status check for this language on this host.
+- `app.cpp` on exact test (2027-01-01): The suite has no child exit status check for this language on this host.
+- `app.cpp` on macOS (2027-01-01): The suite has no child exit status check for this language on this host.
+- `app.cpp` on Android (2027-01-01): Launching a packaged executable under Android app permissions has no suite check.
+- `app.cpp` on Linux (2027-01-01): The suite has no child exit status check for this language on this host.
+- `app.cpp` on Windows (2027-01-01): The suite has no child exit status check for this language on this host.
+- `app.zig` on exact test (2027-01-01): The suite has no child exit status check for this language on this host.
+- `app.zig` on macOS (2027-01-01): The suite has no child exit status check for this language on this host.
+- `app.zig` on Android (2027-01-01): Launching a packaged executable under Android app permissions has no suite check.
+- `app.zig` on Linux (2027-01-01): The suite has no child exit status check for this language on this host.
+- `app.zig` on Windows (2027-01-01): The suite has no child exit status check for this language on this host.
+- `app.lsr` on exact test (2027-01-01): The suite has no child exit status check for this language on this host.
+- `app.lsr` on macOS (2027-01-01): The suite has no child exit status check for this language on this host.
+- `app.lsr` on Android (2027-01-01): Launching a packaged executable under Android app permissions has no suite check.
+- `app.lsr` on Linux (2027-01-01): The suite has no child exit status check for this language on this host.
+- `app.lsr` on Windows (2027-01-01): The suite has no child exit status check for this language on this host.
+- `app.blood` on exact test (2027-01-01): The suite has no child exit status check for this language on this host.
+- `app.blood` on macOS (2027-01-01): The suite has no child exit status check for this language on this host.
+- `app.blood` on Android (2027-01-01): Launching a packaged executable under Android app permissions has no suite check.
+- `app.blood` on Linux (2027-01-01): The suite has no child exit status check for this language on this host.
+- `app.blood` on Windows (2027-01-01): The suite has no child exit status check for this language on this host.
+- `app.swift` on exact test (2027-01-01): The suite has no child exit status check for this language on this host.
+- `app.swift` on macOS (2027-01-01): The suite has no child exit status check for this language on this host.
+- `app.swift` on Android (2027-01-01): Launching a packaged executable under Android app permissions has no suite check.
+- `app.swift` on Linux (2027-01-01): The suite has no child exit status check for this language on this host.
+- `app.swift` on Windows (2027-01-01): The suite has no child exit status check for this language on this host.
+- `app.kt` on exact test (2027-01-01): The suite has no child exit status check for this language on this host.
+- `app.kt` on macOS (2027-01-01): The suite has no child exit status check for this language on this host.
+- `app.kt` on Android (2027-01-01): Launching a packaged executable under Android app permissions has no suite check.
+- `app.kt` on Linux (2027-01-01): The suite has no child exit status check for this language on this host.
+- `app.kt` on Windows (2027-01-01): The suite has no child exit status check for this language on this host.
+- `app.aln` on exact test (2027-01-01): The suite has no child exit status check for this language on this host.
+- `app.aln` on macOS (2027-01-01): The suite has no child exit status check for this language on this host.
+- `app.aln` on Android (2027-01-01): Launching a packaged executable under Android app permissions has no suite check.
+- `app.aln` on Linux (2027-01-01): The suite has no child exit status check for this language on this host.
+- `app.aln` on Windows (2027-01-01): The suite has no child exit status check for this language on this host.
 
 ### Platform handles on the main thread
 
