@@ -256,6 +256,27 @@ fn the_editor_gets_the_first_hint_that_fits() {
     }
 }
 
+/// A field leaves eight pixels on each side of its text, so a padding of eight changes no choice.
+#[test]
+fn a_hint_gets_the_room_that_the_painter_gives_it() {
+    let chosen = |padding: &str| {
+        let source = format!("component App:\n  state note = \"\"\n  view:\n    column align-items=\"stretch\":\n      input bind=note aria-label=\"Note\" testId=\"note\" placeholder=[\"Find books\", \"Find\"]{padding}\n");
+        let mut window = Window::open(&source);
+        let node = window.node("note");
+        let widths = 50..160;
+        let hints = widths.map(|width| {
+            window.send(Input::Resize((width, 200), 96));
+            window.send(Input::Expose);
+            let meta = window.display.host.companion().node(node).unwrap();
+            meta.placeholder.clone().unwrap()
+        });
+        hints.collect::<Vec<_>>()
+    };
+    let hints = chosen("");
+    assert_eq!((&*hints[0], &*hints[109]), ("Find", "Find books"));
+    assert_eq!(hints, chosen(" padding=\"4px 8px\""));
+}
+
 #[test]
 fn the_editor_gets_the_size_of_the_hint_beside_its_own() {
     let folder = tempfile::tempdir().unwrap();

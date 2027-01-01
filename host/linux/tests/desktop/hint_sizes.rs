@@ -284,19 +284,43 @@ fn an_entry_shows_the_first_hint_that_gtk_does_not_cut() {
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
 fn an_entry_chooses_its_hint_again_when_the_theme_font_grows() {
+    // GTK keeps the hint while the field has a text.
+    for text in ["", "typed"] {
+        let field = format!("      input value=\"{text}\" placeholder=[\"Search by title\", \"Find\"] aria-label=\"Note\" testId=\"field\" width=140\n");
+        let (_folder, shown) = show(&field);
+        composition::wait_for_editor_frame(&shown.state.window);
+        let widget = shown.widget("field");
+        let entry = widget.downcast_ref::<Entry>().unwrap();
+        assert_eq!(entry.text(), text);
+        let says = |hint: &str| entry.placeholder_text().as_deref() == Some(hint);
+        assert!(says("Search by title"));
+        let settings = entry.settings();
+        let font = settings.gtk_font_name();
+        settings.set_gtk_font_name(Some("Sans 20"));
+        let grown = says("Find");
+        settings.set_gtk_font_name(font.as_deref());
+        assert!(grown && says("Search by title"), "{text}");
+    }
+}
+
+/// The entry's attributes hold its language, and GTK draws the hint with them.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn an_entry_measures_its_hint_with_its_attributes() {
     let field = "      input bind=note placeholder=[\"Search by title\", \"Find\"] aria-label=\"Note\" testId=\"field\" width=140\n";
     let (_folder, shown) = show(field);
-    composition::wait_for_editor_frame(&shown.state.window);
     let widget = shown.widget("field");
     let entry = widget.downcast_ref::<Entry>().unwrap();
-    let says = |hint: &str| entry.placeholder_text().as_deref() == Some(hint);
-    assert!(says("Search by title"));
+    assert_eq!(entry.placeholder_text().as_deref(), Some("Search by title"));
+    let attrs = pango::AttrList::new();
+    attrs.insert(pango::AttrInt::new_letter_spacing(10 * pango::SCALE));
+    entry.set_attributes(&attrs);
     let settings = entry.settings();
     let font = settings.gtk_font_name();
-    settings.set_gtk_font_name(Some("Sans 20"));
-    let grown = says("Find");
+    settings.set_gtk_font_name(Some("Sans 9"));
+    let hint = entry.placeholder_text();
     settings.set_gtk_font_name(font.as_deref());
-    assert!(grown && says("Search by title"));
+    assert_eq!(hint.as_deref(), Some("Find"));
 }
 
 #[gtk4::test]

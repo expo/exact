@@ -173,11 +173,13 @@ impl Choices {
         let edges = [style.padding(), style.border()];
         let sides: i32 = edges.iter().map(|e| i32::from(e.left() + e.right())).sum();
         let layout = field.create_pango_layout(None);
+        // The field's language, which GTK also gives the hint.
+        let attrs = field.attributes().and_then(|attrs| attrs.copy());
+        let attrs = attrs.unwrap_or_default();
         if let Some(size) = self.size {
-            let attrs = pango::AttrList::new();
             attrs.insert(pixels(size));
-            layout.set_attributes(Some(&attrs));
         }
+        layout.set_attributes(Some(&attrs));
         let fits = |hint: &&str| {
             layout.set_text(hint);
             layout.pixel_size().0 <= self.width - sides

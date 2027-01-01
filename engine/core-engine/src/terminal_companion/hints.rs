@@ -3,9 +3,6 @@ use super::*;
 use exact_core::layout_seam::TextRequest;
 use exact_core_plan::native_tables::{placeholder_choices, placeholder_size};
 
-/// The room beside the text of a field without a padding. A painted field leaves 8 pixels on each
-/// side, and the editor of Windows 10.
-const MARGINS: f32 = if cfg!(windows) { 2. * 10. } else { 2. * 8. };
 /// `white-space: pre`, in which a field of one line is painted.
 const PRE: u8 = 2;
 
@@ -32,7 +29,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let (Some(style), Some(layout)) = (style, row.layout) else {
             return Some(last.into());
         };
-        let room = width - insets.map_or(MARGINS, |[_, right, _, left]| left + right);
+        // A painted field without a padding leaves 8 pixels on each side. A Windows editor that
+        // draws the whole field leaves 10.
+        let edge = if cfg!(windows) && !self.admitted.links().windows_forms() {
+            10.
+        } else {
+            8.
+        };
+        let room = width - insets.map_or(2. * edge, |[_, right, _, left]| left + right);
         let face = layout.text;
         let size = placeholder_size(&data).map_or_else(|| face.size(layout.font_size), f32::from);
         let measure = self.host.text_measure();
