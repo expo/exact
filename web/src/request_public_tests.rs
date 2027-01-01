@@ -452,7 +452,7 @@ fn preparation_refuses_what_app_ts_does_not_answer_with_one_value() {
 fn preparation_refuses_a_function_that_can_return_an_iterator() {
     let manifest = r#"{"name":"Stream","app":{"id":"dev.exact.web.stream","name":"Stream"},"packages":["local/link"]}"#;
     let live = edit(&[("render=build", "render=client")]);
-    let answer = |lookup: &str| {
+    let answer = |manifest: &str, lookup: &str| {
         let app = format!("import {{ titles }} from \"local/link\";\n{lookup}");
         let files = [
             ("app.ts", app.as_str()),
@@ -470,10 +470,17 @@ fn preparation_refuses_a_function_that_can_return_an_iterator() {
     let each = "for await (const title of titles())";
     let many =
         format!("export async function* lookup(id: string) {{ {each} yield {{ title }}; }}\n");
-    let error = answer(&many).unwrap_err();
-    assert!(error.contains("only a function of app.ts"), "{error}");
+
     let one = format!("export async function lookup(id: string): Promise<{{title: string}}> {{ {each} return {{ title }}; return {{ title: id }}; }}\n");
-    assert_eq!(answer(&one), Ok(()));
+    let owned = manifest.replacen('{', r#"{"modules":["app-sources"],"#, 1);
+    for (manifest, why) in [
+        (manifest, "only a function of app.ts"),
+        (&owned, "async iterator"),
+    ] {
+        let error = answer(manifest, &many).unwrap_err();
+        assert!(error.contains(why), "{error}");
+    }
+    assert_eq!(answer(manifest, &one), Ok(()));
 }
 
 #[test]
@@ -608,4 +615,106 @@ fn an_app_with_app_rs_or_modules_web_keeps_the_published_shell() {
         let why = page.refusal.unwrap();
         assert_eq!(why, "Serve the published shell for lookup()");
     }
+}
+
+fn seven(server: &Server) {
+    let page = ask(server, LIMITS, |ask| {
+        assert_eq!(ask.source, "lookup");
+        Ok(json!({ "title": "Seven" }))
+    });
+    assert_eq!((page.status, &page.refusal), (200, &None));
+    assert!(page.html.contains(">Seven</h1>"));
+    assert!(page.left_out.is_empty());
+}
+
+#[test]
+fn app_source_control() {
+    seven(&server(FIXTURE));
+}
+
+#[test]
+fn app_source_manifest_only() {
+    let server = prepared_with(OWNED, FIXTURE, &[("app.ts", APP)], &["lookup"]).unwrap();
+    seven(&server);
+}
+
+#[test]
+fn app_source_rust_export_in_the_same_bundle_is_not_public() {
+    let raw = contract::compile(FIXTURE).unwrap();
+    let mut plan = Plan::new(&raw);
+    plan.facts.app_module.owned_sources = true;
+    plan.facts.app_module.exports.insert("lookup".into());
+    plan.facts.modules.bundled_app_ts = true;
+    let public = BTreeSet::from(["lookup".into()]);
+    public::check(&plan, &public).unwrap();
+    plan.facts.modules.rust_sources = Box::new(["lookup".into()]);
+    assert!(public::check(&plan, &public)
+        .unwrap_err()
+        .contains("lookup()"));
+}
+
+fn notifications(gate: &str) -> String {
+    let read = format!("  resource status = notificationStatus() when {gate} as shape NotificationStatus else empty()\n  action again:");
+    let source = edit(&[("  action again:", &read)]);
+    let import = PACKAGE.lines().next().unwrap();
+    format!("{import}\n\n{source}")
+}
+
+#[test]
+fn app_source_other_package() {
+    let source = notifications("!open");
+    let server = prepared_with(PACKAGES, &source, &[("app.ts", APP)], &["lookup"]).unwrap();
+    seven(&server);
+}
+
+#[test]
+fn app_source_active_package_names_the_read_and_route() {
+    let prepare = |gate| {
+        prepared_with(
+            PACKAGES,
+            &notifications(gate),
+            &[("app.ts", APP)],
+            &["lookup"],
+        )
+    };
+    let why = prepare("open").err().unwrap();
+    assert!(
+        why.contains("notificationStatus()") && why.contains("detail"),
+        "{why}"
+    );
+
+    let server = prepare("route.params.id == \"8\"").unwrap();
+    seven(&server);
+    let page = render_public(&server, "/details/8", LIMITS, no_get, |_| {
+        panic!("unexpected call")
+    })
+    .unwrap();
+    assert!(page.html.is_empty());
+    let why = page.refusal.unwrap();
+    assert!(
+        why.contains("notificationStatus()")
+            && why.contains("/details/8")
+            && why.contains("package"),
+        "{why}"
+    );
+}
+
+#[test]
+fn app_source_private_gate_stays_in_the_browser() {
+    let source = notifications("!open")
+        .replace(
+            "  resource item",
+            "  resource hidden = privateFlag() as shape bool else empty()\n  resource item",
+        )
+        .replace("when open as shape Detail", "when !hidden as shape Detail");
+    let app = format!("{APP}export async function privateFlag() {{ return true; }}\n");
+    let server = prepared_with(PACKAGES, &source, &[("app.ts", &app)], &["lookup"]).unwrap();
+    let page = ask(&server, LIMITS, |_| {
+        panic!("a private gate reached the host")
+    });
+    assert_eq!((page.status, page.refusal), (200, None));
+    assert_eq!(
+        page.left_out,
+        BTreeSet::from(["hidden".into(), "item".into()])
+    );
 }

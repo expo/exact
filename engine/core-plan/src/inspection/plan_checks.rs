@@ -14,7 +14,14 @@ pub(super) fn support<const DATA: bool, const SELECT: u32, const DOCUMENT: bool>
     let control_host = controls().then_some(host);
     for (key, &n) in &a.used {
         // The page draws a dial's colours. Its value is a slot and a derive here.
-        if DOCUMENT && key == "table.dials" {
+        // The document graph evaluates package gates. The renderer refuses any
+        // package call that survives before dispatching the wave (LLP 1153.004 §8).
+        if DOCUMENT
+            && matches!(
+                key.as_str(),
+                "table.dials" | "resource.modules" | "completion.modules"
+            )
+        {
             continue;
         }
         if (duplicate_layout && key == "style-binding.duplicate-computed")

@@ -25,7 +25,7 @@ pub(super) struct Asked {
     pub target: String,
     pub key: String,
     pub finite: bool,
-    source: String,
+    pub(super) source: String,
     args: Vec<Json>,
 }
 
@@ -161,5 +161,46 @@ pub(super) fn check(plan: &Plan, public: &BTreeSet<String>) -> Result<(), String
             ));
         }
     }
+    check_packages(plan)
+}
+
+/// The launch set retains the gate even for a source outside HTTP. A guard can
+/// redirect before the read, so leave guarded launches to the request engine.
+fn check_packages(plan: &Plan) -> Result<(), String> {
+    if plan.modules.is_empty() || !plan.route_guards.is_empty() {
+        return Ok(());
+    }
+    let set = exact_plan::launch_set::LaunchSet::<String>::derive(plan);
+    let gates: std::collections::BTreeMap<_, _> = set
+        .refused
+        .into_iter()
+        .filter_map(|(name, _, gate)| Some((name, gate?)))
+        .collect();
+    for resource in &plan.resources {
+        let source = plan.str(resource.source);
+        if plan.module_named(source).is_none()
+            || !resource.each.is_empty()
+            || resource.initial.len > 0
+        {
+            continue;
+        }
+        let name = plan.str(resource.name);
+        let Some(gate) = gates.get(name) else {
+            continue;
+        };
+        for route in &plan.routes {
+            let route_name = plan.str(route.name);
+            if route.render == exact_plan::RenderPolicy::Request
+                && crate::routes::requests::decide(gate, None, route_name).1
+                    == Some(Value::Bool(true))
+            {
+                return Err(package_refusal(source, route_name));
+            }
+        }
+    }
     Ok(())
+}
+
+pub(super) fn package_refusal(source: &str, route: &str) -> String {
+    format!("{route} needs {source}(). Only the browser can run this package operation. Serve the published shell for this route.")
 }

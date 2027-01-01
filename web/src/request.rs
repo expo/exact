@@ -455,7 +455,9 @@ fn needs_browser(
     plan.any_instruction(codes, |read| {
         crate::active::reads_resource(read.op) && {
             let row = &plan.resources[read.args[0] as usize];
-            crate::resource::sources::platform(plan, row) || private(row)
+            crate::resource::sources::platform(plan, row)
+                || plan.module_named(plan.str(row.source)).is_some()
+                || private(row)
         }
     })
 }
@@ -547,7 +549,9 @@ fn policy(
     }
     for resource in &plan.resources {
         let settles = interactive
-            && (crate::resource::sources::platform(plan, resource) || app_read(plan, resource));
+            && (crate::resource::sources::platform(plan, resource)
+                || app_read(plan, resource)
+                || plan.module_named(plan.str(resource.source)).is_some());
         if browser_source(plan, resource) && !settles {
             return Policy::Refuse(format!(
                 "Serve the published shell for {}()",
@@ -665,6 +669,18 @@ fn settle<R: Read>(
         }
         if work.is_empty() {
             return Ok(());
+        }
+        // A guard may have redirected or closed a deferred gate. Check the surviving
+        // calls before sending any part of this wave to the host.
+        for request in &work {
+            if let Request::Ask(asked) = request {
+                if engine.plan().module_named(&asked.source).is_some() {
+                    return Err(Answer::refused(public::package_refusal(
+                        &asked.source,
+                        canonical,
+                    )));
+                }
+            }
         }
         let replies = budget.wave(engine, &work, fetch)?;
         if let Some(answers) = answers {
