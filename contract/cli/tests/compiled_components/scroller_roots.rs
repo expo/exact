@@ -1129,6 +1129,10 @@ fn a_grouped_list_shares_where_that_saves_bytes() {
         "          for n in range(9) key=n:\n            section:\n              text `${n}`\n";
     let delete = "          for n in range(9) key=n:\n            row delete=drop(n):\n              text `${n}`\n";
     let sections = grouped.replace(":\n", " virtualized=true estimated-item-height=40:\n");
+    let follow = sections.replace(":\n", " scrollFollowEnd=true:\n");
+    let switched = format!(
+        "column:\n      if name == \"a\":\n        {follow}          children\n      else:\n        {sections}          children\n"
+    );
     for (list, body, children, routed, shared) in [
         (grouped, texts, "", false, [2, 2]),
         (grouped, texts, "", true, [2, 0]),
@@ -1142,6 +1146,7 @@ fn a_grouped_list_shares_where_that_saves_bytes() {
             [2, 2],
         ),
         (&sections, slot, section, false, [2, 2]),
+        (&switched, "", section, true, [2, 2]),
         (window, slot, delete, false, [2, 0]),
     ] {
         let call = match children {

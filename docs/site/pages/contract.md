@@ -1216,11 +1216,12 @@ Each virtualized list needs an `estimated-item-height` and a `listStyle`: `"none
 
 A component with local state can be the row itself or appear just once inside the loop. The compiler expands the row so the list can measure it. The feeds still share their body unless the row owns a `mutation`, in which case each call gets a copy.
 
-A component can also hold a grouped list, around `children` or with sections of its own. Uses share it unless one of these applies:
+A component can also share a grouped list around `children` or with sections of its own.
 
-- A condition or an attribute in one of its own sections reads a prop. Text, `press`, `href` and `testId` can read props. Keep other choices in a state of the component.
-- One of its own sections holds a control or another component.
-- The list is a sidebar. A list around `children` also cannot have `compact`, `class`, `role` or `cardInset`.
+- For sections of its own, use `if` with conditions that read only the component's state. A `match`, a control or another component in a section gives each call a copy.
+- Text, `press`, `href` and `testId` in those sections can read props. Give other attributes literal strings, numbers or booleans. A computed style or `none` gives each call a copy, even on a row of text.
+- For a list around `children`, leave off `compact`, `class`, `role` and `cardInset`.
+- A sidebar gets a copy. The first scroller sets the route's background. A call gets a copy if a prop can change whether that scroller is a grouped list.
 
 On the web, a list with sections of its own is shared where that makes the page smaller: in an app with routes when the sections hold more than text rows, and in a page without routes when they hold only text rows.
 

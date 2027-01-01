@@ -44,6 +44,23 @@ pub(crate) fn split_placeholder(attrs: &[Attr]) -> Option<&Attr> {
 }
 
 impl NavPlace {
+    pub(crate) fn grouped_list(tag: &str, attrs: &[Attr]) -> bool {
+        matches!(
+            crate::grouped::style(tag, attrs),
+            Ok(Some("inset-grouped" | "grouped"))
+        )
+    }
+
+    /// A choice between two such scrollers at the same depth keeps the route's background.
+    pub(crate) fn arm_background(arm: &[Node]) -> Option<bool> {
+        match arm {
+            [Node::Element { tag, attrs, .. }] if scrolls_y(tag, attrs) == Some(true) => {
+                Some(Self::grouped_list(tag, attrs))
+            }
+            _ => None,
+        }
+    }
+
     fn is_root(&self, first_root: bool, attrs: &[Attr]) -> bool {
         first_root
             && matches!(self, NavPlace::Outside)
@@ -784,12 +801,7 @@ fn scrolls_a_grouped_list(
             }
         }
     }
-    let grouped = |(tag, attrs, ..): &El| {
-        matches!(
-            crate::grouped::style(tag, attrs),
-            Ok(Some("inset-grouped" | "grouped"))
-        )
-    };
+    let grouped = |(tag, attrs, ..): &El| NavPlace::grouped_list(tag, attrs);
     let named = attrs.iter().rev().find(|a| a.name == "navigationScroll");
     let named = match named.map(|a| &a.value) {
         None => None,

@@ -448,7 +448,7 @@ fn literal(a: &Attr) -> bool {
 
 /// Whether the sheet of a grouped list finds in `nodes` what it finds in a copy, where the values
 /// of the caller replace the props: a condition reads states alone, and only text, an action, an
-/// address or a test name is computed. A text that is a whole row can also compute its styles.
+/// address or a test name is computed.
 /// `depth` counts the elements between `nodes` and the list.
 fn settled(c: &Component, nodes: &[Node], depth: usize) -> bool {
     const ROWS: [&str; 11] = [
@@ -466,7 +466,6 @@ fn settled(c: &Component, nodes: &[Node], depth: usize) -> bool {
             let computed = |a: &Attr| matches!(a.name.as_str(), "press" | "href" | "testId");
             let known = match depth {
                 0 => tag == "section",
-                1 if whole_text(n) => return true,
                 _ => ROWS.contains(&tag.as_str()),
             };
             known

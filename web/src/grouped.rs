@@ -81,27 +81,39 @@ fn classify(plan: &Plan) -> BTreeMap<usize, Part> {
     // The places of `children` in a shared body have lists with one style and role.
     let mut index = Default::default();
     let mounts: exact_core_plan::Mounts<'_> = exact_core_plan::Mounts::new(plan, &mut index);
-    let supplied = |n: &NodesRow| {
-        n.arm.filter(|_| !plan.component_slots.is_empty())?;
-        let lists = mounts.ancestors_until(None, n.arm, None, |_, _, _| true);
-        lists.first().map(|p| p.0 as usize)
-    };
     let mut cards = BTreeMap::new();
     for (i, section) in plan.nodes.iter().enumerate() {
-        let list = parent(&section).or_else(|| supplied(&section));
-        let Some(list) = list.filter(|&p| props::has_prop(plan, p, PropId::ListStyle)) else {
-            continue;
-        };
-        if props::has_prop(plan, list, PropId::Virtualized)
-            && crate::mode::style(plan, &section, StyleId::MarginTop)
-                .is_some_and(|b| crate::plan::scalar_literal(plan, b.expr).is_none())
+        let own = parent(&section);
+        let supplied = if own.is_none() && section.arm.is_some() && !plan.component_slots.is_empty()
         {
-            parts.entry(i).or_default().auto_top = true;
+            mounts.ancestors_until(None, section.arm, None, |_, _, _| true)
+        } else {
+            Vec::new()
+        };
+        // Each arm has its own list, but the supplied card and its rows occur only once.
+        let mut grouped = false;
+        for list in own
+            .into_iter()
+            .chain(supplied.into_iter().map(|p| p.0 as usize))
+        {
+            if !props::has_prop(plan, list, PropId::ListStyle) {
+                continue;
+            }
+            if props::has_prop(plan, list, PropId::Virtualized)
+                && crate::mode::style(plan, &section, StyleId::MarginTop)
+                    .is_some_and(|b| crate::plan::scalar_literal(plan, b.expr).is_none())
+            {
+                parts.entry(i).or_default().auto_top = true;
+            }
+            match direct(plan, list, PropId::AccessibilityRole) {
+                Some("list") => parts.entry(list).or_default().role = Some("group"),
+                None => parts.entry(list).or_default().computed = true,
+                _ => continue,
+            }
+            grouped = true;
         }
-        match direct(plan, list, PropId::AccessibilityRole) {
-            Some("list") => parts.entry(list).or_default().role = Some("group"),
-            None => parts.entry(list).or_default().computed = true,
-            _ => continue,
+        if !grouped {
+            continue;
         }
         for &site in plan.children(Some(NodesId(i as u32)), section.arm).0 {
             if direct(plan, site, PropId::SemanticTag).is_none() {

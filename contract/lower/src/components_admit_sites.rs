@@ -2,6 +2,7 @@
 //! for compiled-once component admission.
 
 use crate::components::ContextKey;
+use crate::routes::NavPlace;
 use contract_syntax::{Attr, Component, Expr, Node, Span};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -398,6 +399,55 @@ pub(crate) fn holding(
             return found;
         }
     }
+}
+
+fn scrolls(n: &Node) -> bool {
+    matches!(n, Node::Element { tag, .. } if crate::components_frames::is_scroller(tag))
+}
+
+pub(crate) fn scrollers(components: &[Component]) -> BTreeSet<&str> {
+    holding(components, |c| Node::walk(&c.view).any(scrolls))
+}
+
+/// A copy can discard an arm after substituting the caller's props. Keep that choice
+/// visible to the search for the first scroller, which sets the route's background.
+pub(crate) fn route_choices<'a>(
+    components: &'a [Component],
+    scrollers: &BTreeSet<&str>,
+) -> BTreeSet<&'a str> {
+    let grouped = |n: &Node| {
+        matches!(n, Node::Element { tag, attrs, .. }
+        if tag == "list" && NavPlace::grouped_list(tag, attrs))
+    };
+    if scrollers.is_empty() || !components.iter().any(|c| Node::walk(&c.view).any(grouped)) {
+        return BTreeSet::new();
+    }
+    let may_scroll = |n: &Node| match n {
+        Node::Use { name, .. } => scrollers.contains(name.as_str()),
+        Node::Children { .. } => true,
+        _ => scrolls(n),
+    };
+    holding(components, |c| {
+        Node::walk(&c.view).any(|n| {
+            let Node::When {
+                cond,
+                then,
+                otherwise,
+                ..
+            } = n
+            else {
+                return false;
+            };
+            if NavPlace::arm_background(then)
+                .is_some_and(|grouped| NavPlace::arm_background(otherwise) == Some(grouped))
+            {
+                return false;
+            }
+            let names = crate::components_styles::free_names(cond);
+            crate::components::component_inputs(c).any(|p| names.contains(&p.name))
+                && (Node::walk(then).any(may_scroll) || Node::walk(otherwise).any(may_scroll))
+        })
+    })
 }
 
 /// Whether a scroller inside `n` lowers by what `n` says: it covers the sides of a window, or

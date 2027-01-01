@@ -262,3 +262,19 @@ for (const style of ['inset-grouped', 'grouped', 'plain']) {
   test(`a ${style} list with sections of its own in a route acts as its copies`, () =>
     compare(`${style}-own`, form(style), formSteps), 120000);
 }
+
+test('both windows that draw the same sections keep their group role', () => {
+  const calls = meals('meals', 8) + meals('more', 8);
+  const source = page('inset-grouped', calls, 'virtualized=true estimated-item-height=160')
+    .replace(/      (list testId=id .*):\n        children/, `      if opened == 0:
+        $1 scrollFollowEnd=true:
+          children
+      else:
+        $1:
+          children`);
+  return compare('switch', source, [
+    ['the first window', () => {}],
+    ['the other window', page => press(page, 'Open meals 0')],
+    ['a row in it', page => press(page, 'Pick meals 1')],
+  ]);
+}, 120000);

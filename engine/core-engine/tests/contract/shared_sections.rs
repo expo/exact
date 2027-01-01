@@ -412,3 +412,48 @@ fn windowed_rows_that_a_call_supplies_keep_their_swipes() {
         }
     }
 }
+
+#[test]
+fn a_route_uses_the_background_of_the_list_chosen_by_the_call() {
+    let source = r#"routes nav:
+  home "/"
+component App:
+  view:
+    column navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` height=600:
+          Feed(grouped=false)
+          Feed(grouped=true)
+          Feed(grouped=false)
+          Feed(grouped=true)
+component Feed(grouped: bool):
+  view:
+    if grouped:
+      list listStyle="inset-grouped" height=120:
+        section:
+          header:
+            text "Title"
+          text "Row"
+    else:
+      list listStyle="none" height=120:
+        text "Row"
+"#;
+    compare(source, 0, &[]);
+}
+
+#[test]
+fn a_whole_text_row_keeps_the_padding_of_its_call() {
+    let source = r#"component App:
+  view:
+    column:
+      Feed(pad=3)
+      Feed(pad=5)
+component Feed(pad: number):
+  view:
+    column:
+      list height=120 listStyle="inset-grouped":
+        section:
+          text "Row" padding-top=pad
+"#;
+    compare(source, 0, &[]);
+}
