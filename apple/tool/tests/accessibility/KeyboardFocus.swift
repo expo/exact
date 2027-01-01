@@ -24,7 +24,7 @@ private final class GridPress: UIPress {
 
 extension AccessibilityChecks {
   func checkKeyboardFocus(_ host: SessionView, _ scene: Snapshot) {
-    if step == 32 {
+    if step == 33 {
       guard let titles = MainActor.assumeIsolated({ OpenMenu.of(host)?.items.map(\.title) })
       else { return poll() }
       if titles != ["Add"] { failures.append("Expected the Add menu") }
@@ -113,7 +113,7 @@ extension AccessibilityChecks {
       if control(chosen)?.focusGroupPriority != .prioritized
         || control(other)?.focusGroupPriority != .ignored
       {
-        failures.append("Expected only day \(chosen) to have Tab priority")
+        failures.append("Expected only \(chosen) to have Tab priority")
       }
     }
     func individualStop(_ title: String, beside other: String? = nil) -> Bool {
@@ -540,6 +540,16 @@ extension AccessibilityChecks {
         return finish()
       }
       priority("Coffee", "Tea")
+      priority("Peer", "Nested")
+      if #available(iOS 26, *) {
+        for input in [" ", "\r"] {
+          if host.gridCommands?.first(where: { $0.input == input })?.repeatBehavior
+            != .nonRepeatable
+          {
+            failures.append("Choice command can repeat for \(input.debugDescription)")
+          }
+        }
+      }
       move(UIKeyCommand.inputDownArrow, "Coffee")
       move(UIKeyCommand.inputEnd, "Cola")
       move(UIKeyCommand.inputHome, "Tea")
@@ -586,6 +596,13 @@ extension AccessibilityChecks {
           failures.append("Grouped \(name)")
         }
       }
+      if !focus("Stale") || !individualStop("Stale") {
+        failures.append("Could not focus the controlled item")
+        return finish()
+      }
+      press("Stale")
+    case 31:
+      expect("Ready")
       if !focus("East") { failures.append("Could not focus East") }
       move(UIKeyCommand.inputLeftArrow, "Middle")
       move(UIKeyCommand.inputRightArrow, "East")

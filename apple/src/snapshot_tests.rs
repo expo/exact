@@ -1473,27 +1473,3 @@ fn the_engines_thread_brings_the_hosts_next_copy() {
         exact_snapshot_free(copied);
     }
 }
-
-#[cfg(not(exact_core_product))]
-#[test]
-fn non_core_choice_key_export() {
-    extern "C" {
-        fn exact_apple_choice_key(
-            raw: *const c_void,
-            root: u32,
-            ids: *const u32,
-            count: usize,
-            focused: u32,
-            bytes: *const u8,
-            len: usize,
-            typing: bool,
-        ) -> i64;
-    }
-    let ids = [1, 2];
-    unsafe {
-        let raw = exact_snapshot_create();
-        let end = exact_apple_choice_key(raw, 0, ids.as_ptr(), 2, 1, b"End".as_ptr(), 3, false);
-        exact_snapshot_free(raw);
-        assert_eq!(end, 2);
-    }
-}

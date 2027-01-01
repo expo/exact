@@ -34,7 +34,7 @@ pub unsafe extern "C" fn exact_apple_choice_references_changed(raw: *const c_voi
 ///
 /// # Safety
 /// The snapshot stays live and unchanged. Both slices are readable for this call.
-#[cfg(any(not(exact_core_product), exact_choice_keys))]
+#[cfg(exact_choice_keys)]
 #[no_mangle]
 pub unsafe extern "C" fn exact_apple_choice_key(
     raw: *const c_void,

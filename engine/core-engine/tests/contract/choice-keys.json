@@ -20,6 +20,10 @@
     ["ArrowRight", "Notes", false],
     ["ArrowLeft", "Folder", false]
   ],
+  "treeAdjacent": [
+    ["ArrowDown", "Notes", false],
+    ["ArrowLeft", "Folder", false]
+  ],
   "treeRTL": [
     ["ArrowRight", "Folder", true],
     ["ArrowLeft", "Folder", true],

@@ -1262,6 +1262,11 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
     await walk(choiceKeys.tree);
     await page.locator('[role=tree]').evaluate(n => n.dir = 'rtl');
     await walk(choiceKeys.treeRTL);
+    await page.locator('[role=tree]').evaluate(n => {
+      n.dir = 'ltr';
+      n.querySelector('[role=treeitem]').removeAttribute('aria-expanded');
+    });
+    await walk(choiceKeys.treeAdjacent);
   }, [], {'app.ts': formats}, engine);
 }
 

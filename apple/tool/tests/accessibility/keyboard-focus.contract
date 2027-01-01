@@ -181,6 +181,9 @@ component Home(visitId: string):
 component Deck(visitId: string):
   state expanded = false
   state chosen = "Coffee"
+  state claimed = true
+  action release:
+    claimed = false
   state unavailable = false
   action lock:
     unavailable = true
@@ -254,6 +257,17 @@ component Deck(visitId: string):
         input role="combobox" placeholder="Find fruit" aria-label="Fruit" aria-expanded=true aria-controls="results" aria-activedescendant="apple"
         column role="listbox" id="results" aria-label="Results":
           button "Apple" role="option" id="apple" press=add
+      row:
+        button "Claim" aria-controls=(claimed ? "claimed" : "results") press=release
+        row role="tree" id="claimed":
+          column role="group" aria-disabled=true:
+            button "Stale" role="treeitem" press=release
+          button "Ready" role="treeitem" press=add
+        row role="tree":
+          column role="treeitem" aria-selected=true:
+            column role="group":
+              button "Nested" role="treeitem" press=add
+          button "Peer" role="treeitem" aria-selected=true press=add
       list height=80:
         for title in ["One", "Two"] key=title:
           text title

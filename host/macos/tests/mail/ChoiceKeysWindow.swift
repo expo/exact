@@ -39,6 +39,9 @@ extension ExactMacAppDelegate {
     window.becomeKey()
     guard host.focusMacNodeById(id("before")!, notifyEngine: true) else { fatalError("before") }
     key("\t", 48, "Code")
+    for input in [event("\u{f702}", 123), event("\u{f703}", 124)] {
+      if MacKeyGroups.move(input, host, in: window) { failures.append("Took horizontal arrow") }
+    }
     arrow(.home, 115, "Bold")
     arrow(.downArrow, 125, "Code")
     arrow(.end, 119, "Color")
@@ -79,7 +82,15 @@ extension ExactMacAppDelegate {
     func focus(_ name: String) {
       if !host.focusMacNodeById(id(name)!, notifyEngine: true) { fatalError(name) }
     }
+    if host.keyGroups.rank(id("Nested")!, host.snapshot!) != -1
+      || host.keyGroups.rank(id("Peer")!, host.snapshot!) != 0
+    {
+      failures.append("Nested item inherited selection")
+    }
     focus("One")
+    for input in [event("\u{f700}", 126), event("\u{f701}", 125)] {
+      if MacKeyGroups.move(input, host, in: window) { failures.append("Took vertical arrow") }
+    }
     arrow(.leftArrow, 123, "Two")
     arrow(.rightArrow, 124, "One")
     focus("Last")

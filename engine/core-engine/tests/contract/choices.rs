@@ -1,9 +1,32 @@
 use super::*;
-use exact_scene::choices::{choice_key, Choice};
-use exact_scene::{state, Authored, Role};
+use exact_scene::{state, Authored};
 
+#[cfg(not(exact_choice_keys))]
+#[test]
+fn unselected_choices_publish_no_keyboard_hints() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column role="listbox" direction="rtl" aria-orientation="horizontal":
+      text "Tea" role="option"
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    present(&mut engine, &mut scene);
+    let row = scene.row::<Authored>(scene.reading_order()[0]).unwrap().0;
+    assert_eq!((row.value, row.state & state::HORIZONTALGROUP), (0, 0));
+}
+
+#[cfg(exact_choice_keys)]
 #[test]
 fn list_and_tree_keys_match_the_browser() {
+    use exact_scene::{
+        choices::{choice_key, Choice},
+        Role,
+    };
     let cases: serde_json::Value = serde_json::from_str(include_str!("choice-keys.json")).unwrap();
     for (name, initial, attrs, items) in [
         ("listbox", "Bold", "", ["Bold", "Italic", "Code", "Color"]),
@@ -20,13 +43,19 @@ fn list_and_tree_keys_match_the_browser() {
             ["Bold", "Italic", "Color", "Underline"],
         ),
         ("tree", "Folder", "", ["", "", "", ""]),
+        ("treeAdjacent", "Folder", "", ["", "", "", ""]),
         ("treeRTL", "Folder", r#"direction="rtl""#, ["", "", "", ""]),
     ] {
         let tag = if name == "scroll" { "scroll" } else { "column" };
         let tree = name.starts_with("tree");
         let group = if tree { "tree" } else { "listbox" };
         let member = if tree { Role::Treeitem } else { Role::Option };
-        let body = if tree {
+        let body = if name == "treeAdjacent" {
+            r#"button "Folder" role="treeitem" press=toggle
+      column role="group":
+        button "Notes" role="treeitem" press=toggle"#
+                .to_string()
+        } else if tree {
             r#"button "Folder" role="treeitem" aria-expanded=opened press=toggle
       if opened:
         text "Divider"

@@ -272,6 +272,11 @@ fn choice_readers_have_matching_session_and_collection_archives() {
     let target = catalogue::target(true);
     for (view, needs_keys) in [
         ("button \"Tea\"", false),
+        ("column role=\"listbox\":\n      text \"Tea\"", false),
+        (
+            "column role=\"listbox\":\n      text \"Tea\" role=\"option\"",
+            false,
+        ),
         (
             "column role=\"listbox\":\n      button \"Tea\" role=\"option\"",
             true,
@@ -281,6 +286,8 @@ fn choice_readers_have_matching_session_and_collection_archives() {
         let mut hooks = swift_hooks::SwiftHooks::default();
         hooks.select_event_fields(&plan, false);
         let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        assert_eq!(hooks.choice_keys, needs_keys, "Swift reader for {view}");
+        assert_eq!(archive.choice_keys, needs_keys, "session reader for {view}");
         let (_, _, session) = archive.recipe("out", target, "rust-native", "session");
         let (_, local) = origin_product::command(
             out.path(),

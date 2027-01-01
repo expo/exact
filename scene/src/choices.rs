@@ -29,7 +29,9 @@ fn parent(scene: &Snapshot, root: u32, mut id: u32) -> Option<u32> {
                 if let Some(&branch) =
                     siblings[..at].iter().rev().find(|&&s| scene.role(s) == Some(Role::Treeitem))
                 {
-                    if state_of(scene, branch) & state::EXPANDED != 0 {
+                    if siblings[..at].last() == Some(&branch)
+                        || state_of(scene, branch) & state::EXPANDED != 0
+                    {
                         return Some(branch);
                     }
                 }
@@ -54,7 +56,8 @@ pub fn choice_key(
     let Some(at) = stops.iter().position(|&id| id == focused) else {
         return Choice::Ignore;
     };
-    let focus = |id: Option<u32>| id.map_or(Choice::Ignore, Choice::Focus);
+    // A boundary or a missed prefix keeps focus. Only unrelated keys pass through.
+    let focus = |id: Option<u32>| Choice::Focus(id.unwrap_or(focused));
     if typing {
         let mut buffer = String::new();
         let start = at + usize::from(key.chars().count() == 1);
@@ -84,7 +87,7 @@ pub fn choice_key(
                 return focus(parent(scene, root, focused).filter(|id| stops.contains(id)));
             }
             if state & state::EXPANDED == 0 {
-                return Choice::Ignore;
+                return Choice::Focus(focused);
             }
             return focus(
                 stops[at + 1..]
@@ -101,7 +104,6 @@ pub fn choice_key(
 }
 
 /// A popup keeps its controller's keys even when it mounts before the controller.
-#[cfg(exact_choice_keys)]
 pub fn controlled(scene: &Snapshot, root: u32) -> bool {
     use crate::ComboReference;
     let Some((_, names)) = scene.row::<ComboReference>(root) else { return false };

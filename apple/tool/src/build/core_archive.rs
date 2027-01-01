@@ -669,7 +669,6 @@ pub struct UIKitFeatures {
     pub(super) multiple_dates: bool,
     pub(super) access_focus: bool,
     pub(super) pointer_titles: bool,
-    pub(super) access_disabled: bool,
     pub(super) sheet_return: bool,
     pub(super) sheet_stops: bool,
     pub(super) modal_blur: bool,
@@ -736,6 +735,7 @@ pub struct CoreArchivePlan {
     pub mac_combobox: bool,
     pub mac_access_sets: bool,
     pub mac_type_select: bool,
+    pub access_disabled: bool,
     pub choice_keys: bool,
     /// The app uses the Mac key-view loop for group navigation.
     pub mac_key_groups: bool,
@@ -1150,10 +1150,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.accessibility_actions, "exact_accessibility_actions"),
         (plan.uikit.access_focus, "exact_access_focus"),
         (plan.focus_pairs, "exact_focus_pairs"),
-        (
-            plan.uikit.access_disabled || mac && plan.choice_keys,
-            "exact_access_disabled",
-        ),
+        (plan.access_disabled, "exact_access_disabled"),
         (
             plan.uikit.scroll_drag_end || plan.scroll_drags,
             "exact_scroll_drags",

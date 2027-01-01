@@ -28,10 +28,8 @@ extension MacKeyGroups {
     _ event: NSEvent, _ host: SessionView, _ scene: Snapshot, _ group: FocusGroup, _ stop: FocusStop
   ) -> Bool {
     guard let input = choiceInput(event) else { return false }
-    _ = choiceMove(
+    return choiceMove(
       host, scene, group, stop, input, event.timestamp, repeating: event.isARepeat,
       focus: { focus($0, host) }, press: { _ = host.performAccessiblePress(stop.id) })
-    // Keep boundary arrows and unmatched letters out of the responder chain.
-    return true
   }
 }

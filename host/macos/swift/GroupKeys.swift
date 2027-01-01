@@ -38,6 +38,7 @@ import AppKit
       while let id = at, id != group.id {
         let authored: ExactSceneAuthored? = scene.row(id, .authored)
         if let state = authored?.state, state & macGroupSelected != 0 { return true }
+        if !group.grid { break }
         at = UInt32(exactly: scene.parent(id))
       }
       return false

@@ -155,7 +155,7 @@ fn accessibility_rows(plan: &Plan, flag: Option<&str>) -> bool {
 
 /// A mounted listbox or tree can share one Tab stop among its controls.
 pub fn choice_keys(plan: &Plan) -> bool {
-    may_have_role(plan, &["listbox", "tree"])
+    may_have_role(plan, &["listbox", "tree"]) && super::keyboard_controls(plan, false)
 }
 
 /// UIKit takes a bottom toolbar only at the end of a navigation page.

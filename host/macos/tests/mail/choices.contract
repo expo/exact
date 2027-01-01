@@ -50,3 +50,8 @@ component App:
           button "Hide" testId="Hide" role="treeitem" press=advance
         button "Last" testId="Last" role="treeitem" press=toggle
       text stage.toString() testId="stage"
+      column role="tree":
+        column role="treeitem" aria-selected=true:
+          column role="group":
+            button "Nested" testId="Nested" role="treeitem" press=advance
+        button "Peer" testId="Peer" role="treeitem" aria-selected=true press=advance

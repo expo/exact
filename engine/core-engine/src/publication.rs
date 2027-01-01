@@ -1204,7 +1204,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             exact_scene::Role::None as u32,
         );
         let role = authored.unwrap_or(default_role as u32);
-        #[cfg(any(exact_choice_keys, not(exact_core_product)))]
+        #[cfg(exact_choice_keys)]
         if matches!(
             exact_scene::Role::of(role),
             Some(exact_scene::Role::Listbox | exact_scene::Role::Tree)

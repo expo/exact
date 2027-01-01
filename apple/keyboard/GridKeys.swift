@@ -53,7 +53,7 @@ private func members(_ scene: Snapshot, _ root: UInt32) -> (controls: [Member], 
       }
     }
     let authored: ExactSceneAuthored? = scene.row(id, .authored)
-    let chosen = selected || (authored?.state ?? 0) & SceneState.selected != 0
+    let chosen = (!choice && selected) || (authored?.state ?? 0) & SceneState.selected != 0
     if toolbar, let stop = scene.controlStop(id) {
       controls.append(Member(stop: stop, row: root, cell: id, selected: false))
     } else if let row, let cell, let stop = scene.controlStop(id) {
@@ -146,10 +146,14 @@ struct GroupChanges {
 }
 
 /// Use the window coordinates of cells, including layout rows with no view of their own.
-@MainActor func focusGrid(_ host: SessionView, _ scene: Snapshot, _ id: UInt32) -> FocusGroup? {
+@MainActor func focusGrid(
+  _ host: SessionView, _ scene: Snapshot, _ id: UInt32, releasing: Bool = false
+) -> FocusGroup? {
   guard let root = scene.keyGroupOwner(id) else { return nil }
   let (controls, supplied) = members(scene, root)
-  guard !supplied, controls.contains(where: { $0.stop.id == id }) else { return nil }
+  guard !supplied || releasing && scene.role(root).choiceGroup && choiceControlled(scene, root),
+    controls.contains(where: { $0.stop.id == id })
+  else { return nil }
   if scene.role(root) != .grid {
     let row = controls.compactMap { member -> FocusGroupCell? in
       guard host.focusView(member.stop, scene) != nil else { return nil }
@@ -208,6 +212,9 @@ extension SessionView {
       let key = UIKeyCommand(input: input, modifierFlags: modifiers, action: #selector(moveGrid))
       key.wantsPriorityOverSystemBehavior = true
       key.allowsAutomaticMirroring = false
+      if #available(iOS 26, *), scene.role(group.id).choiceGroup, input == " " || input == "\r" {
+        key.repeatBehavior = .nonRepeatable
+      }
       return key
     }
     var inputs = arrows + ends
