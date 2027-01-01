@@ -118,15 +118,11 @@ fn check_kn_version(home: &Path) -> Result<(), String> {
             kn_install_help()
         )
     })?;
-    let expected = format!("compilerVersion={REQUIRED_KOTLIN_NATIVE_VERSION}");
-    let has_exact = text
-        .lines()
-        .any(|l| l.trim() == expected || l.trim().starts_with(&format!("{expected}-")));
-    let dir_matches = home
-        .file_name()
-        .and_then(|s| s.to_str())
-        .is_some_and(|n| n.contains(REQUIRED_KOTLIN_NATIVE_VERSION));
-    if !has_exact && !dir_matches {
+    let version = text.lines().find_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        (key.trim() == "compilerVersion").then(|| value.trim())
+    });
+    if version != Some(REQUIRED_KOTLIN_NATIVE_VERSION) {
         return Err(format!(
             "EXACT_KOTLIN_NATIVE_HOME ({}) is not Kotlin/Native {REQUIRED_KOTLIN_NATIVE_VERSION}. {}",
             home.display(),

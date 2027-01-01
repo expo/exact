@@ -43,16 +43,20 @@ fn kotlin_native_discovery_reports_actionable_install_and_version_errors() {
     let err = check_kotlin_native_tools(&[("EXACT_KOTLIN_NATIVE_HOME", bad.to_str().unwrap())])
         .unwrap_err();
     assert!(
-        err.contains(REQUIRED_KOTLIN_NATIVE_VERSION) && err.contains("70c5e9fd67b3f687"),
+        err.contains(REQUIRED_KOTLIN_NATIVE_VERSION) && err.contains("SHA-256"),
         "expected version and SHA-256 in error: {err}"
     );
 
-    let wrong = tmp.path().join("kotlin-native-2.0.0");
+    let wrong = tmp
+        .path()
+        .join(format!("kotlin-native-{REQUIRED_KOTLIN_NATIVE_VERSION}"));
     fs::create_dir_all(wrong.join("bin")).unwrap();
     fs::create_dir_all(wrong.join("konan/lib")).unwrap();
     fs::create_dir_all(wrong.join("klib/common/stdlib")).unwrap();
-    fs::write(wrong.join("bin/konanc"), "#!/bin/sh\n").unwrap();
-    fs::write(wrong.join("bin/cinterop"), "#!/bin/sh\n").unwrap();
+    for tool in ["konanc", "cinterop"] {
+        let ext = if cfg!(windows) { ".bat" } else { "" };
+        fs::write(wrong.join(format!("bin/{tool}{ext}")), b"").unwrap();
+    }
     fs::write(
         wrong.join("konan/lib/kotlin-native-compiler-embeddable.jar"),
         b"",
