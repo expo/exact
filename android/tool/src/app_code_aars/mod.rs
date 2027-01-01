@@ -59,8 +59,7 @@ pub(crate) fn check_inputs(app: &Path, pack: bool) -> Result<()> {
             &placeholders,
             &package,
             api,
-        )
-        .map_err(|e| format!("AndroidManifest.xml: {e}"))?;
+        )?;
     }
     Ok(())
 }

@@ -506,5 +506,13 @@ fn signed_updates_pin_the_merged_manifest_without_compiled_code() {
     std::fs::write(app.join("probe.aar"), b"library").unwrap();
     staged.stage(FACTS).unwrap();
     let json = String::from_utf8(staged.read("delivery.json")).unwrap();
-    assert!(json.contains(&format!("{pin}#{}", &digest(b"library")[..16])));
+    assert!(json.contains(&format!("{pin}#")));
+    std::fs::write(app.join("probe.aar"), b"changed").unwrap();
+    staged.stage(FACTS).unwrap();
+    let updated = String::from_utf8(staged.read("delivery.json")).unwrap();
+    let pins = |text: &str| {
+        let bootstrap: serde_json::Value = serde_json::from_str(text).unwrap();
+        bootstrap["linked_capabilities"].clone()
+    };
+    assert_ne!(pins(&json), pins(&updated));
 }

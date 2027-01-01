@@ -331,11 +331,19 @@ fn features(
         Some(manifest) => digest(&manifest)?,
         None => "none".into(),
     };
-    // Keep a requirement even when the last dependency disappears. The next
-    // update must then match a binary built without it.
-    for input in exact_library_build::android_dependency_inputs(app)? {
-        manifest.push('#');
-        manifest.push_str(&digest(&input)?);
+    // The first pass runs before dependency resolution can write the lock file.
+    // Pin the archives on the final pass, including apps that link no app code.
+    if stage.join("kotlin-aars").is_dir() {
+        let mut archives = Sha256::new();
+        let inputs = exact_library_build::android_dependency_inputs(app)?;
+        if !inputs.is_empty() {
+            for input in inputs {
+                let bytes = io(fs::read(&input), &format!("read {}", input.display()))?;
+                archives.update(Sha256::digest(bytes));
+            }
+            manifest.push('#');
+            manifest.push_str(&encode_hex(archives.finalize().into()));
+        }
     }
     linked.insert(format!("{ANDROID_HOST}.manifest:{manifest}"));
     sources.retain(|name, _| [".kt", ".json"].iter().any(|kind| name.ends_with(kind)));
