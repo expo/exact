@@ -255,7 +255,8 @@ wrote, so the result builds again. Then:
 Keep passing the `delivery.json` of the shipped binary to `--bootstrap` or
 `--against`. The release carries the roots that lead from there to the newest
 one, and the app checks each of them. This works after the shipped root has run
-out too, so a late renewal still reaches installed apps.
+out too, so a late renewal still reaches installed apps. Once the root in the
+app's own `delivery.json` has run out, `exact push macos` asks for step 1 first.
 
 The same command changes what the root allows:
 
@@ -270,9 +271,11 @@ The same command changes what the root allows:
 Back up `roots.json` with the root key. It lists every public root of the app,
 and a lost list cannot be made again. An app follows a new root only from the
 one it holds, so the command refuses to make a second root with the same
-version. It cannot see a renewal made on another machine: renew in one place, or
-copy `roots.json` there first. `exact sign` and `exact push macos` refuse to sign when the list does
-not lead from the shipped root to the newest.
+version. After you restore a backup, it also refuses while a newer key file or
+another `delivery.json` shows that `roots.json` is out of date. It cannot see a
+renewal made on another machine: renew in one place, or copy `roots.json` there
+first. `exact sign` and `exact push macos` refuse to sign when the list does not
+lead from the shipped root to the newest.
 
 A release carries the last 16 roots, about four years of renewals. The command
 names the apps that have fallen behind and need a new binary. If `roots.json`
@@ -628,6 +631,11 @@ as `approved_sha256` with [exact sign](#sign-an-update). Bring the resulting
 exact push --stage --bootstrap delivery.json --recovery prior/update.json \
   --candidate next/update.json --expect "$comparison" --out stage --json
 ```
+
+After [renewing the root](#renew-the-root) more than once, add
+`--keys ../private/notes/release` to both commands. They read `roots.json` there
+to verify that the root in the app's own `delivery.json` follows the one in the
+binary. Without it they warn that nothing leads there.
 
 Use a fresh directory under an existing parent. Check the release identities
 and the file receipts. The local result contains `stage/candidate.json` and

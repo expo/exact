@@ -115,7 +115,7 @@ fn a_mac_publish_compares_only_the_shipped_build_and_newest_release() {
             &manifest,
             NEEDS,
             &only(&boot),
-            || Ok(signed(&f, seq, &manifest)),
+            |_| Ok(signed(&f, seq, &manifest)),
         )
         .unwrap();
         assert_eq!(
@@ -140,7 +140,7 @@ fn a_mac_publish_compares_only_the_shipped_build_and_newest_release() {
         &manifest,
         NEEDS,
         &only(&boot),
-        || panic!("must compare before signing"),
+        |_| panic!("must compare before signing"),
     )
     .unwrap_err();
     assert!(error.to_string().contains("cart.rating"));
@@ -303,7 +303,7 @@ fn a_mac_build_whose_root_ran_out_takes_releases_under_a_renewed_root() {
             &manifest,
             NEEDS,
             roots,
-            || {
+            |_| {
                 signatures.set(signatures.get() + 1);
                 Ok(serde_json::to_vec(&update).unwrap())
             },
@@ -432,7 +432,9 @@ fn a_mac_release_leads_on_from_the_newest_root_of_the_one_before() {
             &manifest,
             NEEDS,
             &roots,
-            || {
+            |held| {
+                // The signer checks its own list against the same root.
+                assert_eq!(held, prior.root_chain.last().map(String::as_str));
                 signatures.set(1);
                 Ok(signed(&f, 2, &manifest))
             },
@@ -445,5 +447,66 @@ fn a_mac_release_leads_on_from_the_newest_root_of_the_one_before() {
                 assert_eq!(signatures.get(), 0, "a refusal must not use up a sequence");
             }
         }
+    }
+}
+
+#[test]
+fn a_release_that_several_roots_verify_counts_for_the_oldest() {
+    let (f, shipped) = setup();
+    let resources = f.dir.path().join("resources");
+    fs::create_dir(&resources).unwrap();
+    let assets = [("plan.bin", b"short".as_slice()), (VECTORS, b"".as_slice())];
+    let mut manifest = f.manifest(&assets);
+    let files = FEATURE_HOSTS[0].plan_files(&manifest.assets);
+    manifest.linked_capabilities.extend(files);
+    for (name, bytes) in assets {
+        fs::write(resources.join(name), bytes).unwrap();
+    }
+    // No renewal changed the release keys. The chain reaches root 1 up to root 17.
+    for (newest, reaches) in [(17, true), (18, false)] {
+        let mut roots = only(&shipped);
+        for version in 2..=newest {
+            roots.push(later(&f, version, false)).unwrap();
+        }
+        let mut boot = shipped.clone();
+        boot.root_version = newest;
+        boot.root_text.clone_from(&roots.newest().0);
+        let origin = f.dir.path().join(format!("origin-{newest}"));
+        fs::create_dir_all(origin.join("blobs")).unwrap();
+        for (name, bytes) in assets {
+            let hash = encode_hex(manifest.assets[name].sha256);
+            fs::write(origin.join("blobs").join(hash), bytes).unwrap();
+        }
+        // The first release, under root 1, so it names no root.
+        let head = signed(&f, 1, &manifest);
+        fs::write(origin.join("update.json"), &head).unwrap();
+        let signatures = std::cell::Cell::new(0);
+        let publish = |roots: &RootList| {
+            publish_mac(
+                &origin,
+                &resources,
+                &boot,
+                b"shipped",
+                2,
+                &manifest,
+                NEEDS,
+                roots,
+                |_| {
+                    signatures.set(signatures.get() + 1);
+                    Ok(signed(&f, 2, &manifest))
+                },
+            )
+        };
+        // A list that starts later cannot tell which root that release had.
+        let error = publish(&only(&boot)).unwrap_err().to_string();
+        assert!(error.contains("names no root"), "{error}");
+        if reaches {
+            publish(&roots).unwrap();
+        } else {
+            let error = publish(&roots).unwrap_err().to_string();
+            assert!(error.contains("Ship a new binary"), "{error}");
+            assert_eq!(fs::read(origin.join("update.json")).unwrap(), head);
+        }
+        assert_eq!(signatures.get(), u32::from(reaches));
     }
 }

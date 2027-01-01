@@ -63,10 +63,8 @@ pub fn renew(request: &Request) -> Outcome {
             .iter()
             .map(|path| path.display().to_string())
             .collect();
-        let path = dir.join("delivery.json");
         let mut text = format!(
-            "Root {version} is valid for 90 days. Copy {} into the app. Copy these files from the keys folder to the release keys folder that signs updates, and leave its sequence file alone: {}. Then publish a release, which takes installed apps to this root. Back up roots.json.",
-            path.display(),
+            "Root {version} is valid for 90 days. Copy the new delivery.json from the keys folder into the app. Copy these files from there to the release keys folder that signs updates, and leave its sequence file alone: {}. Then publish a release, which takes installed apps to this root. Back up roots.json.",
             files.join(", ")
         );
         if request.flag("new-root-key") {
@@ -85,7 +83,7 @@ pub fn renew(request: &Request) -> Outcome {
             ));
         }
         Ok(Outcome {
-            result: json!({"bootstrap": path, "root_version": version, "release_files": files}),
+            result: json!({"bootstrap": "delivery.json", "root_version": version, "release_files": files}),
             text,
             ..Outcome::default()
         })
@@ -94,36 +92,40 @@ pub fn renew(request: &Request) -> Outcome {
 
 /// Warns about the newest roots of the releases just handled. After a renewal the delivery.json in
 /// the app's source can hold a later one. A release that is not `signed` yet will use that root.
-pub(super) fn root_warning(app: &Path, roots: &[String], signed: bool) -> Option<Diagnostic> {
-    let parse = |text: &String| Some(exact_trust::parse_root(text.as_bytes()).ok()?.1);
-    let source = app_root(app);
-    let later = |root: &exact_trust::RootMetadata| {
-        source.as_ref().filter(|(_, other)| {
+pub(super) fn root_warning(
+    request: &Request,
+    roots: &[String],
+    signed: bool,
+) -> Option<Diagnostic> {
+    let source = app_root(&request.cwd);
+    let keys = request.string("keys").map(|keys| request.cwd.join(keys));
+    let mut newest = Vec::new();
+    for text in roots {
+        let (_, root) = exact_trust::parse_root(text.as_bytes()).ok()?;
+        let later = source.as_ref().filter(|(_, other)| {
             (&other.domain, &other.channel) == (&root.domain, &root.channel)
                 && other.version > root.version
-        })
-    };
-    if signed {
-        for root in roots.iter().filter_map(parse) {
-            if let Some((_, source)) = later(&root) {
-                return Some(
-                    Diagnostic::new(
-                        ids::CHECK_WARNING,
-                        format!("This release is signed under root {}, and the app's delivery.json has root {}. Sign the release again with the newest roots.json.", root.version, source.version),
-                    )
-                    .actual("delivery.json")
-                    .fix(super::help::step("sign", "Review the signing inputs")),
-                );
-            }
-        }
+        });
+        let Some((next, other)) = later else {
+            newest.push(root);
+            continue;
+        };
+        let (held, later) = (root.version, other.version);
+        let (message, fix) = if !signer::roots::Roots::follows(keys.as_deref(), text, next) {
+            (format!("The app's delivery.json has root {later}, and no signatures were found that lead to it from root {held} of this release. Name the folder with the newest roots.json in --keys, or restore the delivery.json of this app."), ("push", "Show the options"))
+        } else if signed {
+            (format!("This release is signed under root {held}, and the app's delivery.json has root {later}. Sign the release again with the newest roots.json."), ("sign", "Review the signing inputs"))
+        } else {
+            newest.push(other.clone());
+            continue;
+        };
+        return Some(
+            Diagnostic::new(ids::CHECK_WARNING, message)
+                .actual("delivery.json")
+                .fix(super::help::step(fix.0, fix.1)),
+        );
     }
-    let (text, root) = roots
-        .iter()
-        .filter_map(|text| Some((text, parse(text)?)))
-        .min_by_key(|(_, root)| root.expires_at)?;
-    // Only a root that follows this one can replace it.
-    let next = later(&root).filter(|(next, _)| signer::roots::Roots::follows(text, next));
-    expiry_warning(next.map_or(&root, |(_, next)| next))
+    expiry_warning(newest.iter().min_by_key(|root| root.expires_at)?)
 }
 
 /// Warns of a root that has run out or has less than 30 days left.
@@ -163,9 +165,7 @@ pub fn sign(request: &Request) -> Outcome {
         Ok(Outcome {
             result: json!({"update": path, "sequence": sequence}),
             text: format!("Signed sequence {sequence} in {}.", path.display()),
-            findings: root_warning(&request.cwd, &[root], true)
-                .into_iter()
-                .collect(),
+            findings: root_warning(request, &[root], true).into_iter().collect(),
             ..Outcome::default()
         })
     })

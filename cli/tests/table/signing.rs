@@ -256,8 +256,7 @@ fn a_release_signed_before_a_renewal_still_warns() {
         warning.message
     );
 
-    // A later version that another key signed is no renewal, so the old root is still the one
-    // that runs out.
+    // A later version that another key signed is no renewal, and is not called one.
     let (_, mut root) = exact_trust::parse_root(text.as_bytes()).unwrap();
     root.version = 2;
     root.expires_at = root.issued_at + 80 * 86_400;
@@ -275,14 +274,258 @@ fn a_release_signed_before_a_renewal_still_warns() {
     let unrelated = unrelated.to_string();
     files[0].1 = unrelated.as_bytes();
     let (check, _) = run(&against(mobile::CHECK), &files);
-    let [warning] = &check.findings[..] else {
-        panic!("{:?}", check.findings)
+    let expect = check.result["comparison"].as_str().unwrap();
+    let stage = format!("{} --expect {expect}", against(mobile::STAGE));
+    for out in [&check, &run(&stage, &files).0] {
+        let [warning] = &out.findings[..] else {
+            panic!("{:?}", out.findings)
+        };
+        assert!(
+            warning
+                .message
+                .contains("no signatures were found that lead to it from root 1"),
+            "{}",
+            warning.message
+        );
+    }
+}
+
+/// A signed Android release for each of the steps that a test asks for.
+struct Feed {
+    dir: Scratch,
+    digest: String,
+}
+
+impl Feed {
+    fn new() -> Self {
+        let config = br#"{"domain":"example.app","channel":"stable","origin":"https://example.org/update.json","target":"android-arm64","runtime_abi":1,"plan_format":7,"schema_version":1}"#;
+        let state = br#"{"collections":{},"byte_store":{"min_reader_version":1,"written_version":1},"game_save":null}"#;
+        let blob = mobile::common::blob(state);
+        let manifest = serde_json::json!({
+            "target": "android-arm64", "runtime_abi": 1, "plan_format": 7, "grants": [],
+            "linked_capabilities": [], "schema": {"min_read": 1, "max_read": 1, "writes": 1},
+            "assets": {"evolution.json": blob}
+        })
+        .to_string();
+        let dir = Scratch::new(&[("config.json", config)]);
+        let hash = exact_delivery::encode_hex(blob.sha256);
+        for folder in ["one", "two", "three"] {
+            std::fs::create_dir_all(dir.0.join(folder).join("blobs")).unwrap();
+            std::fs::write(dir.0.join(folder).join("manifest.json"), &manifest).unwrap();
+            std::fs::write(dir.0.join(folder).join("blobs").join(&hash), state).unwrap();
+        }
+        let digest = format!("{:x}", Sha256::digest(&manifest));
+        let feed = Self { dir, digest };
+        feed.pass("keys config.json --out private --signed-head");
+        feed.copy("private/delivery.json", "shipped.json");
+        feed
+    }
+
+    fn run(&self, line: &str) -> Envelope {
+        let args: Vec<_> = line.split_whitespace().map(String::from).collect();
+        exact_cli::run(&args, &self.dir.0)
+    }
+
+    fn pass(&self, line: &str) -> Envelope {
+        let out = self.run(line);
+        assert_eq!(out.verdict, Verdict::Pass, "{line}: {:?}", out.findings);
+        out
+    }
+
+    fn copy(&self, from: &str, to: &str) {
+        std::fs::copy(self.dir.0.join(from), self.dir.0.join(to)).unwrap();
+    }
+
+    fn renew(&self, times: usize) {
+        for _ in 0..times {
+            self.pass("keys renew private/delivery.json --keys private");
+        }
+    }
+
+    fn sign(&self, folder: &str, bootstrap: &str, sequence: u32) {
+        let digest = &self.digest;
+        self.pass(&format!("sign {folder}/manifest.json --keys private/release --bootstrap {bootstrap} --sha256 {digest} --sequence {sequence} --commit r"));
+    }
+
+    fn check(&self, recovery: &str, candidate: &str) -> Envelope {
+        self.pass(&format!("push --check --bootstrap shipped.json --recovery {recovery}/update.json --candidate {candidate}/manifest.json"))
+    }
+
+    fn stage(&self, recovery: &str, candidate: &str) -> Envelope {
+        let check = self.check(recovery, candidate);
+        let expect = check.result["comparison"].as_str().unwrap();
+        self.run(&format!("push --stage --bootstrap shipped.json --recovery {recovery}/update.json --candidate {candidate}/update.json --expect {expect} --out stage"))
+    }
+}
+
+#[test]
+fn staging_refuses_a_chain_that_installed_apps_refuse_or_cannot_follow() {
+    let feed = Feed::new();
+    let refused = |recovery: &str, candidate: &str, reason: &str| {
+        let out = feed.stage(recovery, candidate);
+        let message = &out.findings[0].message;
+        assert!(
+            out.verdict != Verdict::Pass && message.contains(reason),
+            "{message}"
+        );
+        assert!(!feed.dir.0.join("stage").exists());
+    };
+    feed.sign("one", "shipped.json", 1);
+    feed.renew(16);
+    feed.sign("two", "shipped.json", 2);
+    // The host counts the roots before it leaves out the ones an app already has.
+    let path = feed.dir.0.join("two/update.json");
+    let good = std::fs::read(&path).unwrap();
+    let mut update: serde_json::Value = serde_json::from_slice(&good).unwrap();
+    let shipped = std::fs::read(feed.dir.0.join("shipped.json")).unwrap();
+    let shipped: serde_json::Value = serde_json::from_slice(&shipped).unwrap();
+    let chain = update["root_chain"].as_array_mut().unwrap();
+    chain.insert(0, shipped["root_text"].clone());
+    std::fs::write(&path, update.to_string()).unwrap();
+    refused("one", "two", "names 17 roots");
+    let host = |name: &str| {
+        let bytes = std::fs::read(feed.dir.0.join("two/update.json")).unwrap();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        exact_delivery::host::HostSession::launch_bootstrap_assets_json(
+            &std::fs::read(feed.dir.0.join("shipped.json")).unwrap(),
+            feed.dir.0.join(name),
+            feed.dir.0.clone(),
+            b"{}",
+            exact_delivery::PriorTermination::Unknown,
+        )
+        .unwrap()
+        .stage_metadata_json(&bytes, now.unwrap().as_secs())
+        .map(|(id, _)| id.sequence)
+        .map_err(|error| error.to_string())
+    };
+    assert!(host("long").unwrap_err().contains("ChainTooLong"));
+    std::fs::write(&path, &good).unwrap();
+    assert_eq!(host("good"), Ok(2));
+    // With one more root no chain starts at root 2, whichever release came before.
+    feed.renew(1);
+    feed.sign("three", "private/delivery.json", 3);
+    for recovery in ["one", "two"] {
+        refused(
+            recovery,
+            "three",
+            "hold root 1. These installs need a new binary",
+        );
+    }
+    assert_eq!(feed.stage("one", "two").verdict, Verdict::Pass);
+}
+
+#[test]
+fn a_check_after_two_renewals_follows_the_list_to_the_root_of_the_app() {
+    let feed = Feed::new();
+    feed.sign("one", "shipped.json", 1);
+    feed.renew(2);
+    feed.copy("private/delivery.json", "delivery.json");
+    let check = "push --check --bootstrap shipped.json --recovery one/update.json --candidate two/manifest.json";
+    let out = feed.pass(check);
+    let [warning] = &out.findings[..] else {
+        panic!("{:?}", out.findings)
     };
     assert!(
-        warning.message.contains("Root 1 runs out"),
+        warning
+            .message
+            .contains("has root 3, and no signatures were found")
+            && warning.message.contains("--keys"),
         "{}",
         warning.message
     );
+    let out = feed.pass(&format!("{check} --keys private/release"));
+    assert!(out.findings.is_empty(), "{:?}", out.findings);
+}
+
+#[test]
+fn a_renewal_does_not_print_the_keys_folder() {
+    let feed = Feed::new();
+    let keys = feed.dir.0.join("private");
+    let keys = keys.to_str().unwrap();
+    let out = feed.pass(&format!(
+        "keys renew shipped.json --keys {keys} --new-root-key"
+    ));
+    let said = format!("{} {}", out.text, out.result);
+    assert!(said.contains("delivery.json"), "{said}");
+    assert!(!said.contains(feed.dir.0.to_str().unwrap()), "{said}");
+}
+
+#[test]
+fn a_mac_push_from_a_source_whose_root_ran_out_names_the_renewed_file() {
+    use exact_delivery::{DeliveryBootstrap, MAC_HOST};
+    use exact_trust::{encode_envelope, key_id, serialize_root, SignatureEntry};
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+    let config = serde_json::json!({
+        "domain": "example.app", "channel": "stable", "origin": "https://example.org/update.json",
+        "target": "macos-arm64", "runtime_abi": 1, "plan_format": 7, "schema_version": 1
+    });
+    let app = br#"{"app":{"id":"example.app","name":"Notes"},"host":{"macos":{}}}"#;
+    let dir = Scratch::new(&[
+        ("config.json", config.to_string().as_bytes()),
+        ("app.json", app),
+        (
+            "app.contract",
+            b"component App:\n  view:\n    text \"Hello\"\n",
+        ),
+    ]);
+    let run = |line: &str| {
+        let args: Vec<_> = line.split_whitespace().map(String::from).collect();
+        exact_cli::run(&args, &dir.0)
+    };
+    assert_eq!(run("keys config.json --out private").verdict, Verdict::Pass);
+    // The same root, made 91 days ago.
+    let bytes = std::fs::read(dir.0.join("private/delivery.json")).unwrap();
+    let (mut old, mut root) = DeliveryBootstrap::parse_for_launch(&bytes).unwrap();
+    root.issued_at -= 91 * 86_400;
+    root.expires_at -= 91 * 86_400;
+    let key = std::fs::read(dir.0.join("private/root.pk8")).unwrap();
+    let key = Ed25519KeyPair::from_pkcs8(&key).unwrap();
+    let text = serialize_root(&root);
+    let signature = SignatureEntry {
+        key_id: key_id(key.public_key().as_ref().try_into().unwrap()),
+        signature: key.sign(text.as_bytes()).as_ref().try_into().unwrap(),
+    };
+    old.root_text = encode_envelope(&text, &[signature]);
+    for name in ["delivery.json", "private/delivery.json"] {
+        std::fs::write(dir.0.join(name), serde_json::to_vec(&old).unwrap()).unwrap();
+    }
+    let list = serde_json::to_vec(&[&old.root_text]).unwrap();
+    for name in ["private/roots.json", "private/release/roots.json"] {
+        std::fs::write(dir.0.join(name), &list).unwrap();
+    }
+    old.linked_capabilities.insert(MAC_HOST.into());
+    std::fs::write(
+        dir.0.join("shipped.json"),
+        serde_json::to_vec(&old).unwrap(),
+    )
+    .unwrap();
+    let renewed = run("keys renew delivery.json --keys private");
+    assert_eq!(renewed.verdict, Verdict::Pass, "{:?}", renewed.findings);
+
+    for rest in ["--check", "--sequence 1 --commit r --out origin"] {
+        let out = run(&format!(
+            "push macos --against shipped.json --keys private/release {rest}"
+        ));
+        let message = &out.findings[0].message;
+        assert!(
+            message.contains("root 1 in delivery.json of the app has run out")
+                && message.contains("root 2")
+                && message.contains("beside the root key. Copy it over delivery.json in the app"),
+            "{message}"
+        );
+    }
+    assert!(!dir.0.join("origin").exists());
+    // With the file in place the push gets past this, and off a Mac stops at the build.
+    std::fs::copy(
+        dir.0.join("private/delivery.json"),
+        dir.0.join("delivery.json"),
+    )
+    .unwrap();
+    if !cfg!(target_os = "macos") {
+        let out = run("push macos --against shipped.json --keys private/release --check");
+        let message = &out.findings[0].message;
+        assert!(message.contains("build the update on macOS"), "{message}");
+    }
 }
 
 #[test]

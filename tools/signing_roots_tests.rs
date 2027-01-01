@@ -50,7 +50,7 @@ impl Stream {
     fn sign(&self, build: usize, seq: u64, now: u64) -> Result<SignedUpdateMetadata> {
         let release = self.dir().join("release");
         let build = &self.builds[build];
-        let (bytes, _) = sign_manifest(&release, build, MANIFEST.into(), seq, "r", now)?;
+        let (bytes, _) = sign_manifest(&release, build, MANIFEST.into(), seq, "r", now, None)?;
         Ok(serde_json::from_slice(&bytes)?)
     }
 
@@ -331,7 +331,8 @@ fn keys_without_a_record_renew_their_first_root() {
         fs::copy(stream.dir().join(file), signer.join(names(file))).unwrap();
     }
     let build = &stream.builds[0];
-    let (bytes, root) = sign_manifest(&signer, build, MANIFEST.into(), 1, "r", NOW + 90).unwrap();
+    let (bytes, root) =
+        sign_manifest(&signer, build, MANIFEST.into(), 1, "r", NOW + 90, None).unwrap();
     assert_eq!(parse_root(root.as_bytes()).unwrap().1.version, 2);
     let update = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(stream.install(0).take(&update, NOW + 90), Ok(1));
@@ -426,7 +427,7 @@ fn only_the_key_files_of_a_role_are_read() {
     }
     fs::create_dir(release.join("targets.7.pk8")).unwrap();
     // A damaged key that no root names any more does no harm.
-    fs::write(release.join("targets.9.pk8"), "not a key").unwrap();
+    fs::write(release.join("targets.1.pk8"), "not a key").unwrap();
     stream.sign(0, 1, NOW).unwrap();
     stream.renew(Change::default(), NOW + 60);
     fs::write(release.join("targets.pk8"), "not a key").unwrap();
@@ -495,7 +496,10 @@ fn a_full_record_keeps_roots_that_have_not_run_out() {
     let (before, last) = crowd(&mut stream, 1);
     let change = change("root release");
     let error = why(stream.try_renew(1, change, last + 60));
-    assert!(error.contains("Renew again after root 1"), "{error}");
+    assert!(
+        error.contains("root 1, the oldest in it, has not run out"),
+        "{error}"
+    );
     assert_eq!(stream.record(), before);
     let made = format!("root.{}.pk8", before.len() + 1);
     assert!(!stream.dir().join(made).exists());
@@ -621,6 +625,7 @@ fn of_two_renewals_from_one_root_an_app_follows_the_one_it_took() {
         2,
         "r",
         now,
+        None,
     );
     let there: SignedUpdateMetadata = serde_json::from_slice(&there.unwrap().0).unwrap();
     assert!(app.take(&there, now).unwrap_err().contains("VersionJump"));
@@ -668,4 +673,152 @@ fn a_mac_check_counts_a_later_root_only_when_it_follows_the_shipped_one() {
     }
     fs::remove_file(release.join(RECORD)).unwrap();
     assert!(why(ends(Some(&release), 1)).contains("roots.json is missing"));
+}
+
+#[test]
+fn a_restored_backup_refuses_when_any_later_key_file_exists() {
+    let mut stream = Stream::new(true);
+    let dir = stream.dir();
+    let first = fs::read(dir.join(RECORD)).unwrap();
+    stream.renew(Change::default(), NOW + 60);
+    stream.renew(change("root release"), NOW + 60);
+    // Only the lists and delivery.json come back from the backup.
+    for folder in [&dir, &dir.join("release")] {
+        fs::write(folder.join(RECORD), &first).unwrap();
+    }
+    fs::write(dir.join("delivery.json"), &stream.builds[0]).unwrap();
+    // One of the two key files can be on another machine.
+    let aside = stream.temp.path().join("aside");
+    for (kept, other) in [
+        ("root.3.pk8", "release/targets.3.pk8"),
+        ("release/targets.3.pk8", "root.3.pk8"),
+    ] {
+        fs::rename(dir.join(other), &aside).unwrap();
+        let error = why(stream.try_renew(0, Change::default(), NOW + 120));
+        let name = kept.trim_start_matches("release/");
+        assert!(error.contains(&format!("{name} exists")), "{error}");
+        assert!(!error.contains("move the key file away"), "{error}");
+        assert_eq!(fs::read(dir.join(RECORD)).unwrap(), first);
+        fs::rename(&aside, dir.join(other)).unwrap();
+    }
+}
+
+#[test]
+fn a_later_key_file_without_a_record_is_refused() {
+    for name in ["targets.2.pk8", "timestamp.3.pk8"] {
+        let mut stream = Stream::new(false);
+        let release = stream.dir().join("release");
+        stream.renew(Change::default(), NOW + 60);
+        for folder in [&stream.dir(), &release] {
+            fs::remove_file(folder.join(RECORD)).unwrap();
+        }
+        fs::copy(release.join("targets.pk8"), release.join(name)).unwrap();
+        for error in [
+            why(stream.sign(0, 1, NOW + 60)),
+            why(stream.try_renew(0, Change::default(), NOW + 60)),
+        ] {
+            assert!(
+                error.contains(&format!("{name} exists"))
+                    && error.contains("Copy the newest roots.json"),
+                "{error}"
+            );
+        }
+        assert_eq!(fs::read_to_string(release.join("sequence")).unwrap(), "0");
+    }
+}
+
+#[test]
+fn a_renewal_refuses_another_root_of_the_newest_version() {
+    let mut stream = Stream::new(true);
+    let dir = stream.dir();
+    let first = fs::read(dir.join(RECORD)).unwrap();
+    stream.renew(Change::default(), NOW + 60);
+    let published = stream.builds[1].clone();
+    // A second root 2, made from a backup.
+    for folder in [&dir, &dir.join("release")] {
+        fs::write(folder.join(RECORD), &first).unwrap();
+    }
+    fs::remove_file(dir.join("delivery.json")).unwrap();
+    stream.try_renew(0, Change::default(), NOW + 61).unwrap();
+    stream.keep();
+    let fork = fs::read(dir.join(RECORD)).unwrap();
+    fs::write(dir.join("delivery.json"), &published).unwrap();
+    let error = why(stream.try_renew(2, Change::default(), NOW + 120));
+    assert!(
+        error.contains("has root 2, which roots.json does not list"),
+        "{error}"
+    );
+    assert_eq!(fs::read(dir.join("delivery.json")).unwrap(), published);
+    assert_eq!(fs::read(dir.join(RECORD)).unwrap(), fork);
+    // An older file of the same list is out of date and no fork.
+    fs::write(dir.join("delivery.json"), &stream.builds[0]).unwrap();
+    stream.try_renew(2, Change::default(), NOW + 120).unwrap();
+}
+
+#[test]
+fn no_root_follows_the_highest_version() {
+    let mut stream = Stream::new(true);
+    let dir = stream.dir();
+    let (_, mut root) = DeliveryBootstrap::parse_for_launch(&stream.builds[0]).unwrap();
+    root.version = u64::MAX;
+    let text = forge(&dir, &root);
+    let record = serde_json::to_vec(&[&text]).unwrap();
+    for folder in [&dir, &dir.join("release")] {
+        fs::write(folder.join(RECORD), &record).unwrap();
+    }
+    let build = edited(&stream, |app| {
+        app.root_version = u64::MAX;
+        app.root_text = text;
+    });
+    stream.builds.push(build);
+    let error = why(stream.try_renew(1, Change::default(), NOW + 60));
+    assert!(error.contains("highest version"), "{error}");
+    assert_eq!(fs::read(dir.join(RECORD)).unwrap(), record);
+}
+
+#[test]
+fn a_record_that_cannot_shrink_says_which_rule_holds_its_oldest_root() {
+    let mut stream = Stream::new(true);
+    for n in 1..=16 {
+        stream.renew(Change::default(), NOW + n);
+    }
+    let mut roots = Roots::read(&stream.dir()).unwrap().unwrap();
+    let limit = roots.bytes().unwrap().len() - 1;
+    let end = NOW + 200 * DAY;
+    // Seventeen roots: a release still leads on from the first, whether or not it has run out.
+    for now in [NOW, end] {
+        let error = why(roots.fit(limit, now));
+        assert!(
+            error.contains("releases still lead on from root 1") && error.contains("new binary"),
+            "{error}"
+        );
+    }
+    stream.renew(Change::default(), NOW + 17);
+    roots = Roots::read(&stream.dir()).unwrap().unwrap();
+    let error = why(roots.fit(limit, NOW + 18));
+    assert!(error.contains("has not run out. Renew again"), "{error}");
+    let limit = roots.bytes().unwrap().len() - 1;
+    assert_eq!(roots.fit(limit, end).unwrap(), Some(1));
+}
+
+#[test]
+fn a_release_reaches_the_root_before_it_under_the_list_it_is_signed_with() {
+    let mut stream = Stream::new(true);
+    for n in 1..=17 {
+        stream.renew(Change::default(), NOW + n);
+    }
+    let release = stream.dir().join("release");
+    let record = stream.record();
+    let sign = |before: &str| {
+        let build = &stream.builds[17];
+        let now = NOW + 60;
+        sign_manifest(&release, build, MANIFEST.into(), 1, "r", now, Some(before))
+    };
+    // The list grew to 18 roots after the caller had read it with 17.
+    assert!(why(sign(&record[0])).contains("Ship a new binary"));
+    let mut other = Stream::new(true);
+    other.renew(Change::default(), NOW + 60);
+    assert!(why(sign(&other.record()[1])).contains("newest roots.json"));
+    assert_eq!(fs::read_to_string(release.join("sequence")).unwrap(), "0");
+    assert_eq!(sign(&record[1]).unwrap().1, record[17]);
 }

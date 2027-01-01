@@ -181,13 +181,15 @@ pub(crate) fn sign(
             "manifest exceeds the metadata bound or differs from the approved digest".into(),
         );
     }
-    let (bytes, root) = sign_manifest(dir, &fs::read(bootstrap)?, manifest, seq, commit, now)?;
+    let (bytes, root) =
+        sign_manifest(dir, &fs::read(bootstrap)?, manifest, seq, commit, now, None)?;
     save(&path.with_file_name("update.json"), &bytes)?;
     Ok(root)
 }
 
 /// Signs for the binary that `bootstrap` belongs to, under the newest root of the record in
-/// `dir`. The release carries the roots that lead there. Returns it with the text of that root.
+/// `dir`. The release carries the roots that lead there, also from `before`, the newest root of
+/// the release it replaces. Returns it with the text of its own newest root.
 pub(crate) fn sign_manifest(
     dir: &Path,
     bootstrap: &[u8],
@@ -195,6 +197,7 @@ pub(crate) fn sign_manifest(
     seq: u64,
     commit: &str,
     now: u64,
+    before: Option<&str>,
 ) -> Result<(Vec<u8>, String)> {
     let (app, _) = DeliveryBootstrap::parse_for_launch(bootstrap)?;
     check_host_plan(&app, &manifest)?;
@@ -205,6 +208,9 @@ pub(crate) fn sign_manifest(
     roots::check_current(&roots, now)?;
     let root = roots.newest().clone();
     let (root_chain, steps) = roots.chain(&app)?;
+    if let Some(before) = before {
+        roots.list().check_reaches(before)?;
+    }
     let sequence = dir.join("sequence");
     if seq <= fs::read_to_string(&sequence)?.parse::<u64>()? {
         return Err("choose a sequence above the last signed release".into());
@@ -329,6 +335,7 @@ mod tests {
             1,
             "release-1",
             root.expires_at - 3600,
+            None,
         )?;
         let update: SignedUpdateMetadata = serde_json::from_slice(&bytes)?;
         let (_, targets) = parse_targets(update.targets.as_bytes())?;

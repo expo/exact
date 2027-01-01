@@ -68,6 +68,8 @@ pub(super) fn run(request: &Request) -> signer::Result<Outcome> {
             against.display()
         )
     })?;
+    let keys = request.string("keys").map(|keys| request.cwd.join(keys));
+    check_source_root(&contract::delivery_file(&request.cwd), keys.as_deref())?;
     let (_temp, resources) = exact_macos::build::update_candidate(
         &request.cwd,
         &against,
@@ -76,7 +78,6 @@ pub(super) fn run(request: &Request) -> signer::Result<Outcome> {
     .map_err(|e| e.to_string())?;
     // The source of the app can hold a later root than the shipped build.
     let source = mac_build(&resources.join("delivery.json"))?;
-    let keys = request.string("keys").map(|keys| request.cwd.join(keys));
     let roots = signer::roots::Roots::between(keys.as_deref(), &installed, &source)?;
     let manifest = mac_manifest(&installed, &resources, roots.list())
         .map_err(|e| format!("{e}. Remove the change or ship a new executable."))?;
@@ -97,6 +98,7 @@ pub(super) fn run(request: &Request) -> signer::Result<Outcome> {
     if request.string("expect").is_some_and(|hash| hash != digest) {
         return Err("the manifest changed since --check. Review the new manifest digest".into());
     }
+    let mut newest = roots.newest().clone();
     let sequence = if let (Some((seq, revision, out)), Some(keys)) = (publish, keys) {
         fs::create_dir_all(&out)?;
         let origin = out.canonicalize()?;
@@ -106,7 +108,6 @@ pub(super) fn run(request: &Request) -> signer::Result<Outcome> {
         }
         let bytes = serde_json::to_vec(&installed)?;
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-        signer::roots::check_current(&roots, now)?;
         saved_states = publish_mac(
             &origin,
             &resources,
@@ -116,10 +117,15 @@ pub(super) fn run(request: &Request) -> signer::Result<Outcome> {
             &manifest,
             super::push::PLAN_NEEDS,
             roots.list(),
-            || {
-                signer::sign_manifest(&keys, &bytes, json, seq, revision, now)
-                    .map(|(update, _)| update)
-                    .map_err(|e| std::io::Error::other(e.to_string()).into())
+            |before| {
+                let (update, root) =
+                    signer::sign_manifest(&keys, &bytes, json, seq, revision, now, before)
+                        .map_err(|e| std::io::Error::other(e.to_string()))?;
+                // The list can have grown since it was read above.
+                newest = exact_trust::parse_root(root.as_bytes())
+                    .map_err(exact_delivery::Error::Trust)?
+                    .1;
+                Ok(update)
             },
         )?;
         Some(seq)
@@ -141,6 +147,24 @@ pub(super) fn run(request: &Request) -> signer::Result<Outcome> {
             "{state} Mac update {digest}. Plan decoding pending. Saved states compared: {saved}."
         ),
     );
-    out.findings.extend(expiry_warning(roots.newest()));
+    out.findings.extend(expiry_warning(&newest));
     Ok(out)
+}
+
+/// The app's source carries the root that its next binary ships, so a build does not follow
+/// `roots.json` by itself. When that root has run out, say which renewed file belongs there.
+fn check_source_root(file: &Path, keys: Option<&Path>) -> signer::Result<()> {
+    let Some(keys) = keys else { return Ok(()) };
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let (source, root) = exact_delivery::DeliveryBootstrap::parse_for_launch(&fs::read(file)?)?;
+    if now < root.expires_at {
+        return Ok(());
+    }
+    let roots = signer::roots::Roots::of(keys, &source)?;
+    let newest = roots.newest().version;
+    if newest > root.version {
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        return Err(format!("root {} in {name} of the app has run out, and roots.json in --keys leads on to root {newest}. `exact keys renew` wrote a delivery.json with that root beside the root key. Copy it over {name} in the app and try again", root.version).into());
+    }
+    Ok(())
 }

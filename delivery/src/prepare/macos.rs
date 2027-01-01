@@ -133,29 +133,30 @@ pub fn mac_embedded_plan(bootstrap: &Path, installed: &DeliveryBootstrap) -> Res
 }
 
 /// Verifies the release in the origin. A build can hold a later root than that release was signed
-/// under, and then only `roots` can lead back to it.
+/// under, and then only `roots` can lead back to it. A renewal can keep the release keys, so
+/// several roots can verify it. The oldest counts, because an app can still hold that one.
 fn published(
     installed: &TrustState,
     prior: &SignedUpdateMetadata,
     roots: &RootList,
 ) -> Result<VerifiedOutcome> {
     let now = clock()?;
-    let error = match historical(installed, prior, now) {
-        Err(Error::Trust(error)) => error,
-        verified => return verified,
-    };
-    for (text, root) in roots.roots().iter().rev() {
-        let state = TrustState {
-            root_version: root.version,
-            root_bytes: text.clone().into_bytes(),
-            ..installed.clone()
-        };
-        match historical(&state, prior, now) {
-            Err(Error::Trust(_)) => {}
-            verified => return verified,
+    let mut refusal = "it names no root, and the list starts after root 1".to_owned();
+    // A release without a chain is from before the first renewal.
+    if !prior.root_chain.is_empty() || roots.roots()[0].1.version == 1 {
+        for (text, root) in roots.roots() {
+            let state = TrustState {
+                root_version: root.version,
+                root_bytes: text.clone().into_bytes(),
+                ..installed.clone()
+            };
+            match historical(&state, prior, now) {
+                Err(Error::Trust(error)) => refusal = error.to_string(),
+                verified => return verified,
+            }
         }
     }
-    Err(invalid(format!("no known root of this app verifies the published update.json: {error}. If the root was renewed, name the folder with the newest roots.json in --keys")))
+    Err(invalid(format!("no known root of this app verifies the published update.json: {refusal}. If the root was renewed, name the folder with the newest roots.json in --keys. If that list no longer reaches back to this release, ship a new binary with an origin of its own")))
 }
 
 /// Compare the shipped build and the newest runnable release before publishing.
@@ -221,8 +222,9 @@ fn saved_states(
     Ok((compared, published_release))
 }
 
-/// Serialize writers across sequence reservation and replacement of the head. `sign` publishes
-/// the chain of `roots`.
+/// Serialize writers across sequence reservation and replacement of the head. `sign` gets the
+/// newest root of the published release. It can read a later list than `roots`, and must refuse
+/// one whose chain does not reach that root.
 pub fn publish_mac(
     origin: &Path,
     resources: &Path,
@@ -232,21 +234,22 @@ pub fn publish_mac(
     manifest: &BundleManifest,
     needs: PlanNeeds,
     roots: &RootList,
-    sign: impl FnOnce() -> Result<Vec<u8>>,
+    sign: impl FnOnce(Option<&str>) -> Result<Vec<u8>>,
 ) -> Result<String> {
     let _lock = record::transaction(origin)?;
     let candidate = fs::read(resources.join(FEATURE_HOSTS[0].asset))?;
     let candidate = (manifest, &candidate[..]);
     let (compared, prior) = saved_states(origin, installed, shipped, candidate, needs, roots)?;
     roots.check_reaches(&installed.root_text)?;
+    let mut before = None;
     if let Some(prior) = prior {
         if prior.targets.sequence >= sequence {
             return Err(invalid("choose a sequence above the published Mac release"));
         }
         // An app can hold the newest root of that release.
-        roots.check_reaches(&held_root(&prior)?)?;
+        roots.check_reaches(before.insert(held_root(&prior)?))?;
     }
-    let signed = sign()?;
+    let signed = sign(before.as_deref())?;
     let blobs = Directory::open(origin)?.ensure("blobs")?;
     for (name, blob) in &manifest.assets {
         let hash = encode_hex(blob.sha256);

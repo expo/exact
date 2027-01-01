@@ -22,10 +22,16 @@ impl Roots {
         Ok(Self(RootList::first(root)?))
     }
 
-    /// Whether `next` is the root right after `root`, signed by the keys of both.
+    /// Whether signatures lead from `root` to `next`: in one step, or through the record in `keys`.
     #[allow(dead_code)] // The example signer does not use it.
-    pub(crate) fn follows(root: &str, next: &str) -> bool {
-        Self::first(root.into()).is_ok_and(|mut roots| roots.0.push(next.into()).is_ok())
+    pub(crate) fn follows(keys: Option<&Path>, root: &str, next: &str) -> bool {
+        let listed = keys
+            .and_then(|keys| Self::read(keys).ok()?)
+            .is_some_and(|roots| {
+                let held = roots.0.position(root);
+                held.is_some() && roots.0.position(next) > held
+            });
+        listed || Self::first(root.into()).is_ok_and(|mut roots| roots.0.push(next.into()).is_ok())
     }
 
     fn read(dir: &Path) -> Result<Option<Self>> {
@@ -65,8 +71,11 @@ impl Roots {
         let mut forgotten = None;
         while self.bytes()?.len() > limit {
             let (_, oldest) = &self.0.roots()[0];
-            if self.0.start() < 2 || now < oldest.expires_at {
-                return Err(format!("{RECORD} would grow over {limit} bytes, and installed apps can still hold every root in it. Renew again after root {} has run out", oldest.version).into());
+            if self.0.start() < 2 {
+                return Err(format!("{RECORD} would grow over {limit} bytes, and releases still lead on from root {}, the oldest in it. Make new keys with `exact keys` and ship a new binary with an origin of its own", oldest.version).into());
+            }
+            if now < oldest.expires_at {
+                return Err(format!("{RECORD} would grow over {limit} bytes, and root {}, the oldest in it, has not run out. Renew again after that", oldest.version).into());
             }
             forgotten = Some(oldest.version);
             self.0.forget(1);
@@ -85,10 +94,34 @@ impl Roots {
     /// The record in `dir`, which must hold the root of `app`. Keys made before the record
     /// existed have none, and then only a first root can be known to be the newest.
     pub(crate) fn of(dir: &Path, app: &DeliveryBootstrap) -> Result<Self> {
-        match Self::read(dir)? {
-            None if app.root_version == 1 => Self::first(app.root_text.clone()),
-            None => Err(format!("{RECORD} is missing from the keys folder, and delivery.json has root {}. Copy the file from the folder where the root was renewed", app.root_version).into()),
-            Some(roots) => roots.holding(app),
+        let roots = match Self::read(dir)? {
+            None if app.root_version == 1 => Self::first(app.root_text.clone())?,
+            None => return Err(format!("{RECORD} is missing from the keys folder, and delivery.json has root {}. Copy the file from the folder where the root was renewed", app.root_version).into()),
+            Some(roots) => roots.holding(app)?,
+        };
+        roots.check_keys(dir)?;
+        Ok(roots)
+    }
+
+    /// Refuses a key file of a later root than the newest one. It shows a renewal that the record
+    /// does not have.
+    fn check_keys(&self, dir: &Path) -> Result<()> {
+        let newest = self.newest().version;
+        let later = key_files(dir)?.into_iter().filter_map(|path| {
+            let name = path.file_name()?.to_str()?;
+            let versions = ["root", "targets", "timestamp"].map(|stem| key_version(name, stem));
+            Some((versions.into_iter().flatten().max()?, name.to_owned()))
+        });
+        match later.max() {
+            Some((version, name)) if version > newest => {
+                let unfinished = if version - newest == 1 {
+                    " If that renewal never finished, move the key file away and try again."
+                } else {
+                    ""
+                };
+                Err(format!("{name} exists, but the newest root known here is root {newest}. Copy the newest {RECORD} here, from its backup or from the folder where the root was renewed.{unfinished}").into())
+            }
+            _ => Ok(()),
         }
     }
 
@@ -164,24 +197,35 @@ pub(crate) fn check_current(roots: &Roots, now: u64) -> Result<()> {
     Ok(())
 }
 
+fn key_files(dir: &Path) -> Result<Vec<PathBuf>> {
+    let list = || -> std::io::Result<Vec<PathBuf>> {
+        let paths = fs::read_dir(dir)?.map(|entry| Ok(entry?.path()));
+        paths
+            .filter(|path| path.as_ref().map_or(true, |path| path.is_file()))
+            .collect()
+    };
+    Ok(list().map_err(|e| format!("the keys folder: {e}"))?)
+}
+
+/// The root that a key file was made with: `<stem>.pk8` with the first, `<stem>.<version>.pk8`
+/// with a later one.
+fn key_version(name: &str, stem: &str) -> Option<u64> {
+    let number = name.strip_prefix(stem)?.strip_suffix(".pk8")?;
+    if number.is_empty() {
+        return Some(1);
+    }
+    let version = number.strip_prefix('.')?.parse().ok()?;
+    (number == format!(".{version}")).then_some(version)
+}
+
 /// The keys of a role among `<stem>.pk8` and `<stem>.<root version>.pk8` in `dir`. The root
 /// names them, so a folder can hold the keys before and after a change.
 pub(super) fn role_keys(dir: &Path, stem: &str, role: &RoleKeys) -> Result<Vec<Ed25519KeyPair>> {
     let mut found = BTreeMap::new();
     let mut unread = String::new();
-    for entry in fs::read_dir(dir).map_err(|e| format!("the keys folder: {e}"))? {
-        let path = entry.map_err(|e| format!("the keys folder: {e}"))?.path();
-        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-            continue;
-        };
-        let rest = name
-            .strip_prefix(stem)
-            .and_then(|rest| rest.strip_suffix(".pk8"));
-        let version = |rest: &str| {
-            let number = rest.strip_prefix('.')?.parse::<u64>().ok()?;
-            (rest == format!(".{number}")).then_some(())
-        };
-        if !rest.is_some_and(|rest| rest.is_empty() || version(rest).is_some()) || !path.is_file() {
+    for path in key_files(dir)? {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if key_version(&name, stem).is_none() {
             continue;
         }
         match fs::read(&path)
@@ -228,6 +272,7 @@ pub(crate) struct Change {
     pub release_keys: bool,
 }
 
+#[allow(dead_code)] // The example signer reports nothing.
 pub(crate) struct Renewal {
     pub version: u64,
     /// What the signing machine needs, without its sequence file. Relative to the keys folder.
@@ -270,26 +315,25 @@ pub(crate) fn renew(dir: &Path, bootstrap: &Path, change: Change, now: u64) -> R
     };
     roots = roots.holding(&app)?;
     let prior = roots.newest().clone();
-    let version = prior.version + 1;
+    let version = prior.version.checked_add(1).ok_or("the newest root has the highest version there is, so no root can follow it. Make new keys with `exact keys` and ship a new binary with an origin of its own")?;
     let file = |stem: &str| format!("{stem}.{version}.pk8");
     let root_file = dir.join(file("root"));
     let targets_file = release.join(file("targets"));
     let timestamp_file = release.join(file("timestamp"));
-    for (path, stem) in [
-        (&root_file, "root"),
-        (&targets_file, "targets"),
-        (&timestamp_file, "timestamp"),
-    ] {
-        if path.try_exists()? {
-            return Err(format!("{} exists, but {RECORD} ends at root {}. Restore the newest {RECORD}. If that renewal never finished, move the key file away and try again", file(stem), prior.version).into());
+    for dir in [dir, &release] {
+        if dir.is_dir() {
+            roots.check_keys(dir)?;
         }
     }
     let output = dir.join("delivery.json");
     if output.try_exists()? {
         let (last, _) = DeliveryBootstrap::parse_for_launch(&fs::read(&output)?)?;
-        if last.root_version > prior.version {
+        // The record can have forgotten an older root, and then that file is out of date.
+        if last.root_version >= roots.0.roots()[0].1.version
+            && roots.0.position(&last.root_text).is_none()
+        {
             return Err(format!(
-                "the delivery.json beside the root key has root {}, but {RECORD} ends at root {}. Restore the newest {RECORD}",
+                "the delivery.json beside the root key has root {}, which {RECORD} does not list. The list ends at root {}. Restore the {RECORD} that lists the published root. If this one does, move that delivery.json away",
                 last.root_version,
                 prior.version
             )

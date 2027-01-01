@@ -1,10 +1,5 @@
 //! Cargo entry point for the same signer as exact keys and exact sign.
-#[cfg(any(
-    target_os = "macos",
-    target_os = "linux",
-    windows,
-    all(test, not(target_arch = "wasm32"))
-))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod signing;
 
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]

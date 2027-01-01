@@ -192,8 +192,12 @@ fn configuration(app: &DeliveryBootstrap) -> crate::host::HostConfig {
 }
 
 /// The roots after the one that `state` holds. A published chain serves every install, so it
-/// can name earlier roots, and the host skips those (LLP 1172.014 E3).
+/// can name earlier roots, and the host skips those (LLP 1172.014 E3). Like the host, this counts
+/// the whole chain first, so a chain that is too long stays whole and its verification refuses it.
 fn after_held<'a>(state: &TrustState, chain: &'a [&'a [u8]]) -> &'a [&'a [u8]] {
+    if chain.len() > exact_trust::MAX_ROOT_STEPS {
+        return chain;
+    }
     let earlier = |(back, root): (usize, &&[u8])| {
         exact_trust::parse_root(root).is_ok_and(|(_, root)| {
             Some(root.version) == state.root_version.checked_sub(back as u64 + 1)
@@ -205,27 +209,54 @@ fn after_held<'a>(state: &TrustState, chain: &'a [&'a [u8]]) -> &'a [&'a [u8]] {
     &chain[held.map_or(0, |at| at + 1)..]
 }
 
+/// Refuses a chain that an app with root `held` cannot follow because it starts too late.
+fn check_reach(held: u64, chain: &[String]) -> Result<()> {
+    match chain.first().and_then(version) {
+        Some(first) if first > held.saturating_add(1) => Err(Error::Envelope(format!(
+            "the candidate's roots start at root {first}, too late for installed apps that hold root {held}. These installs need a new binary, with an origin of its own"
+        ))),
+        _ => Ok(()),
+    }
+}
+
+fn version(root: &String) -> Option<u64> {
+    Some(exact_trust::parse_root(root.as_bytes()).ok()?.1.version)
+}
+
 /// An app can hold the newest root of the release before. A release that neither names that root
 /// nor starts at the one after it would leave the app behind. The signatures between the two are
 /// checked when the candidate is verified from the trust that the earlier release left.
 fn check_history(prior: &[String], next: &[String]) -> Result<()> {
-    let version = |root: &String| Some(exact_trust::parse_root(root.as_bytes()).ok()?.1.version);
-    let Some(held) = prior.last() else {
-        return Ok(());
+    let Some(last) = prior.last() else {
+        // That release is from before the first renewal, also when a later root verifies it.
+        return check_reach(1, next);
     };
-    if next.contains(held) {
+    if next.contains(last) {
         return Ok(());
     }
-    let after = version(held).and_then(|held| held.checked_add(1));
-    match next.first().and_then(version) {
-        Some(first) if Some(first) == after => Ok(()),
-        Some(first) if Some(first) > after => Err(Error::Envelope(format!(
-            "the candidate's roots start at root {first}, too late for apps that hold the newest root of the release before it. Ship a new binary with an origin of its own"
-        ))),
-        _ => Err(Error::Envelope(
-            "the candidate lacks the newest root of the release before it; sign with the newest roots.json".into(),
-        )),
+    let held = version(last).unwrap_or(0);
+    check_reach(held, next)?;
+    if next.first().and_then(version) == held.checked_add(1) {
+        return Ok(());
     }
+    Err(Error::Envelope(
+        "the candidate lacks the newest root of the release before it; sign with the newest roots.json".into(),
+    ))
+}
+
+/// Verifies a candidate for the installs of one binary, which can still hold its root.
+fn admit(
+    state: &TrustState,
+    metadata: &SignedUpdateMetadata,
+    at: u64,
+) -> Result<exact_trust::VerifiedOutcome> {
+    check_reach(state.root_version, &metadata.root_chain)?;
+    authenticate(state, metadata, at).map_err(|error| match error {
+        Error::Trust(TrustError::ChainTooLong { steps, max }) => Error::Envelope(format!(
+            "the candidate names {steps} roots, and an installed app accepts no more than {max}. Sign it again with exact sign"
+        )),
+        error => error,
+    })
 }
 
 fn authenticate(
@@ -427,7 +458,7 @@ pub fn compare_with(
         .map_or(&bytes[..], |m| m.manifest.as_bytes());
     let mut root = held_root(&verified)?;
     let (release, new) = if let Some(metadata) = &signed {
-        let current = authenticate(&state, metadata, now)?;
+        let current = admit(&state, metadata, now)?;
         let (release, manifest) = verify_head(&current, manifest_bytes, &config.envelope)?;
         check_advance(id, &prior, &verified, release, metadata, now)?;
         root = held_root(&current)?;
@@ -589,6 +620,11 @@ mod tests {
         }
         for next in [&[][..], &[2], &[5], &[4, 5]] {
             assert_eq!(follows(&[2, 3], next).is_ok(), next == [4, 5], "{next:?}");
+        }
+        // A release without a chain can have reached apps that hold root 1.
+        for (prior, next) in [(&[][..], &[3, 4][..]), (&[2, 3], &[5])] {
+            let error = follows(prior, next).unwrap_err().to_string();
+            assert!(error.contains("need a new binary"), "{error}");
         }
     }
 }
