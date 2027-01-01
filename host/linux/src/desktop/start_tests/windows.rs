@@ -11,14 +11,11 @@ routes nav:
   note "/notes/:id"
 component App:
   resource heard = watch(place=top(nav).name) as shape string else empty()
-  mutation asked as shape string then told
+  mutation asked as shape string then told on failed(e):
+    answer = "failed"
   state answer = "nothing"
   action told:
-    match asked:
-      some(v):
-        answer = v
-      none:
-        answer = "failed"
+    answer = match asked { case some(v) => v, case none => "nothing" }
   action ask:
     send asked = read(word="tea")
   action crash:
@@ -29,6 +26,7 @@ component App:
     openWindow(path("note", "1"), reuse=false)
   view:
     column:
+      head title=`Feed ${top(nav).name}`
       text `hears ${heard}`
       text `got ${answer}`
       button "Ask" press=ask
@@ -51,9 +49,7 @@ impl Service for Feed {
     fn invoke(&mut self, ctx: &Context, operation: &str, args: &Fields) -> Result<Json, String> {
         if operation == "watch" {
             let values = ctx.sender()?;
-            assert!(
-                values.send(format!("{} at {}", self.0, args["place"].as_str().unwrap()).into())
-            );
+            values.send(format!("{} at {}", self.0, args["place"].as_str().unwrap()).into())?;
             self.1.lock().unwrap().insert(self.0, values);
             return Ok(Json::Null);
         }
@@ -91,8 +87,8 @@ async fn copies(window: &Window, text: &str) {
 /// Each window names its provider's number, which is that of its place in the order of opening.
 async fn use_two_windows(streams: Streams) {
     let send = |number: u32, text: &str| {
-        let sent = streams.lock().unwrap()[&number].send(format!("{number} {text}").into());
-        assert!(sent, "provider {number}");
+        let value = format!("{number} {text}").into();
+        streams.lock().unwrap()[&number].send(value).unwrap();
     };
     let closed = |number: u32| streams.lock().unwrap()[&number].closed();
     let has = |window: &Window, text: &str| label(window.upcast_ref(), text).map(|_| ());
@@ -101,8 +97,6 @@ async fn use_two_windows(streams: Streams) {
     button(&first, "Open").emit_clicked();
     let second = shown("hears 2 at note").await;
     assert_ne!(first, second);
-    first.set_title(Some("Window 1"));
-    second.set_title(Some("Window 2"));
 
     send(1, "one");
     send(2, "two");
@@ -231,4 +225,50 @@ export async function label(word: string): Promise<string> { return await read({
         ..Default::default()
     };
     run_two_windows(root.path(), &source, linked);
+}
+
+#[cfg(all(feature = "queries", feature = "web-links"))]
+#[test]
+#[ignore = "requires a GTK display with xdotool"]
+fn seeded_each_window_beside_the_clipboard_has_a_query_worker() {
+    let name = "windows::seeded_each_window_beside_the_clipboard_has_a_query_worker";
+    if !alone_at(name, |_| ()) {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let another = "  action another:\n    openWindow(path(\"note\", \"1\"), reuse=false)\n";
+    let shows = "      button \"Open\" press=another\n      text `at ${top(nav).name}`\n";
+    let source = NOTE
+        .replace("  action copy:", &format!("{another}  action copy:"))
+        .replace("      text words", &format!("{shows}      text words"));
+    let (bundle, release) = pack_live_from(root.path(), &source, "");
+    let identity = Sha256::digest(&bundle).into();
+    let (app, plan) = api::providers::decode(&bundle, identity).unwrap();
+    let done = Rc::new(Cell::new(false));
+    let end = done.clone();
+    gtk4::init().unwrap();
+    glib::MainContext::default().spawn_local(async move {
+        let _end = End;
+        let first = shown("Two teas").await;
+        button(&first, "Open").emit_clicked();
+        let second = shown("at note").await;
+        let answer = || label(second.upcast_ref(), "Two teas");
+        until("the second answer", answer).await;
+        first.close();
+        second.close();
+        end.set(true);
+    });
+    let linked = || {
+        Ok(Linked {
+            release: &release,
+            packages: vec![],
+            factories: &[],
+        })
+    };
+    let launch = Launch {
+        folder: Some(root.path()),
+        ..Default::default()
+    };
+    provider_windows(app, plan, linked, launch).unwrap();
+    assert!(done.get());
 }

@@ -330,7 +330,12 @@ component App:
 /// The application in `root`, whose words a worker beside it answers.
 #[cfg(feature = "queries")]
 fn pack_live(root: &Path, grants: &str) -> (Vec<u8>, Vec<u8>) {
-    let source = NOTE
+    pack_live_from(root, NOTE, grants)
+}
+
+#[cfg(feature = "queries")]
+fn pack_live_from(root: &Path, source: &str, grants: &str) -> (Vec<u8>, Vec<u8>) {
+    let source = source
         .replace(
             "derive words = \"Two teas\"",
             "resource words = note() as shape string",

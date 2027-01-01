@@ -825,14 +825,18 @@ pub(super) fn provider_windows<'a>(
     launch: Launch,
 ) -> Result<(), String> {
     let Launch {
-        entry, dev, flag, ..
+        entry,
+        dev,
+        flag,
+        folder,
+        ..
     } = launch;
     admit(&mut app, &plan, &entry, dev)?;
     #[cfg(feature = "queries")]
-    let workers = query_worker(&app, &plan, None)?.map(|file| QueryWorkers::new(&mut app, file));
+    let workers = query_worker(&app, &plan, folder)?.map(|file| QueryWorkers::new(&mut app, file));
     let connected = connect(&app, &plan, linked()?)?;
     #[cfg(feature = "app-code")]
-    let code = AppLibrary::find(&app, None)?;
+    let code = AppLibrary::find(&app, folder)?;
     if flag.as_deref() == Some(std::ffi::OsStr::new("--verify")) {
         return entry::check_surfaces(&app);
     }
@@ -870,7 +874,7 @@ pub(super) fn provider_windows<'a>(
             if let Some(workers) = workers {
                 workers.start(|file, needs| Ok(((), calls.run_queries(file, needs)?)))?;
             }
-            Ok(calls)
+            Ok::<_, String>(calls)
         }
     };
     let result = match transport {
