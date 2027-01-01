@@ -526,7 +526,25 @@ component Recipients:
     textarea value=to input=edit atoms="mention" atomFaces=[AtomFace(source="@ada", label="Ada", icon="", title="", color="", backgroundColor="", direction="", ariaLabel="")] aria-label="To"
 ```
 
-The field shows `Hi` followed by the pill `Ada`. A prefix token starts a line or follows whitespace. It can end the text, so you can paste `@ada` into an empty field. In `Hi @ada.` the period stays outside the pill. If you type `m` after `@ada`, the field looks for a face for `@adam` and shows the source if it finds none.
+The field shows `Hi` followed by the pill `Ada`. A prefix token starts a line or follows whitespace. It can end the text, so you can paste `@ada` into an empty field. If you type `m` after `@ada`, the field looks for a face for `@adam` and shows the source if it finds none.
+
+A punctuation mark can close a token, bare or quoted as in `@"Kim Lee"`, and stays outside the pill:
+
+- After a mark such as `.`, `,`, `?`, `)` or `"` must come a space, the end of the line or another closing mark. `Hi @ada.` has a pill and `@ada.b` has none.
+- After a full-width mark such as `，`, `。` or `」` the text can go on at once. `请找 @ada，谢谢` has a pill.
+
+A face can end in a mark itself. With faces for `@ada` and `@ada!`, the text `Hi @ada!` shows the longer one.
+
+```contract
+atom mention prefix="@"
+
+component App:
+  state faces = [AtomFace(source="@ada", label="Ada", icon="", title="", color="", backgroundColor="", direction="", ariaLabel=""), AtomFace(source="@\"Kim Lee\"", label="Kim", icon="", title="", color="", backgroundColor="", direction="", ariaLabel="")]
+  view:
+    column:
+      text "请找 @ada，谢谢" markup="markdown" atoms="mention" atomFaces=faces
+      text "Ask @\"Kim Lee\", then @ada." markup="markdown" atoms="mention" atomFaces=faces
+```
 
 Copy the pill in this field on iOS, macOS or the web. Pasting into a plain text editor gives `Ada`. Pasting into another field with `atoms` gives `@ada` when the clipboard keeps the source. The receiving field uses its own faces, so it needs a face for `@ada` to show the pill. Cut and drag carry the same two forms. When the selection includes a pill, a web field also supplies HTML with the visible labels.
 
@@ -908,7 +926,7 @@ component App:
 | `with a, b` | Passes these values as further arguments. A change asks again even at the same address. While the same request shows as pending, it finishes first. One or more changes during that read trigger one more read with the latest values. A change replaces a quiet poll immediately. |
 | `for x in xs key=x` | One request for each item. It excludes `with`, `when` and `else`. |
 | `pages … limit N` | Reads a list page by page, up to `N` pages. `more` asks for the next one. It excludes `with`, `else`, `keep` and `for`. |
-| `else empty(…)`, `else source(…)` | The value until the first answer: a zero record with optional field overrides (`empty(field=val)`), or a fallback source call. |
+| `else empty(…)`, `else source(…)` | The value until the first answer: a zero record with optional field overrides (`empty(field=val)`), or [the answer of a second source](contract.md#show-another-source-until-the-first-answer). |
 | `keep` | Keeps the last answer for the next launch, to show while a new one is on its way and without a connection. A `when` that turns false takes it off the screen, as without `keep`. The paragraphs below the table say where this works and what deletes the answer. |
 | `transient` | Leaves the answer out of the cache for the next launch. |
 | `keep duration [for owner]` | Keeps a root mutation's request across interruptions. Use a positive duration of at most 30d. `owner` is a string or an option of a string, and is required in an app with sign-in. It combines with `queue`, `refreshes`, `then` and `on failed`, but excludes `parallel` and `key=`. Its source is declared HTTP, without picked files or streaming. Without `queue`, a send while an operation is open does nothing. |
@@ -1998,7 +2016,7 @@ On the web, iOS, macOS, Android and Windows, `input` also runs for each change d
 
 If your action gives the field another `value` in between, such as the text in capitals, the field on the web, macOS and Android keeps the marked text and takes the new value when the composition ends. A press on a button ends it first, so a Send button finds the whole text and a Clear button empties the field. Leaving the field or the app ends it too.
 
-`selectionStart` and `selectionEnd` of `input` are the selection after the edit on the web. They are too in a field on iOS and in a `textarea` on macOS that also has `selectionchange`. Everywhere else both are 0.
+On the web, in iOS text fields and in a macOS `textarea`, an `input` handler that takes an `InputEvent` receives the selection after the edit. `selectionStart` and `selectionEnd` count UTF-16 units from zero. Inserting 🍑 between A and B leaves both offsets at 3. To paste without extra spaces on iOS and macOS, set `-exact-smart-insert-delete=false`. Use `selectionchange` to track moves between edits. On other fields and hosts both offsets are 0.
 
 There is no `compositionupdate`. `compositionstart` carries only the old text, so on its own it leaves an `input` or `textarea` with `value` read-only. Add `input`, `change` or `compositionend`. To leave Enter or Escape to the input method, read `isComposing` of the `KeyboardEvent`.
 
