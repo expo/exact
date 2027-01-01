@@ -122,6 +122,24 @@ fn write_policies(out: &Path, name: &str, result: &serde_json::Value) {
     .unwrap();
 }
 
+fn check_drawers(site: &Path, private: &Path) {
+    let archive: serde_json::Value = serde_json::from_slice(&fs::read(private).unwrap()).unwrap();
+    let drawings = &archive["drawings"];
+    let stem = drawings["carrier"].as_str().unwrap();
+    let script = fs::read_to_string(site.join(format!("{stem}.js"))).unwrap();
+    let mut layouts = String::from("drawLayouts=[");
+    for (index, (name, pixels)) in [("bar", false), ("pixels", true)].into_iter().enumerate() {
+        let drawer = &drawings["by_name"][name];
+        assert_eq!(drawer["index"], index);
+        assert_eq!(drawer["pixels"], pixels);
+        assert!(site.join(format!("{stem}{index}.wasm")).is_file());
+        let layout = drawer["layout"].as_str().unwrap();
+        let mode = if pixels { ",true" } else { "" };
+        layouts.push_str(&format!(r#"["{name}",{layout}{mode}],"#));
+    }
+    assert!(script.contains(&layouts));
+}
+
 #[test]
 fn publish_request_adoption() {
     let temp = tempfile::tempdir().unwrap();
@@ -213,9 +231,12 @@ fn publish_request_adoption() {
             manifest["grants"] = json!(["clipboard.write"]);
         }
         if name == "drawing" {
-            manifest["web_drawers"] = json!({"bar":{"wasm":"bar.wasm","memory_pages":1}});
-            let module = super::commit_window_drawing::drawer(BAR);
-            fs::write(app.join("bar.wasm"), module).unwrap();
+            use super::commit_window_drawing::{drawer, PIXELS};
+            for (key, draw) in [("bar", BAR), ("pixels", PIXELS)] {
+                let file = format!("{key}.wasm");
+                manifest["web_drawers"][key] = json!({"wasm":file,"memory_pages":1});
+                fs::write(app.join(file), drawer(draw)).unwrap();
+            }
         }
         if name == "markdown" {
             manifest["web_live_markdown"] = json!(true);
@@ -272,6 +293,7 @@ fn publish_request_adoption() {
                 let moved = out.join("private.json");
                 fs::rename(private, &moved).unwrap();
                 private = moved;
+                check_drawers(&site, &private);
             }
             request::load_public(&site, &private, archive["sha256"].as_str().unwrap(), &[]).unwrap()
         } else {

@@ -83,6 +83,15 @@ impl Answer {
         }
     }
 
+    fn preparation_refused(pattern: &str, why: &str, mut log: impl io::Write) -> Self {
+        let _ = writeln!(log, "Cannot serve {pattern}: {why}");
+        Self {
+            html: "<!doctype html><title>Server error</title><h1>This route cannot be served</h1>"
+                .into(),
+            ..Self::refused(why)
+        }
+    }
+
     fn refused(why: impl Into<String>) -> Self {
         Self::error(500, why)
     }
@@ -514,11 +523,11 @@ impl Server {
         let (opening, atom_css) = match policy {
             Policy::Shell => return None,
             Policy::Refuse(why) => {
-                eprintln!("Cannot serve {}: {why}", routes.table.routes[route].pattern);
-                return Some(Answer {
-                    html: "<!doctype html><title>Server error</title><h1>This route cannot be served</h1>".into(),
-                    ..Answer::refused(why)
-                });
+                return Some(Answer::preparation_refused(
+                    &routes.table.routes[route].pattern,
+                    why,
+                    io::stderr(),
+                ));
             }
             Policy::Render(opening, _) if opening.ask_host && resolve.is_none() => return None,
             Policy::Render(opening, css) => (opening, css),

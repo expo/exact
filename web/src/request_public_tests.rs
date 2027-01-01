@@ -632,6 +632,23 @@ fn documents_and_fragments_both_check_source_arguments() {
 }
 
 #[test]
+fn preparation_refusal_keeps_the_reason_in_the_server_log() {
+    let answer = |log: &mut dyn io::Write| {
+        let page = Answer::preparation_refused("/details/:id", "private/file", log);
+        assert_eq!(page.status, 500);
+        assert!(page.html.contains("This route cannot be served"));
+        assert!(!page.html.contains("private/file"));
+    };
+    let mut log = Vec::new();
+    answer(&mut log);
+    assert_eq!(log, b"Cannot serve /details/:id: private/file\n");
+
+    let (reader, mut writer) = io::pipe().unwrap();
+    drop(reader);
+    answer(&mut writer);
+}
+
+#[test]
 fn an_app_with_app_rs_or_modules_web_keeps_the_published_shell() {
     for (manifest, source, file) in [
         (MANIFEST, FIXTURE.to_owned(), ("app.rs", RUST)),
