@@ -642,15 +642,15 @@ describe("@exact/clipboard web implementation", () => {
       Blob,
     };
     const impl = implementation({ grants: "clipboard.read\nclipboard.write", foreground: () => shown }, host);
-    for (const option of [{ expiresIn: 1000 }, { localOnly: true }, { sensitive: true }]) {
+    for (const option of [{ expiresIn: 1000 }, { localOnly: true }]) {
+      expect(await impl.writeHtml({ html: "private", ...option })).toEqual({ error: "UNAVAILABLE" });
       expect(await impl.writeText({ text: "private", ...option })).toEqual({ error: "UNAVAILABLE" });
     }
-    expect(await impl.writeText({ text: "hi" }, { origin: "app" })).toBe(null);
+    expect(await impl.writeText({ text: "hi", sensitive: true }, { origin: "app" })).toBe(null);
     expect(await impl.readText({}, { origin: "app" })).toEqual({ text: "hi" });
     expect(await impl.writeHtml({ html: "<b onclick=x>b</b>" })).toBe("<b>b</b>");
     expect(await fake.last("text/plain")).toBe("b");
-    expect(await impl.writeHtml({ html: "<b>b</b>", text: "bold", sensitive: true })).toEqual({ error: "UNAVAILABLE" });
-    expect(await impl.writeHtml({ html: "<b>b</b>", text: "bold" })).toBe("<b>b</b>");
+    expect(await impl.writeHtml({ html: "<b>b</b>", text: "bold", sensitive: true })).toBe("<b>b</b>");
     expect(await fake.last("text/plain")).toBe("bold");
     host.navigator.userActivation.isActive = false;
     expect(await impl.readText({})).toEqual({ error: "USER_ACTIVATION_REQUIRED" });

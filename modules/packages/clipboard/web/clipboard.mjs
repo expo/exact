@@ -666,7 +666,7 @@ export function implementation(context, host = globalThis) {
     (err) => ({ error: refusalCode(err, denied) }),
   );
   // The Clipboard API cannot restrict synchronization or expire a copy.
-  const copy = (args, run) => args?.sensitive || args?.localOnly || args?.expiresIn != null
+  const copy = (args, run) => args?.localOnly || args?.expiresIn != null
     ? Promise.resolve({ error: "UNAVAILABLE" })
     : answer(run);
   return {

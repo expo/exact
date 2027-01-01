@@ -1666,16 +1666,15 @@ window.
 
 #### Keep a copy short or private
 
-On Windows, call `writeText` and `writeHtml` without options. The compiler
-refuses `sensitive`, `localOnly` and `expiresIn`. Only copy content that may
-stay in clipboard history.
+A sensitive mark advises the system to conceal a copy. On the web, Linux
+and Windows, a host without that mark still copies. Use `expiresIn` or
+`localOnly=true` only where the system can honor it. An unsupported
+request fails before writing to the clipboard.
 
-On the other hosts, `writeText` and `writeHtml` take three options.
-
-| Option | iOS | macOS | Android | Linux and the web |
+| Option | iOS | macOS | Android | Linux, Windows and the web |
 |---|---|---|---|---|
 | `expiresIn: number?` | The system removes the copy after this many milliseconds | Refused | Refused | Refused |
-| `localOnly: boolean?` | The copy stays off the person's other devices | The same | No effect | No effect |
+| `localOnly: boolean?` | The copy stays off the person's other devices | The same | Local by default | Refused |
 | `sensitive: boolean?` | The copy stays on this device | Marks the copy as concealed for clipboard managers | The system hides the content in its preview | No effect |
 
 `exact check` refuses an option where the table says so. Use
