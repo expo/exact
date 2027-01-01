@@ -4,7 +4,7 @@
 //! Ensures an Android hybrid APK links only the single world crate declared by
 //! `app.json`'s `"worlds": {"world": "<package>"}` (zero cross-world `drift` or
 //! `greybox` leakage in `apps/plant-life`) and fails closed on missing `"world"`
-//! keys, extra world keys, or malformed `worlds` declarations.
+//! keys, different packages, or malformed `worlds` declarations.
 
 use crate::Result;
 use std::fs;
@@ -99,11 +99,8 @@ fn valid_cargo_package(name: &str) -> bool {
         && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-/// Parse an app's `app.json` `"worlds"` section with strict fail-closed semantics:
-/// - Absent, `null`, or `{}` -> `Ok(None)` (UI-only app, 0 B world cost).
-/// - Single entry `{"world": "<package>"}` -> `Ok(Some(WorldSpec))`.
-/// - Any non-object value, non-`"world"` key, multiple entries, empty string,
-///   or non-string value -> `Err(...)`.
+/// An absent, null or empty `worlds` map selects no game.
+/// A second canvas can run another instance of the same game.
 pub fn parse_worlds_value(value: &serde_json::Value) -> Result<Option<WorldSpec>> {
     let gles_fallback = match value.pointer("/host/android/glesFallback") {
         None => false,
@@ -125,18 +122,12 @@ pub fn parse_worlds_value(value: &serde_json::Value) -> Result<Option<WorldSpec>
     if map.is_empty() {
         return Ok(None);
     }
-    if map.len() > 1 {
-        let keys: Vec<&str> = map.keys().map(String::as_str).collect();
+    let Some(raw_val) = map.get("world") else {
         bail!(
-            "Android embedded apps support at most one surface named \"world\" (rules/DEFERRED.md); found worlds keys {keys:?}"
+            "Android needs a game under worlds.world. Found {:?}",
+            map.keys().collect::<Vec<_>>()
         );
-    }
-    let (key, raw_val) = map.iter().next().expect("non-empty map");
-    if key != "world" {
-        bail!(
-            "unsupported Android worlds key {key:?}; Android embedded apps require sole surface key \"world\""
-        );
-    }
+    };
     let Some(package) = raw_val.as_str() else {
         bail!("app.json `worlds.world` must be a package name string, got {raw_val}");
     };
@@ -144,10 +135,17 @@ pub fn parse_worlds_value(value: &serde_json::Value) -> Result<Option<WorldSpec>
     if trimmed.is_empty() {
         return Err("app.json `worlds.world` must not be empty".into());
     }
+    reject_if!(map.keys().any(|key| key.is_empty() || key.trim() != key) =>
+        "Use a nonempty canvas name without leading or trailing whitespace in worlds.");
+    reject_if!(map.len() > 2 || map.values().any(|v| v.as_str().map(str::trim) != Some(trimmed)) =>
+        "Android supports world and one other named canvas running the same game. Use the same package for both.");
     let stem = world_stem(trimmed)?;
-    let multi_touch = value["multiTouchWorlds"]
-        .as_array()
-        .is_some_and(|names| names.iter().any(|name| name == "world"));
+    let multi_touch = value["multiTouchWorlds"].as_array().is_some_and(|names| {
+        names
+            .iter()
+            .filter_map(|name| name.as_str())
+            .any(|name| map.contains_key(name))
+    });
     Ok(Some(WorldSpec {
         package: trimmed.to_string(),
         stem,
@@ -322,7 +320,7 @@ pub(crate) fn check_world(app_dir: &Path, plan: &exact_plan::Plan) -> Result<()>
     surfaces::check(source.then_some(&*workspace), app_dir, plan)?;
     let spec = parse_app_worlds(app_dir)?.filter(|_| source);
     spec.map_or(Ok(()), |spec| {
-        let world = resolve_world(&workspace, Some(app_dir), spec)?;
+        let world = resolve_world(&valid_workspace(&workspace)?, Some(app_dir), spec)?;
         check_models(&world, sends_models(plan)?)
     })
 }
@@ -334,11 +332,18 @@ fn valid_workspace(workspace: &Path) -> Result<PathBuf> {
 }
 
 pub(crate) fn sends_models(plan: &exact_plan::Plan) -> Result<bool> {
-    Ok(model_call(plan)?.is_some())
+    Ok(model_call(plan, None)?.is_some())
 }
 
-/// Check every reachable target and return the first call for manifest diagnostics.
-fn model_call(plan: &exact_plan::Plan) -> Result<Option<&str>> {
+pub(crate) fn downloads_models(plan: &exact_plan::Plan) -> Result<bool> {
+    Ok(model_call(plan, None)? == Some(exact_plan::LOAD_MODEL_SEND))
+}
+
+/// Check every reachable target. A load takes precedence because it needs network access.
+fn model_call<'a>(
+    plan: &'a exact_plan::Plan,
+    app: Option<&serde_json::Value>,
+) -> Result<Option<&'a str>> {
     use exact_plan::{
         bytecode::instructions_of, Opcode, StrId, LOAD_MODEL_SEND, UNLOAD_MODEL_SEND,
     };
@@ -386,12 +391,15 @@ fn model_call(plan: &exact_plan::Plan) -> Result<Option<&str>> {
             let (taken, left) = stack_effect(plan, op)?;
             let first = stack.len().checked_sub(taken)?;
             if calls.next_if(|(_, send)| send.pc == op.pc).is_some() {
-                let name = &plan.str(StrId(op.args[1] as u32))[1..];
-                call.get_or_insert(name);
+                let send = plan.str(StrId(op.args[1] as u32));
+                if call.is_none() || send == LOAD_MODEL_SEND {
+                    call = Some(send);
+                }
+                let name = &send[1..];
                 let target = plan.str((*stack.get(first)?)?);
-                if target != "world" {
+                if app.is_some_and(|app| app["worlds"].get(target).is_none()) {
                     refusal = Some(format!(
-                        r#"Android cannot send {name} to {target:?}. Use "world" and declare its game under worlds.world in app.json."#
+                        r#"Android cannot send {name} to {target:?}. Declare {target:?} under worlds in app.json with the same package as worlds.world."#
                     ));
                     return None;
                 }
@@ -404,7 +412,7 @@ fn model_call(plan: &exact_plan::Plan) -> Result<Option<&str>> {
             return Err(why);
         }
         reject_if!(checked != Some(true) || calls.next().is_some() =>
-            "Use the literal canvas name \"world\" for Android loadModel and unloadModel calls.");
+            "Use a literal canvas name for Android loadModel and unloadModel calls.");
     }
     Ok(call)
 }

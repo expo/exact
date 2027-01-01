@@ -1181,6 +1181,8 @@ component Recipe(name: string):
       text(name, role="heading", aria-level=2)
 ```
 
+To generate the routes separately, move the whole `routes nav:` block into `routes.contract` and put `use nav from "./routes.contract"` in its place in the app root. Keep only the table in that file. The rows keep their order and can still refer to the root's components and imports. The app has one router, so import the table by its declared name and only once.
+
 - A route line is a name, a path and the component that draws it. A route indented under another is pushed on top of it. In an app without `tab` lines, every other route opens on top of the first route in the table, also when the app starts at its address. [To leave no way back](pitfalls.md#reset-still-shows-back), give the first route a guard. `:name` in a path is a parameter, which the route's component takes as a prop of the same name.
 - Two routes can match one address. The first in the table opens it, so write `newRecipe "/recipes/new"` before `recipe "/recipes/:name"`. See [overlapping routes](../../@main/web/REFERENCE.md#overlapping-routes) for the limits.
 - `outlet` in the root's view draws the current stack of screens. A pushed screen hides the screen below it. The hidden screen takes no room in the layout and keeps its state and scroll positions. `position="absolute"` and `inset=0` make a screen fill the box around the `outlet`. The outlet also gives each screen its `navigationKey`, so write ``navigationKey=`${top(nav).id}` `` on the root element alone. `exact check` refuses it on a screen (`syntax-outlet-key`). Any other key, such as the name of a tab, has no effect there or on the root.
@@ -1347,6 +1349,8 @@ component App:
         text(`Could not load the items. ${why(failure(items))}`)
         button("Load again", press=reload)
 ```
+
+For a list that refreshes, loop over the resource directly and give each row a stable key, as in `for i in items key=i.id`. If a reply changes one name and leaves the IDs in order, the native engine can use the position found while decoding the reply to update just that row. Keep values shared by all rows, such as a loading message, outside the loop.
 
 Copy `why` into your app, and add a `case` for each code that your server sends. `failed(added)` alone does not say whether the network or the server is at fault, so one sentence for every failure hides the reason from the person and from you. `refusal "error"` makes the server's own code, as in `{"error":"not_available"}`, the `code` and the `reason`. Exact has [seven codes of its own](#limit-how-long-a-request-may-take).
 
@@ -1525,6 +1529,46 @@ component App:
 ```
 
 A resource sends its request whenever the view needs the answer, so use one only for a `POST` that asks for no change, and send every other one from an action. `readonly` in the source says so, and [`keep`](#show-rows-without-a-connection) requires it.
+
+### Show another source until the first answer
+
+A resource can name a second source after `else`. Its answer shows until the first source answers, and stays if the first source fails. This works in the root, in a component and on a route’s screen, on all six platforms.
+
+```contract
+routes nav:
+  home "/" Home
+  about "/about" About
+
+source today() -> string:
+  url "https://menu.example/today"
+source standard() -> string:
+  url "https://menu.example/standard"
+
+component App:
+  view:
+    main:
+      outlet
+
+component Home:
+  resource menu = today() as shape string else standard()
+  action again:
+    refresh menu
+  view:
+    column:
+      text menu
+      if failed(menu):
+        button "Try again" press=again
+
+component About:
+  view:
+    text "Open every day"
+```
+
+- Exact sends both requests at the same time, also when [`keep`](#show-rows-without-a-connection) has an answer to show. With a `when`, both wait for it.
+- `pending`, `failed`, `failure`, `match` and `refresh` mean the first source. To show that the second one failed too, declare it as a resource of its own.
+- After the first answer, the second source’s answer never shows again while the resource stays open. A `null` from the first source counts as no answer.
+- Declare the first source with `source`. In `app.ts`, call the second function where the first one fails. The second source can be either. `exact check linux` refuses an `app.ts` function in a window that also reads a declared `source`, so declare both there.
+- The arguments of the second source are constants. A resource in a `for` row and a stream in `event_streams` can use only `else empty()`.
 
 ### Keep what loaded when a request fails
 

@@ -136,7 +136,7 @@ pub mod sounds;
 mod sources;
 #[cfg(exact_event_streams)]
 pub mod streams;
-#[cfg(all(exact_native, any(exact_android_surfaces, test)))]
+#[cfg(all(exact_native, any(exact_android_surfaces, exact_android_world, test)))]
 mod surfaces;
 #[cfg(exact_canvas_images)]
 pub mod symbols;
@@ -557,6 +557,14 @@ impl Session {
             engine,
             #[cfg(exact_native)]
             shown_identity,
+            #[cfg(all(
+                exact_android_world,
+                any(
+                    exact_world_models,
+                    all(exact_android_open_url, not(target_os = "android"))
+                )
+            ))]
+            models: Default::default(),
             loader: Loader::new(BODY_CEILING),
             transport: QueueTransport::new(),
             #[cfg(exact_rust_sources)]
@@ -682,7 +690,7 @@ impl Session {
             native_view_colours: BTreeMap::new(),
             #[cfg(all(exact_native, exact_geometry_observers))]
             sizes: Default::default(),
-            #[cfg(all(exact_native, any(exact_android_surfaces, test)))]
+            #[cfg(all(exact_native, any(exact_android_surfaces, exact_android_world, test)))]
             shown_surfaces: Vec::new(),
             #[cfg(test)]
             seed_drop_quiet_interval: false,

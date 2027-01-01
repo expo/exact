@@ -465,7 +465,11 @@ impl Loader<'_, '_> {
                     crate::modules::host_options(selected.as_ref().unwrap_or(&file), host)
                         .map_err(|errors| resolve(&self.sources, errors))?;
                 }
-                let normalized = contract_syntax::normalize_merged(&mut file);
+                let normalize = match self.cx.as_written {
+                    true => contract_syntax::normalize_authored,
+                    false => contract_syntax::normalize_merged,
+                };
+                let normalized = normalize(&mut file);
                 finish(&mut file, normalized).map_err(|all| resolve(&self.sources, all))?;
                 let selected = selected.and_then(|mut file| {
                     let normalized = contract_syntax::normalize_selected(&mut file);
@@ -995,7 +999,15 @@ impl Loader<'_, '_> {
             homes.resize(source_id as usize + 1, None);
         }
         homes[source_id as usize] = Some(home);
-        let routes = contract_analyze::check_routes_root(&file, self.active.len() == 1);
+        // A standalone local table is checked against its importing line once linked.
+        let table = self.active.len() == 2
+            && matches!(origin, Origin::App)
+            && load::standalone_routes(&mut file);
+        let routes = if table {
+            Ok(())
+        } else {
+            contract_analyze::check_routes_root(&file, self.active.len() == 1)
+        };
         if let Err(error) = routes {
             if !self.keep_going {
                 return Err(vec![error.into()]);
@@ -1079,7 +1091,15 @@ impl Loader<'_, '_> {
         }
         let step = crate::module_targets::PackageStep::source(&specifier);
         let used = self.load_resolved(resolved, step, &described(u), u.span)?;
+        if u.by_platform {
+            if let Some(edits) = &mut self.cx.signatures {
+                edits.interfaces.insert(used);
+            }
+        }
         self.check_selected(u, index, used, interface)?;
+        if self.units[used].file.routes.is_some() {
+            self.import_routes(index, used, u)?;
+        }
         if !self.declaration_shapes(index, used, u) {
             for m in &mut self.units[used].file.modules {
                 m.view_only = false;

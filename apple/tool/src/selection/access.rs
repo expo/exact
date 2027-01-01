@@ -6,7 +6,7 @@ use super::{
 use exact_core_plan::BindingKey;
 use exact_plan::{BindingsRow, Code, EventKind, Plan};
 use exact_scene::Role;
-use exact_schema::PropId;
+use exact_schema::{PropId, StyleId};
 
 pub(crate) fn access_disabled(plan: &Plan) -> bool {
     native_property(plan, &[PropId::AccessibilityDisabled])
@@ -139,6 +139,7 @@ fn accessibility_rows(plan: &Plan, flag: Option<&str>) -> bool {
         .iter()
         .filter(|r| r["uikit"]["feature"] == "accessibility")
         .filter(|r| flag.is_none_or(|flag| r["uikit"]["swift_flag"] == flag))
+        .filter(|r| r["name"] != "toolbar" || page_toolbars(plan))
         .flat_map(|r| {
             std::iter::once(&r["name"]).chain(r["aliases"].as_array().into_iter().flatten())
         })
@@ -152,6 +153,34 @@ fn accessibility_rows(plan: &Plan, flag: Option<&str>) -> bool {
             .any(|b| may_name_role(plan, &b, &names))
 }
 
+/// A mounted listbox or tree can share one Tab stop among its controls.
+pub fn choice_keys(plan: &Plan) -> bool {
+    may_have_role(plan, &["listbox", "tree"]) && super::keyboard_controls(plan, false)
+}
+
+/// UIKit takes a bottom toolbar only at the end of a navigation page.
+/// With appearance="none" even that row stays in the page.
+pub(crate) fn page_toolbars(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        crate::admit::last_prop(plan, &node, PropId::AccessibilityRole)
+            .is_some_and(|binding| may_name_role(plan, &binding, &["toolbar"]))
+            && (plan.router.is_none()
+                || !super::has_prop(plan, &node, PropId::ToolbarPlacement)
+                || node.parent.is_none_or(|id| {
+                    let page = plan.node(id);
+                    !super::has_prop(plan, &page, PropId::NavigationKey)
+                        || super::has_prop(plan, &page, PropId::NavigationBack)
+                        || plan
+                            .nodes
+                            .iter()
+                            .any(|other| other.parent == Some(id) && other.order > node.order)
+                })
+                || super::node_styles(plan, &node).any(|b| {
+                    b.is_style(StyleId::Appearance) && super::may_return_word(plan, &b, "none")
+                }))
+    })
+}
+
 /// A select has the same implicit role but needs no suggestion reader.
 pub(crate) fn combobox(plan: &Plan) -> bool {
     plan.nodes.iter().any(|node| {
@@ -161,9 +190,9 @@ pub(crate) fn combobox(plan: &Plan) -> bool {
     })
 }
 
-/// Whether an element can be a toolbar or a grid that the arrow keys move in.
+/// Whether the Mac needs to read groups when it builds its key-view loop.
 pub fn key_groups(plan: &Plan) -> bool {
-    may_have_role(plan, &["toolbar", "grid"])
+    may_have_role(plan, &["toolbar", "grid"]) || choice_keys(plan)
 }
 
 pub(crate) fn may_have_role(plan: &Plan, roles: &[&str]) -> bool {
@@ -173,7 +202,7 @@ pub(crate) fn may_have_role(plan: &Plan, roles: &[&str]) -> bool {
 }
 
 /// Whether a role binding can name one of `roles`. A condition counts with the text of each arm.
-fn may_name_role(plan: &Plan, binding: &BindingsRow, roles: &[&str]) -> bool {
+pub(super) fn may_name_role(plan: &Plan, binding: &BindingsRow, roles: &[&str]) -> bool {
     let mut named = false;
     let closed = exact_core_plan::closed_string_words(plan, binding, |text| {
         named |= has_role_token(text, roles);

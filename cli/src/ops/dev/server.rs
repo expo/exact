@@ -1,7 +1,7 @@
 //! Local HTTP dev server with run-unique generations, `routes.json` resolution,
 //! and response-only reload injection so `exact-static-web` stays untouched (LLP 1199 D4).
 
-use super::runs;
+use super::{runs, views::Views, watch::InputWatch};
 use exact_op::Verdict;
 use rustix::event::{poll, PollFd, PollFlags};
 use std::{
@@ -73,6 +73,8 @@ struct ActiveState {
     error_html: Option<String>,
     /// Set when the pages load previews from an origin of their own.
     previews: Option<PreviewOrigin>,
+    /// Set when the views of the site load apart.
+    views: Option<Views>,
 }
 
 /// The second origin of the site, for `web_previews.paths`.
@@ -117,6 +119,8 @@ pub struct BuildOutcome {
     pub warnings: Vec<String>,
     /// The site and its warnings are what the last build reported.
     pub repeated: bool,
+    /// A newer save replaced this build before it was published.
+    pub superseded: bool,
 }
 
 pub struct DevServer {
@@ -134,7 +138,7 @@ pub struct DevServer {
     warnings: Vec<String>,
     /// The last `app.rs` compile error kept off screen while a working build stayed up.
     last_app_code_error: Option<String>,
-    /// The last build, if it matched the shown one. The next build links its assets from here.
+    /// The last build that passed, if it was not published.
     unshown: Option<PathBuf>,
     workers: Vec<(Wake, JoinHandle<()>)>,
     /// The port of the preview origin, which stays the same once a page has needed it.
@@ -274,29 +278,40 @@ impl DevServer {
     }
 
     /// Build again and reload every open page.
+    #[cfg(test)]
     pub fn rebuild(&mut self) -> BuildOutcome {
-        self.publish(true, None)
+        self.publish(true, None, || false)
     }
 
     /// Build again, and reload the open pages only if the site changed. A change to a file that
     /// the site does not use leaves them, and what is typed in them, as they are.
     pub fn refresh(&mut self) -> BuildOutcome {
-        self.publish(false, None)
+        self.publish(false, None, || false)
     }
 
-    pub fn refresh_inputs(&mut self, changed: Option<&BTreeSet<PathBuf>>) -> BuildOutcome {
-        let only = changed
+    /// Refresh after a save, or rebuild if a person asked for it. The site stays as it is if a
+    /// newer save has replaced this one.
+    pub fn refresh_inputs(&mut self, inputs: &mut InputWatch) -> BuildOutcome {
+        let only = inputs
+            .changed()
             .filter(|paths| paths.len() == 1)
-            .and_then(|paths| paths.first());
-        self.publish(false, only.map(PathBuf::as_path))
+            .and_then(|paths| paths.first().cloned());
+        let asked = inputs.changed().is_none();
+        self.publish(asked, only.as_deref(), || inputs.superseded())
     }
 
-    fn publish(&mut self, force: bool, changed: Option<&Path>) -> BuildOutcome {
+    fn publish(
+        &mut self,
+        force: bool,
+        changed: Option<&Path>,
+        superseded: impl FnOnce() -> bool,
+    ) -> BuildOutcome {
         self.generation += 1;
         let gen = self.generation;
         let started = SystemTime::now();
         let mut revision = format!("{}-{gen}", self.run_id);
         let out = self.run_root.join(format!("gen-{gen}"));
+        let mut views = None;
         let active = Arc::clone(&self.state.active.lock().unwrap());
         let edit = changed
             .filter(|_| {
@@ -312,6 +327,8 @@ impl DevServer {
         let (translation, mut source_paths, passed, app_code_error, mut warnings, mut summary) =
             if let Some((tag, paths)) = edit {
                 let summary = format!("Updated exact-texts/{tag}.json");
+                // A page that has shown the new words can still take a view that is saved later.
+                views = active.views.as_ref().map(|views| views.at(&revision));
                 (
                     Some(Box::new((active.revision.clone(), tag))),
                     paths,
@@ -344,6 +361,9 @@ impl DevServer {
                 let compiler = envelope.result["layout_warnings"].as_array();
                 let compiler = compiler.into_iter().flatten().filter_map(|w| w.as_str());
                 warnings.extend(compiler.map(|warning| format!("warning: {warning}")));
+                views = passed
+                    .then(|| Views::read(&envelope.result, &revision))
+                    .flatten();
                 (
                     None,
                     source_paths,
@@ -353,25 +373,6 @@ impl DevServer {
                     envelope.text,
                 )
             };
-        // An error in `app.rs` leaves the running web app untouched (LLP 1279 D2).
-        if app_code_error && !active.retained.is_empty() && active.error_html.is_none() {
-            let _ = fs::remove_dir_all(&out);
-            if !warnings.is_empty() {
-                summary = warnings.join("\n\n");
-                warnings.clear();
-            }
-            let repeated = !force && self.last_app_code_error.as_deref() == Some(summary.as_str());
-            self.last_app_code_error = Some(summary.clone());
-            return BuildOutcome {
-                source_paths,
-                passed: false,
-                revision: active.revision.clone(),
-                summary,
-                warnings,
-                repeated,
-            };
-        }
-        self.last_app_code_error = None;
         let ios_candidate = self
             .ios_compiler
             .as_deref_mut()
@@ -392,6 +393,45 @@ impl DevServer {
                             || prev.sites != candidate.sites
                     })
             });
+        // A translation is written in a few milliseconds and reloads no page, so it never waits.
+        if translation.is_none() && superseded() {
+            // The next translation edit would start from this build instead of the published one.
+            self.session.forget_translation();
+            if passed {
+                self.keep_unshown(Some(out));
+            } else {
+                let _ = fs::remove_dir_all(&out);
+            }
+            return BuildOutcome {
+                source_paths,
+                passed,
+                revision: active.revision.clone(),
+                summary,
+                warnings,
+                repeated: true,
+                superseded: true,
+            };
+        }
+        // An error in `app.rs` leaves the running web app untouched (LLP 1279 D2).
+        if app_code_error && !active.retained.is_empty() && active.error_html.is_none() {
+            let _ = fs::remove_dir_all(&out);
+            if !warnings.is_empty() {
+                summary = warnings.join("\n\n");
+                warnings.clear();
+            }
+            let repeated = !force && self.last_app_code_error.as_deref() == Some(summary.as_str());
+            self.last_app_code_error = Some(summary.clone());
+            return BuildOutcome {
+                source_paths,
+                passed: false,
+                revision: active.revision.clone(),
+                summary,
+                warnings,
+                repeated,
+                superseded: false,
+            };
+        }
+        self.last_app_code_error = None;
         let mut next = ActiveState {
             translation,
             retained: active.retained.clone(),
@@ -415,6 +455,9 @@ impl DevServer {
         let publish_web = !same;
         if !publish_web {
             next.previews.clone_from(&active.previews);
+            // The site of the last run came without its views.
+            let known = active.views.clone();
+            next.views = known.or_else(|| Some(views.as_ref()?.at(&active.revision)));
         } else if passed {
             match self.serve_previews(&out) {
                 Ok(previews) => next.previews = previews,
@@ -425,20 +468,25 @@ impl DevServer {
         self.warnings.clone_from(&warnings);
         // A refused build leaves the assets of the last good one in use.
         if passed {
-            let unshown = (!publish_web).then(|| out.clone());
-            let old = std::mem::replace(&mut self.unshown, unshown);
-            let _ = old.map(fs::remove_dir_all);
+            self.keep_unshown((!publish_web).then(|| out.clone()));
         }
         if !publish_web {
             revision.clone_from(&active.revision);
         }
         let mut shown = active.retained.last().cloned();
-        if publish_web || ios_candidate.is_some() {
+        let learned = active.views.is_none() && next.views.is_some();
+        if publish_web || learned || ios_candidate.is_some() {
             next.revision.clone_from(&revision);
             if !publish_web {
                 next.routes.clone_from(&active.routes);
             } else if passed {
                 next.routes = read_routes(&out);
+                let shown = active.retained.last().filter(|_| !force);
+                if let (Some(shown), Some(before), Some(views)) = (shown, &active.views, &mut views)
+                {
+                    views.follow(before, shown, &out);
+                }
+                next.views = views;
                 next.retained.push(out);
             }
             if let Some(ios) = ios_candidate {
@@ -472,7 +520,14 @@ impl DevServer {
             summary,
             warnings,
             repeated,
+            superseded: false,
         }
+    }
+
+    /// The assets of the next build are links to the last one, so that stays until then.
+    fn keep_unshown(&mut self, out: Option<PathBuf>) {
+        let old = std::mem::replace(&mut self.unshown, out);
+        let _ = old.map(fs::remove_dir_all);
     }
 
     pub fn shutdown(&mut self) {
@@ -505,7 +560,7 @@ fn bind_range(address: Ipv4Addr, from: u16, to: u16) -> Result<TcpListener, Stri
 }
 
 /// Whether two folders hold the same files with the same bytes.
-fn same_tree(a: &Path, b: &Path) -> io::Result<bool> {
+pub(super) fn same_tree(a: &Path, b: &Path) -> io::Result<bool> {
     if !a.is_dir() || !b.is_dir() {
         // Unchanged assets are hard links to the previous build.
         return Ok(same_file::is_same_file(a, b)? || fs::read(a)? == fs::read(b)?);
@@ -886,6 +941,12 @@ fn handle_connection(
         }
         return write_text(&mut stream, 200, state.version(ios), head);
     }
+    if path == "/__exact_dev/views" {
+        return match state.views.as_ref().and_then(|v| v.answer(previous)) {
+            Some(answer) => write_text(&mut stream, 200, &answer, head),
+            None => write_text(&mut stream, 404, "Not Found", head),
+        };
+    }
     let revision = &state.revision;
     let mut resolved = resolve_request(&state, raw_target);
     if let Some(origin) = &state.previews {
@@ -1188,12 +1249,21 @@ fn open_confined_file(base: &Path, relative: &str) -> Option<(fs::File, u64)> {
 
 fn reload_script(revision: &str) -> String {
     // A rebuild can finish between serving the page and its first poll.
+    // A page that has not asked for a changed view takes the view's new address and stays.
     format!(
-        "<script>(()=>{{let url='/__exact_dev/version?{revision}';(async function watch(){{try{{\
+        "<script>(()=>{{let url='/__exact_dev/version?{revision}';\
+         const views=async()=>{{const page=document.body.exactViews;\
+         const r=page&&await fetch(url.replace('version','views'),{{cache:'no-store'}});\
+         const next=r?.ok&&await r.json();\
+         if(!next||Object.keys(next.paths).some(n=>n in page.loads&&next.paths[n]!==page.paths[n]))return;\
+         page.take(next.paths);return next.revision}};\
+         (async function watch(){{try{{\
          const hidden=document.hidden;\
          const r=await fetch(url+'&texts'+(hidden?'&hidden':''),{{cache:'no-store'}});\
-         if(r.ok){{const [next,tag]=(await r.text()).split(' '),to='/__exact_dev/version?'+next;\
-         if(to!==url){{if(!tag||dispatchEvent(new CustomEvent('exact-texts',{{detail:tag,cancelable:true}})))return location.reload();url=to;}}}}\
+         if(r.ok){{let [next,tag]=(await r.text()).split(' ');\
+         if(!url.endsWith('?'+next)){{\
+         if(tag?dispatchEvent(new CustomEvent('exact-texts',{{detail:tag,cancelable:true}})):!(next=await views()))return location.reload();\
+         url='/__exact_dev/version?'+next}}}}\
          if(r.ok && !hidden) return void watch()\
          }}catch{{}}setTimeout(watch,400)}})()}})()</script>"
     )
