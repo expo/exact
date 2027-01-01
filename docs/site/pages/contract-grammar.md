@@ -462,7 +462,7 @@ On the web, the colours and lines need a browser with the [CSS Custom Highlight 
 
 In a Windows contrast theme, the system supplies the text and background colours. Italics, weight and lines still apply.
 
-Android, Linux and Windows refuse `decorations` on a `text`. On Linux, an app with server regions or a game refuses them too, and so does one with `openWindow()` beside native modules or the clipboard. A Linux app with live activities or signed updates needs [a presenter that paints them](platforms/linux.md#decorations-beside-updates-or-activities). A Markdown editor and a `text` or field with `atoms` have paint of their own, so they refuse it everywhere.
+Android, Linux and Windows refuse `decorations` on a `text`. On Linux, an app with server regions or a game refuses them too. A Linux app with live activities or signed updates needs [a presenter that paints them](platforms/linux.md#decorations-beside-updates-or-activities). A Markdown editor and a `text` or field with `atoms` have paint of their own, so they refuse it everywhere.
 
 A Linux app that posts reminders can use `decorations` on a field. This one needs `"packages": ["@exact/notifications"]` and the grant `notifications.deliver` in `app.json`:
 
@@ -548,9 +548,9 @@ component App:
       text "Ask @\"Kim Lee\", then @ada." markup="markdown" atoms="mention" atomFaces=faces
 ```
 
-Copy the pill in this field on iOS, macOS or the web. Pasting into a plain text editor gives `Ada`. Pasting into another field with `atoms` gives `@ada` when the clipboard keeps the source. The receiving field uses its own faces, so it needs a face for `@ada` to show the pill. Cut and drag carry the same two forms. When the selection includes a pill, a web field also supplies HTML with the visible labels.
+Copy the pill in this field on iOS, macOS, Android or the web. Pasting into a plain text editor gives `Ada`. Pasting into another field with `atoms` gives `@ada` when the clipboard keeps the source. The receiving field uses its own faces, so it needs a face for `@ada` to show the pill. Cut and drag carry the same two forms. When the selection includes a pill, a web field also supplies HTML with the visible labels.
 
-Copying a link pill such as `[Sam](who:1)` from a Markdown `textarea` or a `text` with `user-select="text"` gives `Sam` as plain text. A web `text` copies only the displayed words. On Android, both a `text` and a `textarea` copy the source as plain text.
+Copying a link pill such as `[Sam](who:1)` from a Markdown `textarea` or a `text` with `user-select="text"` gives `Sam` as plain text. A web `text` copies only the displayed words. On Android, Share sends the visible words. Use Paste in a field with `atoms` to restore the source, or Paste as plain text to insert the label.
 
 With `markup="markdown"`, the same mention in `**hi @ada there**` takes the bold style. Inside a code span or a link label, `@ada` stays text. A link can itself be a pill when its address matches a declared `link` kind.
 
