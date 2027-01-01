@@ -19,39 +19,52 @@ struct Sizes(HashMap<*const Expr, u64>);
 impl Sizes {
     fn of(&mut self, e: &Expr) -> u64 {
         let parts = match shared_list(e) {
-            Some(list) => match self.0.get(&list) {
-                Some(&size) => size,
-                None => {
-                    let size = self.parts(e);
-                    self.0.insert(list, size);
-                    size
-                }
-            },
-            None => self.parts(e),
+            Some((base, list)) => {
+                let base = self.sum(base);
+                let size = match self.0.get(&list.as_ptr()) {
+                    Some(&size) => size,
+                    None => {
+                        let size = self.sum(list);
+                        self.0.insert(list.as_ptr(), size);
+                        size
+                    }
+                };
+                base.saturating_add(size)
+            }
+            None => self.sum(e.operands()),
         };
         parts.saturating_add(1)
     }
 
-    fn parts(&mut self, e: &Expr) -> u64 {
-        e.operands()
-            .fold(0, |sum: u64, e| sum.saturating_add(self.of(e)))
+    fn sum<'e>(&mut self, parts: impl IntoIterator<Item = &'e Expr>) -> u64 {
+        (parts.into_iter()).fold(0, |sum, e| sum.saturating_add(self.of(e)))
     }
 }
 
-/// The address of the operands that copies of `e` share, if a list holds them all.
-fn shared_list(e: &Expr) -> Option<*const Expr> {
+/// The operands of `e` that its copies share in a list, after the base of an update.
+fn shared_list(e: &Expr) -> Option<(Option<&Expr>, &[Expr])> {
     match e {
-        Expr::Call(_, list, _) | Expr::List(list, _) => Some(list.as_ptr()),
+        Expr::Call(_, list, _) | Expr::List(list, _) | Expr::EnumVariant { args: list, .. } => {
+            Some((None, list))
+        }
+        Expr::RecordUpdate { base, fields, .. } => Some((Some(base), fields)),
         _ => None,
     }
-    .filter(|_| e.operands().next().is_some())
 }
 
 /// Every place in `e`, reading a shared list once.
 fn places(e: &Expr, read: &mut HashSet<*const Expr>, out: &mut HashSet<Span>) {
     out.insert(e.span());
-    if shared_list(e).is_none_or(|list| read.insert(list)) {
-        e.operands().for_each(|e| places(e, read, out));
+    match shared_list(e) {
+        Some((base, list)) => {
+            let list = if read.insert(list.as_ptr()) {
+                list
+            } else {
+                &[]
+            };
+            (base.into_iter().chain(list)).for_each(|e| places(e, read, out));
+        }
+        None => e.operands().for_each(|e| places(e, read, out)),
     }
 }
 
@@ -231,4 +244,28 @@ fn most<K: Ord>(counts: impl IntoIterator<Item = (K, usize)>, key: impl Fn(K) ->
     counts.truncate(NAMED);
     let object = |(Reverse(n), k)| format!("{{{}:{n}}}", key(k));
     counts.into_iter().map(object).collect::<Vec<_>>().join(",")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_update_that_copies_share_is_read_once() {
+        let at = Span::default();
+        let mut value = Expr::Ident("r".into(), at);
+        for _ in 0..20 {
+            value = Expr::RecordUpdate {
+                base: Box::new(Expr::Ident("blank".into(), at)),
+                fields: vec![value.clone(), value].into(),
+                span: at,
+            };
+        }
+        let mut sizes = Sizes::default();
+        assert_eq!(sizes.of(&value), 3 * (1 << 20) - 2);
+        assert_eq!(sizes.0.len(), 20);
+        let mut read = HashSet::new();
+        places(&value, &mut read, &mut HashSet::new());
+        assert_eq!(read.len(), 20);
+    }
 }

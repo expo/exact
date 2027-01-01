@@ -53,7 +53,7 @@ pub(super) fn place(
 ) -> Vec<Provided> {
     let inputs = std::cell::OnceCell::new();
     let place = |b: &Binding| {
-        if !computed(&b.expr) || names_action(&b.expr, c) {
+        if !computed(&b.expr) || names_action(&b.expr, c, &ctx.file.shapes) {
             return Provided::new(b, subst, origin);
         }
         let inputs = inputs.get_or_init(|| Inputs::new(c, derives, subst.map(), shared, ctx));
@@ -70,9 +70,10 @@ pub(super) fn place(
     bindings.iter().map(place).collect()
 }
 
-fn names_action(e: &Expr, c: &Component) -> bool {
+fn names_action(e: &Expr, c: &Component, shapes: &[crate::ast::ShapeDecl]) -> bool {
     let inputs = c.props.iter().chain(&c.injects);
-    let inputs = inputs.filter(|p| p.ty.as_ref().is_some_and(is_action));
+    let takes_action = |ty| crate::inline::is_callback(ty, shapes);
+    let inputs = inputs.filter(|p| p.ty.as_ref().is_some_and(takes_action));
     let names: BTreeSet<_> = (inputs.map(|p| &p.name))
         .chain(c.actions.iter().map(|a| &a.name))
         .collect();

@@ -72,9 +72,11 @@ struct Monitor {
 #[derive(Clone)]
 pub struct Budget(Arc<Monitor>);
 
+/// Without a requested limit, files of two compiles are equal, so the second can reuse the
+/// work of the first.
 impl PartialEq for Budget {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
+        Arc::ptr_eq(&self.0, &other.0) || !self.requested() && !other.requested()
     }
 }
 
@@ -90,8 +92,7 @@ impl std::fmt::Debug for Budget {
 impl File {
     /// The monitor, only on a compile with a requested budget.
     pub fn budget(&self) -> Option<&Budget> {
-        let requested = |b: &&Budget| b.0.sites.is_some() || b.0.memory.is_some();
-        self.monitor().filter(requested)
+        self.monitor().filter(|b| b.requested())
     }
 
     /// The monitor that [`MAX_EXPRESSIONS`] is refused through, on every attached compile.
@@ -121,6 +122,10 @@ impl Budget {
             lowered: AtomicUsize::new(0),
             excess: OnceLock::new(),
         })));
+    }
+
+    fn requested(&self) -> bool {
+        self.0.sites.is_some() || self.0.memory.is_some()
     }
 
     /// Keep only the five components with the most calls. Break ties by name.

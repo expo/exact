@@ -55,6 +55,25 @@ fn a_provided_record_shares_computed_inputs_but_not_clock_reads() {
 }
 
 #[test]
+fn a_record_type_named_action_does_not_keep_the_copies() {
+    let source = page(
+        false,
+        "R(a=twice, b=twice, c=later, d=now, e=held.a, f=twice)",
+    )
+    .replace("type R", "type action = { a: number }\ntype R")
+    .replace("twice=n * 2", "twice=n * 2, held=action(a=n)")
+    .replace("twice: number", "twice: number, held: action");
+    let (view, errors) = expand(&source);
+    assert!(errors.is_empty(), "{errors:?}");
+    let exprs = Node::walk(&view).flat_map(Node::exprs);
+    let products = exprs
+        .flat_map(Expr::walk)
+        .filter(|e| matches!(e, Expr::Binary(BinOp::Mul, ..)))
+        .count();
+    assert_eq!(products, 1);
+}
+
+#[test]
 fn a_provided_record_past_the_placement_budget_is_accepted() {
     let record = format!("Table(rows=[twice, twice{}])", ", 1".repeat(5_000));
     for slot in [false, true] {

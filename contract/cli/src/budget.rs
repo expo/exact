@@ -251,6 +251,34 @@ mod tests {
         }
     }
 
+    /// The chain ends in a value of 10,000 expressions, far below the limit of one value.
+    #[test]
+    fn a_refusal_for_sites_or_memory_names_the_chain_of_a_large_value() {
+        let mut source = String::from(
+            "type R = { a: string, b: string }\ncomponent App:\n  state s = \"first\"\n  state on = false\n  view:\n    Stage0(r0=R(a=s, b=s), on=on)\ncomponent Stage0(r0: R, on: bool):\n",
+        );
+        for stage in 0..10 {
+            let next = stage + 1;
+            source += &format!("  provide:\n    r{next} = R(a=(on ? r{stage}.a + \"!\" : \"\"), b=(on ? r{stage}.b : \"-\"))\n    on\n  view:\n    Stage{next}()\ncomponent Stage{next}:\n  inject:\n    r{next}: R\n    on: bool\n");
+        }
+        source += "  view:\n    column:\n";
+        source += &"      text(r10.a)\n".repeat(8);
+        for (sites, memory) in [(Some(6), None), (None, Some(100))] {
+            let mut file = contract_syntax::parse(&source).unwrap();
+            Budget::attach(&mut file, sites, memory, |phase| {
+                Some(if phase == "lower" { 101 } else { 100 })
+            });
+            let err = crate::compile_file(file, None).err().expect("must refuse");
+            assert_eq!(err.id, ID);
+            let notes: Vec<_> = err.related.iter().map(|r| r.note.as_str()).collect();
+            assert_eq!(notes.len(), 11, "{err}: {notes:?}");
+            assert!(
+                notes[10].starts_with("`r10` of `Stage10` holds "),
+                "{notes:?}"
+            );
+        }
+    }
+
     #[test]
     fn a_sample_inside_lowering_stops_at_the_current_node() {
         let rows = "      text \"row\"\n".repeat(1100);
