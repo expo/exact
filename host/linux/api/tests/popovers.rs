@@ -69,6 +69,17 @@ fn the_build_names_what_an_action_cannot_open() {
             r#"hidePopover("cart")"#,
             "the `id` of an element",
         ),
+        // A computed source does not hide the name of the popover.
+        (
+            r#"showPopover("card", source="here")"#,
+            r#"showPopover("cart", source=name)"#,
+            "the `id` of an element",
+        ),
+        (
+            r#"togglePopover("card")"#,
+            r#"togglePopover("cart", source=shown ? "here" : "card")"#,
+            "the `id` of an element",
+        ),
         (r#"source="here")"#, r#"source="there")"#, "`source` names"),
         (
             r#"source="here")"#,
@@ -83,6 +94,13 @@ fn the_build_names_what_an_action_cannot_open() {
     let hint = with(r#"popover="auto" toggle=told"#, r#"popover="hint""#)
         .replace("press=close", r#"press=close interestfor="card""#);
     assert!(check(&hint).unwrap_err().contains("a hint"));
+    // Another popover of the page does not stand in for the hint.
+    let mut beside = hint.replace(r#"source="here""#, "source=name");
+    for command in ["togglePopover", "hidePopover"] {
+        beside = beside.replace(&format!(r#"{command}("card")"#), r#"hidePopover("panel")"#);
+    }
+    beside.push_str("      column id=\"panel\" popover=\"auto\":\n        text \"Panel\"\n");
+    assert!(check(&beside).unwrap_err().contains("a hint"));
     let heard = r#"component App:
   state shown = false
   action told(e: ToggleEvent):

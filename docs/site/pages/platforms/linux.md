@@ -76,7 +76,7 @@ An app that reads [`orientationType` or `orientationAngle`](../../../@main/modul
 cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,orientation,wayland-desktop --bins
 ```
 
-An app that [opens a popover from an action](#open-a-panel-from-an-action), hears `toggle` on one or uses `popovertargetaction="show"` needs presenters with the `popover-commands` feature. Install the core presenters again with it:
+An app that [opens a popover from an action](#open-a-panel-from-an-action), hears `toggle` on one or uses `popovertargetaction="show"` or `"toggle"` needs presenters with the `popover-commands` feature. Install the core presenters again with it:
 
 ```sh
 cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,popover-commands,wayland-desktop --bins

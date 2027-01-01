@@ -350,6 +350,12 @@ fn toggle_is_heard_before_the_next_frame() {
     backend::Backend::input(&mut host, Action::Dismiss(0, 0, 0)).unwrap();
     assert_eq!(now(&host), "closed");
     host.frame().unwrap();
+    // The Back button of the window and Alt with the left arrow close it too.
+    host.press(open).unwrap();
+    host.frame().unwrap();
+    backend::Backend::input(&mut host, Action::Back(0)).unwrap();
+    assert_eq!(now(&host), "closed");
+    host.frame().unwrap();
     let ask = crate::host::shortcut::Ask::at([40, 50, 0, 0]);
     host.ask_context(row, &ask).unwrap();
     assert_eq!(now(&host), "open");

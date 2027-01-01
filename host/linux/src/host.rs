@@ -1212,6 +1212,8 @@ impl<
 
     fn strike(&mut self, key: Key, repeat: bool) -> Result<After, String> {
         if matches!(key, Key::Back | Key::Named("Escape")) && self.menu_back(repeat) {
+            #[cfg(feature = "popover-commands")]
+            self.settle_popovers()?;
             return Ok(self.after());
         }
         if let Some(name) = key.name() {

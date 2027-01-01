@@ -97,7 +97,7 @@ pub const CONTEXT_REPAIR: &str = "This presenter was built without context menus
 /// Ends the protocol of a presenter that opens and closes popovers from actions.
 pub const POPOVERS: &str = "+popovers";
 
-pub const POPOVERS_REPAIR: &str = "This presenter was built without `showPopover`, `hidePopover`, `togglePopover`, `toggle` and `popovertargetaction=\"show\"`. Install it again with the `popover-commands` Cargo feature.";
+pub const POPOVERS_REPAIR: &str = "This presenter was built without `showPopover`, `hidePopover`, `togglePopover`, `toggle` and a `popovertargetaction` other than `\"hide\"`. Install it again with the `popover-commands` Cargo feature.";
 
 /// Ends the protocol of a presenter that links the pane of an `aside`.
 pub const SIDEBAR: &str = "+sidebar";
