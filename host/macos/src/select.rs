@@ -397,6 +397,7 @@ selection_flags! {
         lossless_changes: true from exact_core_plan::lossless_changes(plan),
         shared_streams: true from exact_core_plan::shares_streams(plan),
         app_module_views: false from local_views,
+        native_measure: false,
         account_windows: false,
         wakelock: false from exact_core_plan::wakelock_required(plan),
         sounds: true from exact_core_plan::sounds_required(plan),
@@ -476,8 +477,9 @@ selection_flags! {
         forget: true from exact_core_plan::calls_command(plan, exact_plan::FORGET),
         root_settings: true from plan.root_settings_required(),
         restoration_state: true from plan.has_restoration_state(),
+        kept_mutations: true from plan.has_kept_mutations(),
         // The scene's entry is for iOS; this host publishes its window itself.
-        shared_settings: true derived(base.multi_window && base.archive_plan.root_settings),
+        shared_settings: true derived((base.multi_window || plan.has_kept_mutations()) && base.archive_plan.root_settings),
         timer_delays: true from selection::timer_delays(plan, config.any_expression),
         any_expression: false from config.any_expression,
     }
@@ -712,6 +714,7 @@ selection_flags! {
             || !config.documents.is_empty()
             || !config.viewers.is_empty()
             || embeds_routes(plan),
+        shared_app: true [standard_library] => "macosHasSharedApp" derived(base.multi_window || plan.has_kept_mutations()),
         named_windows: true => "macosHasNamedWindows" from exact_core_plan::native_tables::plan_uses_named_windows(plan),
         host_commands: true [hint, standard_library] derived(base.reveal || base.non_scroll_commands(plan)),
         share: true from exact_core_plan::share_required(plan),
@@ -780,6 +783,8 @@ selection_flags! {
         text_shadow: true [hint] from exact_core_link::plan_uses_alpha_shadow(plan),
         box_shadow: true [hint] from exact_core_link::plan_uses_box_shadow(plan),
         gradient: true from exact_core_link::plan_uses_gradient(plan),
+        platform_gradient: true derived(base.gradient && base.archive_plan.platform_paint
+            && !config.uniform && exact_core_plan::uses_platform_gradient(plan, "macos")),
         text_selection: true from exact_core_plan::uses_text_selection(plan),
         selection_groups: true derived(base.text_selection && exact_core_plan::uses_appkit_selection_group(plan)),
         selectable_articles: true derived(base.text_selection && selection::selectable_articles(plan)),
@@ -967,7 +972,7 @@ impl SelectedPlan {
     }
 
     pub(crate) fn has_window_registry(&self) -> bool {
-        self.nav_chrome || self.material || self.router || self.multi_window || self.workspace
+        self.nav_chrome || self.material || self.router || self.shared_app || self.workspace
     }
 
     pub(crate) fn toolbar_menus(&self) -> bool {
@@ -1274,7 +1279,6 @@ pub(crate) fn select_with_modules(
     s.archive_plan.mac_presenter_title = !matches!(session, Session::Origin | Session::Account)
         && s.nav_chrome
         && s.native_hints
-        && s.clear_bars
         && s.document_head
         && crate::links_optional::route_toolbars(&s);
     let piece = match s.captured {
