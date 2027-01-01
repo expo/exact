@@ -582,6 +582,7 @@ pub(super) struct SwiftHooks {
     pub later_rows: bool,
     pub image_data: bool,
     pub source_pictures: bool,
+    pub picture_cache: Option<super::images::PictureCache>,
     pub image_cache_only: bool,
     pub image_fade: bool,
     pub image_edges: bool,
@@ -662,6 +663,7 @@ pub(super) struct SwiftHooks {
     /// A subtree stops the reader's text size from growing.
     pub text_size_limit: bool,
     pub text_line_ink: bool,
+    pub underline_offset: bool,
     pub symbol_variants: bool,
     pub app_fonts: Vec<String>,
     pub app_accent: Option<[u32; 2]>,
@@ -670,6 +672,7 @@ pub(super) struct SwiftHooks {
     pub hover: bool,
     pub hover_pointer: bool,
     pub pointer_events: bool,
+    pub down_capture: bool,
     pub pointer_samples: bool,
     pub touch_facts: bool,
     pub context_events: bool,
@@ -960,6 +963,10 @@ impl SwiftHooks {
     }
 
     pub(super) fn emit_pointer_stubs(&self, out: &mut String) {
+        out.when(
+            self.down_capture,
+            "@inline(__always) func capturesDown(_: UIView) -> Bool { true }\n",
+        );
         out.when(
             self.pointer_events && !self.touch_facts,
             r#"

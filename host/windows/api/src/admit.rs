@@ -119,7 +119,7 @@ impl From<String> for Refusal {
 struct Report<'a> {
     plan: &'a Plan,
     refusals: Vec<Refusal>,
-    /// The page has a control that the plain program does not draw.
+    /// The page has a control or a style that the plain program does not draw.
     controls: bool,
     head: bool,
     /// Some box has a transform.
@@ -509,6 +509,17 @@ impl Report<'_> {
                 }
                 continue;
             }
+            if let Some(why) =
+                exact_core_plan::swipes::delete_refusal(self.plan, &binding, "Windows")
+            {
+                self.refuse(why, Some(site));
+                continue;
+            }
+            // A grouped list names a size for the switch in a row. Only the Mac has a smaller one
+            // there, and Windows draws its one size.
+            if exact_core_plan::implicit_control_size(&binding) {
+                continue;
+            }
             match MENU.iter().any(|p| binding.is_prop(*p)) {
                 true => self.menu(node, &binding, site),
                 false if binding.is_prop(PropId::TabIndex) => {
@@ -781,9 +792,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                     && exact_core_plan::node_bindings(plan, &plan.node(n))
                         .any(|b| b.is_prop(PropId::Popover))
             });
-            // `showModal` can open a dialog too, and sends no `toggle`.
-            let modal = |n| literal(plan, &plan.node(n), PropId::SemanticTag) == Some("dialog");
-            if popover.is_some_and(|n| report.menus.holds(n) && !modal(n)) {
+            if popover.is_some_and(|n| report.menus.holds(n)) {
                 continue;
             }
             if handler.event == EventKind::Paste {
@@ -830,6 +839,8 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     let commands = [
         PropId::MenuPlacement,
         PropId::Popovertarget,
+        PropId::ContextPopover,
+        PropId::Popover,
         PropId::AccessibilityKeyShortcuts,
         PropId::Interestfor,
     ];
@@ -948,7 +959,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             let known = COMMANDS.iter().any(|(command, _)| *command == name);
             let message = match known {
                 _ if matches!(name, "canOpenURL" | "openURL") => format!("Windows cannot report a result for `{name}`. Use `openURL(url)` with the web link."),
-                true if name.ends_with("Popover") => menus::PART_OF_SOURCE.into(),
+                true if name.ends_with("Popover") => menus::RANGE_OF_SOURCE.into(),
                 true => format!("Windows does not run `{name}` with these arguments yet."),
                 false if name == "captureScreenshot" => "Windows does not run the command `captureScreenshot` without a Rust surface. Give it the id of a `canvas` whose drawer is listed in `surfaces` in app.json.".into(),
                 false => {

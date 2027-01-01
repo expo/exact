@@ -550,7 +550,7 @@ fn prepare_use<'a>(
             Expr::Typed(..) if ctx.file.prop_default(&c.name, &prop.name).is_none() => true,
             _ => computed(expr),
         };
-        if share {
+        if share && ctx.records_thunks() {
             ctx.thunks.push(Thunk {
                 name: format!("@argument:{}#{n}", prop.name),
                 expr: expr.clone(),
@@ -622,7 +622,7 @@ fn prepare_use<'a>(
         };
         let (target, curried) = match value {
             Expr::Ident(target, _) => (target.clone(), Vec::new()),
-            Expr::Call(target, curried, _) => (target.clone(), curried.clone()),
+            Expr::Call(target, curried, _) => (target.clone(), curried.to_vec()),
             other => {
                 ctx.refuse(
                                 "syntax-call-target",
@@ -909,13 +909,15 @@ fn prepare_use<'a>(
                 fallback,
                 r.span,
             );
-            ctx.thunks.push(Thunk {
-                name: format!("@route_res:{}#{n}", r.name),
-                expr: view_lookup.clone(),
-                owner,
-                instance,
-                span: r.span,
-            });
+            if ctx.records_thunks() {
+                ctx.thunks.push(Thunk {
+                    name: format!("@route_res:{}#{n}", r.name),
+                    expr: view_lookup.clone(),
+                    owner,
+                    instance,
+                    span: r.span,
+                });
+            }
             lifted_resources.names.insert(r.name.clone(), lifted_name);
             lifted_resources.visits.insert(r.name.clone(), entry_id);
             action_visits.insert(r.name.clone(), captured_id);
@@ -1069,7 +1071,7 @@ fn prepare_use<'a>(
             if !bindings.is_empty() {
                 held.insert(name.as_str(), bindings);
             }
-            child_subst.insert(a.name.clone(), Expr::Call(name.clone(), args, *span));
+            child_subst.insert(a.name.clone(), Expr::Call(name.clone(), args.into(), *span));
             params.extend(a.params.iter().cloned());
             actions.push(Action {
                 name: name.clone(),
@@ -1086,13 +1088,15 @@ fn prepare_use<'a>(
         }
     }
     for (derive, expr) in resolve(&child_subst, true) {
-        ctx.thunks.push(Thunk {
-            name: lifted(&derive.name, n),
-            expr: expr.clone(),
-            owner,
-            instance,
-            span: derive.span,
-        });
+        if ctx.records_thunks() {
+            ctx.thunks.push(Thunk {
+                name: lifted(&derive.name, n),
+                expr: expr.clone(),
+                owner,
+                instance,
+                span: derive.span,
+            });
+        }
         child_subst.insert(derive.name.clone(), expr);
     }
     // A keyed mount runs its tasks in the frame that owns this state.
