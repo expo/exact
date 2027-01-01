@@ -499,6 +499,16 @@ pub(super) const RADIOS: &str = r#"component App:
 #[cfg(all(test, any(feature = "context-menus", feature = "wayland-desktop")))]
 pub(super) mod choices {
     pub const PAGE: &str = include_str!("../../tests/desktop/choices.contract");
+    pub const FILES: &str = r#"component App:
+  state picked = 0
+  action pick(i: number):
+    picked = i
+  view:
+    list virtualized=true role="listbox" listStyle="none" height=120 estimated-item-height=40:
+      for i in range(500) key=i:
+        button (i == 401 ? "Zoom" : `File ${i}`) role="option" height=40 disabled=(i == 499) press=pick(i)
+"#;
+    pub const MOVES: [(&str, &str); 3] = [("End", "File 498"), ("Home", "File 0"), ("z", "Zoom")];
 
     pub fn steps() -> Vec<Vec<String>> {
         serde_json::from_str(include_str!("../../tests/desktop/choices.json")).unwrap()
@@ -685,6 +695,22 @@ mod tests {
                     hand.eventually(gone).await;
                 }
                 hand.focused(&step[1]).await;
+            }
+            hand.0.close();
+        });
+    }
+
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn keys_move_in_a_virtual_list_on_gtk() {
+        let name = "groups::tests::keys_move_in_a_virtual_list_on_gtk";
+        in_window(name, contract::compile(choices::FILES).unwrap(), async {
+            let hand = Hand::opened("File 0").await;
+            hand.click("1", "File 0").await;
+            hand.focused("File 0").await;
+            for (key, target) in choices::MOVES {
+                hand.key(key).await;
+                hand.focused(target).await;
             }
             hand.0.close();
         });

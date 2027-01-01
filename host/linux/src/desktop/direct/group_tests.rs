@@ -143,3 +143,19 @@ fn an_app_without_a_group_searches_for_none_on_wayland() {
         assert_eq!(window.host.scans.get() > 0, searches, "{role}");
     }
 }
+
+#[test]
+fn keys_move_in_a_virtual_list_on_wayland() {
+    use crate::desktop::groups::choices;
+    let mut window = Window::open(choices::FILES, 1);
+    window.host.window_focus(true);
+    window.host.focus(window.find("File 0"));
+    for (key, target) in choices::MOVES {
+        assert!(window.find(target).is_none());
+        window.key(key);
+        while window.find(target).is_none() {
+            window.next();
+        }
+        assert_eq!(window.host.focused, window.find(target), "{key}");
+    }
+}
