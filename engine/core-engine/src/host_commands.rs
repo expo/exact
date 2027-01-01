@@ -693,7 +693,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(exact_motion_transaction)]
             "motion" => n == 1,
             #[cfg(exact_motion_results)]
-            name if name.starts_with(exact_plan::MOTION_THEN) => true,
+            name if name.starts_with(exact_plan::MOTION_THEN) => !authored,
             "close" => n == 0 && appkit,
             // Keep its place among the commands that show the window.
             "hideWindow" if cfg!(feature = "kept-window") => true,
@@ -1091,7 +1091,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if !margin && rtl.is_none() {
                 rtl = Some(layout.direction() == exact_core_plan::Direction::Rtl);
             }
-            let edges = exact_core_plan::native_tables::scroll_edges(core, slot, margin);
+            let owner = if margin {
+                session.margin_owner(slot)
+            } else {
+                slot
+            };
+            let edges = exact_core_plan::native_tables::scroll_edges(core, owner, margin);
             if edges != [0; 4] {
                 if let Some(node) = self.view.numbers.held(slot).or_else(|| reader.number(slot)) {
                     self.window
