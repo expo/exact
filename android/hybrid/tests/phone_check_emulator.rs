@@ -577,6 +577,11 @@ fn ensure_apk(root: &Path) -> PathBuf {
         &root.join("app-library/phone-check"),
         phone_check_copy.path(),
     );
+    build_release(root, phone_check_copy.path(), out_dir);
+    apk
+}
+
+fn build_release(root: &Path, app: &Path, out_dir: &Path) {
     let exact = std::env::var_os("EXACT_BIN")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
@@ -587,16 +592,12 @@ fn ensure_apk(root: &Path) -> PathBuf {
             )
         });
     let status = Command::new(&exact)
-        .current_dir(phone_check_copy.path())
+        .current_dir(app)
         .args(["build", "android", "--release", "--out"])
         .arg(out_dir)
         .status()
         .expect("invoke exact build android --release");
-    assert!(
-        status.success(),
-        "building phone-check APK failed: {status}"
-    );
-    apk
+    assert!(status.success(), "building release APK failed: {status}");
 }
 
 #[test]
@@ -1001,4 +1002,76 @@ fn three_listeners_hear_the_down_before_the_button() {
         wait("log", Some(expected));
     }
     assert!(adb(serial, &["uninstall", "org.exact.downcapture"]).0);
+}
+
+#[path = "../../../app-library/fixtures/combined/cases.rs"]
+mod combined;
+
+#[test]
+#[ignore = "builds signed-update APKs and a Kotlin collection and runs them on a fresh emulator"]
+fn compiled_apps_with_delivery_device_and_collection() {
+    let root = repo_root();
+    let work = tempfile::tempdir().unwrap();
+    let mut apps = Vec::new();
+    for (name, ext, expected) in [
+        ("collection", "kt", "note:tea"),
+        ("delivery", "kt", "kotlin:android:1:10"),
+        ("delivery", "swift", "swift:android:1:10"),
+        ("query", "kt", "kotlin:android:1:42"),
+        ("query", "swift", "swift:android:1:42"),
+    ] {
+        let app = work.path().join(ext).join(apps.len().to_string());
+        fs::create_dir_all(&app).unwrap();
+        let id = if name == "collection" {
+            combined::collection(&app, ext);
+            "dev.exact.suite.collections"
+        } else {
+            if name == "query" {
+                combined::query(&app, ext);
+            } else {
+                combined::score(&app, ext, Some("android-arm64"));
+            }
+            "dev.exact.combined"
+        };
+        let out = work.path().join(format!("out-{}", apps.len()));
+        build_release(&root, &app, &out);
+        let apk = out.join("app.apk");
+        if app.join("delivery.json").exists() {
+            let delivery = Command::new("unzip")
+                .arg("-p")
+                .arg(&apk)
+                .arg("assets/delivery.json")
+                .output()
+                .unwrap();
+            assert!(delivery.status.success());
+            assert!(String::from_utf8(delivery.stdout)
+                .unwrap()
+                .contains("host.android.v1.app-code#"));
+        }
+        apps.push((apk, id, expected));
+    }
+
+    let emu = OwnedEmulator::boot_fresh();
+    let serial = &emu.serial;
+    for (apk, id, expected) in apps {
+        let (ok, out, err) = adb(serial, &["install", apk.to_str().unwrap()]);
+        assert!(ok, "{out} {err}");
+        let activity = format!("{id}/exact.android.ExactActivity");
+        let (ok, out, err) = adb(serial, &["shell", "am", "start", "-W", "-n", &activity]);
+        assert!(ok, "{out} {err}");
+        let deadline = Instant::now() + Duration::from_secs(45);
+        loop {
+            let nodes = dump_tree(serial);
+            if nodes
+                .iter()
+                .any(|n| n.text == expected || n.content_desc == expected)
+            {
+                break;
+            }
+            assert!(Instant::now() < deadline, "{expected}: {nodes:?}");
+            dismiss_system_anr(serial, &nodes);
+            thread::sleep(Duration::from_millis(100));
+        }
+        assert!(adb(serial, &["uninstall", id]).0);
+    }
 }
