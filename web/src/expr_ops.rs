@@ -769,7 +769,7 @@ pub(super) fn lower_ops(
                         })
                     {
                         let left = pop(&mut stack)?;
-                        stack.push(left.project(plan, 0));
+                        stack.push(left.project(plan, scope, 0)?);
                         return Ok(values.into_iter().next());
                     }
                     if i.op == Opcode::Record
@@ -1039,7 +1039,7 @@ pub(super) fn lower_ops(
                     }
                     let known = (record.value.is_some() || scope.credential_alternatives.is_some())
                         .then(|| alternatives::field(&record, id as usize));
-                    let printed = record.project(plan, id);
+                    let printed = record.project(plan, scope, id)?;
                     Some(match known {
                         Some(value) => alternatives::attach(printed, value),
                         None => printed,

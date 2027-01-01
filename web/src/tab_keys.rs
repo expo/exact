@@ -147,7 +147,11 @@ fn possible(plan: &Plan, site: usize, prop: PropId) -> (BTreeSet<String>, bool) 
         }
         let mut scope = expr::Scope::at_arm(plan, plan.node(exact_plan::NodesId(site as u32)).arm);
         scope.finite_items = true;
-        scope.validate_only = prop != PropId::AccessibilityRole;
+        if prop == PropId::AccessibilityRole {
+            scope = scope.typed_choices();
+        } else {
+            scope.validate_only = true;
+        }
         let found = expr::finite(plan, binding.expr, &scope, &mut |value| {
             if let Some(name) = value.as_str() {
                 names.insert(name.to_owned());

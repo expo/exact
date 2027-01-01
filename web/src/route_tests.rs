@@ -956,3 +956,38 @@ fn a_lone_retained_row_gets_its_arm_frame_without_an_extra_call() {
                 .is_ok_and(|script| script.contains("(s0?[kept('n3',k,[items],j"))
     }));
 }
+
+#[test]
+fn closed_roles_and_materials_follow_their_own_state() {
+    use crate::component_factories::component_dom;
+    let source = r#"enum Material = "regular" | "thin" | "none"
+enum Role = "group" | "region"
+component App:
+  state surface: Material = "regular"
+  state kind: Role = "group"
+  action change:
+    surface = "thin"
+    kind = "region"
+  view:
+    column:
+      button "Change" press=change
+      view role=kind aria-label="Board" backgroundMaterial=surface
+"#;
+    let html = crate::expr_tests::build(source).unwrap();
+    for name in ["regular", "thin"] {
+        assert!(html.contains(&format!("[data-exact-material={name}]")));
+    }
+    component_dom::run(
+        &component_dom::extract_scripts(&html),
+        r#"
+function check(role, material) {
+    const box = root.firstElementChild.children[1];
+    if (box.getAttribute('role') !== role ||
+        box.getAttribute('data-exact-material') !== material) throw Error(walk(root));
+}
+check('group', 'regular');
+buttons(root)[0].onclick(ev());
+check('region', 'thin');
+"#,
+    );
+}
