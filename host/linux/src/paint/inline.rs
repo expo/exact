@@ -68,7 +68,11 @@ pub(super) struct Paragraph {
     shapes: bool,
     #[cfg(feature = "text-links")]
     owners: Vec<u32>,
-    decoration: u8,
+    /// The colours of the whole paragraph.
+    #[cfg(feature = "line-looks")]
+    colours: (Palette, Option<u32>),
+    #[cfg(feature = "line-looks")]
+    node: u32,
     backgrounds: Vec<u32>,
 }
 
@@ -103,13 +107,30 @@ pub(super) fn paragraph<'a>(
 ) -> Option<Paragraph> {
     let mut paragraph = Paragraph {
         shapes,
-        decoration: (view.companion.node(id)).map_or(0, |m| m.text_decoration_line),
+        #[cfg(feature = "line-looks")]
+        colours: (from.palette, from.ink),
+        #[cfg(feature = "line-looks")]
+        node: id,
         ..Default::default()
     };
     let children = &view.snapshot.item(id)?.children;
     paragraph.collect(view, children, from, space, sample)?;
     if !space.preserves() {
         paragraph.trim();
+    }
+    #[cfg(feature = "line-looks")]
+    if (paragraph.runs.iter())
+        .filter_map(|run| run.line_look.as_deref())
+        .any(|look| !look.underlines.is_empty())
+    {
+        for run in paragraph
+            .runs
+            .iter_mut()
+            .filter(|run| run.decoration & 1 != 0)
+        {
+            let look = run.line_look.get_or_insert_default();
+            look.take_underline(&mut run.decoration);
+        }
     }
     Some(paragraph)
 }
@@ -121,14 +142,15 @@ pub(super) fn inked(
     id: u32,
     text: &str,
     space: WhiteSpace,
-    (palette, ink): (Palette, u32),
+    (palette, ink, alpha): (Palette, u32, u32),
 ) -> Option<Paragraph> {
     (view.snapshot).row::<exact_scene::TextLineInk>(id)?;
     let mut paragraph = Paragraph {
-        decoration: (view.companion.node(id)).map_or(0, |m| m.text_decoration_line),
+        colours: (palette, Some(ink)),
+        node: id,
         ..Default::default()
     };
-    paragraph.append(view, id, text, space, ink, palette);
+    paragraph.append(view, id, text, space, ink, (palette, alpha));
     if !space.preserves() {
         paragraph.trim();
     }
@@ -169,8 +191,6 @@ impl Paragraph {
             }
             let alpha = palette.opacity(from.alpha, &node, meta);
             let depth = self.backgrounds.len();
-            let decoration = self.decoration;
-            self.decoration |= meta.map_or(0, |m| m.text_decoration_line);
             let (change, paint) = sample(id);
             #[cfg(feature = "motion")]
             let alpha = change.alpha(palette, alpha, from.alpha, &node, meta);
@@ -195,12 +215,11 @@ impl Paragraph {
             }
             if let Some(raw) = text {
                 let ink = faded(ink.unwrap_or_else(|| palette.canvas_text()), alpha);
-                self.append(view, id, raw, space, ink, palette);
+                self.append(view, id, raw, space, ink, (palette, alpha));
             }
             #[cfg(feature = "text-links")]
             self.owners.truncate(owners);
             self.backgrounds.truncate(depth);
-            self.decoration = decoration;
         }
         Some(())
     }
@@ -212,14 +231,26 @@ impl Paragraph {
         raw: &str,
         space: WhiteSpace,
         ink: u32,
-        palette: Palette,
+        (palette, alpha): (Palette, u32),
     ) {
         #[cfg(feature = "line-looks")]
-        let (decoration, look) = palette.text_lines(view.snapshot, node, self.decoration);
+        let (decoration, look) = Lined {
+            scene: view.snapshot,
+            companion: view.companion,
+            node: self.node,
+            palette: self.colours.0,
+            ink: self
+                .colours
+                .1
+                .or_else(|| Some(self.colours.0.canvas_text())),
+        }
+        .of(node, palette, Some(ink), alpha);
         #[cfg(not(feature = "line-looks"))]
         let decoration = {
-            let _ = (view, palette);
-            self.decoration
+            let _ = (palette, alpha);
+            view.companion
+                .node(node)
+                .map_or(0, |m| m.text_decoration_line)
         };
         for (i, part) in raw
             .split(|c| space == WhiteSpace::PreLine && c == '\n')
@@ -242,7 +273,7 @@ impl Paragraph {
                     node,
                     decoration,
                     #[cfg(feature = "line-looks")]
-                    line_look: look.map(Box::new),
+                    line_look: look.clone().map(Box::new),
                     bytes: start..self.text.len(),
                     ink,
                     backgrounds: self.backgrounds.clone(),

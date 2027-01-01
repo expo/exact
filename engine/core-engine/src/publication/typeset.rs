@@ -104,6 +104,13 @@ impl<const SELECT: u32> Sites<SELECT> {
                 side(sides, exact_scene::TextSizeLimit::new(node, limit.into()));
             }
         }
+        #[cfg(any(
+            exact_text_line_ink,
+            not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
+        ))]
+        if let Some(style) = computed_style {
+            line_ink(sides, node, kind, style);
+        }
         if let Some(text) = typography {
             // Android draws text and sets up its editors with the size layout measured.
             // Native headings keep their own size, even with an app-defined root.
@@ -139,33 +146,6 @@ impl<const SELECT: u32> Sites<SELECT> {
                     [l, d]
                 };
                 side(sides, TextColour::new(node, l, d));
-            }
-            #[cfg(any(
-                exact_text_line_ink,
-                not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
-            ))]
-            if kind == Kind::Text {
-                let [underline, through] = computed_style.map_or([None; 2], |s| s.line_inks());
-                let offset = computed_style.and_then(|s| s.underline_offset());
-                let lines = u32::from(underline.is_some())
-                    | u32::from(through.is_some()) << 1
-                    | u32::from(offset.is_some()) << 2;
-                if lines != 0 {
-                    let [underline_light, underline_dark] = underline.unwrap_or_default();
-                    let [through_light, through_dark] = through.unwrap_or_default();
-                    side(
-                        sides,
-                        exact_scene::TextLineInk {
-                            node,
-                            lines,
-                            underline_light,
-                            underline_dark,
-                            through_light,
-                            through_dark,
-                            underline_offset: offset.unwrap_or_default(),
-                        },
-                    );
-                }
             }
             if text.weight != 0 || text.alignment != 0 || is_markdown || cfg!(exact_typography) {
                 let style = TextStyle {
@@ -214,4 +194,45 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         Ok(())
     }
+}
+
+/// The look of the lines that a text shows. A host that draws the lines itself also reads the
+/// underline of a box around an underlined text, which shows beneath the text's own.
+#[cfg(any(
+    exact_text_line_ink,
+    not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
+))]
+fn line_ink(
+    sides: &mut exact_scene::Sides,
+    node: u32,
+    kind: Kind,
+    style: &exact_core::style_ir::ComputedStyle,
+) {
+    let underlined = cfg!(not(exact_native)) && style.text_decoration_line() & 1 != 0;
+    if kind != Kind::Text && !underlined {
+        return;
+    }
+    let [underline, through] = style.line_inks();
+    let offset = style.underline_offset();
+    let lines = u32::from(underline.is_some())
+        | u32::from(through.is_some()) << 1
+        | u32::from(offset.is_some()) << 2
+        | u32::from(style.underlines_again()) << 3;
+    if lines == 0 {
+        return;
+    }
+    let [underline_light, underline_dark] = underline.unwrap_or_default();
+    let [through_light, through_dark] = through.unwrap_or_default();
+    side(
+        sides,
+        exact_scene::TextLineInk {
+            node,
+            lines,
+            underline_light,
+            underline_dark,
+            through_light,
+            through_dark,
+            underline_offset: offset.unwrap_or_default(),
+        },
+    );
 }

@@ -29,11 +29,13 @@ mod face;
 mod fields;
 mod fixed;
 mod inline;
+#[cfg(any(feature = "line-looks", feature = "desktop"))]
+mod lines;
 mod native;
 mod palette;
 pub use inline::{fill_inline, Run};
 #[cfg(any(feature = "line-looks", feature = "desktop"))]
-pub use palette::LineLook;
+pub use lines::{Around, LineLook, Lined, Underline};
 pub use palette::{Contrast, Desktop, Palette, Tone};
 mod offsets;
 #[cfg(feature = "pages")]
@@ -1172,7 +1174,7 @@ fn node<'scene, const HARDWARE: bool>(
             composed = joined.is_some() || shapes && !item.children.is_empty();
             #[cfg(feature = "line-looks")]
             if let Some(text) = flat.filter(|_| shapes) {
-                let colours = (palette, faded(label_ink(), alpha));
+                let colours = (palette, faded(label_ink(), alpha), alpha);
                 joined = inline::inked(view, id, text, white_space, colours);
             }
             if let Some(text) = joined.as_ref().map(|p| p.text.as_str()).or(flat) {

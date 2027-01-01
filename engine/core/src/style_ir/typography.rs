@@ -132,7 +132,7 @@ pub fn apply_text_transform(text: &str, transform: u8) -> alloc::borrow::Cow<'_,
     }
 }
 
-#[cfg(exact_typography)]
+#[cfg(any(exact_typography, exact_decoration_ink))]
 const ANCESTOR_DECORATION: P = P(0x7ffc);
 /// The colours of the underline and the line through a text, each from the box that draws the line.
 #[cfg(exact_decoration_ink)]
@@ -313,9 +313,12 @@ impl ComputedStyle {
                 || self.text.start == other.text.start && self.text_fit_minimum() == other.text_fit_minimum())
     }
 
-    #[cfg(exact_typography)]
-    pub(crate) fn effective_decoration(&self) -> u8 {
-        self.text_decoration_line() | self.text_keyword(ANCESTOR_DECORATION)
+    /// The lines of this box and of those around it.
+    pub fn effective_decoration(&self) -> u8 {
+        #[cfg(any(exact_typography, exact_decoration_ink))]
+        return self.text_decoration_line() | self.text_keyword(ANCESTOR_DECORATION);
+        #[cfg(not(any(exact_typography, exact_decoration_ink)))]
+        self.text_decoration_line()
     }
 
     /// Two platform names can have the same fallback pair.
@@ -325,6 +328,22 @@ impl ComputedStyle {
             .into_iter()
             .chain([LINE_OFFSET])
             .any(|key| self.extension(key) != old.extension(key))
+            || self.underlines_again() != old.underlines_again()
+    }
+
+    /// Whether the box underlines text that a box around it underlines too.
+    pub fn underlines_again(&self) -> bool {
+        #[cfg(exact_decoration_ink)]
+        return self.text_decoration_line() & self.text_keyword(ANCESTOR_DECORATION) & 1 != 0;
+        #[cfg(not(exact_decoration_ink))]
+        false
+    }
+
+    /// The box whose lines this one continues. A box out of the flow continues none (CSS Text
+    /// Decoration 3 §2).
+    #[cfg(any(exact_typography, exact_decoration_ink))]
+    fn decorating<'a>(&self, parent: Option<&'a Self>) -> Option<&'a Self> {
+        parent.filter(|_| !matches!(self.position, 2 | 4))
     }
 
     /// The light and dark colour of the underline and of the line through the text, where the box
@@ -402,6 +421,7 @@ impl ComputedStyle {
         resolve: impl Fn((u32, f64), f32) -> Option<crate::layout_seam::FontCalculation>,
     ) -> Result<(), CoreFault> {
         let own = self.text_decoration_line();
+        let parent = self.decorating(parent);
         for (i, line) in LINE_INKS.into_iter().enumerate() {
             let ink = if own & (1 << i) != 0 {
                 self.extension(P::TEXT_DECORATION_COLOR)
@@ -427,8 +447,10 @@ impl ComputedStyle {
         if !self.may_have_typography() && !other.may_have_typography() {
             return false;
         }
-        #[cfg(exact_typography)]
-        if self.effective_decoration() != other.effective_decoration() {
+        #[cfg(any(exact_typography, exact_decoration_ink))]
+        if self.effective_decoration() != other.effective_decoration()
+            || self.underlines_again() != other.underlines_again()
+        {
             return true;
         }
         [
@@ -506,7 +528,7 @@ impl ComputedStyle {
         let start = parent
             .tokens
             .partition_point(|(id, _)| *id < FIRST_TYPOGRAPHY);
-        #[cfg(exact_typography)]
+        #[cfg(any(exact_typography, exact_decoration_ink))]
         let mut parent_dec = 0u8;
         for &(id, value) in &parent.tokens[start..] {
             let prop = P(id & 0x7fff);
@@ -551,19 +573,16 @@ impl ComputedStyle {
                         self.set_extension(prop, v)?;
                     }
                 }
-                #[cfg(exact_typography)]
+                #[cfg(any(exact_typography, exact_decoration_ink))]
                 (P::TEXT_DECORATION | ANCESTOR_DECORATION, Some(V::Keyword(lines))) => {
                     parent_dec |= lines as u8;
                 }
                 _ => {}
             }
         }
-        #[cfg(exact_typography)]
-        if parent_dec != 0 {
-            let ancestor = parent_dec & !self.text_decoration_line();
-            if ancestor != 0 {
-                self.set_extension(ANCESTOR_DECORATION, V::Keyword(ancestor.into()))?;
-            }
+        #[cfg(any(exact_typography, exact_decoration_ink))]
+        if parent_dec != 0 && self.decorating(Some(parent)).is_some() {
+            self.set_extension(ANCESTOR_DECORATION, V::Keyword(parent_dec.into()))?;
         }
         Ok(())
     }

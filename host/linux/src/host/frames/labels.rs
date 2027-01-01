@@ -133,9 +133,9 @@ impl Labels {
         let mut caption = Caption::lay(layout, (align, &face), width, [0.; 4], room, 0.);
         let moved = label.runs.iter().filter_map(|run| {
             let bytes = run.bytes.start as u32..run.bytes.end as u32;
-            Moved::new(run.line_look.as_deref()?, bytes, Some(run.ink))
+            Some(Moved::of(run.line_look.as_deref()?, bytes, Some(run.ink)))
         });
-        caption.underline(&moved.collect::<Vec<_>>());
+        caption.underline(&moved.flatten().collect::<Vec<_>>());
         caption
     }
 
