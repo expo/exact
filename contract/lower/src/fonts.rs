@@ -244,63 +244,19 @@ impl Lowerer<'_> {
         Ok(())
     }
 
-    /// Visit each returned helper once, even when several arms call it.
-    /// An open result leaves the entire choice on the runtime string path.
-    fn family_helpers(&self, e: &Expr) -> Option<BTreeMap<String, Expr>> {
-        let Expr::Call(name, ..) = e else {
+    pub(super) fn string_body(&self, name: &str) -> Option<&Expr> {
+        if !self.types.shapes.fns.get(name)?.1.is_string() {
             return None;
-        };
-        let mut pending = vec![name.clone()];
-        let mut bodies = BTreeMap::new();
-        while let Some(name) = pending.pop() {
-            if bodies.contains_key(&name) {
-                continue;
-            }
-            if !self.types.shapes.fns.get(&name)?.1.is_string() {
-                return None;
-            }
-            let mut body = self.fns.get(name.as_str())?.1.clone();
-            fold_constant_families(&mut body);
-            if !Self::family_arms(&body, &mut |arm| match arm {
-                Expr::Str(s, _) => crate::theme::measure_named(&self.cx, s).is_none(),
-                Expr::Call(next, ..) => {
-                    pending.push(next.clone());
-                    true
-                }
-                _ => false,
-            }) {
-                return None;
-            }
-            bodies.insert(name, body);
         }
-        Some(bodies)
+        Some(self.fns.get(name)?.1)
     }
 
     /// The declared families a node's `font-family` can name, for the face
     /// checks ([`font_use`]).
     pub(super) fn font_use(&self, attrs: &[Attr]) -> Result<Vec<FontUse>, LowerError> {
-        let helpers = if self.declared_fonts.is_empty() {
-            None
-        } else {
-            attrs
-                .iter()
-                .position(|a| a.name == "font-family")
-                .and_then(|i| {
-                    self.family_helpers(&attrs[i].value)
-                        .map(|bodies| (i, bodies))
-                })
-        };
-        let uses = if let Some((i, bodies)) = helpers {
-            let mut attrs = attrs.to_vec();
-            let mut uses = Vec::new();
-            for body in bodies.into_values() {
-                attrs[i].value = body;
-                uses.extend(font_use(&self.cx, &self.declared_fonts, &attrs)?);
-            }
-            uses
-        } else {
-            font_use(&self.cx, &self.declared_fonts, attrs)?
-        };
+        let uses = font_use(&self.cx, &self.declared_fonts, attrs, |name| {
+            self.string_body(name)
+        })?;
         debug_assert!(uses
             .iter()
             .all(|u| self
@@ -319,7 +275,8 @@ impl Lowerer<'_> {
         scope: &Scope,
         locals: u16,
     ) -> Result<Code, LowerError> {
-        if let Some(mut bodies) = self.family_helpers(&a.value) {
+        if let Some(mut bodies) = family_helpers(&self.cx, &a.value, |name| self.string_body(name))
+        {
             for body in bodies.values_mut() {
                 self.replace_arms(body)?;
             }
@@ -517,17 +474,58 @@ impl Lowerer<'_> {
     }
 }
 
+/// Visit each returned helper once, even when several arms call it.
+/// An open result leaves the entire choice on the runtime string path.
+fn family_helpers<'a>(
+    cx: &crate::cx::LowerCx,
+    e: &Expr,
+    lookup: impl Fn(&str) -> Option<&'a Expr>,
+) -> Option<BTreeMap<String, Expr>> {
+    let Expr::Call(name, ..) = e else {
+        return None;
+    };
+    let mut pending = vec![name.clone()];
+    let mut bodies = BTreeMap::new();
+    while let Some(name) = pending.pop() {
+        if bodies.contains_key(&name) {
+            continue;
+        }
+        let mut body = lookup(&name)?.clone();
+        fold_constant_families(&mut body);
+        if !Lowerer::family_arms(&body, &mut |arm| match arm {
+            Expr::Str(s, _) => crate::theme::measure_named(cx, s).is_none(),
+            Expr::Call(next, ..) => {
+                pending.push(next.clone());
+                true
+            }
+            _ => false,
+        }) {
+            return None;
+        }
+        bodies.insert(name, body);
+    }
+    Some(bodies)
+}
+
 /// The families of `declared` a node's `font-family` (in `attrs`, its
 /// rows as lowered) can name, for the face checks: one for a literal, one
 /// per declared arm for a choice, each tuple's for a token. The design
 /// server's write check calls this too (`theme::rows`).
-pub(crate) fn font_use(
+pub(crate) fn font_use<'a>(
     cx: &crate::cx::LowerCx,
     declared: &BTreeMap<String, DeclaredFont>,
     attrs: &[Attr],
+    lookup: impl Fn(&str) -> Option<&'a Expr>,
 ) -> Result<Vec<FontUse>, LowerError> {
     font_uses(
         attrs,
+        |value| {
+            if declared.is_empty() {
+                None
+            } else {
+                family_helpers(cx, value, lookup)
+            }
+        },
         |name| crate::theme::measure_values(cx, name),
         |name| {
             declared
@@ -540,6 +538,7 @@ pub(crate) fn font_use(
 
 pub(super) fn font_uses<F>(
     attrs: &[Attr],
+    resolve: impl FnOnce(&Expr) -> Option<BTreeMap<String, Expr>>,
     token_values: impl Fn(&str) -> Option<(exact_forma::Kind, Vec<String>)>,
     declared: impl Fn(&str) -> Option<F>,
 ) -> Result<Vec<FontUse<F>>, LowerError> {
@@ -550,7 +549,14 @@ pub(super) fn font_uses<F>(
     // A family token's name is no family (stage 6 C): the families of
     // its stack, each tuple's, are what the node uses.
     let mut leaves = Vec::new();
-    crate::theme::leaves(&family.value, &mut Vec::new(), &mut leaves);
+    let helpers = resolve(&family.value);
+    if let Some(helpers) = &helpers {
+        for body in helpers.values() {
+            crate::theme::leaves(body, &mut Vec::new(), &mut leaves);
+        }
+    } else {
+        crate::theme::leaves(&family.value, &mut Vec::new(), &mut leaves);
+    }
     for leaf in leaves {
         let mut folded = leaf.clone();
         fold_constant_families(&mut folded);

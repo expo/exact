@@ -227,7 +227,7 @@ fn compile_result(
     locals: &mut u16,
     mode: ResultMode<'_>,
 ) -> Result<Ty, LowerError> {
-    if let Some(ty) = prepare_value(l, asm, e, scope)? {
+    if let Some(ty) = prepare_value(l, asm, e, scope, mode)? {
         return Ok(ty);
     }
     // A chain of derives recurses through its operators, so they do without the emitter's frame.
@@ -244,11 +244,13 @@ fn prepare_value(
     asm: &mut Asm,
     e: &Expr,
     scope: &Scope,
+    mode: ResultMode<'_>,
 ) -> Result<Option<Ty>, LowerError> {
     if !l.fn_budget.chain.is_empty() {
         l.fn_budget.charge(1, e.span())?;
     }
-    if !scope.in_action() {
+    // A shared argument or derive returns the original string, not a stack id.
+    if !matches!(mode, ResultMode::Family(_)) && !scope.in_action() {
         if let Some((row, ty)) = l.shared_expression(e, scope)? {
             asm.load_derive(row);
             return Ok(Some(ty));
@@ -646,7 +648,7 @@ fn argument_local(
     scope: &Scope,
     locals: &mut u16,
 ) -> Result<Ref, LowerError> {
-    let have = if let Some(ty) = prepare_value(l, asm, arg, scope)? {
+    let have = if let Some(ty) = prepare_value(l, asm, arg, scope, ResultMode::Plain)? {
         ty
     } else {
         // Reading a slot or changing an ID carrier still needs a binding.
@@ -1256,7 +1258,7 @@ fn compile_ternary(
     asm.jump(end);
     asm.place(otherwise);
     let tb_res = if paths.is_some() && matches!(b.as_ref(), Expr::Ternary(..)) {
-        prepare_value(l, asm, b, scope).and_then(|ty| match ty {
+        prepare_value(l, asm, b, scope, mode).and_then(|ty| match ty {
             Some(ty) => Ok(ty),
             None => compile_ternary(l, asm, b, paths, ValueScope(scope, locals, mode)),
         })

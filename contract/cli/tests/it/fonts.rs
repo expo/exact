@@ -288,3 +288,29 @@ fn font_variant_ligatures_reaches_text_and_fields_and_refuses_a_pair() {
         "{error}"
     );
 }
+
+#[test]
+fn a_component_argument_and_a_child_derive_compile_family_stacks() {
+    for (argument, parameter, derive) in [
+        ("face=family(lang)", "face", ""),
+        ("lang=lang", "lang", "  derive face = family(lang)"),
+    ] {
+        let source = format!(
+            r#"fn family(tag: string) -> string = tag == "ar" ? "system-ui, serif" : "monospace"
+component App:
+  state lang = "ar"
+  view:
+    Card({argument})
+component Card({parameter}: string):
+{derive}
+  view:
+    text "Hello" font-family=face
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        assert!(
+            !plan.strings.iter().any(|s| s == "system-ui, serif"),
+            "{argument}"
+        );
+    }
+}
