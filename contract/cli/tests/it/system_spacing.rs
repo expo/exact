@@ -359,3 +359,25 @@ component Heading:
     let plan = compile(source).unwrap_or_else(|e| panic!("{e}"));
     assert!(exact_core_plan::needs_system_spacing(&plan));
 }
+
+#[test]
+fn keyed_container_passes_its_default_to_the_fill() {
+    let source = r#"component App:
+  state selected = "account"
+  view:
+    column:
+      Group() key=selected:
+        column:
+          text "Account"
+          text "Members"
+
+component Group:
+  slot
+  state count = 0
+  view:
+    view -exact-default-gap="-exact-system":
+      children
+"#;
+    let plan = compile(source).unwrap_or_else(|e| panic!("{e}"));
+    assert!(exact_core_plan::needs_system_spacing(&plan));
+}
