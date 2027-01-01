@@ -15,6 +15,43 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
+    /// The `PointerEvent` of a `contextmenu` action. A held finger and a key press no button, and
+    /// report -1, as in a browser.
+    #[cfg(feature = "pointer-events")]
+    pub(crate) fn menu_record(
+        &self,
+        node: u32,
+        request: &exact_engine_api::MenuRequest,
+    ) -> Option<Value> {
+        use exact_engine_api::PointerType;
+        let (session, _) = self.mounted_node(node)?;
+        let at = request.at;
+        let offset = Self::release_offset(&self.view, session, node, at);
+        let edge = Self::padding_edge(&self.view, session, node);
+        let aim = || [0, 1].map(|i| (offset[i] + edge[i]) as f32);
+        let target = || match request.focus {
+            Some(focus) => self.view.numbers.resolve(&session.reader(), focus),
+            None => self.under(node, aim()),
+        };
+        let held = request.focus.is_some() || request.pointer == PointerType::Touch;
+        // A menu has no primary pointer (https://www.w3.org/TR/pointerevents3/#the-primary-pointer).
+        let facts = self.plan.optional_fields("PointerEvent");
+        let facts = facts.map(|field| match field {
+            "isPrimary" => Value::Bool(false),
+            field => session.pointer_field(field, target, [0.; 2], at.modifiers),
+        });
+        Some(pointer_record(
+            (["mouse", "touch", "pen"][request.pointer as usize], 1.),
+            offset,
+            at.client.map(f64::from),
+            if held { -1. } else { 2. },
+            request.buttons.into(),
+            0.,
+            at.modifiers,
+            facts.collect::<Vec<_>>(),
+        ))
+    }
+
     #[cfg(any(feature = "contact-input", feature = "windows-cursor"))]
     /// The `PointerEvent` of a `hover` action that takes one. Without a crossing the pointer has no
     /// place, and the record has zeros.
@@ -96,7 +133,7 @@ pub(crate) fn field_kind(action: &FieldAction) -> EventKind {
         #[cfg(feature = "contact-input")]
         Select(_) => EventKind::Selectionchange,
         #[cfg(feature = "context-input")]
-        ContextMenu => EventKind::Contextmenu,
+        ContextMenu(_) => EventKind::Contextmenu,
         #[cfg(feature = "intersections")]
         Intersect { .. } => EventKind::Intersect,
         #[cfg(feature = "intersections")]

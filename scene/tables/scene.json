@@ -1774,7 +1774,7 @@
             0,
             3
           ],
-          "Zero for a label, one for a selectable paragraph, two when its AppKit contextmenu handler cancels the system menu, three when UIKit reports selectionchange."
+          "Zero for a label, one for a selectable paragraph, two when its AppKit contextmenu handler cancels the system menu, three when UIKit or AppKit reports selectionchange."
         ]
       ],
       "presented": true,
@@ -2615,8 +2615,8 @@
         [
           "editor_events",
           "u32",
-          [0, 511],
-          "Report UTF-16 selection and source text (bit 0), composition completion (bit 1), a paste (bit 2) or composition start (bit 3), independently. Bit 4 ends editing from the keyboard accessory. Bit 5 cuts an edit at a grapheme boundary for maxlength. Bit 6 adds a minus key to the iOS decimal pad. Bit 7 enables system Find inside a text area. Bit 8 marks a search field with a cancel handler."
+          [0, 65535],
+          "Report UTF-16 selection and source text (bit 0), composition completion (bit 1), a paste (bit 2) or composition start (bit 3), independently. Bit 4 ends editing from the keyboard accessory. Bit 5 cuts an edit at a grapheme boundary for maxlength. Bit 6 adds a minus key to the iOS decimal pad. Bit 7 enables system Find inside a text area. Bit 8 marks a search field with a cancel handler. Bits 9 through 15 give the placeholder size in points on Apple hosts. Zero inherits the editor size."
         ],
         [
           "content_sizing",
@@ -4799,7 +4799,7 @@
           "u32",
           [
             0,
-            3
+            15
           ]
         ],
         [
@@ -4833,7 +4833,7 @@
         "android": "Nothing"
       },
       "rules": {
-        "style": "0 absent, 1 auto, 2 light content, 3 dark content (LLP 1105).",
+        "style": "Bits 0–1 choose status icons and bits 2–3 choose Android navigation icons. Each pair is 0 absent, 1 auto, 2 light content or 3 dark content (LLP 1105).",
         "visibility": "0 absent, 1 visible, 2 hidden. Resolve independently of style.",
         "deferred_edges": "0 absent, otherwise one plus the UIRectEdge mask. 1 explicitly leaves every edge to the system."
       }
@@ -5812,6 +5812,19 @@
       ]
     },
     {
+      "name": "TextStroke",
+      "rows": "text_strokes",
+      "feature": "text_line_ink",
+      "sparse_extension": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["width", "f32", "finite_nonneg"],
+        ["light", "u32"],
+        ["dark", "u32"]
+      ]
+    },
+    {
       "name": "ComboReference",
       "rows": "combo_references",
       "feature": "mac_combobox",
@@ -5820,6 +5833,30 @@
       "fields": [
         ["node", "u32"],
         ["names", "str", "The id of a listbox or option. On a combobox field, the controlled ids and active option id separated by a NUL."]
+      ]
+    },
+    {
+      "name": "PlatformInk",
+      "rows": "platform_inks",
+      "feature": "platform_paint",
+      "sparse_extension": true,
+      "presented": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["name", "str", "The host class colour or named asset. TextColour carries the fallback pair."]
+      ]
+    },
+    {
+      "name": "PlatformBackground",
+      "rows": "platform_backgrounds",
+      "feature": "platform_paint",
+      "sparse_extension": true,
+      "presented": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["name", "str", "The host class colour or named asset. Paint carries the fallback pair."]
       ]
     }
   ],
@@ -5860,6 +5897,8 @@
       "max_text_size",
       "text_decoration_line",
       "text_decoration_color",
+      "text_stroke_width",
+      "text_stroke_color",
       "text_transform",
       "box_shadow",
       "clip_path",
@@ -5897,6 +5936,8 @@
       "allows_tightening",
       "text_decoration_line",
       "text_decoration_color",
+      "text_stroke_width",
+      "text_stroke_color",
       "text_transform",
       "direction"
     ],
@@ -5930,6 +5971,8 @@
       "allows_tightening",
       "text_decoration_line",
       "text_decoration_color",
+      "text_stroke_width",
+      "text_stroke_color",
       "text_transform",
       "direction"
     ]
@@ -6502,8 +6545,8 @@
   "access_sets_version_bit": 4194304,
   "markdown_labels_version_bit": 1048576,
   "box_paint_version_bit": 8388608,
-  "native_version": 358,
-  "admission_version": 359,
+  "native_version": 362,
+  "admission_version": 363,
   "field_traits": {
     "content": [
       [
@@ -7329,8 +7372,8 @@
   },
   "vector_version": 356,
   "typography_vector_version": 357,
-  "native_vector_version": 360,
-  "admission_vector_version": 361,
+  "native_vector_version": 364,
+  "admission_vector_version": 365,
   "vector_kinds": [
     {
       "name": "Svg",

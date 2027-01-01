@@ -182,7 +182,7 @@ extension SessionView {
       // Leave the cursor of a toolbar or another window alone.
       currentCursor = .arrow
       return
-    } else if hit is NSTextField || hit is NSTextView {
+    } else if hit is NSTextField || hit is NSTextView || macShowsBeam(hit) {
       currentCursor = .iBeam
     } else if let box = hit as? SceneBoxView,
       sequence(first: box, next: \.enclosingBox).first(where: \.isPressable)?.isDisabled == false

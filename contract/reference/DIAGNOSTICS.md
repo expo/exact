@@ -1111,6 +1111,13 @@ component Label:
 4:7 [syntax-missing-provide] `Label` injects `accent`, and no component above this use provides it: in this component or one that uses it, write a `provide` section with `accent = …` indented under it
 ```
 
+### `syntax-mutation-duration`
+
+```text
+write a duration within the exact integer range
+write a whole duration, such as `5m`, in milliseconds, s, m, h or d, within the exact integer range
+```
+
 ### `syntax-named-argument`
 
 ```contract
@@ -2501,6 +2508,18 @@ component A:
 `close()` closes the window this session shows, without asking its `beforeunload` again; `close(id)` closes the dialog with that `id`, or on iOS the search of a header whose field has it; nothing else
 ```
 
+### `type-closes-duration`
+
+```text
+Make `within` longer than `keep`.
+```
+
+### `type-closes-keep`
+
+```text
+Add `keep` to this mutation or remove `closes`.
+```
+
 ### `type-collection-count`
 
 ```contract
@@ -3138,6 +3157,60 @@ component App:
 inject `…` needs a type
 ```
 
+### `type-keep-closes`
+
+```text
+Name a declared HTTP closing source with no parameters, `{operation}`, a write method and an option of this mutation's shape.
+```
+
+### `type-keep-duration`
+
+```text
+Use a positive `keep` duration of at most 30d.
+```
+
+### `type-keep-key`
+
+```text
+Remove `key=` from a send to a kept mutation.
+```
+
+### `type-keep-operation`
+
+```text
+Use a source without a parameter named `operation`, with `{operation}` in its address or a header for this kept send.
+```
+
+### `type-keep-owner`
+
+```text
+Use a string or an option of a string after `for`.
+```
+
+### `type-keep-owner-required`
+
+```text
+This app has sign-in. Add `for` with the account's string identity to `keep`.
+```
+
+### `type-keep-parallel`
+
+```text
+Remove `parallel` from a kept mutation; use `queue` for ordered sends.
+```
+
+### `type-keep-root`
+
+```text
+Move this kept mutation to the root component and pass its action to the child.
+```
+
+### `type-keep-source`
+
+```text
+Send a kept mutation to a declared HTTP source without picked files or streaming.
+```
+
 ### `type-legacy-record-copy`
 
 ```contract
@@ -3586,6 +3659,31 @@ component A:
 
 ```text
 2:14 [type-operand] `+` joins two strings, given `number` and `string`: write a template, `` `Total: ${n}` `` for `"Total: " + n`
+```
+
+### `type-operation-argument`
+
+```text
+Name an unshadowed kept mutation in `operation(…)`.
+`…` is not a kept mutation. Add `keep` to its mutation or remove `operation(…)`.
+```
+
+### `type-operation-resource`
+
+```text
+Use a source without `{operation}` for a resource or its `else`.
+```
+
+### `type-operation-send`
+
+```text
+Add `keep` to the mutation or use a source without `{operation}`.
+```
+
+### `type-operation-use`
+
+```text
+Use a source without `{operation}` here. An operation marker belongs only to a kept `send` or a closing source.
 ```
 
 ### `type-option-option`
@@ -5802,7 +5900,6 @@ failed to decode `pages=` bytecode on route `…`: …
 ### `route-pages-invalid-segment`
 
 ```text
-`pages=` on route `…` item … (…) is not a valid URL segment
 `pages=` on route `…` item … (…): …
 ```
 
@@ -5835,6 +5932,28 @@ component Item(id: number):
 
 ```text
 3:3 [route-param-type] `Item` takes `id: number`, but `:id` on route `item` is a `string`: write `:id: uint`, or declare `id: string`
+```
+
+### `route-param-value`
+
+```contract
+enum Locale = Ja | Fr
+routes nav:
+  home "/"
+  help "/:lang: Locale/help" Help
+component App:
+  view:
+    main:
+      link(href=path("help", "De")):
+        text "Help"
+      outlet
+component Help(lang: string):
+  view:
+    text(lang)
+```
+
+```text
+8:30 [route-param-value] `path("help", ...)` parameter `:lang` expects a variant of `Locale` (Ja, Fr), given "De"
 ```
 
 ### `route-parent-param`
@@ -7174,7 +7293,6 @@ component T:
 
 ```text
 `current(x)` names one resource
-`…` is not a resource
 ```
 
 ## Lowering D to L
@@ -8025,6 +8143,18 @@ Read the full message for this ID in the compiler output for your program.
 
 ```text
 `…` says `keep`, so commit 0 holds its last kept answer while the relaunch refresh is still pending; gating rendering on `!pending(…)` or `… is Ok` hides the kept first frame until the network replies. Render from `…`'s value directly (or check `current(…)` only for a refreshing indicator)
+```
+
+### `lower-keep-plan`
+
+```text
+Rebuild this plan. An operation slot or marker requires a kept mutation row.
+```
+
+### `lower-keep-target`
+
+```text
+Kept mutations are not supported on … yet. Remove `keep` from `…` and use a source without `{operation}`.
 ```
 
 ### `lower-key-position`
@@ -10279,7 +10409,7 @@ Read the full message for this ID in the compiler output for your program.
 ### `contract-build-usage`
 
 ```text
-usage: contract build <file.contract> [--stdin | --stdin-as <used.contract>] [-o <file.plan>] [--json] [--errors-only] [--map | --map-detail (requires -o)] [--entry <kind> (requires -o; no map or --stdin)] [--surface terminal (no --entry)] [--dev [--skip-typecheck]] [--dep-root <dir>] [--target <ios|macos|tvos|android|web|linux|windows>]
+usage: contract build <file.contract> [--stdin | --stdin-as <used.contract>] [-o <file.plan>] [--json] [--errors-only] [--progress] [--map | --map-detail (requires -o)] [--entry <kind> (requires -o; no map or --stdin)] [--surface terminal (no --entry)] [--dev [--skip-typecheck]] [--dep-root <dir>] [--target <ios|macos|tvos|android|web|linux|windows>]
 ```
 
 ### `contract-event-handler`
@@ -10390,7 +10520,7 @@ no implementation of `…` declares words for `…` on `…`; the platforms with
 Use `…` only in `fetch=`. Contract cannot store its bytes.
 … carries bytes, which Contract has none of, and `app.ts` cannot …: change the provider to give Contract a type it can read, such as the path of a file with the bytes
 … carries bytes, which Contract has none of: call it in `app.ts` and send Contract what it needs
-… carries bytes, which Contract has none of: on Linux, Windows and the web read it in `app.ts` with `for await`, and elsewhere change the provider to give Contract a type it can read, such as the path of a file with the bytes
+… carries bytes, which Contract has none of: on iOS, macOS, Android, Linux, Windows and the web read it in `app.ts` with `for await`, and elsewhere change the provider to give Contract a type it can read, such as the path of a file with the bytes
 ```
 
 ### `contract-module-color`
@@ -10422,6 +10552,8 @@ notification action names must be nonempty, contain neither `,` nor `=`, and be 
 ### `contract-module-kind`
 
 ```text
+To read the stream `…` from `…` in app.ts on Android, use an app without dataActor.
+To read the stream `…` from `…` in app.ts on iOS or macOS, use a standalone app without dataActor or collections.
 Use `…` from `…` as a Contract resource. TypeScript can call only `async` operations….
 `…` is a send of `…`: a mutation sends it, `send m = …(…)`
 `…` is a source of `…`: a resource reads it, `resource r = …(…) as shape …`
@@ -11469,7 +11601,6 @@ Android cannot load `…` as an image. Use an inline `svg` or a PNG asset.
 ### `event-field-target`
 
 ```text
-On `linux` a `contextmenu` action gets no `PointerEvent`. Omit `…` there and bind what the action needs, as in `contextmenu=open("title")`.
 On `…` a native … does not say what pressed it. Omit `…` here or use an ordinary button in the page.
 `…` does not send `…`. … Or target ….
 ```

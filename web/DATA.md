@@ -570,7 +570,7 @@ A button takes one row field as its action argument. Its label, `aria-expanded` 
 
 A client-routed page can read a transcript from a serving source, even with no buttons or editor. Use a resource gate to wait for startup. An event stream needs an app without routes, or one whose pages are [documents of their own](AUTHORING.md#when-a-page-ships-script). There, each page that shows what the stream changes opens its own connection. Snapshots and fragments exclude both the live reader and event streams.
 
-The publisher includes the shared Rust reader only for a changing binding. In a release of an app with routes and without `client_shell`, the pages load it from one file, `/assets/reader.<hash>.wasm`, so the browser fetches it once if the host lets it keep `/assets/`. A policy with `connect-src` or `default-src` must allow `'self'`. The bundled server uses the recorded script digests and `'wasm-unsafe-eval'` on this page. On an external host use its recorded `reader_policies` header. If the reader is unavailable the original text stays visible. The reader formats up to 64 KiB of UTF-8, where a curly quote or a dash takes three bytes. In a longer text, the lines after the last one that fits show their source. A link or an image in the part that fits keeps the whole text literal, `##` and `**` included, and a development page says so in the console. To format a text with links, set [`data-markdown-links="true"`](#links-tables-and-previews) on it. Use typed runs for feeds.
+The publisher includes the shared Rust reader only for a changing binding. In a release of an app with `client_shell` or several routes, the pages load it from one file, `/assets/reader.<hash>.wasm`, when the page first shows a changing text, a Markdown field or a field with `atoms`. The browser fetches it once if the host lets it keep `/assets/`. Until it arrives, the text shows its source. A policy with `connect-src` or `default-src` must allow `'self'`. The bundled server uses the recorded script digests and `'wasm-unsafe-eval'` on this page. On an external host use its recorded `reader_policies` header. If the reader is unavailable the original text stays visible. The reader formats up to 64 KiB of UTF-8, where a curly quote or a dash takes three bytes. In a longer text, the lines after the last one that fits show their source. A link or an image in the part that fits keeps the whole text literal, `##` and `**` included, and a development page says so in the console. To format a text with links, set [`data-markdown-links="true"`](#links-tables-and-previews) on it. Use typed runs for feeds.
 
 ### Quote across a Markdown preview
 
@@ -626,7 +626,17 @@ If the text or its faces change in the page, set `"web_live_markdown": true` as 
 
 ## Edit plain text with mentions
 
-Declare a prefix and supply a face keyed by the full source token. A prefix token becomes a pill when it starts a word, ends in whitespace and has a matching face. The field keeps the original text, including any Markdown punctuation.
+Declare a prefix and supply a face keyed by the full source token. In a Markdown `text` or a `textarea`, a token can start a line or follow whitespace. It needs no space after it. Here the page shows `Hi` followed by the pill `Ada`. In `Hi @ada.`, the period stays outside the pill. A face for the whole token wins, so you can also name a file such as `@src/lib.rs`.
+
+```contract
+atom mention prefix="@" role="none"
+
+component Message:
+  view:
+    text "Hi @ada" markup="markdown" atoms="mention" atomFaces=[AtomFace(source="@ada", label="Ada", icon="symbol:person", title="", color="", backgroundColor="", direction="", ariaLabel="")]
+```
+
+A plain field keeps the original text, including any Markdown punctuation. You can supply a face when the person edits the field.
 
 ```contract
 atom mention prefix="@" role="none"
@@ -643,7 +653,7 @@ component Recipients:
       text draft
 ```
 
-Here the first edit draws a person symbol beside “Ada”. With `role="none"` the label reads inline. Pressing the pill selects its source. Copying that selection writes `@ada` as plain text. The field's `select` handler receives a `MarkdownSelection` with that source in `atom` and all formatting commands unavailable.
+Here the first edit draws a person symbol beside “Ada”. With `role="none"` the label reads inline. Pressing the pill selects its source. When you select the pill, Copy, Cut and drag give other apps `Ada` as plain text and HTML. Another field with `atoms` gets `@ada` when the browser keeps the source, and `Ada` when it keeps only plain text. The field's `select` handler receives a `MarkdownSelection` with that source in `atom` and all formatting commands unavailable.
 
 For a Markdown field, add `markup="markdown"`. This also allows link atoms. Both kinds of field use the styled editor automatically on the web. Keep the source, declarations and face keys within 128 KiB combined. If the editor cannot load, the field shows the source. Use `color` and `backgroundColor` on each face to style the label and pill. Both take the name of a fixed theme color, as in [read text](#open-something-from-a-label-in-a-message).
 

@@ -169,7 +169,9 @@ class WorldView: UIView, WorldGamepadHost {
   override init(frame: CGRect) {
     super.init(frame: frame)
     precondition(exact_snapshot_admits_canvas())
-    isMultipleTouchEnabled = true
+    #if !os(tvOS)
+      isMultipleTouchEnabled = true
+    #endif
     isOpaque = true
   }
 

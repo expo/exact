@@ -44,6 +44,7 @@ exact-js-api = { path = "../../js/api", optional = true }
 exact-js-ibex = { path = "../../js/ibex", optional = true }
 exact-core = { path = "../../engine/core" }
 exact-core-engine = { path = "../../engine/core-engine" }
+exact-sounds = { path = "../../engine/sounds", features = ["engine"] }
 exact-core-eval = { path = "../../engine/core-eval" }
 exact-core-fetch = { path = "../../engine/core-fetch" }
 exact-core-layout = { path = "../../engine/core-layout" }
@@ -334,6 +335,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_native_slots)',
   'cfg(exact_native_views)',
   'cfg(exact_local_calls)',
+  'cfg(exact_script_streams)',
   'cfg(exact_no_module_calls)',
   'cfg(exact_app_library)',
   'cfg(exact_app_direct)',

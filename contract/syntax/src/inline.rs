@@ -29,6 +29,7 @@ pub fn visible_prop<'a>(c: &'a Component, name: &str, locals: &[&str]) -> Option
     c.props.iter().find(|p| p.name == name)
 }
 
+mod ahead;
 mod arms;
 pub mod calls;
 mod counts;
@@ -50,11 +51,12 @@ pub use arms::settled;
 use arms::{inline_when, Expansion};
 pub use derives::resolved_derives;
 use owned::Gate;
-pub use owned::{inlines_shared_calls, or_shared};
+pub use owned::{inlines_shared_calls, or_shared, Refusal, COPIES};
 pub use rename::attribute_values;
+pub(crate) use rename::map_attr_value;
+use rename::map_positional;
 pub(crate) use rename::rename_nodes;
 pub(crate) use rename::renamed_values;
-use rename::{map_attr_value, map_positional};
 pub use subst::subst_values;
 use subst::{renamed_locals, subst_expr, subst_stmts, Subst};
 pub use vnext::{guard_name, is_popover};
@@ -195,6 +197,19 @@ pub struct Expanded {
     /// Whether it shares every retained call because inlining some makes it too large.
     /// Lowering then shares them too.
     pub too_large: bool,
+    /// Whether the page passes the copy limit without the bodies that the checks add.
+    pub certain: bool,
+}
+
+impl Expanded {
+    /// The size of the root for a record of [`crate::progress`].
+    pub fn counts(&self) -> [(&'static str, usize); 3] {
+        [
+            ("nodes", Node::walk(&self.root.view).count()),
+            ("instances", self.instances.len()),
+            ("resources", self.root.resources.len()),
+        ]
+    }
 }
 
 /// A component-owned resource's row in the expanded root.
@@ -336,7 +351,7 @@ pub fn expand_checked_selective(
     let (mut expanded, mut errors) = expand_with_sites(file, flags(Expansion::Checked), compiled);
     // The shown bodies can pass a limit that the page itself keeps.
     let limit = |e: &SyntaxError| e.id.starts_with("syntax-inline-");
-    if compiled.is_some() && errors.iter().any(limit) {
+    if compiled.is_some() && !expanded.certain && errors.iter().any(limit) {
         (expanded, errors) = expand_with_sites(file, flags(Expansion::Full), compiled);
     }
     expanded.unexpanded = unexpanded.clone();
@@ -683,8 +698,21 @@ fn expand_once<'a>(
     for (idx, c) in file.components.iter().enumerate() {
         component_index.entry(c.name.as_str()).or_insert(idx);
     }
+    // The implicit not-found screen wraps the expanded outlet (LLP 1116.009 D2).
+    let outlet_view = routes::expand_outlets(file, &source.view);
+    let view_after_outlet = outlet_view.as_deref().unwrap_or(&source.view);
+    let screen = (implicit_notfound(file) || undrawn_notfound(file, view_after_outlet))
+        .then(|| {
+            let routes = file.routes.as_ref()?;
+            implicit_notfound_view(routes, view_after_outlet)
+        })
+        .flatten();
+    let source_view = screen.as_deref().unwrap_or(view_after_outlet);
+    let renamed = rename_nodes(source_view, &BTreeMap::new(), 0, &discarded_slots);
     let mut ctx = Ctx {
         file,
+        view: &renamed,
+        certain: false,
         string_inputs: BTreeMap::new(),
         clock_readers: std::cell::OnceCell::new(),
         hidden_data: std::cell::OnceCell::new(),
@@ -771,17 +799,6 @@ fn expand_once<'a>(
     let default_names = defaults.keys().cloned().collect();
     let mut subst = Subst::new(&defaults, &records).with_value_only(&default_names);
     use_node::root_providers(&mut ctx, &mut subst, app_root);
-    // The implicit not-found screen wraps the expanded outlet (LLP 1116.009 D2).
-    let outlet_view = routes::expand_outlets(file, &source.view);
-    let view_after_outlet = outlet_view.as_deref().unwrap_or(&source.view);
-    let screen = (implicit_notfound(file) || undrawn_notfound(file, view_after_outlet))
-        .then(|| {
-            let routes = file.routes.as_ref()?;
-            implicit_notfound_view(routes, view_after_outlet)
-        })
-        .flatten();
-    let source_view = screen.as_deref().unwrap_or(view_after_outlet);
-    let renamed = rename_nodes(source_view, &BTreeMap::new(), 0, &discarded_slots);
     root.view = inline_nodes(&renamed, &mut subst, &mut ctx);
     ctx.end_counts();
     let misplaced = (!ctx.too_many_sites()).then(|| std::mem::take(&mut ctx.misplaced));
@@ -847,6 +864,7 @@ fn expand_once<'a>(
         folded_arms: ctx.folded_arms,
         owning_arms: mode.owning(),
         too_large: false,
+        certain: ctx.certain,
     };
     (expanded, errors, misplaced)
 }
@@ -861,6 +879,10 @@ struct Ctx<'a> {
     /// The router's name, when the shared body being expanded declares it.
     hidden_router: Option<&'a str>,
     file: &'a File,
+    /// The view that this expands.
+    view: &'a [Node],
+    /// See [`Expanded::certain`].
+    certain: bool,
     /// First-declared component index by name for O(1) lookups during inlining.
     component_index: HashMap<&'a str, usize>,
     /// Per-component cached resolved derives so repeated uses don't re-resolve them.
@@ -1116,6 +1138,9 @@ fn inline_nodes(nodes: &[Node], subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) 
             continue;
         }
         if ctx.too_many_sites() {
+            break;
+        }
+        if is_site && ctx.sites == ahead::LOOK_AHEAD && ctx.look_ahead() {
             break;
         }
         ctx.site_depth += usize::from(is_site);

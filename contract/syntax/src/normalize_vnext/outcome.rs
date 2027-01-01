@@ -14,6 +14,7 @@ struct OutcomeCtx {
     /// hijacking it for an `Outcome` projection (`r is Ok` / `match r` / `failure(r)` remain).
     res_shape_fields: BTreeMap<String, (bool, bool)>,
     muts: BTreeSet<String>,
+    operation_declared: bool,
     shadowed: BTreeSet<String>,
     used_gates: BTreeSet<String>,
     idle_tests: BTreeSet<String>,
@@ -23,7 +24,11 @@ struct OutcomeCtx {
 /// strictly on demand when `r` is observed via `Outcome` (`r.ok`, `r is Ok|Idle`, `match r`),
 /// then rewrite unshadowed `.ok`, `.err`, `is Variant`, and attach `OutcomeSubject` metadata.
 /// Pay-for-what-you-use (`P9`): gated resources without `Outcome` readers emit 0 extra derives.
-pub(super) fn rewrite_component_outcomes(c: &mut Component, shapes: &[ShapeDecl]) {
+pub(super) fn rewrite_component_outcomes(
+    c: &mut Component,
+    shapes: &[ShapeDecl],
+    operation_declared: bool,
+) {
     let res_gates: BTreeMap<String, Option<Expr>> = c
         .resources
         .iter()
@@ -54,10 +59,20 @@ pub(super) fn rewrite_component_outcomes(c: &mut Component, shapes: &[ShapeDecl]
         return;
     }
 
+    let operation_declared = operation_declared
+        || c.props
+            .iter()
+            .chain(&c.injects)
+            .any(|p| p.name == "operation")
+        || c.bindings().any(|b| b.name == "operation")
+        || c.resources.iter().any(|r| r.name == "operation")
+        || c.mutations.iter().any(|m| m.name == "operation")
+        || c.actions.iter().any(|a| a.name == "operation");
     let mut ctx = OutcomeCtx {
         res_gates,
         res_shape_fields,
         muts,
+        operation_declared,
         shadowed: BTreeSet::new(),
         used_gates: BTreeSet::new(),
         idle_tests: BTreeSet::new(),
@@ -87,6 +102,13 @@ pub(super) fn rewrite_component_outcomes(c: &mut Component, shapes: &[ShapeDecl]
             rewrite_outcome_expr(g, &mut ctx);
         }
     }
+    for owner in c
+        .mutations
+        .iter_mut()
+        .filter_map(|m| m.keep.as_mut()?.owner.as_mut())
+    {
+        rewrite_outcome_expr(owner, &mut ctx);
+    }
     for a in &mut c.actions {
         let mut added = Vec::new();
         for p in &a.params {
@@ -94,12 +116,16 @@ pub(super) fn rewrite_component_outcomes(c: &mut Component, shapes: &[ShapeDecl]
                 added.push(p.name.clone());
             }
         }
+        for required in &mut a.requires {
+            rewrite_outcome_expr(&mut required.expr, &mut ctx);
+        }
         rewrite_outcome_stmts(&mut a.body, &mut ctx);
         for p in added {
             ctx.shadowed.remove(&p);
         }
     }
     for t in &mut c.tasks {
+        rewrite_outcome_expr(&mut t.timer.0, &mut ctx);
         if let Some(g) = &mut t.gate {
             rewrite_outcome_expr(g, &mut ctx);
         }
@@ -304,6 +330,13 @@ fn rewrite_outcome_expr(e: &mut Expr, ctx: &mut OutcomeCtx) {
             rewrite_outcome_expr(body, ctx);
             for p in added {
                 ctx.shadowed.remove(&p);
+            }
+        }
+        Expr::Call(name, args, _)
+            if name == "operation" && !ctx.operation_declared && !ctx.shadowed.contains(name) =>
+        {
+            if let [Expr::Ident(target, at)] = args.as_slice() {
+                *e = Expr::Ident(crate::operation_slot(target), *at);
             }
         }
         Expr::Call(_, args, _) | Expr::List(args, _) | Expr::EnumVariant { args, .. } => {
@@ -525,6 +558,7 @@ fn rewrite_outcome_nodes(nodes: &mut [Node], ctx: &mut OutcomeCtx) {
     for n in nodes {
         match n {
             Node::Element {
+                tag,
                 positional,
                 attrs,
                 children,
@@ -534,7 +568,15 @@ fn rewrite_outcome_nodes(nodes: &mut [Node], ctx: &mut OutcomeCtx) {
                     rewrite_outcome_expr(p, ctx);
                 }
                 for a in attrs {
-                    rewrite_outcome_expr(&mut a.value, ctx);
+                    if a.name == "surface" && tag != "canvas" {
+                        rewrite_outcome_expr(&mut a.value, ctx);
+                        continue;
+                    }
+                    a.value = crate::inline::map_attr_value(a, |value| {
+                        let mut value = value.clone();
+                        rewrite_outcome_expr(&mut value, ctx);
+                        value
+                    });
                 }
                 rewrite_outcome_nodes(children, ctx);
             }
@@ -627,7 +669,11 @@ fn rewrite_outcome_nodes(nodes: &mut [Node], ctx: &mut OutcomeCtx) {
             }
             Node::WithStyle { attrs, body, .. } => {
                 for a in attrs {
-                    rewrite_outcome_expr(&mut a.value, ctx);
+                    a.value = crate::inline::map_attr_value(a, |value| {
+                        let mut value = value.clone();
+                        rewrite_outcome_expr(&mut value, ctx);
+                        value
+                    });
                 }
                 rewrite_outcome_nodes(body, ctx);
             }
@@ -635,7 +681,11 @@ fn rewrite_outcome_nodes(nodes: &mut [Node], ctx: &mut OutcomeCtx) {
                 attrs, when, body, ..
             } => {
                 for a in attrs {
-                    rewrite_outcome_expr(&mut a.value, ctx);
+                    a.value = crate::inline::map_attr_value(a, |value| {
+                        let mut value = value.clone();
+                        rewrite_outcome_expr(&mut value, ctx);
+                        value
+                    });
                 }
                 if let Some(w) = when {
                     rewrite_outcome_expr(w, ctx);

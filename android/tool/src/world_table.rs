@@ -50,6 +50,7 @@ pub(crate) struct WorldPackage {
     pub baker: Baker,
     pub dependencies: Vec<String>,
     capabilities: bool,
+    models: bool,
 }
 
 impl WorldPackage {
@@ -302,12 +303,14 @@ pub(crate) fn resolve_world(
         .map(|(name, _)| name.to_owned())
         .collect();
     let capabilities = flag("capabilities")?;
+    let models = flag("models")?;
     Ok(WorldPackage {
         spec,
         dir,
         baker,
         dependencies,
         capabilities,
+        models,
     })
 }
 
@@ -319,7 +322,8 @@ pub(crate) fn check_world(app_dir: &Path, plan: &exact_plan::Plan) -> Result<()>
     surfaces::check(source.then_some(&*workspace), app_dir, plan)?;
     let spec = parse_app_worlds(app_dir)?.filter(|_| source);
     spec.map_or(Ok(()), |spec| {
-        resolve_world(&workspace, Some(app_dir), spec).map(drop)
+        let world = resolve_world(&workspace, Some(app_dir), spec)?;
+        check_models(&world, sends_models(plan)?)
     })
 }
 
@@ -329,23 +333,116 @@ fn valid_workspace(workspace: &Path) -> Result<PathBuf> {
         .map_err(|e| format!("canonicalize workspace {}: {e}", workspace.display()))
 }
 
-/// Generate the per-app surface library for the single declared world.
+pub(crate) fn sends_models(plan: &exact_plan::Plan) -> Result<bool> {
+    Ok(model_call(plan)?.is_some())
+}
+
+/// Check every reachable target and return the first call for manifest diagnostics.
+fn model_call(plan: &exact_plan::Plan) -> Result<Option<&str>> {
+    use exact_plan::{
+        bytecode::instructions_of, Opcode, StrId, LOAD_MODEL_SEND, UNLOAD_MODEL_SEND,
+    };
+    use exact_plan_analysis::arguments::{forward, stack_effect};
+    use exact_plan_analysis::page::skips_command;
+    let model = |name| matches!(name, LOAD_MODEL_SEND | UNLOAD_MODEL_SEND);
+    if !plan
+        .sources
+        .iter()
+        .any(|source| model(plan.str(source.name)))
+    {
+        return Ok(None);
+    }
+    let mut call = None;
+    for action in plan.actions.iter() {
+        let ops: Vec<_> = instructions_of(plan.code_at(action.body))
+            .flatten()
+            .collect();
+        let mut calls = ops
+            .iter()
+            .enumerate()
+            .filter(|(at, op)| {
+                op.op == Opcode::Send
+                    && model(plan.str(StrId(op.args[1] as u32)))
+                    && !skips_command(plan, &ops, *at, "android")
+            })
+            .peekable();
+        if calls.peek().is_none() {
+            continue;
+        }
+        // Place and URL expressions can branch. Preserve a literal only when
+        // both arms leave the same string at that stack position.
+        type Stack = Vec<Option<StrId>>;
+        let join = |stack: &mut Stack, other: Stack| {
+            (stack.len() == other.len()).then_some(())?;
+            for (value, incoming) in stack.iter_mut().zip(other) {
+                if *value != incoming {
+                    *value = None;
+                }
+            }
+            Some(())
+        };
+        let mut refusal = None;
+        let checked = forward(ops.iter().copied().map(Some), join, |stack, op| {
+            let (taken, left) = stack_effect(plan, op)?;
+            let first = stack.len().checked_sub(taken)?;
+            if calls.next_if(|(_, send)| send.pc == op.pc).is_some() {
+                let name = &plan.str(StrId(op.args[1] as u32))[1..];
+                call.get_or_insert(name);
+                let target = plan.str((*stack.get(first)?)?);
+                if target != "world" {
+                    refusal = Some(format!(
+                        r#"Android cannot send {name} to {target:?}. Use "world" and declare its game under worlds.world in app.json."#
+                    ));
+                    return None;
+                }
+            }
+            stack.truncate(first);
+            stack.extend(left.then(|| (op.op == Opcode::Str).then(|| StrId(op.args[0] as u32))));
+            Some(())
+        });
+        if let Some(why) = refusal {
+            return Err(why);
+        }
+        reject_if!(checked != Some(true) || calls.next().is_some() =>
+            "Use the literal canvas name \"world\" for Android loadModel and unloadModel calls.");
+    }
+    Ok(call)
+}
+
+fn check_models(world: &WorldPackage, requested: bool) -> Result<()> {
+    reject_if!(requested && !world.models =>
+        "World {} has no model places for loadModel or unloadModel. Export places and set models = true in [package.metadata.exact.world], or remove the sends.", world.spec.package);
+    Ok(())
+}
+
+/// Generate the per-app surface library for a world without Contract sends.
 pub fn generate_world_table(
     workspace: &Path,
     app_dir: &Path,
     out_dir: &Path,
 ) -> Result<Option<GeneratedWorldTable>> {
+    generate(workspace, app_dir, out_dir, false)
+}
+
+pub(crate) fn generate(
+    workspace: &Path,
+    app_dir: &Path,
+    out_dir: &Path,
+    models: bool,
+) -> Result<Option<GeneratedWorldTable>> {
     let Some(spec) = parse_app_worlds(app_dir)? else {
         return Ok(None);
     };
     let ws_canon = valid_workspace(workspace)?;
+    let world = resolve_world(&ws_canon, Some(app_dir), spec)?;
+    check_models(&world, models)?;
     let WorldPackage {
         spec,
         dir: package_dir,
         baker,
         capabilities,
         ..
-    } = resolve_world(&ws_canon, Some(app_dir), spec)?;
+    } = world;
     let crate_ident = spec.package.replace('-', "_");
     let stem_lit =
         serde_json::to_string(&spec.stem).map_err(|e| format!("format stem literal: {e}"))?;
@@ -370,6 +467,16 @@ pub fn generate_world_table(
     } else {
         ("", "")
     };
+    let (android_features, places) = if models {
+        let enabled = if spec.gles_fallback {
+            r#", features = ["gles-fallback", "models"]"#
+        } else {
+            r#", features = ["models"]"#
+        };
+        (enabled, format!("\n    const PLACES: Option<exact_game_android::Places> = Some({crate_ident}::places);"))
+    } else {
+        (features, String::new())
+    };
     let cargo_toml = format!(
         r#"[workspace]
 
@@ -384,7 +491,7 @@ name = "exact_surface"
 crate-type = ["cdylib"]
 
 [dependencies]
-exact-game-android = {{ path = {game_android:?}{features} }}
+exact-game-android = {{ path = {game_android:?}{android_features} }}
 exact-game-android-surface-ffi = {{ path = {surface_ffi:?}{features} }}
 exact-game-host = {{ path = {game_host:?} }}
 exact-gpu-vulkan = {{ path = {gpu_vulkan:?}, features = ["frame-pacing"] }}
@@ -433,7 +540,7 @@ const BUNDLE_SHA256: Option<&'static str> = option_env!("EXACT_VULKAN_BUNDLE_SHA
 
 pub struct AppWorld;
 
-impl Library for AppWorld {{{fallback}
+impl Library for AppWorld {{{fallback}{places}
     const GAMES: &'static [Registered] = &[Registered {{
         name: {stem_lit},
         hosted: {crate_ident}::hosted_world,

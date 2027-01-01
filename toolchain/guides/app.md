@@ -157,10 +157,14 @@ You still need a new binary in these cases.
   this one.
 
 Run the [check for each installed build](#check-expressions-and-style-values-for-an-ios-build)
-before you publish an iOS update. It names what the binary lacks. An iOS
-app also refuses an update with a missing kind when it next starts, keeps
-the release that it ran before, and names the kind in its log, for example
-`node.TextInput` for a first `input`.
+before you publish an iOS update. The check covers part of the style system.
+A newly built standalone iOS app also checks the downloaded plan before
+selecting it. For example, if the installed app cannot read
+`padding-top="calc(33.333% + 8px)"`, it keeps the current release and
+reports `incompatible` in the `refusedReason` field of `exactDelivery()`. Offering the
+same release again fetches only the metadata. Publish the correction at
+a higher sequence. The app still checks the plan and any `app.ibc` at
+launch.
 
 For a Mac update, run [`exact push macos --against Acme.app --check`](#sign-a-mac-update)
 with the shipped app. It names the features and kinds that the app lacks, and says
@@ -562,7 +566,44 @@ a worker build, use `files["linked-expressions.json"].sha256` from the
 verified `input.json`. Calculating the digest from the record you are
 checking would let edits to the link record pass undetected.
 
-Use the bundled bootstrap, which can differ from the source file.
+To check a standalone app before preparing an update, run this in the
+directory with `app.contract`. Point to the executable inside the archived
+app. Keep the bundled `delivery.json` beside the executable.
+
+```sh
+exact push ios --check --against "$record_sha256:App.app/App"
+```
+
+For example, build the [app with the condition and padding](#let-updates-use-new-expressions)
+with `"expressions": "any"`. The new condition and safe-area inset pass
+together. Try `padding-top="calc(33.333% + 8px)"` instead. The check names
+the element and `padding-top` when the build lacks that calculation.
+
+UIKit checks the plan first. If it refuses a style, the message gives the
+first location it can identify. For example, build this app, then change
+both margins to `margin-top="-21474836.48%"` and run the check again.
+
+```contract
+component App:
+  view:
+    column margin-top=24:
+      text "Today" margin-top=24
+```
+
+The check names element 0. Fix that margin and run it again to see element 1.
+In the JSON receipt, `ios_admission.status` is `refused`. The build comparisons
+in `ios_kinds`, `ios_styles` and `ios_expressions` show `not checked`.
+
+After those comparisons, the source check compares the app's requirements
+with the bundled `delivery.json`. It refuses a missing capability even on an
+older build. It also refuses changes to fixed tables, including removing the
+last sheet detent, widget or Live Activity. Keep the installed definitions
+or ship a new binary. A capability refusal preserves the results of the
+three build comparisons.
+
+Check the prepared files with the recovery plan before publication. This
+step also checks bytecode grants that the source check cannot see. Use the
+bundled bootstrap, which can differ from the source file.
 
 ```sh
 exact push --check --ios-build "$record_sha256:App.app/App" \
@@ -573,7 +614,8 @@ exact push --check --ios-build "$record_sha256:App.app/App" \
 Run the check for each installed build. When the recorded keys match,
 `result.ios_expressions.status` reads `checked` and `result.ios_styles.status`
 reads `partial`. The check covers generated style cases and selected readers.
-Other readers, including display scope and paint options, can still prevent
+The check also applies UIKit admission. Other readers in the installed build,
+including display scope and paint options, can still prevent
 the app from opening the plan. Test the signed update on each build through
 an isolated feed before rollout.
 
@@ -593,10 +635,11 @@ element, attribute, event, command and declaration that the app uses.
 later version of Exact added the function.
 Omitting the option skips the check and leaves the receipt unchanged.
 
-The check counts missing expression uses and style bindings that need
-a value or reader key absent from the record. It names each missing style
-property with its first offset. For builds with the length reader, the
-check covers
+The check counts every missing expression use. For a style value or reader
+key absent from the record, `ios_styles.missing_bindings` counts each
+element and property pair once. The message gives the first failing offset
+and the element when the plan identifies it. For builds with the length
+reader, the check covers
 [literal box lengths and fixed-point sums](#let-updates-use-new-expressions),
 including a change from `padding-top=24` to
 `padding-top="env(safe-area-inset-top)"`. Older records can lack this
@@ -633,9 +676,22 @@ The iOS host skips this check for apps that declare an `origin`
 collection, use a Rust data crate (`data/Cargo.toml`) to draw a `canvas`
 or run the engine off the main thread.
 
-On iOS, a Check Now button can call `deliveryCheck()` with the same
+On iOS and macOS, a Check Now button can call `deliveryCheck()` with the same
 configuration. Read `checkStatus`, `staged` and the running `seq`
-through `exactDelivery()`.
+through `exactDelivery()`. A direct Mac app also checks on wake and
+about every 15 minutes while open. To show a restart prompt without a
+button, read just `staged`. It stays true if a later check fails.
+
+```contract
+type Update = { staged: bool }
+component App:
+  resource release = exactDelivery() as shape Update
+  view:
+    column:
+      text "Updates"
+      if release.staged:
+        text "Restart to update"
+```
 
 On iOS, macOS, Android and Linux, `refusedReason` and `refusedSeq` tell the app
 [why the device refused an update](../../modules/BUILTINS.md#read-the-apps-release).
@@ -644,4 +700,4 @@ Linux also supplies the version and build number. In live mode, a Linux
 app can offer an update when `staged` is true and switch to it with
 `deliveryActivate()`. That command has no effect on iOS, Android or
 macOS. See [Read the app's release](../../modules/BUILTINS.md#read-the-apps-release)
-for iOS and Linux examples.
+for iOS, macOS and Linux examples.

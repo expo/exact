@@ -220,6 +220,7 @@ fn constant(value: &Expr) -> Option<Constant> {
         Expr::Number(n, _) => Some(Number(*n)),
         Expr::Str(s, _) => Some(Text(s.clone())),
         Expr::Bool(b, _) => Some(Text(b.to_string())),
+        Expr::EnumVariant { variant, args, .. } if args.is_empty() => Some(Text(variant.clone())),
         Expr::Unary(UnOp::Neg, n, _) => match constant(n)? {
             Number(n) => Some(Number(-n)),
             _ => None,
@@ -244,6 +245,11 @@ fn constant(value: &Expr) -> Option<Constant> {
         Expr::Typed(e, ..) => constant(e),
         _ => None,
     }
+}
+
+/// The text that a path writes for a value known at build.
+pub(super) fn constant_text(value: &Expr) -> Option<String> {
+    constant(value).map(Constant::text)
 }
 
 /// Earlier rows that could own this path given the arguments known at build time. A row with a
@@ -294,7 +300,7 @@ pub fn reservations(
             let Some((i, value)) = input.next() else {
                 continue 'row;
             };
-            if let Some(value) = constant(value).map(Constant::text) {
+            if let Some(value) = constant_text(value) {
                 if !admits(&value) {
                     continue 'row;
                 }

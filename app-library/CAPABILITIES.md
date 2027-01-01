@@ -16,11 +16,11 @@ What app code beside `app.contract` can do across languages and hosts. TypeScrip
 | Tables | Build, edit, share without a copy, return, and keep flat-record IBSL v1 tables across turns and threads. | `none` | **At most 64 columns per row:** IBSL v1 encodes column nullability in a 64-bit mask per row. **4 GiB per table:** IBSL v1 stores section and string offsets as 32-bit unsigned integers; native hosts add no limit of Exact's own beyond host memory. **16 MiB per table and 256 MiB kept on the web:** WebAssembly linear memory is 32-bit and browser tabs cap memory; web copies tables across linear memory once. |
 | Keep a table past a turn | Keep a received IBSL v1 table alive across later turns and release it cleanly on close. | `none` | **256 MiB kept on the web:** Native hosts keep whatever memory allows; WebAssembly caps total kept bytes per open library at 256 MiB. |
 | Tables larger than 16 MiB | Send and return IBSL v1 tables larger than 16 MiB without any Exact size limit on native hosts. | `none` | **4 GiB per table on native hosts:** IBSL v1 stores section and string offsets as 32-bit unsigned integers; native hosts add no cap of Exact's own beyond host memory. **16 MiB per WebAssembly batch:** WebAssembly linear memory is 32-bit and shared with the library; batches exceeding 16 MiB fail with a WebAssembly memory limit error. |
-| Timers, clock, and random | Await sleep, intervals, and timeouts following the host or test clock, read now and Instant, and draw system random bytes. | `none` | **Native timer precision:** Native hosts schedule timers directly on OS kernel timers (kqueue NOTE_CRITICAL on Apple, timerfd on Linux/Android) with no shared slow tick; browsers clamp nested web timers to at least 4 ms. **Deterministic test clock:** Under exact test, timers, now, Instant, and random bytes follow the test clock and advance only with clock +N. |
-| App life | Receive foreground, background, and memory-warning events, and ask the OS for brief background finish time where supported. | `none` | **Background execution window:** iOS grants roughly 30 s via UIApplication.beginBackgroundTask and delivers TaskExpiring shortly before termination; macOS uses ProcessInfo.beginActivity without a 30 s cutoff; Android 12+ has no silent equivalent (use JobScheduler or a foreground service); web delivers visibilitychange/pagehide and refuses begin_background_task. |
-| Secrets and hardware keys | Read, write, and delete secrets under secret.keep grants with full store accessibility, unlock prompts, access groups, and hardware-backed keys. | `secret.keep <key>` | **Native secret size:** Native stores accept arbitrary sizes bounded only by the system store and host memory (no 64 KiB cap like app.ts and no Exact batch cap). **Hardware key backing:** Apple uses Secure Enclave (P-256 ECDSA, ECIES, ECDH); Android uses Keystore with StrongBox where present and TEE fallback (P-256 ECDSA and ECDH on API 31+; biometry-only ECDH requires API 36.1+); Windows TPM keys are a dated gap. Call Apple Security or Android Keystore directly for other key types. **No web secret store:** Browsers have no hardware-backed system secret store, so secrets are refused on the web. |
-| App folders, picked files, assets, and watch | Discover app folders, open user-picked files across launches, read bundled assets, run blocking I/O off the turn thread, watch paths for changes, and use OPFS private storage on the web. | `none` | **Standard language file I/O:** Compiled native code reads and writes directly with std::fs, fopen, FileManager, or java.io.File inside the returned app folders and opened picked handles. **Web uses OPFS:** Web provides files::private backed by the Origin Private File System and files::asset over bundled files; native folders, picked handles, and OS watchers are refused on the web. **Isolated test folder:** exact test assigns each test a fresh temporary directory that persists across reload and is deleted when the test finishes. |
-| Background work | Schedule refresh and long processing tasks that open the library without a screen and run one declared source. | `background.sync` | **System scheduling:** iOS (BGTaskScheduler) and Android (JobScheduler, 15-minute minimum recurring floor) run headless background wakes; desktop hosts run while-running tasks with closed-app relaunch recorded as a dated gap. **No web background wake:** Browsers cannot wake closed tabs to run headless app code, so background work is refused on the web. |
+| Timers, clock, and random | Await sleep, intervals, and timeouts following the host or test clock, read now and Instant, and draw system random bytes. | `none` | **Native timer precision:** Native hosts schedule timers directly on OS kernel timers (kqueue NOTE_CRITICAL on macOS, iOS, and watchOS; timerfd on Linux and Android; CREATE_WAITABLE_TIMER_HIGH_RESOLUTION waitable timers on Windows) with no shared slow tick; browsers clamp nested web timers to at least 4 ms. **Deterministic test clock:** Under exact test, timers, now, Instant, and random bytes follow the test clock and advance only with clock +N. |
+| App life | Receive foreground, background, and memory-warning events, and ask the OS for brief background finish time where supported. | `none` | **Background execution window:** iOS grants roughly 30 s via UIApplication.beginBackgroundTask and delivers TaskExpiring shortly before termination; watchOS uses WKApplicationDelegate and ProcessInfo.performExpiringActivity; macOS uses ProcessInfo.beginActivity; Linux listens to window state and logind PrepareForSleep with an Inhibit delay lock; Windows listens to window state and HWND_MESSAGE power/session events with PowerCreateRequest; Android 12+ has no silent equivalent (use JobScheduler or a foreground service); web delivers visibilitychange/pagehide and refuses begin_background_task. |
+| Secrets and hardware keys | Read, write, and delete secrets under secret.keep grants with full store accessibility, unlock prompts, access groups, and hardware-backed keys. | `secret.keep <key>` | **Native secret size:** Native stores accept arbitrary sizes bounded only by the system store and host memory (no 64 KiB cap like app.ts and no Exact batch cap). **Hardware key backing:** Apple (macOS, iOS, watchOS) uses Secure Enclave (P-256 ECDSA, ECIES, ECDH); Android uses Keystore with StrongBox where present and TEE fallback (P-256 ECDSA and ECDH on API 31+; biometry-only ECDH requires API 36.1+); Linux uses org.freedesktop.secrets via libsecret-1 (never writing secrets to plain files) and TPM 2.0 via tss2 where accessible (else E_UNSUPPORTED with reason); Windows uses Credential Manager (up to 2,560 B) + DPAPI (any size) and Platform Crypto Provider TPM 2.0 (P-256 ECDSA, ECDH, ECIES) with Windows Hello user-presence checks. Call platform APIs directly for other key types. **No web secret store:** Browsers have no hardware-backed system secret store, so secrets are refused on the web. |
+| App folders, picked files, assets, and watch | Discover app folders, open user-picked files across launches, read bundled assets, run blocking I/O off the turn thread, watch paths for changes, and use OPFS private storage on the web. | `none` | **Standard language file I/O:** Compiled native code reads and writes directly with std::fs, fopen, FileManager, or java.io.File inside the returned app folders (Apple app containers, Android app dirs, Linux XDG folders, Windows Known Folders) and opened picked handles (security-scoped bookmarks on macOS/iOS, SAF on Android, xdg-desktop-portal persistent document grants on Linux, persistent picker bookmarks on Windows; watchOS returns E_UNSUPPORTED for file pickers and uses Darwin kqueue for watching). **Web uses OPFS:** Web provides files::private backed by the Origin Private File System and files::asset over bundled files; native folders, picked handles, and OS watchers are refused on the web. **Isolated test folder:** exact test assigns each test a fresh temporary directory that persists across reload and is deleted when the test finishes. |
+| Background work | Schedule refresh and long processing tasks that open the library without a screen and run one declared source. | `background.sync` | **System scheduling:** iOS (BGTaskScheduler), watchOS (WKApplicationRefreshBackgroundTask), Android (JobScheduler, 15-minute minimum recurring floor), Linux (systemd user timers invoking the app headlessly with --background), and Windows (Task Scheduler under \Exact\<app_id>\<task_id> invoking the app headlessly with --background) run closed-app headless background wakes; macOS uses NSBackgroundActivityScheduler while running. **No web background wake:** Browsers cannot wake closed tabs to run headless app code, so background work is refused on the web. |
 | HTTP replies in parts | Read HTTP status and headers as they arrive and pull response bodies chunk by chunk with slow-reader backpressure. | `net.fetch <origin>` | **Pull-based backpressure:** Each host pauses reading from the socket until the library asks for the next chunk, keeping memory bounded when the reader is slower than the sender. **WebAssembly chunk size:** Each streamed chunk crossing WebAssembly linear memory stays under the 16 MiB batch limit, lifting the 16 MiB cap on web replies. |
 | HTTP request bodies in parts and file transfers | Stream request bodies incrementally (known or unknown length, full-duplex where supported) and upload/download straight from and to files without copying bytes through the library. | `net.fetch <origin>` | **Half-duplex streaming uploads on the web:** Browser fetch requires `duplex: "half"` and HTTP/2 or HTTP/3 for streaming request bodies, and waits for the request body to finish before returning the response. **HTTP/1.1 full-duplex on native hosts:** Native hosts support full-duplex request and response streaming on HTTP/2 and HTTP/1.1 servers that answer while reading; HTTP/1.1 streaming uploads with unknown length use chunked transfer encoding. **OPFS paths on the web:** File uploads and downloads on the web read and write OPFS private files directly rather than native filesystem paths. |
 | Background HTTP transfers | Start file downloads and uploads that survive suspension, find them again on a new launch, watch progress, and cancel or finish them. | `net.fetch <origin>` | **System background transfer daemons:** Apple uses URLSession background configurations (nsurlsessiond), where the system follows HTTP redirects itself while the app is suspended; Android uses JobScheduler/JobService (with Range/If-Range download resume across job stops, manual hop-by-hop redirects with grant checks, and optional API 34+ user-initiated data transfer jobs with a notification); Linux and Windows persist transfer records and resume downloads when the app runs again. **Transfer retention, uniqueness, and upload replies:** Starting a transfer with an id that is already queued or running fails with E_ALREADY_RUNNING; non-2xx downloads fail without touching the destination file; upload replies (status, headers, and body up to 4 MiB) persist across launches to bound on-disk manifest storage; finished records can be removed with forget and are pruned automatically after 7 days or beyond 256 finished records; a record marked running without a live system task becomes failed. **Background uploads are at-least-once:** If the process or device stops after the server received a background upload and before the host records the reply, the system daemon or journal may send the upload again; attach an Idempotency-Key header to make background uploads safe to retry. **Refused on the web:** Browsers terminate page fetch transfers when a tab closes; background transfers are refused on the web. |
@@ -63,10 +63,13 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
+| Alien (`app.aln`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Gap (2026-12-31) |
 
 **Gaps**
 
 - `app.kt` on watchOS (2026-12-31): watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS.
+- `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
+- `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
 
 ### Answer an action
 
@@ -81,10 +84,13 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
+| Alien (`app.aln`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Gap (2026-12-31) |
 
 **Gaps**
 
 - `app.kt` on watchOS (2026-12-31): watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS.
+- `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
+- `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
 
 ### Several calls waiting
 
@@ -99,6 +105,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
+| Alien (`app.aln`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Gap (2026-12-31) |
 
 **Gaps**
 
@@ -110,6 +117,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Linux (2026-12-30): Linux runs app.ts calls one at a time on one worker thread.
 - `app.ts` on Windows (2026-12-30): Windows runs app.ts calls one at a time on one worker thread.
 - `app.kt` on watchOS (2026-12-31): watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS.
+- `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
+- `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
 
 ### Send HTTP
 
@@ -124,6 +133,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
+| Alien (`app.aln`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Gap (2026-12-31) |
 
 **Gaps**
 
@@ -135,6 +145,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Linux (2026-12-30): Ordinary app.ts on Linux can send exact:http only from a sent mutation, not from a resource.
 - `app.ts` on Windows (2026-12-30): Ordinary app.ts on Windows can send exact:http only from a sent mutation, not from a resource.
 - `app.kt` on watchOS (2026-12-31): watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS.
+- `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
+- `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
 
 ### Direct functions
 
@@ -149,6 +161,11 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Blood (`app.blood`) | Works | Works | Works | Refused | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Refused | Works | Works | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Works | Works |
+| Alien (`app.aln`) | Works | Works | Works | Refused | Works | Works | Works | Gap (2026-12-31) |
+
+**Gaps**
+
+- `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
 
 ### Tables
 
@@ -163,10 +180,13 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
+| Alien (`app.aln`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Gap (2026-12-31) |
 
 **Gaps**
 
 - `app.kt` on watchOS (2026-12-31): watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS.
+- `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
+- `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
 
 ### Keep a table past a turn
 
@@ -181,6 +201,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
+| Alien (`app.aln`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Gap (2026-12-31) |
 
 **Gaps**
 
@@ -193,6 +214,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Linux (2026-12-30): Ordinary app.ts keeps no state between calls on Linux outside dataActor.
 - `app.ts` on Windows (2026-12-30): Ordinary app.ts keeps no state between calls on Windows outside dataActor.
 - `app.kt` on watchOS (2026-12-31): watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS.
+- `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
+- `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
 
 ### Tables larger than 16 MiB
 
@@ -207,24 +230,28 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Refused | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Works | Refused | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Gap (2026-12-31) | Works | Refused | Works | Works |
+| Alien (`app.aln`) | Works | Works | Works | Gap (2026-12-31) | Works | Refused | Works | Gap (2026-12-31) |
 
 **Gaps**
 
 - `app.kt` on watchOS (2026-12-31): watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS.
+- `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
+- `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
 
 ### Timers, clock, and random
 
 | Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
-| C (`app.c`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
+| Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | C++ (`app.cpp`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused |
 | Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) |
+| Alien (`app.aln`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Gap (2026-12-31) |
 
 **Gaps**
 
@@ -235,12 +262,6 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Web (2026-12-30): Ordinary app.ts cannot await timers outside dataActor.
 - `app.ts` on Linux (2026-12-30): Ordinary app.ts cannot await timers outside dataActor.
 - `app.ts` on Windows (2026-12-30): Ordinary app.ts cannot await timers outside dataActor.
-- `app.rs` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
-- `app.rs` on Linux (2026-12-30): Linux desktop host services for compiled app code are not wired yet.
-- `app.rs` on Windows (2026-12-30): Windows desktop host services for compiled app code are not wired yet.
-- `app.c` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
-- `app.c` on Linux (2026-12-30): Linux desktop host services for compiled app code are not wired yet.
-- `app.c` on Windows (2026-12-30): Windows desktop host services for compiled app code are not wired yet.
 - `app.cpp` on exact test (2026-12-30): C++ host services SDK is not written yet.
 - `app.cpp` on macOS (2026-12-30): C++ host services SDK is not written yet.
 - `app.cpp` on iOS (2026-12-30): C++ host services SDK is not written yet.
@@ -276,20 +297,23 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.swift` on Windows (2026-12-31): Windows desktop host services for compiled app code are not wired yet.
 - `app.kt` on Linux (2026-12-31): Linux desktop host services for compiled app code are not wired yet.
 - `app.kt` on Windows (2026-12-31): Windows desktop host services for compiled app code are not wired yet.
+- `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
+- `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
 
 ### App life
 
 | Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
-| C (`app.c`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
+| Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | C++ (`app.cpp`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused |
 | Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) |
+| Alien (`app.aln`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Gap (2026-12-31) |
 
 **Gaps**
 
@@ -300,12 +324,6 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Web (2026-12-30): Ordinary app.ts does not receive lifecycle or memory-warning streams.
 - `app.ts` on Linux (2026-12-30): Ordinary app.ts does not receive lifecycle or memory-warning streams.
 - `app.ts` on Windows (2026-12-30): Ordinary app.ts does not receive lifecycle or memory-warning streams.
-- `app.rs` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
-- `app.rs` on Linux (2026-12-30): Linux desktop host services for compiled app code are not wired yet.
-- `app.rs` on Windows (2026-12-30): Windows desktop host services for compiled app code are not wired yet.
-- `app.c` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
-- `app.c` on Linux (2026-12-30): Linux desktop host services for compiled app code are not wired yet.
-- `app.c` on Windows (2026-12-30): Windows desktop host services for compiled app code are not wired yet.
 - `app.cpp` on exact test (2026-12-30): C++ host services SDK is not written yet.
 - `app.cpp` on macOS (2026-12-30): C++ host services SDK is not written yet.
 - `app.cpp` on iOS (2026-12-30): C++ host services SDK is not written yet.
@@ -341,20 +359,23 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.swift` on Windows (2026-12-31): Windows desktop host services for compiled app code are not wired yet.
 - `app.kt` on Linux (2026-12-31): Linux desktop host services for compiled app code are not wired yet.
 - `app.kt` on Windows (2026-12-31): Windows desktop host services for compiled app code are not wired yet.
+- `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
+- `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
 
 ### Secrets and hardware keys
 
 | Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| C (`app.c`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| Rust (`app.rs`) | Works | Works | Works | Works | Works | Refused | Works | Works |
+| C (`app.c`) | Works | Works | Works | Works | Works | Refused | Works | Works |
 | C++ (`app.cpp`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
 | Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
 | Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused |
 | Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Gap (2026-12-31) | Gap (2026-12-31) |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Refused | Gap (2026-12-31) | Gap (2026-12-31) |
+| Alien (`app.aln`) | Works | Works | Works | Gap (2026-12-31) | Works | Refused | Works | Gap (2026-12-31) |
 
 **Gaps**
 
@@ -364,12 +385,6 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Android (2026-12-30): app.ts exact:secret is capped at 64 KiB and does not expose accessibility, unlock prompts, access groups, or hardware keys.
 - `app.ts` on Linux (2026-12-30): app.ts exact:secret is capped at 64 KiB and does not expose hardware keys.
 - `app.ts` on Windows (2026-12-30): app.ts exact:secret is capped at 64 KiB and does not expose TPM hardware keys.
-- `app.rs` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
-- `app.rs` on Linux (2026-12-30): Linux desktop host services for compiled app code are not wired yet.
-- `app.rs` on Windows (2026-12-30): Windows desktop host services and TPM hardware keys are not wired yet.
-- `app.c` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
-- `app.c` on Linux (2026-12-30): Linux desktop host services for compiled app code are not wired yet.
-- `app.c` on Windows (2026-12-30): Windows desktop host services and TPM hardware keys are not wired yet.
 - `app.cpp` on exact test (2026-12-30): C++ host services SDK is not written yet.
 - `app.cpp` on macOS (2026-12-30): C++ host services SDK is not written yet.
 - `app.cpp` on iOS (2026-12-30): C++ host services SDK is not written yet.
@@ -401,20 +416,23 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.swift` on Windows (2026-12-31): Windows desktop host services and TPM hardware keys are not wired yet.
 - `app.kt` on Linux (2026-12-31): Linux desktop host services for compiled app code are not wired yet.
 - `app.kt` on Windows (2026-12-31): Windows desktop host services and TPM hardware keys are not wired yet.
+- `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
+- `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
 
 ### App folders, picked files, assets, and watch
 
 | Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
-| C (`app.c`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
+| Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | C++ (`app.cpp`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused |
 | Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) |
+| Alien (`app.aln`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Gap (2026-12-31) |
 
 **Gaps**
 
@@ -425,12 +443,6 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Web (2026-12-30): Ordinary app.ts does not expose OPFS private files or bundled assets.
 - `app.ts` on Linux (2026-12-30): Ordinary app.ts has no native folder paths or OS file watchers.
 - `app.ts` on Windows (2026-12-30): Ordinary app.ts has no native folder paths or OS file watchers.
-- `app.rs` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
-- `app.rs` on Linux (2026-12-30): Linux desktop host services for compiled app code are not wired yet.
-- `app.rs` on Windows (2026-12-30): Windows desktop host services for compiled app code are not wired yet.
-- `app.c` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
-- `app.c` on Linux (2026-12-30): Linux desktop host services for compiled app code are not wired yet.
-- `app.c` on Windows (2026-12-30): Windows desktop host services for compiled app code are not wired yet.
 - `app.cpp` on exact test (2026-12-30): C++ host services SDK is not written yet.
 - `app.cpp` on macOS (2026-12-30): C++ host services SDK is not written yet.
 - `app.cpp` on iOS (2026-12-30): C++ host services SDK is not written yet.
@@ -466,20 +478,23 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.swift` on Windows (2026-12-31): Windows desktop host services for compiled app code are not wired yet.
 - `app.kt` on Linux (2026-12-31): Linux desktop host services for compiled app code are not wired yet.
 - `app.kt` on Windows (2026-12-31): Windows desktop host services for compiled app code are not wired yet.
+- `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
+- `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
 
 ### Background work
 
 | Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| C (`app.c`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| Rust (`app.rs`) | Works | Works | Works | Works | Works | Refused | Works | Works |
+| C (`app.c`) | Works | Works | Works | Works | Works | Refused | Works | Works |
 | C++ (`app.cpp`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
 | Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
 | Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused |
 | Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Gap (2026-12-31) | Gap (2026-12-31) |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Refused | Gap (2026-12-31) | Gap (2026-12-31) |
+| Alien (`app.aln`) | Works | Works | Works | Gap (2026-12-31) | Works | Refused | Works | Gap (2026-12-31) |
 
 **Gaps**
 
@@ -489,12 +504,6 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Android (2026-12-30): app.ts uses @exact/background module actions rather than compiled headless background sources.
 - `app.ts` on Linux (2026-12-30): app.ts uses @exact/background module actions rather than compiled headless background sources.
 - `app.ts` on Windows (2026-12-30): app.ts uses @exact/background module actions rather than compiled headless background sources.
-- `app.rs` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
-- `app.rs` on Linux (2026-12-30): Linux desktop host services and closed-app background relaunch are not wired yet.
-- `app.rs` on Windows (2026-12-30): Windows desktop host services and closed-app background relaunch are not wired yet.
-- `app.c` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
-- `app.c` on Linux (2026-12-30): Linux desktop host services and closed-app background relaunch are not wired yet.
-- `app.c` on Windows (2026-12-30): Windows desktop host services and closed-app background relaunch are not wired yet.
 - `app.cpp` on exact test (2026-12-30): C++ host services SDK is not written yet.
 - `app.cpp` on macOS (2026-12-30): C++ host services SDK is not written yet.
 - `app.cpp` on iOS (2026-12-30): C++ host services SDK is not written yet.
@@ -526,6 +535,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.swift` on Windows (2026-12-31): Windows desktop host services and closed-app background relaunch are not wired yet.
 - `app.kt` on Linux (2026-12-31): Linux desktop host services and closed-app background relaunch are not wired yet.
 - `app.kt` on Windows (2026-12-31): Windows desktop host services and closed-app background relaunch are not wired yet.
+- `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
+- `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
 
 ### HTTP replies in parts
 
@@ -540,6 +551,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Works | Works |
+| Alien (`app.aln`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Gap (2026-12-31) |
 
 **Gaps**
 
@@ -583,6 +595,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.blood` on Linux (2026-12-30): Blood helper for streaming HTTP replies is not written yet; use app.rs or app.c.
 - `app.blood` on Windows (2026-12-30): Blood helper for streaming HTTP replies is not written yet; use app.rs or app.c.
 - `app.swift` on watchOS (2026-12-30): watchOS tests for streaming HTTP replies are not wired yet.
+- `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
+- `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
 
 ### HTTP request bodies in parts and file transfers
 
@@ -597,6 +611,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Works | Works |
+| Alien (`app.aln`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Gap (2026-12-31) |
 
 **Gaps**
 
@@ -640,6 +655,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.blood` on Linux (2026-12-30): Blood helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
 - `app.blood` on Windows (2026-12-30): Blood helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
 - `app.swift` on watchOS (2026-12-30): watchOS tests for streaming uploads and file transfers are not wired yet.
+- `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
+- `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
 
 ### Background HTTP transfers
 
@@ -654,6 +671,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Refused | Works | Works |
+| Alien (`app.aln`) | Works | Works | Works | Gap (2026-12-31) | Works | Refused | Works | Gap (2026-12-31) |
 
 **Gaps**
 
@@ -692,6 +710,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.blood` on Linux (2026-12-30): Blood helper for background HTTP transfers is not written yet; use app.rs or app.c.
 - `app.blood` on Windows (2026-12-30): Blood helper for background HTTP transfers is not written yet; use app.rs or app.c.
 - `app.swift` on watchOS (2026-12-30): watchOS tests for background HTTP transfers are not wired yet.
+- `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
+- `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
 
 ### WebSockets
 
@@ -706,6 +726,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Works | Works |
+| Alien (`app.aln`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Gap (2026-12-31) |
 
 **Gaps**
 
@@ -749,6 +770,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.blood` on Linux (2026-12-30): Blood helper for WebSockets is not written yet; use app.rs or app.c.
 - `app.blood` on Windows (2026-12-30): Blood helper for WebSockets is not written yet; use app.rs or app.c.
 - `app.swift` on watchOS (2026-12-30): watchOS tests for WebSockets are not wired yet.
+- `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
+- `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
 
 ### TCP and UDP sockets
 
@@ -763,6 +786,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Refused | Works | Works |
+| Alien (`app.aln`) | Works | Works | Works | Gap (2026-12-31) | Works | Refused | Works | Gap (2026-12-31) |
 
 **Gaps**
 
@@ -801,6 +825,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.blood` on Linux (2026-12-30): Blood helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
 - `app.blood` on Windows (2026-12-30): Blood helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
 - `app.swift` on watchOS (2026-12-30): watchOS tests for raw TCP and UDP sockets are not wired yet.
+- `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
+- `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
 
 ### Collections beside app code
 
@@ -815,6 +841,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Blood (`app.blood`) | Works | Works | Works | Refused | Refused | Refused | Works | Refused |
 | Swift (`app.swift`) | Works | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Works | Refused | Works | Refused |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Gap (2026-12-30) | Refused | Works | Refused |
+| Alien (`app.aln`) | Works | Works | Works | Refused | Works | Refused | Works | Refused |
 
 **Gaps**
 
@@ -837,6 +864,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Blood (`app.blood`) | Refused | Works | Works | Refused | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Works | Works |
 | Kotlin (`app.kt`) | Refused | Works | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Works | Works |
+| Alien (`app.aln`) | Refused | Works | Works | Refused | Works | Works | Works | Gap (2026-12-31) |
 
 **Gaps**
 
@@ -846,6 +874,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.swift` on Web (2026-12-31): Swift lane verifies app.swift beside canvases and shaders on the web.
 - `app.kt` on Android (2026-12-30): Kotlin lane verifies app.kt beside canvases and surfaces on Android.
 - `app.kt` on Web (2026-12-30): Kotlin lane verifies app.kt beside canvases and shaders on the web.
+- `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
 
 ### Signed updates
 
@@ -860,6 +889,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Blood (`app.blood`) | Refused | Works | Works | Refused | Refused | Works | Works | Refused |
 | Swift (`app.swift`) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Works | Refused |
 | Kotlin (`app.kt`) | Refused | Works | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Works | Refused |
+| Alien (`app.aln`) | Refused | Works | Works | Refused | Works | Works | Works | Refused |
 
 **Gaps**
 
@@ -883,6 +913,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Blood (`app.blood`) | Refused | Refused | Works | Refused | Refused | Refused | Refused | Refused |
 | Swift (`app.swift`) | Refused | Refused | Gap (2026-12-30) | Refused | Refused | Refused | Refused | Refused |
 | Kotlin (`app.kt`) | Refused | Works | Works | Refused | Refused | Refused | Refused | Refused |
+| Alien (`app.aln`) | Refused | Refused | Works | Refused | Refused | Refused | Refused | Refused |
 
 **Gaps**
 
@@ -901,6 +932,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-31) | Gap (2026-12-31) | Works | Works |
 | Kotlin (`app.kt`) | Gap (2026-12-31) | Works | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Works | Works |
+| Alien (`app.aln`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Gap (2026-12-31) |
 
 **Gaps**
 
@@ -913,6 +945,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.kt` on exact test (2026-12-31): Kotlin lane verifies app.kt beside modules and Rust query crates in hostless exact test.
 - `app.kt` on Android (2026-12-30): Kotlin lane verifies app.kt beside native modules and Rust query crates on Android.
 - `app.kt` on Web (2026-12-30): Kotlin lane verifies app.kt beside web modules app-sources.
+- `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
+- `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
 
 ### Data actor beside app code
 
@@ -927,6 +961,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Blood (`app.blood`) | Works | Works | Works | Refused | Refused | Works | Refused | Refused |
 | Swift (`app.swift`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Gap (2026-12-31) | Refused | Refused |
 | Kotlin (`app.kt`) | Gap (2026-12-31) | Works | Works | Refused | Refused | Gap (2026-12-30) | Refused | Refused |
+| Alien (`app.aln`) | Works | Works | Works | Refused | Refused | Works | Refused | Refused |
 
 **Gaps**
 
@@ -950,6 +985,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Blood (`app.blood`) | Refused | Refused | Refused | Refused | Refused | Works | Refused | Refused |
 | Swift (`app.swift`) | Refused | Refused | Refused | Refused | Refused | Gap (2026-12-31) | Refused | Refused |
 | Kotlin (`app.kt`) | Refused | Works | Works | Refused | Refused | Gap (2026-12-30) | Refused | Refused |
+| Alien (`app.aln`) | Refused | Refused | Refused | Refused | Refused | Works | Refused | Refused |
 
 **Gaps**
 
@@ -969,6 +1005,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Blood (`app.blood`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Works | Works |
+| Alien (`app.aln`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Gap (2026-12-31) |
 
 **Gaps**
 
@@ -1005,6 +1042,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.blood` on Linux (2026-12-31): Blood device package bindings are owned by the Blood language lane.
 - `app.blood` on Windows (2026-12-31): Blood device package bindings are owned by the Blood language lane.
 - `app.swift` on watchOS (2026-12-31): watchOS device package dispatch for compiled app code is not wired yet.
+- `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
+- `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
 
 ### Platform handles on the main thread
 
@@ -1019,6 +1058,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Blood (`app.blood`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused | Gap (2026-12-31) | Gap (2026-12-31) |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-31) | Works | Refused | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Refused | Works | Works |
+| Alien (`app.aln`) | Works | Works | Works | Gap (2026-12-31) | Works | Refused | Works | Gap (2026-12-31) |
 
 **Gaps**
 
@@ -1051,6 +1091,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.blood` on Linux (2026-12-31): Blood platform handle wrapper is owned by the Blood language lane.
 - `app.blood` on Windows (2026-12-31): Blood platform handle wrapper is owned by the Blood language lane.
 - `app.swift` on watchOS (2026-12-31): watchOS platform handles for compiled app code are not wired yet.
+- `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
+- `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
 
 ### Streams to a screen
 
@@ -1065,6 +1107,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Blood (`app.blood`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Works | Works |
+| Alien (`app.aln`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Gap (2026-12-31) |
 
 **Gaps**
 
@@ -1108,6 +1151,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.blood` on Linux (2026-12-31): Blood streams SDK is owned by the Blood language lane.
 - `app.blood` on Windows (2026-12-31): Blood streams SDK is owned by the Blood language lane.
 - `app.swift` on watchOS (2026-12-31): watchOS compiled streams are not wired yet.
+- `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
+- `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
 
 ### Wake and refresh owned resources
 
@@ -1122,6 +1167,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Blood (`app.blood`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Works | Works |
+| Alien (`app.aln`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Gap (2026-12-31) |
 
 **Gaps**
 
@@ -1165,6 +1211,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.blood` on Linux (2026-12-31): Blood refresh SDK is owned by the Blood language lane.
 - `app.blood` on Windows (2026-12-31): Blood refresh SDK is owned by the Blood language lane.
 - `app.swift` on watchOS (2026-12-31): watchOS resource refresh for compiled app code is not wired yet.
+- `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
+- `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
 
 ## Minimum OS requirements
 

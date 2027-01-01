@@ -1,3 +1,5 @@
+typealias PlatformBox = UIView
+
 enum SceneTable: UInt32 {
   case paint = 1
   case effect = 2
@@ -236,6 +238,8 @@ final class SessionView: UIView, UIScrollViewDelegate {
     scrollTimelineMotionHook(self, UInt32(clamping: scroll.tag), scroll)
   }
   var session: SessionView? { self }
+  var exitTime = 0.0
+  var exitPresentation: (CALayer) -> CALayer? = { $0.presentation() }
   var clockOrigin = hostNow() - 4_294_967_296
   var snapshot: Snapshot?
   var entryByNode: [UInt32: ExactSceneEntry] = [:]

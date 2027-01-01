@@ -2,7 +2,7 @@ import {expect, test} from 'bun:test';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 
-export function languageFileTests(build, publish, localized, texts, context) {
+export function languageFileTests(build, publish, localized, texts, observeTable, context) {
 test('a page asks once for a language that arrives after a link', async () => {
   for (const [kind, first, tables] of [
     ['texts', 't("hi")', { en: { hi: 'Hello' }, de: { hi: 'Hallo' } }],
@@ -203,4 +203,62 @@ ${fill('Second')}`, { en: {}, de: {} });
     server.stop(true);
   }
 }, 60000);
+
+for (const clock of [false, true]) {
+test('a dev edit repaints a derived label and evicts a previously shown table, clock=' + clock, async () => {
+  const server = publish(localized('cached' + clock, {}, `component App:
+  ${clock ? 'state enabled = false\n  resource clock = exactTime() when enabled\n  action open:\n    enabled = true' : ''}
+  derive label = t("add")
+  action choose(tag: string):
+    setLocale(tag)
+  view:
+    column:
+      ${clock ? 'button "Enable" press=open\n      text clock.resolvedLocale testId="clock"' : ''}
+      text label
+      text formatNumber(1234, "decimal")
+      button "en" press=choose("en")
+      button "de" press=choose("de")
+`, { en: { add: 'Add' }, de: { add: 'Mehr' } }), 'cached-site' + clock, ['--dev']);
+  const page = await context().browser.newPage({ locale: clock ? 'en' : 'de' });
+  page.setDefaultTimeout(3000);
+  let word = 'Mehr', requests = 0;
+  const pending = Promise.withResolvers();
+  const edit = () => page.evaluate(() => dispatchEvent(new CustomEvent('exact-texts', { detail: 'de' })));
+  try {
+    await page.route('**/exact-texts/de.json', async route => {
+      requests++;
+      if (clock && requests === 2) await pending.promise;
+      return route.fulfill({ json: { add: word } });
+    });
+    await page.goto(server.url.href);
+    if (clock) {
+      await observeTable(page);
+      await page.getByRole('button', { name: 'de', exact: true }).click();
+      await page.evaluate(() => window.settled);
+      word = 'Neuer';
+      await edit();
+      await page.getByText('Enable').click();
+      expect(await page.getByText('Mehr', { exact: true }).count()).toBe(1);
+      pending.resolve();
+      await page.locator('[data-testid=clock]', { hasText: 'de' }).waitFor();
+    }
+    await page.getByText(word).waitFor();
+    await page.getByRole('button', { name: 'en', exact: true }).click();
+    await page.getByText('Add').waitFor();
+    word = 'Weiter';
+    await edit();
+    expect(requests).toBe(clock ? 2 : 1);
+    await page.getByRole('button', { name: 'de', exact: true }).click();
+    await page.getByText(word).waitFor();
+    expect(requests).toBe(clock ? 3 : 2);
+    word = 'Noch mehr';
+    await edit();
+    await page.getByText(word).waitFor();
+  } finally {
+    pending.resolve();
+    await page.close();
+    server.stop(true);
+  }
+}, 60000);
+}
 }

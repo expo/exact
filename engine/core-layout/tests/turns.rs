@@ -679,7 +679,7 @@ fn set_text_runs_rolls_back_and_commits_whole() {
             Some(
                 vec![OwnedTextRun {
                     text: "bad".into(),
-                    size: 0.,
+                    size: -1.,
                     weight: 400,
                     face: TextFace::default(),
                     leading: None,
@@ -729,7 +729,16 @@ fn isolated_rows_reuse_question_storage_after_rollback() {
         let changes: Vec<_> = result
             .receipts
             .iter()
-            .map(|(node, root, r)| (*node, *root, r.base_root, r.ops.clone()))
+            .map(|(node, root, r)| {
+                let changed = r.ops.iter().map(|op| match op {
+                    ReceiptOp::Update { key, shown } => {
+                        let arena = page.job.arena();
+                        (*key, arena.with(shown.layout, |f| Geometry::from(f)))
+                    }
+                    _ => panic!("{op:?}"),
+                });
+                (*node, *root, r.base_root, changed.collect::<Vec<_>>())
+            })
             .collect();
         assert_eq!(changes.len(), rows);
         if let Some(prior) = &previous {

@@ -1,10 +1,16 @@
 //! A polled first layout records as it goes. Synchronous layouts can defer recording
 //! until acknowledgement or the next edit (LLP 1186.006).
 #![forbid(unsafe_code)]
+#[path = "settle/added_columns.rs"]
+mod added_columns;
+#[path = "settle/cells.rs"]
+mod cells;
 #[path = "settle/declined.rs"]
 mod declined;
 #[path = "settle/framed.rs"]
 mod framed;
+#[path = "settle/into_flow.rs"]
+mod into_flow;
 #[path = "settle/kept.rs"]
 mod kept;
 use crate::common::{block, px, registry, sized, space};

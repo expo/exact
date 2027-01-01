@@ -49,7 +49,7 @@ pub use router::{
     back, depth, dismiss, dismiss_group, go, open, params, push, replace, replace_covered,
     replace_entity, reset, root, select, stack, top, validate_restored, CheckedTable,
 };
-pub use table::{encode_route_segment, PatternIndex};
+pub use table::{encode_route_segment, PatternIndex, PATH_PARAMETER_ERROR};
 
 /// Every table parameter, including unbound names as `""`. JSON keys are sorted;
 /// [`Table::param_names`] supplies the first-declaration order for plan records.

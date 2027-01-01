@@ -38,49 +38,27 @@ fn hosts_without_element_actions_refuse_the_attribute() {
     }
 }
 
-/// GTK tells AT-SPI only of the click of a button.
+/// An element with a press or a link of its own offers the others beside it.
 #[test]
-fn linux_refuses_actions_on_an_element_that_is_pressed() {
+fn every_host_with_the_attribute_takes_it_on_an_element_that_is_pressed() {
     let path = std::path::Path::new("app.contract");
     let listen = r#"text "Example sentence" aria-actions"#;
-    for (element, refused) in [
-        (r#"button "Example sentence" press=play aria-actions"#, true),
-        (r#"link "Example sentence" href="/" aria-actions"#, true),
-        (
-            r#"view role="option" aria-label="Example" press=play aria-actions"#,
-            true,
-        ),
-        // A `summary` is the button that opens its `details`.
-        (
-            "details open=playing toggle=play:\n        summary \"More\" aria-actions",
-            true,
-        ),
-        (
-            r#"view role="option" aria-label="Example" tabindex=0 aria-actions"#,
-            false,
-        ),
-        (
-            r#"view role="spinbutton" aria-label="Speed" aria-valuenow=1 aria-actions"#,
-            false,
-        ),
+    for element in [
+        r#"button "Example sentence" press=play aria-actions"#,
+        r#"link "Example sentence" href="/" aria-actions"#,
+        r#"view role="option" aria-label="Example" press=play aria-actions"#,
+        "details open=playing toggle=play:\n        summary \"More\" aria-actions",
+        r#"view role="option" aria-label="Example" tabindex=0 aria-actions"#,
+        r#"view role="spinbutton" aria-label="Speed" aria-valuenow=1 aria-actions"#,
     ] {
         let source = PLAYER.replace(listen, element);
         assert_ne!(source, PLAYER);
         let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
-        for host in ["linux", "windows"] {
+        let hosts = contract::MODULE_TARGETS.iter();
+        for host in hosts.filter(|host| **host != "tvos") {
             for map in [Some(&map), None] {
-                let checked = contract::check_plan_target(&plan, host, map, path);
-                if !refused || host == "windows" {
-                    checked.unwrap_or_else(|e| panic!("{host}: {element}: {}", e[0]));
-                    continue;
-                }
-                let refusal = &checked.unwrap_err()[0];
-                assert!(
-                    refusal.message.contains("Move `aria-actions` to a `text`"),
-                    "{refusal}"
-                );
-                let line = 7 + element.matches('\n').count() as u32;
-                assert!(map.is_none() || refusal.span.line == line);
+                contract::check_plan_target(&plan, host, map, path)
+                    .unwrap_or_else(|e| panic!("{host}: {element}: {}", e[0]));
             }
         }
     }

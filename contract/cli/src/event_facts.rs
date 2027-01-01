@@ -1,8 +1,7 @@
 //! The event fields that only some hosts can answer for, and what works on the others.
 use super::press_detail;
 use contract_lower::{EventFields, LowerError, Sites};
-use exact_plan::{ActionsId, EventKind, Plan};
-use std::collections::BTreeSet;
+use exact_plan::Plan;
 
 /// Only these hosts send the fields of a key and of a press. The web answers for all of them.
 fn sends(target: &str, record: &str, field: &str) -> bool {
@@ -11,9 +10,6 @@ fn sends(target: &str, record: &str, field: &str) -> bool {
     }
     if field == r#"getModifierState("ScrollLock")"# {
         return matches!(target, "android" | "windows");
-    }
-    if field == "isTrusted" {
-        return target == "windows";
     }
     if field == "samples" {
         return target == "ios";
@@ -27,20 +23,12 @@ fn remedy(record: &str, field: &str) -> &'static str {
         ("KeyboardEvent", "target") => "Use `keydown` on the element itself and bind its name, as in `keydown=pressed(\"title\")`.",
         (_, "target") => "Put the handler on the element itself and bind its name, as in `press=choose(\"title\")`.",
         (_, "defaultPrevented") => "Set a state in the inner action and read it in this one.",
-        (_, "isTrusted") => "Omit the trust check. To identify a pointer press, read `pointerType`.",
         (_, "pointerType") => "To tell a key from a pointer, compare `detail` with 0.",
         (_, "movementX" | "movementY") => "Keep the last `clientX` and `clientY` in the state and subtract them.",
         (_, "samples") => "Use `offsetX` and `offsetY` for the latest point.",
         (_, "width" | "height") => "Omit the size of the contact.",
         _ => "It answers for `Shift`, `Control`, `Alt` and `Meta` on every host.",
     }
-}
-
-/// Whether one of these actions takes the record of a `contextmenu`.
-fn opens_menu(plan: &Plan, readers: &BTreeSet<ActionsId>) -> bool {
-    let menus = plan.handlers.iter();
-    let menus = menus.filter(|h| h.event == EventKind::Contextmenu);
-    plan.takes_record(menus, 0, |id| readers.contains(&id))
 }
 
 pub(super) fn refusals(
@@ -64,7 +52,6 @@ pub(super) fn refusals(
                 "PointerEvent" if field == r#"getModifierState("ScrollLock")"# => {
                     "web, Android or Windows"
                 }
-                "MouseEvent" if field == "isTrusted" => "web or Windows",
                 "PointerEvent" if field == "samples" => "web or iOS",
                 _ => "web, macOS, iOS, Android, Linux or Windows",
             };
@@ -75,15 +62,9 @@ pub(super) fn refusals(
                 message,
                 span: read.first,
             });
-        } else if target == "linux" && record == "PointerEvent" && opens_menu(plan, &read.actions) {
-            errors.push(LowerError {
-                id: "event-field-target",
-                message: format!("On `linux` a `contextmenu` action gets no `PointerEvent`. Omit `{name}` there and bind what the action needs, as in `contextmenu=open(\"title\")`."),
-                span: read.first,
-            });
         } else if !matches!(target, "macos" | "windows")
             && record == "MouseEvent"
-            && !matches!(field, "target" | "defaultPrevented")
+            && !matches!(field, "target" | "defaultPrevented" | "isTrusted")
         {
             let native = press_detail::unsupported(plan, &read.actions, target);
             if let Some((node, kind)) = native {

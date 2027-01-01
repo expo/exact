@@ -202,11 +202,12 @@ fn apply_checked(job: &LayoutJob, a: &AcceptedLayout, scene: &mut SceneModel) ->
         }
     };
     assert_eq!(receipt, a.receipt);
-    apply_receipt(scene, &receipt).unwrap();
+    apply_receipt(scene, job.arena(), &receipt).unwrap();
     assert_eq!(*scene, fresh_walk(job.arena(), a.root));
     receipt
 }
 fn refused(
+    arena: &FragmentArena,
     before: SceneModel,
     expected: &SceneModel,
     mut bad: LayoutReceipt,
@@ -216,7 +217,7 @@ fn refused(
     bad.ops.retain(|op| !drop(op));
     assert!(count > bad.ops.len());
     let mut scene = before;
-    apply_receipt(&mut scene, &bad).unwrap();
+    apply_receipt(&mut scene, arena, &bad).unwrap();
     assert_ne!(&scene, expected);
 }
 #[test]
@@ -240,6 +241,7 @@ fn receipt_edits_moves_removals_and_cached_return() {
     let a = run(&mut job, root, 140, 64);
     let r = apply_checked(&job, &a, &mut scene);
     refused(
+        job.arena(),
         old,
         &scene,
         r,
@@ -258,7 +260,7 @@ fn receipt_edits_moves_removals_and_cached_return() {
     let back = run(&mut job, root, 140, 64);
     assert_eq!(a.root, back.root);
     let r = apply_checked(&job, &back, &mut scene);
-    refused(old, &scene, r, |_| true);
+    refused(job.arena(), old, &scene, r, |_| true);
     assert_eq!(
         job.write(move |t| t.remove(inserted)),
         WriteDisposition::Applied
@@ -267,6 +269,7 @@ fn receipt_edits_moves_removals_and_cached_return() {
     let a = run(&mut job, root, 140, 64);
     let r = apply_checked(&job, &a, &mut scene);
     refused(
+        job.arena(),
         old,
         &scene,
         r,

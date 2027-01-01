@@ -840,6 +840,8 @@ component App:
         assert_eq!(lookup(start).is_some(), starts);
         assert!(starts || expected.remove(start));
         for key in [
+            "style.text_stroke_color",
+            "style.text_stroke_width",
             "style.max_text_size",
             "style.content_transition",
             "style.font_variant_caps",
@@ -926,6 +928,9 @@ component App:
             )
         {
             expected.insert("prop.confirmLeave".into());
+        }
+        if cfg!(exact_kept_mutations) {
+            assert!(expected.insert("table.kept_mutations".into()));
         }
         assert!(expected.insert("table.restoration_state".into()));
         assert!(expected.insert("table.dials".into()));

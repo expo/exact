@@ -103,7 +103,6 @@ func editorMetrics(_ text: NSAttributedString, _ font: CTFont, _ width: Float, _
 /// the authored attributes. TextKit positions the baseline one descent above the line bottom.
 private final class EditorLines: NSObject, NSTextContentStorageDelegate {
   var width: CGFloat?
-  var available: CGFloat = .infinity
 
   func textContentStorage(_ content: NSTextContentStorage, textParagraphWith range: NSRange)
     -> NSTextParagraph?
@@ -120,8 +119,6 @@ private final class EditorLines: NSObject, NSTextContentStorageDelegate {
     var raised: NSMutableAttributedString?
     editorRows(text, strut, width) { row, _, box in
       guard box != own else { return }
-      // A higher baseline can hide more ink if even one line exceeds the viewport.
-      guard box.above + box.below <= available else { return }
       let copy = raised ?? NSMutableAttributedString(attributedString: text)
       raised = copy
       let style = (base ?? .default).mutableCopy() as! NSMutableParagraphStyle
@@ -141,16 +138,6 @@ private final class EditorLines: NSObject, NSTextContentStorageDelegate {
   installLines(manager, enabled, EditorLines(), width: \.width)
 }
 
-@MainActor @inline(__always) func resizeEditorLines(
-  _ manager: NSTextLayoutManager?, available: @autoclosure () -> CGFloat
-) {
-  guard let content = manager?.textContentManager as? NSTextContentStorage,
-    let lines = content.delegate as? EditorLines
-  else { return }
-  let height = available()
-  if lines.available != height {
-    lines.available = height
-    lines.width = nil
-  }
+@MainActor @inline(__always) func resizeEditorLines(_ manager: NSTextLayoutManager?) {
   resizeLines(manager, \EditorLines.width)
 }

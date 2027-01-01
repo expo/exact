@@ -325,6 +325,8 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             .data
             .and_then(|d| d.visit_inputs)
             .filter(|_| !p.visit_inputs.is_empty()),
+        #[cfg(exact_visit_status)]
+        visit_status: p.visit_status().collect(),
         schedule: DATA && SELECT & crate::SCHEDULED != 0 && links.data.is_some_and(|d| d.schedule),
         geometry,
         data,
@@ -348,10 +350,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             || c.visibility()
                 && links.admission_host().presenter() == crate::AdmissionHost::AndroidCanvas
     }) {
-        if crate::visibility::selected(used)
-            && (crate::visibility::has_changing_panel(p)
-                || columns.projects_visibility() && crate::visibility::fades(p))
-        {
+        if crate::visibility::selected(used) && crate::visibility::has_changing_panel(p) {
             let times =
                 state.live_times.take().map(|t| *t).unwrap_or_else(|| {
                     crate::live_time::LiveTimes::new(columns, host_facts.as_ref())

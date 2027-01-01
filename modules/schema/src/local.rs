@@ -1019,6 +1019,16 @@ pub fn standalone_ios_refusals(
         })
 }
 
+/// Whether an Apple app links the provider of this package beside its collection. Every provider
+/// of a Linux app can run there.
+pub fn runs_beside_collection(package: &str, target: &str) -> bool {
+    match target {
+        "ios" => package == calls::PACKAGE_ID,
+        "macos" => package == login_item::PACKAGE_ID,
+        _ => false,
+    }
+}
+
 /// Send a standard package's call to its linked provider.
 pub fn bind_provider(m: &mut contract_syntax::ModuleDecl) {
     // The host writes plain text itself. A plan keeps one package for each extension, so the
