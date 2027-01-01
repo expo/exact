@@ -1,6 +1,6 @@
 //! Where a field shows a range of its text, for a popover that points at it (LLP 1271.005 D13).
 use super::{Calls, Host, Http};
-use crate::paint::{field_content, View};
+use crate::paint::{field_content, field_value, View};
 use crate::{font, Rect};
 use exact_scene::{flag, text::WhiteSpace, Kind};
 use std::collections::HashMap;
@@ -86,6 +86,13 @@ impl FieldText for Bitmap {
             .collect()
         };
         Some(ranges.iter().map(boxes).collect())
+    }
+}
+
+impl View<'_> {
+    /// The text of a field as the painter shows it.
+    pub fn field_text(&self, field: u32) -> &str {
+        field_value(self.snapshot, self.companion, self.typed, field)
     }
 }
 
