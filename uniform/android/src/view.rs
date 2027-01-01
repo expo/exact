@@ -4,7 +4,7 @@ use crate::{
     colours,
     controls::{Controls, is_control},
     fields::Fields,
-    first::{Ahead, First, Look, symbols},
+    first::{self, Ahead, First, Look, symbols},
     letters::{Drawn, Font, form},
     looks::Looks,
     pace::Due,
@@ -33,9 +33,8 @@ use std::{
 const PAGE: u32 = 0;
 /// How many boxes can move at once.
 const MOST: usize = 1000;
-/// What the host shows with a view of its own: beneath the canvas, and for an app's canvas in its place.
-const VIEWS: [u32; 4] = [
-    Kind::Canvas as u32,
+/// What the host shows with a view of its own beneath the canvas. It draws an app's canvas in its place.
+const VIEWS: [u32; 3] = [
     Kind::Video as u32,
     Kind::WebView as u32,
     Kind::NativeView as u32,
@@ -398,7 +397,13 @@ impl View {
         }
         course.retain(|node| drawn[&node] == element(&self.scene, node));
         let items = (0..self.scene.node_count()).filter_map(|at| self.scene.item_at(at));
-        let views = items.filter(|item| VIEWS.contains(&item.node.kind));
+        let canvas = cfg!(exact_app_canvas).then_some(Kind::Canvas as u32);
+        let views = items.filter(|item| {
+            canvas
+                .iter()
+                .chain(&VIEWS)
+                .any(|kind| *kind == item.node.kind)
+        });
         self.views = views.map(|item| item.node.node).collect();
         symbols(&self.scene, &mut self.vectors);
         self.changed();
@@ -1142,18 +1147,20 @@ impl View {
         self.leave();
     }
 
-    /// Lets go of all that is kept for what left the scene, as it does not come back, and of the pictures of the rest of
-    /// what ended that are too many. The latest keeps its own first.
+    /// Lets go of the tiles of what left the scene, and of the pictures of all that ended that are too many. The latest
+    /// keeps its own first. What left does not come back, but the next page is often the one before, which shows the
+    /// same pictures, and [`Self::begin`] gives it that surface.
     fn leave(&mut self) {
         let mut frame = ends(std::iter::empty());
-        let mut spare = self.spare;
+        let (mut spare, mut left) = (self.spare, self.spare / SPARE);
         for (node, surface) in self.ended.iter_mut().rev() {
-            if self.scene.item(*node).is_some() {
-                spare -= surface.tiles.keep(spare, &mut frame);
+            let room = if self.scene.item(*node).is_some() {
+                &mut spare
             } else {
                 self.gpu.clear(surface);
-                surface.tiles.keep(0, &mut frame);
-            }
+                &mut left
+            };
+            *room -= surface.tiles.keep(*room, &mut frame);
         }
         if !frame.commands.is_empty() {
             self.gpu.give(frame, vec![]);
@@ -1236,7 +1243,7 @@ impl View {
             };
             let whole = node == PAGE && others.is_empty();
             let first = self.first.take().filter(|_| whole);
-            match first.map_or_else(|| self.texts.read(&self.scene, part), Ok) {
+            match first.map_or_else(|| first::read(&mut self.texts, &self.scene, part), Ok) {
                 Ok(read) => surface.read = Some(read),
                 Err(why) => self.say(why),
             }

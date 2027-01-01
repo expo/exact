@@ -1,6 +1,6 @@
 # Write app logic in Kotlin
 
-Write Kotlin `suspend` methods and synchronous direct functions in `app.kt`. Contract calls them by name. Exact compiles Kotlin to Android DEX, WebAssembly in the browser, and native code on iOS, macOS, Linux and Windows. A native app without `app.ts` ships no JavaScript engine.
+Write Kotlin `suspend` methods and synchronous direct functions in `app.kt`. Contract calls them by name. Exact compiles Kotlin to Android DEX, WebAssembly in the browser, and native code on iOS, macOS, Linux and Windows (x64). A native app without `app.ts` ships no JavaScript engine.
 
 Use it when you want Kotlin's coroutines, Android SDK APIs, or JVM/Android Maven libraries. An app can combine `app.kt` with `app.ts` and other [compiled languages](compiled-app-code.md). On Windows, Kotlin cannot be in one app with Swift or Blood. Each source or direct function belongs to one file.
 
@@ -130,7 +130,7 @@ test "Adds a trip and refuses an empty name":
 - `app.kt` has no `package` declaration.
 - The `val exactApp = exactExport(...)` line starts in column 1, once in the file, and names the class constructor (`::App`) and each source as Contract spells it.
 - Methods can be ordinary functions or `suspend` functions.
-- `exact.types.*` holds a Kotlin type for every record, string enum, and tagged enum in your Contract, generated from the same shared IR used by Rust, C, C++, Zig, Laser S, Blood, Swift, and Alien.
+- `exact.types.*` holds a Kotlin type for every record, string enum, and tagged enum in your Contract, generated from the same shared IR used by Rust, C, C++, Zig, Laser S, Blood, and Swift.
 - `exact check` compiles `app.kt` too (pass `exact check android` to check against `android.jar` and Android Maven dependencies).
 
 ## Match the types
@@ -379,7 +379,21 @@ python3 -B toolchain/mobile_worker.py android /path/to/sync \
 
 To try the example ID locally, add `--rehearsal`. You cannot submit a rehearsal to Google Play.
 
-Use a direct APK if a Kotlin dependency adds files in `assets/`, native libraries in `jni/` or service descriptors in `META-INF/services/`. The Play export does not support these contributions from Kotlin dependencies.
+The Play bundle also carries library assets, JNI libraries and service descriptors. For example, set `code.kotlin.dependencies` to this list in `app.json` and run the rehearsal above after `exact check android` updates the lock file.
+
+```json
+[
+  "com.jakewharton.threetenabp:threetenabp:1.4.8",
+  "pl.droidsonroids.gif:android-gif-drawable:1.2.29",
+  "org.slf4j:slf4j-simple:2.0.16"
+]
+```
+
+In `base.zip`, look for `assets/org/threeten/bp/TZDB.dat`, `lib/arm64-v8a/libpl_droidsonroids_gif.so` and `root/META-INF/services/org.slf4j.spi.SLF4JServiceProvider`. Two libraries can supply the same asset or native library only if the names match exactly, including case, and the bytes match. A service provider registered by both a module and a Kotlin dependency appears once.
+
+Play builds accept JNI libraries from Kotlin dependencies only for `arm64-v8a`. If a dependency ships native code, keep the default `host.android.abis` value of `["arm64-v8a"]`.
+
+Within one AAR, keep all providers for a service in one descriptor. If `classes.jar` and a JAR under `libs/` both declare the same service, only the last descriptor extracted survives.
 
 - **Manifest merging and your own `AndroidManifest.xml`:** Place an `AndroidManifest.xml` beside `app.kt` whenever an SDK needs a `<meta-data>` key, extra permissions, `<queries>`, `<application>` attributes (such as `android:networkSecurityConfig` or `android:largeHeap`), components, or Android manifest merger `tools:` rules (`tools:node="remove"`, `tools:node="replace"`, `tools:node="merge"`, `tools:replace`, `tools:remove`). It works with or without Maven dependencies, merges last with higher priority than AAR manifests and Exact's base manifest, and expands `${applicationId}` plus any values in `code.kotlin.manifestPlaceholders` (or `code.kotlin.android.manifestPlaceholders`), where values are literal strings or `{"env": "VAR"}` build-time environment lookups. AAR manifest merging is order-independent, merges standard root elements and `<application>` attributes, enforces `<uses-sdk android:maxSdkVersion>`, compares components against Exact's base manifest and modules so none is declared twice, keeps `activity-alias` targets across R8, and refuses unknown root elements, unresolved `${placeholder}` references, or conflicting attributes naming the packages.
 - **Compiler plugins:** `code.kotlin.plugins` accepts bundled zero-cost compiler plugins shipped with `kotlinc` (`serialization`, `parcelize`, `allopen`, `noarg`, `sam-with-receiver`, `atomicfu`, `power-assert`). KSP is not included because it requires a separate annotation-processing compiler pass and runtime toolchain.
@@ -708,7 +722,7 @@ Set `EXACT_JAVA_HOME` or `JAVA_HOME` to a JDK 17 or later. The examples use JDK 
 
 **Linux.** Use the x64 toolchain on Linux. The release has no Linux ARM64 build compiler. Cross-compile `linux_arm64` on a supported build machine using Kotlin/Native's LLVM tools and target sysroot. The ARM64 release library with tables and direct functions took 1.45 MB. An edit cross-compiled on a Mac took 29.07 s.
 
-**Windows.** Use the x64 toolchain and its MinGW dependencies. The same release library took 1.55 MB. A warm edit took 29.79 s. The desktop compiler starts a fresh JVM per build even when the library caches are warm. Kotlin/Native links with the C runtime of MinGW, so on Windows `app.kt` cannot share an app with `app.swift` or `app.blood`, which use Microsoft's. Windows has no Contract collections.
+**Windows.** Kotlin/Native targets Windows x64 only (not Windows Arm). Use the x64 toolchain and its MinGW dependencies. The same release library took 1.55 MB. A warm edit took 29.79 s. The desktop compiler starts a fresh JVM per build even when the library caches are warm. Kotlin/Native links with the C runtime of MinGW, so on Windows `app.kt` cannot share an app with `app.swift` or `app.blood`, which use Microsoft's. Windows has no Contract collections.
 
 **Testing.** `exact test` uses a JVM on Mac and Linux and Kotlin/Native on Windows. A JVM cannot load code that imports UIKit or another native SDK. Exercise those calls on the target. `exact test web` uses the browser. watchOS support remains open as of 2026-12-31 because the kit lacks Watch bindings and a verified watchOS build.
 
