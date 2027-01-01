@@ -38,6 +38,20 @@ impl<
         self.engine.take_window_intents()
     }
 
+    /// What the page asked of the app's windows, and whether it asked to close its own.
+    /// [`Self::take_close`] still says so.
+    #[cfg(feature = "commands")]
+    pub(crate) fn window_report(&mut self, issued_epoch: u64) -> Vec<WindowIntent> {
+        let mut intents = self.take_window_intents();
+        if self.closed && !intents.is_empty() {
+            intents.push(WindowIntent::Close {
+                force: false,
+                issued_epoch,
+            });
+        }
+        intents
+    }
+
     /// Whether the page asked for another window since the last call, where none can open.
     pub fn opens_window(&mut self) -> bool {
         let mut intents = self.take_window_intents().into_iter();

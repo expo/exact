@@ -1,5 +1,20 @@
 use super::*;
 
+fn port_at(id: u64, url: &str, updates: UnboundedSender<Event>) -> Port {
+    Port {
+        files: Arc::default(),
+        ticket: Ticket::default(),
+        reported: 0,
+        id,
+        url: url.into(),
+        asks: false,
+        workspace: None,
+        #[cfg(feature = "facts")]
+        installed: None,
+        updates,
+    }
+}
+
 #[test]
 fn seeded_focus_and_window_intents_never_cross_sessions_or_replay() {
     use super::super::backend::Backend;
@@ -22,18 +37,7 @@ fn seeded_focus_and_window_intents_never_cross_sessions_or_replay() {
         host
     };
     let (updates, mut events) = unbounded();
-    let mut port = Port {
-        files: Arc::default(),
-        ticket: Ticket::default(),
-        reported: 0,
-        id: 1,
-        url: "/".into(),
-        asks: false,
-        workspace: None,
-        #[cfg(feature = "facts")]
-        installed: None,
-        updates,
-    };
+    let mut port = port_at(1, "/", updates.clone());
     let mut home = open(&port);
     home.input(Action::Active(true)).unwrap();
     home.frame().unwrap();
@@ -51,18 +55,7 @@ fn seeded_focus_and_window_intents_never_cross_sessions_or_replay() {
         panic!("expected a fresh window");
     };
     assert_eq!(url, "/note");
-    let mut note = open(&Port {
-        files: Arc::default(),
-        ticket: Ticket::default(),
-        reported: 0,
-        id: 2,
-        url: url.to_owned(),
-        asks: false,
-        workspace: None,
-        #[cfg(feature = "facts")]
-        installed: None,
-        updates: port.updates.clone(),
-    });
+    let mut note = open(&port_at(2, url, updates.clone()));
     assert_eq!(note.text("focus").as_deref(), Some("Inactive"));
     assert!(!note.navigation.back);
     note.input(Action::Active(true)).unwrap();
@@ -163,9 +156,9 @@ fn seeded_two_requests_from_one_commit_reuse_only_the_matched_destination() {
     };
     let owns = |url: &str, target: &str| target == "notes" && url.starts_with("/note/");
     let live = BTreeMap::new();
-    request(open(true), 1, &live, &mut launch, owns);
+    request(open(true), 1, &live, &mut launch, owns, false);
     assert_eq!(launch, [(0, "/other".into()), (0, "/note/2".into())]);
-    request(open(false), 1, &live, &mut launch, owns);
+    request(open(false), 1, &live, &mut launch, owns, false);
     assert_eq!(
         launch,
         [
@@ -528,7 +521,7 @@ component Note(id: string):
     column width=300:
       head title=`Note ${id}`
       text `Note ${id}`
-      button "Again" press=again
+      button "Again" press=again testId="again"
 "#;
 
 /// Press a link of [`LINKS`] and tell what it asks of the windows and where its own window is then.
@@ -598,6 +591,69 @@ fn a_link_opens_the_window_that_it_or_the_person_names() {
         .replace("    openWindow(path(\"note\", id), reuse=true)\n", "");
     assert!(!api::opens_windows(&contract::compile(&alone).unwrap()));
     assert_eq!(middle(&alone, "plain"), "at /");
+}
+
+/// A page that asks for a window and closes its own reports both at once.
+#[test]
+fn a_page_that_leaves_says_so_with_its_request() {
+    use super::super::backend::Backend;
+    let plan = contract::compile(LINKS).unwrap();
+    let (updates, mut events) = unbounded();
+    let mut port = port_at(4, "/notes/3", updates);
+    let mut host: crate::Host = crate::Host::start_measured(
+        plan,
+        start(Some(&port), None, "/notes/3", &mpsc::channel().0),
+        (),
+        (),
+        (540, 480),
+        api::desktop_links(),
+        Box::new(crate::font::Measurer),
+    )
+    .unwrap();
+    host.settle().unwrap();
+    host.frame().unwrap();
+    host.press(host.find("again").unwrap()).unwrap();
+    host.report(&mut port);
+    let Event::Update(4, 0, _, intents) = events.try_recv().unwrap() else {
+        panic!("lost the request")
+    };
+    assert!(matches!(
+        intents.as_slice(),
+        [
+            WindowIntent::Open { reuse: true, .. },
+            WindowIntent::Close { force: false, .. }
+        ]
+    ));
+    assert!(host.take_close());
+}
+
+#[test]
+#[ignore = "requires a GTK display"]
+fn a_window_that_leaves_does_not_answer_its_own_request_on_a_display() {
+    gtk4::init().unwrap();
+    let (updates, _events) = unbounded();
+    let entry = |id| Entry::new("Notes", port_at(id, "/notes/3", updates.clone())).0;
+    let asks = |live: &BTreeMap<u64, Entry>, leaves| {
+        let mut launch = Vec::new();
+        let open = WindowIntent::Open {
+            url: "/notes/3".into(),
+            target_id: Some("note 3".into()),
+            reuse: true,
+            placement: Default::default(),
+            issued_epoch: 0,
+        };
+        request(open, 1, live, &mut launch, |_, _| true, leaves);
+        launch.len()
+    };
+    let mut live = BTreeMap::from([(1, entry(1))]);
+    assert_eq!(asks(&live, false), 0);
+    assert!(live[&1].window.is_visible());
+    assert_eq!(asks(&live, true), 1);
+    // Another window of the page answers.
+    live.insert(2, entry(2));
+    assert_eq!(asks(&live, true), 0);
+    assert!(live[&2].window.is_visible());
+    live.values().for_each(|e| e.window.destroy());
 }
 
 async fn use_links() {

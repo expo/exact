@@ -284,13 +284,19 @@ impl Entry {
     }
 }
 
+/// Carry out what the window `source` asked. A window that `leaves` also asked to close, so it does
+/// not answer its own request. Its frame closes it, because the person can still keep it.
 fn request(
     intent: WindowIntent,
     source: u64,
     live: &BTreeMap<u64, Entry>,
     launch: &mut Vec<(u64, String)>,
     owns: impl Fn(&str, &str) -> bool,
+    leaves: bool,
 ) {
+    if matches!(intent, WindowIntent::Close { force: false, .. }) {
+        return;
+    }
     let WindowIntent::Open {
         url,
         target_id,
@@ -303,8 +309,9 @@ fn request(
         return;
     };
     if let (true, Some(target)) = (reuse, target_id) {
-        if let Some(entry) = live.values().find(|e| {
-            !e.closing.load(Ordering::Acquire)
+        if let Some((_, entry)) = live.iter().find(|(id, e)| {
+            !(leaves && **id == source)
+                && !e.closing.load(Ordering::Acquire)
                 && e.ticket.accepts(issued_epoch)
                 && owns(&e.url, &target)
         }) {
@@ -540,15 +547,12 @@ where
                         continue;
                     }
                     source.url = url;
-                    // A page that asks for a window and closes its own does not get its own back.
-                    if (intents.iter()).any(|i| matches!(i, WindowIntent::Close { .. })) {
-                        source.closing.store(true, Ordering::Release);
-                    }
+                    let leaves = (intents.iter()).any(|i| matches!(i, WindowIntent::Close { .. }));
                     for intent in intents {
                         let (WindowIntent::Open { issued_epoch, .. }
                         | WindowIntent::Close { issued_epoch, .. }) = &intent;
                         if *issued_epoch == epoch && current(epoch) {
-                            request(intent, id, &live, &mut launch, owns);
+                            request(intent, id, &live, &mut launch, owns, leaves);
                         }
                     }
                 }

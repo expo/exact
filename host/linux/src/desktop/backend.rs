@@ -314,7 +314,8 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
     }
     #[cfg(feature = "commands")]
     fn report(&mut self, port: &mut windows::Port) {
-        port.report(self.url(), self.engine.take_window_intents());
+        let intents = self.window_report(windows::Ticket::for_port(Some(port)).epoch());
+        port.report(self.url(), intents);
     }
     fn surface(&self) -> Surface<'_> {
         Surface {
