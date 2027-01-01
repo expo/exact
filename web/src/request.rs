@@ -326,6 +326,16 @@ fn request_index(
 }
 
 impl Server {
+    /// The `render=request` routes that no interactive document can answer, each with the reason.
+    /// Every request for one answers 500. Log them at startup and serve their published pages.
+    pub fn refusals(&self) -> impl Iterator<Item = (&str, &str)> {
+        let routes = self.interactive.iter();
+        routes.filter_map(|(&route, (policy, _))| match policy {
+            Policy::Refuse(why) => Some((&*self.routes.table.routes[route].pattern, &**why)),
+            _ => None,
+        })
+    }
+
     pub(crate) fn from_publication(
         plan: &Plan,
         census: &Census,
@@ -333,8 +343,9 @@ impl Server {
         files: &BTreeMap<String, Vec<u8>>,
         openers: native_route::Openers,
         keys: BTreeMap<String, crate::tab_keys::Selection>,
+        row_paths: BTreeSet<String>,
     ) -> Result<Self, Box<Diagnostic>> {
-        let pages = Pages::new(shared, openers, keys)?;
+        let pages = Pages::new(shared, openers, keys, row_paths)?;
         Self::from_pages(plan, census, pages, files, false)
     }
 
@@ -821,6 +832,38 @@ fn policy(plan: &Plan, routes: &RouteTables, sample: &str, config: Option<&Prepa
     if let Some(why) = crate::request_answers::refusal(plan).filter(|_| interactive) {
         return Policy::Refuse(why.into());
     }
+    let select = || {
+        plan.boot(sample).map(|runner| {
+            let arms = crate::regions::selection(plan, &runner);
+            (runner, arms)
+        })
+    };
+    // A retained stack mounts covered visits too. Only the active route's name
+    // can rule out an editor here. Narrow the scroll offsets separately below.
+    let checked = if config.is_some_and(|c| c.export) && plan.facts.replies.editor {
+        let (runner, arms) = match select() {
+            Ok(pair) => pair,
+            Err(d) => return Policy::Refuse(d.message),
+        };
+        use exact_kernel_style::PropId;
+        let mut selected = plan.selection();
+        selected.facts.route_arms = Some(arms.clone()).into();
+        for (prop, feature) in [
+            (PropId::Atoms, "text fields with atoms"),
+            (PropId::Markup, "live Markdown"),
+        ] {
+            if selected.nodes.iter().enumerate().any(|(site, node)| {
+                projection::nodes::textarea(&selected, &node)
+                    && projection::props::has_prop(&selected, site, prop)
+                    && crate::regions::emitted_node(&selected, &node)
+            }) {
+                return Policy::Refuse(format!("--request-server cannot export {feature}"));
+            }
+        }
+        Some((runner, arms))
+    } else {
+        None
+    };
     // The published page already shows all of it, and has nothing to fetch.
     if interactive && !crate::request_answers::has_data(plan) {
         return Policy::Shell;
@@ -885,13 +928,10 @@ fn policy(plan: &Plan, routes: &RouteTables, sample: &str, config: Option<&Prepa
     if crate::admission::auth::declared(plan) || script && !interactive {
         return Policy::Refuse("Serve the published shell for client state or timers".into());
     }
-    let runner = match plan.boot(sample) {
-        Ok(runner) => runner,
+    let (runner, mut arms) = match checked.map(Ok).unwrap_or_else(select) {
+        Ok(pair) => pair,
         Err(d) => return Policy::Refuse(d.message),
     };
-    let mut selected = plan.selection();
-    let mut arms = crate::regions::selection(plan, &runner);
-    // A retained stack also mounts the pages under the active visit.
     if interactive && crate::page_scroll::offset(plan) {
         if let Ok(name) = crate::regions::route_name(&runner) {
             let mut targets = crate::regions::RouteTargets::default();
@@ -899,6 +939,7 @@ fn policy(plan: &Plan, routes: &RouteTables, sample: &str, config: Option<&Prepa
             arms.extend(targets.excluded(&name));
         }
     }
+    let mut selected = plan.selection();
     selected.facts.route_arms = Some(arms).into();
     if !interactive && crate::tx_opt::has_cold_interactive_handlers(&selected) {
         return Policy::Refuse("Serve the published shell for a page with event handlers".into());
