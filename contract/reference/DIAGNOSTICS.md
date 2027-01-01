@@ -1912,6 +1912,70 @@ component App:
 6:3 [syntax-store-name] `App` already has a `desk`. Give the store another name
 ```
 
+### `syntax-store-size`
+
+```contract
+store S0():
+  state count = 0
+
+store S1():
+  store left = S0()
+  store right = S0()
+
+store S2():
+  store left = S1()
+  store right = S1()
+
+store S3():
+  store left = S2()
+  store right = S2()
+
+store S4():
+  store left = S3()
+  store right = S3()
+
+store S5():
+  store left = S4()
+  store right = S4()
+
+store S6():
+  store left = S5()
+  store right = S5()
+
+store S7():
+  store left = S6()
+  store right = S6()
+
+store S8():
+  store left = S7()
+  store right = S7()
+
+store S9():
+  store left = S8()
+  store right = S8()
+
+store S10():
+  store left = S9()
+  store right = S9()
+
+store S11():
+  store left = S10()
+  store right = S10()
+
+store S12():
+  store left = S11()
+  store right = S11()
+
+component App:
+  store top = S12()
+  view:
+    text "a"
+```
+
+```text
+46:3 [syntax-store-size] `S11` would have 6142 members of stores with this `S10`, and 4096 is the most. Each `store` line makes all the members again, also those of the stores inside. Own `S10` once, above its readers, and take it with `inject:`
+```
+
 ### `syntax-store-unknown`
 
 ```contract
@@ -3353,9 +3417,7 @@ Remove `parallel` from a kept mutation; use `queue` for ordered sends.
 
 ### `type-keep-root`
 
-```text
-Move this kept mutation to the root component and pass its action to the child.
-```
+Read the full message for this ID in the compiler output for your program.
 
 ### `type-keep-source`
 
@@ -4654,9 +4716,7 @@ component A:
 
 ### `type-route-resource-keep`
 
-```text
-route resource `…` is visit-owned and cannot declare `keep`
-```
+Read the full message for this ID in the compiler output for your program.
 
 ### `type-row-slot`
 

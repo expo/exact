@@ -790,10 +790,10 @@ pub(super) fn lift(
         } else {
             format!("`{name}` cannot own a read here. Keep it mounted for the whole row of one nonvirtualized `for`, or declare the resource in the root and pass its value as a prop.")
         };
-        // The `store` line has to be named too, and the call does not show it.
+        // The refusal is at the call, which shows neither the read nor its `store` line.
         let read = c.resources.iter().find(|r| owned.contains_key(&r.name));
-        if let Some(r) = read.filter(|r| r.name.contains('.')) {
-            message += &format!(" The read is `{}`.", r.name);
+        if let Some(r) = read {
+            message = ctx.file.misplaced(c, &r.name, message, "");
         }
         ctx.refuse("syntax-child-request-place", message, span);
         return None;
@@ -805,12 +805,19 @@ pub(super) fn lift(
         has_list = true;
         ctx.refuse(
             "syntax-child-request-place",
-            format!(
-                "Declare the list resource `{}` and its input list in the root component `{}`. Pass the results to `{}` as a prop.",
-                r.name,
-                ctx.file.components[0].declared_name(),
-                c.declared_name()
-            ),
+            match r.name.contains('.') {
+                true => format!(
+                    "`{}` asks for each item of a list, which only a resource of the root component `{}` can.",
+                    r.name,
+                    ctx.file.components[0].declared_name()
+                ),
+                false => format!(
+                    "Declare the list resource `{}` and its input list in the root component `{}`. Pass the results to `{}` as a prop.",
+                    r.name,
+                    ctx.file.components[0].declared_name(),
+                    c.declared_name()
+                ),
+            },
             r.span,
         );
     }
@@ -1166,7 +1173,8 @@ pub(super) fn lift_tasks(
             true => format!("`{name}` owns task `{task}`, which cannot run on this route screen. Move the task and the state that it uses to the root component, `provide` them there and take them in `{name}` with `inject` (`contract vocab task`)."),
             false => format!("`{name}` owns task `{task}`. A root timer cannot reach state in a `for` row, an optional `match` arm, a repeated or conditional tab panel or a route screen. Declare the task and the state that it uses in the root, and pass them to `{name}` as props. A route screen takes them with `inject` (`contract vocab task`)."),
         };
-        ctx.refuse("syntax-child-request-place", rule + &frame, span);
+        let message = ctx.file.misplaced(c, task, rule + &frame, "");
+        ctx.refuse("syntax-child-request-place", message, span);
         return None;
     };
     let mut wrappers = Vec::new();
@@ -1266,7 +1274,7 @@ pub(super) fn check_task_actions(
     root: &Component,
     owners: &[Owner],
     requests: &BTreeMap<String, (Owner, u32)>,
-    errors: &mut Vec<SyntaxError>,
+    refused: &mut super::Refused,
 ) {
     if root.tasks.is_empty() {
         return;
@@ -1306,13 +1314,14 @@ pub(super) fn check_task_actions(
                 "Declare the task in the component that owns `{used}`, which then keeps its value while the arm is hidden. To start over each time the arm shows, also add `key=` to the call of that component."
             )
         };
-        errors.push(SyntaxError {
+        let error = SyntaxError {
             id: "syntax-child-request-state",
             message: format!(
                 "The action for task `{task_name}` uses `{used}` from an enclosing arm. {remedy}"
             ),
             span: task.span,
-        });
+        };
+        refused.push((task.name.clone(), error));
     }
 }
 
@@ -1357,7 +1366,8 @@ pub(super) fn early_states(
     root: &Component,
     owners: &[Owner],
     owned: &[OwnedRow],
-    errors: &mut Vec<SyntaxError>,
+    errors: &[SyntaxError],
+    refused: &mut super::Refused,
 ) -> BTreeSet<usize> {
     let mut early = BTreeSet::new();
     if owned.is_empty() {
@@ -1397,14 +1407,16 @@ pub(super) fn early_states(
         for id in reads(&state.expr) {
             if settled.contains(id.as_str()) {
                 let (resource, st, read) = (shown(resource), shown(&state.name), shown(&id));
-                if !errors.iter().any(|e| e.span == state.span) {
-                    errors.push(SyntaxError {
+                let mut known = errors.iter().chain(refused.iter().map(|(_, e)| e));
+                if !known.any(|e| e.span == state.span) {
+                    let error = SyntaxError {
                         id: "syntax-child-request-state",
                         message: format!(
                             "resource `{resource}` reads state `{st}` when its component mounts, before anything settles, and `{st}` starts from `{read}`, which has no value until then: start `{st}` from a prop or a value that reads no resource, derive or mutation, or pass `{resource}`'s argument as a prop"
                         ),
                         span: state.span,
-                    });
+                    };
+                    refused.push((state.name.clone(), error));
                 }
             } else if let Some(&j) = index.get(id.as_str()) {
                 work.push((j, resource));

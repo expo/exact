@@ -175,7 +175,10 @@ pub(super) fn inline_use(
     };
     let first_task = ctx.visit_tasks.len();
     let drawing = ctx.drawing.len();
-    let Some(prepared) = prepare_use(node, subst, group.is_some(), ctx, out) else {
+    let outer = ctx.preparing;
+    let prepared = prepare_use(node, subst, group.is_some(), ctx, out);
+    ctx.preparing = outer;
+    let Some(prepared) = prepared else {
         ctx.drawing.truncate(drawing);
         return;
     };
@@ -386,6 +389,7 @@ fn prepare_use<'a>(
         ctx.refuse("syntax-unknown-component", message, *span);
         return None;
     };
+    ctx.preparing = Some(index);
     let c = &ctx.file.components[index];
     owned::check_reports(c, ctx);
     if !c.exposes.is_empty() {

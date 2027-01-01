@@ -1272,13 +1272,7 @@ fn check_with_sites(
                         .any(|arg| arg.span() == error.span)
             });
         }
-        let message = match e.id {
-            "syntax-child-request-place"
-            | "syntax-child-request-state"
-            | "syntax-resource-pages-for" => file.placed(e.message),
-            _ => e.message,
-        };
-        sink.push(TypeError::new(e.id, message, e.span));
+        sink.push(TypeError::new(e.id, e.message, e.span));
     }
     // The checks would visit every copy.
     if contract_syntax::inline::Refusal::names(&sink.errors, contract_syntax::inline::COPIES) {

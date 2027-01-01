@@ -209,6 +209,212 @@ fn a_refused_place_names_the_member_and_the_store_line() {
     }
 }
 
+/// Two components of each app own a store as `desk`, and only `Row` is refused. The refusal names
+/// its member and its line, wherever it is found, and never asks for a name with a dot.
+#[test]
+fn a_refusal_names_the_owner_among_two_with_one_alias() {
+    let order = "  resource order = load(1) as shape string else empty()";
+    let kept = format!("{order} keep\n");
+    let pages = "  resource order = pages(1, cursor ?? \"\")\n    pages cursor: string\n    next page => page.next\n    limit 3\n";
+    let host = "  resource now = exactDelivery() as shape Time\n";
+    let below = "  resource order = load(two.length) as shape string else empty()\n  resource two = load(1) as shape string else empty()\n";
+    let own = "  derive next = order.length\n  resource order = load(next) as shape string else empty()\n";
+    let index = "  resource order = load(k) as shape string else empty()\n";
+    let sent = "  mutation sent as shape string keep 5m\n";
+    let list = "  state ns = [1]\n  resource order = load(n) for n in ns as shape string\n";
+    let task = "  state n = 0\n  action tick:\n    n = n + 1\n  task beat mount:\n    every(1s, tick, wait=idle)\n";
+    let place = "syntax-child-request-place";
+    let state = "syntax-child-request-state";
+    for (members, shown, id, member) in [
+        (
+            "  state draft = \"\" persist\n",
+            "child",
+            "type-persist-child",
+            "desk.draft",
+        ),
+        (
+            "  state draft = \"\" restore\n",
+            "screen",
+            "type-persist-child",
+            "desk.draft",
+        ),
+        (sent, "child", "type-keep-root", "desk.sent"),
+        (sent, "screen", "type-keep-root", "desk.sent"),
+        (&kept, "row", place, "desk.order"),
+        (&kept, "screen", "type-route-resource-keep", "desk.order"),
+        (pages, "row", place, "desk.order"),
+        (pages, "screen", "syntax-resource-pages-for", "desk.order"),
+        (host, "child", "type-child-resource", "desk.now"),
+        (host, "screen", "lower-resource-for-source", "desk.now"),
+        (list, "child", place, "desk.order"),
+        (list, "screen", place, "desk.order"),
+        (index, "index", state, "desk.order"),
+        (below, "screen", state, "desk.order"),
+        (own, "row", state, "desk.order"),
+        (own, "screen", state, "desk.order"),
+        (task, "row", place, "desk.beat"),
+        (task, "screen", place, "desk.beat"),
+        (
+            "  derive open = top(nav).name\n",
+            "child",
+            "type-unknown-name",
+            "desk.open",
+        ),
+    ] {
+        let (row, arg) = match shown {
+            "child" => ("      Row(k=1)\n", "k"),
+            "row" => ("      for n in [1, 2] key=n:\n        Row(k=n)\n", "k"),
+            "index" => ("      for n, i in [1, 2] key=n:\n        Row(k=i)\n", "k"),
+            _ => ("", "k.length"),
+        };
+        let (screen, k) = match row {
+            "" => ("  order \"/orders/:k\" Row\n", "string"),
+            _ => ("", "number"),
+        };
+        let error = refused(&format!("{SOURCES}type Page = {{ text: string, next: string? }}\ntype Time = {{ nowMs: number }}\nsource pages(n: number, after: string) -> Page:\n  url \"https://a.example/{{n}}?after={{after}}\"\n\nroutes nav:\n  home \"/\" Home\n{screen}\nstore Desk(k: number):\n{members}\nstore Fine:\n  state draft = \"\"\n\ncomponent App:\n  view:\n    column:\n{row}      main:\n        outlet\n\ncomponent Home:\n  store desk = Fine()\n  view:\n    text desk.draft\n\ncomponent Row(k: {k}):\n  store desk = Desk({arg})\n  view:\n    column:\n      text \"x\"\n"));
+        assert_eq!(error.id, id, "{shown}: {error}");
+        let line = format!("`{member}` comes from the line `store desk = Desk(…)` in `Row`.");
+        assert!(error.message.contains(&line), "{shown}: {error}");
+        let message = error.message.to_lowercase();
+        for asks in ["declare `desk.", "declare `resource desk."] {
+            assert!(!message.contains(asks), "{shown}: {error}");
+        }
+    }
+}
+
+/// One refusal stands for both instances of a store in one component, and names each line.
+#[test]
+fn only_the_root_and_a_screen_own_a_store_that_reads_the_router() {
+    let app = |owner: &str| {
+        format!("store Place:\n  derive open = top(nav).name\n\nroutes nav:\n  home \"/\" Home\n\ncomponent App:\n  view:\n    column:\n      Row()\n      main:\n        outlet\n\ncomponent Home:\n  view:\n    text \"h\"\n\ncomponent Row:\n  view:\n    text \"x\"\n").replace(&format!("component {owner}:\n"), &format!("component {owner}:\n  store left = Place()\n  store right = Place()\n"))
+    };
+    for owner in ["App", "Home"] {
+        contract::compile(&app(owner)).unwrap_or_else(|e| panic!("{owner}: {e}"));
+    }
+    let error = refused(&app("Row"));
+    assert_eq!(error.id, "type-unknown-name");
+    assert_eq!(error.message, "`Row` cannot use the router `nav`, which only the root component and the screens of `routes` can. `left.open` comes from the line `store left = Place(…)` and `right.open` comes from the line `store right = Place(…)` in `Row`. Move each line to the component that can own it, `provide` the store there and take it here with `inject`.");
+}
+
+/// A name that a store does not declare is refused there, also where its owner declares it.
+#[test]
+fn a_store_takes_no_name_from_its_owner() {
+    let owned = "  state n = 1\n  state text = \"\" persist\n  resource order = load(1) as shape string else empty()\n  mutation sent as shape string\n  action tick:\n    n = n + 1\n  action done(answer: string):\n    text = answer\n";
+    let sends = |mutation: &str| {
+        format!("  mutation own as shape string{mutation}\n  action go:\n    send own = save(1)\n")
+    };
+    let does = |line: &str| format!("  state m = 1\n  action go:\n    {line}\n");
+    let task =
+        |head: &str, timer: &str| format!("{}  task beat {head}:\n    {timer}\n", does("m = 2"));
+    for (members, id, name) in [
+        (
+            task("mount", "every(1s, tick)"),
+            "analyze-unknown-action",
+            "tick",
+        ),
+        (task("mount", "after(n, go)"), "type-unknown-name", "n"),
+        (
+            task("when n > 0", "every(1s, go)"),
+            "type-unknown-name",
+            "n",
+        ),
+        (
+            task("when m > 0 key=n", "every(1s, go)"),
+            "type-unknown-name",
+            "n",
+        ),
+        (sends(" then done"), "analyze-unknown-action", "done"),
+        (
+            sends(" refreshes order"),
+            "type-refreshes-not-resource",
+            "order",
+        ),
+        (
+            sends("\n    on failed(e):\n      tick()"),
+            "type-unknown-command",
+            "tick",
+        ),
+        (does("refresh order"), "type-refresh-not-resource", "order"),
+        (does("retry order"), "type-retry-not-resource", "order"),
+        (does("forget text"), "syntax-forget-target", "text"),
+        (
+            does("send sent = save(1)"),
+            "type-send-not-mutation",
+            "sent",
+        ),
+        (does("n = 2"), "type-assign-not-state", "n"),
+        (does("m = n"), "type-unknown-name", "n"),
+        (does("tick()"), "type-unknown-command", "tick"),
+        ("  state m = n\n".into(), "type-unknown-name", "n"),
+        (
+            "  derive m = pending(order)\n".into(),
+            "type-pending-argument",
+            "order",
+        ),
+        (
+            "  resource own = load(n) as shape string else empty()\n".into(),
+            "type-unknown-name",
+            "n",
+        ),
+        (
+            "  resource own = load(1) when n > 0 as shape string else empty()\n".into(),
+            "type-unknown-name",
+            "n",
+        ),
+        (
+            "  state ms = [1]\n  resource own = load(m) for m in ms key=n as shape string\n".into(),
+            "type-unknown-name",
+            "n",
+        ),
+    ] {
+        for line in ["", "  store desk = Desk()\n"] {
+            let source = format!("{SOURCES}component App:\n{line}{owned}  view:\n    column:\n      button `${{n}} ${{order}} ${{text}}` press=tick\n      button \"b\" press=done(\"\")\n\nstore Desk:\n{members}");
+            let error = refused(&source);
+            assert_eq!(error.id, id, "{members}{error}");
+            assert!(
+                error.message.contains(&format!("`{name}`")),
+                "{members}{error}"
+            );
+            // At the line of the store, and not at that of the owner.
+            let store = source.lines().position(|l| l == "store Desk:").unwrap() as u32;
+            assert!(error.span.line > store, "{members}{error}");
+        }
+    }
+}
+
+/// Stores that each own two of the one before double at each step. The size is known before any
+/// member is copied, also for stores that nobody owns.
+#[test]
+fn the_members_that_stores_make_are_bounded() {
+    let app = |steps: usize, line: &str, more: &str| {
+        let steps: String = (1..=steps)
+            .map(|n| {
+                format!(
+                    "store S{n}(n: number):\n  store a = S{}({more})\n{}  derive v = a.v\n\n",
+                    n - 1,
+                    line.replace("S()", &format!("S{}(n)", n - 1))
+                )
+            })
+            .collect();
+        format!("store S0(n: number):\n  derive v = n\n\n{steps}component App:\n  view:\n    text \"x\"\n")
+    };
+    let second = "  store b = S()\n";
+    contract::compile(&app(5, second, "n")).unwrap();
+    let error = refused(&app(30, second, "n"));
+    assert_eq!(error.id, "syntax-store-size", "{error}");
+    assert!(
+        error.message.starts_with(
+            "`S11` would have 8188 members of stores with this `S10`, and 4096 is the most."
+        ),
+        "{error}"
+    );
+    // An argument that reads the parameter twice doubles in the same way, in a single line.
+    contract::compile(&app(5, "", "n + n")).unwrap();
+    let error = refused(&app(30, "", "n + n"));
+    assert_eq!(error.id, "syntax-store-size", "{error}");
+    assert!(error.message.contains("and 65536 is the most"), "{error}");
+}
+
 const ORDER: &str = "  resource order = load(1) as shape string else empty()\n";
 
 /// `refreshes desk.order` asks again as `refreshes order` does where `order` is given by hand.

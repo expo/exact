@@ -12,7 +12,7 @@ use crate::ast::{
 };
 use crate::members::Splice;
 use crate::parser::SyntaxError;
-use crate::Span;
+use crate::{Span, VisitSpans};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What a component has to do with stores.
@@ -168,6 +168,18 @@ pub(crate) fn member_of<'a>(name: &'a str, alias: &str) -> Option<&'a str> {
     name.strip_prefix(alias)?.strip_prefix('.')
 }
 
+/// A member's name as its author reads it, without the marks of the compiler.
+fn member_shown(name: &str) -> &str {
+    let name = name.rsplit(':').next().unwrap_or(name);
+    name.split(['@', '#']).next().unwrap_or(name)
+}
+
+fn holds<T: VisitSpans + Clone>(part: &T, span: Span) -> bool {
+    let mut found = false;
+    (part.clone()).visit_spans(&mut |at| found |= *at == span);
+    found
+}
+
 /// Whether an inject or a provided binding is a store's own status, which no author wrote as a
 /// name.
 pub fn is_status(name: &str) -> bool {
@@ -234,32 +246,78 @@ impl File {
         })
     }
 
-    /// `message`, which refuses a member where it stands, with the `store` line that put it there
-    /// if it is a store's.
-    pub fn placed(&self, mut message: String) -> String {
-        let owners: Vec<_> = (self.components.iter())
-            .flat_map(|c| c.stores.written().map(move |used| (c, used)))
-            .filter(|(_, used)| message.contains(&format!("`{}.", used.alias)))
-            .collect();
-        let named = |c: &Component| message.contains(&format!("`{}`", c.declared_name()));
-        let found = (owners.iter().find(|(c, _)| named(c))).or(owners.first());
-        let Some((c, used)) = found.filter(|(c, _)| named(c) || owners.len() == 1) else {
+    /// The refusal of the member `name` of `c` because of where it stands: `rule`, and after it
+    /// `by_hand` for a member that `c` wrote. One of a store cannot be moved alone, so the refusal
+    /// names the `store` line that put it there.
+    pub fn misplaced(&self, c: &Component, name: &str, rule: String, by_hand: &str) -> String {
+        match member_shown(name).split_once('.') {
+            Some((alias, _)) if c.stores.written().any(|used| used.alias == alias) => {
+                self.with_lines(c, &[member_shown(name)], rule)
+            }
+            _ => rule + by_hand,
+        }
+    }
+
+    /// `message`, which a pass over `c` gives at `span`. The same pass has accepted each store
+    /// alone, so if `span` lies in members of a store, it is their place that is refused: the
+    /// message names them and the lines that put them there.
+    pub fn placed(&self, c: &Component, span: Span, message: String) -> String {
+        fn holding<'a, T: VisitSpans + Clone>(
+            parts: &'a [T],
+            name: fn(&T) -> &str,
+            span: Span,
+        ) -> impl Iterator<Item = &'a str> {
+            let of_store = move |part: &&T| member_shown(name(part)).contains('.');
+            (parts.iter().filter(of_store))
+                .filter(move |part| holds(*part, span))
+                .map(move |part| member_shown(name(part)))
+        }
+        // An argument stands in the members too, but its author wrote it in the `store` line.
+        if c.stores.written().next().is_none()
+            || c.stores.lifted.iter().any(|used| holds(&used.args, span))
+        {
             return message;
-        };
-        let (alias, store) = (&used.alias, self.store_name(&used.store));
-        let at = message
-            .find(&format!("`{alias}."))
-            .expect("the filter found it")
-            + 1;
-        let member = message[at..].split('`').next().unwrap_or_default();
-        let added = format!(
-            " `{member}` comes from the line `store {alias} = {store}(…)` in `{}`. Move that line to the component that can own it, `provide` the store there and take it here with `inject`.",
-            c.declared_name()
-        );
+        }
+        let mut members: Vec<&str> = holding(&c.states, |b| &b.name, span)
+            .chain(holding(&c.derives, |b| &b.name, span))
+            .chain(holding(&c.resources, |r| &r.name, span))
+            .chain(holding(&c.mutations, |m| &m.name, span))
+            .chain(holding(&c.actions, |a| &a.name, span))
+            .chain(holding(&c.tasks, |t| &t.name, span))
+            .collect();
+        members.dedup();
+        self.with_lines(c, &members, message)
+    }
+
+    /// `message` with the lines of `c` that put `members` into it.
+    fn with_lines(&self, c: &Component, members: &[&str], mut message: String) -> String {
+        let mut lines: Vec<String> = Vec::new();
+        for member in members {
+            let used = (c.stores.written()).find(|used| member_of(member, &used.alias).is_some());
+            if let Some(used) = used {
+                let (alias, store) = (&used.alias, self.store_name(&used.store));
+                lines.push(format!(
+                    "`{member}` comes from the line `store {alias} = {store}(…)`"
+                ));
+            }
+        }
+        if lines.is_empty() {
+            return message;
+        }
         if !message.ends_with('.') {
             message.push('.');
         }
-        message + &added
+        let (name, move_it) = (
+            c.declared_name(),
+            match lines.len() {
+                1 => "that line",
+                _ => "each line",
+            },
+        );
+        message + &format!(
+            " {} in `{name}`. Move {move_it} to the component that can own it, `provide` the store there and take it here with `inject`.",
+            lines.join(" and ")
+        )
     }
 
     /// Run `pass`, which rewrites the members of components, with the stores as the last of them.
@@ -415,6 +473,7 @@ pub fn lift(file: &mut File) -> Result<(), SyntaxError> {
         reads.aliases.insert(c.name.clone(), aliases);
     }
     let order = owned_first(&file.components)?;
+    bound_members(&file.components, &order)?;
     file.names.vnext_mut().stores_lifted = true;
     reads.stores = stores;
     // Before the members are spliced in, while every name in a component is its author's.
@@ -436,6 +495,7 @@ fn lift_into(file: &mut File, index: usize) -> Result<(), SyntaxError> {
         let store = store.expect("the owner is checked").clone();
         let mut args = arguments(used, &store, file)?;
         let owner = &file.components[index];
+        bound_arguments(used, &store, &args)?;
         args.extend(file.hidden_data(owner, &store, used.span));
         let instance = crate::inline::store::instance(&store, &used.alias, &args);
         bounds(file, index, &store, &used.alias, &instance);
@@ -549,6 +609,78 @@ fn cycle(components: &[Component], path: &[usize], needs: &str) -> String {
         )])
         .collect();
     format!("{}, so none of them can be made first. Move what they share into a store of its own, or pass values as arguments", links.join(" and "))
+}
+
+/// The most members that one component or store can have of the stores that it owns. Each `store`
+/// line is a copy, so a few stores that each own two of the one before would fill the memory.
+const MAX_MEMBERS: usize = 4096;
+/// The most parts that the expressions of one instance can have, for the same reason: an argument
+/// is written out wherever the store reads its parameter.
+const MAX_PARTS: usize = 65536;
+
+/// Refuse a component that would get more than [`MAX_MEMBERS`], before any member is copied.
+/// `order` has each store before those that own it.
+fn bound_members(components: &[Component], order: &[usize]) -> Result<(), SyntaxError> {
+    let mut sizes: BTreeMap<&str, usize> = BTreeMap::new();
+    for &index in order {
+        let c = &components[index];
+        let mut taken = 0;
+        for used in &c.stores.owned {
+            // Every size is under the limit or was refused, so no sum overflows.
+            taken += 1 + sizes[used.store.as_str()];
+            if taken > MAX_MEMBERS {
+                let store = components.iter().find(|s| s.name == used.store);
+                let store = store.expect("the owners are checked").declared_name();
+                return refuse(
+                    "syntax-store-size",
+                    format!("`{}` would have {taken} members of stores with this `{store}`, and {MAX_MEMBERS} is the most. Each `store` line makes all the members again, also those of the stores inside. Own `{store}` once, above its readers, and take it with `inject:`", c.declared_name()),
+                    used.span,
+                );
+            }
+        }
+        if c.stores.declared {
+            let own = [
+                c.states.len(),
+                c.derives.len(),
+                c.resources.len(),
+                c.mutations.len(),
+                c.actions.len(),
+                c.tasks.len(),
+            ];
+            sizes.insert(&c.name, taken + own.iter().sum::<usize>());
+        }
+    }
+    Ok(())
+}
+
+/// Refuse the instance of `store` at `used` whose expressions would have more than [`MAX_PARTS`]
+/// with `args` in them.
+fn bound_arguments(
+    used: &StoreUse,
+    store: &Component,
+    args: &BTreeMap<String, Expr>,
+) -> Result<(), SyntaxError> {
+    let sizes: BTreeMap<&str, usize> = (args.iter())
+        .map(|(name, value)| (name.as_str(), value.walk().count()))
+        .collect();
+    let parts = crate::inline::store::exprs(store)
+        .into_iter()
+        .flat_map(Expr::walk);
+    let parts: usize = parts
+        .map(|e| match e {
+            Expr::Ident(name, _) => sizes.get(name.as_str()).copied().unwrap_or(1),
+            _ => 1,
+        })
+        .sum();
+    if parts <= MAX_PARTS {
+        return Ok(());
+    }
+    let store = store.declared_name();
+    refuse(
+        "syntax-store-size",
+        format!("the expressions of `{store}` would have {parts} parts with these arguments in them, and {MAX_PARTS} is the most. An argument is written out wherever the store reads it. Compute the value in a `derive` of the store that needs it, or pass a shorter one"),
+        used.span,
+    )
 }
 
 /// Give the members of `store` in the component at `index` the `where` of the declaration.

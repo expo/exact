@@ -60,11 +60,15 @@ pub(crate) fn check(file: &File, types: &Types, expanded: &Expanded, sink: &mut 
                 let word = if p.restore { "restore" } else { "persist" };
                 sink.push(TypeError::new(
                     "type-persist-child",
-                    file.placed(format!(
-                        "`{}` says `{word}`, which only state of the root `{root}` can. `{}` is a child.",
-                        p.name,
-                        child.declared_name()
-                    )),
+                    file.misplaced(
+                        child,
+                        &p.name,
+                        format!(
+                            "`{}` says `{word}`, which only state of the root `{root}` can.",
+                            p.name
+                        ),
+                        "",
+                    ),
                     p.span,
                 ));
                 continue;

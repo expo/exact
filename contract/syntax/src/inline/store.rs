@@ -124,6 +124,16 @@ pub(crate) fn exprs(store: &Component) -> Vec<&Expr> {
     exprs
 }
 
+impl Component {
+    /// Whether one of its members reads or assigns `name` at `span`.
+    pub fn names_at(&self, name: &str, span: crate::Span) -> bool {
+        let read = |e: &Expr| matches!(e, Expr::Ident(n, at) if n == name && *at == span);
+        let mut effects = self.actions.iter().flat_map(Action::effects);
+        exprs(self).into_iter().flat_map(Expr::walk).any(read)
+            || effects.any(|e| e.target == name && e.span == span)
+    }
+}
+
 /// Each place in `store` that reads one of its parameters, with the parameter's name. Once the
 /// store is lifted, its owner has the argument there.
 pub(crate) fn parameter_uses(store: &Component) -> Vec<(String, crate::Span)> {

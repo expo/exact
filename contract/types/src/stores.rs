@@ -34,7 +34,8 @@ fn check_members(
         sink.push(TypeError::new(e.id, e.message, e.span));
     }
     let sink = if cycle { &mut again } else { sink };
-    // Every component that can own a store reads the router, so its members can.
+    // The root and a route's screen read the router, and either can own the store. Another owner is
+    // refused for its copy of the member (`vnext::check_children`).
     let screens = types.shapes.route_components.clone();
     let names = stores.iter().map(|c| c.name.clone());
     types.shapes.route_components.extend(names);
