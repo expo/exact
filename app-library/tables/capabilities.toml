@@ -3421,7 +3421,7 @@ suite = false
 
 [[capability.limit]]
 name = "Compiled code stays pinned by digest"
-reason = "Updates cannot replace native machine code (LLP 1172.014 E7); any update that changes compiled code, its exported types, or its network grants is refused by its digest until a new binary ships."
+reason = "Updates cannot replace native machine code (LLP 1172.014 E7); on a native host, an update that changes compiled code, its exported types, or its network grants is refused by its digest until a new binary ships. On the web the WebAssembly is part of the signed release, and a changed file is refused by its digest."
 
 [[capability.limit]]
 name = "Windows, watchOS, and hostless"
@@ -3737,7 +3737,7 @@ ios = { status = "works", tests = ["apple/tool/tests/http_carrier.rs::actor_read
 watchos = { status = "refused", sentence = "The watch entry cannot run app.ts or dataActor." }
 android = { status = "works", tests = ["android/hybrid/tests/data_actor.rs::listed_exports_share_one_store_until_reset", "android/hybrid/tests/data_actor.rs::retained_http_reads_obey_grants_and_reset", "android/hybrid/tests/data_actor.rs::actor_sources_share_one_module_call", "android/hybrid/tests/phone_check_emulator.rs::compiled_apps_share_an_android_actor"] }
 web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.rs combines with dataActor in app.ts, modules app-sources, and mixed build/client routes in Chrome"] }
-linux = { status = "works", tests = ["host/linux/src/data_actor/tests.rs::the_listed_sources_share_one_client_until_a_reset", "cli/src/ops/linux/tests/actor.rs::an_actor_and_compiled_sources_share_the_linux_release_presenter"] }
+linux = { status = "works", tests = ["host/linux/src/data_actor/tests.rs::the_listed_sources_share_one_client_until_a_reset", "host/linux/src/data_actor/tests/app_code.rs::a_library_of_each_language_answers_beside_the_client", "cli/src/ops/linux/tests/actor.rs::an_actor_and_compiled_sources_share_the_linux_release_presenter"] }
 windows = { status = "refused", sentence = "Windows does not support dataActor." }
 
 [capability.cells.rust]
@@ -3747,7 +3747,7 @@ ios = { status = "works", tests = ["apple/tool/tests/app_code_combine.rs::ios_si
 watchos = { status = "refused", sentence = "Apple Watch entries do not support dataActor." }
 android = { status = "works", tests = ["android/hybrid/tests/phone_check_emulator.rs::compiled_apps_share_an_android_actor"] }
 web = { status = "works", tests = ["web/src/app_data_code_tests.rs::combines_app_rs_with_delivery_data_actor_modules_canvas_and_mixed_build_routes", "web/tests/app-code-browser.test.mjs::app.rs combines with dataActor in app.ts, modules app-sources, and mixed build/client routes in Chrome"] }
-linux = { status = "works", tests = ["host/linux/src/data_actor/tests/app_code.rs::the_client_ends_once_while_compiled_code_is_still_at_work", "host/linux/src/data_actor/tests/app_code.rs::compiled_streams_and_the_window_reach_app_rs_beside_the_client", "cli/src/ops/linux/tests/actor.rs::an_actor_and_compiled_sources_share_the_linux_release_presenter"] }
+linux = { status = "works", tests = ["host/linux/src/data_actor/tests/app_code.rs::the_client_ends_once_while_compiled_code_is_still_at_work", "host/linux/src/data_actor/tests/app_code.rs::compiled_streams_and_the_window_reach_app_rs_beside_the_client", "host/linux/src/data_actor/tests/app_code.rs::a_library_of_each_language_answers_beside_the_client", "cli/src/ops/linux/tests/actor.rs::an_actor_and_compiled_sources_share_the_linux_release_presenter"] }
 windows = { status = "refused", sentence = "Windows does not support dataActor." }
 
 [capability.cells.c]
@@ -3757,7 +3757,7 @@ ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::chec
 watchos = { status = "refused", sentence = "Apple Watch entries do not support dataActor." }
 android = { status = "works", tests = ["android/hybrid/tests/phone_check_emulator.rs::compiled_apps_share_an_android_actor"] }
 web = { status = "works", tests = ["web/src/app_data_code_tests.rs::combines_app_rs_with_delivery_data_actor_modules_canvas_and_mixed_build_routes"] }
-linux = { status = "works", tests = ["cli/src/ops/linux/tests/actor.rs::an_actor_and_compiled_sources_share_the_linux_release_presenter"] }
+linux = { status = "works", tests = ["host/linux/src/data_actor/tests/app_code.rs::a_library_of_each_language_answers_beside_the_client", "cli/src/ops/linux/tests/actor.rs::an_actor_and_compiled_sources_share_the_linux_release_presenter"] }
 windows = { status = "refused", sentence = "Windows does not support dataActor." }
 
 [capability.cells.cpp]
@@ -3767,7 +3767,7 @@ ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::mult
 watchos = { status = "refused", sentence = "Apple Watch entries do not support dataActor." }
 android = { status = "works", tests = ["android/hybrid/tests/phone_check_emulator.rs::compiled_apps_share_an_android_actor"] }
 web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render"] }
-linux = { status = "works", tests = ["cli/src/ops/linux/tests/actor.rs::an_actor_and_compiled_sources_share_the_linux_release_presenter"] }
+linux = { status = "works", tests = ["host/linux/src/data_actor/tests/app_code.rs::a_library_of_each_language_answers_beside_the_client", "cli/src/ops/linux/tests/actor.rs::an_actor_and_compiled_sources_share_the_linux_release_presenter"] }
 windows = { status = "refused", sentence = "Windows does not support dataActor." }
 
 [capability.cells.zig]
@@ -3777,7 +3777,7 @@ ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::mult
 watchos = { status = "refused", sentence = "Apple Watch entries do not support dataActor." }
 android = { status = "works", tests = ["android/hybrid/tests/phone_check_emulator.rs::compiled_apps_share_an_android_actor"] }
 web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render"] }
-linux = { status = "works", tests = ["cli/src/ops/linux/tests/actor.rs::an_actor_and_compiled_sources_share_the_linux_release_presenter"] }
+linux = { status = "works", tests = ["host/linux/src/data_actor/tests/app_code.rs::a_library_of_each_language_answers_beside_the_client", "cli/src/ops/linux/tests/actor.rs::an_actor_and_compiled_sources_share_the_linux_release_presenter"] }
 windows = { status = "refused", sentence = "Windows does not support dataActor." }
 
 [capability.cells.laser]
@@ -3787,7 +3787,7 @@ ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::mult
 watchos = { status = "refused", sentence = "Apple Watch entries do not support dataActor." }
 android = { status = "works", tests = ["android/hybrid/tests/phone_check_emulator.rs::compiled_apps_share_an_android_actor"] }
 web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render"] }
-linux = { status = "works", tests = ["cli/src/ops/linux/tests/actor.rs::an_actor_and_compiled_sources_share_the_linux_release_presenter"] }
+linux = { status = "works", tests = ["host/linux/src/data_actor/tests/app_code.rs::a_library_of_each_language_answers_beside_the_client", "cli/src/ops/linux/tests/actor.rs::an_actor_and_compiled_sources_share_the_linux_release_presenter"] }
 windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
 
 [capability.cells.blood]
@@ -3797,7 +3797,7 @@ ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::mult
 watchos = { status = "refused", sentence = "Apple Watch entries do not support dataActor." }
 android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
 web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render"] }
-linux = { status = "works", tests = ["cli/src/ops/linux/tests/actor.rs::an_actor_and_compiled_sources_share_the_linux_release_presenter"] }
+linux = { status = "works", tests = ["host/linux/src/data_actor/tests/app_code.rs::a_library_of_each_language_answers_beside_the_client", "cli/src/ops/linux/tests/actor.rs::an_actor_and_compiled_sources_share_the_linux_release_presenter"] }
 windows = { status = "refused", sentence = "Windows does not support dataActor." }
 
 [capability.cells.swift]
@@ -3807,17 +3807,17 @@ ios = { status = "works", tests = ["apple/tool/tests/app_code_combine.rs::compil
 watchos = { status = "refused", sentence = "Apple Watch entries do not support dataActor." }
 android = { status = "works", tests = ["android/hybrid/tests/phone_check_emulator.rs::compiled_apps_with_delivery_device_and_collection"] }
 web = { status = "works", tests = ["web/tests/app-code-combined.test.mjs::Swift and Kotlin run with a module, canvas, signed updates and a session actor in Chrome"] }
-linux = { status = "works", tests = ["cli/src/ops/linux/tests/actor.rs::an_actor_and_compiled_sources_share_the_linux_release_presenter"] }
+linux = { status = "works", tests = ["host/linux/src/data_actor/tests/app_code.rs::a_library_of_each_language_answers_beside_the_client", "cli/src/ops/linux/tests/actor.rs::an_actor_and_compiled_sources_share_the_linux_release_presenter"] }
 windows = { status = "refused", sentence = "Windows does not support dataActor." }
 
 [capability.cells.kotlin]
 hostless = { status = "works", tests = ["cli/tests/app_code_swift_kotlin.rs::swift_and_kotlin_device_calls_run_beside_a_session_actor"] }
-macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits", "host/macos/tests/app_code_combine.rs::compiled_releases_run_with_collections_actors_and_signed_updates"] }
-ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator", "apple/tool/tests/app_code_combine.rs::compiled_releases_run_with_collections_actors_delivery_and_activity_handlers"] }
+macos = { status = "works", tests = ["host/macos/tests/app_code_combine.rs::compiled_releases_run_with_collections_actors_and_signed_updates"] }
+ios = { status = "works", tests = ["apple/tool/tests/app_code_combine.rs::compiled_releases_run_with_collections_actors_delivery_and_activity_handlers"] }
 watchos = { status = "refused", sentence = "Apple Watch entries do not support dataActor." }
 android = { status = "works", tests = ["android/hybrid/tests/phone_check_emulator.rs::compiled_apps_with_delivery_device_and_collection"] }
 web = { status = "works", tests = ["web/tests/app-code-combined.test.mjs::Swift and Kotlin run with a module, canvas, signed updates and a session actor in Chrome"] }
-linux = { status = "works", tests = ["cli/src/ops/linux/tests/actor.rs::an_actor_and_compiled_sources_share_the_linux_release_presenter"] }
+linux = { status = "works", tests = ["host/linux/src/data_actor/tests/app_code.rs::a_library_of_each_language_answers_beside_the_client", "cli/src/ops/linux/tests/actor.rs::an_actor_and_compiled_sources_share_the_linux_release_presenter"] }
 windows = { status = "refused", sentence = "Windows does not support dataActor." }
 
 [[capability]]

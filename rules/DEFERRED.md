@@ -289,7 +289,8 @@ than the beta still needs that reason answered.
   The owner waiver of 2026-12-23 opens standalone macOS releases, including
   Mac App Store builds, with this reset requirement and secure WebSockets.
   Standalone iOS releases can hold a session actor under the same reset and
-  secure WebSocket requirements, including direct, App Drop and App Store builds.
+  secure WebSocket requirements, including direct, App Drop and App Store builds
+  made with `--release`.
   Both Apple hosts refuse `delivery.json` because the binary fixes the actor's
   source list and transports. Direct releases with app.swift and app.kt beside
   an actor ran on an iPhone SE on 2027-01-01.
