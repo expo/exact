@@ -1,4 +1,5 @@
 //! The extension of the granted file decides what Windows may launch (LLP 1069.012).
+use crate::file_name::invalid_name;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -102,28 +103,6 @@ fn name(path: &str, title: &str) -> Result<String, String> {
     } else {
         Err("choose a valid Windows file name".into())
     }
-}
-
-pub(crate) fn invalid_name(name: &str) -> bool {
-    let stem = name
-        .split('.')
-        .next()
-        .unwrap_or_default()
-        .trim_end()
-        .to_ascii_uppercase();
-    stem.is_empty()
-        || name.encode_utf16().count() > 255
-        || name
-            .chars()
-            .any(|c| c.is_control() || r#"<>:"/\|?*"#.contains(c))
-        || matches!(
-            stem.as_str(),
-            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-        )
-        || ["COM", "LPT"].iter().any(|p| {
-            stem.strip_prefix(p)
-                .is_some_and(|s| s.chars().count() == 1 && "0123456789¹²³".contains(s))
-        })
 }
 
 pub(crate) fn copy(

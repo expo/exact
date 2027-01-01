@@ -7,6 +7,8 @@ use super::{
     Display, Sources, Targets,
 };
 use exact_core_engine::drag::{DropReceiver, FileDrag};
+mod promised;
+pub use promised::{promised, Promised};
 use std::{
     collections::HashMap,
     fs::File,
@@ -30,6 +32,18 @@ pub enum Names {
     None,
     Reading,
     Files(Vec<(PathBuf, String)>),
+    /// Files without a path. Their source gives the bytes at the drop.
+    Promised(Vec<Promised>),
+}
+
+impl Names {
+    fn list(&self) -> Option<Vec<&str>> {
+        match self {
+            Names::None | Names::Reading => None,
+            Names::Files(files) => Some(files.iter().map(|(_, name)| name.as_str()).collect()),
+            Names::Promised(files) => Some(files.iter().map(|file| file.name.as_str()).collect()),
+        }
+    }
 }
 
 impl Offer {
@@ -257,7 +271,7 @@ impl Hover {
 /// What a target takes of an offer: all of its files, or else its text and its link.
 fn kind(offer: &Offer, names: &Names, accepted: &str) -> Option<&'static str> {
     let tokens = || accepted.split(',').map(str::trim);
-    if let Names::Files(files) = names {
+    if let Some(files) = names.list() {
         let any = |token: &&str| {
             let all = ["files", "*/*", "x-exact/file"];
             all.iter().any(|name| token.eq_ignore_ascii_case(name))
@@ -267,7 +281,7 @@ fn kind(offer: &Offer, names: &Names, accepted: &str) -> Option<&'static str> {
             .collect();
         let fits = || {
             let matches = filter::matcher(&filters.join(","));
-            files.iter().all(|(_, name)| matches(name))
+            files.iter().all(|name| matches(name))
         };
         if filters.iter().any(any) || !filters.is_empty() && fits() {
             return Some(FILES);

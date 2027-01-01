@@ -2,12 +2,13 @@
 #![cfg(feature = "standard")]
 mod support;
 use exact_windows::{
-    drops::{names, Data, Drops, Names, Offer, Opened},
+    drops::{names, promised, Data, Drops, Names, Offer, Opened, Promised},
     files::Files,
     Display, Input, Targets,
 };
 use exact_windows_app::Standard;
 use std::{
+    io::Read,
     path::{Path, PathBuf},
     sync::{mpsc, Arc},
     time::Duration,
@@ -560,4 +561,159 @@ fn a_page_without_a_drop_target_does_not_wake_for_a_drag() {
     let page = open("component App:\n  view:\n    text \"Offline\"\n");
     let offer = Offer::new(Names::None, true, false);
     assert!(!page.targets().drag_over(&offer, (10, 10)));
+}
+
+/// A `FILEDESCRIPTORW` with a name, a size and the attributes of a file.
+fn described(name: &str, size: Option<u64>, attributes: u32) -> Vec<u8> {
+    let mut bytes = vec![0; 592];
+    let flags = 0x4 | if size.is_some() { 0x40 } else { 0 };
+    let size = size.unwrap_or(0);
+    let fields = [
+        (0, flags),
+        (36, attributes),
+        (64, (size >> 32) as u32),
+        (68, size as u32),
+    ];
+    for (at, value) in fields {
+        bytes[at..at + 4].copy_from_slice(&value.to_ne_bytes());
+    }
+    for (at, unit) in (72..).step_by(2).zip(name.encode_utf16()) {
+        bytes[at..at + 2].copy_from_slice(&unit.to_ne_bytes());
+    }
+    bytes
+}
+
+fn group(files: &[Vec<u8>]) -> Vec<u8> {
+    let count = (files.len() as u32).to_ne_bytes();
+    [&count[..], &files.concat()].concat()
+}
+
+fn no_contents(_: usize, _: &Promised) -> std::io::Result<std::io::Empty> {
+    panic!("nothing may be read")
+}
+
+#[test]
+fn two_files_without_a_path_drop_as_files_with_one() {
+    let bytes = [b"\x89PNG attachment".to_vec(), vec![7; 300_000]];
+    let mut stand = Stand::new(PAGE);
+    let mut seen = 0;
+    let at = place(&stand.page, "pictures");
+    // The first source keeps a folder in its name, and the second does not know the size.
+    let files = [
+        described(r"C:\Mail\one.png", Some(bytes[0].len() as u64), 0x80),
+        described("TWO.JPG", None, 0x80),
+    ];
+    stand.carry(promised(&group(&files), false), false, false);
+    assert!(stand.offer.has_promises());
+    assert_eq!(stand.hold(at), Some("Files"));
+    assert_eq!(stand.log(&mut seen), "around enter Files over");
+
+    let mut received = stand
+        .offer
+        .receive(|index, _| Ok(&bytes[index][..]))
+        .unwrap();
+    for ((file, _), bytes) in received.iter_mut().zip(&bytes) {
+        let mut copy = Vec::new();
+        std::io::Seek::rewind(file).unwrap();
+        file.read_to_end(&mut copy).unwrap();
+        assert!(copy == *bytes);
+        std::io::Seek::rewind(file).unwrap();
+    }
+    let (tx, opened) = mpsc::channel();
+    tx.send(Ok(received)).unwrap();
+    stand.let_go(at, Some(opened), None, None);
+    stand.turn();
+    stand.woken.recv_timeout(Duration::from_secs(20)).unwrap();
+    assert_eq!(stand.turn(), None);
+    assert_eq!(
+        stand.log(&mut seen),
+        "away pictures one.png:image/png:15+TWO.JPG:image/jpeg:300000"
+    );
+    for path in text(&stand.page, "paths").split('|') {
+        assert!(path.starts_with("app:/tmp/picked/"), "{path}");
+    }
+}
+
+#[test]
+fn a_file_without_a_path_is_refused_by_name_when_it_is_too_large() {
+    let offer = |files: &[Vec<u8>]| Offer::new(promised(&group(files), false), false, false);
+    let limit = 512 << 20;
+    let both = [
+        described("a.png", Some(1), 0),
+        described("film.png", Some(limit), 0),
+    ];
+    let why = offer(&both).receive(no_contents).unwrap_err();
+    assert!(
+        why.contains("“film.png”") && why.contains("512 MiB"),
+        "{why}"
+    );
+    // A source can say less than it sends.
+    let small = offer(&[described("film.png", Some(1), 0)]);
+    let why = small.receive(|_, _| Ok(std::io::repeat(1))).unwrap_err();
+    assert!(
+        why.contains("“film.png”") && why.contains("512 MiB"),
+        "{why}"
+    );
+    let why = small
+        .receive(|_, _| Err::<std::io::Empty, _>(std::io::Error::other("It is a storage.")))
+        .unwrap_err();
+    assert_eq!(why, "“film.png”: It is a storage.");
+}
+
+#[test]
+fn only_files_with_a_usable_name_are_promised() {
+    let named = |name: &str| match promised(&group(&[described(name, None, 0)]), false) {
+        Names::Promised(files) => Some(files[0].name.clone()),
+        _ => None,
+    };
+    assert_eq!(named("../../up/a.txt").as_deref(), Some("a.txt"));
+    assert_eq!(named(".env").as_deref(), Some(".env"));
+    let long = "n".repeat(255);
+    assert_eq!(named(&long).as_deref(), Some(long.as_str()));
+    for bad in [
+        "",
+        "folder\\",
+        "..",
+        "a.txt.",
+        "a.txt ",
+        "a.txt:stream",
+        "NUL",
+        "com1.txt",
+        "lpt².csv",
+        "a\tb",
+        &"n".repeat(256),
+        &"n".repeat(260),
+    ] {
+        assert_eq!(named(bad), None, "{bad:?}");
+    }
+    let good = described("a.txt", None, 0);
+    let list = |files: &[Vec<u8>]| promised(&group(files), false);
+    assert_eq!(
+        list(&[good.clone(), described("aux.txt", None, 0)]),
+        Names::None
+    );
+    assert_eq!(
+        list(&[good.clone(), described("folder", None, 0x10)]),
+        Names::None
+    );
+    assert!(matches!(list(&vec![good.clone(); 64]), Names::Promised(files) if files.len() == 64));
+    assert_eq!(list(&vec![good.clone(); 65]), Names::None, "too many");
+    assert_eq!(list(&[]), Names::None);
+    let mut short = group(&[good.clone(), good]);
+    short.truncate(short.len() - 1);
+    assert_eq!(
+        promised(&short, false),
+        Names::None,
+        "fewer files than it says"
+    );
+    assert_eq!(promised(&[1, 0], false), Names::None);
+}
+
+#[test]
+fn a_link_from_a_browser_is_not_a_file() {
+    let shortcut = group(&[described("Example.URL", Some(40), 0)]);
+    assert_eq!(promised(&shortcut, true), Names::None);
+    assert!(matches!(promised(&shortcut, false), Names::Promised(_)));
+    let picture = group(&[described("photo.png", Some(40), 0)]);
+    assert!(matches!(promised(&picture, true), Names::Promised(_)));
 }

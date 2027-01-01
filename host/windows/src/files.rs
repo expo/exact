@@ -16,7 +16,7 @@ use std::{
 
 pub(crate) mod filter;
 
-const MAX_BYTES: u64 = 512 << 20;
+pub(crate) const MAX_BYTES: u64 = 512 << 20;
 
 /// The most files of one selection or one drop.
 pub(crate) const MAX_BATCH: usize = 64;
@@ -337,6 +337,22 @@ fn open(path: PathBuf) -> io::Result<File> {
     super::open_selection(&path)
 }
 
+/// Append at most `room` bytes, or return `None`.
+fn fill(from: impl Read, copy: &mut File, room: u64) -> io::Result<Option<u64>> {
+    let size = io::copy(&mut from.take(room + 1), copy)?;
+    Ok((size <= room).then_some(size))
+}
+
+/// Keep the bytes of a file that has no path, until [`copy`] has read them. The system deletes the
+/// file when its handle closes. `None` stands for more than `room` bytes.
+#[cfg(feature = "drops")]
+pub(crate) fn hold(from: impl Read, room: u64) -> io::Result<Option<(File, u64)>> {
+    let mut file = tempfile::tempfile()?;
+    let size = fill(from, &mut file, room)?;
+    file.rewind()?;
+    Ok(size.map(|size| (file, size)))
+}
+
 /// Append a file of at most `room` bytes.
 fn append(file: File, copy: &mut File, room: u64) -> io::Result<u64> {
     let large = || {
@@ -355,11 +371,7 @@ fn append(file: File, copy: &mut File, room: u64) -> io::Result<u64> {
     if metadata.len() > room {
         return Err(large());
     }
-    let size = io::copy(&mut file.take(room + 1), copy)?;
-    if size > room {
-        return Err(large());
-    }
-    Ok(size)
+    fill(file, copy, room)?.ok_or_else(large)
 }
 
 /// One unnamed file per selection. The page can name each slice only by its opaque path.
