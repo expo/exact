@@ -1,5 +1,17 @@
 use exact_windows::Program;
 
+/// A plan compiled for Windows alone, which takes values that other hosts refuse.
+fn for_windows(source: &str) -> exact_plan::Plan {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("app.contract");
+    std::fs::write(&path, source).unwrap();
+    match contract::compile_path_ported_for_target(&path, "windows") {
+        Ok(contract::PortCompiled::Ordinary(plan, _)) => plan,
+        Ok(_) => panic!("the app has no collection"),
+        Err(errors) => panic!("{}", contract::format_compile_errors(&errors)),
+    }
+}
+
 const BLOCKS: &str = r##"component App:
   view:
     column(testId="base", width=360, height=48, position="relative", overflow="hidden", background-color="#ffffff", border-radius=0):
@@ -155,6 +167,141 @@ mod native {
                 .unwrap();
             // The stroke should span at least 32 of the word's 53 logical pixels.
             assert!(stroke >= dpi as usize / 3, "{stroke} pixels at {dpi} DPI");
+        }
+    }
+
+    /// The top and height of each band of rows that a channel leads in.
+    #[cfg(feature = "forms")]
+    fn bands(frame: &Frame, lead: usize) -> Vec<[i32; 2]> {
+        let mut bands: Vec<[i32; 2]> = Vec::new();
+        for (y, row) in (0..).zip(frame.pixels.chunks_exact(frame.width as usize)) {
+            let leads = |p: &&u32| {
+                let p = p.to_le_bytes();
+                let mut others = (0..3).filter(|&i| i != lead);
+                others.all(|i| p[lead] > p[i].saturating_add(60))
+            };
+            if row.iter().filter(leads).count() < 6 {
+                continue;
+            }
+            match bands.last_mut() {
+                Some([top, height]) if *top + *height == y => *height += 1,
+                _ => bands.push([y, 1]),
+            }
+        }
+        bands
+    }
+
+    /// Chrome draws the line in the same rows.
+    #[cfg(feature = "forms")]
+    #[test]
+    fn seeded_an_underline_keeps_its_distance_and_each_line_its_colour() {
+        let shown = |text: &str, style: &str, dpi: u32| {
+            let source = format!(
+                r##"component App:
+  view:
+    column width=200 height=160 background-color="#ffffff" color="#ff0000" font-size=20 line-height="40px":
+{}
+"##,
+                text.replace("{}", style)
+            );
+            let frame = render_at(&source, (200 * dpi / 96, 160 * dpi / 96), dpi);
+            [1, 2].map(|lead| bands(&frame, lead))
+        };
+        for (text, lines) in [
+            ("      text \"HHHHH\" {}", 1),
+            ("      text \"HHHHH HHHHH\" width=100 {}", 2),
+            (
+                "      text \"םםםםם םםםםם\" width=80 direction=\"rtl\" {}",
+                2,
+            ),
+            (
+                "      text:\n        text \"HHH \"\n        text \"HHHHH\" {}",
+                1,
+            ),
+        ] {
+            for dpi in [96, 192] {
+                let [_, letters] = shown(text, "", dpi);
+                assert_eq!(letters.len(), lines, "{text}");
+                for (offset, points) in [("0", 0), ("4px", 4), ("10%", 2), ("-25px", -25)] {
+                    let style = format!(
+                        "text-decoration=\"underline #00ff00\" text-underline-offset=\"{offset}\""
+                    );
+                    let [under, _] = shown(text, &style, dpi);
+                    let tops: Vec<_> = under.iter().map(|band| band[0]).collect();
+                    let move_by = points * dpi as i32 / 96;
+                    let wanted = letters.iter().map(|[top, height]| top + height + move_by);
+                    assert_eq!(
+                        tops,
+                        wanted.collect::<Vec<_>>(),
+                        "{offset} at {dpi}: {text}"
+                    );
+                }
+                let style = "text-decoration=\"line-through #00ff00\"";
+                let [through, _] = shown(text, style, dpi);
+                assert_eq!(through.len(), lines, "{text}");
+                for ([top, _], [letters, height]) in through.iter().zip(&letters) {
+                    assert!((letters + 1..letters + height).contains(top), "{text}");
+                }
+            }
+        }
+    }
+
+    /// The first and last column of the pixels that green leads in.
+    #[cfg(feature = "forms")]
+    fn greens(frame: &Frame) -> [usize; 2] {
+        let found = frame.pixels.iter().enumerate().filter(|(_, p)| {
+            let [b, g, r, _] = p.to_le_bytes();
+            g > b.max(r).saturating_add(60)
+        });
+        let columns = found.map(|(i, _)| i % frame.width as usize);
+        columns.fold([usize::MAX, 0], |[a, b], x| [a.min(x), b.max(x)])
+    }
+
+    #[cfg(feature = "forms")]
+    #[test]
+    fn seeded_the_underline_of_a_balanced_text_reaches_its_end_at_every_alignment() {
+        let shown = |align: &str| {
+            let source = format!(
+                r##"component App:
+  view:
+    column width=300 height=160 background-color="#ffffff" color="#ff0000" font-size=20 line-height="40px":
+      text "HHHH HHHH HHHH HHHH" width=240 text-wrap="balance" {align} text-decoration="underline #00ff00" text-underline-offset="6px"
+"##
+            );
+            let [left, right] = greens(&render_at(&source, (300, 160), 96));
+            (right - left, right)
+        };
+        let (width, _) = shown("text-align=\"left\"");
+        for align in ["text-align=\"right\"", "direction=\"rtl\""] {
+            let (found, right) = shown(align);
+            assert!(found + 1 >= width, "{align}: {found} {width}");
+            assert!(right >= 238, "{align}: {right}");
+        }
+        assert!(shown("text-align=\"center\"").0 + 1 >= width);
+    }
+
+    #[cfg(feature = "forms")]
+    #[test]
+    fn seeded_a_line_takes_neither_the_lines_of_other_runs_nor_those_of_another_kind() {
+        let shown = |first: &str, second: &str| {
+            let source = format!(
+                r##"component App:
+  view:
+    column width=300 height=80 background-color="#ffffff" color="#ff0000" font-size=20 line-height="40px":
+      text:
+        text "HHHHH" {first}
+        text "HHHHH" {second}
+"##
+            );
+            render_at(&source, (300, 80), 96)
+        };
+        let strike = "text-decoration=\"line-through #00ff00\"";
+        let alone = shown("", strike);
+        assert_eq!(bands(&alone, 1).len(), 1);
+        for other in ["underline", "line-through", "underline line-through"] {
+            let beside = shown(&format!("text-decoration=\"{other}\""), strike);
+            assert_eq!(bands(&beside, 1), bands(&alone, 1), "{other}");
+            assert_eq!(greens(&beside), greens(&alone), "{other}");
         }
     }
 
@@ -837,6 +984,56 @@ mod native {
         assert!(first_ink(47) > first_ink(0) + 5);
     }
 
+    /// Chromium places both hints this way at every size here, with and without a line height.
+    #[cfg(feature = "forms")]
+    #[test]
+    fn a_hint_with_its_own_size_sits_where_chromium_draws_it() {
+        use display::paint::{paint_native, Surface};
+        use exact_windows::{Host, Labels};
+
+        let mut labels = Labels::new().unwrap();
+        // The rows of the ink of "HH": the first, and the one after the last.
+        let mut ink = |tag: &str, line: &str, size: u8, hint: u8, value: &str| {
+            let source = format!(
+                r##"component App:
+  view:
+    {tag} value="{value}" placeholder="HH" aria-label="Words" font-size={size}{line} color="#000000" background-color="#ffffff" border="0px solid #ffffff" padding=0 width=220 height=48:
+      ::placeholder:
+        color="#000000"
+        font-size={hint}
+"##
+            );
+            let plan = super::for_windows(&source);
+            let host: Host = Host::boot(plan, "/", (), Default::default(), (220, 48)).unwrap();
+            let frame = paint_native(&host.view(), Surface::default(), &mut labels).frame;
+            labels.check().unwrap();
+            let dark = |y: &i32| (0..220).any(|x| frame.pixel(x, *y).unwrap() & 255 < 128);
+            let rows: Vec<_> = (0..48).filter(dark).collect();
+            [rows[0], rows[rows.len() - 1] + 1]
+        };
+        let near = |a: i32, b: i32| (a - b).abs() <= 1;
+        for line in ["", " line-height=\"24px\""] {
+            for size in [16, 22] {
+                for hint in [12, 28] {
+                    let shown = ink("input", line, size, hint, "");
+                    let typed = ink("input", line, size, hint, "HH");
+                    assert!(
+                        near(shown[1], typed[1]),
+                        "{line} {size} {hint}: {shown:?} {typed:?}"
+                    );
+                    let cap = if hint == 12 { 9 } else { 20 };
+                    assert!(near(shown[1] - shown[0], cap), "{size} {hint}: {shown:?}");
+                    let shown = ink("textarea", line, size, hint, "");
+                    let typed = ink("textarea", line, hint, hint, "HH");
+                    assert!(
+                        near(shown[0], typed[0]) && near(shown[1], typed[1]),
+                        "textarea {line} {size} {hint}: {shown:?} {typed:?}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn seeded_native_ink_preserves_coverage_over_a_backdrop() {
         use display::paint::{paint_native, Surface};
@@ -1071,6 +1268,58 @@ fn seeded_hidden_text_clips_its_own_ink() {
         .host
         .stage_native(Vec::new(), &mut capture, |_| Default::default());
     assert_eq!(capture.0, [(150, 150), (150, 240)]);
+}
+
+#[cfg(feature = "forms")]
+#[test]
+fn only_the_hint_of_an_empty_field_has_its_own_size() {
+    use display::{
+        frame::Frame,
+        paint::{paint_native, Label, Native, Quad, Surface, View},
+    };
+    #[derive(Default)]
+    struct Sizes(Vec<(String, Option<u8>)>);
+    impl Native for Sizes {
+        fn label(
+            &mut self,
+            view: &View<'_>,
+            _: &mut Frame,
+            label: Label<'_>,
+            _: &mut Option<&mut Vec<Quad>>,
+        ) -> bool {
+            self.0.push((
+                label.text.into(),
+                label.hint_size(view, view.companion.node(label.id).unwrap()),
+            ));
+            true
+        }
+    }
+    for tag in ["input", "textarea"] {
+        let plan = for_windows(&format!(
+            r#"component App:
+  state words = ""
+  action type(value: string):
+    words = value
+  view:
+    {tag} value=words input=type placeholder="Hint" aria-label="Words" testId="words" font-size=22 width=200 height=48:
+      ::placeholder:
+        font-size=12
+"#
+        ));
+        let mut host: exact_windows::Host =
+            exact_windows::Host::boot(plan, "/", (), Default::default(), (200, 48)).unwrap();
+        let words = host.find("words").unwrap();
+        for (value, shown) in [
+            ("", ("Hint", Some(12))),
+            ("a", ("a", None)),
+            ("", ("Hint", Some(12))),
+        ] {
+            host.enter(words, value.into()).unwrap();
+            let mut sizes = Sizes::default();
+            paint_native(&host.view(), Surface::default(), &mut sizes);
+            assert_eq!(sizes.0, [(shown.0.to_owned(), shown.1)], "{tag}");
+        }
+    }
 }
 
 const SEGMENTS: &str = r##"component App:

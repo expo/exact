@@ -57,6 +57,7 @@ Building most apps copies one of these programs and compiles nothing in C++ or R
 - An app that uses a native module, such as one that [calls Win32](#call-win32) or pastes a picture with [`readImage`](../../../@main/modules/PACKAGES.md#paste-a-picture).
 - An app with a [GPU canvas](../../../@main/contract/reference/docs/recipes/gpu-module.md), which also needs the `spirv-val` tool that its recipe names.
 - An app that [keeps pictures between launches](#keep-pictures-that-need-a-token) with `pictureCache` and also has code of its own, a declared stream, an `iframe` or a video.
+- An app that declares [`refresh` or `refreshing`](../interactions.md#pull-to-refresh) on a `scroll` or `list`.
 - An app that [plays short sounds](#play-short-sounds) and also has code of its own, a declared stream, an `iframe` or a video.
 - An app that sets `"renderer": "uniform"` in `app.json` to [draw with Exact's renderer](../../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer).
 
@@ -80,7 +81,7 @@ The build writes a folder, `target/exact-windows/build/<app.name>/`, with the ap
 
 Add `--release` to also write a zip of the folder. The build checks the program and its native libraries for Visual C++ runtime DLLs that the app would need on another computer. If it names an installed `exact-windows-*` program, [reinstall that program](#install-the-tools) with the static runtime flag. The program is not signed, so Windows can warn people who download it. There is no installer or automatic update yet.
 
-For an app with a Rust surface, live Rust queries, a native module, declared sounds or the uniform renderer, give `--out` an unused file name ending in `.exe` to share just the program. For example, from the meter app’s folder run
+For an app with a Rust surface, live Rust queries, a native module, declared sounds, pull to refresh or the uniform renderer, give `--out` an unused file name ending in `.exe` to share just the program. For example, from the meter app’s folder run
 
 ```powershell
 exact build windows --release --out Meter.exe
@@ -270,9 +271,28 @@ component App:
       text (open ? "Details are open" : "Details are closed") testId="state"
 ```
 
-A second call with another `source` moves the open panel there. Without a `source` or a `position-anchor`, the panel opens in the middle of the window. `togglePopover` opens a closed panel and closes an open one. These commands also open a menu with `role="menu"`, but not the menu of an icon in the notification area.
+A second call with another `source` moves the open panel there. To point at a part of the source, such as a word in a picture, add [`sourceRect`](../interactions.md#popovers). Without a `source` or a `position-anchor`, the panel opens in the middle of the window. `togglePopover` opens a closed panel and closes an open one. These commands also open a menu with `role="menu"`, but not the menu of an icon in the notification area.
 
-`toggle` runs when the panel opens and when it closes, also after Escape or a press outside. It does not run when the panel moves. iOS and Android refuse `toggle` on a popover, and Windows refuses it on a `dialog`. If focus is inside the panel when it closes, it returns to what had it before the panel opened.
+`toggle` runs when the panel opens and when it closes, also after Escape or a press outside. It does not run when the panel moves. iOS and Android refuse `toggle` on a popover. If focus is inside the panel when it closes, it returns to what had it before the panel opened.
+
+**Hear that a dialog opened.** A `dialog` runs `close` when it closes. Add `popover` and it also runs `toggle`, whether `showModal` or `showPopover` opens it. When a modal dialog closes, `close` runs first. If one action opens the dialog and closes it again, `toggle` does not run.
+
+```contract
+component App:
+  state state = "Closed"
+  action ask:
+    showModal("rename")
+  action done:
+    close("rename")
+  action changed(e: ToggleEvent):
+    state = (e.newState == "open" ? "Open" : "Closed")
+  view:
+    column gap=12:
+      button "Rename" press=ask
+      dialog id="rename" popover="auto" aria-label="Rename" toggle=changed:
+        button "Done" press=done
+      text state
+```
 
 ## Add a menu bar
 
@@ -717,8 +737,8 @@ $to.Dispose(); $copy.Dispose()
 | Area | Runs | Refused by the check |
 | --- | --- | --- |
 | Text | Headings, paragraphs with mixed styles, inline links, `press` and `hover`, lists, `sans-serif`, `serif` and `monospace`, [bundled fonts](../styles.md#bundled-fonts), spacing, underline, line limits, [`truncationchange`](../styles.md#offer-the-full-text-when-a-label-is-cut) and `text-transform` | A `font-family` that starts with a font the app does not bundle |
-| Layout | Columns, rows, grids, `scroll`, long lists with `reachstart` and `reachend`, sticky headers, scroll snapping with [`scroll-snap-stop`](../interactions.md#rest-on-a-card-or-a-page), and the events [`scroll`, `scrollend`](../interactions.md#scrolling) and [`scrollsnapchange`](../interactions.md#know-which-card-a-scroll-rests-on) | A scrolling `overflow` that changes with state |
-| Fields | Text, search, email, telephone, URL, number and password fields and `textarea` with optional `rows`, [`markup="markdown"` and a formatting toolbar](../controls.md#show-a-long-value-on-several-lines), and [`paste`](../contract-grammar.md#clipboard) with plain and formatted text | `field-sizing="content"` in a `textarea`, `markup` on `text`, and date and time inputs |
+| Layout | Columns, rows, grids, `scroll`, long lists with `reachstart` and `reachend`, sticky headers, scroll snapping with [`scroll-snap-stop`](../interactions.md#rest-on-a-card-or-a-page), and the events [`scroll`, `scrollend`](../interactions.md#scrolling), [`scrollsnapchange`](../interactions.md#know-which-card-a-scroll-rests-on) and [`refresh`](../interactions.md#pull-to-refresh), which F5 sends too | A scrolling `overflow` that changes with state |
+| Fields | Text, search, email, telephone, URL, number and password fields and `textarea` with optional `rows`, [a hint with its own colour and size](../styles.md#parts), [`markup="markdown"` and a formatting toolbar](../controls.md#show-a-long-value-on-several-lines), and [`paste`](../contract-grammar.md#clipboard) with plain and formatted text | `field-sizing="content"` in a `textarea`, `markup` on `text`, and date and time inputs |
 | Files | `input type="file"` with `accept`, `multiple` and `webkitdirectory`, and [`showPicker`](../controls.md#which-control-each-host-draws) with the `id` of a file input, a `color` input or a `select` | `showPicker` with the `id` of a `color` input or a `select` with a literal `display="none"` |
 | Controls | Buttons, checkboxes, radio buttons, switches, sliders, `select`, `input type="color"`, progress bars, and `details` with a `summary`, `open` and `toggle` | `details` missing `open` or `toggle` |
 | Pointer | `press` (use `stopPropagation()` to keep a press or key from reaching an enclosing control), [`hover` with a boolean and an optional `PointerEvent` or `HoverEvent`](../interactions.md#place-a-card-beside-the-hovered-element), and [`pointerdown`, `pointermove`, `pointerup` and `pointercancel`](../interactions.md#track-one-hold) from the mouse, [`contextmenu`](../interactions.md#open-a-menu-at-the-pointer), and [`pan`, `panrelease` and `pancancel`](../interactions.md#drag-a-divider) with a literal `touch-action` | `wheel`, `gesture`, `-exact-pan-start`, `dblclick`, `longpress` and the swipes |
@@ -726,7 +746,7 @@ $to.Dispose(); $copy.Dispose()
 | Video | [MP4 and HLS](#play-part-of-a-video), posters, playback of a part or a list of cuts, loops, `fastSeek`, and the events `play`, `playing`, `pause`, `seeked`, `ended`, `error`, `timeupdate`, `durationchange` and `ratechange` | Built-in controls and a separate `audio` element |
 | Documents | [`iframe`](#show-an-html-document) with an HTML file of the app, a `data:text/html` source or a [web page](#show-a-web-page), `reload`, `navigate`, `traverseHistory`, `stopLoading`, the [events of a web page](../contract-grammar.md#frames-and-canvases), and [messages](#exchange-messages-with-a-document) between a document's scripts and the app | The events of a web page on a document of the app, except `navigate` with `sandbox=""` |
 | Motion | `translate`, `rotate`, [`scale`](../motion.md#animate-a-change-with-transition), a 2D `transform` list and `transform-origin`. [`transition` and `keyframes`](#move-an-awning) play these transforms, `visibility`, `opacity` and `background-color`, also on exit. | Transitions and `keyframes` of other properties, `-exact-layout-transition`, `sharedElement`, 3D transforms, and `box-shadow`, `text-shadow` and `filter` without the [uniform renderer](#before-you-ship) |
-| Dialogs | `dialog`, alerts, `showModal(id)`, `close(id)`, [hints](#show-a-hint), [panels, menus and submenus](#open-a-menu-from-a-button) from a button or with `showPopover`, `togglePopover` and `hidePopover`, their `toggle`, and menus of [icons](#put-an-icon-in-the-notification-area) | Submenus of an icon, fields, pictures and links inside a system menu, and `sourceRect`, `selectionStart` and `selectionEnd` in `showPopover` |
+| Dialogs | `dialog`, alerts, `showModal(id)`, `close(id)`, [hints](#show-a-hint), [panels, menus and submenus](#open-a-menu-from-a-button) from a button or with `showPopover`, `togglePopover` and `hidePopover`, their `toggle`, and menus of [icons](#put-an-icon-in-the-notification-area) | Submenus of an icon, fields, pictures and links inside a system menu, and `selectionStart` and `selectionEnd` in `showPopover` |
 | Commands | `copyText`, `openURL`, `saveFile` with text, [`showFile`](../../../@main/modules/BUILTINS.md#show-a-file) from a press, `setScheme`, [`setMode`](../forma.md#app-modes), [`setDial`](../forma.md#let-a-person-change-a-dial), [`setLocale`](../contract.md#translated-text), [`setSelectionRange` and `setRangeText`](../contract-grammar.md#focus-and-selection), `motion(id, then=action)`, `motion(transition="none")`, `focus`, `blur`, `scrollIntoView` with an `id` or with [the key of a row](../pitfalls.md#scrolling-to-a-row-does-nothing), `scrollBy`, `close()`, `hideWindow()`, `exitFullscreen()` and [`requestFullscreen()`](../windows.md#show-the-window-full-screen) for the window | `then=` in `scrollIntoView`, `setSelectionRange` with `then=` and `openWindow` |
 | Facts | `exactTime()`, `exactViewport()`, `exactPage()` (whose `platform` is `"windows"`), `exactFrames()` (`updates` and `late` are both `0`), `exactGeometry()` for `scroll.visibleKeys` alone, and `exactSurface()` in an app with a Rust `canvas` | `exactDelivery()`, `exactCanvasPerformance()`, `exactSurface()` without a Rust `canvas`, other `exactGeometry()` fields, and `prefersReducedResourceUsage` in `exactViewport()` |
 | Keys | [`keydown`](../interactions.md#keyboard), `aria-keyshortcuts`, [`tabindex`](../accessibility.md#focus), and the arrows in [toolbars and grids](../controls.md#toolbars-and-grids) | `keyup`, `keycapture` |

@@ -462,7 +462,7 @@ On the web, the colours and lines need a browser with the [CSS Custom Highlight 
 
 In a Windows contrast theme, the system supplies the text and background colours. Italics, weight and lines still apply.
 
-Android, Linux and Windows refuse `decorations` on a `text`. On Linux, an app with server regions or a game refuses them too, and so does one with `openWindow()` beside native modules or the clipboard. A Linux app with live activities or signed updates needs [a presenter that paints them](platforms/linux.md#decorations-beside-updates-or-activities). A Markdown editor and a `text` or field with `atoms` have paint of their own, so they refuse it everywhere.
+Android, Linux and Windows refuse `decorations` on a `text`. On Linux, an app with server regions or a game refuses them too. A Linux app with live activities or signed updates needs [a presenter that paints them](platforms/linux.md#decorations-beside-updates-or-activities). A Markdown editor and a `text` or field with `atoms` have paint of their own, so they refuse it everywhere.
 
 A Linux app that posts reminders can use `decorations` on a field. This one needs `"packages": ["@exact/notifications"]` and the grant `notifications.deliver` in `app.json`:
 
@@ -548,9 +548,9 @@ component App:
       text "Ask @\"Kim Lee\", then @ada." markup="markdown" atoms="mention" atomFaces=faces
 ```
 
-Copy the pill in this field on iOS, macOS or the web. Pasting into a plain text editor gives `Ada`. Pasting into another field with `atoms` gives `@ada` when the clipboard keeps the source. The receiving field uses its own faces, so it needs a face for `@ada` to show the pill. Cut and drag carry the same two forms. When the selection includes a pill, a web field also supplies HTML with the visible labels.
+Copy the pill in this field on iOS, macOS, Android or the web. Pasting into a plain text editor gives `Ada`. Pasting into another field with `atoms` gives `@ada` when the clipboard keeps the source. The receiving field uses its own faces, so it needs a face for `@ada` to show the pill. Cut and drag carry the same two forms. When the selection includes a pill, a web field also supplies HTML with the visible labels.
 
-Copying a link pill such as `[Sam](who:1)` from a Markdown `textarea` or a `text` with `user-select="text"` gives `Sam` as plain text. A web `text` copies only the displayed words. On Android, both a `text` and a `textarea` copy the source as plain text.
+Copying a link pill such as `[Sam](who:1)` from a Markdown `textarea` or a `text` with `user-select="text"` gives `Sam` as plain text. A web `text` copies only the displayed words. On Android, Share sends the visible words. Use Paste in a field with `atoms` to restore the source, or Paste as plain text to insert the label.
 
 With `markup="markdown"`, the same mention in `**hi @ada there**` takes the bold style. Inside a code span or a link label, `@ada` stays text. A link can itself be a pill when its address matches a declared `link` kind.
 
@@ -1882,7 +1882,7 @@ Linux refuses the `::slider-track` in this example. Android draws the track 6 px
 
 | Part | Element | Rows | Hosts |
 | --- | --- | --- | --- |
-| `::placeholder` | `input`, `textarea` | `color`, `font-size` | Colour on all six, size on the web, fixed sizes on iOS, macOS, Linux and Android fields without content sizing |
+| `::placeholder` | `input`, `textarea` | `color`, `font-size` | Colour on all six, size on the web, fixed sizes on iOS, macOS, Linux, Windows and Android fields without content sizing |
 | `::selection` | A field, `text`, or a container | `color`, `background-color` | Web, iOS, macOS, Android (Android draws the selection of a `text` in the platform's color) |
 | `::backdrop` | `dialog` | `background-color`, `backdrop-filter` | Web, iOS painted panels, macOS panel previews, Android, Windows and Linux (colour only on Linux) |
 | `::slider-track` | A range `input` | `height`, `background-color` | Web, iOS, macOS, Android |
@@ -2165,7 +2165,7 @@ These events end a drag that resizes or moves an element:
 | `scrolldragend` | `scroll`, `list` | | `ScrollDragEvent` | Standalone iOS, Android, macOS. `exact check web` warns and the web build omits the handler. See [when it runs](interactions.md#hold-new-rows-while-a-finger-drags-a-list). |
 | `scrollsnapchange` | `scroll`, `list` | | `SnapEvent` | Web, standalone iOS, macOS, Android, Windows. See [when it runs](interactions.md#know-which-card-a-scroll-rests-on). |
 | `reachstart`, `reachend` | A virtualized `list` with one `for` | | | All five, Windows |
-| `refresh` | `scroll`, `list` | | | Web, iOS, macOS, Android. Linux accepts it without effect, so [use a button](interactions.md#pull-to-refresh) there. |
+| `refresh` | `scroll`, `list` | | | All five, Windows. See [how each one pulls](interactions.md#pull-to-refresh). |
 | `resize` | Any element | `width: number`, `height: number` | `DOMRectReadOnly` | Web, macOS, Linux, Android, and iOS without a `canvas` drawer or `worlds`. The web reports the border box and refuses the record. The other hosts report the content box, without padding and border. For the start and end of a window drag on iPad and Mac, read [`windowResize()`](windows.md#window-size-and-relaunch). |
 | `truncationchange` | `text`, `p` | `truncated: bool` | | Web, macOS, standalone iOS without a collection, a `canvas` drawer or `worlds`, Android, Linux, Windows. See [when it runs](styles.md#offer-the-full-text-when-a-label-is-cut). |
 | `intersect` | Any element | | `IntersectionObserverEntry` | Web, macOS, Linux, and iOS without a `canvas` drawer or `worlds`. See [when it runs](interactions.md#know-when-an-element-comes-into-view). |
@@ -3161,7 +3161,7 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 | `showModal(id)`, `close(id)` | Opens and closes a `dialog`. On iOS, `close(id)` also [ends the search](navigation.md#put-controls-beside-the-search-field) of a route's `header`. For a search field outside a `header`, or on any other host, use `blur()`. | All five, Windows |
 | `showPopover(id[, source=])`, `hidePopover(id)` | Opens and closes a popover. `source` is the ID of the element it opens beside. | Web, iOS, macOS, Windows, Linux |
 | `togglePopover(id[, source=])` | Opens a closed popover, or closes an open one. | Web, iOS, macOS, Windows, Linux |
-| `showPopover(id, source=, sourceRect=)`, `togglePopover(id, source=, sourceRect=)` | Points at a [rectangle in the source](interactions.md#popovers). Pass a `DOMRect` in points from the view's top left. | iOS, iPadOS, macOS |
+| `showPopover(id, source=, sourceRect=)`, `togglePopover(id, source=, sourceRect=)` | Points at a [rectangle in the source](interactions.md#popovers). Pass a `DOMRect` in points from the view's top left. | iOS, iPadOS, macOS, Windows |
 | `showPopover(id, source=, selectionStart=, selectionEnd=)` | Points at [words in a plain text field](interactions.md#popovers). Pass UTF-16 offsets. | iOS, iPadOS, macOS |
 | `openWindow(location[, reuse=])` | Opens a route in a window. It needs `routes`. | All five |
 | `close()` | Closes the window [that calls it](windows.md#what-each-host-does). | iOS, macOS, Android, Linux, Windows |

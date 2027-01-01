@@ -507,6 +507,21 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
 }
 
 #[test]
+fn the_colour_and_the_place_of_a_line_are_admitted_on_a_text() {
+    for body in [
+        r##"text "a" text-decoration="underline #ff0000" text-underline-offset="10%""##,
+        r##"text "a" text-decoration="line-through light-dark(#ff0000, #00ff00)""##,
+        "column text-underline-offset=\"-2px\":\n        text \"a\" text-decoration=\"underline\"",
+    ] {
+        // The plain program cannot draw them.
+        let runner = admit(&view(body), &App::default()).unwrap();
+        assert_eq!(runner, Runner::Standard, "{body}");
+    }
+    let plain = view(r#"text "a" text-decoration="underline line-through""#);
+    assert_eq!(admit(&plain, &App::default()).unwrap(), Runner::Plain);
+}
+
+#[test]
 fn seeded_text_transform_is_admitted() {
     for transform in ["none", "uppercase", "lowercase", "capitalize"] {
         for body in [
@@ -1458,6 +1473,25 @@ fn seeded_only_a_virtualized_list_follows_its_end() {
     }
     let message = refused("scroll scrollFollowEnd=true");
     assert!(message.contains("list virtualized=true"), "{message}");
+}
+
+#[test]
+fn kept_mutations_require_the_standard_runner_and_a_folder() {
+    let app = App {
+        id: "test.exact.orders".into(),
+        ..Default::default()
+    };
+    let plan = plan(
+        r#"component App:
+  mutation bought as shape number keep 5m
+  view:
+    text "Orders"
+"#,
+    );
+    assert!(keeps(&app, &plan));
+    assert_eq!(admit(&plan, &app).unwrap(), Runner::Standard);
+    assert!(!keeps(&app, &hello().1));
+    assert_eq!(admit(&hello().1, &app).unwrap(), Runner::Plain);
 }
 
 /// A program without the player cannot open an app that declares a sound.
