@@ -50,7 +50,7 @@ struct Sheet {
 
 impl Carrier for Sheet {
     #[cfg(exact_picture_cache)]
-    fn observe_pictures(&self, _: &str) {
+    fn observe_pictures(&self, _: &exact_auth_oauth::AccountSnapshot) {
         unreachable!("a token exchange has no picture sources")
     }
 

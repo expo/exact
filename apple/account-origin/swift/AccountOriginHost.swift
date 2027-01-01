@@ -109,7 +109,11 @@ final class AccountOriginTasks: NSObject, URLSessionDataDelegate, @unchecked Sen
   }
 
   func cancel(_ id: UInt64) {
-    flight.withLock { $0.tasks[id] }?.cancel()
+    #if KEPT_PICTURES
+      flight.withLock { $0.tasks.removeValue(forKey: id) }?.cancel()
+    #else
+      flight.withLock { $0.tasks[id] }?.cancel()
+    #endif
   }
 
   func close() -> [URLSessionTask] {
@@ -278,6 +282,9 @@ final class AccountOriginCarrier: @unchecked Sendable {
     for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
     if !body.isEmpty { request.httpBody = body }
     let picture = done.flatMap { entries.picture?($0) }
+    #if KEPT_PICTURES
+      let kept = picture == nil ? nil : done.flatMap { entries.keptPictures.request($0) }
+    #endif
     guard
       let task = tasks.admit(
         id, done, picture: picture,
@@ -292,22 +299,35 @@ final class AccountOriginCarrier: @unchecked Sendable {
       ? 0.7
       : 0.9
     #if KEPT_PICTURES
-      if let done, let picture, let kept = entries.keptPictures.request(done) {
-        // The delegate queue owns the borrowed request until it answers. Cancellation
-        // can already have answered it by the time this operation starts.
+      if let done, let picture, let kept {
+        // Claim the completion before borrowing done. Only a live miss hands it
+        // back to the delegate. Cancel and close can withdraw the task during decode.
         session.delegateQueue.addOperation { [tasks, entries] in
           let key = ObjectIdentifier(task)
-          guard tasks.flight.withLock({ $0.pending[key] != nil }) else { return }
-          if let hit = kept.lookup(url, decode: picture) {
-            tasks.flight.withLock {
-              $0.pending[key] = nil
-              $0.tasks[id] = nil
+          guard let pending = tasks.flight.withLock({ $0.pending.removeValue(forKey: key) }) else {
+            return
+          }
+          let live = { tasks.flight.withLock { !$0.gone && $0.tasks[id] === task } }
+          let hit = kept.lookup(url, live: live, decode: picture)
+          let current = kept.current
+          let accepted = tasks.flight.withLock { flight -> Bool? in
+            let active = current && !flight.gone && flight.tasks[id] === task
+            if active && hit == nil {
+              var pending = pending
+              pending.kept = kept
+              flight.pending[key] = pending
+              task.resume()
+              return nil
             }
-            task.cancel()
+            flight.tasks[id] = nil
+            return active
+          }
+          guard let accepted else { return }
+          task.cancel()
+          if let hit, accepted, kept.current {
             entries.answered(done, 200, Data(), hit)
           } else {
-            tasks.flight.withLock { $0.pending[key]?.kept = kept }
-            task.resume()
+            entries.answered(done, -3, Data(), Data("picture request ended".utf8))
           }
         }
         return

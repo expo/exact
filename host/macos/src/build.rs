@@ -286,6 +286,8 @@ pub fn embedded_swift_mapped(
     }
     EmbeddedSwift::check_inputs(app, plan)?;
     let config = MacosAppConfig::load(app)?;
+    reject_if!(config.picture_cache.is_some() =>
+        "Remove host.macos.pictureCache or build a standalone app. An embedded session supplies its own transport.");
     config.validate_workspace(plan)?;
     reject_if!(config.workspace.as_ref().is_some_and(|w| w.save_button.is_some()) =>
         "An embedded session owns its app calls. Remove host.macos.workspace.saveButton or build a standalone app so the Mac can track the save.");

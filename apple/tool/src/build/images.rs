@@ -103,7 +103,11 @@ impl PictureCache {
         } else {
             "URLCarrier"
         };
-        let path = if account { "entries." } else { "" };
+        let observe = if account {
+            "entries.keptPictures.observeLogin"
+        } else {
+            "keptPictures.observe"
+        };
         if !mac {
             if account {
                 *swift += include_str!("../../../transport/KeptPictures.swift");
@@ -124,7 +128,7 @@ func pictureState(_ length: UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8> {
 @_cdecl("exact_picture_observe")
 func observePictures(_ context: UnsafeMutableRawPointer, _ bytes: UnsafePointer<UInt8>, _ count: Int, _ version: UInt64, _ clear: Bool) {{
   let owner = Unmanaged<{owner}>.fromOpaque(context).takeUnretainedValue()
-  owner.{path}keptPictures.observe(Data(bytes: bytes, count: count), version: version, clear: clear)
+  owner.{observe}(Data(bytes: bytes, count: count), version: version, clear: clear)
 }}
 func keptSourcePictures() -> KeptPictures {{
   KeptPictures(sources: {sources:?}) {{ request, context, read in

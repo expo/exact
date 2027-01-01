@@ -438,10 +438,13 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
     #endif
     wire.async { [self] in
       #if KEPT_PICTURES
+        let live = { [self] in admission.withLock { self.live.contains(ticket) } }
+        guard live() else { return exact_carrier_release(raw) }
         if let kept, let decode = picture?(raw) {
           let url = carrierText { exact_carrier_url(raw, $0) }
-          if let body = kept.lookup(url, decode: decode), let address = URL(string: url) {
-            postReply { [self] in
+          if let body = kept.lookup(url, live: live, decode: decode), let address = URL(string: url)
+          {
+            postReply { [self, raw] in
               defer { exact_carrier_release(raw) }
               guard !closed, retire(ticket) else { return }
               let response = HTTPURLResponse(

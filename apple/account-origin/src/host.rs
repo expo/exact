@@ -547,11 +547,7 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
             });
         }
         #[cfg(exact_picture_cache)]
-        match door.snapshot().state {
-            AccountState::SignedIn => self.carrier.observe_pictures(&door.snapshot().account_key),
-            AccountState::SignedOut => self.carrier.observe_pictures(""),
-            _ => {}
-        }
+        self.carrier.observe_pictures(door.snapshot());
         for work in door.take_work() {
             let (inbox, carrier) = (self.inbox.clone(), self.carrier.clone());
             let capability = work.capability().clone();

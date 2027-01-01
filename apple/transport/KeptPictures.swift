@@ -34,6 +34,26 @@ public final class KeptPictures: @unchecked Sendable {
     if leaves { queue.async { [files] in files.clear() } }
   }
 
+  /// A refresh keeps the login revision. Another handle can end a login and
+  /// start a new one for the same account between pumps, even between launches.
+  func observeLogin(_ account: Data, version login: UInt64, clear signedOut: Bool) {
+    var key: Data? = account
+    if !account.isEmpty {
+      withUnsafeBytes(of: login.littleEndian) { key?.append(contentsOf: $0) }
+    } else if !signedOut {
+      // A locked or unavailable credential store suspends access until it opens.
+      key = nil
+    }
+    let leaves = lock.withLock {
+      guard id != key else { return false }
+      let changed = id?.isEmpty == false && key != nil
+      id = key
+      version += 1
+      return signedOut || changed
+    }
+    if leaves { queue.async { [files] in files.clear() } }
+  }
+
   private struct Description {
     var name = Data()
     var refresh = false
@@ -42,9 +62,11 @@ public final class KeptPictures: @unchecked Sendable {
 
   private func describe(_ raw: UnsafeMutableRawPointer) -> Description {
     var info = Description()
-    source(raw, &info) { context, bytes, count, refresh, version in
-      context!.assumingMemoryBound(to: Description.self).pointee = Description(
-        name: Data(bytes: bytes!, count: count), refresh: refresh, version: version)
+    withUnsafeMutablePointer(to: &info) { pointer in
+      source(raw, pointer) { context, bytes, count, refresh, version in
+        context!.assumingMemoryBound(to: Description.self).pointee = Description(
+          name: Data(bytes: bytes!, count: count), refresh: refresh, version: version)
+      }
     }
     return info
   }
@@ -85,7 +107,8 @@ public final class KeptPictures: @unchecked Sendable {
     }
 
     /// Both carriers call this off the presentation thread, before resuming the task.
-    func lookup(_ url: String, decode: (Data) -> Data?) -> Data? {
+    func lookup(_ url: String, live: () -> Bool = { true }, decode: (Data) -> Data?) -> Data? {
+      guard live() else { return nil }
       var hash = SHA256()
       for part in [account, source, Data(url.utf8)] {
         withUnsafeBytes(of: UInt64(part.count).littleEndian) { hash.update(bufferPointer: $0) }
@@ -95,6 +118,7 @@ public final class KeptPictures: @unchecked Sendable {
       let data: Data? = owner.queue.sync {
         guard current else { return nil }
         return owner.files.locked { folder in
+          guard live(), current else { return nil }
           let file = folder.appendingPathComponent(key)
           path = file
           if refresh {
@@ -104,7 +128,7 @@ public final class KeptPictures: @unchecked Sendable {
           return try owner.files.read(file)
         }
       }
-      guard let data, current else { return nil }
+      guard let data, live(), current else { return nil }
       return decode(data)
     }
 
@@ -124,7 +148,7 @@ public final class KeptPictures: @unchecked Sendable {
           .map { $0.trimmingCharacters(in: .whitespaces) } ?? []
       }
       guard response.statusCode == 200,
-        fields("Vary").allSatisfy({ $0 == "accept-encoding" })
+        fields("Vary").allSatisfy({ $0.isEmpty || $0 == "accept-encoding" })
       else { return false }
       for field in fields("Cache-Control") {
         let parts = field.split(separator: "=", maxSplits: 1)
@@ -132,7 +156,8 @@ public final class KeptPictures: @unchecked Sendable {
         case "no-store", "no-cache": return false
         case "max-age":
           if parts.count == 2,
-            Int(parts[1].trimmingCharacters(in: CharacterSet(charactersIn: " \t\""))) == 0
+            let age = Int(parts[1].trimmingCharacters(in: CharacterSet(charactersIn: " \t\""))),
+            age <= 0
           {
             return false
           }
@@ -152,7 +177,7 @@ private final class PictureFiles {
   private let limit = 128 << 20
   private let largest = 16 << 20
   private var indexed: URL?
-  private var modified: Date?
+  private var revision: URL?
   private var oldest: [(URL, Int)] = []
   private var size = 0
 
@@ -177,9 +202,12 @@ private final class PictureFiles {
         throw POSIXError(.EACCES)
       }
       var name: String?
+      var stamp: URL?
       for entry in try manager.contentsOfDirectory(atPath: root.path) {
         if UUID(uuidString: entry) != nil {
           name = entry
+        } else if entry.hasPrefix("index-") {
+          stamp = root.appendingPathComponent(entry)
         } else if !clearing && entry.hasPrefix("retired-") {
           try? manager.removeItem(at: root.appendingPathComponent(entry))
         }
@@ -191,15 +219,14 @@ private final class PictureFiles {
       guard attributes[.type] as? FileAttributeType == .typeDirectory else {
         throw POSIXError(.ENOTDIR)
       }
-      if !clearing
-        && (indexed != folder || modified == nil
-          || modified != attributes[.modificationDate] as? Date)
-      {
+      if !clearing && (indexed != folder || revision != stamp) {
+        revision = stamp
         try index(folder)
+        indexed = folder
       }
       return try action(folder)
     } catch {
-      modified = nil
+      indexed = nil
       NSLog("Cannot use pictureCache: %@", error.localizedDescription)
       return nil
     }
@@ -242,12 +269,19 @@ private final class PictureFiles {
     oldest = found.sorted { $0.2 < $1.2 }.map { ($0.0, $0.1) }
     size = oldest.reduce(0) { $0 + $1.1 }
     try trim(4096, limit)
-    try updated(folder)
   }
 
-  private func updated(_ folder: URL) throws {
-    indexed = folder
-    modified = try manager.attributesOfItem(atPath: folder.path)[.modificationDate] as? Date
+  // A directory timestamp can cover several writes. Rename the revision before
+  // changing any picture so even an interrupted write invalidates other indexes.
+  private func changing() throws {
+    guard let root else { throw POSIXError(.ENOENT) }
+    let next = root.appendingPathComponent("index-" + UUID().uuidString)
+    if let revision {
+      try manager.moveItem(at: revision, to: next)
+    } else {
+      try Data().write(to: next, options: .withoutOverwriting)
+    }
+    revision = next
   }
 
   private func trim(_ count: Int, _ bytes: Int) throws {
@@ -258,6 +292,7 @@ private final class PictureFiles {
 
   func remove(_ file: URL) throws {
     if let i = oldest.firstIndex(where: { $0.0 == file }) {
+      try changing()
       try manager.removeItem(at: file)
       size -= oldest.remove(at: i).1
     }
@@ -286,10 +321,10 @@ private final class PictureFiles {
     let next = folder.appendingPathComponent("next")
     try remove(file)
     try trim(4095, limit - bytes.count)
+    try changing()
     try (Data(SHA256.hash(data: bytes)) + bytes).write(to: next, options: .withoutOverwriting)
     try manager.moveItem(at: next, to: file)
     oldest.append((file, bytes.count))
     size += bytes.count
-    try updated(folder)
   }
 }

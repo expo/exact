@@ -1,5 +1,17 @@
 import Foundation
 
+private final class GonePicture: URLProtocol {
+  override class func canInit(with request: URLRequest) -> Bool { true }
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override func startLoading() {
+    let gone = HTTPURLResponse(
+      url: request.url!, statusCode: 410, httpVersion: nil, headerFields: nil)!
+    client?.urlProtocol(self, didReceive: gone, cacheStoragePolicy: .notAllowed)
+    client?.urlProtocolDidFinishLoading(self)
+  }
+  override func stopLoading() {}
+}
+
 func checkKeptPictures(
   _ tasks: AccountOriginTasks, _ store: SourcePictures, _ raw: UnsafeMutableRawPointer, _ png: Data
 ) throws {
@@ -12,7 +24,7 @@ func checkKeptPictures(
   var source = "thumb"
   var refresh = false
   var live = true
-  func open(_ id: String) -> KeptPictures {
+  func open(_ id: String, login: UInt64? = nil) -> KeptPictures {
     let cache = KeptPictures(sources: ["thumb", "cover"], root: root) { _, context, read in
       if live {
         Array(source.utf8).withUnsafeBufferPointer {
@@ -20,7 +32,11 @@ func checkKeptPictures(
         }
       }
     }
-    cache.observe(Data(id.utf8), version: 0, clear: false)
+    if let login {
+      cache.observeLogin(Data(id.utf8), version: login, clear: false)
+    } else {
+      cache.observe(Data(id.utf8), version: 0, clear: false)
+    }
     return cache
   }
   let cache = open("one")
@@ -43,6 +59,144 @@ func checkKeptPictures(
     tasks.urlSession(session, task: task, didCompleteWithError: nil)
     task.cancel()
   }
+  var failures = [String]()
+  func check(_ pass: Bool, _ reason: String) {
+    if !pass { failures.append(reason) }
+  }
+  for (headers, accept) in [
+    (["Vary": ""], true), (["Vary": "Accept-Encoding, "], true),
+    (["Cache-Control": "max-age=00"], false), (["Cache-Control": "max-age=-1"], false),
+  ] {
+    check(KeptPictures.Request.permitted(response(headers)) == accept, "\(headers)")
+  }
+
+  // Put two writers in the same directory clock tick.
+  let manager = FileManager.default
+  let reader = open("one")
+  let writer = open("one")
+  let write = writer.request(raw)!
+  precondition(missed(write))
+  func directory() throws -> URL {
+    try manager.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+      .first { UUID(uuidString: $0.lastPathComponent) != nil }!
+  }
+  let folder = try directory()
+  let stamp: [FileAttributeKey: Any] = [.modificationDate: Date(timeIntervalSince1970: 4)]
+  try manager.setAttributes(stamp, ofItemAtPath: folder.path)
+  precondition(missed(reader.request(raw)!))
+  write.save(png, response())
+  try manager.setAttributes(stamp, ofItemAtPath: folder.path)
+  check(!missed(reader.request(raw)!), "other window missed a write in the same tick")
+
+  // Hold the delegate queue before lookup, or stop the request during decode.
+  let cases: [(String, Int32, Int)] = [
+    ("cancel", -3, 0), ("close", -3, 0), ("decode", -3, 1), ("leave", -3, 1),
+    ("hit", 200, 1), ("miss", 410, 0), ("cancel miss", -3, 0),
+  ]
+  for (stop, status, decodes) in cases {
+    let window = open("one")
+    let done = DispatchSemaphore(value: 0)
+    var statuses = [Int32]()
+    var decoded = 0
+    var carrier: AccountOriginCarrier!
+    var entries = AccountOriginEntries(
+      begin: { _, _ in raw }, pump: { _ in false }, mount: { _ in 0 }, view: { _ in nil },
+      refused: { _ in nil }, protectedData: { _ in }, deadline: { _ in 0 }, free: { _ in },
+      authorized: { _, _, _, _ in },
+      answered: { _, status, _, _ in
+        statuses.append(status)
+        done.signal()
+      }, bodyCeiling: 64)
+    entries.keptPictures = window
+    entries.picture = { _ in
+      { bytes in
+        decoded += 1
+        if stop == "decode" { carrier.cancel(1) }
+        if stop == "leave" { window.observe(Data("two".utf8), version: 0, clear: false) }
+        return decode(bytes)
+      }
+    }
+    let config = AccountOriginCarrier.configuration()
+    config.protocolClasses = [GonePicture.self]
+    carrier = AccountOriginCarrier(configuration: config, entries: entries, hop: { $0() })
+    let queue = carrier.session.delegateQueue
+    queue.isSuspended = true
+    let target = stop.hasSuffix("miss") ? address + "/absent" : address
+    carrier.send("GET", target, Data(), Data(), 1, raw)
+    if stop.hasPrefix("cancel") { carrier.cancel(1) }
+    if stop == "close" { carrier.close() }
+    queue.isSuspended = false
+    precondition(done.wait(timeout: .now() + 10) == .success, "missing answer after \(stop)")
+    if stop != "close" { carrier.close() }
+    queue.waitUntilAllOperationsAreFinished()
+    check(statuses == [status], "\(stop) answered \(statuses)")
+    check(decoded == decodes, "\(stop) decoded \(decoded) pictures")
+    carrier = nil
+  }
+
+  // While the first hit is decoding, retire a queued hit and a forced read.
+  let engine = DispatchQueue(label: "picture test")
+  let boundary = CarrierBoundary()
+  let carrier = URLCarrier(queue: engine)
+  carrier.attach(session: Unmanaged.passUnretained(boundary).toOpaque(), changed: {})
+  carrier.keptPictures = cache
+  let decoding = DispatchSemaphore(value: 0)
+  let resume = DispatchSemaphore(value: 0)
+  var count = 0
+  carrier.picture = { _ in
+    { data in
+      count += 1
+      if count == 1 {
+        decoding.signal()
+        precondition(resume.wait(timeout: .now() + 10) == .success)
+      }
+      return decode(data)
+    }
+  }
+  let released = DispatchSemaphore(value: 0)
+  func send(_ cancelled: Bool) {
+    engine.sync {
+      let call = CarrierCall(address, "GET", Data())
+      call.released = { released.signal() }
+      let next = Unmanaged.passRetained(call).toOpaque()
+      boundary.next = next
+      if cancelled { boundary.cancel = exact_carrier_ticket(next) }
+      carrier.pump()
+    }
+  }
+  send(false)
+  precondition(decoding.wait(timeout: .now() + 10) == .success)
+  send(true)
+  refresh = true
+  send(true)
+  refresh = false
+  resume.signal()
+  for _ in 0..<3 {
+    precondition(released.wait(timeout: .now() + 10) == .success)
+  }
+  engine.sync { carrier.close() }
+  check(count == 1, "decoded \(count) queued hits")
+  check(!missed(open("one").request(raw)!), "cancelled refresh deleted picture")
+
+  let id = Data("one".utf8)
+  let door = open("one", login: 1)
+  let initial = door.request(raw)!
+  precondition(missed(initial))
+  initial.save(png, response())
+  check(!missed(open("one", login: 1).request(raw)!), "same login missed a saved file")
+  check(missed(open("one", login: 3).request(raw)!), "cold launch found an earlier login")
+  door.observeLogin(Data(), version: 1, clear: false)
+  precondition(door.request(raw) == nil)
+  door.observeLogin(id, version: 1, clear: false)
+  check(!initial.current && !missed(door.request(raw)!), "unlock did not retain only the file")
+  let prior = door.request(raw)!
+  let second = address + "?later"
+  precondition(prior.lookup(second, decode: decode) == nil)
+  door.observeLogin(id, version: 3, clear: false)
+  prior.save(png, response())
+  check(missed(door.request(raw)!), "same account found an earlier login")
+  check(door.request(raw)!.lookup(second, decode: decode) == nil, "old login published a reply")
+  precondition(failures.isEmpty, failures.joined(separator: ", "))
   for rejected in [
     response(["Cache-Control": "private, No-Store"]),
     response(["Cache-Control": "no-cache=\"X\""]),
@@ -70,20 +224,18 @@ func checkKeptPictures(
   precondition(missed(cache.request(raw)!))
   source = "thumb"
   precondition(cache.request(raw)!.lookup(address + "?v=2", decode: decode) == nil)
-  let folder = try FileManager.default.contentsOfDirectory(
-    at: root, includingPropertiesForKeys: nil
-  ).first!
+  let folder2 = try directory()
   let file = try FileManager.default.contentsOfDirectory(
-    at: folder, includingPropertiesForKeys: nil
+    at: folder2, includingPropertiesForKeys: nil
   ).first!
-  try Data([1]).write(to: folder.appendingPathComponent("next"))
+  try Data([1]).write(to: folder2.appendingPathComponent("next"))
   for data in [Data([1]), Data(repeating: 7, count: png.count + 32)] {
     try data.write(to: file)
     let again = open("one")
     release(hold(again.request(raw)!), response(), png)
     precondition(!missed(again.request(raw)!))
   }
-  precondition(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("next").path))
+  precondition(!FileManager.default.fileExists(atPath: folder2.appendingPathComponent("next").path))
   refresh = true
   release(hold(cache.request(raw)!), response(["Cache-Control": "no-store"]), png)
   refresh = false
@@ -98,9 +250,7 @@ func checkKeptPictures(
   precondition(missed(open("one").request(raw)!))
 
   // Count actual entries at the two limits. Sparse files stand in for large replies.
-  let manager = FileManager.default
-  let active = try manager.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
-    .first { UUID(uuidString: $0.lastPathComponent) != nil }!
+  let active = try directory()
   func fill(_ count: Int, bytes: Int) throws {
     for i in 0..<count {
       let path = active.appendingPathComponent(String(format: "%064x", i))

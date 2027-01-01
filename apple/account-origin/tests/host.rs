@@ -551,11 +551,13 @@ session.invalidateAndCancel()
         manifest().join("../image-pipeline/SourcePictures.swift"),
         manifest().join("../transport/KeptPictures.swift"),
         manifest().join("tests/KeptPictureChecks.swift"),
+        manifest().join("../transport/Carrier.swift"),
+        manifest().join("../tests/failed_write/Boundary.swift"),
         main,
     ];
     swiftc(
         dir.path(),
-        &["swiftc", "-D", "KEPT_PICTURES"],
+        &["swiftc", "-D", "KEPT_PICTURES", "-D", "CARRIER_CHECK"],
         &sources,
         &["-o", program.to_str().unwrap()],
     );
