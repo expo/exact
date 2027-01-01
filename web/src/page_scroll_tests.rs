@@ -432,9 +432,32 @@ fn page_scroll_marks_modal_presenter_only_for_apps_with_overlays() {
     let plain_html = publish(plain, false).unwrap();
     assert!(!plain_html.contains("data-route-presenter"), "{plain_html}");
     assert!(!plain_html.contains("routePresenters"), "{plain_html}");
+    assert!(
+        !plain_html.contains("+[data-route-modal]:not([navigationpresentation=fullscreen])"),
+        "{plain_html}"
+    );
 
     // Modal route marks its immediate presenter in cold HTML and runtime, while fullscreen does not.
     let modal = "routes nav:\n  home \"/\" render=build Home:\n    sheet \"/sheet\" render=build Sheet\n    full \"/full\" render=build Full\n  notfound render=build Home\n\ncomponent App:\n  action follow(url: string):\n    nav = go(nav, url)\n  action open(url: string):\n    nav = push(nav, url)\n  action close:\n    nav = back(nav)\n  provide:\n    open\n    close\n  view:\n    view navigationKey=`${top(nav).id}` navigate=follow width=\"100%\" min-height=\"100dvh\":\n      outlet\n\ncomponent Home(entry: Entry):\n  inject:\n    open: action(string)\n  view:\n    view width=\"100%\" min-height=\"100dvh\":\n      scroll document width=\"100%\" height=\"100dvh\":\n        button \"Sheet\" press=open(\"/sheet\")\n\ncomponent Sheet(entry: Entry):\n  inject:\n    close: action\n  view:\n    view navigationPresentation=\"modal\" position=\"fixed\" inset=0:\n      button \"Close\" press=close\n\ncomponent Full(entry: Entry):\n  inject:\n    close: action\n  view:\n    view navigationPresentation=\"fullscreen\" position=\"fixed\" inset=0:\n      button \"Close\" press=close\n";
+    // Fullscreen visits alone add nothing either, and a computed presentation can be a modal.
+    let presents = |value: &str| {
+        let source = modal.replace("\"modal\"", value);
+        let (_dir, mut request) = fixture(&source);
+        request.development = false;
+        let built = crate::prepare(&request).unwrap();
+        String::from_utf8_lossy(&built.files["index.html"]).into_owned()
+    };
+    let fullscreen = presents("\"fullscreen\"");
+    for part in [
+        "route-presenter",
+        "routePresenters",
+        "+[data-route-modal]:not([navigationpresentation=fullscreen])",
+    ] {
+        assert!(!fullscreen.contains(part), "{part}: {fullscreen}");
+    }
+    let computed = presents("(entry.name == \"sheet\" ? \"modal\" : \"\")");
+    assert!(computed.contains("routePresenters()"), "{computed}");
+
     let (_dir, mut request) = fixture(modal);
     request.development = false;
     let built = crate::prepare(&request).unwrap();

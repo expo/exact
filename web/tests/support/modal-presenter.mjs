@@ -8,6 +8,8 @@ export function modalPresenter(published) {
   tab other "/other" render=build OtherScreen
   second "/second" render=build SecondScreen
   docked "/docked" render=build DockedScreen
+  auto "/auto" render=build AutoScreen
+  computed "/computed" render=build ComputedScreen
   plain "/plain" render=build PlainScreen
   full "/full" render=build FullScreen
   notfound render=build FeedScreen
@@ -41,6 +43,8 @@ component FeedScreen(entry: Entry):
           button "Open Viewer" press=open("/viewer")
           button "Open Second" press=open("/second")
           button "Open Docked" press=open("/docked")
+          button "Open Auto" press=open("/auto")
+          button "Open Computed" press=open("/computed")
           button "Open Plain" press=open("/plain")
           button "Open Full" press=open("/full")
           for i in range(60) key=i:
@@ -82,6 +86,24 @@ component DockedScreen(entry: Entry):
   view:
     column navigationPresentation="modal" position="fixed" inset-block-end=0 width="100%" testId="docked-pane":
       button "Close Docked" height=80 press=close
+
+component AutoScreen(entry: Entry):
+  inject:
+    close: action
+  view:
+    column navigationPresentation="modal" top="auto" width="100%" testId="auto-pane":
+      button "Close Auto" height=80 press=close
+
+component ComputedScreen(entry: Entry):
+  inject:
+    close: action
+  state placed = true
+  action release:
+    placed = false
+  view:
+    column navigationPresentation="modal" top=(placed ? 100 : "auto") width="100%" testId="computed-pane":
+      button "Release Edge" height=40 press=release
+      button "Close Computed" height=40 press=close
 
 component PlainScreen(entry: Entry):
   inject:
@@ -197,6 +219,29 @@ component FullScreen(entry: Entry):
       return [scrollY, bottom - top, bottom === innerHeight];
     })).toEqual([500, 80, true]);
     await press('Close Docked');
+    await page.waitForFunction(() => location.pathname === '/feed');
+    await frames();
+
+    // `auto` is no place: a literal one fills the window, and a computed one leaves the modal in view.
+    const box = id => page.evaluate(id => {
+      const {top, height} = document.querySelector(`[data-testid=${id}]`).getBoundingClientRect();
+      return [top, height];
+    }, id);
+    const height = await page.evaluate(() => innerHeight);
+    await press('Open Auto');
+    await page.waitForSelector('[data-testid=auto-pane]');
+    await frames();
+    expect(await box('auto-pane')).toEqual([0, height]);
+    await press('Close Auto');
+    await page.waitForFunction(() => location.pathname === '/feed');
+    await press('Open Computed');
+    await page.waitForSelector('[data-testid=computed-pane]');
+    await frames();
+    expect(await box('computed-pane')).toEqual([100, 80]);
+    await press('Release Edge');
+    await frames();
+    expect(await box('computed-pane')).toEqual([height - 80, 80]);
+    await press('Close Computed');
     await page.waitForFunction(() => location.pathname === '/feed');
     await frames();
 

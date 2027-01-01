@@ -96,24 +96,57 @@ const MODAL_CSS: &str = concat!(
     "{max-height:100dvh;overflow:auto}}"
 );
 
-/// Modal visits without a vertical place would open under the whole presenter, so they fill the window.
+/// Modal visits without a vertical place would open under the whole presenter, so they fill the
+/// window. One whose only edge is computed can lose it to `auto`. It then stands at the opposite
+/// edge, and the automatic margin leaves it at its own edge while that one has a length.
 fn unplaced_modals(plan: &Plan) -> String {
     use StyleId::{Bottom, InsetBlockEnd, InsetBlockStart, Top};
-    let sites: Vec<_> = plan
-        .nodes
-        .iter()
-        .enumerate()
-        .filter(|(site, node)| {
-            crate::routes::split::owns_modal_presentation(plan, *site)
-                && [Top, Bottom, InsetBlockStart, InsetBlockEnd]
-                    .into_iter()
-                    .all(|edge| first_style(plan, node, edge).is_none())
-        })
-        .map(|(id, _)| format!(r#"[data-k=n{id}],[data-k^="n{id}["],[data-k^="n{id}:"]"#))
-        .collect();
-    optional(!sites.is_empty(), || {
-        format!("@layer{{{}:is({}){{inset:0}}}}", modal!(), sites.join(","))
-    })
+    let mut fill = Vec::new();
+    let mut computed_top = Vec::new();
+    let mut computed_bottom = Vec::new();
+    for (site, node) in plan.nodes.iter().enumerate() {
+        if !crate::routes::split::owns_modal_presentation(plan, site) {
+            continue;
+        }
+        // The literal of each edge that is not `auto`, or `None` for a computed one.
+        let edges = |ids: [StyleId; 2]| {
+            ids.into_iter()
+                .filter_map(|id| first_style(plan, &node, id))
+                .map(|edge| scalar_literal(plan, edge.expr))
+                .filter(|edge| {
+                    let word = edge.as_ref().and_then(Value::as_str);
+                    !matches!(word, Some("auto" | "unset"))
+                })
+                .collect::<Vec<_>>()
+        };
+        let sites = match (
+            &*edges([Top, InsetBlockStart]),
+            &*edges([Bottom, InsetBlockEnd]),
+        ) {
+            ([], []) => &mut fill,
+            ([None], []) => &mut computed_top,
+            ([], [None]) => &mut computed_bottom,
+            _ => continue,
+        };
+        sites.push(format!(
+            r#"[data-k=n{site}],[data-k^="n{site}["],[data-k^="n{site}:"]"#
+        ));
+    }
+    [
+        (fill, "inset:0;inset-block:0!important"),
+        (
+            computed_top,
+            "bottom:0!important;height:fit-content;margin-bottom:auto",
+        ),
+        (
+            computed_bottom,
+            "top:0!important;height:fit-content;margin-top:auto",
+        ),
+    ]
+    .into_iter()
+    .filter(|(sites, _)| !sites.is_empty())
+    .map(|(sites, place)| format!("@layer{{{}:is({}){{{place}}}}}", modal!(), sites.join(",")))
+    .collect()
 }
 
 /// Links to a part, focus and Page Down keep clear of the bar. The scroll margin puts the bar's own
