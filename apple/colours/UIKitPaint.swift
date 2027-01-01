@@ -30,6 +30,10 @@
 
 private func scopedPaintTint<T>(_: T, _: UInt32) -> (UInt32, UInt32)? { nil }
 
+@MainActor func pillFill(_ color: UIColor, _ label: UILabel) -> CGColor {
+  color.resolvedColor(with: label.traitCollection).cgColor
+}
+
 @MainActor func applyPlatformFill(
   _ host: SessionView, _ snapshot: Snapshot?, _ id: UInt32, _ paint: inout ExactScenePaint
 ) {
@@ -61,7 +65,11 @@ extension SessionView {
     }
   } else if view is UIButton {
     // A button can take its title from a text child.
-    if scene.subtree([id]).contains(where: hasLines) { host.controlFace(id) }
+    if scene.subtree([id]).contains(where: {
+      hasLines($0) || !platformPaintName(scene, $0, true).isEmpty
+    }) {
+      host.controlFace(id)
+    }
   } else {
     host.glyphTextFace(id)
   }

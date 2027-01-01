@@ -111,7 +111,18 @@ component Board:
 
 UIKit and AppKit draw the underline in system teal and the letters in system orange. Each stop takes its colour before the gradient is mixed, so the radial gradient fades from teal to transparent. Android and the uniform renderer use the light or dark fallback for the line and the gradient.
 
-Choose a fallback that also works for native button captions and backgrounds behind individual words. Those can still show the fallback on Apple devices.
+You can use the same token for a native button's title and for the background of a word, including a word in selectable text.
+
+```text
+button buttonStyle="plain" color="board.dot" press=showGrid:
+  image "symbol:star-fill"
+  text "Show grid"
+text user-select="text":
+  text "Show the "
+  text "grid" background-color="board.dot"
+```
+
+Set `color` on the button or its title. A subtitle can have its own colour. UIKit and AppKit resolve each name again when the appearance or contrast changes. If a named asset is missing, the light or dark fallback applies.
 
 In an SVG, the web, iOS and macOS draw a system colour written as a literal `fill`, `stroke` or `color`, except that iOS refuses `SelectedItem` and `SelectedItemText`. Android, Linux and Windows refuse a system colour written that way, also through a token. For those hosts, write a hex colour or a pair such as `light-dark(#ffffff, #1c1c1e)`.
 

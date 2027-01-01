@@ -1418,6 +1418,7 @@ func matchesMacFieldView(_ view: NSView, _ node: ExactSceneNode, _ scene: Snapsh
   headMacText(glyphView, snapshot, id)
   glyphView.textMark.bind(id)
   glyphView.paragraphId = id
+  syncGlyphBackgrounds(glyphView, host, snapshot, id)
   glyphView.syncMacIdentifier(testId ?? "")
   return true
 }"#], "false";
