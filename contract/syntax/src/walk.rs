@@ -4,9 +4,9 @@
 //! one edit here. A pass that rebuilds a tree, or that treats a kind
 //! differently, keeps its own match.
 
-use crate::Nodes;
 use crate::ast::{Attr, EnumMatchArm, Expr, Node, Stmt, TemplatePart, ViewMatchArm};
 use crate::stack::Stack;
+use crate::Nodes;
 
 /// The names a node or an expression binds over one list or operand under
 /// it: a `for`'s item and position over its body, a `match`'s `some(x)` or
@@ -314,6 +314,21 @@ impl Node {
         Walk {
             stack: Stack::new(nodes),
         }
+    }
+
+    /// [`Node::walk`], where a list of nodes that several places share comes once.
+    pub fn walk_once(nodes: &[Node]) -> impl Iterator<Item = &Node> {
+        let mut seen = std::collections::HashSet::new();
+        let mut pending: Vec<_> = nodes.iter().rev().collect();
+        std::iter::from_fn(move || {
+            let node = pending.pop()?;
+            for list in node.child_lists().rev() {
+                if !list.is_empty() && seen.insert(list.as_ptr()) {
+                    pending.extend(list.iter().rev());
+                }
+            }
+            Some(node)
+        })
     }
 }
 

@@ -18,12 +18,6 @@ impl Nodes {
         Self(None)
     }
 
-    /// What tells this list from every other that is alive: lists with one identity are one list
-    /// in memory. An empty list has none.
-    pub fn identity(&self) -> Option<usize> {
-        self.0.as_ref().map(|list| Arc::as_ptr(list) as usize)
-    }
-
     /// [`Vec::as_mut_slice`], which leaves an empty list without an allocation.
     pub fn as_mut_slice(&mut self) -> &mut [Node] {
         match &mut self.0 {
@@ -99,7 +93,10 @@ impl<'a> IntoIterator for &'a mut Nodes {
 
 impl PartialEq for Nodes {
     fn eq(&self, other: &Self) -> bool {
-        self.identity() == other.identity() && self.0.is_some() || **self == **other
+        match (&self.0, &other.0) {
+            (Some(a), Some(b)) if Arc::ptr_eq(a, b) => true,
+            _ => **self == **other,
+        }
     }
 }
 

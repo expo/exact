@@ -1,7 +1,7 @@
 //! The grouped list's refusals that name an edit (LLP 1116.014 D1, LLP 1116.018).
 
-use contract_syntax::Nodes;
 use super::{is, Stray};
+use contract_syntax::Nodes;
 use contract_syntax::{Attr, Expr, Node, Span};
 use std::collections::HashSet;
 
@@ -551,7 +551,7 @@ component Note(flag: bool, show: bool):
     )
     .unwrap();
     let full = contract_syntax::inline::expand(&file).unwrap();
-    let (pruned, errors) = contract_syntax::inline::expand_pruned(&file, false, &full);
+    let (pruned, errors) = contract_syntax::inline::expand_pruned(&file, false, &full, true);
     assert!(errors.is_empty());
     let label = &pruned.root.view[0];
     let arms = HashSet::new();

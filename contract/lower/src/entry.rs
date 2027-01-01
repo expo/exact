@@ -332,7 +332,9 @@ fn lower_for_port_tier(
         }]);
     }
     let inline;
-    let checked = if !compile_components && !checked.expanded.unexpanded.is_empty() {
+    let checked = if !compile_components
+        && (!checked.expanded.unexpanded.is_empty() || checked.expanded.repeats)
+    {
         inline = check_inline(checked, capture)?;
         &inline
     } else {
@@ -517,9 +519,20 @@ fn lower_expanded<'a>(
     // When no definition survives admission, both the declarations and
     // their types must come from the same fully expanded check.
     let used_fallback = selective.is_none() && !full_ex.unexpanded.is_empty();
+    // Lowering gives each place its own nodes. A definition takes them from its own expansion.
+    let places = selective.is_none() && full_ex.repeats;
     let mut fallback;
-    let (checked, full_ex) = if used_fallback {
-        fallback = whole.map_or_else(|| check_inline(checked, capture), Ok)?;
+    let (checked, full_ex) = if used_fallback || places {
+        fallback = match whole {
+            Some(whole) => whole,
+            None if used_fallback || full_ex.decided_arms && full_ex.owning_arms => {
+                check_inline(checked, capture)?
+            }
+            None => match pruned(checked, capture, false) {
+                Some(pruned) => pruned,
+                None => check_inline(checked, capture)?,
+            },
+        };
         let view = &mut fallback.expanded.root.view;
         if !var_tokens.carried_rows().is_empty() {
             crate::var_tokens::carry_view(view, &var_tokens);
@@ -530,7 +543,7 @@ fn lower_expanded<'a>(
         if needs_a11y {
             crate::a11y_merge::lower_a11y_merge(view)?;
         }
-        if let Some(c) = &mut census {
+        if let Some(c) = census.as_mut().filter(|_| used_fallback) {
             c.mark_entry_fallback();
         }
         (&fallback, &fallback.expanded)
@@ -698,7 +711,7 @@ fn lower_expanded<'a>(
             extra_warnings.push(w);
         }
         let warn_checked = transformed_ex
-            .filter(|_| !used_fallback)
+            .filter(|_| !used_fallback && !places)
             .map(|expanded| Checked {
                 file: checked.file,
                 types: checked.types.clone(),
@@ -727,7 +740,7 @@ fn lower_expanded<'a>(
             .clone()
     });
     let pruned = retry.and_then(|options| {
-        let checked = pruned(checked, capture)?;
+        let checked = pruned(checked, capture, true)?;
         let tier = if used_fallback && selective.is_none() {
             ComponentTier::Inline
         } else {
@@ -760,12 +773,14 @@ fn lower_expanded<'a>(
     })
 }
 
-/// Preserve the checked type of each remaining slot or keep the full plan.
-fn pruned<'a>(checked: &Checked<'a>, capture: CaptureSites) -> Option<Checked<'a>> {
+/// Preserve the checked type of each remaining slot or keep the full plan. With `repeats`,
+/// places can share the nodes of a fill.
+fn pruned<'a>(checked: &Checked<'a>, capture: CaptureSites, repeats: bool) -> Option<Checked<'a>> {
     let full = &checked.expanded;
     let callers = capture != CaptureSites::Verification;
     let phase = progress::phase("prune", || [("unexpanded", full.unexpanded.len())]);
-    let (expanded, errors) = contract_syntax::inline::expand_pruned(checked.file, callers, full);
+    let (expanded, errors) =
+        contract_syntax::inline::expand_pruned(checked.file, callers, full, repeats);
     phase.end(|| expanded.counts());
     if !errors.is_empty() {
         return None;

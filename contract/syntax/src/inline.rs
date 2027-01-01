@@ -16,8 +16,8 @@ use crate::ast::{
 };
 use crate::notfound::{implicit_notfound, implicit_notfound_view, undrawn_notfound};
 use crate::parser::SyntaxError;
-use crate::Nodes;
 use crate::scope::local_ids;
+use crate::Nodes;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use use_node::Provided;
@@ -38,6 +38,7 @@ mod derives;
 pub mod forget;
 mod owned;
 mod rename;
+mod repeats;
 pub mod routes;
 #[cfg(test)]
 mod routes_tests;
@@ -200,13 +201,18 @@ pub struct Expanded {
     pub too_large: bool,
     /// Whether the page passes the copy limit without the bodies that the checks add.
     pub certain: bool,
+    /// Whether places share the nodes of a fill, with one set of names and instances. Lowering
+    /// expands such a page again, because each place needs its own.
+    pub repeats: bool,
+    /// For each instance, at how many places it stands. Those past its end stand at one.
+    times: Vec<usize>,
 }
 
 impl Expanded {
     /// The size of the root for a record of [`crate::progress`].
     pub fn counts(&self) -> [(&'static str, usize); 3] {
         [
-            ("nodes", Node::walk(&self.root.view).count()),
+            ("nodes", Node::walk_once(&self.root.view).count()),
             ("instances", self.instances.len()),
             ("resources", self.root.resources.len()),
         ]
@@ -339,21 +345,24 @@ pub fn expand_checked(file: &File, _mapped: bool) -> (Expanded, Vec<SyntaxError>
     expand_with_sites(file, (true, Expansion::Full), None)
 }
 
-/// [`expand_checked`] keeping closed-interface components in `unexpanded` uninlined so
+/// [`expand_checked`] as the checks read it. With `repeats`, a fill that its component draws at
+/// several places is expanded once ([`Expanded::repeats`]). Closed-interface components in
+/// `unexpanded` stay uninlined so
 /// frontend checking never pays $O(2^D)$ `slot` blowup or $O(U \cdot |C|)$ expansion cost
 /// (`LLP 1243.002` D4 / Wave 4).
 pub fn expand_checked_selective(
     file: &File,
     capture_callers: bool,
     unexpanded: &BTreeSet<String>,
+    repeats: bool,
 ) -> (Expanded, Vec<SyntaxError>) {
     let compiled = (!unexpanded.is_empty()).then_some(unexpanded);
-    let flags = |mode| (capture_callers, mode);
-    let (mut expanded, mut errors) = expand_with_sites(file, flags(Expansion::Checked), compiled);
+    let checked = |bodies| (capture_callers, Expansion::Checked { bodies, repeats });
+    let (mut expanded, mut errors) = expand_with_sites(file, checked(true), compiled);
     // The shown bodies can pass a limit that the page itself keeps.
     let limit = |e: &SyntaxError| e.id.starts_with("syntax-inline-");
     if compiled.is_some() && !expanded.certain && errors.iter().any(limit) {
-        (expanded, errors) = expand_with_sites(file, flags(Expansion::Full), compiled);
+        (expanded, errors) = expand_with_sites(file, checked(false), compiled);
     }
     expanded.unexpanded = unexpanded.clone();
     (expanded, errors)
@@ -374,15 +383,18 @@ pub fn expand_typed(file: &File) -> (Expanded, Vec<SyntaxError>) {
 }
 
 /// Expand for publication without the arms that constant conditions exclude, and keep the calls
-/// that the `checked` expansion left unexpanded.
+/// that the `checked` expansion left unexpanded. With `repeats`, places can share the nodes of a
+/// fill ([`Expanded::repeats`]).
 pub fn expand_pruned(
     file: &File,
     capture_callers: bool,
     checked: &Expanded,
+    repeats: bool,
 ) -> (Expanded, Vec<SyntaxError>) {
     let kept = &checked.unexpanded;
     let compiled = (!kept.is_empty()).then_some(kept);
-    let flags = (capture_callers, Expansion::Pruned { owning: false });
+    let owning = false;
+    let flags = (capture_callers, Expansion::Pruned { owning, repeats });
     let (mut expanded, errors) = expand_with_sites(file, flags, compiled);
     hygiene(&mut expanded, file);
     expanded.unexpanded = kept.clone();
@@ -432,7 +444,10 @@ pub fn expand_selective_sites_with_guards(
     }
     let mode = match (checked.decided_arms, checked.owning_arms) {
         (true, true) => Expansion::Full,
-        (_, owning) => Expansion::Pruned { owning },
+        (_, owning) => Expansion::Pruned {
+            owning,
+            repeats: false,
+        },
     };
     let flags = (capture_callers, mode);
     // Inlining a prepared body would substitute caller actions into nested defaults.
@@ -783,6 +798,10 @@ fn expand_once<'a>(
         sites: 0,
         count_at: usize::MAX,
         copies: owned::Copies::default(),
+        drawing: Vec::new(),
+        times: Vec::new(),
+        repeated: 0,
+        repeats: false,
         popover_child: false,
         in_element: false,
         reach: std::cell::OnceCell::new(),
@@ -866,6 +885,8 @@ fn expand_once<'a>(
         owning_arms: mode.owning(),
         too_large: false,
         certain: ctx.certain,
+        repeats: ctx.repeats,
+        times: ctx.times,
     };
     (expanded, errors, misplaced)
 }
@@ -989,6 +1010,14 @@ struct Ctx<'a> {
     /// The number of sites at which the next [`Ctx::count`] is due.
     count_at: usize,
     copies: owned::Copies,
+    /// The draws around the current site that a later one can repeat, outermost first.
+    drawing: Vec<repeats::Drawing>,
+    /// See [`Expanded::times`]. Instances past its end stand once.
+    times: Vec<usize>,
+    /// How many of `sites` hold the nodes of earlier ones.
+    repeated: usize,
+    /// See [`Expanded::repeats`].
+    repeats: bool,
     popover_child: bool,
     /// Whether the current site is a child of an element of the same component and region arm.
     in_element: bool,
@@ -1018,6 +1047,8 @@ struct Fill {
     /// Whether `children` stays as written, in the copy of a body that a kept call holds.
     unknown: bool,
     local_ids: bool,
+    /// What each slot drew first, when its component can draw it again.
+    draws: Option<repeats::Draws>,
     nodes: Vec<Node>,
     named: BTreeMap<String, Vec<Node>>,
     subst: BTreeMap<String, Expr>,
@@ -1044,7 +1075,7 @@ impl Ctx<'_> {
     /// Whether this call to a component with or without a `slot` shows its body.
     fn shows(&mut self, name: &str, slot: bool) -> bool {
         let component = (self.component_index.get(name)).map(|&i| &self.file.components[i]);
-        matches!(self.mode, Expansion::Checked)
+        matches!(self.mode, Expansion::Checked { bodies: true, .. })
             && component.is_some_and(|c| c.slot == slot && self.shown.insert(&c.name))
     }
 

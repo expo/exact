@@ -2,7 +2,6 @@
 //! Kept `#[inline(never)]` so recursive `inline_nodes` and `rename_nodes` stay
 //! within small debug-thread stack budgets (`stack_depth`).
 
-use crate::Nodes;
 use super::{
     inline_nodes, map_attr_value, map_positional, rename_nodes, renamed_locals, subst_expr, Ctx,
     Instance, Subst,
@@ -10,6 +9,7 @@ use super::{
 use crate::ast::vnext::{EnumMatchArm, MatchPattern, OutcomeSubject, ViewMatchArm};
 use crate::normalize_vnext::sizing;
 use crate::scope::local_ids;
+use crate::Nodes;
 use crate::{Attr, Expr, File, Node, Span, SyntaxError};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -364,7 +364,8 @@ fn push_element(
                     children: std::mem::take(body),
                     span,
                     instance: ctx.instance,
-                }].into();
+                }]
+                .into();
             }
         }
     }
@@ -413,6 +414,13 @@ pub(super) fn inline_fill(
     if ctx.overdrawn(fill.instance, nodes) {
         return;
     }
+    if let Some(draws) = &fill.draws {
+        let drawn = draws.borrow().get(&slot_name.map(str::to_owned)).cloned();
+        if drawn.is_some_and(|drawn| ctx.repeat(&drawn, out)) {
+            return;
+        }
+        ctx.begin_draw();
+    }
     let hidden = ctx.provides.split_off(fill.provider_depth);
     if slot_name.is_none() {
         ctx.provides.extend_from_slice(&fill.exposes);
@@ -437,6 +445,13 @@ pub(super) fn inline_fill(
     ctx.fill = outer_fill;
     ctx.instance = outer_instance;
     ctx.path = outer_path;
+    if let Some(draws) = &fill.draws {
+        if let Some(drawn) = ctx.end_draw(&body) {
+            draws
+                .borrow_mut()
+                .insert(slot_name.map(str::to_owned), drawn);
+        }
+    }
     out.extend(body);
 }
 
@@ -566,7 +581,11 @@ pub(super) fn inline_with_style(
         })
         .collect();
     let body = inline_nodes(body, subst, ctx);
-    out.push(Node::WithStyle { attrs, body: body.into(), span });
+    out.push(Node::WithStyle {
+        attrs,
+        body: body.into(),
+        span,
+    });
 }
 
 #[inline(never)]

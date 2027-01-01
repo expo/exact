@@ -127,7 +127,10 @@ pub(crate) fn rename_nodes(
                 Node::Match {
                     tag: *tag,
                     subject: renamed_locals(subject, map),
-                    some: (fresh, rename_nodes(&some.1, &inner, n, discarded_slots).into()),
+                    some: (
+                        fresh,
+                        rename_nodes(&some.1, &inner, n, discarded_slots).into(),
+                    ),
                     none: rename_nodes(none, map, n, discarded_slots).into(),
                     span: *span,
                 }

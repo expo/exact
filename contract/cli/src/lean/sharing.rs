@@ -15,8 +15,9 @@ pub fn shared_expressions(
     crate::params(&mut file)?;
     crate::vars(&mut file)?;
     let strings = path.map(strings_beside).transpose()?.flatten();
-    let checked = contract_types::check_all(&file, false, contract_lower::tags::style, strings)
-        .map_err(|mut all| CompileError::from(all.swap_remove(0)))?;
+    let checked =
+        contract_types::check_all_expanded(&file, false, contract_lower::tags::style, strings)
+            .map_err(|mut all| CompileError::from(all.swap_remove(0)))?;
     let e = Emitter {
         out: String::new(),
         root: checked.expanded.root.clone(),

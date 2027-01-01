@@ -1132,8 +1132,15 @@ fn check_with_sites(
             ),
         ]
     });
-    let (mut expanded, refused) = if !unexpanded.is_empty() {
-        contract_syntax::inline::expand_checked_selective(&called, capture_callers, &unexpanded)
+    let (mut expanded, refused) = if allow_unexpanded {
+        // A collection tells apart the places that read it.
+        let repeats = types.shapes.collections.is_none();
+        contract_syntax::inline::expand_checked_selective(
+            &called,
+            capture_callers,
+            &unexpanded,
+            repeats,
+        )
     } else if capture_callers {
         contract_syntax::expand_checked(&called, capture_sites)
     } else {

@@ -1178,10 +1178,12 @@ fn prepare_use<'a>(
     // `children` node (or named `@slot` placeholder) of the child's view.
     let fill = (c.slot && !ctx.discarded_slots.contains(name)).then(|| {
         let (default_nodes, named) = split_slot_children(children);
+        let local_ids =
+            Node::has_local_id_calls(children) || ctx.fill.as_ref().is_some_and(|f| f.local_ids);
         Rc::new(Fill {
             unknown,
-            local_ids: Node::has_local_id_calls(children)
-                || ctx.fill.as_ref().is_some_and(|f| f.local_ids),
+            local_ids,
+            draws: (!local_ids && ctx.repeats_fill(name)).then(Default::default),
             nodes: default_nodes,
             named,
             subst: subst.map().clone(),

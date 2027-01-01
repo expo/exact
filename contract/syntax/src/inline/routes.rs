@@ -1,11 +1,11 @@
 //! Declarative `routes` outlet expansion and visit-owned route resource helpers
 //! (LLP 1209 D2, LLP 1212 D2).
 
-use crate::Nodes;
 use crate::ast::{
     Attr, BinOp, Expr, File, IdCarrier, Node, Placeholder, RouteDecl, RoutesDecl, TemplatePart,
     TypeExpr, UnOp,
 };
+use crate::Nodes;
 use crate::{Span, VisitSpans};
 use std::collections::BTreeSet;
 
@@ -565,7 +565,8 @@ fn build_split_empty_nodes(
                 args: Vec::new(),
                 children: Nodes::new(),
                 span,
-            }].into(),
+            }]
+            .into(),
             span,
             instance: 0,
         };

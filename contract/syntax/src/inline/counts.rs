@@ -46,7 +46,8 @@ impl Ctx<'_> {
         let fills = most(copied, |(source, line, col)| {
             format!("\"source_id\":{source},\"line\":{line},\"col\":{col},\"copies\"")
         });
-        let counts = [("sites", self.sites), ("instances", self.instances.len())];
+        let held = self.sites - self.repeated;
+        let counts = [("sites", held), ("instances", self.instances.len())];
         let rest = format!(",\"components\":[{components}],\"fills\":[{fills}]");
         record(event, &self.path[0], &counts, &rest);
     }
