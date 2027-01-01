@@ -2,6 +2,13 @@
 //! options live in the realm, including across template resets.
 use super::*;
 
+#[cfg(any(
+    windows,
+    all(test, target_os = "macos", system_locale, system_display_names)
+))]
+mod icu;
+#[cfg(windows)]
+use icu as system;
 #[cfg(system_display_names)]
 mod names;
 #[cfg(target_vendor = "apple")]
@@ -285,6 +292,8 @@ fn dispatch(vm: &mut Vm, this: Value, args: &[Value], op: u16) -> Result<Value, 
                 "Intl.Locale options are unsupported. Specify the subtags in the language tag.",
             ));
         }
+        #[cfg(windows)]
+        system::require().map_err(|why| vm.make_type_error(why))?;
         let arg = args.first().copied().unwrap_or(Value::UNDEFINED);
         if !arg.is_string() && !arg.is_object() {
             return Err(vm.make_type_error("Expected a language tag"));
