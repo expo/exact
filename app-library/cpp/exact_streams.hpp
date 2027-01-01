@@ -885,29 +885,37 @@ template <class T> using EveryStream = detail::StreamHandle<T, EXACT_STREAM_EVER
 
 namespace detail {
 
+template <class T> struct TypeOf { using type = T; };
+
+/* The standard's `is_invocable_v` and `invoke_result_t`, which the web's small library lacks. */
+template <class Invoke, class... Args>
+concept takes = requires(Invoke &invoke, Args &&...args) { invoke(static_cast<Args &&>(args)...); };
+template <class Invoke, class... Args>
+using Answer = decltype(std::declval<Invoke &>()(std::declval<Args>()...));
+
 /* The stream that `Invoke`, a source's method with its Contract parameters filled in, takes as its
  * last argument, or `void` when it takes none. `Ret` is the Contract's type; a source of strings
  * may stream bytes. */
 template <class Ret, class Invoke> constexpr auto source_stream() {
     using Alt = std::conditional_t<std::is_same_v<Ret, std::string>, Bytes, Ret>;
-    if constexpr (std::is_invocable_v<Invoke &, Stream<Ret>>) {
-        return std::type_identity<Stream<Ret>>{};
-    } else if constexpr (std::is_invocable_v<Invoke &, EveryStream<Ret>>) {
-        return std::type_identity<EveryStream<Ret>>{};
-    } else if constexpr (std::is_invocable_v<Invoke &, Stream<Alt>>) {
-        return std::type_identity<Stream<Alt>>{};
-    } else if constexpr (std::is_invocable_v<Invoke &, EveryStream<Alt>>) {
-        return std::type_identity<EveryStream<Alt>>{};
+    if constexpr (takes<Invoke, Stream<Ret>>) {
+        return TypeOf<Stream<Ret>>{};
+    } else if constexpr (takes<Invoke, EveryStream<Ret>>) {
+        return TypeOf<EveryStream<Ret>>{};
+    } else if constexpr (takes<Invoke, Stream<Alt>>) {
+        return TypeOf<Stream<Alt>>{};
+    } else if constexpr (takes<Invoke, EveryStream<Alt>>) {
+        return TypeOf<EveryStream<Alt>>{};
     } else {
         static_assert(
-            std::is_invocable_v<Invoke &>,
+            takes<Invoke>,
             "a source takes the Contract's parameters, and after them it may take an "
             "exact::Stream or exact::EveryStream of the Contract's type");
-        return std::type_identity<void>{};
+        return TypeOf<void>{};
     }
 }
 
-template <class T, int Mode> constexpr int stream_mode(std::type_identity<StreamHandle<T, Mode>>) {
+template <class T, int Mode> constexpr int stream_mode(TypeOf<StreamHandle<T, Mode>>) {
     return Mode;
 }
 
@@ -928,9 +936,9 @@ template <class Ret, class Invoke> void run_source(exact_call *call, Invoke invo
 template <class Ret, class Invoke> void check_source(Invoke) {
     using Out = typename decltype(source_stream<Ret, Invoke>())::type;
     if constexpr (std::is_void_v<Out>) {
-        static_assert(std::is_same_v<std::invoke_result_t<Invoke &>, Task<Ret>>);
+        static_assert(std::is_same_v<Answer<Invoke>, Task<Ret>>);
     } else {
-        static_assert(std::is_same_v<std::invoke_result_t<Invoke &, Out>, Task<void>>);
+        static_assert(std::is_same_v<Answer<Invoke, Out>, Task<void>>);
     }
 }
 
