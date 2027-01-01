@@ -897,7 +897,7 @@ component App:
         font-size=16
 ```
 
-Windows accepts the same range on text inputs, password inputs and textareas, and places the hint as on iOS and macOS. There the hint above is 16px, and the system’s text size enlarges it together with the entered text and the rest of the page.
+Windows accepts the same range on text inputs, password inputs and textareas, and places the hint as on iOS and macOS. A one-line hint is cut at the padding of the field, so make the field taller if the hint is much larger than the text. The hint above is 16px on Windows, and the system’s text size enlarges it together with the entered text and the rest of the page.
 
 On the web, set `font-size` in `::placeholder` on an `input` or `textarea`, directly or in a shared `style`. A relative size such as `"0.875rem"` or a text style such as `"-exact-footnote"` lets the hint scale too.
 
