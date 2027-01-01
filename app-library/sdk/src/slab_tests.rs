@@ -253,7 +253,6 @@ fn table_builders_from_vec_iter_edit_in_place_and_direct_zero_copy() {
     // Drop host view once; `round_trip` stays valid and frees the buffer when it drops.
     unsafe { crate::table::drop_view(view.handle) };
     assert_eq!(round_trip.get(2).unwrap().name(), "café");
-    assert_ne!(other.handle, view.handle);
     drop(round_trip);
 }
 

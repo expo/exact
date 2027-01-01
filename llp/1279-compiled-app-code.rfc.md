@@ -358,9 +358,8 @@ comparison use `app-library/chat-bench`. D1 measures a different cost.
 Run the one-row direct call against the same function on the phone,
 as in D1. The cost example on a development machine is a local check.
 
-A repeated export of a Rust table gives each view its own release handle.
-The bytes stay at the original address. The carrier can then release the
-two views independently, even when they occur in one batch.
+A library can return one table several times in a batch. Each view holds one
+reference, and the carrier calls `drop_view` once for each of them.
 
 The edit target fails under load. From saving a string in the chat's
 `app.rs` to the second Simulator relaunch reported by `exact dev ios` took
