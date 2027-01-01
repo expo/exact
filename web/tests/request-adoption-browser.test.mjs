@@ -115,7 +115,7 @@ test('activation keeps edits and media events on elements added by an answer', (
 
 test('a press keeps the choice recorded before it', () => visit(async (page, reads, resume) => {
   await page.getByLabel('Ready').press('Space');
-  await page.getByText('Count', {exact: true}).click();
+  await page.getByRole('button', {name: 'Count'}).press('Enter');
   resume();
   await reads('count', 'Count 1');
   await reads('result', ' true a 1 1');
