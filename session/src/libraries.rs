@@ -726,3 +726,6 @@ pub(crate) fn run<E: crate::Carries + crate::Resolved + crate::Provenance>(
     }
     moved
 }
+
+#[cfg(test)]
+mod notes;
