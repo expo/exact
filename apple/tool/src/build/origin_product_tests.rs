@@ -1,18 +1,23 @@
 use super::*;
 use crate::selection::OriginCollection;
 
+fn collection_plan(piece: &str, appkit_host: bool) -> CoreArchivePlan {
+    CoreArchivePlan {
+        piece: piece.into(),
+        appkit_host,
+        catalogue: "rust-native".into(),
+        ..Default::default()
+    }
+}
+
 #[test]
 fn collection_archives_link_the_margin_reader_only_when_requested() {
     for piece in ["origin", "account-origin"] {
-        for mac_margins in [false, true] {
-            let flags = origin_product::target_flags(&CoreArchivePlan {
-                appkit_host: true,
-                mac_margins,
-                piece: piece.into(),
-                catalogue: "rust-native".into(),
-                ..Default::default()
-            });
-            assert_eq!(flags.contains(&"exact_mac_margins"), mac_margins, "{piece}");
+        let mut plan = collection_plan(piece, true);
+        for enabled in [false, true] {
+            plan.mac_margins = enabled;
+            let flags = origin_product::target_flags(&plan);
+            assert_eq!(flags.contains(&"exact_mac_margins"), enabled, "{piece}");
         }
     }
 }
@@ -20,17 +25,13 @@ fn collection_archives_link_the_margin_reader_only_when_requested() {
 #[test]
 fn only_an_account_that_reads_time_uses_the_session_clock_for_collections() {
     for piece in ["origin", "account-origin"] {
-        for wall_clock in [false, true] {
-            let flags = origin_product::target_flags(&CoreArchivePlan {
-                appkit_host: true,
-                wall_clock,
-                piece: piece.into(),
-                catalogue: "rust-native".into(),
-                ..Default::default()
-            });
+        let mut plan = collection_plan(piece, true);
+        for enabled in [false, true] {
+            plan.wall_clock = enabled;
+            let flags = origin_product::target_flags(&plan);
             assert_eq!(
                 flags.contains(&"exact_wall_clock"),
-                wall_clock && piece == "account-origin"
+                enabled && piece == "account-origin"
             );
         }
     }
@@ -38,27 +39,32 @@ fn only_an_account_that_reads_time_uses_the_session_clock_for_collections() {
 
 #[test]
 fn collections_select_settings_and_restoration_independently() {
-    for (root_settings, piece, kept) in [
-        (true, "origin", true),
-        (false, "origin", false),
-        (true, "account-origin", true),
-        (false, "account-origin", false),
-    ] {
-        let flags = origin_product::target_flags(&CoreArchivePlan {
-            restoration_state: !root_settings,
-            root_settings,
-            piece: piece.into(),
-            catalogue: "rust-native".into(),
-            ..Default::default()
-        });
-        assert_eq!(flags.contains(&"exact_restoration_state"), !kept, "{piece}");
-        assert_eq!(flags.contains(&"exact_root_settings"), kept, "{piece}");
+    for piece in ["origin", "account-origin"] {
+        let mut plan = collection_plan(piece, false);
+        for kept in [true, false] {
+            plan.restoration_state = !kept;
+            plan.root_settings = kept;
+            let flags = origin_product::target_flags(&plan);
+            assert_eq!(flags.contains(&"exact_restoration_state"), !kept, "{piece}");
+            assert_eq!(flags.contains(&"exact_root_settings"), kept, "{piece}");
+        }
     }
 }
 
 #[test]
 fn a_mac_app_with_a_collection_gets_the_parts_its_plan_selects() {
-    let parts: [(fn(&mut CoreArchivePlan), &str); 22] = [
+    let parts: [(fn(&mut CoreArchivePlan), &str); 27] = [
+        (
+            |p| {
+                p.ibex_carrier = true;
+                p.app_http = true;
+            },
+            "exact_app_http",
+        ),
+        (|p| p.app_direct = true, "exact_app_direct"),
+        (|p| p.app_upload = true, "exact_app_upload"),
+        (|p| p.app_download = true, "exact_app_download"),
+        (|p| p.app_secrets = true, "exact_app_secrets"),
         (|p| p.development = true, "exact_names_issuers"),
         (|p| p.restoration_state = true, "exact_restoration_state"),
         (|p| p.uikit.widget_values = true, "exact_widget_values"),
@@ -83,12 +89,7 @@ fn a_mac_app_with_a_collection_gets_the_parts_its_plan_selects() {
         (|p| p.bundle_version = true, "exact_bundle_version"),
     ];
     for (select, flag) in parts {
-        let mut plan = CoreArchivePlan {
-            piece: "origin".into(),
-            appkit_host: true,
-            catalogue: "rust-native".into(),
-            ..Default::default()
-        };
+        let mut plan = collection_plan("origin", true);
         assert!(!origin_product::target_flags(&plan).contains(&flag));
         select(&mut plan);
         assert!(

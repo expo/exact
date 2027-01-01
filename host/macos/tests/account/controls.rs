@@ -110,7 +110,7 @@ fn a_collection_links_the_login_setting() {
 }
 
 #[test]
-fn a_login_setting_does_not_admit_other_providers() {
+fn a_local_collection_accepts_swift_alongside_login_but_still_checks_packages() {
     let notes = login_notes();
     let dir = notes.path();
     let manifest = dir.join("app.json");
@@ -156,11 +156,27 @@ final class OneModule: ExactModule {
     );
     let (plan, map, origin, _) = compile_mapped_app(None, dir, None).unwrap();
     assert!(origin.is_some());
-    let refusal = crate::admit::check_build_plan(&plan, dir, &map, true, false, false).unwrap_err();
-    assert!(
-        refusal[0].message.contains("app-owned Swift calls"),
-        "{refusal:?}"
+    crate::admit::check_build_plan(&plan, dir, &map, true, false, false).unwrap();
+
+    let account = with_login_setting(account_app("controls"));
+    let path = account.path().join("app.contract");
+    let controls = fs::read_to_string(&path).unwrap();
+    let controls = controls.replace(
+        "  resource opens",
+        "  resource label = status() as shape string\n  resource opens",
     );
+    fs::write(path, format!("use status from \"local/one\"\n{controls}")).unwrap();
+    let manifest_path = account.path().join("app.json");
+    let mut account_json: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+    account_json["packages"] = json["packages"].clone();
+    fs::write(manifest_path, account_json.to_string()).unwrap();
+    fs::rename(dir.join("modules"), account.path().join("modules")).unwrap();
+    let error = compile_mapped_app(None, account.path(), None)
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(error.contains("app-owned Swift calls"), "{error}");
 
     let clipboard = exact_module_schema::local::clipboard::PACKAGE_ID;
     json["packages"][1] = clipboard.into();
@@ -284,4 +300,19 @@ fn account_list_clicks_open_links_and_select_rows() {
         .status()
         .unwrap()
         .success());
+}
+
+#[test]
+fn a_collection_refuses_the_update_manifest_before_linking() {
+    let app = login_notes();
+    let dir = app.path();
+    fs::write(dir.join("delivery.json"), "{}").unwrap();
+    let (plan, map, origin, _) = compile_mapped_app(None, dir, None).unwrap();
+    assert!(origin.is_some());
+    let error = crate::admit::check_macos_product(&plan, dir, Some(&map), true, false, true, true)
+        .unwrap_err();
+    let message = &error[0].message;
+    assert!(message.contains("Remove delivery.json"), "{message}");
+    let build = compile_presented_app(dir, None, true).err().unwrap();
+    assert!(build.to_string().contains(message), "{build}");
 }
