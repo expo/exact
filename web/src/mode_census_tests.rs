@@ -302,5 +302,7 @@ component App:
         .replace("mode=choice", "mode=`${choice}`");
     std::fs::write(request.app.join("app.contract"), &invalid).unwrap();
     let d = crate::regressions_tests::refused(&request, "-exact-mode");
-    assert_eq!(d.range.unwrap().line, 10);
+    let range = d.range.unwrap();
+    assert_eq!(range.start, invalid.rfind("-exact-mode").unwrap());
+    assert_eq!(&invalid[range.start..range.end], "-exact-mode");
 }
