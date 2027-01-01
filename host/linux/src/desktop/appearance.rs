@@ -70,7 +70,8 @@ pub(super) fn resolve(preference: u8, system: System) -> Palette {
     Palette {
         dark,
         toolkit: system.toolkit.unwrap_or(dark),
-        styled: dark || preference == 1,
+        // Another window can have given GTK the other look.
+        styled: dark || preference == 1 || system.toolkit.is_some(),
         default_accent: system.accent.map(|c| [c; 2]),
         ..Default::default()
     }
@@ -156,8 +157,8 @@ pub(super) fn draws_dark(widget: &impl IsA<Widget>) -> bool {
 pub(super) struct Theme {
     /// The look that GTK's settings preferred before a window asked for one.
     own: Cell<Option<bool>>,
-    /// The choice of the app that showed last.
-    pin: Cell<Option<bool>>,
+    /// The choices of the open windows, in the order in which they were made.
+    pins: RefCell<Vec<(*const Ear, bool)>>,
     asking: Cell<bool>,
     /// The preference and the theme's name, and whether that theme is dark without a pin.
     known: RefCell<Option<((bool, Option<glib::GString>), bool)>>,
@@ -195,8 +196,19 @@ impl Theme {
             draws_dark(window)
         });
         self.known.replace(Some((now, dark)));
-        self.ask(&gtk, self.pin.get().unwrap_or(preferred));
+        self.settle(&gtk, preferred);
         dark
+    }
+
+    fn settle(&self, gtk: &Settings, preferred: bool) {
+        let last = self.pins.borrow().last().map(|(_, dark)| *dark);
+        self.ask(gtk, last.unwrap_or(preferred));
+    }
+
+    fn choose(&self, window: *const Ear, dark: Option<bool>) {
+        let mut pins = self.pins.borrow_mut();
+        pins.retain(|(other, _)| *other != window);
+        pins.extend(dark.map(|dark| (window, dark)));
     }
 }
 
@@ -354,7 +366,7 @@ impl Watch {
     /// Give GTK the look that the app chose for the frame that shows next.
     pub fn pin(&self, dark: Option<bool>) {
         if self.ear.pin.replace(dark) != dark {
-            self.ear.theme.pin.set(dark);
+            self.ear.theme.choose(Rc::as_ptr(&self.ear), dark);
             self.ear.hear();
         }
     }
@@ -374,6 +386,15 @@ impl Drop for Watch {
         }
         if let (Some(os), Some(id)) = (&self.ear.desktop, self.desktop.take()) {
             os.disconnect(id);
+        }
+        // The windows that stay open get back the look that they chose.
+        if self.ear.pin.get().is_some() {
+            let theme = &self.ear.theme;
+            theme.choose(Rc::as_ptr(&self.ear), None);
+            let preferred = theme.known.borrow().as_ref().map(|((dark, _), _)| *dark);
+            if let Some(preferred) = preferred {
+                theme.settle(&self.gtk, preferred);
+            }
         }
     }
 }

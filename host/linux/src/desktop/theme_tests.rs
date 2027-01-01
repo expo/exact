@@ -5,7 +5,7 @@ use super::super::layers::{
     tests::{alone_in, labelled, Hand},
 };
 use super::super::scroll::keyed_tests::press;
-use super::super::{api, start, LaunchUrl};
+use super::super::{api, start, windows, LaunchUrl};
 use super::*;
 use std::time::Duration;
 
@@ -135,18 +135,24 @@ async fn opened() -> Hand {
     hand
 }
 
-/// Open the page on a desktop of its own.
+/// Open `page` on a desktop of its own.
 fn at_a_themed_desk(
     name: &str,
+    page: &'static str,
     environment: &[(&str, &str)],
     hand: impl std::future::Future<Output = ()> + 'static,
 ) {
     at_a_desk(name, || {
         alone_in(environment, name, hand, |name| {
-            let plan = contract::compile(PAGE).unwrap();
+            let plan = contract::compile(page).unwrap();
             let root = tempfile::tempdir().unwrap();
             let mut app = api::describe(root.path(), &plan, false)?;
             app.name = name;
+            if exact_core_link::plan_uses_open_window(&plan) {
+                return windows::run::<false, ()>(app, plan, LaunchUrl::default(), false, |_| {
+                    Ok(())
+                });
+            }
             start::show::<false, ()>(app, plan, LaunchUrl::default(), false, |_| Ok(()))
         });
     });
@@ -194,7 +200,7 @@ async fn change_themes() {
 #[ignore = "requires an isolated X11 display with xdotool"]
 fn seeded_the_page_and_its_controls_follow_one_theme() {
     let name = "appearance::theme_tests::seeded_the_page_and_its_controls_follow_one_theme";
-    at_a_themed_desk(name, &[], change_themes());
+    at_a_themed_desk(name, PAGE, &[], change_themes());
 }
 
 async fn keep_a_forced_theme() {
@@ -213,9 +219,95 @@ fn seeded_a_theme_from_the_environment_decides_for_the_page() {
     let name = "appearance::theme_tests::seeded_a_theme_from_the_environment_decides_for_the_page";
     at_a_themed_desk(
         name,
+        PAGE,
         &[("GTK_THEME", "Adwaita:dark")],
         keep_a_forced_theme(),
     );
+}
+
+#[cfg(feature = "custom-sidebar")]
+const PANE: &str = r#"component App
+  action light
+    setScheme("light")
+  view
+    row width="100%" height="100%"
+      aside toolbarPlacement="sidebar" aria-label="Side" width=200 padding=8
+        text "Aside"
+      column width=300 padding=8
+        text "Words"
+        button "Light" press=light
+"#;
+
+#[cfg(feature = "custom-sidebar")]
+async fn keep_the_pane_readable() {
+    let hand = Hand::opened("Aside").await;
+    let pane = labelled(hand.0.upcast_ref(), "Aside").unwrap();
+    assert!(pane.ancestor(gtk4::Paned::static_type()).is_some());
+    let parts = ["Words", "Aside"];
+    shows(&hand, "a forced theme", &parts, [true, true]).await;
+    press(&hand, "Light");
+    shows(&hand, "a light app", &parts, [false, true]).await;
+    hand.0.close();
+}
+
+#[cfg(feature = "custom-sidebar")]
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_sidebar_takes_the_scheme_of_the_app() {
+    let name = "appearance::theme_tests::seeded_a_sidebar_takes_the_scheme_of_the_app";
+    let forced = [("GTK_THEME", "Adwaita:dark")];
+    at_a_themed_desk(name, PANE, &forced, keep_the_pane_readable());
+}
+
+const WINDOWS: &str = r#"routes nav:
+  home "/"
+  note "/note"
+component App:
+  state draft = "Typed"
+  action dark:
+    setScheme("dark")
+  action open:
+    openWindow(path("note"), reuse=false)
+  view:
+    column width=400 height=200 gap=8 padding=8:
+      text `Page ${top(nav).url}`
+      input bind=draft aria-label="Draft" width=160 height=36
+      button "Press" width=100
+      select aria-label="Size" width=100 height=36:
+        option "Large" value="l"
+      row gap=8:
+        button "Dark" press=dark
+        button "Open" press=open
+"#;
+
+/// Each window has a scheme of its own, and GTK draws all of them in one look.
+async fn choose_in_one_window() {
+    let first = Hand::opened("Page /").await;
+    press(&first, "Open");
+    let note = || {
+        let windows = Window::list_toplevels().into_iter();
+        let mut windows = windows.filter_map(|w| w.downcast::<Window>().ok());
+        windows.find(|w| labelled(w.upcast_ref(), "Page /note").is_some())
+    };
+    first.eventually(|_| note().is_some()).await;
+    let other = Hand(note().unwrap());
+    let parts = ["Page /note", "Typed", "Press", "Large"];
+    shows(&other, "at first", &parts, [false, false]).await;
+    press(&first, "Dark");
+    let own = ["Page /", "Typed", "Press", "Large"];
+    shows(&first, "a dark window", &own, [true, true]).await;
+    shows(&other, "beside a dark window", &parts, [false, true]).await;
+    first.0.close();
+    shows(&other, "alone again", &parts, [false, false]).await;
+    other.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_window_stays_readable_beside_a_dark_one_and_after_it() {
+    let name =
+        "appearance::theme_tests::seeded_a_window_stays_readable_beside_a_dark_one_and_after_it";
+    at_a_themed_desk(name, WINDOWS, &[], choose_in_one_window());
 }
 
 /// The windows of one app share the theme of GTK.
