@@ -9,20 +9,16 @@ impl Loader<'_, '_> {
     /// `{name}__{file stem}`, numbered until unique. One file's two
     /// declarations of a name keep it, so the passes that refuse that refuse it.
     pub(super) fn unique_names(&mut self) -> Vec<HashMap<(Kind, String), String>> {
-        if let Some(manifest) = &self.sources.manifest {
-            let providers = exact_library_build::provider_roots_in(
-                self.app_root,
-                exact_library_build::Host::for_target(self.cx.page_target.as_deref()),
-                &manifest.json,
-            );
-            if !providers.is_empty() {
-                for member in self
-                    .units
-                    .iter_mut()
-                    .flat_map(|unit| &mut unit.file.modules)
-                {
-                    member.compiled_provider =
-                        providers.iter().any(|(pkg, _)| pkg == &member.package);
+        // Admission can allocate names before the loader takes ownership
+        // of the manifest. Each declaration unit belongs to one package.
+        let host = exact_library_build::Host::for_target(self.cx.page_target.as_deref());
+        for unit in &mut self.units {
+            let Some(first) = unit.file.modules.first() else {
+                continue;
+            };
+            if exact_library_build::provider_root(self.app_root, host, &first.package).is_some() {
+                for member in &mut unit.file.modules {
+                    member.compiled_provider = true;
                 }
             }
         }
@@ -101,6 +97,18 @@ impl Loader<'_, '_> {
                             own.insert(
                                 key,
                                 exact_library_build::qualified_source(&m.package, &m.declared),
+                            );
+                            continue;
+                        }
+                    }
+                    // A provider generates bindings in its own namespace. Two modules
+                    // can each export a different record under the same local name.
+                    if kind == Kind::Call && unit.file.shapes.iter().any(|shape| shape.name == name)
+                    {
+                        if let Some(m) = unit.file.modules.iter().find(|m| m.compiled_provider) {
+                            own.insert(
+                                key,
+                                exact_library_build::qualified_source(&m.package, name),
                             );
                             continue;
                         }

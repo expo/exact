@@ -81,15 +81,6 @@ pub fn provider_roots_for(app: &Path, host: Host) -> Vec<(String, PathBuf)> {
     else {
         return Vec::new();
     };
-    provider_roots_in(app, host, &manifest)
-}
-
-/// Reuse the manifest already read by the compiler, including unsaved edits.
-pub fn provider_roots_in(
-    app: &Path,
-    host: Host,
-    manifest: &serde_json::Value,
-) -> Vec<(String, PathBuf)> {
     manifest["packages"]
         .as_array()
         .into_iter()

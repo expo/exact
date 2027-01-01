@@ -713,7 +713,17 @@ impl Loader<'_, '_> {
                 self.edge_errors.extend(errors);
             }
         }
-        if primary {
+        // A package scan would reopen the manifest to find provider entries.
+        // With no listed packages, only an app entry can reference a package.
+        let has_code = || {
+            manifest.json["packages"]
+                .as_array()
+                .is_some_and(|p| !p.is_empty())
+                || exact_library_build::Language::ALL
+                    .iter()
+                    .any(|l| self.app_root.join(l.file_name()).is_file())
+        };
+        if primary && has_code() {
             if let Err(errors) = self.load_compiled_packages(target) {
                 self.edge_errors.extend(errors);
             }
