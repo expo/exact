@@ -599,6 +599,7 @@ impl Host {
                 (hooks.keyboard_context, "exact_keyboard_context"),
                 (hooks.focus_pairs, "exact_focus_pairs"),
                 (hooks.control_focus, "exact_control_focus"),
+                (hooks.control_events, "exact_control_events"),
                 (number, "exact_number_field"),
                 (editor_find, "exact_editor_find"),
                 (hint_size, "exact_apple_hint_size"),
@@ -730,7 +731,7 @@ impl Host {
             exact_core_plan::hover_looks(plan),
             selection::focus_look(plan),
             false,
-            hooks.scene_content,
+            hooks,
             files,
             header,
             swift,
@@ -809,6 +810,7 @@ impl Host {
         let native = hooks.hrefs
             || exact_core_plan::atom_press(plan)
             || hooks.press_detail
+            || hooks.control_events
             || hooks.paragraph_selection
             || receiver
             || keys

@@ -240,6 +240,10 @@ extension AccessibilityChecks {
       move(UIKeyCommand.inputHome, "Lose")
       press("Lose", key: " ")
     case 8:
+      let visits = scene.all.map { scene.text($0) }.first { $0.hasPrefix("Visits") }
+      if visits != "Visits +a<before -a>b* +b<a* -b>a* +a<b* -a>c* +c<a* -c>d inside" {
+        failures.append("Unexpected pane focus events: \(visits ?? "none")")
+      }
       expect("Remain")
       if !individualStop("Remain", beside: "Skip") || host.gridCommands != nil {
         failures.append("Kept the Tab stop after the toolbar became a group")

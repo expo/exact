@@ -854,7 +854,7 @@ pub(super) fn link(
             own.config.hover_look,
             own.config.focus_look,
             companion,
-            hooks.scene_content,
+            &hooks,
             &mut sources,
             &mut header,
             &mut registry,

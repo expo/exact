@@ -646,7 +646,9 @@ fn focus_help_names_the_controls_that_send_events() {
     for detail in [
         "FocusEvent.within",
         "relatedTarget",
-        "iOS, Android, Linux and Windows, only text fields",
+        "Android, Linux and Windows, only text fields",
+        "iOS",
+        "keyboard focus",
         "macOS",
         "Windows refuses `focusin` and `focusout`",
     ] {

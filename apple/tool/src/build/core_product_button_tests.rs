@@ -313,22 +313,34 @@ fn button_metrics_leave_hello_links_sources_and_archive_recipe_unchanged() {
 
 #[test]
 fn only_products_with_keyboard_controls_link_focus_recovery() {
-    for (view, expected) in [
-        (r#"text "Hello""#, false),
-        (r#"button "Bold""#, true),
-        (r##"link "Help" href="#help""##, true),
+    for (view, controls, events) in [
+        (r#"text "Hello""#, false, false),
+        (r#"button "Bold""#, true, false),
+        (r##"link "Help" href="#help""##, true, false),
+        (r#"button "Open""#, true, true),
     ] {
-        let plan = contract::compile(&format!("component App:\n  view:\n    {view}\n")).unwrap();
+        let listener = if events { " focusin=go" } else { "" };
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state open = false
+  action go:
+    open = true
+  view:
+    column{listener}:
+      Pane()
+
+component Pane:
+  view:
+    {view}
+"#
+        ))
+        .unwrap();
         let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
         own.configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))
             .unwrap();
-        assert_eq!(
-            own.config
-                .product_rustflags()
-                .contains(&"exact_control_focus"),
-            expected,
-            "{view}"
-        );
+        let flags = own.config.product_rustflags();
+        assert_eq!(flags.contains(&"exact_control_focus"), controls, "{view}");
+        assert_eq!(flags.contains(&"exact_control_events"), events, "{view}");
     }
 }
 
@@ -440,6 +452,7 @@ fn resident_hosts_link_date_metrics() {
             "exact_button_metrics",
             "exact_checkbox_control",
             "exact_control_focus",
+            "exact_control_events",
         ] {
             assert!(args.iter().any(|arg| arg.contains(flag)), "{flag}");
         }

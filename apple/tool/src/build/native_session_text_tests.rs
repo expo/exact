@@ -352,3 +352,51 @@ component App:
         }
     }
 }
+
+#[test]
+fn only_keyboard_controls_with_a_listener_link_the_focus_observer() {
+    use crate::build::captured_inputs::CapturedInputs;
+    for (view, observes) in [
+        (r#"button "Open""#, false),
+        (r#"button "Open" focusin=go"#, true),
+        (
+            r#"column focusout=go:
+      button "Open" appearance="none""#,
+            true,
+        ),
+        (
+            r#"column focusin=go:
+      input aria-label="Name""#,
+            false,
+        ),
+        (
+            r#"column:
+      input aria-label="Name" focusin=go
+      button "Open""#,
+            false,
+        ),
+    ] {
+        let plan = plan(view);
+        let bindings = host_without("").emit(&plan).unwrap();
+        let linked = |name: &str| bindings.required_sources.iter().any(|s| s.ends_with(name));
+        assert_eq!(linked("ControlEvents.swift"), observes, "{view}");
+        assert_eq!(
+            bindings.required_cfgs.contains(&"exact_control_events"),
+            observes,
+            "{view}"
+        );
+        assert_eq!(
+            bindings.swift.contains("didUpdateFocus"),
+            observes,
+            "{view}"
+        );
+        if observes {
+            assert!(linked("NativeInput.swift"));
+            assert!(
+                CapturedInputs::for_plan(&plan, false, false, false, false)
+                    .unwrap()
+                    .shown
+            );
+        }
+    }
+}

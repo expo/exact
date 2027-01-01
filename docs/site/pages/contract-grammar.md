@@ -2044,8 +2044,8 @@ A browser offers Undo only while the field has an edit of its own to undo. When 
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `focus`, `blur` | The control itself | | `FocusEvent` | All five and Windows. On iOS, Android, Linux and Windows, only text fields send these events. |
-| `focusin`, `focusout` | The control or an ancestor | | `FocusEvent` | All five. On iOS, Android and Linux, listen for focus on text fields. |
+| `focus`, `blur` | The control itself | | `FocusEvent` | All five and Windows. On Android, Linux and Windows, only text fields send these events. |
+| `focusin`, `focusout` | The control or an ancestor | | `FocusEvent` | All five. On Android and Linux, listen for focus on text fields. |
 | `accessibilityfocuschange` | Any element | `within: bool` | | iOS. See [when it runs](accessibility.md#know-when-voiceover-is-in-a-group). |
 
 On the web, iOS, macOS, Android and Linux, use `within` with `focusout` to close a popup only when focus leaves it. Moving from First to Last keeps this popup open. Moving to Outside closes it.
@@ -2077,7 +2077,9 @@ On Android, a press on a button leaves the focus in the field. [Tab also reaches
 
 In a native app other than on Windows, a field that stays focused while its window is in the background sends no event. If the platform does take the focus from it, `relatedTarget` is `none`.
 
-On iOS, text fields send the focus events. The other element can also be a `canvas` or `view` with `tabindex` and `keydown` or `keyup`. A press on a button leaves the focus in the field.
+On iOS, text fields report focus when editing starts and ends. Buttons, links, checkboxes, switches and pressable views report keyboard focus when UIKit moves it, for example with a hardware keyboard on iPad or with Full Keyboard Access. A listener on a pane hears moves between its controls and across its boundary. The pane itself stays out of the Tab order.
+
+On an iPhone without a keyboard, tapping a button sends no button focus event and leaves the focus in the field. Use `press` to select a pane by touch. A `canvas` or `view` with `tabindex` and `keydown` or `keyup` can also be the other element of a field’s focus event.
 
 On macOS, text fields, toolbar search, buttons and views with `tabindex` can send these events. A control can be the other element even when it has no focus handler.
 

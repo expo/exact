@@ -36,6 +36,14 @@ component Home(visitId: string):
   state start = 0
   state firstWeek = true
   state stage = 0
+  state visits = "Visits"
+  action enter(e: FocusEvent):
+    visits = visits + " +" + e.target + "<" + (e.relatedTarget ?? "?") + (e.within ? "*" : "")
+  action exitPane(e: FocusEvent):
+    visits = visits + " -" + e.target + ">" + (e.relatedTarget ?? "?") + (e.within ? "*" : "")
+  action outer(e: FocusEvent):
+    if e.target == "c":
+      visits = visits + (e.within ? " inside" : " outside")
   action lose:
     missing = true
     focus("next")
@@ -80,26 +88,27 @@ component Home(visitId: string):
           input type="checkbox" switch bind=sound aria-label="Sound"
         if start < 3:
           link "Help" href="https://example.com"
-        button "Next" press=next
+        button "Next" id="before" press=next
       row role=(missing ? "group" : "toolbar") aria-label="Actions":
         if !missing:
           button "Lose" press=lose
         button "Skip" id="next" disabled=missing press=next
         button "Remain" press=next
-      row gap=10:
-        row role="toolbar" aria-label="History" direction="rtl":
+      text visits
+      row gap=10 focusout=outer:
+        row role="toolbar" aria-label="History" direction="rtl" focusin=enter focusout=exitPane:
           column inert=(start >= 1):
             button "Inert" press=next
           column opacity=(start >= 2 ? 0 : 1):
             button "Transparent" press=next
           button "Blocked" pointer-events=(start >= 3 ? "none" : "auto") press=next
           button "Hidden" display="none" press=next
-          button "First" press=next
+          button "First" id="a" press=next
           button "Unavailable" disabled=true press=next
-          button "Second" press=next
-          button "Third" press=next
+          button "Second" id="b" appearance="none" press=next
+          button "Third" id="c" press=next
         column role="toolbar" aria-label="Align" aria-orientation="vertical":
-          button "Top" press=next
+          button "Top" id="d" press=next
           button "Middle" press=next
           button "Bottom" press=next
       column role="grid" aria-label="Files" direction="rtl":
