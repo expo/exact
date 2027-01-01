@@ -39,6 +39,8 @@ mod counts;
 mod derives;
 pub mod forget;
 mod owned;
+#[cfg(test)]
+mod random_tests;
 mod rename;
 mod repeats;
 #[cfg(test)]
@@ -195,17 +197,6 @@ pub struct Expanded {
     /// For each instance, at how many places it stands. Those past its end stand at one.
     times: Vec<usize>,
     shared: shared_calls::Shared,
-}
-
-impl Expanded {
-    /// The size of the root for a record of [`crate::progress`].
-    pub fn counts(&self) -> [(&'static str, usize); 3] {
-        [
-            ("nodes", Node::walk_once(&self.root.view).count()),
-            ("instances", self.instances.len()),
-            ("resources", self.root.resources.len()),
-        ]
-    }
 }
 
 /// A component-owned resource's row in the expanded root.
@@ -756,6 +747,7 @@ fn expand_once<'a>(
         count_at: usize::MAX,
         progress_at: usize::MAX,
         branches: Default::default(),
+        sizes: Default::default(),
         copies: owned::Copies::default(),
         drawing: Vec::new(),
         times: Vec::new(),
@@ -985,6 +977,8 @@ struct Ctx<'a> {
     count_at: usize,
     progress_at: usize,
     branches: counts::Branches,
+    /// The sizes of the values that components received.
+    sizes: counts::Sizes,
     copies: owned::Copies,
     /// The draws around the current site that a later one can repeat, outermost first.
     drawing: Vec<repeats::Drawing>,
