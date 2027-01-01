@@ -11,8 +11,8 @@ enum MacScrollerStyle: String { case system, overlay, legacy }
   guard let scroll = view as? SceneScrollView, paneSize != .zero else { return place() }
   let reuse = !extentDirty && scroll.measuredPort != .zero
   if !reuse, scroll.deferredDisplays != nil { scroll.needsLayout = true }
-  scroll.updateExtent(
-    reuse ? scroll.flippedDoc.frame.size : extent(), paneSize: paneSize, place: place)
+  let size = reuse ? (scroll.heldExtent ?? scroll.flippedDoc.frame.size) : extent()
+  scroll.updateExtent(size, paneSize: paneSize, place: place)
 }
 
 /// Whether the content starts at the right end of its travel and continues to the left.

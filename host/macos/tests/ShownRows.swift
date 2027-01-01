@@ -11,6 +11,8 @@
   precondition(host.scrollReports.pending[8]?.maximum == 3800)
   list.updateExtent(CGSize(width: 320, height: 4040))
   precondition(host.scrollReports.pending[8]?.maximum == 3840, "queued the old range")
+  updateAppScrollExtent(list, .zero, extentDirty: false)
+  precondition(host.scrollReports.pending[8]?.maximum == 3840, "lost the deferred resize")
   precondition(list.flippedDoc.frame.height == 4000)
   let maximum = list.mainAxis().maximum
   precondition(maximum == 3840, "reported the old maximum \(maximum) during a gesture")

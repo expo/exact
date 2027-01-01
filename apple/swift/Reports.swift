@@ -21,14 +21,11 @@ class CompletionScroll: ReportingScroll {
     phaseChanged(self)
   }
   var animatingRequest: Bool { requestedAnimation && animatingOffset }
-  var animatingOffset: Bool {
+  var animatingOffset: Bool { nativeAnimation ?? requestedAnimation }
+  var nativeAnimation: Bool? {
     if #available(iOS 17.4, *) { return isScrollAnimating }
-    return requestedAnimation
+    return nil
   }
-}
-
-@MainActor func listAnimating(_ scroll: UIScrollView) -> Bool {
-  (scroll as? CompletionScroll)?.animatingOffset == true
 }
 
 // Coalesce offsets per scroller before each run-loop wait (LLP 1172.005 E6).
@@ -39,6 +36,16 @@ struct ScrollReport {
   let session: UInt64, publicationGeneration: UInt32, target: ExactSceneTarget
   let offset: Double, maximum: Double, interactive: Bool, completed: Bool
 }
+
+@MainActor func listAnimating(_ scroll: UIScrollView) -> Bool {
+  guard let scroll = scroll as? CompletionScroll, scroll.animatingOffset else { return false }
+  // A rounded or cancelled request can leave us without an animation-end callback.
+  if scroll.nativeAnimation == nil, let host = scroll.delegate as? SessionView {
+    host.scheduleProgrammaticSettle(UInt32(clamping: scroll.tag), scroll)
+  }
+  return true
+}
+
 final class ScrollReports {
   var pending: [UInt32: ScrollReport] = [:], observer: CFRunLoopObserver?
   var quiet: [UInt32: (revision: UInt64, bounds: CGSize, lo: Double, hi: Double)] = [:]
@@ -301,6 +308,9 @@ extension SessionView: UIScrollViewDelegate {
       let tolerance = keyScrollActive(scroll, ending: false) ? 0.0 : 0.5
       if abs(mainAxis(scroll).offset - target) > tolerance {
         return self.scheduleProgrammaticSettle(id, scroll)
+      }
+      if let port = scroll as? CompletionScroll, port.nativeAnimation == nil {
+        port.requestedAnimation = false
       }
       self.flushSkipped(scroll)
     }
