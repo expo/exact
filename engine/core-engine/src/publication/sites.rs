@@ -30,6 +30,9 @@ pub(crate) struct Sites<const SELECT: u32> {
     // Authored rows never grow. A boxed slice saves the word that `concentric` needs.
     pub(super) authored: Box<[(Kind, Site)]>,
     pub(super) clips: Option<&'static exact_core_plan::ClipUnit>,
+    /// What `next_limit` says of each shape left blank because its data is over a limit.
+    #[cfg(any(test, exact_names_issuers, exact_android_diagnostics))]
+    pub(crate) undrawn: core::cell::RefCell<alloc::collections::BTreeSet<String>>,
     #[cfg(any(exact_host_appkit, all(target_os = "linux", not(exact_core_no_std))))]
     pub(crate) repeated: RepeatedSites,
     #[cfg(all(exact_native, not(any(exact_host_appkit, target_os = "linux"))))]
@@ -282,6 +285,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         let reorder = crate::carried::uses_reorder(_uses);
         Ok(Self {
             clips: links.clips,
+            #[cfg(any(test, exact_names_issuers, exact_android_diagnostics))]
+            undrawn: Default::default(),
             #[cfg(any(exact_host_appkit, all(target_os = "linux", not(exact_core_no_std))))]
             repeated: Default::default(),
             #[cfg(all(exact_native, not(any(exact_host_appkit, target_os = "linux"))))]

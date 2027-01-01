@@ -224,3 +224,60 @@ fn a_bound_dash_list_follows_the_outline_in_the_text_of_its_row() {
         apply_next(&mut engine, &mut snapshot);
     }
 }
+
+#[test]
+fn a_drawing_over_the_limit_is_named_once_in_the_development_log() {
+    let source = r#"component App:
+  state d = "M0 0"
+  action long():
+    d = "LONG"
+  action short():
+    d = "SHORT"
+  view:
+    column:
+      svg width=40 height=40 viewBox="0 0 100 100":
+        path d=d stroke="gray" testId="code"
+      button "Long" press=long testId="long"
+      button "Short" press=short testId="short"
+"#;
+    let line = |segments: usize| format!("M0 0{}", "h1".repeat(segments - 1));
+    let source = source
+        .replace("LONG", &line(2_049))
+        .replace("SHORT", &line(2_048));
+    let plan = contract::compile(&source).unwrap();
+    let host = HostInputs {
+        viewport: Viewport {
+            width: 390.0,
+            height: 844.0,
+            font: 16.0,
+        },
+        platform: Box::new(FixedMeasure),
+        column: StyleColumn::Web,
+    };
+    let mut engine = CoreEngine::new(plan, 1, host).unwrap();
+    let mut snapshot = Snapshot::default();
+    engine.open("/").unwrap();
+    apply_next(&mut engine, &mut snapshot);
+    for (button, logged) in [
+        ("short", false),
+        ("long", true),
+        ("short", false),
+        ("long", false),
+    ] {
+        let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find {
+            test_id: button.into(),
+        }) else {
+            panic!("no {button}")
+        };
+        engine.post(Event::Press { node });
+        assert_eq!(engine.run(), Verdict::Accepted);
+        apply_next(&mut engine, &mut snapshot);
+        let line = engine.next_limit();
+        assert_eq!(
+            line.is_some_and(|l| l.contains("path `code`")),
+            logged,
+            "{button}"
+        );
+        assert_eq!(engine.next_limit(), None);
+    }
+}

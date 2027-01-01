@@ -218,6 +218,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let keys = self.session.iter();
         let keys = keys.flat_map(|s| s.visible_keys_mismatches());
         let lines = limits.chain(keys).chain(self.log.unkept.iter().cloned());
+        let undrawn = self.view.sites.undrawn.borrow();
+        let lines = lines.chain(undrawn.iter().cloned());
         exact_core::layout_diagnostics! {
             let session = self.session.as_ref();
             let lines = lines.chain(session.and_then(refusal::unsettled_insets));

@@ -1149,6 +1149,13 @@ impl<const SELECT: u32> Sites<SELECT> {
                     colour
                 },
             )?;
+            #[cfg(all(
+                any(not(exact_core_product), exact_bound_path),
+                any(test, exact_names_issuers, exact_android_diagnostics)
+            ))]
+            if let Some(line) = crate::border::undrawn(&self.plan, site, row) {
+                self.undrawn.borrow_mut().insert(line);
+            }
         }
         #[cfg(exact_native)]
         let fields = {

@@ -1799,6 +1799,8 @@ component App:
 
 On iOS, macOS, Android, Linux and Windows, `pathLength` takes a literal above 0. On the web it can also follow state. [Animate a drawing](motion.md#animate-a-drawing) shows a ring and a line that fill up.
 
+Outside the web, a `d` or `points` that follows state holds at most 2,048 segments. A shape with more is not drawn. A development build of the iOS, Android or macOS app says so in its log and gives the shape's `testId`. Split a long drawing into several shapes.
+
 Outside the web, a shape whose `d` or dashes follow state gets at most 1,000 dashes and gaps. With `stroke-dasharray="6 4"` that is an outline 5,000 units long. A stroke that needs more is drawn solid, and the log says so. Use longer dashes, or leave out the part of the outline that is out of sight. `exact check` refuses such a list on a shape that never changes.
 
 Where an `svg` takes an `if` or a `for` depends on the host. The web has none of the limits below.

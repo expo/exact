@@ -556,6 +556,42 @@ pub(super) fn unsupported_colours(plan: &exact_plan::Plan) -> Vec<(u32, &'static
 #[path = "border_tests.rs"]
 mod tests;
 
+/// What a development log says of a shape left blank because its data is over a limit.
+#[cfg(all(
+    exact_vectors,
+    any(not(exact_core_product), exact_bound_path),
+    any(test, exact_names_issuers, exact_android_diagnostics)
+))]
+pub(super) fn undrawn(
+    plan: &exact_plan::Plan,
+    site: exact_core_plan::Site,
+    row: &exact_core::scene_delta::TextNode,
+) -> Option<String> {
+    use exact_core::scene_delta::{columns::Value, StringProperty};
+    use exact_schema::{NodeType, PropId};
+    const MOST: usize = exact_vector::record::RUNTIME_MAX_SEGMENTS;
+    let ty = plan.node(exact_plan::NodesId(site.declaration)).node_type;
+    let (element, text) = match NodeType::from_wire(ty)? {
+        NodeType::SvgPath => ("path", PropId::D),
+        NodeType::SvgPolygon => ("polygon", PropId::Points),
+        NodeType::SvgPolyline => ("polyline", PropId::Points),
+        _ => return None,
+    };
+    let carried = row.properties.carried()?;
+    let Some(Value::Str(text)) = carried.get(text as u16) else {
+        return None;
+    };
+    // A segment takes two bytes or more, so a shorter text is under every limit.
+    if text.with_str(str::len) <= 2 * MOST || vector_path(ty, &row.properties).is_some() {
+        return None;
+    }
+    let name = row.properties.string(StringProperty::TestId);
+    let name = name.map_or_else(String::new, |name| {
+        name.with_str(|name| format!(" `{name}`"))
+    });
+    Some(format!("The {element}{name} draws nothing, because its data has more than {MOST} segments or 64 KiB. Split it into several elements."))
+}
+
 /// The path row transports a bounded, parsed record. Empty means no outline.
 #[cfg(any(
     all(exact_vectors, any(not(exact_core_product), exact_bound_path)),
