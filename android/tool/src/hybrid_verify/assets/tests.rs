@@ -21,13 +21,17 @@ fn seeded_a_play_stage_holds_exactly_the_assets_of_its_libraries() {
     ] {
         fs::write(assets.join(name), data).unwrap();
     }
-    check_stage(stage.path(), Some(&both)).unwrap();
+    check_stage(stage.path(), Some(&both), None).unwrap();
+    let mut kotlin = crate::native_views::packaged(Some(&both), true).unwrap();
+    check_stage(stage.path(), None, Some(&kotlin)).unwrap();
+    kotlin.insert("assets/sign.html".into(), digest(b"other"));
+    assert!(check_stage(stage.path(), Some(&both), Some(&kotlin)).is_err());
     for (receipt, name) in [
         (None, "assets/map/style.json"),
         (Some(&both[..]), "assets/sign.html"),
     ] {
         fs::write(assets.join("sign.html"), "other").unwrap();
-        let error = check_stage(stage.path(), receipt).unwrap_err();
+        let error = check_stage(stage.path(), receipt, None).unwrap_err();
         assert!(
             error.contains(&format!("unexpected hybrid APK entry {name}")),
             "{error}"

@@ -950,3 +950,58 @@ fn seeded_a_kotlin_archive_cannot_remove_app_backup_exclusions() {
         assert!(why.contains("backupExcludes"), "{why}");
     }
 }
+
+#[test]
+fn play_checks_kotlin_services_alongside_the_module_marker() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fs::create_dir_all(dir.join("assets")).unwrap();
+    fs::create_dir_all(dir.join("META-INF/services")).unwrap();
+    let descriptor = dir.join("META-INF/services/sdk.Probe");
+    fs::write(&descriptor, "sdk.Provider\n").unwrap();
+    fs::write(
+        dir.join(RECEIPT_ASSET),
+        br#"{"services":{"sdk.Probe":["sdk.Provider"]}}"#,
+    )
+    .unwrap();
+    let mut dex = std::collections::HashSet::from(["sdk.Probe".into(), "sdk.Provider".into()]);
+    let check = |classes: &std::collections::HashSet<String>| {
+        crate::hybrid_verify::check_play_providers(dir, classes)
+    };
+    assert!(check(&dex).is_err());
+    dex.insert("ExactAppEntry".into());
+    check(&dex).unwrap();
+    let modules = br#"{"target":"android","surface":{"artifact_kind":"main-executable","artifact_id":"app","entries":[],"surface_digest":""},"grants":[],"implementations":{}}"#;
+    fs::write(dir.join("assets/ExactModules.json"), modules).unwrap();
+    let services = BTreeMap::from([(
+        "sdk.Probe".into(),
+        vec!["sdk.Zed".into(), "sdk.First".into()],
+    )]);
+    let marker = crate::native_views::release_class(modules, None, None, None, &services, None);
+    dex.extend(["sdk.Zed".into(), "sdk.First".into()]);
+    fs::write(&descriptor, "sdk.Zed\nsdk.First\n").unwrap();
+    let deps = dir.join("deps");
+    fs::create_dir(&deps).unwrap();
+    fs::write(deps.join("sdk.Probe"), "sdk.First\nsdk.Provider\n").unwrap();
+    let mut dep = mk_dep("g:a:1", dir);
+    dep.services_dir = Some(deps.display().to_string());
+    let mut receipt = KotlinAarsReceipt::default();
+    merge_services(&[dep], dir, dir, &mut receipt, &mut String::new()).unwrap();
+    fs::write(
+        dir.join(RECEIPT_ASSET),
+        serde_json::to_vec(&receipt).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(&descriptor).unwrap(),
+        "sdk.Zed\nsdk.First\nsdk.Provider\n"
+    );
+    assert!(check(&dex).unwrap_err().contains("provider DEX"));
+    dex.insert(format!("exact.android.app.{marker}"));
+    check(&dex).unwrap();
+    dex.remove("sdk.Provider");
+    assert!(check(&dex).unwrap_err().contains("sdk.Provider"));
+    dex.insert("sdk.Provider".into());
+    fs::write(&descriptor, "sdk.Other\n").unwrap();
+    assert!(check(&dex).is_err());
+}

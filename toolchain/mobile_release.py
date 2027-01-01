@@ -67,7 +67,12 @@ def run(*args, binary=False, env=None):
     result = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             stdin=subprocess.DEVNULL, env=env)
     # Tool output may contain provisioning information. Keep it out of receipts.
-    check(result.returncode == 0, f"{Path(args[0]).name} {args[1]} failed ({result.returncode})")
+    if result.returncode:
+        tool = Path(args[0]).name
+        message = f"{tool} {args[1]} failed ({result.returncode})"
+        if tool == "aapt2" and args[1] == "link":
+            message += "\n" + result.stderr.decode(errors="replace").strip()
+        raise ValueError(message)
     return result.stdout if binary else result.stdout.decode()
 
 
@@ -411,14 +416,107 @@ def android_debug_files(root, libraries, files):
     return result
 
 
+KOTLIN = "assets/ExactKotlinAars.json"
+
+
+def dex_classes(data):
+    """Follow class_defs through type_ids and string_ids. A reference alone cannot supply a provider."""
+    def word(offset):
+        check(offset + 4 <= len(data), "truncated Android DEX")
+        return struct.unpack_from("<I", data, offset)[0]
+
+    def entry(table, index, width):
+        check(index < word(table), "invalid Android DEX index")
+        return word(word(table + 4) + width * index)
+
+    check(data[:4] == b"dex\n" and data[4:8] in (b"035\0", b"037\0", b"038\0", b"039\0", b"040\0", b"041\0")
+          and word(32) == len(data) and word(36) == (120 if data[4:7] == b"041" else 112)
+          and word(40) == 0x12345678, "invalid Android DEX")
+    for i in range(word(96)):
+        offset = entry(56, entry(64, entry(96, i, 32), 4), 4)
+        # Skip the ULEB128 length of the modified UTF-8 descriptor.
+        for _ in range(5):
+            check(offset < len(data), "truncated DEX string")
+            offset += 1
+            if data[offset - 1] < 128:
+                break
+        else:
+            raise ValueError("invalid DEX string length")
+        end = data.find(b"\0", offset)
+        check(end > offset, "invalid DEX class descriptor")
+        yield data[offset:end]
+
+
+def check_module_marker(z, names, classes, services, components):
+    # Match native_views::release_class using only providers contributed by modules.
+    markers = {c for c in classes if c.startswith((b"Lexact/android/app/ExactModuleRelease_",
+                                                   b"Lexact/android/app/ExactConsumerRelease_"))}
+    if "assets/ExactModules.json" not in names:
+        check(not (markers or services or components), "unexpected Android module providers")
+        return
+    h = hashlib.sha256(z.read("assets/ExactModules.json") + b"\0")
+    if "assets/ExactResources.json" in names:
+        h.update(z.read("assets/ExactResources.json"))
+    if "assets/ExactNotices.txt" in names:
+        h.update(b"\0" + hashlib.sha256(z.read("assets/ExactNotices.txt")).digest())
+    if components is not None:
+        check(isinstance(components, list) and len(components) == 32, "invalid module component digest")
+        h.update(b"\0components\0" + bytes(components))
+    if services:
+        h.update(b"\0services\0" + json.dumps(services, sort_keys=True, ensure_ascii=False,
+                                           separators=(",", ":")).encode())
+    kind = "Module"
+    if "assets/ExactKeep.json" in names:
+        kind = "Consumer"
+        keep = z.read("assets/ExactKeep.json")
+        h.update(b"\0consumer\0" + keep)
+        for name in json.loads(keep)[1]:
+            check(b"L" + name.replace(".", "/").encode() + b";" in classes,
+                  f"missing consumer class {name} in DEX")
+    expected = f"Lexact/android/app/Exact{kind}Release_{h.hexdigest()};".encode()
+    check(markers == {expected}, "Android provider DEX disagrees with module receipts")
+
+
 def archive_libraries(base, names):
-    """The digest of each native library and asset that comes from an Android archive."""
-    if "assets/ExactKeep.json" not in names:
-        return {}
+    """Check the services and collect the file digests of both kinds of Android library."""
+    files = {}
     with ZipFile(base) as z:
-        receipt = json.loads(z.read("assets/ExactKeep.json"))
+        if "assets/ExactKeep.json" in names:
+            receipt = json.loads(z.read("assets/ExactKeep.json"))
+            files.update(dict(*receipt[3:]))
+        if KOTLIN in names:
+            kotlin = json.loads(z.read(KOTLIN))
+            check(isinstance(kotlin, dict) and any(kotlin.values()) and kotlin.keys() <= {
+                "resources", "components", "module_components", "assets", "natives", "services",
+                "author_cleartext", "custom_network_security_config"}, f"invalid {KOTLIN}")
+            for key, pattern in [("assets", r"assets/.+"), ("natives", r"[^/]+\.so")]:
+                check(isinstance(kotlin.get(key, {}), dict), f"invalid {key} in {KOTLIN}")
+                for name, sha in kotlin.get(key, {}).items():
+                    check(re.fullmatch(pattern, name) and files.setdefault(name, sha) == sha,
+                          f"invalid or conflicting {KOTLIN} entry {name}")
+            classes = {cls for path in names if re.fullmatch(r"dex/classes[0-9]*\.dex", path)
+                       for cls in dex_classes(z.read(path))}
+            check(b"LExactAppEntry;" in classes, f"{KOTLIN} requires app.kt in DEX")
+            services = kotlin.get("services", {})
+            actual = {name[len(SERVICES):] for name in names if name.startswith(SERVICES)}
+            check(isinstance(services, dict) and services.keys() <= actual, f"missing service of {KOTLIN}")
+            modules = {}
+            for service in actual:
+                data = z.read(SERVICES + service).decode()
+                providers = data.splitlines()
+                expected = services.get(service, [])
+                check(providers and data == "".join(p + "\n" for p in providers)
+                      and len(set(providers)) == len(providers) and isinstance(expected, list)
+                      and (service not in services or expected and providers[-len(expected):] == expected),
+                      f"unexpected providers for {service}")
+                if len(providers) > len(expected):
+                    modules[service] = providers[:len(providers) - len(expected)]
+                for name in [service, *providers]:
+                    check(b"L" + name.replace(".", "/").encode() + b";" in classes,
+                          f"missing service class {name} in DEX")
+            check_module_marker(z, names, classes, modules, kotlin.get("module_components"))
     return {name if name.startswith("assets/") else "lib/arm64-v8a/" + name: sha
-            for name, sha in dict(*receipt[3:]).items()}
+            for name, sha in files.items()}
 
 
 def android_input(root, world, drawn):
@@ -437,7 +535,7 @@ def android_input(root, world, drawn):
         required.add("assets/launch.exls")
     if "updates" in libraries:
         required.update({"assets/delivery.json", "assets/delivery-assets.json"})
-    if "assets/ExactKeep.json" in names or any(n.startswith(SERVICES) for n in names):
+    if "assets/ExactKeep.json" in names or (KOTLIN not in names and any(n.startswith(SERVICES) for n in names)):
         required.add("assets/ExactModules.json")
     missing = required - names
     check(not missing, f"base module lacks {', '.join(sorted(missing))}")

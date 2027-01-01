@@ -36,6 +36,7 @@ pub(crate) const PLATFORM: [&str; 23] = [
     "libz.so",
 ];
 
+#[cfg(test)]
 pub(super) fn check(
     found: &BTreeMap<&str, &[u8]>,
     receipt: Option<&[u8]>,
@@ -53,7 +54,9 @@ pub(super) fn check_with_extra(
     let mut approved = native_views::packaged(receipt, false)?;
     if let Some(more) = extra {
         for (k, v) in more {
-            approved.insert(k.clone(), v.clone());
+            if let Some(previous) = approved.insert(k.clone(), v.clone()) {
+                reject_if!(previous != *v => "Conflicting Android library receipts for {k}.");
+            }
         }
     }
     for (name, data) in found {
@@ -79,6 +82,7 @@ pub(super) fn check_with_extra(
 pub(super) fn check_stage(
     stage: &Path,
     receipt: Option<&[u8]>,
+    extra: Option<&BTreeMap<String, String>>,
     needed: impl Fn(&str, &[u8]) -> Result<String>,
 ) -> Result<()> {
     let lib_root = stage.join("lib");
@@ -118,7 +122,7 @@ pub(super) fn check_stage(
         .iter()
         .map(|(name, data)| (name.as_str(), data.as_slice()))
         .collect();
-    check(&found, receipt, needed)
+    check_with_extra(&found, receipt, extra, needed)
 }
 
 #[cfg(test)]

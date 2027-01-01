@@ -217,3 +217,68 @@ class AndroidLibraries:
                 with self.subTest(change=change), self.assertRaisesRegex(
                         ValueError, "is not the file of the selected Android library|unexpected base module entry"):
                     self.preview_module(root, meta, changed)
+
+    def test_play_checks_kotlin_files_and_service_classes(self):
+        import struct
+
+        # Minimal DEX tables mapping each class definition to its descriptor.
+        def dex(classes):
+            n = len(classes)
+            data = bytearray(112 + 40 * n)
+            data[:8] = b"dex\n039\0"
+            struct.pack_into("<4I", data, 56, n, 112, n, 112 + 4 * n)
+            struct.pack_into("<2I", data, 96, n, 112 + 8 * n)
+            for i, name in enumerate(classes):
+                struct.pack_into("<I", data, 112 + 4 * i, len(data))
+                struct.pack_into("<I", data, 112 + 4 * (n + i), i)
+                struct.pack_into("<I", data, 112 + 8 * n + 32 * i, i)
+                data.extend(bytes([len(name) + 2]) + b"L" + name.replace(".", "/").encode() + b";\0")
+            struct.pack_into("<3I", data, 32, len(data), 112, 0x12345678)
+            return bytes(data)
+
+        root, meta = self.prepared("android")
+        symbols = root / release.symbol_path(release.LIB)
+        symbols.parent.mkdir(parents=True)
+        symbols.write_bytes(b"symbols")
+        asset = "assets/map/style.json"
+        lib = "lib/arm64-v8a/librender.so"
+        service = release.SERVICES + "sdk.Probe"
+        receipt = {"assets": {asset: release.digest(b"style")},
+                   "natives": {"librender.so": release.digest(b"render")},
+                   "services": {"sdk.Probe": ["sdk.Provider"]}}
+        classes = ["ExactAppEntry", "sdk.Probe", "sdk.Provider"]
+        entries = {"assets/app.plan": b"plan", "manifest/AndroidManifest.xml": b"manifest",
+                   "resources.pb": b"resources", release.LIB: b"host", "dex/classes.dex": dex(classes),
+                   "assets/ExactKotlinAars.json": json.dumps(receipt), asset: b"style", lib: b"render",
+                   service: b"sdk.Provider\n"}
+        with patch.object(release, "elf", return_value=(meta["native"], "code")):
+            self.preview_module(root, meta, entries)
+            for change in [{asset: b"other"}, {lib: b"other"}, {service: b"sdk.Other\n"},
+                           {service: b"sdk.Provider\nsdk.Provider\n"}, {"dex/classes.dex": dex(classes[1:])},
+                           {"dex/classes.dex": dex(classes[:-1])}, {"assets/ExactKotlinAars.json": "{}"}]:
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    self.preview_module(root, meta, entries | change)
+
+            module = b'{"target":"android"}'
+            keep = b'["digest",["sdk.Required"],[]]'
+            receipt["module_components"] = [1] * 32
+            marker = release.digest(module + b"\0\0components\0" + bytes([1] * 32)
+                                    + b'\0services\0{"sdk.Probe":["sdk.First"]}\0consumer\0' + keep)
+            mixed = entries | {"assets/ExactModules.json": module, service: b"sdk.First\nsdk.Provider\n",
+                               "assets/ExactKeep.json": keep, "assets/ExactKotlinAars.json": json.dumps(receipt),
+                               "dex/classes2.dex": dex(["sdk.First", "sdk.Required",
+                                                       "exact.android.app.ExactConsumerRelease_" + marker])}
+            self.preview_module(root, meta, mixed)
+            for change in [{"assets/ExactModules.json": b"other"}, {service: b"sdk.Provider\n"},
+                           {"assets/ExactKeep.json": b'["digest",[],[]]'}]:
+                with self.assertRaisesRegex(ValueError, "provider DEX"):
+                    self.preview_module(root, meta, mixed | change)
+
+    def test_play_shows_link_errors_only_for_aapt2(self):
+        with patch.object(release.subprocess, "run", return_value=release.subprocess.CompletedProcess(
+                [], 1, b"", b"missing drawable/banner")):
+            with self.assertRaisesRegex(ValueError, "missing drawable/banner"):
+                release.run("/sdk/aapt2", "link")
+            with self.assertRaises(ValueError) as error:
+                release.run("signer", "sign")
+            self.assertNotIn("missing drawable", str(error.exception))

@@ -26,7 +26,8 @@ mod verify_receipt;
 use manifest::merge_manifests;
 use manifest::{looks_like_class_name, merge_manifests_with_author, MergedManifest};
 pub(crate) use verify_receipt::{
-    parse_and_verify_resources, verify_cleartext_and_network, verify_components_and_services,
+    parse_and_verify_resources, parse_receipt, subtract_services, verify_cleartext_and_network,
+    verify_components_and_services,
 };
 
 /// Signed-in-APK verification receipt for Kotlin AAR contributions.
@@ -44,6 +45,8 @@ pub(crate) struct KotlinAarsReceipt {
     pub(crate) services: BTreeMap<String, Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) components: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) module_components: Option<[u8; 32]>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) custom_network_security_config: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -356,6 +359,16 @@ pub fn merge_kotlin_aars(args: &MergeArgs<'_>) -> Result<()> {
     // 9. Emit `assets/ExactKotlinAars.json` ONLY when Kotlin AARs actually contributed APK entries
     //    or manifest components (zero bytes when unused, P9).
     if !receipt.is_empty() {
+        // The publisher has the merged manifest. The DEX marker covers the modules alone.
+        let digest = args.nv_src.join("component-digest");
+        if digest.is_file() {
+            receipt.module_components = Some(
+                fs::read(&digest)
+                    .map_err(|e| format!("{}: {e}", digest.display()))?
+                    .try_into()
+                    .map_err(|_| "Invalid Android component digest")?,
+            );
+        }
         let bytes = serde_json::to_vec(&receipt).map_err(|e| e.to_string())?;
         let dest = args.stage.join(RECEIPT_ASSET);
         if let Some(parent) = dest.parent() {
@@ -501,21 +514,22 @@ fn merge_services(
         }
         let dest = svc_dir.join(&service);
         let nv_existing = nv_src.join("META-INF/services").join(&service);
-        let mut combined: BTreeSet<String> = list.iter().cloned().collect();
+        // The module marker hashes providers in registration order. Record only the additions
+        // so verification can recover that order even when both libraries register a provider.
+        let mut written = Vec::new();
         if nv_existing.is_file() {
-            if let Ok(prev) = fs::read_to_string(&nv_existing) {
-                for raw_line in prev.lines() {
-                    let line = raw_line.split('#').next().unwrap_or("").trim();
-                    if !line.is_empty() {
-                        combined.insert(line.to_owned());
-                    }
-                }
-            }
+            let prev = fs::read_to_string(&nv_existing)
+                .map_err(|e| format!("{}: {e}", nv_existing.display()))?;
+            written.extend(prev.lines().map(String::from));
         }
-        let written: Vec<String> = combined.into_iter().collect();
+        let mut additions = list;
+        additions.retain(|provider| !written.contains(provider));
+        written.extend(additions.iter().cloned());
         fs::write(&dest, format!("{}\n", written.join("\n")))
             .map_err(|e| format!("{}: {e}", dest.display()))?;
-        receipt.services.insert(service, list);
+        if !additions.is_empty() {
+            receipt.services.insert(service, additions);
+        }
     }
     Ok(())
 }
