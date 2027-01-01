@@ -13,14 +13,14 @@ use exact_scene::{
     Snapshot, Text, TextColour,
 };
 use inset::{has_insets, inset};
-use line_inks::line_inks;
-pub use line_inks::LineInk;
+use line_inks::{line_inks, stroke};
+pub use line_inks::{LineInk, Stroke};
 #[cfg(exact_native)]
 use moves::{moved, plays};
 #[cfg(exact_native)]
 pub use moves::{movers, stays};
-pub use pictures::is_symbol;
 use pictures::{ink_of, picture};
+pub use pictures::{is_symbol, shows, sources};
 use run_boxes::runs;
 pub use run_boxes::RunBox;
 use std::{
@@ -210,6 +210,7 @@ pub struct Decor {
     pub blur: f32,
     /// The looks that the lines of its text have of their own, in the order of the words.
     pub lines: Vec<LineInk>,
+    pub stroke: Option<Stroke>,
     /// The colours of the elements in its text in order, where one has another than the text.
     pub inks: Vec<Ink>,
     /// What lies under some of its words. One is over those that it is in.
@@ -603,6 +604,7 @@ impl Accum<'_> {
         let rectangle = (x, y, item.node.width, item.node.height);
         let heading = s.row::<Heading>(node).map(|(r, _)| *r);
         let glyphs = self.glyphs(s, node);
+        let text = text.filter(|_| glyphs.is_some() || !is_vertical(s, node));
         let mut roles = roles(s, node);
         let mut picture = picture(s, node);
         if let Some(symbol) = picture.as_mut().filter(|picture| picture.kind == SYMBOL) {
@@ -618,10 +620,12 @@ impl Accum<'_> {
                 true => vec![],
                 false => runs(s, node),
             };
-            if !lines.is_empty() || !inks.is_empty() || !runs.is_empty() {
+            let stroke = stroke(s, node);
+            if !lines.is_empty() || !inks.is_empty() || !runs.is_empty() || stroke.is_some() {
                 self.boxed.extend(runs.iter().map(|run| run.node));
                 let decor = decor.get_or_insert_default();
                 (decor.lines, decor.inks, decor.runs) = (lines, inks, runs);
+                decor.stroke = stroke;
             }
         }
         let paint = s.row::<Paint>(node).map(|(r, _)| *r);
@@ -1152,6 +1156,18 @@ fn is_text(item: &exact_scene::Item) -> bool {
 fn is_run(s: &Snapshot, item: &exact_scene::Item) -> bool {
     let is_placed = item.node.width > 0. && item.node.height > 0.;
     is_text(item) && !(is_placed && s.row::<Paint>(item.node.node).is_some())
+}
+
+/// Whether a text has a vertical `writing-mode`. UIKit and AppKit show those.
+#[cfg(exact_typography)]
+fn is_vertical(s: &Snapshot, node: u32) -> bool {
+    let style = s.row::<exact_scene::TextStyle>(node);
+    style.is_some_and(|(style, _)| style.decoration & 4 != 0)
+}
+
+#[cfg(not(exact_typography))]
+fn is_vertical(_: &Snapshot, _: u32) -> bool {
+    false
 }
 
 #[cfg(exact_tier2_text)]
