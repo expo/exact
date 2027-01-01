@@ -71,6 +71,24 @@ component Search:
       text (typing ? "Typing" : "Not typing")
 ```
 
+On the web, put `autofocus=true` on the field you want someone to type in when it appears. Here, choosing Custom moves focus from the list to the new field.
+
+```contract
+component App:
+  state kind = "none"
+  action pick(value: string):
+    kind = value
+  view:
+    column:
+      select value=kind change=pick aria-label="Kind":
+        option "None" value="none"
+        option "Custom" value="custom"
+      if kind == "custom":
+        input autofocus=true aria-label="Custom name"
+```
+
+If the same action shows a field and calls `showModal("editor")`, the field with `autofocus=true` in that dialog gets focus even when a button comes first. To focus the dialog itself, put `autofocus=true` on the `dialog` instead.
+
 - The web, iOS, Android, macOS, Linux and Windows send `focus` and `blur`. On Windows only a text `input` and a `textarea` send them, also when the person switches to another window and back. On iOS a text field sends them. A button, link, checkbox, switch or `view` with `press` there sends them when [keyboard focus](contract-grammar.md#focus) reaches or leaves it, for example on iPad with a hardware keyboard. Use `press` to hear a tap on a button. On Android a text field and a [canvas or box that takes keys](#type-into-a-canvas) send them.
 - On iOS only a text field starts with `autofocus`. On Android a canvas or box that takes keys does too. Every host carries out `focus("id")` and `blur()`. On iOS and Android, `focus("id")` reaches a text field, the [canvases and boxes that take keys](#type-into-a-canvas) and, [under some conditions](accessibility.md#focus), a button, link, checkbox or switch. On both hosts, the caret goes after the text of the field. A read-only field takes the focus too, except a `textarea` on iOS.
 - On the web, iOS, macOS and Android, a field with `opacity=0` still takes focus and typing, so it can receive the keyboard for something you draw yourself. On iOS and Android a tap passes through it, so call `focus("id")` from the element behind it.
@@ -165,7 +183,25 @@ On Android, the `column` in this example hears no key. With `tabindex=0` it hear
 - On Linux, `preventDefault()` in `keycapture` or `keydown` stops the key's usual work, such as typing in a field, moving the focus or pressing a button. In `keyup` it has no effect. A password field, an open menu and text that an input method is composing send no key. Neither does an Escape that hides a hint, cancels a drag or leaves a full screen that the app asked for.
 - On Linux, a held key repeats `keydown` with `e.repeat`. If the focus moves, the first repeat that reaches the new element calls `keyup` at the old one before `keydown` at the new one. A new page never receives a release for a key pressed on the previous page. `keyup` names what the key types at that moment, so an `A` comes up as `a` if Shift came up first.
 - In a Linux app with a `canvas` drawer, only a focused field sends `keydown`, for a key pressed without Control, Alt or Meta. Put the action on the field itself, because `exact check linux` refuses it on another element. It also refuses `keyup` and `keycapture` there. `preventDefault()` does not keep the key from the field. In an app with `worlds`, `exact check linux` refuses all three.
-- Windows sends `keydown` from the focused element out to the page, and to the page when nothing has the focus. A text field keeps the keys that it uses, such as letters, Backspace, Left and Right, and Enter when it has `submit`. Its `keydown` hears the others, such as Up and Down in an `input`, and Escape. A slider and a `select` keep their keys too. After the action, the key does its usual work, unless the action calls `preventDefault()`: Tab moves the focus, Enter and Space press a button, the arrow keys scroll and Escape closes a dialog. Windows sends no key for Shift, Control or Alt alone, for F10, or for a chord with Alt other than Alt with an arrow key. `code` is always empty. Use `stopPropagation()` to keep a key from reaching the page while allowing its usual work. `exact check windows` refuses `keyup` and `keycapture`. An action that takes only the key's name and calls neither command keeps the key from the elements around it.
+- Windows sends `keydown` from the focused element out to the page, and to the page when nothing has the focus. A text field without a `keycapture` on it or around it keeps the keys that it uses, such as letters, Backspace, Left and Right, and Enter when it has `submit`. Its `keydown` hears the others, such as Up and Down in an `input`, and Escape. A slider and a `select` keep their keys too. After the action, the key does its usual work, unless the action calls `preventDefault()`: Tab moves the focus, Enter and Space press a button, the arrow keys scroll and Escape closes a dialog. Windows sends no key for Shift, Control or Alt alone, for F10, or for a chord with Alt other than Alt with an arrow key. `code` is always empty. Use `stopPropagation()` to keep a key from reaching the page while allowing its usual work. `exact check windows` refuses `keyup`. An action that takes only the key's name and calls neither command keeps the key from the elements around it.
+- On Windows, `keycapture` runs before `keydown`, from the page or the open dialog in to the focused element. With a `keycapture` on a text field or around it, both actions hear every key before the field uses it, letters too, and `preventDefault()` in either keeps the key from the field. A password field sends neither of them such a key. Neither do a key that an input method takes, a chord that a button names in `aria-keyshortcuts`, and keys of the system such as Alt+F4 and the Windows key.
+
+Use `keycapture` around a field to take keys that the field would otherwise type. Here a digit makes a choice, and the field gets the other keys. Type `b2` on Windows, Linux or the web: the field shows `b` and the page shows `Chose 2`.
+
+```contract
+component App:
+  state query = ""
+  state choice = ""
+  action choose(key: string, e: KeyboardEvent):
+    if key == "1" || key == "2" || key == "3":
+      choice = key
+      preventDefault()
+  view:
+    column keycapture=choose gap=8:
+      input bind=query aria-label="Filter"
+      text `Filter: ${query}`
+      text `Chose ${choice}`
+```
 
 On Windows a toolbar can read `e.target` to tell which button has focus and
 `e.defaultPrevented` to tell whether it used the key. Focus Save and press Enter.
@@ -1157,7 +1193,26 @@ component App:
 
 Keep `popovertarget` on iOS, where a `source` needs a constant `id`, and on Android, where no action opens a popover.
 
+Put `toggle` on the panel to hear when it opens or closes. This works on the web, iOS, macOS, Android, Windows and Linux. The action also runs when someone dismisses the panel by tapping outside or pressing Back on Android.
+
+```contract
+component App:
+  state last = ""
+  action changed(e: ToggleEvent):
+    last = e.oldState + " to " + e.newState
+  view:
+    column:
+      button "Popover" popovertarget="info-popover"
+      column id="info-popover" popover="auto" toggle=changed:
+        text "Popover content"
+      text last
+```
+
+Opening an open panel again or changing its size sends no event. On iOS a popover can appear as a sheet. Swiping it away still sends `open` to `closed`. Removing the panel from the page does not call its action. On iOS, a panel with `toggle` has no `role`, or one of `dialog`, `group`, `alert` and `status`. A native pull-down menu (`role="menu"`) sends none. On both iOS and Android, a native alert (`role="alertdialog"`) uses `close`.
+
 For content that can be taller than the panel, set a limit such as `max-height=320` on the popover. The panel then scrolls, and the page behind it keeps its layout. To cut the content off instead, add `overflow="hidden"`.
+
+On Android, use `popovertarget` and `popovertargetaction` on a button. Android refuses `showPopover`, `hidePopover` and `togglePopover`.
 
 On the web, iOS, macOS, [Windows](platforms/windows.md#open-a-menu-from-a-button) and [Linux](platforms/linux.md#open-a-panel-from-an-action), an action can open and close a popover too. `showPopover("details", source="details-button")` opens it beside the element with that `id`, and `hidePopover("details")` closes it. `togglePopover` opens a closed popover and closes an open one. On iOS, the `source` also needs a constant `id` outside any `for` or `if`.
 
@@ -1879,7 +1934,7 @@ component App:
     column width=390:
       button "Jump" press=jump
       button "Wider" press=wider
-      list id="shelf" virtualized=true display="flex" height=(w * 1.3) gap=14 scroll-padding-left=20 estimated-item-width=(w + 6) overflow-x="scroll" overflow-y="hidden":
+      list id="shelf" virtualized=true display="flex" height=(w * 1.3) gap=14 scroll-padding="0 10%" estimated-item-width=(w + 6) overflow-x="scroll" overflow-y="hidden":
         for i in range(2000) key=i:
           view width=w margin-left=6 scroll-margin-left=5 flex-shrink=0:
             text `Card ${i}`
@@ -1887,7 +1942,9 @@ component App:
 
 Press **Wider** partway along the strip. The first visible card stays in place as the cards grow from 100 to 150 points wide and the list grows from 130 to 195 points high. The 14-point gap goes between cards. Like `height` and `estimated-item-width`, `gap` can be a computed number.
 
-Press **Jump** in a left-to-right strip. Card 40 starts 25 points from the left edge. The list keeps 20 points clear and the card asks for 5 more. The 6-point margin affects the spacing between cards but adds nothing to those 25 points. For a vertical list, use `block="start"`, `scroll-padding-top` and `scroll-margin-top`.
+Press **Jump** in a left-to-right strip. With `scroll-padding="0 10%"`, the list keeps 10% of its visible width clear on each side. At 390 points wide, that leaves 39 points on the left. The card asks for 5 more with `scroll-margin-left`, so card 40 starts 44 points from the left edge. The 6-point margin affects the spacing between cards but adds nothing to those 44 points.
+
+For a fixed distance, use `scroll-padding-left=20`. For a vertical list, use `block="start"` and `scroll-padding-top="10%"` to leave a tenth of the visible height above the row. A row can ask for extra space with `scroll-margin-top`.
 
 In `exact test`, a jump to the start still aligns the wrapper around the item. In this example the card starts 6 points from the left edge there.
 
@@ -2407,7 +2464,7 @@ component Entries:
 - While `restoring` is true, a scroll event of the new list does not replace the saved row. The event of `scrollIntoView` itself comes later and saves the same row again.
 - If the saved row is gone, or nobody has scrolled, the list opens at its start.
 - `exact check linux` accepts this example, but on Linux the list opens at its start.
-- `exact check windows` refuses it. On iOS, `resize` has [limits](contract-grammar.md#scrolling-and-layout).
+- On iOS, `resize` has [limits](contract-grammar.md#scrolling-and-layout).
 
 ### Let people swipe a card to delete it
 
