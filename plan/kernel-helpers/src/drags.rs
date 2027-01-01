@@ -196,7 +196,11 @@ fn check_sources(
                 "The `knee` range needs a drag timeline on a swipe",
                 r#"Name the swipe with `-exact-drag-timeline="--grade x"` and set `animation-timeline="--grade"`, or use two lengths."#,
             );
-        } else if !follows.is_disjoint(&dragged) && !valid {
+        } else if !valid
+            && follows
+                .difference(&viewed)
+                .any(|name| dragged.contains(name))
+        {
             refuse(
                 "drag-timeline-range",
                 "An animation on a drag timeline needs an `animation-range` of two lengths or two `knee` percentages",
