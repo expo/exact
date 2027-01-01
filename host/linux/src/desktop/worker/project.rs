@@ -87,9 +87,15 @@ impl Control {
         }
     }
 
-    /// A box that takes a press itself, such as an `option` that the app builds from texts.
-    pub fn pressed_box(&self) -> bool {
-        self.kind == Kind::Box && self.meta.has_press
+    /// A box or a text that takes a press itself, such as an `option` of the app. A button around a text
+    /// takes its presses.
+    pub fn presses_itself(&self) -> bool {
+        let own = match self.kind {
+            Kind::Box => true,
+            Kind::Text => !self.meta.pointer_ignored,
+            _ => false,
+        };
+        own && self.meta.has_press
     }
 }
 
@@ -320,12 +326,16 @@ pub(super) fn project<const MOTION: bool>(
                 });
             }
         }
-        let mut name = scene.name(node).unwrap_or_default();
         let role = if meta.href.is_some() {
             Role::Link
         } else {
             scene.role(node).unwrap_or(Role::None)
         };
+        let named = match role {
+            Role::Treeitem => scene.name_without(node, |id| paint::named_apart(scene, node, id)),
+            _ => scene.name(node),
+        };
+        let mut name = named.unwrap_or_default();
         if let Role::Option | Role::Treeitem | Role::Row = role {
             number_from_row(host, scene, node, role, &mut meta.widget);
         }

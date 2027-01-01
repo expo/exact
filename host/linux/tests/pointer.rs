@@ -1305,7 +1305,7 @@ fn a_box_with_a_press_takes_a_click_and_the_keys() {
 }
 
 #[test]
-fn seeded_space_presses_no_box_that_is_a_link() {
+fn seeded_space_presses_no_link() {
     let source = r#"component App
   state n = 0
   action press
@@ -1314,17 +1314,28 @@ fn seeded_space_presses_no_box_that_is_a_link() {
     column width=160
       row role="link" press=press testId="album" width=160 height=30
         text "Album"
+      text "Artist" role="link" press=press testId="artist" height=20
+      a "Site" href="https://example.com" press=press testId="site" height=20
       row role="button" press=press testId="play" width=160 height=30
         text "Play"
+      text "Next" role="button" press=press testId="next" height=20
       text `${n}` testId="count"
 "#;
-    let mut host = support::boot(source, (160, 100));
+    let mut host = support::boot(source, (160, 200));
     for (key, focus, count) in [
         ("Tab", "album", "0"),
         (" ", "album", "0"),
         ("Enter", "album", "1"),
-        ("Tab", "play", "1"),
-        (" ", "play", "2"),
+        ("Tab", "artist", "1"),
+        (" ", "artist", "1"),
+        ("Enter", "artist", "2"),
+        ("Tab", "site", "2"),
+        (" ", "site", "2"),
+        ("Enter", "site", "3"),
+        ("Tab", "play", "3"),
+        (" ", "play", "4"),
+        ("Tab", "next", "4"),
+        (" ", "next", "5"),
     ] {
         host.stroke(key, Default::default(), false).unwrap();
         host.frame().unwrap();

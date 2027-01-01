@@ -1281,7 +1281,7 @@ Enter clicks the focused widget after your `keydown` actions. Space does too unl
 
 ## Press a widget on Linux and Windows
 
-On Linux and Windows, a `row`, `column` or `box` with `press` and a widget role is a control as a `button` of that role is. Orca, Narrator and other clients find it by its role and name, hear its state and can press it. A click, Enter or Space presses it, and Tab stops at it. Its name is its `aria-label`, or else the text inside it.
+On Linux and Windows, a `row`, `column`, `box` or `text` with `press` and a widget role is a control as a `button` of that role is. Orca, Narrator and other clients find it by its role and name, hear its state and can press it. A click, Enter or Space presses it, and Tab stops at it. Its name is its `aria-label`, or else the text inside it.
 
 ```contract
 component App:
@@ -1302,7 +1302,23 @@ component App:
             text name
 ```
 
-This works with `button`, `link`, `checkbox`, `switch`, `radio`, `tab`, `option`, `treeitem`, `menuitem`, `menuitemcheckbox` and `menuitemradio`, and on Linux also with `row` and `gridcell`. On Windows, a `treeitem`, `menuitemcheckbox` or `menuitemradio` is a plain button without its state, so say the state in the name there. On Linux, Space does not press a `link`. A `button` inside the box keeps its own press. With `tabindex=-1`, Tab passes over the box, and a click still presses it.
+This works with `button`, `link`, `checkbox`, `switch`, `radio`, `tab`, `option`, `treeitem`, `menuitem`, `menuitemcheckbox` and `menuitemradio`, and on Linux also with `row` and `gridcell`. On Linux, Space does not press a `link` or an `a` with `href`. A `button` inside the box keeps its own press. With `tabindex=-1`, Tab passes over the box, and a click still presses it.
+
+A tree item can hold other items. Put them in a `role="group"`, and a screen reader reads each one by itself. The name of the outer item leaves the group out, so the first item here is "Verbs".
+
+```contract
+component App:
+  state chosen = "Past"
+  action pick(name: string):
+    chosen = name
+  view:
+    column role="tree" aria-label="Lessons":
+      column role="treeitem" aria-selected=(chosen == "Verbs") press=pick("Verbs"):
+        text "Verbs"
+        column role="group" padding-left=16:
+          text "Present" role="treeitem" aria-selected=(chosen == "Present") press=pick("Present")
+          text "Past" role="treeitem" aria-selected=(chosen == "Past") press=pick("Past")
+```
 
 ## Sliders and progress
 

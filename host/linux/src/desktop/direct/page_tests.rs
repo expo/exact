@@ -146,6 +146,7 @@ impl Window {
             "Right" => 0xff53,
             "Down" => 0xff54,
             "End" => 0xff57,
+            "Return" => 0xff0d,
             _ => 0x20,
         };
         let key = keyboard::Key {

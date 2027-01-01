@@ -1,4 +1,4 @@
-//! A box with a `press` and a widget role: what it is for the keys, the pointer and a screen reader.
+//! A box or a text with a `press` and a widget role: what it is for the keys, the pointer and a screen reader.
 use super::{
     semantics::{self, button_window},
     *,
@@ -19,8 +19,8 @@ const ROLES: [(&str, &str); 11] = [
     ("menuitemradio", "aria-checked=on"),
 ];
 
-/// One box of each role, all of which count, and a box that holds a button and one that is off.
-fn page() -> String {
+/// One box or text of each role, all of which count, and a box that holds a button and one that is off.
+fn page(texts: bool) -> String {
     let mut page = String::from(
         r#"component App:
   state n = 0
@@ -36,7 +36,11 @@ fn page() -> String {
     );
     for (i, (role, state)) in ROLES.into_iter().enumerate() {
         let element = ["row", "column"][i % 2];
-        page += &format!("      {element} role=\"{role}\" testId=\"{role}\" {state} height=20 press=press:\n        text \"The {role}\"\n");
+        let facts = format!("role=\"{role}\" testId=\"{role}\" {state} height=20 press=press");
+        page += &match texts {
+            true => format!("      text \"The {role}\" {facts}\n"),
+            false => format!("      {element} {facts}:\n        text \"The {role}\"\n"),
+        };
     }
     page + r#"      row role="option" testId="holder" aria-label="Holder" height=20 press=press:
         button "Inner" testId="inner" width=60 height=20 press=inner
@@ -46,8 +50,8 @@ fn page() -> String {
 "#
 }
 
-fn open() -> Host<(), impl Http> {
-    let plan = contract::compile(&page()).unwrap();
+fn open(texts: bool) -> Host<(), impl Http> {
+    let plan = contract::compile(&page(texts)).unwrap();
     exact_linux_api::describe(tempfile::tempdir().unwrap().path(), &plan, false).unwrap();
     Host::boot(plan, "/", (), (), (240, 400)).unwrap()
 }
@@ -59,7 +63,11 @@ fn control(frame: &Frame, at: Target) -> &Control {
 
 #[test]
 fn each_role_reaches_the_page_with_its_name_and_runs_its_press() {
-    let host = open();
+    [false, true].map(each_role_runs_its_press);
+}
+
+fn each_role_runs_its_press(texts: bool) {
+    let host = open(texts);
     let targets = ROLES.map(|(role, _)| target(&host, role));
     let (off, count) = (target(&host, "off"), target(&host, "count"));
     let mut actions = vec![Action::Presented(1), Action::Press(off)];
@@ -96,8 +104,18 @@ fn says_state(widget: &Widget, state: gtk4::AccessibleState, on: bool) -> bool {
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
 fn a_screen_reader_finds_and_presses_a_box_of_each_role() {
+    presses_each_role(false);
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_a_screen_reader_finds_and_presses_a_text_of_each_role() {
+    presses_each_role(true);
+}
+
+fn presses_each_role(texts: bool) {
     use gtk4::{AccessibleRole as Ar, AccessibleState as As};
-    let host = open();
+    let host = open(texts);
     let targets = ROLES.map(|(role, _)| target(&host, role));
     let [holder, inner, off] = ["holder", "inner", "off"].map(|id| target(&host, id));
     let turn = [Action::Presented(1), Action::Press(targets[0])];
@@ -424,4 +442,42 @@ fn seeded_a_button_says_whether_it_is_on() {
         }
     }
     state.window.destroy();
+}
+
+#[cfg(feature = "context-menus")]
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_text_with_a_press_takes_the_pointer_and_the_keys() {
+    use layers::tests::{in_window, Hand};
+    const APP: &str = r#"component App:
+  state n = 0
+  action press:
+    n = n + 1
+  view:
+    column width=240 gap=8:
+      text "Song" role="option" height=30 press=press
+      text "Album" role="link" height=30 press=press
+      a "Site" href="https://example.com" height=30 press=press
+      text `${n} presses`
+"#;
+    let name = "worker::tests::pressed_boxes::a_text_with_a_press_takes_the_pointer_and_the_keys";
+    in_window(name, contract::compile(APP).unwrap(), async {
+        let hand = Hand::opened("Song").await;
+        hand.click("1", "Song").await;
+        hand.shows("1 presses").await;
+        hand.focused("Song").await;
+        for (key, count) in [("Return", "2 presses"), ("space", "3 presses")] {
+            hand.key(key).await;
+            hand.shows(count).await;
+        }
+        // Space does not press a link.
+        for (name, count) in [("Album", "4 presses"), ("Site", "5 presses")] {
+            hand.key("Tab").await;
+            hand.focused(name).await;
+            hand.key("space").await;
+            hand.key("Return").await;
+            hand.shows(count).await;
+        }
+        hand.0.close();
+    });
 }
