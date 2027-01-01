@@ -223,9 +223,14 @@ component App
 
 #[test]
 fn action_props_carry_field_values_to_the_bound_parameter() {
-    let plan = contract::compile_at_tier(
-        r#"component App:
+    let findings = |source: &str| {
+        let plan = contract::compile_at_tier(source, contract::ComponentTier::Frames).unwrap();
+        assert_eq!(plan.component_defs.len(), 1);
+        addresses(&plan).unwrap().len()
+    };
+    let source = r#"component App:
   state draft = ""
+  state path = "home"
   action edit(value: string):
     draft = value
   action visit(prefix: string, value: string):
@@ -233,19 +238,26 @@ fn action_props_carry_field_values_to_the_bound_parameter() {
   view:
     column:
       input type="password" input=edit aria-label="Password"
-      Link(value=draft, follow=visit("https://a.example/"))
-      Link(value=draft, follow=visit("https://b.example/"))
+      Link(value=draft, follow=edit)
+      Link(value=path, follow=visit("https://b.example/"))
 component Link(value: string, follow: action(string)):
   action submit:
     follow(value)
   view:
     button "Visit" press=submit
-"#,
-        contract::ComponentTier::Frames,
-    )
-    .unwrap();
-    assert_eq!(plan.component_defs.len(), 1);
-    assert_eq!(addresses(&plan).unwrap().len(), 1);
+"#;
+    assert_eq!(findings(source), 0);
+    let exposed = source.replace("value=path", "value=draft");
+    assert_eq!(findings(&exposed), 1);
+    let both = exposed.replace("follow=edit", r#"follow=visit("https://a.example/")"#);
+    assert_eq!(findings(&both), 1);
+    let direct = source
+        .replace("  action submit:\n    follow(value)\n", "")
+        .replace("press=submit", "press=follow(value)");
+    assert_eq!(findings(&direct), 0);
+    assert_eq!(findings(&direct.replace("value=path", "value=draft")), 1);
+    let computed = source.replace("follow(value)", r#"follow("item-" + value)"#);
+    assert_eq!(findings(&computed), 1);
 }
 
 #[test]
