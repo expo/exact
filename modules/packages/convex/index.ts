@@ -23,10 +23,7 @@ export type Mutate = <M extends Mutation>(
 /** How a server signs people in. `mutate` calls the deployment before anyone is signed in. */
 export interface Auth<Login extends unknown[]> {
   signIn(mutate: Mutate, ...login: Login): Promise<Tokens | { refused: string }>
-  /**
-   * Resolves to null if the session ended. A rejection is tried again later, except a
-   * `NotSupportedError`.
-   */
+  /** Resolves to null if the session ended. A rejection is tried again later. */
   refresh(mutate: Mutate, refreshToken: string): Promise<Tokens | null>
   /** Ends the session of the token, also if its exchange still runs. */
   signOut(mutate: Mutate, refreshToken: string): Promise<unknown>
@@ -40,6 +37,8 @@ export interface Kept {
   read(): Promise<string | null>
   write(refreshToken: string): Promise<void>
   remove(): Promise<void>
+  /** Whether `refresh` rejected for a reason of the store that no later try changes. */
+  final?(error: unknown): boolean
   /** A store that several pages share does each of these three calls for itself. */
   share?<Login extends unknown[]>(auth: Auth<Login>, page: {
     until<T>(answer: Promise<T>): Promise<T | undefined>
@@ -281,7 +280,7 @@ export function convexAccount<Login extends unknown[]>(
       try {
         return await apart(mutate => auth.refresh(mutate, refreshToken))
       } catch (error) {
-        if ((error as Error)?.name === "NotSupportedError") throw error
+        if (kept?.final?.(error)) throw error
         let timer: ReturnType<typeof setTimeout> | undefined
         const waited = new Promise<true>(resolve => {
           timer = setTimeout(() => resolve(true), wait)
@@ -339,7 +338,7 @@ export function convexAccount<Login extends unknown[]>(
     // If the device cannot read the token, ask for the sign-in.
     restoring = kept && until(kept.read().catch(() => null))
     const refreshToken = await restoring
-    if (refreshToken == null) return false
+    if (!refreshToken) return false
     const next = await exchange(refreshToken)
     if (next) return connect(next)
     if (next === null) end("SESSION_ENDED")
@@ -382,9 +381,9 @@ export function convexAccount<Login extends unknown[]>(
       let was = ends
       // `resume` has a token of its own until the server accepts it.
       const resumed = restoring && !client
-        ? await within(3000, restoring).catch(() => null) ?? null : null
+        ? await within(3000, restoring).catch(() => null) : null
       const leaving = client
-      const token = tokens?.refreshToken ?? resumed
+      const token = tokens ? tokens.refreshToken : resumed || null
       if (token !== null && ends === was) {
         const revoke = (mutate: Mutate) => within(3000, auth.signOut(mutate, token))
         // Without a connection, let the session end on the server by itself.

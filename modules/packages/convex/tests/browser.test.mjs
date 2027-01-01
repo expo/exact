@@ -78,8 +78,9 @@ beforeAll(async () => {
   const [source] = blocks('Sign in to Convex', 'ts app.ts'), [imported, client] = blocks(KEEP, 'ts')[0].split('\n\n');
   publish(join(root, 'app'), site, server, {
     'app.ts': imported + '\n' + swap(source, 'const client = convexAccount(import.meta.env.CONVEX_URL, convexAuth(api.auth))',
-      // An exchange over HTTP fails without a network, where the Convex client waits.
-      swap(client.trim(), 'convexAuth(api.auth)', '{ ...auth, refresh: (mutate, token) => "offline" in globalThis ? Promise.reject(Error("offline")) : auth.refresh(mutate, token) }')
+      // An exchange over HTTP fails without a network, where the Convex client waits. Whatever the
+      // error is called, the package asks again.
+      swap(client.trim(), 'convexAuth(api.auth)', '{ ...auth, refresh: (mutate, token) => "offline" in globalThis ? Promise.reject(new DOMException("offline", "NotSupportedError")) : auth.refresh(mutate, token) }')
         .replace('const client', 'const auth = convexAuth(api.auth)\nconst client')),
   });
   browser = await suiteBrowser();
@@ -219,8 +220,14 @@ test('one tab at a time exchanges the token, also after a reset during an exchan
   const pages = [await tab(), await tab(), await tab()];
   await signIn(pages[0], 'kit');
   for (const page of pages) await shows(page, 'for kit');
+  // Only the cookie store has requests to cancel.
+  await pages[0].evaluate(() => {
+    globalThis.controllers = 0;
+    globalThis.AbortController = class extends AbortController { constructor() { super(); controllers++; } };
+  });
   await exchanged(12);
   expect(play.most).toBe(1);
+  expect(await pages[0].evaluate(() => controllers)).toBe(0);
   for (const page of pages) await shows(page, 'for kit');
 
   await pages[1].close();

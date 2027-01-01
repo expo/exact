@@ -21,20 +21,20 @@ function follow(page: Page) {
 }
 
 /**
- * Gives up the lock `item` when the sign-in or the actor ends, or fails after `ms`. `turn` is
- * aborted from then on.
+ * Gives up the lock `item` when the sign-in or the actor ends, or fails after `ms`. `live` is false
+ * from then on, and `stop` is called.
  */
 async function locked<T>(
-  item: string, page: Page, signal: AbortSignal, run: (turn: AbortSignal) => Promise<T>, ms?: number
+  item: string, page: Page, signal: AbortSignal, run: (live: () => boolean) => Promise<T>,
+  ms?: number, stop?: () => void
 ) {
-  const turn = new AbortController()
+  let live = true
   let quit!: () => void
   const over = new Promise<undefined>(resolve => {
-    quit = () => { turn.abort(); resolve(undefined) }
+    quit = () => { live = false; stop?.(); resolve(undefined) }
   })
   signal.addEventListener("abort", quit)
-  const take = async () =>
-    turn.signal.aborted ? undefined : Promise.race([run(turn.signal), over])
+  const take = async () => live ? Promise.race([run(() => live), over]) : undefined
   const work = page.until((navigator.locks ? navigator.locks.request(item, take) : take())
     // The client of an ended actor would take an answer for the end of the session.
     .then(answer => signal.aborted ? new Promise<never>(() => {}) : answer))
@@ -80,7 +80,7 @@ export function keptInStorage(name: string): Kept {
     if (own === id) own = ""
   }
 
-  const lock = <T>(run: (turn: AbortSignal) => Promise<T>, ms?: number) =>
+  const lock = <T>(run: (live: () => boolean) => Promise<T>, ms?: number) =>
     locked(item, page, signal, run, ms)
 
   /** Follows a sign-in or a sign-out of another tab, or of the client before a reset. */
@@ -114,10 +114,10 @@ export function keptInStorage(name: string): Kept {
       return {
         signIn(mutate, ...login) {
           own = ""
-          const run = lock(async turn => {
+          const run = lock(async live => {
             try { localStorage.removeItem(item) } catch {}
             const answer = await auth.signIn(mutate, ...login)
-            if (!turn.aborted && "refreshToken" in answer) {
+            if (live() && "refreshToken" in answer) {
               save(crypto.getRandomValues(new Uint32Array(4)).join(), answer.refreshToken)
             }
             return answer
@@ -127,7 +127,7 @@ export function keptInStorage(name: string): Kept {
         },
         async refresh(mutate, token) {
           const id = own
-          return (await lock(async turn => {
+          return (await lock(async live => {
             if (!id) return auth.refresh(mutate, token)
             const [now, newest] = stored()
             if (now !== id) return look()
@@ -135,7 +135,7 @@ export function keptInStorage(name: string): Kept {
             // was exchanged last until a newer one is used, and REFRESH_GRACE_MS (5 seconds) keeps
             // such repeats out of its limit.
             const next = await auth.refresh(mutate, newest || token)
-            if (turn.aborted) return
+            if (!live()) return
             if (stored()[0] !== id) return look()
             if (next) save(id, next.refreshToken)
             return next
@@ -143,16 +143,19 @@ export function keptInStorage(name: string): Kept {
         },
         async signOut(mutate, token) {
           const id = own
-          await lock(async turn => {
+          await lock(async live => {
             const [now, newest] = id ? stored() : []
             await auth.signOut(mutate, now === id && newest || token).catch(() => {})
-            if (id && !turn.aborted) drop(id)
+            if (id && live()) drop(id)
           }, 3000).catch(() => { if (id) drop(id) })
         },
       }
     },
   }
 }
+
+/** What `keptInCookie` resumes before it knows the session. It is no identifier. */
+const START = " "
 
 /** `id` names the session and is no secret. `accessToken` is the token for Convex. */
 export type CookieSession = { accessToken: string; id: string }
@@ -175,7 +178,8 @@ export interface CookieServer<Login extends unknown[]> {
  *
  * The entry in localStorage tells the other tabs who is signed in. It is "+" and the identifier of a
  * session, or "-" and the identifier while its cookie waits for the sign-out. "-" alone is a sign-out
- * before the server said whose cookie it is.
+ * before the server said whose cookie it is. The session of the cookie can then be a newer person's,
+ * so the page neither ends nor shows it.
  */
 export function keptInCookie<Login extends unknown[]>(
   name: string, server: CookieServer<Login>
@@ -191,6 +195,8 @@ export function keptInCookie<Login extends unknown[]>(
   const channel = typeof BroadcastChannel === "undefined" ? undefined : new BroadcastChannel(item)
   // Whether a sign-out of this page could not remove the cookie.
   let stays = false
+  // Why this page cannot keep a sign-in.
+  let unfit: Error | undefined
 
   function entry(): string {
     if (unkept !== undefined) return unkept
@@ -211,29 +217,35 @@ export function keptInCookie<Login extends unknown[]>(
     channel?.postMessage(unkept)
   }
 
+  function refuse(reason: string): never { throw unfit = Error(reason) }
+  const unheard = () => refuse("This browser cannot write localStorage and has no BroadcastChannel, "
+    + "so a sign-out would not reach the other tabs. `keptInCookie` needs one of them")
+
   /** Refuses a sign-in whose end would not reach the other tabs. */
   function connected() {
     if (channel) return
     try {
       localStorage.setItem(item + " check", "")
       localStorage.removeItem(item + " check")
-    } catch {
-      throw new DOMException("This browser blocks localStorage and has no BroadcastChannel, so "
-        + "a sign-out would not reach the other tabs. `keptInCookie` needs one of them", "NotSupportedError")
-    }
+    } catch { unheard() }
   }
 
   /** Sessions without an identifier would all look like the same person's. */
   function named<Answer extends CookieSession | { refused: string } | null>(answer: Answer): Answer {
     if (answer && !("refused" in answer) && (typeof answer.id !== "string" || !answer.id)) {
-      throw new DOMException("The session of `keptInCookie` has no `id`. Better Auth puts it in the "
-        + "`sessionId` claim of the token for Convex", "NotSupportedError")
+      refuse("The session of `keptInCookie` has no `id`. Better Auth puts it in the "
+        + "`sessionId` claim of the token for Convex")
     }
     return answer
   }
 
   function enter({ accessToken, id }: CookieSession) {
     put("+" + id)
+    // Storage can have room for the check but not for the entry.
+    if (unkept && !channel) {
+      unkept = undefined
+      unheard()
+    }
     own = id
     stays = false
     return { accessToken, refreshToken: id }
@@ -247,16 +259,18 @@ export function keptInCookie<Login extends unknown[]>(
 
   /** Completes a sign-out that got no answer, unless the cookie has a new owner. */
   async function finish(init: RequestInit & { signal: AbortSignal }, now: CookieSession | null) {
-    if (!now || !["-", "-" + now.id].includes(entry())) return false
+    if (!now || entry() !== "-" + now.id) return false
     await server.signOut(init)
     if (!init.signal.aborted) leave()
     return true
   }
 
-  const lock = <T>(run: (init: RequestInit & { signal: AbortSignal }) => Promise<T>, ms: number) =>
-    locked(item, page, signal, turn => run({
-      credentials: "include", cache: "no-store", redirect: "error", signal: turn
-    }), ms)
+  function lock<T>(run: (init: RequestInit & { signal: AbortSignal }) => Promise<T>, ms: number) {
+    const turn = new AbortController()
+    return locked(item, page, signal, () => run({
+      credentials: "include", cache: "no-store", redirect: "error", signal: turn.signal
+    }), ms, () => turn.abort())
+  }
 
   function look() {
     const id = signedIn()
@@ -271,25 +285,30 @@ export function keptInCookie<Login extends unknown[]>(
       own = ""
       const run = lock(async init => {
         connected()
-        if (entry()[0] === "-") {
+        if (/^-./.test(entry())) {
           await server.refresh(init).then(now => finish(init, named(now))).catch(() => {})
           init.signal.throwIfAborted()
         }
         // Its cookie replaces the one before, whoever owns that. A refusal leaves it alone.
         const answer = named(await server.signIn(init, ...login))
         init.signal.throwIfAborted()
-        return "refused" in answer ? answer : enter(answer)
+        if ("refused" in answer) return answer
+        try { return enter(answer) } catch (error) {
+          await server.signOut(init).catch(() => {})
+          throw error
+        }
       }, 15_000).finally(() => { if (entering === run) entering = undefined })
       entering = run
       return run as ReturnType<typeof auth.signIn>
     },
 
-    /** `id` is the session of the connection, or "" at a start. */
-    async refresh(_, id) {
+    /** `id` is the session of the connection, or `START`. */
+    async refresh(_, token) {
+      const id = token === START ? "" : token
       return (await lock(async init => {
         connected()
         const now = named(await server.refresh(init))
-        if (init.signal.aborted || await finish(init, now)) return
+        if (init.signal.aborted || await finish(init, now) || now && entry() === "-") return
         if (now && (!id || now.id === id)) return enter(now)
         if (now) {
           // Somebody else signed in, for example on another site of this server.
@@ -305,7 +324,7 @@ export function keptInCookie<Login extends unknown[]>(
 
     /** An old tab must not end the session of somebody who signed in later. */
     async signOut(_, id) {
-      const mine = id || own
+      const mine = id === START ? own : id
       stays = true
       if (mine ? signedIn() === mine : !entry()) put("-" + mine)
       own = ""
@@ -330,8 +349,9 @@ export function keptInCookie<Login extends unknown[]>(
       async read() {
         if (entering) return null
         own = signedIn()
-        return ""
+        return START
       },
+      final: error => error === unfit,
       // The calls above change the cookie under the lock.
       async write() {},
       async remove() {

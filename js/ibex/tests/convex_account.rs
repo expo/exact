@@ -932,6 +932,18 @@ fn a_convex_resume_ends_with_a_sign_out_or_another_sign_in() {
 }
 
 #[test]
+#[ignore = "needs the guide's app at CONVEX_HTTP"]
+fn a_convex_resume_takes_an_empty_text_for_no_token() {
+    let mut w = World::of(App::Http);
+    let kept = ("convex.refresh".into(), String::new());
+    w.store.items.lock().unwrap().extend([kept]);
+    w.restart();
+    assert!(w.saw("Ok(Bool(false))"));
+    assert_eq!(w.http.exchanges(), 0);
+    assert_eq!(w.actor.take_diagnostics(), []);
+}
+
+#[test]
 #[ignore = "needs the guide's app at CONVEX_ACCOUNT"]
 fn a_convex_sign_out_during_a_resume_ends_the_session() {
     for answers in [true, false] {
@@ -966,7 +978,10 @@ fn a_convex_sign_out_during_a_resume_needs_no_second_read() {
     w.start("signOut", &[]);
     w.advance(3000.);
     assert!(w.session_ended);
-    assert!(w.saw("EUNAVAILABLE_LOCKED"), "the device still has the token");
+    assert!(
+        w.saw("EUNAVAILABLE_LOCKED"),
+        "the device still has the token"
+    );
     assert!(w.live().is_empty());
     assert_eq!(w.actor.take_diagnostics(), []);
 }
