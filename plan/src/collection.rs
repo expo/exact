@@ -81,6 +81,7 @@ include!(concat!(env!("OUT_DIR"), "/collection.rs"));
 
 // Collection bodies inline components. A declared HTTP source may select a refusal field.
 const BODY_TABLES: u128 = table_id::BASE_MASK
+    | table_id::PAGINATED_MASK
     | table_id::REFUSAL_MASK
     | table_id::LIVE_MASK
     | table_id::TIMEOUT_MASK
