@@ -1,17 +1,21 @@
 //! Regression tests for every finding (1–22) in `review-soup.md` (LLP 1279 step 5d B.21).
 
-use super::soup::{open_client, open_with_options, open_with_test_disk_delay};
+use super::soup::{
+    create_session, open_client, open_with_options, open_with_test_disk_delay, GObj,
+};
 use super::soup_ffi::{classify_gerror, GError, SoupApi, G_IO_ERROR_CANCELLED};
 use super::soup_h2_bench::{
     ca_pem_path, drain_body, read_head, req, run_stream, run_with_hook, start_h2_server,
     tls_server_config, write_ok, TestServer,
 };
+use super::soup_read::take_reply;
 use super::soup_upload::MemUploadStream;
 use exact_grants::HttpMethod;
 use exact_service_http::{
     AsyncHttpClient, HopBody, HopDest, HopError, HopEvent, HopRequest, HopTimeout, NetErrorKind,
 };
 use std::{
+    ffi::{c_void, CString},
     fs,
     io::{Read, Write},
     net::{Ipv4Addr, TcpListener},
@@ -583,5 +587,53 @@ fn review_7_9_mem_stream_unique_gtype_blocking_read_and_cancel_error() {
     unsafe {
         (api.g_error_free)(err2);
         (api.g_object_unref)(gstream);
+    }
+}
+
+struct Late {
+    api: SoupApi,
+    cancellable: *mut c_void,
+    replied: Option<bool>,
+}
+
+unsafe extern "C" fn cancel_then_take(
+    session: *mut c_void,
+    result: *mut c_void,
+    late: *mut c_void,
+) {
+    let late = &mut *late.cast::<Late>();
+    (late.api.g_cancellable_cancel)(late.cancellable);
+    let reply = take_reply(late.api, session, result);
+    late.replied = Some(reply.is_ok_and(|stream| !stream.1.is_null()));
+}
+
+/// The app can cancel when libsoup has the reply and the client has not taken it.
+#[test]
+fn a_cancel_before_a_reply_is_taken_releases_its_stream_once() {
+    let (srv, api) = (plain_srv(), SoupApi::load().unwrap());
+    let url = CString::new(format!("http://127.0.0.1:{}/id0", srv.port)).unwrap();
+    unsafe {
+        let context = (api.g_main_context_new)();
+        (api.g_main_context_push_thread_default)(context);
+        let session = GObj(api, create_session(api, None).unwrap());
+        let message = GObj(api, (api.soup_message_new)(c"GET".as_ptr(), url.as_ptr()));
+        let cancellable = GObj(api, (api.g_cancellable_new)());
+        let mut late = Late {
+            api,
+            cancellable: cancellable.1,
+            replied: None,
+        };
+        let done = (&raw mut late).cast();
+        let take = Some(cancel_then_take as _);
+        (api.soup_session_send_async)(session.1, message.1, 0, cancellable.1, take, done);
+        while late.replied.is_none() {
+            (api.g_main_context_iteration)(context, 1);
+        }
+        // The task ends after its callback, and closes what it still holds.
+        while (api.g_main_context_iteration)(context, 0) != 0 {}
+        assert_eq!(late.replied, Some(true));
+        drop((cancellable, message, session));
+        (api.g_main_context_pop_thread_default)(context);
+        (api.g_main_context_unref)(context);
     }
 }

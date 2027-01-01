@@ -527,7 +527,9 @@ fn seeded_select_runs_the_action_of_the_shown_field() {
     };
     let read = |frame: &Frame, id: &str| {
         let named = |c: &&Control| c.meta.test_id.as_deref() == Some(id);
-        frame.controls.iter().find(named).unwrap().title.clone()
+        // An empty text has no box.
+        let shown = frame.controls.iter().find(named);
+        shown.map(|c| c.title.clone()).unwrap_or_default()
     };
     for (kind, heard) in [
         (MARKDOWN.to_owned(), "[bold|true|l|u|]"),
