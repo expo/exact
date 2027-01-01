@@ -11,7 +11,7 @@
 //! (`data_split::RETRY`).
 use crate::{
     control::Inert,
-    control_emission::{choose, pick},
+    control_emission::{choose, optional, pick},
     events::unique_hook,
     plan::Plan,
     region_tx::TxDoc,
@@ -85,7 +85,7 @@ return verifiedRegion(path,i);}};"
     // Replay first runs after this module loads. Keep it out of the inline script.
     boot_body
         .push_str("return {runLink:regionRunLink,onEntryChange:regionEntryChange,replay(vs,q,ev){");
-    boot_body.push_str(&replay(plan, true));
+    boot_body.push_str(&replay(plan, true, "routeEscape"));
     boot_body.push_str("}};");
     // This page's markup lacks most static keys. The router finds focus and scroll boxes by them.
     // Only the guard at the adoption site belongs to the patcher. App text can contain it too,
@@ -106,6 +106,10 @@ return verifiedRegion(path,i);}};"
     let boot_path = regions::chunk(files, boot_src);
     let boot_integrity = BTreeMap::from([(format!("/{boot_path}"), regions::sri_of(&boot_path))]);
     let door = plan.facts.wake_door.get_or_init(|| build_wake_door(plan));
+    let door = match opens_modal(plan, &patched[..script_start]) {
+        true => &door.replacen(SUBMIT, &format!("{SUBMIT}{HOLD_ESCAPE}"), 1),
+        false => door,
+    };
     let mut out = String::with_capacity(patched.len() - (script_end - script_start) + door.len());
     let prefix = &patched[..script_start];
     let (before, after) = prefix
@@ -195,8 +199,17 @@ const REPLAY: &str = "for(const[n,k,p,v]of vs){if(!r.contains(n))continue;if(n[p
 for(const[k,t,e]of q.splice(0)){if(!r.contains(t)||/*closed*/)continue;\
 /*deliver*/}";
 
+/// Whether the page that `markup` shows is a modal, so Escape has something to do on it.
+pub(crate) fn opens_modal(plan: &Plan, markup: &str) -> bool {
+    crate::routes::split::has_route_modal(plan) && markup.contains(r#" data-route-modal="""#)
+}
+
+const SUBMIT: &str = "on(r,'submit',e=>hold(e,1,e.target));";
+const HOLD_ESCAPE: &str = "on(r,'keydown',e=>{if(e.key==='Escape')hold(e,2,r)});";
+
 // Inline startup can let a click finish. Only a script that arrives later holds clicks.
-pub(crate) fn replay(plan: &Plan, held_clicks: bool) -> String {
+// `escape` calls the session's `routeEscape`.
+pub(crate) fn replay(plan: &Plan, held_clicks: bool, escape: &str) -> String {
     use crate::projection::props::artwork::pressed;
     let delivery = if held_clicks {
         let dispatch = plan.takes_mouse_record() || pressed(plan).target;
@@ -204,7 +217,10 @@ pub(crate) fn replay(plan: &Plan, held_clicks: bool) -> String {
         let click =
             crate::active::events::replay_click(dispatch, plan.uses_mouse_offsets(), source);
         let arrow = plan.facts.tab_keys.replay_arrow();
-        format!("if(k)ev(t,'submit');else {arrow}t.{click};")
+        let escape = optional(crate::routes::split::has_route_modal(plan), || {
+            format!("if(k>1){escape}();else ")
+        });
+        format!("{escape}if(k)ev(t,'submit');else {arrow}t.{click};")
     } else {
         "ev(t,'submit');".into()
     };

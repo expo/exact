@@ -238,15 +238,19 @@ pub(crate) fn maybe_wrap_documents(
     }
     let kept_prefix = (!crate::web_keep::eligible_indices(plan, census).is_empty())
         .then(|| format!("exact:kept:v1:{}:", crate::web_keep::plan_digest12(plan)));
-    let mut built: HashMap<([u8; 32], bool, bool, bool), Option<BuiltWrap>> = HashMap::new();
+    let mut built: HashMap<([u8; 32], bool, bool, bool, bool), Option<BuiltWrap>> = HashMap::new();
     let mut pending = BTreeMap::new();
     for (cand, external) in candidates {
         let html = std::str::from_utf8(files.get(&cand.file).unwrap()).unwrap();
         let raw_body = &html[cand.body.clone()];
         let opens = cand.boot.reads_address && cand.boot.pattern;
-        let key = (cand.raw_hash, cand.is_startup, external, opens);
+        let modal = crate::tx_wake::opens_modal(plan, &html[..cand.script_start]);
+        // Pages share a moved script, so that one looks for the modal when it runs.
+        let escape = modal && !external;
+        let key = (cand.raw_hash, cand.is_startup, external, opens, escape);
         let entry = built.entry(key).or_insert_with(|| {
-            build_wrap_payload(raw_body, cand.boot, external, kept_prefix.as_deref(), plan)
+            let kept = kept_prefix.as_deref();
+            build_wrap_payload(raw_body, cand.boot, external, escape, kept, plan)
         });
         let Some(payload) = entry.as_ref() else {
             continue;
@@ -455,6 +459,7 @@ fn build_wrap_payload(
     raw_body: &str,
     boot: Boot,
     external: bool,
+    escape: bool,
     kept_prefix: Option<&str>,
     plan: &Plan,
 ) -> Option<BuiltWrap> {
@@ -479,6 +484,18 @@ fn build_wrap_payload(
         "return {};"
     };
     boot_body.push_str(ret_tail);
+    // The page holds an Escape until its script arrives.
+    let escapes = external && crate::routes::split::has_route_modal(plan);
+    if escapes {
+        boot_body.truncate(boot_body.len() - "};".len());
+        boot_body.push_str(pick(ret_tail != "return {};", ","));
+        boot_body.push_str("esc:routeEscape};");
+    }
+    let escape = match (escapes, escape) {
+        (true, _) => WakesOnEscape::IfModal,
+        (_, true) => WakesOnEscape::Always,
+        _ => WakesOnEscape::Never,
+    };
 
     // A reload or a return after eviction must restore the entry before a
     // traversal can move the browser to another record. The markup cannot show what the view
@@ -540,6 +557,7 @@ for(const it of eq)q.push(it);{kept_wake}if({kept_check}eq.length||dirty.size)wa
             &settle_hook,
             &first_link,
             external,
+            escape,
             boot,
             plan,
         );
@@ -565,10 +583,18 @@ for(const it of eq)q.push(it);{kept_wake}if({kept_check}eq.length||dirty.size)wa
         &resume,
         &first_link,
         external,
+        escape,
         boot,
         plan,
     );
     Some(BuiltWrap::Inline(door_body))
+}
+
+#[derive(Clone, Copy)]
+enum WakesOnEscape {
+    Never,
+    Always,
+    IfModal,
 }
 
 fn buttons(boot: Boot) -> String {
@@ -593,7 +619,9 @@ on(r,'click',e=>{const t=e.target?.closest?.('/*buttons*/');\
 if(!t||/*closed*/)return;e.preventDefault();e.stopPropagation();/*point*/q.push([0,t,e]);});\
 on(r,'submit',e=>{if(!e.target)return;e.preventDefault();e.stopPropagation();q.push([1,e.target,e]);});\
 const mk=e=>{const t=e.target;if(t?.matches?.('input,textarea,select')){/*note*/}};\
-on(r,'input',mk);on(r,'change',mk);";
+on(r,'input',mk);on(r,'change',mk);/*escape*/";
+    const ESCAPE: &str = "on(r,'keydown',e=>{if(e.key!=='Escape')return;e.preventDefault();e.stopPropagation();q.push([2,r,e]);});";
+    let modal = crate::tx_wake::opens_modal(plan, &html[..cand.script_start]);
     let closed = crate::control::Inert::for_plan(plan).closest("t", crate::tx_wake::CLOSED_OR_LINK);
     let mut door = CAPTURE
         .replace("/*press*/", cand.boot.held(&html[cand.body.clone()]))
@@ -604,7 +632,8 @@ on(r,'input',mk);on(r,'change',mk);";
             "/*point*/",
             &crate::active::events::hold_point(plan.uses_mouse_offsets()),
         )
-        .replace("/*closed*/", &closed);
+        .replace("/*closed*/", &closed)
+        .replace("/*escape*/", pick(modal, ESCAPE));
     if let Some(init) = nav_init {
         let init = if cand.boot.wrapped_shape {
             &init["routeShape(".len()..init.len() - 1]
@@ -674,11 +703,12 @@ fn build_lazy_door_body(
     settle_hook: &str,
     first_link: &str,
     held_clicks: bool,
+    escape: WakesOnEscape,
     boot: Boot,
     plan: &Plan,
 ) -> String {
     use crate::tx_wake::{CLOSED, CLOSED_OR_LINK, HELD_EDITS, LISTEN, NOTE_EDIT};
-    let replay = crate::tx_wake::replay(plan, held_clicks);
+    let replay = crate::tx_wake::replay(plan, held_clicks, "api.esc");
     let buttons = buttons(boot);
     let inert = crate::control::Inert::for_plan(plan);
     let (asleep, closed) = (
@@ -691,7 +721,12 @@ fn build_lazy_door_body(
     let (key_target, key_test) = if crate::events::root_capture(plan) {
         ("self", "e.key!=null")
     } else {
-        ("r", "/^(Arrow|Enter$| $)/.test(e.key)")
+        let test = match escape {
+            WakesOnEscape::Never => "/^(Arrow|Enter$| $)/.test(e.key)",
+            WakesOnEscape::Always => "/^(Arrow|Enter$|Escape$| $)/.test(e.key)",
+            WakesOnEscape::IfModal => "/^(Arrow|Enter$| $)/.test(e.key)||e.key==='Escape'&&r.querySelector('[data-route-modal]')",
+        };
+        ("r", test)
     };
     let head = format!("{root_init}function _boot(_s,initUrl){{");
     let native = crate::routes::NATIVE_LINK;
