@@ -670,6 +670,56 @@ test('a page out of sight holds nothing',()=>open(async app=>{
   expect((await app.next(2)).tag).toBe('"1"');
 }),30000);
 
+// Two reads of one source, each of a server of its own.
+const chosen=`source watch(server: string) -> string:
+  url "{server}/watch"
+  live
+component App:
+  state both = false
+  resource first = watch("https://rooms.example/a") else empty()
+  resource second = watch("https://rooms.example:8443") when both else empty()
+  action open:
+    both = true
+  view:
+    column:
+      text \`\${first} \${second}\` testId="title"
+      button "Open" press=open
+`;
+test('each server that an argument names has waits and holds of its own',async()=>{
+  const dir=join(root,'chosen');
+  mkdirSync(dir);
+  writeFileSync(join(dir,'app.contract'),chosen);
+  writeFileSync(join(dir,'app.json'),'{"app":{"id":"dev.exact.chosen","name":"Chosen"}}');
+  const server=publish(dir,'chosen-site');
+  try{
+    await open(async app=>{
+      // The first server shows its tag and refuses a held ask, so it gets plain ones.
+      await app.reply(0,'"one"',200,{ETag:'"1"'});
+      await app.wait(1000);
+      expect(app.asked[1].tag).toBe('"1"');
+      await app.cut(1);
+      await app.wait(1000);
+      await app.reply(2,'"one"',200,{ETag:'"1"'});
+      await app.wait(1000);
+      expect(app.asked[3].tag).toBeUndefined();
+      await app.cut(3);
+      await app.wait(1000);
+      await app.cut(4);
+      await app.wait(2000);
+      await app.cut(5);
+      // Its next ask is four seconds away. An answer from the second server brings it no nearer.
+      await app.click('Open');
+      await app.next(6);
+      expect(app.asked[6].path).toBe('/watch');
+      await app.reply(6,'"two"',200,{ETag:'"2"'});
+      await app.wait(1000);
+      expect([app.asked[7].path,app.asked[7].tag]).toEqual(['/watch','"2"']);
+    },server);
+  }finally{
+    server.stop(true);
+  }
+},60000);
+
 // `peek` and `room` are on one server.
 test('a server holds one read of a page, or each over HTTP/2',()=>open(async app=>{
   await holding(app);

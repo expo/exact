@@ -550,3 +550,50 @@ component App:
     rmSync(dir, {recursive: true, force: true});
   }
 }, 120000);
+
+// The long list selects the page's short form for writes without resources.
+test('a write without resources or a failure handler reports a wrong server and keeps the turn', async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-write-server-'));
+  let browser;
+  try {
+    writeFileSync(resolve(dir, 'app.json'), '{"app":{"id":"com.example.write","name":"Write"}}');
+    writeFileSync(resolve(dir, 'app.contract'), `source add(server: string) -> string:
+  method "POST"
+  url "{server}/items"
+component App:
+  state server = ""
+  state saves = 0
+  mutation added as shape string
+  action edit(value: string):
+    server = value
+  action save:
+    saves = saves + 1
+    send added = add(server)
+  view:
+    column:
+      textarea value=server input=edit testId="server" aria-label="Server"
+      button "Save" press=save testId="save"
+      text \`\${saves}\` testId="saves"
+      text (match added { case some(v) => v, case none => "" }) testId="added"
+      text (failed(added) ? "failed" : "") testId="failed"
+      for n in range(48) key=n:
+        text \`\${n}\`
+`);
+    browser = await suiteBrowser(process.env.EXACT_SOURCES_BROWSER);
+    const page = await publishedPage(dir, resolve(dir, 'site'), browser), errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.route('https://one.example/**', route => route.fulfill({headers: {'access-control-allow-origin': '*'}, json: 'kept'}));
+    const text = id => page.getByTestId(id).textContent();
+    for (const [n, [address, added, failed]] of [['nowhere', '', 'failed'], ['https://one.example', 'kept', ''], ['https://192.168.1.999', 'kept', 'failed']].entries()) {
+      await page.getByTestId('server').fill(address);
+      await page.getByTestId('save').click();
+      await until(() => text('failed'), failed);
+      await until(() => text('added'), added);
+      expect(await text('saves')).toBe(String(n + 1));
+    }
+    expect(errors).toEqual([]);
+  } finally {
+    await browser?.close();
+    rmSync(dir, {recursive: true, force: true});
+  }
+}, 120000);

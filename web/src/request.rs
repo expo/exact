@@ -573,21 +573,19 @@ fn browser_source(plan: &exact_plan::Plan, resource: &exact_plan::ResourcesRow) 
 }
 
 /// Whether the browser asks for a resource: a source of `app.ts` that is not `public`, or one whose
-/// request depends on such a source, on a package operation, or on the window or the clock of the
-/// reader. The browser also asks a source whose server is an argument, since a visitor could
-/// choose an address that only this server can reach. A guard cannot read such a resource: its resources take no argument.
+/// request depends on such a resource, on a package operation, or on the window or the clock of the
+/// reader, or a source whose server is an argument. A guard cannot read such a resource: its
+/// resources take no argument.
 fn needs_browser(
     plan: &Plan,
     resource: &exact_plan::ResourcesRow,
     public: &BTreeSet<String>,
 ) -> bool {
-    let private = |row| app_read(plan, row) && !public.contains(plan.str(row.source));
-    if private(resource) {
+    let private = app_read(plan, resource) && !public.contains(plan.str(resource.source));
+    if private || chooses_server(plan, resource) {
         return true;
     }
-    if (plan.fetch_named(plan.str(resource.source)))
-        .is_some_and(|f| plan.answers_picture(f) || plan.fetch_server(f).is_some())
-    {
+    if (plan.fetch_named(plan.str(resource.source))).is_some_and(|f| plan.answers_picture(f)) {
         return true;
     }
     let codes = if plan.module_named(plan.str(resource.source)).is_some() {
@@ -602,9 +600,15 @@ fn needs_browser(
             let row = &plan.resources[read.args[0] as usize];
             crate::resource::sources::platform(plan, row)
                 || plan.module_named(plan.str(row.source)).is_some()
-                || private(row)
+                || needs_browser(plan, row, public)
         }
     })
+}
+
+/// Whether an argument names the server of a resource. A visitor could choose an address that only
+/// this server can reach, so the browser makes the request.
+fn chooses_server(plan: &Plan, resource: &exact_plan::ResourcesRow) -> bool {
+    (plan.fetch_named(plan.str(resource.source))).is_some_and(|f| plan.fetch_server(f).is_some())
 }
 
 enum Policy {
@@ -703,6 +707,9 @@ fn policy(
                 plan.str(resource.source)
             ));
         }
+    }
+    if !interactive && plan.resources.iter().any(|row| chooses_server(plan, &row)) {
+        return Policy::Shell;
     }
     if !interactive && plan.has_pictures() {
         return Policy::Refuse(

@@ -287,13 +287,16 @@ fn a_source_that_the_host_does_not_name_stays_with_the_browser() {
 #[test]
 fn a_source_whose_server_is_an_argument_stays_with_the_browser() {
     let source = edit(&[
-        ("component App:", "type Stock = {\n  left: number,\n}\nsource stock(server: string) -> Stock:\n  url \"{server}/stock\"\ncomponent App:"),
-        ("  action again", "  resource shelf = stock(`https://${route.params.id}.example`) when open as shape Stock else empty()\n  action again"),
-        ("        SaveButton()", "        text `${shelf.left}`\n        SaveButton()"),
+        ("component App:", "type Stock = {\n  left: number,\n}\nsource stock(server: string) -> Stock:\n  url \"{server}/stock\"\nsource price(left: number) -> Stock:\n  url \"https://shop.example/price/{left}\"\ncomponent App:"),
+        ("  action again", "  resource shelf = stock(`https://${route.params.id}.example`) when open as shape Stock else empty()\n  resource asked = price(shelf.left) when open as shape Stock else empty()\n  resource later = price(asked.left) when open as shape Stock else empty()\n  action again"),
+        ("        SaveButton()", "        text `${shelf.left} ${asked.left} ${later.left}`\n        SaveButton()"),
     ]);
     let page = ask(&server(&source), LIMITS, |_| Ok(json!({"title": "Lamp"})));
     assert_eq!((page.status, &page.refusal), (200, &None));
-    assert_eq!(page.left_out, BTreeSet::from(["shelf".to_owned()]));
+    assert_eq!(
+        page.left_out,
+        ["shelf", "asked", "later"].map(str::to_owned).into()
+    );
 }
 
 #[test]

@@ -629,6 +629,65 @@ fn an_answer_from_the_same_server_ends_the_wait_after_a_failure() {
     }
 }
 
+/// A live read of the server `state server` and a press for a read of each other kind.
+const SERVERS: &str = r#"source watch(server: string) -> string:
+  url "{server}/watch"
+  live
+source once(server: string) -> string:
+  url "{server}/once"
+source fixed() -> string:
+  url "https://one.example/fixed"
+component App:
+  state server = "https://one.example/a"
+  state asks = ""
+  resource feed = watch(server) else empty()
+  resource same = once("https://One.example/b") when asks == "same" else empty()
+  resource other = once("https://two.example/a") when asks == "other" else empty()
+  resource written = fixed() when asks == "fixed" else empty()
+  action ask(which: string):
+    asks = which
+  action move:
+    server = "https://two.example"
+  view:
+    column:
+      text `${feed}${same}${other}${written}`
+      button "same" press=ask("same") testId="same"
+      button "other" press=ask("other") testId="other"
+      button "fixed" press=ask("fixed") testId="fixed"
+      button "move" press=move testId="move"
+"#;
+
+#[test]
+fn a_server_that_an_argument_names_has_waits_and_holds_of_its_own() {
+    for (id, wakes) in [("same", true), ("fixed", true), ("other", false)] {
+        let (mut app, first) = App::open(SERVERS);
+        answer_over(&mut app, &first, None);
+        for wait in [1000., 1000., 2000., 4000., 8000.] {
+            let ask = app.asks_after(wait);
+            app.deliver(&ask, offline());
+        }
+        app.press(id);
+        let read = app.engine.take_work().remove(0);
+        answer_over(&mut app, &read, None);
+        assert_eq!(app.wait(0.).len(), usize::from(wakes), "{id}");
+    }
+
+    // One server refuses to hold an ask, which says nothing about the next one.
+    let (mut app, first) = App::open(SERVERS);
+    answer_over(&mut app, &first, None);
+    let held = app.asks_after(1000.);
+    assert_eq!(hold(&held).len(), 2);
+    app.refuse(&held, 400);
+    let plain = app.wait(0.).remove(0);
+    answer_over(&mut app, &plain, None);
+    assert!(hold(&app.asks_after(1000.)).is_empty());
+    app.press("move");
+    let moved = app.engine.take_work().remove(0);
+    assert_eq!(moved.url, "https://two.example/watch");
+    answer_over(&mut app, &moved, None);
+    assert_eq!(hold(&app.asks_after(1000.)).len(), 2);
+}
+
 #[test]
 fn a_healthy_live_read_leaves_the_backoff_of_its_neighbour_alone() {
     let source = PAIR

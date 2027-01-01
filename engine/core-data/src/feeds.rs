@@ -73,6 +73,8 @@ struct Feed {
     held: bool,
     /// The last ask was a held one that failed.
     lost: bool,
+    /// The origin that the last ask went to, which an argument can change.
+    server: Box<str>,
     /// Whether the server has answered a held ask. False once only a plain ask got an answer.
     holds: Option<bool>,
     /// The last reply came over HTTP/2 or 3.
@@ -114,6 +116,17 @@ impl Feeds {
             return;
         };
         row.open = question.pending();
+        if let Question::Ask {
+            work: Work::Http(work),
+            ..
+        } = question
+        {
+            let server = exact_plan::address_origin(&work.request.url);
+            if *row.server != *server {
+                (row.holds, row.lost, row.shared) = (None, false, false);
+                row.server = server.into();
+            }
+        }
         if !matches!(question, Question::Reuse { .. }) {
             // A compiled answer is as old as the build.
             row.due = matches!(question, Question::Baked { .. }).then_some(now);
