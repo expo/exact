@@ -817,7 +817,7 @@ pub fn app_code_plans(
     if file
         .modules
         .iter()
-        .any(|m| m.compiled_provider && m.package == "local/screenshots")
+        .any(|m| m.compiled_provider && m.name == "local/screenshots.saveScreenshot")
     {
         if !grants.lines().any(|g| g == "fs.write screenshots:/") {
             return Err(

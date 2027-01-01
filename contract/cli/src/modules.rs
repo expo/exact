@@ -39,6 +39,19 @@ impl Known<'_> {
     }
 }
 
+fn commands(body: &[Stmt], call: &str) -> bool {
+    body.iter().any(|stmt| match stmt {
+        Stmt::Command { name, .. } => name == call,
+        Stmt::If {
+            then, otherwise, ..
+        } => commands(then, call) || commands(otherwise, call),
+        Stmt::Match { some, none, .. } => commands(&some.1, call) || commands(none, call),
+        Stmt::MatchArms { arms, .. } => arms.iter().any(|arm| commands(&arm.body, call)),
+        Stmt::Call { body, .. } => commands(body, call),
+        _ => false,
+    })
+}
+
 /// Rewrite every call of a module name in `file`, and declare the records
 /// the calls build. Authored tests have no native clipboard target.
 pub(crate) fn desugar(
@@ -62,7 +75,14 @@ pub(crate) fn desugar(
     for m in &mut file.modules {
         let writes = (m.package.as_str(), m.declared.as_str())
             == (local::clipboard::PACKAGE_ID, local::clipboard::WRITE_TEXT);
-        if writes && !m.imported {
+        // App code passes the provider its options. A statement of a host without a provider is
+        // a command, which takes only the text.
+        let to_provider = m.imported
+            && (matches!(clipboard_target, Some("android" | "ios" | "macos"))
+                || !(file.components.iter())
+                    .flat_map(|c| &c.actions)
+                    .any(|action| commands(&action.body, &m.name)));
+        if writes && !to_provider {
             let passed = local::CLIPBOARD_OPTIONS
                 .into_iter()
                 .any(|option| local::passes(&m.substitute, option));

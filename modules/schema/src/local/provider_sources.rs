@@ -321,6 +321,9 @@ pub(super) fn add_sources(
                     if slug == "window-resize" && schema.streams.iter().any(|s| s.name == "windowResize") {
                         return "The installed windowResize stream works in standalone apps on macOS and iOS 26 or later. For the size alone, read exactViewport().".into();
                     }
+                    if slug == "window-capture" && schema.streams.iter().any(|s| s.name == "windowCapture") {
+                        return format!("The installed windowCapture stream needs macOS or Windows. Add a provider in modules/window-capture/{}/ or remove the stream on this host.", target.as_str());
+                    }
                     let file = match target {
                         Target::Linux | Target::Windows => "lib.rs",
                         _ => "",

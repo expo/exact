@@ -990,10 +990,11 @@ impl Table {
                 .iter()
                 .find(|s| plan.str(s.name) == source)
                 .ok_or_else(|| format!("No source declared for {name}"))?;
-            let capture = plan.module_named(source).is_some_and(|m| {
-                plan.str(m.package) == "local/screen-capture"
-                    && plan.str(m.declared) == "captureScreens"
-            });
+            let call = match plan.module_named(source) {
+                Some(m) => Some((plan.str(m.package), plan.str(m.declared))),
+                None => compiled_call(source),
+            };
+            let capture = call == Some(("local/screen-capture", "captureScreens"));
             *shape = Some((Shape::from_plan(plan, row.ty)?, capture));
         }
         Ok(())

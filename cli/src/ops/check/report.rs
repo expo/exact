@@ -1240,7 +1240,7 @@ fn fixed_answers(
         || !app.join("rust").is_dir()
         || app.join("app.ts").is_file()
         || app.join("app.ibc").is_file()
-        || exact_apple_tool::build::app_code::file(app).is_some()
+        || exact_apple_tool::build::app_code::file(app, exact_library_build::Host::Ios).is_some()
     {
         return None;
     }
