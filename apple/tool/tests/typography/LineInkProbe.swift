@@ -43,7 +43,8 @@ func exact_snapshot_text_stroke(_ scene: Snapshot, _ id: UInt32) -> StrokeRow? {
 }
 struct ExactTextLineInk {
   let node: UInt32
-  let lines: UInt32 = 3
+  let lines: UInt32
+  let underline_offset: Float
   let underline_light, underline_dark, through_light, through_dark: UInt32
 }
 
@@ -58,7 +59,8 @@ func exact_snapshot_text_line_ink(_ scene: Snapshot, _ id: UInt32) -> LineRow? {
   guard let pair = scene.lines[id] else { return nil }
   return LineRow(
     pointee: ExactTextLineInk(
-      node: id, underline_light: pair.underline.light, underline_dark: pair.underline.dark,
+      node: id, lines: scene.offsets[id] == nil ? 3 : 7, underline_offset: scene.offsets[id] ?? 0,
+      underline_light: pair.underline.light, underline_dark: pair.underline.dark,
       through_light: pair.strike.light, through_dark: pair.strike.dark))
 }
 
@@ -102,6 +104,8 @@ func readMarkdownRuns(
   visit(NSRange(location: 0, length: text.utf16.count), span)
   return true
 }
+
+class SelectableParagraph: UITextView {}
 
 @main struct LineInkProbe {
   @MainActor static func main() {
@@ -216,6 +220,70 @@ func readMarkdownRuns(
     let dark = UITraitCollection(userInterfaceStyle: .dark)
     let adaptive = ExactSceneTextColour(light: 0x00ff_00ff, dark: 0x0000_ffff)
     let red = ExactSceneTextColour(light: 0xff00_00ff, dark: 0xff00_00ff)
+    let sample = PlainTypographyLabel(frame: CGRect(x: 0, y: 0, width: 140, height: 100))
+    sample.numberOfLines = 0
+    sample.font = UIFont(name: "ArialMT", size: 30)!
+    sample.textColor = .black
+    sample.overrideUserInterfaceStyle = .light
+    scene.lines[8] = (adaptive, red)
+    scene.styles[8] = ExactSceneTextStyle(size: 30, decoration: 1)
+    scene.nodesMap[8] = ExactSceneNode(node: 8)
+    let reader = SelectableParagraph(usingTextLayoutManager: true)
+    reader.frame = sample.bounds
+    reader.isEditable = false
+    reader.isSelectable = true
+    reader.backgroundColor = .clear
+    var zero: Int?
+    for words in ["H H H", "H H H H H H H H", "inner", "reader", "שלום"] {
+      for distance: Float in [0, 4, 3, -3] {
+        scene.offsets[8] = distance
+        host.applyTypography(
+          sample, 8, text: words == "reader" || words == "inner" ? "H H H" : words)
+        if words == "inner" {
+          let part = NSMutableAttributedString(attributedString: sample.attributedText!)
+          part.setAttributes(
+            [.font: sample.font!, .foregroundColor: UIColor.black], range: NSRange(0..<2))
+          sample.attributedText = part
+        }
+        let ctx = CGContext(
+          data: nil, width: 140, height: 100, bitsPerComponent: 8, bytesPerRow: 560,
+          space: CGColorSpaceCreateDeviceRGB(),
+          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.translateBy(x: 0, y: 100)
+        ctx.scaleBy(x: 1, y: -1)
+        UIGraphicsPushContext(ctx)
+        if words == "reader" {
+          reader.attributedText = sample.attributedText
+          let layout = reader.textLayoutManager!
+          layout.ensureLayout(for: layout.documentRange)
+          reader.draw(reader.bounds)
+        } else {
+          sample.drawText(in: sample.bounds)
+        }
+        UIGraphicsPopContext()
+        let bytes = ctx.data!.assumingMemoryBound(to: UInt8.self)
+        var ink = IndexSet()
+        var green = IndexSet()
+        for i in 0..<14000 where bytes[4 * i + 3] > 100 {
+          if bytes[4 * i + 1] > 90 { green.insert(i / 140) } else { ink.insert(i / 140) }
+        }
+        let letters = ink.rangeView.filter { $0.count > 10 }
+        let tops = green.rangeView.map(\.lowerBound)
+        if words == "reader" {
+          if distance == 0 { zero = tops.first }
+          precondition(tops == [zero! + Int(distance)], "reader \(distance) at \(tops)")
+          continue
+        }
+        precondition(
+          letters.count == (words.count > 5 ? 2 : 1) && tops.count == letters.count,
+          "\(words) at \(distance), letters \(ink.rangeView), underline \(tops)")
+        for (row, top) in zip(letters, tops) {
+          precondition(
+            abs(top - row.upperBound - Int(distance)) <= 1,
+            "offset \(distance) baseline \(row.upperBound) top \(top)")
+        }
+      }
+    }
     typealias Expected = (
       under: UIColor?, darkUnder: UIColor?, strike: UIColor?, darkStrike: UIColor?
     )

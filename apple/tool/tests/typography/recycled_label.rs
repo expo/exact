@@ -154,6 +154,7 @@ final class Revision {
 final class Snapshot {
   var selected: UInt32?
   var colours: [UInt32: ExactSceneTextColour] = [:]
+  var offsets: [UInt32: Float] = [:]
   var lines: [UInt32: (underline: ExactSceneTextColour, strike: ExactSceneTextColour)] = [:]
   var texts: [UInt32: String] = [:]
   var faces: [UInt32: ButtonFaceOverride] = [:]
@@ -1197,7 +1198,7 @@ fn a_cached_label_tracks_its_line_colour() {
         .unwrap();
     let options = include_str!("../../../fonts/FaceOptionsStub.swift");
     fs::write(dir.join("Support.swift"), format!("{support}\n{options}")).unwrap();
-    let sim = Simulator::fresh_named("f3-embedded-inline-runs").unwrap();
+    let sim = Simulator::fresh_named("f3-underline-offset-apple").unwrap();
     for select in ["", r#" user-select="text""#] {
         let source = format!(
             r#"component App:
@@ -1225,6 +1226,8 @@ fn a_cached_label_tracks_its_line_colour() {
             root.join("swift/TextStyle.swift"),
             root.join("swift/Typography.swift"),
             root.join("fonts/MarkdownText.swift"),
+            root.join("fonts/UnderlinePosition.swift"),
+            root.join("fonts/UnderlineReader.swift"),
             root.join("fonts/TextLineInk.swift"),
             root.join("tool/tests/typography/LineInkProbe.swift"),
         ];

@@ -1098,6 +1098,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
       for i in 0..<limit {
         let (line, baseline) = (lines[i], bitmapHeight - origins[i].y)
         if i == limit - 1 && truncates {
+          drawTailUnderline(line, origins[i].x, baseline, rect, ctx)
           let start = CTLineGetStringRange(line).location
           let end =
             label.cutsMiddle
@@ -1109,6 +1110,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
           ctx.textPosition = CGPoint(x: origins[i].x, y: baseline)
           drawHighlights(label.runs, line, in: ctx)
           drawAtoms(line, rect, ctx)
+          drawUnderlines(line, ctx)
           CTLineDraw(line, ctx)
         }
       }
@@ -1287,6 +1289,10 @@ class SceneDrawingView: SceneIdentifiedView {
   }
 }
 
+@inline(__always) private func drawTailUnderline<T>(
+  _: T, _: CGFloat, _: CGFloat, _: CGRect, _: CGContext
+) {}
+@inline(__always) private func drawUnderlines<T>(_: T, _: CGContext) {}
 @inline(__always) private func strokeTarget<T>(_: T, _: CGFloat) -> CALayer? { nil }
 @inline(__always) private func strokeRadius<T>(_: T) -> CGFloat { 0 }
 @inline(__always) private func strokeLine<T>(

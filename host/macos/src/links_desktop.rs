@@ -497,7 +497,9 @@ struct MacExportCommand {
 @inline(__always) func readRoom(_: Snapshot, _: UInt32) -> RunRoom { RunRoom() }
 "#);
     if selected.archive_plan.text_line_ink {
-        header.push_str(exact_apple_tool::build::text_language::LINE_INK);
+        use exact_apple_tool::build::text_language::{AUTO_UNDERLINE, LINE_INK};
+        header.push_str(LINE_INK);
+        swift_sources!(swift; selected.underline_offset => [include_str!("../../../apple/fonts/UnderlinePosition.swift")] else AUTO_UNDERLINE);
     }
     swift_sources!(swift; selected.archive_plan.text_line_ink => [
         include_str!("../../../apple/fonts/TextLineInk.swift")
@@ -644,6 +646,7 @@ extension SceneLinkTextView {
         &format!("let macosHasTextHighlights = {}\n", selected.text_decorations),
         include_str!("../swift/PaintedText.swift"),
         include_str!("../swift/PageSelection.swift"),
+        optional(selected.underline_offset, include_str!("../../../apple/fonts/UnderlineReader.swift")),
         include_str!("../swift/SelectableParagraph.swift")
     ] else include_str!("../swift/NoSelection.swift"));
     swift_sources!(swift; selected.gradient && selected.native_hints => [
