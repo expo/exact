@@ -10,6 +10,6 @@
 +                return Ok(Some((release, pin(&directory)?)));
 +            }
 +        }
+         let mut older = false;
          for release in active.iter().chain(&boot.healthy) {
-             if release.range() == range && reads_both(release.schema, current, candidate.writes) {
-                 if let Ok(pin) = self.verify_recovery(*release) {
+             if !reads_both(release.schema, current, candidate.writes) {

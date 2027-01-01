@@ -563,6 +563,21 @@ const SEEDS: &[(&str, &str, &str)] = &[
         "the range alone must not refuse the recovery release",
     ),
     (
+        "seeded_checks_the_files_of_an_older_range",
+        "stolen_key::a_lost_file_of_an_older_range_does_not_lock_the_recovery_release_out",
+        "nobody can repair the old range",
+    ),
+    (
+        "seeded_counts_an_unproven_release_as_recovery",
+        "stolen_key::a_thief_that_never_becomes_healthy_is_no_reason_to_go_without_a_recovery",
+        "an unproven release must not count as a recovery",
+    ),
+    (
+        "seeded_locks_out_the_fix_of_a_failed_recovery",
+        "stolen_key::a_release_that_fails_without_a_recovery_gives_way_in_its_third_launch",
+        "launch 3",
+    ),
+    (
         "seeded_lowers_the_targets_floor_with_the_keys",
         "stolen_key::a_release_key_that_returns_brings_none_of_its_old_releases_back",
         "the release floor must outlive a change of keys",

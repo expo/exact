@@ -303,8 +303,14 @@ fn historical(
     if issued > now {
         return Err(Error::Schema("recovery snapshot is dated in the future"));
     }
-    // It can be from before the root version limited the sequence. Its successor is checked.
-    authenticate(state, meta, issued, Default::default())
+    // It can have any sequence, also the one that the binary names as its floor. Its successor has
+    // to pass the floor and the limit of the root.
+    let state = TrustState {
+        targets_seq_floor: 0,
+        targets_sha256: [0; 32],
+        ..state.clone()
+    };
+    authenticate(&state, meta, issued, Default::default())
 }
 
 fn content(

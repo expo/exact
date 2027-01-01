@@ -259,7 +259,7 @@ wrote, so the result builds again. Then:
    release keys that are in use, in case an earlier copy was missed.
 3. Publish a release with a higher sequence, even if the app did not change.
    If `exact sign` already signed under the old root, repeat step 2. Put the
-   manifest in a new output folder and sign again with a higher sequence.
+   manifest in a new output folder and sign again without `--sequence`.
    The first attempt wrote `update.json` and reserved its sequence.
 
 Keep passing the `delivery.json` of the shipped binary to `--bootstrap` or
@@ -322,8 +322,9 @@ exact sign next/manifest.json --keys ../private/notes/release \
 ```
 
 If this is root 2, the release gets sequence 2199023255552, which is `2 × 2^40`.
-The renewal prints the number. It is above everything that the old key can sign
-for an app, so every installed app takes it at its next check.
+That is above everything that the old key can sign for an app, so every
+installed app takes it at its next check. The renewal prints the number if the
+keys folder also has the `release/sequence` file of the signing machine.
 
 - Publish soon. An app trusts the old key until it takes this release.
 - An app that already runs an update from the stolen key starts yours at the
@@ -331,8 +332,9 @@ for an app, so every installed app takes it at its next check.
 - An app never goes back from this release to an update with a lower range of
   sequences, because the stolen key can have signed it. If this release fails
   twice, the app starts the release in its binary. If that one cannot read the
-  saved data, the app has nothing to go back to and keeps trying this release.
-  `exact sign` warns about it, so test on the shipped binary first.
+  saved data, the app has nothing to go back to. It keeps trying this release
+  and takes your next one from the third launch on. `exact sign` warns when it
+  signs the first release of a range, so test that one on the shipped binary.
 - Binaries built before this limit existed take the same release, but can go
   back to the update from the stolen key if yours fails. If that key signed a
   sequence above yours, they refuse yours and need a new binary with a `channel`

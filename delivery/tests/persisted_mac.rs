@@ -146,6 +146,45 @@ fn a_mac_publish_compares_only_the_shipped_build_and_newest_release() {
 }
 
 #[test]
+fn a_mac_build_can_name_the_published_sequence_as_its_floor() {
+    let (f, mut boot) = setup();
+    let last = 20_270_101_120_000;
+    boot.targets_seq_floor = last;
+    let resources = f.dir.path().join("resources");
+    let origin = f.dir.path().join("origin");
+    fs::create_dir(&resources).unwrap();
+    fs::create_dir_all(origin.join("blobs")).unwrap();
+    let assets = [("plan.bin", b"short".as_slice()), (VECTORS, b"".as_slice())];
+    let mut manifest = f.manifest(&assets);
+    let files = FEATURE_HOSTS[0].plan_files(&manifest.assets);
+    manifest.linked_capabilities.extend(files);
+    for (name, bytes) in assets {
+        fs::write(resources.join(name), bytes).unwrap();
+        let hash = exact_trust::sha256_hex(bytes);
+        fs::write(origin.join("blobs").join(hash), bytes).unwrap();
+    }
+    fs::write(origin.join("update.json"), signed(&f, last, &manifest)).unwrap();
+    let candidate = (&manifest, &b"short"[..]);
+    let checked = mac_saved_states(&origin, &boot, b"shipped", candidate, NEEDS, &only(&boot));
+    let compared = "shipped build and newest release".to_owned();
+    assert_eq!(checked.unwrap(), (compared.clone(), Some(last)));
+    let published = publish_mac(
+        &origin,
+        &resources,
+        &boot,
+        b"shipped",
+        &manifest,
+        NEEDS,
+        &only(&boot),
+        |before| {
+            assert_eq!(before.unwrap().0, last);
+            Ok(signed(&f, last + 1, &manifest))
+        },
+    );
+    assert_eq!(published.unwrap(), compared);
+}
+
+#[test]
 fn a_mac_receipt_names_the_releases_it_compares() {
     let (f, boot) = setup();
     let origin = f.dir.path().join("origin");

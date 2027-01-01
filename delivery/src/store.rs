@@ -1188,19 +1188,22 @@ impl Delivery {
         // candidate never falls back to it, and is not refused for the lack of it either.
         let range = sequence_range(id.sequence);
         let active = boot.active.filter(|_| boot.stable);
+        let mut older = false;
         for release in active.iter().chain(&boot.healthy) {
-            if release.range() == range && reads_both(release.schema, current, candidate.writes) {
-                if let Ok(pin) = self.verify_recovery(*release) {
-                    return Ok(Some((*release, pin)));
-                }
+            if !reads_both(release.schema, current, candidate.writes) {
+                continue;
+            }
+            if release.range() != range {
+                // Its files are not checked. Nobody publishes that range any more, so a lost blob
+                // would lock the recovery release out for good.
+                older = true;
+            } else if let Ok(pin) = self.verify_recovery(*release) {
+                return Ok(Some((*release, pin)));
             }
         }
-        let mut held = boot.active.iter().chain(&boot.healthy);
-        if reads_both(self.embedded, current, candidate.writes)
-            || held.any(|release| {
-                release.range() != range && reads_both(release.schema, current, candidate.writes)
-            })
-        {
+        // An active release that failed twice and could not be replaced will not become a recovery.
+        let failed = !boot.stable && boot.failed_recovery.is_some();
+        if older || failed || reads_both(self.embedded, current, candidate.writes) {
             Ok(None)
         } else {
             Err(Error::Schema(

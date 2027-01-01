@@ -224,7 +224,9 @@ pub(crate) fn sign_manifest(
     }
     let sequence = dir.join("sequence");
     let mut last = fs::read_to_string(&sequence)?.parse::<u64>()?;
-    last = last.max(before.map_or(0, |(published, _)| published));
+    // The file can name a sequence that was never published.
+    let replaced = before.map_or(last, |(published, _)| published);
+    last = last.max(replaced);
     let open = roots.open(&app, last)?;
     let seq = seq.unwrap_or(open.start);
     if !open.contains(&seq) {
@@ -304,7 +306,7 @@ pub(crate) fn sign_manifest(
         update,
         root: roots.list().newest().0.clone(),
         sequence: seq,
-        new_range: last > 0 && sequence_range(last) != sequence_range(seq),
+        new_range: replaced > 0 && sequence_range(replaced) != sequence_range(seq),
     })
 }
 

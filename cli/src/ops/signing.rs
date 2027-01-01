@@ -69,11 +69,14 @@ pub fn renew(request: &Request) -> Outcome {
         );
         match done.above_old_keys {
             Some((next, true)) => text.push_str(&format!(
-                " The next release takes sequence {next}. The old release keys sign nothing from there on for an app. They still sign for an app that has not taken a release under this root."
+                " The next release takes sequence {next}, if the signing machine has signed none above the one in release/sequence here. The old release keys sign nothing from there on for an app. They still sign for an app that has not taken a release under this root."
             )),
             Some((next, false)) => text.push_str(&format!(
                 " This stream has sequences above the range of root {version}, so new release keys open none that the old keys could not use. If the old keys were stolen, ship a new binary with \"targets_seq_floor\": {next} in delivery.json."
             )),
+            None if request.flag("new-release-keys") => text.push_str(
+                " `exact sign` on the signing machine chooses the next sequence and says if apps would not take it. The old release keys still sign for an app that has not taken a release under this root."
+            ),
             None => {}
         }
         if request.flag("new-root-key") {
@@ -127,7 +130,7 @@ pub(super) fn root_warning(
         let (held, later) = (root.version, other.version);
         let follows = signer::roots::Roots::follows(keys.as_deref(), text, next);
         let remedy = if request.verb == "sign" {
-            "Copy every file listed by `exact keys renew` into the folder named by --keys, including roots.json and any new private release keys from --new-release-keys. Keep the sequence file. Sign again with a higher sequence and the manifest in a new output folder."
+            "Copy every file listed by `exact keys renew` into the folder named by --keys, including roots.json and any new private release keys from --new-release-keys. Keep the sequence file. Sign again without --sequence, with the manifest in a new output folder."
         } else if follows {
             "Sign the release again with the newest roots.json."
         } else {

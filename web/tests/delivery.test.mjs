@@ -996,6 +996,129 @@ test('a recovery release starts without a fallback when only the range leaves no
   expect(stored(storage).persistedSchema).toBe(2);
 });
 
+const KEEP = { min_read: 1, max_read: 2, writes: 1 };
+const MIGRATE = { min_read: 1, max_read: 2, writes: 2 };
+const ROOT3 = makeRoot({ version: 3, targets: [S3], timestamp: [S3] });
+
+test('the same bytes signed again under the next root are another release', async () => {
+  const storage = memoryStorage();
+  const t = tab(storage, 'tab-u', { hasBootLease: () => false });
+  const payloads = { 'app.html': '<h1>good</h1>' };
+  await t.applySignedBundle(thief(3));
+  await bootHealthy(storage, 'tab-1');
+  await t.applySignedBundle(thief(4, { payloads, schema: KEEP }));
+  const open = tab(storage, 'tab-2');
+  await open.launch();
+  await open.markFirstPixel(1_000);
+  const epoch = stored(storage).activationEpoch;
+  expect(stored(storage).fallback.sequence).toBe(3);
+
+  // The open page keeps its boot attempt, and no older release stays behind it.
+  await t.applySignedBundle(renewed(2 * RANGE, { payloads, schema: KEEP }));
+  expect(stored(storage).active.sequence).toBe(2 * RANGE);
+  expect(stored(storage).fallback).toBe(null);
+  expect(stored(storage).activationEpoch).toBe(epoch);
+  expect(await open.markHealthy(31_000)).toBe(true);
+  expect((await failTwice(storage, 2 * RANGE)).kind).toBe('embedded');
+
+  // The failure binds these bytes in this range alone.
+  await expect(t.applySignedBundle(renewed(2 * RANGE + 1, { payloads, schema: KEEP }))).rejects.toThrow(/quarantined/);
+  const third = { payloads, schema: KEEP, targetsKey: S3, tsKey: S3, rootChain: [ROOT2, ROOT3] };
+  expect((await t.applySignedBundle(renewed(3 * RANGE, third))).sequence).toBe(3 * RANGE);
+  expect((await tab(storage, 'tab-3').launch()).sequence).toBe(3 * RANGE);
+});
+
+test('bytes that an older client quarantined can be signed again under the next root', async () => {
+  const storage = memoryStorage();
+  const t = tab(storage, 'tab-u', { hasBootLease: () => false });
+  const payloads = { 'app.html': '<h1>good</h1>' };
+  await t.applySignedBundle(thief(4, { payloads }));
+  await failTwice(storage, 4);
+  edit(storage, (st) => {
+    for (const sha of Object.keys(st.quarantined)) st.quarantined[sha] = 'abnormal-exits';
+  });
+  await expect(t.applySignedBundle(thief(5, { payloads }))).rejects.toThrow(/quarantined/);
+  expect((await t.applySignedBundle(renewed(2 * RANGE, { payloads }))).sequence).toBe(2 * RANGE);
+});
+
+test('the same bytes that have yet to migrate start without the fallback that their range drops', async () => {
+  const storage = memoryStorage();
+  const bundle = { payloads: { 'app.html': '<h1>good</h1>' }, schema: MIGRATE };
+  const t = tab(storage, 'tab-u', { hasBootLease: () => false });
+  await t.applySignedBundle(thief(3, { schema: KEEP }));
+  await bootHealthy(storage, 'tab-1');
+  await t.applySignedBundle(thief(4, bundle));
+  await t.applySignedBundle(renewed(2 * RANGE, bundle));
+  expect((await tab(storage, 'tab-2').launch()).sequence).toBe(2 * RANGE);
+  expect(stored(storage).persistedSchema).toBe(2);
+});
+
+test('a release whose fallback is missing does not migrate unless staging let it go without one', async () => {
+  const storage = memoryStorage();
+  const t = tab(storage, 'tab-u', { hasBootLease: () => false });
+  await t.applySignedBundle(makeRelease({ seq: 2, schema: KEEP }));
+  await bootHealthy(storage, 'tab-1');
+  await t.applySignedBundle(makeRelease({ seq: 3, schema: MIGRATE }));
+  edit(storage, (st) => {
+    st.fallback = null;
+  });
+  expect((await tab(storage, 'tab-2').launch()).kind).toBe('embedded');
+  expect(stored(storage).persistedSchema).toBe(1);
+});
+
+test('a lost blob of an older range does not lock the recovery release out', async () => {
+  globalThis.caches = memoryCaches();
+  try {
+    const storage = memoryStorage();
+    const t = tab(storage, 'tab-u', { hasBootLease: () => false });
+    await t.applySignedBundle(thief(3, { schema: KEEP }));
+    await bootHealthy(storage, 'tab-1');
+    await t.applySignedBundle(thief(4, { schema: MIGRATE }));
+    await bootHealthy(storage, 'tab-2');
+    globalThis.caches = memoryCaches();
+    const evicted = tab(storage, 'tab-3');
+    await expect(evicted.launch()).rejects.toThrow(/lost its cached blobs/);
+    await evicted.applySignedBundle(renewed(2 * RANGE, { schema: MIGRATE }));
+    expect((await evicted.launch()).sequence).toBe(2 * RANGE);
+  } finally {
+    delete globalThis.caches;
+  }
+});
+
+test('a release that never became healthy is no reason to go without a recovery', async () => {
+  const storage = memoryStorage();
+  const t = tab(storage, 'tab-u', { hasBootLease: () => false });
+  await t.applySignedBundle(thief(4, { schema: KEEP }));
+  await expect(t.applySignedBundle(renewed(2 * RANGE, { schema: MIGRATE }))).rejects.toThrow(/install intact recovery/);
+  expect((await failTwice(storage, 4)).kind).toBe('embedded');
+  // One that the embedded build can follow installs, as on a clean client.
+  await t.applySignedBundle(renewed(2 * RANGE + 1));
+  expect(stored(storage).active.sequence).toBe(2 * RANGE + 1);
+});
+
+test('a release that fails without a recovery gives way in its third launch', async () => {
+  for (const [seq, extra] of [
+    [2 * RANGE + 1, {}],
+    [3 * RANGE, { targetsKey: S3, tsKey: S3, rootChain: [ROOT2, ROOT3] }],
+  ]) {
+    const storage = memoryStorage();
+    const t = tab(storage, 'tab-u', { hasBootLease: () => false });
+    await t.applySignedBundle(thief(4, { schema: KEEP }));
+    await bootHealthy(storage, 'tab-1');
+    await t.applySignedBundle(renewed(2 * RANGE, { schema: MIGRATE }));
+    // The data is migrated, so the embedded build cannot take over.
+    for (const name of ['fail-1', 'fail-2', 'fail-3']) {
+      const failing = tab(storage, name);
+      expect((await failing.launch()).sequence).toBe(2 * RANGE);
+      const taken = t.applySignedBundle(renewed(seq, { schema: MIGRATE, ...extra }));
+      if (name === 'fail-3') expect((await taken).sequence).toBe(seq);
+      else await expect(taken).rejects.toThrow(/install intact recovery/);
+      await failing.unpin();
+    }
+    expect((await tab(storage, 'tab-2').launch()).sequence).toBe(seq);
+  }
+});
+
 test('an embedded floor above the range of its root keeps its stream open', async () => {
   const date = 20_270_101_120_000;
   const bootstrap = bootstrapFor({ targets_seq_floor: date });

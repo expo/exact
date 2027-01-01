@@ -27,6 +27,8 @@ fn role(seed: u8) -> RoleKeys {
     }
 }
 
+const DATA: &[u8] = b"data";
+
 /// An automated stream whose binary has root 1, with release keys A.
 struct Stream {
     app: Fixture,
@@ -88,11 +90,18 @@ impl Stream {
     }
 
     fn take(&self, store: &mut Delivery, release: &Signed) -> Result<ReleaseId> {
+        self.take_at(store, release, SCHEMA)
+    }
+
+    fn take_at(&self, store: &mut Delivery, release: &Signed, schema: u32) -> Result<ReleaseId> {
         let chain: Vec<_> = self.chain.iter().map(Vec::as_slice).collect();
         let mut input = release.input();
         input.root_chain = &chain;
-        let id = store.stage_published_update(input, SCHEMA)?;
-        store.activate_at(id, SCHEMA, || Some(NOW))?;
+        let id = store.stage_published_update(input, schema)?;
+        for blob in store.missing_blobs(id)? {
+            store.stage_blob(id, blob.sha256, DATA)?;
+        }
+        store.activate_at(id, schema, || Some(NOW))?;
         Ok(id)
     }
 
@@ -112,6 +121,15 @@ impl Stream {
             store = self.app.restart(store);
         }
         store.begin_launch(SCHEMA).unwrap().active
+    }
+}
+
+/// Reads the data of the embedded release and of the next version.
+fn wide(writes: u32) -> Schema {
+    Schema {
+        min_read: SCHEMA,
+        max_read: SCHEMA + 1,
+        writes,
     }
 }
 
@@ -136,6 +154,10 @@ fn a_recovery_release_replaces_the_thief_and_never_falls_back_to_it() {
     stream.renew(B);
     let recovery = stream.release(B, NEXT);
     let id = stream.take(&mut store, &recovery).unwrap();
+    assert_eq!(
+        recovery.manifest, forged.manifest,
+        "the same bytes under a new range are another release"
+    );
     assert_eq!(
         stream.after_two_failures(store, id),
         ActiveRelease::Embedded,
@@ -257,11 +279,6 @@ fn a_release_key_that_returns_brings_none_of_its_old_releases_back() {
 #[test]
 fn a_recovery_release_is_not_refused_because_only_the_thief_reads_the_data() {
     let mut stream = Stream::new();
-    let wide = |writes| Schema {
-        min_read: SCHEMA,
-        max_read: SCHEMA + 1,
-        writes,
-    };
     let manifest = stream.manifest(wide(SCHEMA));
     let forged = stream.release_with(A, TOP, TOP, &manifest);
     let mut store = stream.take_healthy(stream.app.open(), &forged);
@@ -276,6 +293,84 @@ fn a_recovery_release_is_not_refused_because_only_the_thief_reads_the_data() {
     for _ in 0..3 {
         let launch = stream.app.open().begin_launch(SCHEMA + 1).unwrap();
         assert_eq!(launch.active, ActiveRelease::Staged(id));
+    }
+}
+
+#[test]
+fn a_lost_file_of_an_older_range_does_not_lock_the_recovery_release_out() {
+    let mut stream = Stream::new();
+    let mut manifest = stream.app.manifest(&[("main.plan", DATA)]);
+    manifest.schema = wide(SCHEMA);
+    let forged = stream.release_with(A, TOP, TOP, &manifest);
+    let mut store = stream.take_healthy(stream.app.open(), &forged);
+    std::fs::remove_file(stream.app.blob_path(DATA)).unwrap();
+    stream.renew(B);
+    let manifest = stream.manifest(wide(SCHEMA + 1));
+    let recovery = stream.release_with(B, NEXT, NEXT, &manifest);
+    let taken = stream.take(&mut store, &recovery);
+    assert!(taken.is_ok(), "nobody can repair the old range: {taken:?}");
+}
+
+#[test]
+fn a_release_that_fails_without_a_recovery_gives_way_in_its_third_launch() {
+    for renewed in [false, true] {
+        let mut stream = Stream::new();
+        let manifest = stream.manifest(wide(SCHEMA));
+        let forged = stream.release_with(A, TOP, TOP, &manifest);
+        let mut store = stream.take_healthy(stream.app.open(), &forged);
+        stream.renew(B);
+        let manifest = stream.manifest(wide(SCHEMA + 1));
+        let broken = stream.release_with(B, NEXT, NEXT, &manifest);
+        let id = stream.take(&mut store, &broken).unwrap();
+        let (key, sequence) = if renewed {
+            stream.renew(10);
+            (10, 3 << 40)
+        } else {
+            (B, NEXT + 1)
+        };
+        let fixed = stream.release_with(key, sequence, sequence, &manifest);
+        // The data is migrated, so the embedded release cannot take over.
+        for launch in 1..=3 {
+            store = stream.app.restart(store);
+            let active = store.begin_launch(SCHEMA + 1).unwrap().active;
+            assert_eq!(active, ActiveRelease::Staged(id));
+            let taken = stream.take_at(&mut store, &fixed, SCHEMA + 1);
+            assert_eq!(
+                taken.is_ok(),
+                launch == 3,
+                "launch {launch}, renewed {renewed}: {taken:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_thief_that_never_becomes_healthy_is_no_reason_to_go_without_a_recovery() {
+    let mut stream = Stream::new();
+    let manifest = stream.manifest(wide(SCHEMA));
+    let forged = stream.release_with(A, TOP, TOP, &manifest);
+    let mut store = stream.app.open();
+    let thief = stream.take(&mut store, &forged).unwrap();
+    stream.renew(B);
+    // No app can go back from this one, also a clean one.
+    let manifest = stream.manifest(wide(SCHEMA + 1));
+    let migrating = stream.release_with(B, NEXT, NEXT, &manifest);
+    let refusal = stream.take(&mut store, &migrating);
+    assert!(
+        matches!(refusal, Err(Error::Schema(_))),
+        "an unproven release must not count as a recovery: {refusal:?}"
+    );
+    assert_eq!(
+        stream.after_two_failures(store, thief),
+        ActiveRelease::Embedded
+    );
+    let mut store = stream.app.open();
+    assert!(stream.take(&mut store, &migrating).is_err());
+    // One that the embedded release can follow does not have to wait for the failures.
+    let recovery = stream.release(B, NEXT + 1);
+    let clean = tempfile::tempdir().unwrap();
+    for mut store in [store, stream.app.open_at(clean.path())] {
+        stream.take(&mut store, &recovery).unwrap();
     }
 }
 

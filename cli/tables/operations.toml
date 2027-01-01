@@ -2776,7 +2776,7 @@ side_effects = ["writes-files"]
 progress = "none"
 cancellation = "per-file"
 refusals = ["sign.refused"]
-output = '''{"type":"object","required":["bootstrap","root_version","release_files","next_sequence"],"properties":{"bootstrap":{"type":"string"},"root_version":{"type":"integer"},"release_files":{"type":"array","items":{"type":"string"}},"next_sequence":{"type":["integer","null"],"description":"The first sequence of a release under new release keys. Null if the keys stay or the root opens none above theirs."}},"additionalProperties":false}'''
+output = '''{"type":"object","required":["bootstrap","root_version","release_files","next_sequence"],"properties":{"bootstrap":{"type":"string"},"root_version":{"type":"integer"},"release_files":{"type":"array","items":{"type":"string"}},"next_sequence":{"type":["integer","null"],"description":"The first sequence of a release under new release keys. It assumes that the signing machine signed none above release/sequence in the keys folder. Null if the keys stay, if the root opens none above theirs, or if this folder signed no release."}},"additionalProperties":false}'''
 
 [[operation]]
 verb = "sign"

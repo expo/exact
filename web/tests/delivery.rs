@@ -683,7 +683,7 @@ const SEEDS: &[(&str, &[(&str, &str)], &str)] = &[
         "clock read before recovery verification",
         &[
             ("        const fresh = () => {\n          const activateNow = nowSec();\n", "        const fresh = () => {\n"),
-            ("        const result = { sequence: seq, manifest_sha256: manifestSha };\n", "        const activateNow = nowSec();\n        const result = { sequence: seq, manifest_sha256: manifestSha };\n"),
+            ("        const cached = blobStore ?", "        const activateNow = nowSec();\n        const cached = blobStore ?"),
         ],
         "expires while the recovery is verified",
     ),
@@ -760,31 +760,87 @@ const SEEDS: &[(&str, &[(&str, &str)], &str)] = &[
     (
         "recovery of another range",
         &[
-            ("    const sameRange = (rel) => rel && rangeOf(rel.sequence) === rangeOf(seq);\n", "    const sameRange = (rel) => rel;\n"),
-            ("    if (st.fallback && !(st.active && rangeOf(st.active.sequence) === rangeOf(st.fallback.sequence))) {\n", "    if (false) {\n"),
+            ("    const sameRange = (rel) => rangeOf(rel.sequence) === rangeOf(seq);\n", "    const sameRange = () => true;\n"),
+            ("    dropOlderRange(st);\n    return st;\n", "    return st;\n"),
         ],
         "a renewal after a stolen key",
     ),
     (
         "stored fallback of another range kept",
         &[
-            ("    if (st.fallback && !(st.active && rangeOf(st.active.sequence) === rangeOf(st.fallback.sequence))) {\n", "    if (false) {\n"),
+            ("    dropOlderRange(st);\n    return st;\n", "    return st;\n"),
         ],
         "a fallback of another range",
     ),
     (
         "range alone refuses the recovery release",
         &[
-            ("      if (older && readsBoth(older, current, schema.writes)) return null;\n", ""),
+            ("current, schema.writes))) return undefined;\n", "current, schema.writes))) {}\n"),
         ],
         "a recovery release starts without a fallback",
     ),
     (
         "launch refuses the recovery release without a fallback",
         &[
-            ("return !st.fallback || (await", "return (await"),
+            ("    if (st.active.alone) return true;\n", ""),
         ],
         "a recovery release starts without a fallback",
+    ),
+    (
+        "same bytes in a new range keep the old release",
+        &[
+            ("          current.active.sequence = seq;\n          dropOlderRange(current);\n", ""),
+        ],
+        "signed again under the next root are another release",
+    ),
+    (
+        "same bytes in a new range stay quarantined",
+        &[
+            ("return Boolean(held) && rangeOf(held.sequence) >= rangeOf(rel.sequence);", "return Boolean(held);"),
+        ],
+        "signed again under the next root are another release",
+    ),
+    (
+        "a quarantine without a sequence binds nothing",
+        &[
+            ("      if (typeof held === 'string') st.quarantined[sha] = { reason: held, sequence: st.targetsSeqFloor || 0 };\n", ""),
+        ],
+        "an older client quarantined",
+    ),
+    (
+        "dropped fallback not noted",
+        &[
+            ("  if (st.active) st.active.alone = true;\n", ""),
+        ],
+        "that have yet to migrate",
+    ),
+    (
+        "missing fallback allows a migration",
+        &[
+            ("    if (st.active.alone) return true;\n", "    if (!st.fallback) return true;\n"),
+        ],
+        "a release whose fallback is missing",
+    ),
+    (
+        "blobs of an older range checked",
+        &[
+            ("    const older = held.filter((rel) => !sameRange(rel));\n", "    const older = [];\n    for (const rel of held) if (!sameRange(rel) && (await releaseIntact(st, rel))) older.push(rel);\n"),
+        ],
+        "a lost blob of an older range",
+    ),
+    (
+        "unproven release counted as a recovery",
+        &[
+            ("[st.stable ? st.active : null, st.fallback].filter(Boolean)", "[st.active, st.fallback].filter(Boolean)"),
+        ],
+        "never became healthy",
+    ),
+    (
+        "failed recovery release locks out its fix",
+        &[
+            ("    if (st.active?.failed && !st.stable) return undefined;\n", ""),
+        ],
+        "gives way in its third launch",
     ),
     (
         "stored floor opens its range",

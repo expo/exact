@@ -6054,7 +6054,7 @@ Its result, when it passes:
       "type": "string"
     },
     "next_sequence": {
-      "description": "The first sequence of a release under new release keys. Null if the keys stay or the root opens none above theirs.",
+      "description": "The first sequence of a release under new release keys. It assumes that the signing machine signed none above release/sequence in the keys folder. Null if the keys stay, if the root opens none above theirs, or if this folder signed no release.",
       "type": [
         "integer",
         "null"

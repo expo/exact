@@ -609,6 +609,33 @@ fn a_stolen_release_key_leaves_numbers_for_the_root_after_it() {
 }
 
 #[test]
+fn a_renewal_names_the_next_number_only_beside_the_last_one() {
+    for absent in [false, true] {
+        let mut stream = Stream::new(true);
+        if absent {
+            fs::remove_file(stream.dir().join("release/sequence")).unwrap();
+        }
+        let renewal = stream.renew(change("release"), NOW);
+        assert_eq!(renewal.above_old_keys, None, "absent: {absent}");
+    }
+}
+
+#[test]
+fn a_release_is_compared_with_the_published_one_to_see_if_it_starts_a_range() {
+    let mut stream = Stream::new(true);
+    stream.sign(0, NOW).unwrap();
+    stream.renew(change("release"), NOW);
+    let (release, held) = (stream.dir().join("release"), stream.record()[0].clone());
+    // The second follows a first that was signed and never published.
+    for _ in 0..2 {
+        let before = Some((1, held.as_str()));
+        let build = &stream.builds[0];
+        let signed = sign_manifest(&release, build, MANIFEST.into(), None, "r", NOW, before);
+        assert!(signed.unwrap().new_range);
+    }
+}
+
+#[test]
 fn an_app_goes_from_the_first_root_to_the_fifth_past_a_thief() {
     let mut stream = Stream::new(true);
     let forge = thief(&stream, &stream.sign(0, NOW).unwrap());

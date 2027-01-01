@@ -638,7 +638,7 @@ fn verify_release_parts(
         if sequence_range(targets_meta.sequence) > last {
             return Err(TrustError::SequenceRange {
                 seq: targets_meta.sequence,
-                end: range_start(last + 1).unwrap_or(u64::MAX),
+                end: range_start(last.saturating_add(1)).unwrap_or(u64::MAX),
             });
         }
     }

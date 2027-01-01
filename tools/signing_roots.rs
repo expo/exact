@@ -341,7 +341,8 @@ pub(crate) struct Renewal {
     /// Relative to the keys folder.
     pub release_files: Vec<PathBuf>,
     /// The first sequence that the replaced release keys cannot sign for an app, and whether
-    /// this root opens it. If not, only a new binary with that `targets_seq_floor` does.
+    /// this root opens it. If not, only a new binary with that `targets_seq_floor` does. None if
+    /// the keys stay, or if this folder signed nothing and so cannot tell.
     pub above_old_keys: Option<(u64, bool)>,
     /// The oldest root that a release can still lead to the newest one, when that is not the first.
     pub oldest: Option<u64>,
@@ -398,10 +399,11 @@ fn renew_with(
     roots = roots.holding(&app)?;
     let prior = roots.newest().clone();
     let version = prior.version.checked_add(1).ok_or("the newest root has the highest version there is, so no root can follow it. Make new keys with `exact keys` and ship a new binary with an origin of its own")?;
-    // The signing machine can have the only copy of the sequence file.
+    // The signing machine can have the only copy that counts.
     let signed = fs::read_to_string(release.join("sequence")).ok();
     let signed = signed.and_then(|text| text.parse().ok()).unwrap_or(0);
     let last = app.targets_seq_floor.max(signed);
+    let has_signed = signed > app.targets_seq_floor;
     let file = |stem: &str| format!("{stem}.{version}.pk8");
     let root_file = dir.join(file("root"));
     let targets_file = release.join(file("targets"));
@@ -501,10 +503,13 @@ fn renew_with(
     Ok(Renewal {
         version,
         release_files,
-        above_old_keys: change.release_keys.then(|| {
+        above_old_keys: if change.release_keys {
             let range = last_range(version, last.saturating_add(1 << 40));
-            (range_start(range).unwrap_or(u64::MAX), range == version)
-        }),
+            let next = (range_start(range).unwrap_or(u64::MAX), range == version);
+            (has_signed || !next.1).then_some(next)
+        } else {
+            None
+        },
         oldest: (first > 0).then(|| roots.0.roots()[first].1.version),
         forgotten,
     })

@@ -388,6 +388,72 @@ impl Feed {
     }
 }
 
+/// What the refusal tells the operator of a stream that is above the range of its root.
+#[test]
+fn a_stream_above_its_range_goes_on_once_the_binary_names_its_last_release() {
+    let feed = Feed::new();
+    let date = 20_270_101_120_000u64;
+    let floor = |floor: u64| {
+        let path = feed.dir.0.join("shipped.json");
+        let mut app: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        app["targets_seq_floor"] = floor.into();
+        std::fs::write(path, app.to_string()).unwrap();
+    };
+    let sign = |folder: &str| {
+        let digest = &feed.digest;
+        feed.run(&format!("sign {folder}/manifest.json --keys private/release --bootstrap shipped.json --sha256 {digest} --commit r"))
+    };
+    let take = |folder: &str| {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        exact_delivery::host::HostSession::launch_bootstrap_assets_json(
+            &std::fs::read(feed.dir.0.join("shipped.json")).unwrap(),
+            feed.dir.0.join("store"),
+            feed.dir.0.clone(),
+            b"{}",
+            exact_delivery::PriorTermination::Unknown,
+        )
+        .unwrap()
+        .stage_metadata_json(
+            &std::fs::read(feed.dir.0.join(folder).join("update.json")).unwrap(),
+            now.unwrap().as_secs(),
+        )
+        .unwrap()
+        .0
+        .sequence
+    };
+    floor(date - 1);
+    assert_eq!(sign("one").result["sequence"], date);
+    assert_eq!(take("one"), date);
+    floor(0);
+    let refused = sign("two");
+    assert!(
+        refused.findings[0]
+            .message
+            .contains(&format!("\"targets_seq_floor\": {date}")),
+        "{:?}",
+        refused.findings
+    );
+
+    floor(date);
+    assert_eq!(sign("two").result["sequence"], date + 1);
+    let staged = feed.stage("one", "two");
+    assert_eq!(staged.verdict, Verdict::Pass, "{:?}", staged.findings);
+    assert_eq!(take("two"), date + 1);
+}
+
+#[test]
+fn a_renewal_beside_no_signed_release_leaves_the_next_number_to_the_signer() {
+    let feed = Feed::new();
+    let out = feed.pass("keys renew private/delivery.json --keys private --new-release-keys");
+    assert!(out.result["next_sequence"].is_null(), "{}", out.result);
+    assert!(
+        out.text.contains("chooses the next sequence") && !out.text.contains("takes sequence"),
+        "{}",
+        out.text
+    );
+}
+
 #[test]
 fn staging_refuses_a_chain_that_installed_apps_refuse_or_cannot_follow() {
     let feed = Feed::new();
@@ -599,7 +665,7 @@ fn missed_transfer(option: &str) {
         let folder = format!("out{seq}");
         std::fs::create_dir(dir.0.join(&folder)).unwrap();
         copy("next/manifest.json", &format!("{folder}/manifest.json"));
-        run(&format!("sign {folder}/manifest.json --keys signer --bootstrap shipped.json --sha256 {digest} --sequence {seq} --commit r{seq}"))
+        run(&format!("sign {folder}/manifest.json --keys signer --bootstrap shipped.json --sha256 {digest} --commit r{seq}"))
     };
     for seq in 1..=2 {
         let renewal = run(&format!(
@@ -618,7 +684,7 @@ fn missed_transfer(option: &str) {
                 && message.contains("roots.json")
                 && message.contains("--keys")
                 && message.contains("private release keys")
-                && message.contains("higher sequence")
+                && message.contains("without --sequence")
                 && message.contains("new output folder"),
             "{message}"
         );
@@ -634,7 +700,17 @@ fn missed_transfer(option: &str) {
             }
         }
     }
-    assert!(sign(3).findings.is_empty());
+    // New release keys start a range, which has a warning of its own.
+    let out = sign(3);
+    let warnings: Vec<_> = out.findings.iter().map(|f| &f.message).collect();
+    match warnings[..] {
+        [] => assert_eq!(option, ""),
+        [warning] => assert!(
+            !option.is_empty() && warning.contains("starts a new range"),
+            "{warning}"
+        ),
+        _ => panic!("{warnings:?}"),
+    }
 }
 
 #[test]
