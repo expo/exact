@@ -237,6 +237,7 @@ pub fn run(request: &Request) -> Outcome {
         print_keybar(phone.is_some());
     }
 
+    let mut missing = None;
     let wait = watch::input(&app, interactive, macos.data_dir.as_deref());
     loop {
         let mut manual = false;
@@ -310,6 +311,13 @@ pub fn run(request: &Request) -> Outcome {
 
         if manual || input.scan_due(last_poll, interval) {
             last_poll = Instant::now();
+            if exact_session::folder_gone(&app, &mut missing, last_poll) {
+                eprintln!("exact dev: the app folder has been missing for a minute");
+                break;
+            }
+            if missing.is_some() {
+                continue;
+            }
             let mut scan = last_poll;
             if let Some(server) = &mut server {
                 server.collect_ios(&mut inputs);

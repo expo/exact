@@ -299,3 +299,60 @@ fn a_client_that_aborts_its_accepted_close_releases_the_wait() {
     let stdout = resident.finish(EXIT_BOUND).expect("aborted close must end");
     check_work(1, &stdout, "close wait Err(Disconnected) 250ms", 0);
 }
+
+#[test]
+fn resident_closes_only_after_a_folder_stays_missing() {
+    for remove_app in [true, false] {
+        let root = tempfile::tempdir().unwrap();
+        let app = root.path().join("app");
+        let tree = root.path().join("tree");
+        let dir = tree.join("session");
+        let away = root.path().join("away");
+        std::fs::create_dir(&app).unwrap();
+        std::fs::write(
+            app.join("app.contract"),
+            "component Hello:\n  view:\n    text \"Hello\"\n",
+        )
+        .unwrap();
+        let Started::New(handle) =
+            start_app(&dir, &app, Hosts::default(), built_carrier()).unwrap()
+        else {
+            panic!("fresh session");
+        };
+        let socket = socket(&dir);
+        let client = client::Client::connect(&dir).unwrap();
+        let start = Instant::now();
+        let check = |seconds| {
+            handle
+                .inbox
+                .send(Msg::CheckFolders(start + Duration::from_secs(seconds)))
+                .unwrap();
+        };
+        let folder = if remove_app { &app } else { &tree };
+        std::fs::rename(folder, &away).unwrap();
+        check(10);
+        client.call(Op::Handles).unwrap();
+        std::fs::rename(&away, folder).unwrap();
+        check(60);
+        client.call(Op::Handles).unwrap();
+        std::fs::remove_dir_all(folder).unwrap();
+        check(70);
+        check(129);
+        client.call(Op::Handles).unwrap();
+
+        let (tell, answer) = mpsc::channel();
+        let wait = Op::Wait {
+            host: None,
+            until: api::Until::Presented(Some(1000000)),
+            within_ms: 120000,
+        };
+        handle.inbox.send(Msg::Call(1, Ok(wait), tell)).unwrap();
+        check(130);
+        let refusal = answer.recv_timeout(WATCHDOG).unwrap().result.unwrap_err();
+        assert_eq!(refusal.code, Code::Closed);
+        assert!(refusal.message.contains("folder"));
+        handle.join();
+        assert!(!socket.exists());
+        assert!(!dir.exists());
+    }
+}

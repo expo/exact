@@ -268,12 +268,21 @@ pub(super) fn develop<P: Product>(
         builds: 1,
         refused: None,
     };
+    let mut missing = None;
     let idle = watch::idle(root);
     loop {
         idle(Duration::from_millis(180));
-        let build = |_: &mut Child| build();
-        let open = |next: &P, _: &mut Child| next.launch(root);
-        let status = shown.follow(host, &mut inputs, build, open, |line| eprintln!("{line}"))?;
+        let status = if exact_session::folder_gone(root, &mut missing, Instant::now()) {
+            Some(close(&mut shown.child, LIMIT)?.ok_or_else(|| {
+                format!("{host} window did not close after the app folder disappeared")
+            })?)
+        } else if missing.is_some() {
+            shown.child.try_wait().map_err(|e| e.to_string())?
+        } else {
+            let build = |_: &mut Child| build();
+            let open = |next: &P, _: &mut Child| next.launch(root);
+            shown.follow(host, &mut inputs, build, open, |line| eprintln!("{line}"))?
+        };
         if let Some(status) = status {
             return if status.success() {
                 Ok(shown.builds)

@@ -48,13 +48,35 @@ pub(super) fn serve(mut begun: Begun, mut local: Option<Live>, demand: Option<&D
         checkpoint,
         result,
     };
+    let (mut app_missing, mut dir_missing) = (None, None);
+    let mut gone = |now| {
+        begun
+            .app
+            .as_ref()
+            .is_some_and(|app| folder_gone(app, &mut app_missing, now))
+            || folder_gone(&begun.dir, &mut dir_missing, now)
+    };
+    #[cfg(unix)]
+    let mut check_at = begun.ending.as_ref().map(|_| Instant::now());
+    #[cfg(not(unix))]
+    let mut check_at: Option<Instant> = None;
+    let mut removed = false;
     loop {
+        let now = Instant::now();
+        if check_at.is_some_and(|at| now >= at) {
+            if gone(now) {
+                removed = true;
+                break;
+            }
+            check_at = Some(now + Duration::from_secs(10));
+        }
         let waits = !waiting.is_empty() || !held.is_empty();
         let quiet_at = (local.as_ref().filter(|_| waits)).and_then(|s| s.next_quiet());
         let soonest = (waiting.iter().map(|w| w.next))
             .chain(held.iter().map(|h| h.by))
             .chain(quiet_at)
             .chain(handles.deadline())
+            .chain(check_at)
             .min();
         let before = (turns(&local), hosts.sent);
         let mut response = None;
@@ -121,6 +143,13 @@ pub(super) fn serve(mut begun: Begun, mut local: Option<Live>, demand: Option<&D
         };
         let withheld = |op: &Op| handles.blocked(op).or_else(|| hosts.withheld(op));
         match msg {
+            #[cfg(test)]
+            Ok(Msg::CheckFolders(now)) => {
+                if gone(now) {
+                    removed = true;
+                    break;
+                }
+            }
             Ok(Msg::Opened(handle, task, verdict, finished)) => {
                 hosts.adopt(*task);
                 handles.finish(&handle, verdict, finished)
@@ -422,6 +451,15 @@ pub(super) fn serve(mut begun: Begun, mut local: Option<Live>, demand: Option<&D
             observed = current;
         }
     }
+    if removed {
+        let why = "The app or session folder has been missing for a minute. Restore the app and run exact open again.";
+        for w in waiting.drain(..) {
+            let _ = w.tell.send(refused(w.seq, Code::Closed, why));
+        }
+        for h in held.drain(..) {
+            let _ = h.tell.send(refused(h.seq, Code::Closed, why));
+        }
+    }
     handles.join();
     for msg in inbox.try_iter() {
         match msg {
@@ -468,8 +506,10 @@ pub(super) fn serve(mut begun: Begun, mut local: Option<Live>, demand: Option<&D
     let checkpoint = local.map(|s| s.checkpoint()).unwrap_or_default();
     #[cfg(unix)]
     drop(begun.ending);
-    if let Some(close) = closing {
+    if removed || closing.is_some() {
         let _ = std::fs::remove_dir(&begun.dir);
+    }
+    if let Some(close) = closing {
         let reply = reply(checkpoint, close.seq, Ok(result));
         close.answer(reply);
     }
