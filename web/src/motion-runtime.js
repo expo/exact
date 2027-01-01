@@ -569,6 +569,7 @@ export async function engine({
             // A swipe begins with the authored place that its knee counts from.
             if (rule && ev.kind === 'began') {
               rule.origin = ev.committedTarget[0];
+              /*kneeRange{*/if (targetEl) targetEl.$range = rule;/*}else{*//*}kneeRange*/
               /*haptic{*/rule.zones = null;
               /*}else{*//*}haptic*/
             }
@@ -1087,6 +1088,7 @@ export async function mountMotion(root, options = {}) {
       el.$followed = null;
       if (!name.startsWith('--')) continue;
       drag.at = '--exact-at' + name;
+      /*kneeRange{*/drag.knee = '--exact-knee' + name;/*}else{*//*}kneeRange*/
       // The compositor could show a spring ahead of its followers, so a frame callback seeks it.
       el.$followed = spring => {
         spring.pause();
@@ -1100,7 +1102,10 @@ export async function mountMotion(root, options = {}) {
     }
     for (const [el, {sources}] of scopes) for (const [name, from] of sources) {
       if (from.length === 1) drags.get(from[0]).targets.push(el);
-      else el.style.setProperty('--exact-at' + name, 'initial');
+      else {
+        el.style.setProperty('--exact-at' + name, 'initial');
+        /*kneeRange{*/el.style.setProperty('--exact-knee' + name, 'initial');/*}else{*//*}kneeRange*/
+      }
     }
     for (const el of drags.keys()) follow(el);
   }
@@ -1123,7 +1128,9 @@ export async function mountMotion(root, options = {}) {
     for (const [, sign, n, unit] of part.matchAll(/([+-]?)\s*([\d.]+(?:e[+-]?\d+)?)(px|%)/g)) {
       at += Number(sign + n) * (unit === '%' ? (x ? el.offsetWidth : el.offsetHeight) / 100 : 1);
     }
-    for (const {style} of drag.targets) {
+    /*kneeRange{*/const rule = el.$range, percent = rule ? (at - rule.origin) * 100 / rule.knee : 0;
+    /*}else{*//*}kneeRange*/for (const {style} of drag.targets) {
+      /*kneeRange{*/if (style.getPropertyValue(drag.knee) !== String(percent)) style.setProperty(drag.knee, percent);/*}else{*//*}kneeRange*/
       if (style.getPropertyValue(drag.at) !== String(at)) style.setProperty(drag.at, at);
     }
     // Only a spring or a transition moves the element without a write to its style.

@@ -35,6 +35,25 @@ impl GestureRuntime {
         Ok(())
     }
 
+    /// Signed distance from the authored rest, in percent of the release threshold.
+    pub fn swipe_percent(&self, node: u64, x: f64) -> Option<f64> {
+        for pid in super::programs_on(&self.by_gesture, node) {
+            if let Some(RegisteredProgram::Single {
+                program:
+                    SingleProgram {
+                        release: ReleaseRule::CommitThreshold { threshold, .. },
+                        ..
+                    },
+                origin,
+                ..
+            }) = self.programs.get(pid)
+            {
+                return Some((x - origin) * 100. / threshold);
+            }
+        }
+        None
+    }
+
     /// Give the layout width of `node`, before a contact begins on it. A knee in percent keeps
     /// the distance of that width while a contact belongs to its recognizer.
     pub fn measure(&mut self, node: u64, width: f64) {

@@ -556,7 +556,9 @@ pub(super) fn timeline(
             let (values, mut mask) = offsets(ends.map(|edge| edge.offset));
             for (i, edge) in ends.iter().enumerate() {
                 let code = match edge.name.unwrap_or(Cover) {
-                    Cover => view_range::COVER,
+                    // On a drag only the knee admits percentages. The two
+                    // percentage bits carry that distinction through the scene.
+                    Cover | Knee => view_range::COVER,
                     Contain => view_range::CONTAIN,
                     Entry => view_range::ENTRY,
                     Exit => view_range::EXIT,

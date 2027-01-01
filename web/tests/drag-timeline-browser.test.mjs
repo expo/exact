@@ -33,12 +33,14 @@ component App:
       text result testId="result"
       column timeline-scope="--grade":
         if shown:
-          box testId="card" width=300 height=100 gesture="swipe(both, knee=64)" swiperight=good -exact-drag-timeline="--grade x":
+          box testId="card" width=400 height=100 gesture="swipe(both, knee=25%)" swiperight=good -exact-drag-timeline="--grade x":
             box testId="right" class=Mark animation-range="0px 64px":
               box testId="own" width=10 height=10 animation="dim 1s linear both"
             box testId="late" class=Mark animation="fade 1s linear 1s both" animation-range="0px 64px"
+            box testId="full" class=Mark animation-range="knee 0% knee 100%"
+            box testId="fifth" class=Mark animation-range="knee 0% knee 20%"
             box testId="step" class=Mark animation-range="10px 10px"
-        box testId="left" class=Mark opacity=0.75 animation-range="0px -64px"
+        box testId="left" class=Mark opacity=0.75 animation-range="knee 0% knee -100%"
       box testId="apart" class=Mark opacity=0.75 animation-range="0px 64px"
       box testId="sheet" width=300 height=100 translate=\`0px \${open}px\` gesture="detents(translate, 0, 100)" detentrelease=settle -exact-drag-timeline="--sheet":
         box testId="behind" width=20 height=20 animation="fade 1s linear both" animation-timeline="--sheet" animation-range="0px 100px"
@@ -88,7 +90,9 @@ for (const engine of ['chromium', 'firefox', 'webkit']) for (const mode of ['rel
           const at = await inOneFrame('card', 'right');
           expect(Math.abs(at.x)).toBeGreaterThan(5);
           near(at.opacity, portion(at.x / 64));
-          near(await look('left'), portion(-at.x / 64));
+          near(await look('left'), portion(-at.x / 100));
+          near(await look('full'), portion(at.x / 100));
+          near(await look('fifth'), portion(at.x / 20));
           near(await look('late'), portion(at.x / 32 - 1));
           expect(await look('step')).toBe(at.x < 10 ? 0 : 1);
           expect(await look('own')).toBe(0.5);
@@ -98,6 +102,22 @@ for (const engine of ['chromium', 'firefox', 'webkit']) for (const mode of ['rel
         await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-testid=left]')).opacity === '0');
         expect(await page.getByTestId('result').textContent()).toBe('none');
       }
+
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + 20, y);
+      for (const moved of [10, 50, 100, 80]) {
+        await page.mouse.move(x + 20 + moved, y);
+        const at = await inOneFrame('card', 'full');
+        near(at.x, moved);
+        near(at.opacity, moved / 100);
+        near(await look('fifth'), portion(moved / 20));
+      }
+      await page.getByTestId('card').evaluate(el => el.style.width = '300px');
+      near((await inOneFrame('card', 'full')).opacity, 0.8);
+      await page.mouse.up();
+      near((await inOneFrame('card', 'full')).opacity, 0);
+      expect(await page.getByTestId('result').textContent()).toBe('none');
 
       // The release spring moves the sheet and what follows it in the same frames.
       await page.emulateMedia({reducedMotion: 'no-preference'});
@@ -138,10 +158,12 @@ for (const engine of ['chromium', 'firefox', 'webkit']) for (const mode of ['rel
       await ready('card');
       expect(await look('left')).toBe(0);
 
+      await page.getByTestId('card').evaluate(el => el.style.width = '300px');
       await page.mouse.move(x, y);
       await page.mouse.down();
       await page.mouse.move(x + 20, y);
-      await page.mouse.move(x + 110, y);
+      await page.mouse.move(x + 95, y);
+      near((await inOneFrame('card', 'full')).opacity, 1);
       await page.mouse.up();
       await page.waitForFunction(() => document.querySelector('[data-testid=result]').textContent === 'Good');
       expect(errors).toEqual([]);

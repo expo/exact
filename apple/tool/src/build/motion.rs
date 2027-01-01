@@ -127,6 +127,9 @@ extension MotionHost {
         hooks.scroll_timelines && !hooks.gestures => [
             "@inline(__always) func gestureDragOffset(_: SessionView, _: UInt32) -> CGPoint { .zero }\n"
         ];
+        hooks.scroll_timelines && !hooks.drag_timelines => [
+            "@inline(__always) func swipePercent(_: SessionView, _: UInt32, _: Double) -> Double { 0 }\n"
+        ];
         hooks.gestures && !hooks.drag_timelines => [
             "@inline(__always) func followDragTimeline(_: SessionView?, _: UInt64, _: CGPoint) {}\n"
         ];
