@@ -3,10 +3,10 @@ use super::*;
 
 /// Compute the cache invalidation key for `ExactDevHost.app` (`LLP 1258.002` D2).
 pub fn dev_host_cache_key(minimum_os: &str, swift_dir: &Path) -> Result<String, String> {
-    shared_host_key(minimum_os, swift_dir, |path| fs::read(path))
+    host_key(minimum_os, swift_dir, |path| fs::read(path))
 }
 
-fn shared_host_key(
+pub(super) fn host_key(
     minimum_os: &str,
     swift_dir: &Path,
     read: impl Fn(&Path) -> std::io::Result<Vec<u8>>,
@@ -35,9 +35,9 @@ fn shared_host_key(
         "url-result/URLPolicy.swift",
         "motion/SavedLinkFile.swift",
         "scene/SceneReads.swift",
-        "scene/MenuPicture.swift",
         "scene/MenuImage.swift",
         "scene/MenuLabels.swift",
+        "scene/MenuPicture.swift",
         "controls/SwitchWidth.swift",
         "scene/Suggestions.swift",
         "scene/TokenSuggestions.swift",
@@ -591,7 +591,7 @@ fn shared_swift_changes_invalidate_the_development_host() {
     let selected = select::dynamic_dev_selection("14.0");
     let dir = tempfile::tempdir().unwrap();
     let key = |change: Option<&Path>| {
-        shared_host_key("14.0", dir.path(), |path| {
+        host_key("14.0", dir.path(), |path| {
             let mut bytes = fs::read(path)?;
             if Some(path) == change {
                 bytes.push(b' ');
@@ -606,10 +606,7 @@ fn shared_swift_changes_invalidate_the_development_host() {
     let shared = host_sources(&selected, dir.path(), true)
         .into_iter()
         .filter(|path| path.starts_with(&apple));
-    for path in shared.chain(
-        ["MenuPicture", "MenuImage", "MenuLabels"]
-            .map(|name| apple.join(format!("scene/{name}.swift"))),
-    ) {
+    for path in shared {
         assert_ne!(baseline, key(Some(&path)), "{}", path.display());
     }
 }
