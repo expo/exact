@@ -531,7 +531,7 @@ no entries. If no modules qualify, the table is empty.
 | `web.input-invalid` (local image) | An `image` element’s local `assets/` URL in the initial HTML must reach a published asset, directly or through a redirect. [Choose among complete literal paths](ELEMENTS-AND-STYLES.md#text-dates-images-and-lists) so the publisher can include every file. |
 | `web.input-invalid` (image alternative) | Describe the image with `alt` or `aria-label`. Both can read state. Whitespace alone does not count. To use a caption, set `aria-labelledby` to its fixed `id`. The caption text can change. For decoration, use `alt=""` or `aria-hidden=true`. An image in a named control needs none, unless it has a `role`, `tabindex`, `title` or `aria-hidden` (other than `aria-hidden=true`) of its own. An empty `alt` or `aria-label` conflicts with `role="img"`, `aria-hidden=false` or `tabindex`. |
 | `web.input-invalid` (unnamed dialog) | Give each `dialog` element and each element with a literal `dialog` or `alertdialog` role a nonblank `aria-labelledby`, `aria-label` or `title`. You can bind `aria-label` or `title` to state. To use a heading, reference its fixed `id` with `aria-labelledby`. A `dialog role="alertdialog"` with just `text "Discard changes?"` followed by `button "Cancel"` takes its name from the literal title. A blank `aria-label`, a `gap` on the dialog, a margin or size on one of its rows, or a message after the button disables that fallback. |
-| `web.app-code` | Fix the app's [compiled app code](../docs/site/pages/compiled-app-code.md) file as the message says. The web runs every compiled language. An app can combine multiple compiled files beside `app.ts` with at most one large-runtime language (`app.kt` or `app.aln`). Each file must compile when the Contract uses one of its sources, and each source or direct function belongs to one file. |
+| `web.app-code` | Fix the app's [compiled app code](../docs/site/pages/compiled-app-code.md) file as the message says. The web runs every compiled language. An app can combine multiple compiled files beside `app.ts`. Each file must compile when the Contract uses one of its sources, and each source or direct function belongs to one file. |
 | `web.url-continuity` | Restore the removed page, or declare `redirect "<url>" -> <route>` for it in `routes`. A build with `--previous DIRECTORY` refuses a `pages=` URL the earlier build published unless this build publishes it, a literal route matches it or a declared redirect covers it. |
 | `web.environment`: inputs | Supply an existing readable app, manifest and source inputs. |
 | `web.environment`: output | Move or delete the existing output, or choose a new destination; restore parent-directory write access or disk space for staging, artifact writes and publication. Correct a system clock before the Unix epoch. |
@@ -800,20 +800,28 @@ integrity, and the browser refuses a changed file.
 views. A save that changes only views with files of their own, none of which the
 open page has loaded, leaves the page alone: state, typed text and scroll
 position stay, and the next visit draws the saved view. For example, with
-`/scores` open, this edit to another page whose view has its own file keeps what
-you are doing:
+`/scores` open, you can add the marked line to the help page before it and keep
+what you are doing, if each view has a file of its own:
 
 ```text
 if page == "help":
   column:
-    text "Press Bump to count"   # edit this line, or add one below it
+    text "Press Bump to count"
+    text "Press Reset to start again" padding=4   # the new line
+if page == "scores":
+  column:
+    text `Score ${score}`
 ```
 
 The page reloads after a change to a view it has loaded, or to anything in the
-first script, such as state, an action, the navigation around the views or a view
-too small for a file of its own.
-An added element can also change a loaded view that comes later in the source,
-because elements are numbered in source order. An app whose views were too small
+first script, such as state, an action, the navigation around the views, a view
+too small for a file of its own or one in the `else` of a test for a route. To
+give that view a file, name its route in an `if` or `elif`. The page also reloads
+if the edited view is the first to use something that the first script must bring,
+such as the first text field of the app. Elements are numbered through the whole
+app, and each view has free numbers for new ones. An edit that uses up the free
+numbers of a view gives it more and renumbers the views after it in the source, so
+a page that has loaded one of them reloads once. An app whose views were too small
 to split when `exact dev` started keeps one script until you restart it.
 
 In the output of `exact --static-web build APP --out dist --json`,
@@ -911,6 +919,17 @@ path and query, `Limits` and a fetch function to `request::render_compiled` for 
 For a page with buttons, state or mutations, call `request::render_interactive` with the same arguments. It
 returns the page with its scripts and the answers. The browser keeps the elements on screen and
 fetches none of those answers again until a `refresh`.
+
+For a resource with `origin serving`, call `request::prepare_at(app, "https://shop.example")`
+instead. A source at `/api/item` then gives the callback `https://shop.example/api/item`.
+For public app sources use `request::prepare_public_at(app, &["lookup"], "https://shop.example")`.
+Without an origin, preparation names the source that needs one.
+
+Read the public origin from deployment configuration. Use HTTPS with an optional port and no
+path, query, fragment or credentials. Loopback also accepts HTTP. Never use `Host` or
+`X-Forwarded-Host`. A visitor who controls either header could direct the server's GET to
+another destination. Keep the GET anonymous even on the serving origin. In `exact dev web`
+the browser resolves the path against the page's own origin.
 
 - The function receives a single `Get` and returns an `Upstream` with status, headers and a readable body. Send only the supplied headers. Disable redirects and cookies. Apply `Get::deadline` to connection setup and each read. Independent GETs can run concurrently. A fetch timeout gives the page a failure with code `timeout`. The server returns 504 if the whole render runs out of time.
 - For `Some(answer)`, send `answer.status`, `answer.headers()` and `answer.html`. Keep `answer.refusal` and `answer.failures` in server logs. For `None`, use the published route, including the shell for a guard that needs browser state.
