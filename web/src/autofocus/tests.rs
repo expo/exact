@@ -31,6 +31,69 @@ fn only_a_page_that_can_mount_an_autofocus_element_brings_the_script() {
 }
 
 #[test]
+fn only_an_open_command_for_a_page_with_dialog_autofocus_needs_the_helper() {
+    for mounted in [false, true] {
+        let manifest = format!(
+            r#"{{"app":{{"id":"dev.exact.test","name":"Test"}},"web_mounted_references":{mounted}}}"#
+        );
+        for (command, autofocus) in [("close", true), ("showModal", false), ("showModal", true)] {
+            let source = format!(
+                r#"component App:
+  action act:
+    {command}("panel")
+  action dismiss:
+    close("panel")
+  view:
+    column:
+      button "Act" press=act
+      dialog id="panel" aria-label="Panel" autofocus={autofocus}:
+        button "Dismiss" press=dismiss
+"#
+            );
+            let (dir, result) = crate::tests::build_app(&manifest, &source, false);
+            assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+            let page = std::fs::read_to_string(dir.path().join("out/index.html")).unwrap();
+            assert_eq!(
+                page.contains("function showFocusedDialog("),
+                command == "showModal" && autofocus,
+                "{command}, mounted={mounted}, autofocus={autofocus}"
+            );
+        }
+    }
+}
+
+#[test]
+fn only_an_invoker_that_can_open_a_dialog_with_its_own_autofocus_needs_script() {
+    let build = |command, target, panel, field| {
+        crate::expr_tests::build(&format!(
+            r#"component App:
+  view:
+    column:
+      button "Open" commandfor="{target}" command="{command}"
+      dialog id="panel" aria-label="Panel"{panel}:
+        button "Close" commandfor="panel" command="close"
+        input aria-label="Name"{field}
+      dialog id="other" aria-label="Other":
+        button "Done" commandfor="other" command="close"
+"#
+        ))
+        .unwrap()
+    };
+    let focus = " autofocus=true";
+    let plain = build("show-modal", "panel", "", "");
+    assert_eq!(plain, build("show-modal", "panel", " autofocus=false", ""));
+    for page in [
+        plain,
+        build("show-modal", "panel", "", focus),
+        build("close", "panel", focus, ""),
+        build("show-modal", "other", focus, ""),
+    ] {
+        assert!(!page.contains("<script"), "{page}");
+    }
+    assert!(build("show-modal", "panel", focus, "").contains("<script"));
+}
+
+#[test]
 fn an_embedded_module_stops_watching_when_it_ends() {
     let (_dir, mut request) = crate::regressions_tests::fixture(&editor(FIELD));
     request.development = false;

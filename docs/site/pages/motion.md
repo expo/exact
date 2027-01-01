@@ -399,7 +399,7 @@ component Save:
       text "Saving" animation=(saving ? "breathe 1.6s ease-in-out infinite" : "none")
 ```
 
-You can also choose between blocks, in a `derive` or in the argument of a function. Each name in the choice needs its own `keyframes`, or is `none`.
+You can also choose between blocks, in a `derive` or in the argument of a function. Each name in the choice needs its own `keyframes`, or is `none`. You can choose the duration separately or read it from state, even when you use the result in a template.
 
 ```contract
 keyframes breathe:
@@ -407,22 +407,26 @@ keyframes breathe:
 keyframes nudge:
   50% translate="6px 0"
 
-fn looped(name: string) -> string = `${name} 1.6s ease-in-out infinite`
+fn timed(name: string, duration: string) -> string = `${name} ${duration}`
 
 component Status:
   state late = false
-  derive motion = looped(late ? "nudge" : "breathe")
+  state fast = false
+  derive motion = timed(late ? "nudge" : "breathe", fast ? "800ms" : "1.6s")
+  action speed:
+    fast = !fast
   action toggle:
     late = !late
   view:
     column padding=16 gap=12:
       button "Change" press=toggle
-      text (late ? "Running late" : "Saving") animation=motion
+      button "Change speed" press=speed
+      text (late ? "Running late" : "Saving") animation=`${motion} ease-in-out infinite`
 ```
 
 `exact check` refuses such a choice when it contains a name without `keyframes` (`lower-animation-name`). A name from state or data is read while the app runs, and one without `keyframes` plays nothing. In a longhand, write each choice as CSS does: `animation-direction=(back ? "reverse" : "normal")`, and a time with its unit.
 
-To fade a box to its platform colour, put the colour name on the box and leave the last stop out. A keyframe takes a CSS colour or a `light-dark()` pair. On macOS the animation changes the box’s fill. Choose text that contrasts with the fill in both appearances throughout the animation.
+To fade a box to its platform colour, put the colour name on the box and leave the last stop out. A keyframe takes a CSS colour or a `light-dark()` pair. On macOS, animate the fill with `background-color`. Keep `color` on the text itself. If a stop sets `color`, `exact check macos` points to each `animation` or `-exact-exit-animation` that can play it. Choose text that contrasts with the fill in both appearances throughout the animation.
 
 ```contract
 keyframes settle:

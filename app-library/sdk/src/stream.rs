@@ -731,7 +731,8 @@ impl<T: StreamPayload, Mode> Future for SendFuture<'_, T, Mode> {
                         g.waiters.remove(&id);
                     }
                     g.credits -= 1;
-                    g.queue.push_back(this.value.take().expect("polled after ready"));
+                    g.queue
+                        .push_back(this.value.take().expect("polled after ready"));
                     let was = g.notified;
                     g.notified = true;
                     !was

@@ -73,13 +73,13 @@ impl Provider {
         let image = fs::read(source).map_err(|e| e.to_string())?;
         #[cfg(windows)]
         {
+            use std::{io::Write, os::windows::fs::OpenOptionsExt};
             use windows_sys::Win32::{
                 Foundation::GENERIC_WRITE,
                 Storage::FileSystem::{
                     DELETE, FILE_FLAG_DELETE_ON_CLOSE, FILE_SHARE_DELETE, FILE_SHARE_READ,
                 },
             };
-            use std::{io::Write, os::windows::fs::OpenOptionsExt};
             let mut still = fs::OpenOptions::new()
                 .create_new(true)
                 .access_mode(GENERIC_WRITE | DELETE)

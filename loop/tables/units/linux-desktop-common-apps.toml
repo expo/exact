@@ -49,6 +49,7 @@ paths = [
   "apps/tier2-text",
   "apps/vector-swarm",
   "apps/web-fixture/data",
+  "game/trials/linux/preview",
   "layout/corpus/data/flow-square.ttf",
   "modules/schema/src/local/install/global-pointer/example.contract",
   "modules/schema/src/local/install/process/build.contract",

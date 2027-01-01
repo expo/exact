@@ -409,8 +409,15 @@ address. If a reverse proxy serves the preview at another address, set
 EXACT_DEV_PUBLIC_URL=https://preview.example.com/ exact dev web --port 8765
 ```
 
-The variable changes only the address that the command prints and opens. It
-takes an `http` or `https` URL. A blank value keeps the default, and the server
+`EXACT_DEV_PUBLIC_URL` sets the address the command prints and opens. When
+previews use a separate port, it also lets that URL's origin frame them.
+The command prints the full list of editor origins when the preview port
+opens. It includes `localhost` and `127.0.0.1` on the editor port. With
+`--lan` it also includes this computer's private and link-local IPv4
+addresses on that port. Restart the command if an address changes.
+Rewriting `Host` at the proxy leaves the list unchanged.
+
+Use an `http` or `https` URL. A blank value keeps the default. The server
 refuses to start with any other value.
 
 Without `--lan`, the server still listens only on loopback. Run the proxy on
@@ -428,7 +435,7 @@ the same computer and configure it for the server's request checks:
 - Serve the preview at the root of the host. Pages ask `/__exact_dev/version`
   when to reload.
 
-An app with [`web_previews.paths`](INTERACTIONS.md#preview-your-own-pages-at-several-sizes)
+An app that uses [`web_previews.paths`](INTERACTIONS.md#preview-your-own-pages-at-several-sizes)
 has a second port, the next free one after `--port`. Forward another public
 origin to it by the same rules, and set `EXACT_DEV_PREVIEW_URL` to that origin:
 
@@ -437,9 +444,13 @@ EXACT_DEV_PUBLIC_URL=https://preview.example.com/ \
 EXACT_DEV_PREVIEW_URL=https://stories.example.com/ exact dev web --port 8765
 ```
 
-Give the two origins the same parent domain, as here. This port also accepts a
-frame whose `Sec-Fetch-Site` is `same-site`, but answers 403 if it is
-`cross-site`.
+Give the two origins the same parent domain, as here. Use hostnames without
+underscores so the browser can match both origins in the Content Security
+Policy. If a save adds the first such preview and either hostname is invalid,
+the server reports the error and keeps serving the previous build.
+
+The preview port also accepts a frame whose `Sec-Fetch-Site` is `same-site`,
+but answers 403 if it is `cross-site`.
 
 ### Open without a connection
 
@@ -800,20 +811,28 @@ integrity, and the browser refuses a changed file.
 views. A save that changes only views with files of their own, none of which the
 open page has loaded, leaves the page alone: state, typed text and scroll
 position stay, and the next visit draws the saved view. For example, with
-`/scores` open, this edit to another page whose view has its own file keeps what
-you are doing:
+`/scores` open, you can add the marked line to the help page before it and keep
+what you are doing, if each view has a file of its own:
 
 ```text
 if page == "help":
   column:
-    text "Press Bump to count"   # edit this line, or add one below it
+    text "Press Bump to count"
+    text "Press Reset to start again" padding=4   # the new line
+if page == "scores":
+  column:
+    text `Score ${score}`
 ```
 
 The page reloads after a change to a view it has loaded, or to anything in the
-first script, such as state, an action, the navigation around the views or a view
-too small for a file of its own.
-An added element can also change a loaded view that comes later in the source,
-because elements are numbered in source order. An app whose views were too small
+first script, such as state, an action, the navigation around the views, a view
+too small for a file of its own or one in the `else` of a test for a route. To
+give that view a file, name its route in an `if` or `elif`. The page also reloads
+if the edited view is the first to use something that the first script must bring,
+such as the first text field of the app. Elements are numbered through the whole
+app, and each view has free numbers for new ones. An edit that uses up the free
+numbers of a view gives it more and renumbers the views after it in the source, so
+a page that has loaded one of them reloads once. An app whose views were too small
 to split when `exact dev` started keeps one script until you restart it.
 
 In the output of `exact --static-web build APP --out dist --json`,
@@ -911,6 +930,23 @@ path and query, `Limits` and a fetch function to `request::render_compiled` for 
 For a page with buttons, state or mutations, call `request::render_interactive` with the same arguments. It
 returns the page with its scripts and the answers. The browser keeps the elements on screen and
 fetches none of those answers again until a `refresh`.
+
+For a resource with `origin serving`, call `request::prepare_at(app, "https://shop.example")`
+instead. A source at `/api/item` then gives the callback `https://shop.example/api/item`.
+For public app sources use `request::prepare_public_at(app, &["lookup"], "https://shop.example")`.
+Without an origin, preparation names the source that needs one.
+
+Read the public origin from deployment configuration. Use HTTPS with an optional port and no
+path, query, fragment or credentials. Loopback also accepts HTTP. Never use `Host` or
+`X-Forwarded-Host`. A visitor who controls either header could direct the server's GET to
+another destination. Keep the GET anonymous even on the serving origin. In `exact dev web`
+the browser resolves the path against the page's own origin.
+
+Run `exact check web` before starting the server. For `render=request`, it checks whether
+the request renderer can prepare the release page. You can run the check before choosing a
+deployment origin. Leave `activate` and `paint` at their defaults so the request renderer can
+send the settled page with its scripts. The browser runs commands such as
+`scrollBy` and `scrollIntoView` and delivers `resize` and `intersect` events after activation.
 
 - The function receives a single `Get` and returns an `Upstream` with status, headers and a readable body. Send only the supplied headers. Disable redirects and cookies. Apply `Get::deadline` to connection setup and each read. Independent GETs can run concurrently. A fetch timeout gives the page a failure with code `timeout`. The server returns 504 if the whole render runs out of time.
 - For `Some(answer)`, send `answer.status`, `answer.headers()` and `answer.html`. Keep `answer.refusal` and `answer.failures` in server logs. For `None`, use the published route, including the shell for a guard that needs browser state.
