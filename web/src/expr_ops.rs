@@ -1228,7 +1228,7 @@ pub(super) fn lower_ops(
                     if plan.pagination(row).is_none()
                         && !(op == Opcode::CurrentResource && plan.resource(row).each.is_empty())
                     {
-                        return Err("current(x) on the web cannot read a resource with `for`, or one that a route component declares. Compare a field of the answer with what was asked for".into());
+                        return Err("current(x) on the web cannot read a resource with `for`. Compare a field of the answer with what was asked for".into());
                     }
                     Some(if op == Opcode::FailureMoreResource {
                         printer::resource_failure(js)
