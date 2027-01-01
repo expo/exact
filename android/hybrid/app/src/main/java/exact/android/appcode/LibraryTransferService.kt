@@ -106,10 +106,10 @@ internal class LibraryTransferManager(
         @Volatile var future: Future<*>? = null
     }
 
-    private val lock = Any()
     private val refs = AtomicInteger(1)
     private val closed = AtomicBoolean(false)
     private val storeFile = File(storeDir, "exact-bg-transfers.json")
+    private val lock = lockOf(storeFile.absolutePath)
     private val records = LinkedHashMap<String, Record>()
     private val running = ConcurrentHashMap<String, RunningTask>()
     private var nextJobId: Int = TRANSFER_JOB_ID_BASE
@@ -160,6 +160,7 @@ internal class LibraryTransferManager(
         }
         val now = System.currentTimeMillis()
         val rec: Record
+        val task = RunningTask(parsed.id)
         synchronized(lock) {
             if (closed.get()) {
                 return encodeResult(false, "transfer manager is closed")
@@ -196,12 +197,13 @@ internal class LibraryTransferManager(
                 partFileFor(parsed.id, parsed.filePath).delete()
             }
             records[parsed.id] = rec
+            running[parsed.id] = task
             pruneTerminalLocked(now)
             persistLocked()
         }
         // The scheduler can hold a job back for minutes, so the transfer starts here at once. The job
         // waits for this run and goes on with the transfer when the process ends first.
-        runDirect(rec)
+        runDirect(rec, task)
         return encodeResult(true, encodeRecordJson(rec))
     }
 
@@ -243,11 +245,12 @@ internal class LibraryTransferManager(
             rec = r.copy()
             persistLocked()
         }
-        running[id]?.let { task ->
+        for (mgr in activeManagersFor(storeFile.absolutePath) + this) {
+            val task = mgr.running[id] ?: continue
             task.cancelled.set(true)
             runCatching { task.conn?.disconnect() }
             task.future?.cancel(true)
-            endRun(task)
+            mgr.endRun(task)
         }
         if (rec.direction == "download") {
             runCatching { partFileFor(rec.id, rec.filePath).delete() }
@@ -394,10 +397,7 @@ internal class LibraryTransferManager(
         return runTransferBody(rec, task)
     }
 
-    private fun runDirect(rec: Record) {
-        // The task is known before the job is, so that the job cannot start a second run.
-        val task = RunningTask(rec.id)
-        running[rec.id] = task
+    private fun runDirect(rec: Record, task: RunningTask) {
         task.hasJob = scheduleViaJobScheduler(rec)
         try {
             task.future = executor.submit {
@@ -625,6 +625,7 @@ internal class LibraryTransferManager(
                     rec.etag = etag
                     rec.lastModified = lastMod
                     synchronized(lock) {
+                        loadPersistedLocked()
                         records[rec.id]?.let {
                             it.etag = etag
                             it.lastModified = lastMod
@@ -700,6 +701,7 @@ internal class LibraryTransferManager(
 
     private fun updateProgress(id: String, done: Long, total: Long?, persist: Boolean = false) {
         synchronized(lock) {
+            if (persist) loadPersistedLocked()
             val rec = records[id] ?: return
             if (!isActiveState(rec.state)) return
             rec.bytesDone = done
@@ -855,9 +857,12 @@ internal class LibraryTransferManager(
         return changed
     }
 
+    /** Reads what the other managers of this store saved. A run of this manager knows its progress best. */
     private fun loadPersistedLocked() {
         if (!storeFile.isFile) return
         val text = runCatching { storeFile.readText(StandardCharsets.UTF_8) }.getOrNull() ?: return
+        val mine = records.filterKeys(running::containsKey)
+        records.clear()
         for (line in text.lineSequence()) {
             val trimmed = line.trimEnd('\r', '\n')
             if (trimmed.isEmpty()) continue
@@ -869,9 +874,7 @@ internal class LibraryTransferManager(
                 continue
             }
             parseLineRecord(trimmed)?.let { rec ->
-                if (!running.containsKey(rec.id)) {
-                    records[rec.id] = rec
-                }
+                records[rec.id] = mine[rec.id]?.takeIf { isActiveState(rec.state) } ?: rec
             }
         }
     }
@@ -1084,6 +1087,11 @@ internal class LibraryTransferManager(
 
     companion object {
         private val activeManagers = ConcurrentHashMap<String, MutableSet<LibraryTransferManager>>()
+
+        /** Every library of an app has a manager, and all of them write one file. */
+        private val locks = ConcurrentHashMap<String, Any>()
+
+        private fun lockOf(storePath: String): Any = locks.computeIfAbsent(storePath) { Any() }
 
         internal fun registerActiveManager(storePath: String, mgr: LibraryTransferManager) {
             activeManagers.compute(storePath) { _, existing ->
