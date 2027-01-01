@@ -451,3 +451,169 @@ fn a_screen_can_own_its_save_or_inject_the_roots_action() {
     )
     .unwrap();
 }
+
+fn collecting(source: &str) -> String {
+    source
+        .replace(
+            "component App:",
+            r#"component App:
+  collect:
+    saving: bool = any
+  state blocked = false
+  action before:
+    blocked = saving
+    if saving:
+      preventDefault()"#,
+        )
+        .replace("    main", "    main beforeunload=before")
+        .replace(
+            "  state note",
+            "  report:\n    saving = pending(saved)\n  state note",
+        )
+}
+
+fn blocked(r: &mut Runner<Items>) -> bool {
+    r.act("before", vec![]).unwrap();
+    r.slot("blocked") == Some(&Value::Bool(true))
+}
+
+#[test]
+fn mounted_reports() {
+    let source = collecting(VISITS).replace(
+        "component App:",
+        r#"  cover "/cover" modal Cover
+component App:
+  action middle:
+    nav = push(nav, path("home"))
+  action cover:
+    nav = push(nav, path("cover"))"#,
+    );
+    let source = source + "component Cover:\n  view:\n    text \"Cover\"\n";
+    let mut r = boot(&source);
+    assert!(!blocked(&mut r));
+    let save = |r: &mut Runner<Items>| {
+        r.act("open", vec![Value::str("same")]).unwrap();
+        let key = *r.kernel().find_by_test_id("same").last().unwrap();
+        let view = r.kernel().node_by_key(key).unwrap().id;
+        r.dispatch(view, Event::Press).unwrap();
+        r.take_requests()[0].ticket
+    };
+    let first = save(&mut r);
+    r.act("middle", vec![]).unwrap();
+    assert!(blocked(&mut r));
+    let second = save(&mut r);
+    respond(&mut r, first, 200, "one");
+    assert!(blocked(&mut r));
+    r.act("cover", vec![]).unwrap();
+    assert!(blocked(&mut r));
+    assert!(!blocked(&mut boot(&source)));
+    r.act("close", vec![]).unwrap();
+    r.act("close", vec![]).unwrap();
+    assert!(!blocked(&mut r));
+    let third = save(&mut r);
+    respond(&mut r, second, 200, "old");
+    assert!(blocked(&mut r));
+    r.act("close", vec![]).unwrap();
+    let fourth = save(&mut r);
+    respond(&mut r, third, 500, "");
+    assert!(blocked(&mut r));
+    respond(&mut r, fourth, 200, "done");
+    assert!(!blocked(&mut r));
+}
+
+#[test]
+fn mounted_reports_include_an_unselected_tab() {
+    let mut r = boot(&collecting(TABS));
+    r.act("open", vec![Value::str("one")]).unwrap();
+    press(&mut r, "one").unwrap();
+    let ticket = r.take_requests()[0].ticket;
+    r.act("show", vec![Value::str("draft")]).unwrap();
+    assert!(blocked(&mut r));
+    respond(&mut r, ticket, 200, "done");
+    assert!(!blocked(&mut r));
+}
+
+const PANELS: &str = r#"component App:
+  collect:
+    saving: bool = any
+  state blocked = false
+  state open = true
+  action before:
+    blocked = saving
+  action report:
+    open = !open
+  view:
+    column beforeunload=before:
+      Editor(report=false)
+      if open:
+        Editor(report=true)
+component Editor(report: bool):
+  state dirty = true
+  report:
+    saving = dirty && report
+  view:
+    text "Editor"
+"#;
+
+#[test]
+fn mounted_reports_follow_conditions_and_props() {
+    let mut r = boot(PANELS);
+    assert!(blocked(&mut r));
+    r.act("report", vec![]).unwrap();
+    assert!(!blocked(&mut r));
+    r.act("report", vec![]).unwrap();
+    assert!(blocked(&mut r));
+}
+
+#[test]
+fn mounted_reports_refuse_missing_collectors_types_and_cycles() {
+    for (from, to) in [
+        ("saving: bool", "saving: string"),
+        ("saving: bool", "other: bool"),
+        ("dirty && report", "42"),
+        ("dirty && report", "saving"),
+        ("if open:", "if saving:"),
+        ("report=true", "report=saving"),
+        ("Editor(report=true)", "Editor(report=true) key=saving"),
+        ("  state open = true", "  derive open = saving"),
+    ] {
+        assert!(
+            contract::compile(&PANELS.replace(from, to)).is_err(),
+            "{to}"
+        );
+    }
+    let rows = PANELS.replace("if open:", "for item in [1,2] key=item:");
+    let error = contract::compile(&rows).unwrap_err();
+    assert!(
+        error.message.contains("saving") && error.message.contains("items.some"),
+        "{error}"
+    );
+}
+
+#[test]
+fn mounted_reports_skip_unrelated_writes_and_a_send_that_pops_its_owner() {
+    let source = collecting(VISITS)
+        .replace(
+            "  action open",
+            r#"  mutation unrelated as shape string
+  action other:
+    send unrelated = save("other")
+  provide:
+    close
+  action open"#,
+        )
+        .replace("  state note", "  inject:\n    close: action\n  state note")
+        .replace(
+            "send saved = save(id)",
+            "send saved = save(id)\n    close()",
+        );
+    let mut r = boot(&source);
+    r.act("open", vec![Value::str("one")]).unwrap();
+    r.act("other", vec![]).unwrap();
+    assert_eq!(r.take_requests().len(), 1);
+    assert!(!blocked(&mut r));
+    press(&mut r, "one").unwrap();
+    assert_eq!(r.take_requests().len(), 1);
+    assert!(texts(&r, "status-one").is_empty());
+    assert!(!blocked(&mut r));
+}

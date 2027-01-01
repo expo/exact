@@ -1,6 +1,55 @@
 //! Evaluate an action against the committed snapshot and stage its intents together.
 use super::*;
 
+// Only the close guard reads a reduction. At dispatch the previous turn has
+// installed its frames, including covered visits, and detached departing ones.
+#[cfg(any(
+    not(exact_core_product),
+    exact_mac_before_unload,
+    feature = "before-unload"
+))]
+fn reports<const DATA: bool, const SELECT: u32>(
+    plan: &Plan,
+    state: &State,
+) -> Result<BTreeMap<usize, Value>, ActionError> {
+    let mut values = BTreeMap::new();
+    let empty = BTreeMap::new();
+    for (i, slot) in plan.slots.iter().enumerate() {
+        let Some(name) = plan.str(slot.name).strip_prefix("@collect:") else {
+            continue;
+        };
+        for (j, action) in plan.actions.iter().enumerate() {
+            let Some(key) = plan.str(action.name).strip_prefix("@read:") else {
+                continue;
+            };
+            if key.split('#').next() != Some(name) {
+                continue;
+            }
+            let write = action
+                .writes
+                .iter()
+                .next()
+                .ok_or(ActionError::Trap(Trap::Malformed { pc: 0 }))?;
+            let anchor = plan.write(write).slot;
+            let fixed = plan.slot(anchor).owner.is_none().then(Context::default);
+            let mounted = state.region.iter().flat_map(|r| r.live.owners(anchor.0));
+            for context in fixed.into_iter().chain(mounted) {
+                let mut scope = Image::<DATA, SELECT>::new(state, &empty);
+                scope.context = context;
+                scope.evaluate(plan, Call::new(plan, ActionsId(j as u32), &[])?)?;
+                if matches!(scope.turn.writes.last(), Some((_, Value::Bool(true)))) {
+                    values.insert(i, Value::Bool(true));
+                    break;
+                }
+            }
+            if values.contains_key(&i) {
+                break;
+            }
+        }
+    }
+    Ok(values)
+}
+
 /// Contract MouseEvent fields in declaration order. A non-pointer press uses zeroes.
 pub fn mouse_record(flags: u8, x: f64, y: f64, detail: f64, offset: [f64; 2]) -> Value {
     Value::record(vec![
@@ -272,6 +321,20 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let input = Call::new(&self.plan, id, params)?;
         let writes = |plan: &Plan, state: &State, _: &mut Turn<'_>| {
             let snapshot = BTreeMap::new();
+            #[cfg(any(
+                not(exact_core_product),
+                exact_mac_before_unload,
+                feature = "before-unload"
+            ))]
+            let snapshot = if plan
+                .handlers
+                .iter()
+                .any(|h| h.action == id && h.event == EventKind::Beforeunload)
+            {
+                reports::<DATA, SELECT>(plan, state)?
+            } else {
+                snapshot
+            };
             let mut scope = Image::<DATA, SELECT>::new(state, &snapshot);
             scope.context = context.clone();
             scope.evaluate(plan, input)?;

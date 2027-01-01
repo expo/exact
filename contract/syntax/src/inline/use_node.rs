@@ -451,6 +451,22 @@ fn prepare_use<'a>(
         return None;
     };
     let c = &ctx.file.components[index];
+    // A tab panel keeps its own stack even while another tab is selected.
+    let gates = match ctx.gates.as_slice() {
+        [Gate::Row, Gate::Panel, rest @ ..] => rest,
+        gates => gates,
+    };
+    if gates.iter().any(|g| matches!(g, Gate::Row)) {
+        for slot in &c.states {
+            if let Some(key) = slot.name.strip_prefix("@report:") {
+                ctx.refuse(
+                    "syntax-expected-section",
+                    format!("Cannot report `{key}` from a for row. Report `items.some(…)` from the enclosing component."),
+                    slot.span,
+                );
+            }
+        }
+    }
     if !c.exposes.is_empty() {
         let taken: Vec<_> = c
             .exposes
