@@ -70,6 +70,8 @@ pub(crate) fn parse_receipt(
     let parsed: KotlinAarsReceipt =
         serde_json::from_slice(bytes).map_err(|e| format!("{RECEIPT_ASSET}: {e}"))?;
     reject_if!(parsed.is_empty() => "Empty {RECEIPT_ASSET}. Rebuild the app.");
+    reject_if!(parsed.service_order.is_some() && parsed.services.is_empty() =>
+        "Unexpected service order without providers in {RECEIPT_ASSET}. Rebuild the app.");
     Ok(Some(parsed))
 }
 
@@ -112,6 +114,17 @@ pub(crate) fn verify_components_and_services(
     };
 
     let mut remaining_services = services.clone();
+    // Older APKs sorted the entire descriptor. Restore the module prefix before
+    // checking the Kotlin suffix and the module's DEX marker.
+    if kaars.service_order.is_none() {
+        for (service, additions) in &kaars.services {
+            if let Some(found) = remaining_services.get_mut(service) {
+                reject_if!(!found.is_sorted() =>
+                    "META-INF/services/{service} disagrees with {RECEIPT_ASSET}.");
+                found.sort_by_key(|provider| additions.binary_search(provider).is_ok());
+            }
+        }
+    }
     subtract_services(dex_classes, &mut remaining_services, kaars)?;
 
     // Verify merged manifest components digest when `ExactKotlinAars.json` records one.

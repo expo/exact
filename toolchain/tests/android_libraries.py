@@ -245,7 +245,7 @@ class AndroidLibraries:
         service = release.SERVICES + "sdk.Probe"
         receipt = {"assets": {asset: release.digest(b"style")},
                    "natives": {"librender.so": release.digest(b"render")},
-                   "services": {"sdk.Probe": ["sdk.Provider"]}}
+                   "service_order": "module-first", "services": {"sdk.Probe": ["sdk.Provider"]}}
         classes = ["ExactAppEntry", "sdk.Probe", "sdk.Provider"]
         entries = {"assets/app.plan": b"plan", "manifest/AndroidManifest.xml": b"manifest",
                    "resources.pb": b"resources", release.LIB: b"host", "dex/classes.dex": dex(classes),
@@ -269,6 +269,11 @@ class AndroidLibraries:
                                "dex/classes2.dex": dex(["sdk.First", "sdk.Required",
                                                        "exact.android.app.ExactConsumerRelease_" + marker])}
             self.preview_module(root, meta, mixed)
+            with self.assertRaisesRegex(ValueError, "unexpected providers"):
+                self.preview_module(root, meta, mixed | {service: b"sdk.Provider\nsdk.First\n"})
+            with self.assertRaisesRegex(ValueError, "invalid service order"):
+                unknown = json.dumps(receipt | {"service_order": "unknown"})
+                self.preview_module(root, meta, mixed | {release.KOTLIN: unknown})
             for change in [{"assets/ExactModules.json": b"other"}, {service: b"sdk.Provider\n"},
                            {"assets/ExactKeep.json": b'["digest",[],[]]'}]:
                 with self.assertRaisesRegex(ValueError, "provider DEX"):

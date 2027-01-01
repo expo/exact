@@ -30,6 +30,12 @@ pub(crate) use verify_receipt::{
     verify_components_and_services,
 };
 
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+enum ServiceOrder {
+    #[serde(rename = "module-first")]
+    ModuleFirst,
+}
+
 /// Signed-in-APK verification receipt for Kotlin AAR contributions.
 /// Only accepted by `verify-hybrid` when compiled `app.kt` code is present (P9).
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -43,6 +49,8 @@ pub(crate) struct KotlinAarsReceipt {
     pub(crate) natives: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) services: BTreeMap<String, Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    service_order: Option<ServiceOrder>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) components: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -528,6 +536,7 @@ fn merge_services(
         fs::write(&dest, format!("{}\n", written.join("\n")))
             .map_err(|e| format!("{}: {e}", dest.display()))?;
         if !additions.is_empty() {
+            receipt.service_order = Some(ServiceOrder::ModuleFirst);
             receipt.services.insert(service, additions);
         }
     }

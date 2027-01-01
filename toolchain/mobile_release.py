@@ -486,6 +486,9 @@ def archive_libraries(base, names):
             files.update(dict(*receipt[3:]))
         if KOTLIN in names:
             kotlin = json.loads(z.read(KOTLIN))
+            if isinstance(kotlin, dict) and "service_order" in kotlin:
+                check(kotlin.pop("service_order") == "module-first" and kotlin.get("services"),
+                      f"invalid service order in {KOTLIN}")
             check(isinstance(kotlin, dict) and any(kotlin.values()) and kotlin.keys() <= {
                 "resources", "components", "module_components", "assets", "natives", "services",
                 "author_cleartext", "custom_network_security_config"}, f"invalid {KOTLIN}")

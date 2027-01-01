@@ -951,6 +951,8 @@ fn seeded_a_kotlin_archive_cannot_remove_app_backup_exclusions() {
     }
 }
 
+const EMPTY_MODULES: &[u8] = br#"{"target":"android","surface":{"artifact_kind":"main-executable","artifact_id":"app","entries":[],"surface_digest":""},"grants":[],"implementations":{}}"#;
+
 #[test]
 fn play_checks_kotlin_services_alongside_the_module_marker() {
     let tmp = tempfile::tempdir().unwrap();
@@ -971,7 +973,7 @@ fn play_checks_kotlin_services_alongside_the_module_marker() {
     assert!(check(&dex).is_err());
     dex.insert("ExactAppEntry".into());
     check(&dex).unwrap();
-    let modules = br#"{"target":"android","surface":{"artifact_kind":"main-executable","artifact_id":"app","entries":[],"surface_digest":""},"grants":[],"implementations":{}}"#;
+    let modules = EMPTY_MODULES;
     fs::write(dir.join("assets/ExactModules.json"), modules).unwrap();
     let services = BTreeMap::from([(
         "sdk.Probe".into(),
@@ -987,6 +989,7 @@ fn play_checks_kotlin_services_alongside_the_module_marker() {
     dep.services_dir = Some(deps.display().to_string());
     let mut receipt = KotlinAarsReceipt::default();
     merge_services(&[dep], dir, dir, &mut receipt, &mut String::new()).unwrap();
+    assert_eq!(receipt.service_order, Some(ServiceOrder::ModuleFirst));
     fs::write(
         dir.join(RECEIPT_ASSET),
         serde_json::to_vec(&receipt).unwrap(),
@@ -1004,4 +1007,42 @@ fn play_checks_kotlin_services_alongside_the_module_marker() {
     dex.insert("sdk.Provider".into());
     fs::write(&descriptor, "sdk.Other\n").unwrap();
     assert!(check(&dex).is_err());
+}
+
+#[test]
+fn apk_accepts_sorted_providers_only_for_legacy_kotlin_receipts() {
+    let modules = EMPTY_MODULES;
+    let mut services = BTreeMap::from([("sdk.Probe".into(), vec!["sdk.Zed".into()])]);
+    let marker = crate::native_views::release_class(modules, None, None, None, &services, None);
+    let dex = std::collections::HashSet::from([
+        "ExactAppEntry".into(),
+        "sdk.Probe".into(),
+        "sdk.First".into(),
+        "sdk.Zed".into(),
+        format!("exact.android.app.{marker}"),
+    ]);
+    services
+        .get_mut("sdk.Probe")
+        .unwrap()
+        .insert(0, "sdk.First".into());
+    let verify = |services: &crate::native_views::Services, receipt: &[u8]| {
+        let parsed = parse_receipt(Some(receipt), None, &dex).unwrap();
+        verify_components_and_services(
+            &dex,
+            Some(modules),
+            None,
+            None,
+            None,
+            services,
+            None,
+            parsed.as_ref(),
+        )
+    };
+    verify(&services, br#"{"services":{"sdk.Probe":["sdk.First"]}}"#).unwrap();
+    let current = br#"{"service_order":"module-first","services":{"sdk.Probe":["sdk.First"]}}"#;
+    assert!(verify(&services, current)
+        .unwrap_err()
+        .contains("sdk.Probe"));
+    services.get_mut("sdk.Probe").unwrap().reverse();
+    verify(&services, current).unwrap();
 }
