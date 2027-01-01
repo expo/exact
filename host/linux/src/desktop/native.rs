@@ -56,7 +56,7 @@ impl DialogWidgets {
         let (target, meta) = (modal.target, &modal.meta);
         let ignored = meta.pointer_ignored;
         let popup = self.popup.downcast_ref::<Group>().unwrap().imp();
-        popup.passive.set(ignored);
+        popup.ignored.set(ignored);
         popup.single.set(false);
         let last = self.heard.take();
         let same = |last: &Heard| last.target == target && last.ignored == ignored;
@@ -234,6 +234,7 @@ pub(super) struct Native {
     content: Option<Fixed>,
     pub scroll: Option<scroll::Scroll>,
     background: Background,
+    owners: hover::Owners,
     drawing: raster::Drawing,
     pub rest: Option<Rc<gesture::Rest>>,
     pub menu: Option<Box<layers::Command>>,
@@ -381,6 +382,8 @@ struct GroupData {
     #[cfg(feature = "glass-trial")]
     surface: Cell<glass::Surface>,
     passive: Cell<bool>,
+    /// The app takes it from the pointer, and something in it can still hear.
+    ignored: Cell<bool>,
     /// Its `visibility` hides it, and something in it still shows.
     hollow: Cell<bool>,
     single: Cell<bool>,
@@ -420,6 +423,7 @@ impl WidgetImpl for GroupData {
         let (wide, high) = self.obj().size_request();
         let boxed = |at: f64, size: i32| size < 0 || at < size.into();
         !self.passive.get()
+            && !self.ignored.get()
             && !self.hollow.get()
             && boxed(x, wide)
             && boxed(y, high)
@@ -917,9 +921,6 @@ impl Native {
             };
             watch_hover(&widget, hovered, pointer().queue.clone(), shown, motion);
         }
-        if let Some(around) = c.around.as_ref().filter(|a| !a.looks.is_empty()) {
-            hover::share(&widget, around.looks.clone());
-        }
         #[cfg(feature = "commands")]
         if c.meta.pointer.any() {
             let (over, trail) = match &kept {
@@ -1001,6 +1002,7 @@ impl Native {
             #[cfg(feature = "showcase")]
             region: None,
             background: Background::default(),
+            owners: hover::Owners::default(),
             drawing: raster::Drawing::default(),
             parent: c.parent,
             rest: None,
@@ -1048,12 +1050,8 @@ impl Native {
                 group.set_focusable(!c.hidden);
                 group.set_focus_on_click(!c.meta.retain_focus);
             }
-            // What such an element holds can still tell it, or the element around a fixed box, of
-            // the pointer.
-            let hears = layers::hears_pointer(&c.meta);
-            let hears = hears || c.around.is_some();
-            let ignored = c.meta.pointer_ignored && hears;
-            group.imp().passive.set(c.passive || ignored);
+            group.imp().passive.set(c.passive);
+            group.imp().ignored.set(c.meta.pointer_ignored);
             group.imp().single.set(false);
             // Fixed clips by default, including a child's shadow and focus ring.
             w.set_overflow(if (c.passive || c.spills) && !c.meta.height_owner {
@@ -1196,10 +1194,12 @@ impl Native {
                 push_radii(&mut properties, &p);
             }
         }
+        let looks = c.around.as_ref().map_or(&[][..], |around| &around.looks);
+        self.owners.follow(w, looks);
         hover::apply(&mut self.background, front, c, properties, tinted && !drawn);
         w.set_sensitive(c.enabled);
         // A group can have a descendant that restores pointer-events:auto.
-        w.set_can_target(c.group || !c.meta.pointer_ignored);
+        w.set_can_target(c.group || c.in_button || !c.meta.pointer_ignored);
         let class = |name: &str, on| {
             if on {
                 front.add_css_class(name)

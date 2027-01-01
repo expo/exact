@@ -81,8 +81,9 @@ impl Rest {
         self.origin.get()
     }
 
-    /// Whether a contact goes on. A frame that only draws the element anew leaves it. A reply ends
-    /// it, because the element can stand for something else now, and so does another resting place.
+    /// Whether a contact goes on. A frame that only draws the element anew or moves it in the
+    /// layout leaves it. A reply ends it, because the element can stand for something else now, and
+    /// so does another translation, scale or width.
     pub fn keeps(&self, began: &Origin) -> bool {
         let now = self.origin.get();
         let height = |origin: &Origin| self.resizes.get().then(|| origin.pose.held().height);

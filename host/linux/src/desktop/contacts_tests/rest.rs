@@ -2,7 +2,7 @@
 //! child, a second finger, a frame during a gesture, and a dialog that ignores the pointer.
 use super::*;
 
-const OUTSIDE: &str = r#"component App:
+const OUTSIDE: &str = r##"component App:
   state log = ""
   action hear(id: string):
     log = `${log}${id}; `
@@ -22,8 +22,25 @@ const OUTSIDE: &str = r#"component App:
           text "Framed"
           box position="absolute" left=250 top=0 width=60 height=60:
             text "Off"
+      box position="relative" width=400 height=60:
+        box position="absolute" left=120 top=0 width=100 height=60 pointerdown=hear("between"):
+          text "Between"
+        button press=hear("boxed") position="relative" width=100 height=60:
+          text "Boxed"
+          box position="absolute" left=0 top=0 width=40 height=60 background-color="#dddddd":
+            box position="absolute" left=250 top=0 width=60 height=60:
+              text "Far"
+      box position="relative" width=400 height=60:
+        box position="absolute" left=120 top=0 width=100 height=60 pointerdown=hear("veiled"):
+          text "Veiled"
+        box position="absolute" left=250 top=0 width=100 height=60 pointerdown=hear("hinted"):
+          text "Hinted"
+        button press=hear("ghost") position="relative" width=100 height=60:
+          text "Ghost"
+          box position="absolute" left=120 top=0 width=100 height=60 background-color="#dddddd80" pointer-events="none"
+          text "Hint" position="absolute" left=250 top=0 width=100 height=60 pointer-events="none"
       text `Log ${log}.`
-"#;
+"##;
 
 async fn use_outside() {
     let hand = Hand::opened("Plain").await;
@@ -35,6 +52,13 @@ async fn use_outside() {
         ("Framed", "framed; "),
         ("Off", "framed; "),
         ("Under", "under; "),
+        ("Boxed", "boxed; "),
+        ("Far", "boxed; "),
+        ("Between", "between; "),
+        // What the app takes from the pointer adds nothing to the button.
+        ("Ghost", "ghost; "),
+        ("Veiled", "veiled; "),
+        ("Hinted", "hinted; "),
     ] {
         hand.click("1", words).await;
         log += heard;
@@ -72,39 +96,44 @@ const LOOKS: &str = r##"component App:
       text `Count ${n}`
 "##;
 
-async fn use_looks() {
-    let [red, green, blue] = ["#ff0000", "#00ff00", "#0000ff"];
-    let hand = Hand::opened("Inner").await;
-    let inks = async |step: &str, want: [&str; 2]| {
-        let ink = |words| {
-            let ink = labelled(hand.0.upcast_ref(), words).unwrap().color();
-            let part = |v: f32| (v * 255.).round() as u8;
-            format!(
-                "#{:02x}{:02x}{:02x}",
-                part(ink.red()),
-                part(ink.green()),
-                part(ink.blue())
-            )
-        };
-        for _ in 0..100 {
-            if ["Outer", "Inner"].map(ink) == want {
-                return;
-            }
-            glib::timeout_future(std::time::Duration::from_millis(20)).await;
-        }
-        assert_eq!(["Outer", "Inner"].map(ink), want, "{step}");
+/// Wait until the texts have these colours.
+async fn inks<const N: usize>(hand: &Hand, step: &str, words: [&str; N], want: [&str; N]) {
+    let ink = |words| {
+        let ink = labelled(hand.0.upcast_ref(), words).unwrap().color();
+        let part = |v: f32| (v * 255.).round() as u8;
+        format!(
+            "#{:02x}{:02x}{:02x}",
+            part(ink.red()),
+            part(ink.green()),
+            part(ink.blue())
+        )
     };
+    for _ in 0..100 {
+        if words.map(ink) == want {
+            return;
+        }
+        glib::timeout_future(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(words.map(ink), want, "{step}");
+}
+
+const RED: &str = "#ff0000";
+const GREEN: &str = "#00ff00";
+const BLUE: &str = "#0000ff";
+
+async fn use_looks() {
+    let hand = Hand::opened("Inner").await;
     for (step, place, want) in [
-        ("nowhere", [350., 350.], [blue, blue]),
-        ("the child", [270., 210.], [red, green]),
-        ("the outer", [150., 50.], [red, blue]),
-        ("the child again", [270., 210.], [red, green]),
-        ("the inner", [80., 35.], [red, green]),
-        ("the child from the inner", [270., 210.], [red, green]),
-        ("away", [350., 350.], [blue, blue]),
+        ("nowhere", [350., 350.], [BLUE, BLUE]),
+        ("the child", [270., 210.], [RED, GREEN]),
+        ("the outer", [150., 50.], [RED, BLUE]),
+        ("the child again", [270., 210.], [RED, GREEN]),
+        ("the inner", [80., 35.], [RED, GREEN]),
+        ("the child from the inner", [270., 210.], [RED, GREEN]),
+        ("away", [350., 350.], [BLUE, BLUE]),
     ] {
         at(&hand, 0., place, &[]).await;
-        inks(step, want).await;
+        inks(&hand, step, ["Outer", "Inner"], want).await;
     }
     at(&hand, 0., [270., 210.], &["mousedown", "1"]).await;
     hand.shows("Count 1").await;
@@ -128,6 +157,55 @@ async fn use_looks() {
 fn seeded_an_element_looks_hovered_over_its_fixed_child_in_a_real_window() {
     let name = "contacts::tests::rest::seeded_an_element_looks_hovered_over_its_fixed_child_in_a_real_window";
     in_window(name, contract::compile(LOOKS).unwrap(), use_looks());
+}
+
+const LATER: &str = r##"component App:
+  state late = false
+  action turn:
+    late = !late
+  view:
+    column width=400 height=400:
+      button press=turn aria-actions="more" width=200 height=40 color="#0000ff":
+        :hover:
+          color="#ff0000"
+        text "Acts"
+        box position="fixed" left=300 top=0 width=60 height=40
+      button "More" id="more" press=turn width=100 height=30
+      view width=200 height=40 color="#0000ff":
+        :hover:
+          color="#ff0000"
+        if late:
+          text "Late"
+        box position="fixed" left=300 top=100 width=60 height=40 pointerdown=turn color="#112233"
+      text "Page"
+"##;
+
+async fn use_later() {
+    let hand = Hand::opened("Acts").await;
+    let (acts, late, page) = ([330., 20.], [330., 120.], [350., 350.]);
+    at(&hand, 0., acts, &[]).await;
+    inks(&hand, "a button with actions", ["Acts"], [RED]).await;
+    // A text that comes later is the first thing that the look of its box changes.
+    at(&hand, 0., late, &["click", "1"]).await;
+    hand.shows("Late").await;
+    inks(&hand, "late", ["Acts", "Late"], [BLUE, RED]).await;
+    at(&hand, 0., page, &[]).await;
+    inks(&hand, "away", ["Late"], [BLUE]).await;
+    // The box keeps no look from a time when it had nothing to change.
+    at(&hand, 0., late, &["click", "1"]).await;
+    hand.eventually(|w| labelled(w.upcast_ref(), "Late").is_none())
+        .await;
+    hand.click("1", "More").await;
+    hand.shows("Late").await;
+    inks(&hand, "back", ["Late"], [BLUE]).await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_button_with_actions_and_a_late_text_look_hovered_over_a_fixed_box_in_a_real_window() {
+    let name = "contacts::tests::rest::seeded_a_button_with_actions_and_a_late_text_look_hovered_over_a_fixed_box_in_a_real_window";
+    in_window(name, contract::compile(LATER).unwrap(), use_later());
 }
 
 const FINGERS: &str = r#"component App:
@@ -195,6 +273,8 @@ const REPAINTED: &str = r##"component App:
         box width=300 height=40 background-color=(held ? "#ff0000" : "#0000ff") pointerdown=grip pointerup=free pointercancel=free
       column width=300 height=40 pointerdown=grip pointerup=free pointercancel=free:
         column width=300 height=40 background-color=(held ? "#ff0000" : "#0000ff") gesture="photo-transform; tap(taps=2); simultaneous(0, 1)" transformrelease=place dblclick=act("twice")
+      box width=300 height=(held ? 20 : 10)
+      column width=300 height=40 gesture="swipe(both, knee=40, commit=110)" swipeleft=act("left") swiperight=act("right") pointerdown=grip pointerup=free pointercancel=free
       text `Turns ${turns}`
       text `Log ${log}.`
 "##;
@@ -202,9 +282,14 @@ const REPAINTED: &str = r##"component App:
 async fn use_repainted() {
     let hand = Hand::opened("Turns 0").await;
     let mut log = String::new();
-    for (turn, (top, heard)) in [(0., "right; "), (40., "right; "), (80., "photo; ")]
-        .into_iter()
-        .enumerate()
+    for (turn, (top, heard)) in [
+        (0., "right; "),
+        (40., "right; "),
+        (80., "photo; "),
+        (130., "right; "),
+    ]
+    .into_iter()
+    .enumerate()
     {
         at(&hand, top, [100., 20.], &["mousedown", "1"]).await;
         hand.shows(&format!("Turns {}", turn + 1)).await;
@@ -217,7 +302,7 @@ async fn use_repainted() {
     }
     // A frame between two taps keeps the pair.
     at(&hand, 80., [100., 20.], &["click", "1"]).await;
-    hand.shows("Turns 4").await;
+    hand.shows("Turns 5").await;
     hand.run(&["click", "1"]).await;
     logs(&hand, &format!("{log}twice; ")).await;
     hand.0.close();
@@ -234,7 +319,7 @@ fn seeded_a_gesture_outlives_a_frame_of_its_press_in_a_real_window() {
     });
 }
 
-const EMPTY: &str = r#"component App:
+const EMPTY: &str = r##"component App:
   state log = ""
   action hear(what: string):
     log = `${log}${what}; `
@@ -244,9 +329,10 @@ const EMPTY: &str = r#"component App:
       button "Open" commandfor="card" command="show-modal" width=100 height=30
       text `Log ${log}.`
       dialog id="card" aria-label="Card" pointer-events="none" pointerdown=hear("down") pointerup=hear("up"):
+        box width=200 height=60 background-color="#dddddd"
         box width=200 height=60
         button "Close" pointer-events="auto" commandfor="card" command="close" width=100 height=40
-"#;
+"##;
 
 async fn use_empty() {
     let hand = Hand::opened("Page").await;
@@ -259,8 +345,8 @@ async fn use_empty() {
         glib::timeout_future(std::time::Duration::from_millis(20)).await;
     }
     let corner = native::aim::bounds(&close).unwrap();
-    // The box above the button, and the empty place beside it.
-    for [x, y] in [[20., -30.], [150., 20.]] {
+    // The boxes above the button, and the empty place beside it.
+    for [x, y] in [[20., -90.], [20., -30.], [150., 20.]] {
         at(&hand, 0., [corner.x() + x, corner.y() + y], &["click", "1"]).await;
     }
     hand.click("1", "Close").await;
@@ -303,11 +389,17 @@ async fn use_texts() {
     hand.run(&["mouseup", "1"]).await;
     logs(&hand, "right; ").await;
     assert_eq!(row.selection_bounds(), None);
+    // The next press finds the text once the row is back.
+    hand.eventually(|_| native::aim::bounds(row.upcast_ref()) == Some(corner))
+        .await;
     // A click still reaches the text.
-    at(&hand, 0., [x, y], &["click", "--repeat", "2", "1"]).await;
+    // GTK loses a click without a length when it lays out the window during it.
+    let click = ["mousedown", "1", "sleep", "0.05", "mouseup", "1"];
+    let twice = [&click[..], &["sleep", "0.05"], &click].concat();
+    at(&hand, 0., [x, y], &twice).await;
     hand.eventually(|_| row.selection_bounds() == Some((0, 5)))
         .await;
-    at(&hand, 0., [x + 60., y], &["click", "1"]).await;
+    at(&hand, 0., [x + 60., y], &click).await;
     hand.eventually(|_| row.selection_bounds().is_none()).await;
 
     let inner = labelled(hand.0.upcast_ref(), "Words in a scroller").unwrap();

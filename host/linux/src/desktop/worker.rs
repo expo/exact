@@ -111,6 +111,8 @@ pub(super) struct Control {
     pub parent: Option<Target>,
     pub group: bool,
     pub passive: bool,
+    /// A text in a button that the app leaves to the pointer. A press on it is the button's.
+    pub in_button: bool,
     pub modal: bool,
     #[cfg(feature = "custom-sidebar")]
     pub sidebar: bool,

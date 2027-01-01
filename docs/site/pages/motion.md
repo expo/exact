@@ -1224,7 +1224,7 @@ component Card:
       text `${done} done`
 ```
 
-On Linux, the drag ends and the element returns when an answer to a request arrives or when the app gives the element another `translate` or width. A drag with a mouse or a finger can begin on the text of the element. A double click there selects a word.
+On Linux, the drag ends and the element returns when an answer to a request arrives or when the app gives the element another `translate`, `scale` or width. A drag with a mouse or a finger can begin on the text of the element. A double click there selects a word.
 
 A drag that starts on a button moves the element without pressing the button. The button can be inside the element or around it. On iOS and the web, a finger or mouse that moves less than 10 pixels can still press the button, and the release action also runs once the drag has begun (after 4 pixels, or the clause's `slop`). On iOS, a short flick that sends the element 10 points or more away does not press it, and a `swipe(...)` that does not commit does. On Android, a finger that moves past the system's touch slop presses nothing. On macOS, neither does a mouse that moves more than 4 pixels. On Linux, a drag or a swipe takes the press as soon as it begins.
 

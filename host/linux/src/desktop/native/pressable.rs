@@ -163,10 +163,16 @@ fn sticks_out(button: &Widget, x: f64, y: f64) -> bool {
             let Some(at) = around.compute_point(&child, at) else {
                 return false;
             };
-            let (x, y) = (at.x(), at.y());
-            let (wide, high) = (child.width() as f32, child.height() as f32);
-            let inside = (0. ..wide).contains(&x) && (0. ..high).contains(&y);
-            inside || child.overflow() == gtk4::Overflow::Visible && holds(&child, &at)
+            let within = |wide: i32, high: i32| {
+                (0. ..wide as f32).contains(&at.x()) && (0. ..high as f32).contains(&at.y())
+            };
+            let group = child.downcast_ref::<Group>();
+            let ignored = !child.can_target() || group.is_some_and(|w| w.imp().ignored.get());
+            // A `Fixed` grows around a child that sticks out, and its box does not.
+            let (wide, high) = child.size_request();
+            let shown = within(child.width(), child.height());
+            !ignored && within(wide, high)
+                || (shown || child.overflow() == gtk4::Overflow::Visible) && holds(&child, &at)
         })
     }
     let content = button.downcast_ref::<Button>().and_then(|b| b.child());
