@@ -1908,7 +1908,6 @@ dependencies = [
  "exact-app",
  "exact-apple-keychain",
  "exact-canvas",
- "exact-color",
  "exact-core",
  "exact-core-engine",
  "exact-core-eval",

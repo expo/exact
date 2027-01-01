@@ -254,6 +254,17 @@ pub fn platform_name<'a>(value: &'a str, host: &str) -> Option<&'a str> {
 /// Whether a used colour, including a line or a gradient stop, names this host.
 #[cfg(not(exact_core_no_std))]
 pub fn uses_platform_paint(plan: &Plan, host: &str) -> bool {
+    uses_paint(plan, host, false)
+}
+
+/// Whether the host needs to mix a gradient after resolving its named stops.
+#[cfg(not(exact_core_no_std))]
+pub fn uses_platform_gradient(plan: &Plan, host: &str) -> bool {
+    uses_paint(plan, host, true)
+}
+
+#[cfg(not(exact_core_no_std))]
+fn uses_paint(plan: &Plan, host: &str, gradients_only: bool) -> bool {
     use crate::{computed::split_top, BindingKey};
     let names = |css: &str| platform_name(css, host).is_some();
     let colour = |text: &str| {
@@ -291,9 +302,10 @@ pub fn uses_platform_paint(plan: &Plan, host: &str) -> bool {
     plan.bindings.unique_iter().any(|b| {
         let image = b.is_style(StyleId::BackgroundImage);
         if !image
-            && !b.is_style(StyleId::TextColor)
-            && !b.is_style(StyleId::BackgroundColor)
-            && !b.is_style(StyleId::TextDecorationColor)
+            && (gradients_only
+                || !b.is_style(StyleId::TextColor)
+                    && !b.is_style(StyleId::BackgroundColor)
+                    && !b.is_style(StyleId::TextDecorationColor))
         {
             return false;
         }

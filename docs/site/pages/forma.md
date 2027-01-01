@@ -109,7 +109,7 @@ component Board:
       box height=80 background-image="radial-gradient(circle, board.dot, transparent)"
 ```
 
-On iOS and macOS the underline is system teal even though the letters are system orange. Each stop takes its colour before the gradient is mixed, so the radial gradient fades from teal to transparent. On Android these tokens use their light or dark fallback.
+UIKit and AppKit draw the underline in system teal and the letters in system orange. Each stop takes its colour before the gradient is mixed, so the radial gradient fades from teal to transparent. Android and the uniform renderer use the light or dark fallback for the line and the gradient.
 
 Choose a fallback that also works for native button captions and backgrounds behind individual words. Those can still show the fallback on Apple devices.
 

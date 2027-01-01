@@ -70,6 +70,13 @@ pub(super) fn layer(
     } else {
         (ends, fill.repeats())
     };
+    // The uniform renderer paints the fallback without a native gradient layer.
+    #[cfg(all(feature = "uniform", exact_platform_paint))]
+    if !fill.platform.is_empty() {
+        for (row, method) in ramps.iter_mut().zip(fill.platform.split('\0')) {
+            crate::mix_gradient(row, method);
+        }
+    }
     Layer {
         ends,
         ramps,
@@ -135,5 +142,22 @@ fn last_colour(_fill: &exact_core_plan::paint::LinearFill, ramps: &mut [Gradient
         if !_fill.platform.is_empty() {
             ramp.count = 1;
         }
+    }
+}
+
+#[cfg(all(test, exact_platform_paint, feature = "uniform"))]
+#[test]
+fn uniform_paint_samples_the_platform_fallback() {
+    let stops = [[0.25f32.to_bits(), 0xff00ffff], [0.75f32.to_bits(), 0]];
+    let fill = exact_core_plan::paint::LinearFill::linear(
+        [1f32.to_bits(), 0],
+        false,
+        [Box::new(stops), Box::new(stops)],
+    )
+    .platform_stops("\0\0systemTealColor\0");
+    let painted = layer(&fill, [200., 100.], [0.; 4]);
+    for ramp in painted.ramps {
+        assert_eq!(ramp.stops[1], GradientStop::new(0.25, 0xff00ffff));
+        assert_eq!(ramp.stops[2], GradientStop::new(0.75, 0xff00ff00));
     }
 }

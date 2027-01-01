@@ -19,6 +19,12 @@ func backdropColour(_: String) -> UIColor? {
   UIColor { $0.accessibilityContrast == .high ? .green : .blue }
 }
 
+@MainActor func unchangedLines(_ host: SessionView, _ id: UInt32, _ label: UILabel) -> Bool {
+  guard id == 11 else { return true }
+  let ink = label.attributedText?.attribute(.underlineColor, at: 0, effectiveRange: nil) as? UIColor
+  return ink == host.lineColour(id)
+}
+
 extension SessionView {
   var needsAppearanceRefresh: Bool {
     get { false }
@@ -26,7 +32,18 @@ extension SessionView {
   }
   var session: UnsafeMutableRawPointer? { nil }
   func take() {}
-  func applyLabel(_: UILabel, _: UInt32) {}
+  func lineColour(_ id: UInt32) -> UIColor {
+    let pair = resolvedPaint(self, snapshot!, id, "named:line")!
+    return packedColour(pair.0, pair.1)
+  }
+  func applyLabel(_ label: UILabel, _ id: UInt32) {
+    label.attributedText = NSAttributedString(
+      string: "A", attributes: [.underlineColor: lineColour(id)])
+  }
+  func controlFace(_ id: UInt32) {
+    (views[id] as? UIButton)?.setAttributedTitle(
+      NSAttributedString(string: "A", attributes: [.underlineColor: lineColour(id)]), for: .normal)
+  }
   func glyphTextFace(_ id: UInt32) { syncGlyphTextFace(id) }
   func bringTier2OverlayToFront() {}
 }
@@ -182,10 +199,25 @@ func systemBackground(_ light: UInt32, _ dark: UInt32) -> UIColor? {
     scene.extra[11] = [.href: ExactSceneHref()]
     link.apply(host, 11)
     precondition(rgba(link.label.textColor) == rgba(.blue), "link ink")
+    let button = UIButton()
+    host.views[13] = button
+    host.addSubview(button)
+    host.controlFace(13)
+    func lines(_ expected: UIColor) {
+      let titles = [link.label.attributedText, button.attributedTitle(for: .normal)]
+      for title in titles {
+        let line = title?.attribute(.underlineColor, at: 0, effectiveRange: nil) as? UIColor
+        precondition(line.map(rgba) == rgba(expected), "stale underline")
+      }
+    }
+    lines(.blue)
+    button.traitOverrides.accessibilityContrast = .high
+    button.updateTraitsIfNeeded()
     link.traitOverrides.accessibilityContrast = .high
     link.updateTraitsIfNeeded()
     host.refreshStyles()
     precondition(rgba(link.label.textColor) == rgba(.green), "link contrast")
+    lines(.green)
 
     let tinted = UILabel()
     host.addSubview(tinted)

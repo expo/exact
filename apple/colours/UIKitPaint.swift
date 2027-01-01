@@ -51,10 +51,13 @@ extension SessionView {
   guard let view = host.views[id] else { return }
   if let label = view as? UILabel, paragraphOwner(host, id) || !unchangedLines(host, id, label) {
     host.applyLabel(label, id)
-  } else if let label = controlLabel(view),
-    let ink: ExactSceneTextColour = host.snapshot?.row(id, .textcolour)
-  {
-    label.textColor = host.labelInk(ink)
+  } else if let label = controlLabel(view) {
+    if let ink: ExactSceneTextColour = host.snapshot?.row(id, .textcolour) {
+      label.textColor = host.labelInk(ink)
+    }
+    if !unchangedLines(host, id, label) { host.applyLabel(label, id) }
+  } else if view is UIButton {
+    host.controlFace(id)
   } else {
     host.glyphTextFace(id)
   }

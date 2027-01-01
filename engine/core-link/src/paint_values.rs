@@ -100,6 +100,12 @@ fn layer(
     if g.stops.len() > max_stops {
         return None;
     }
+    // A placed layer may extend at either end. A repeating layer spans one period.
+    let pad = if needs_box {
+        [!g.repeating; 2]
+    } else {
+        [g.stops.first()?.at > 0., g.stops.last()?.at < 100.]
+    };
     let stops = g.stops.iter().map(|s| (s.at.to_bits(), s.unit));
     let stops: Box<[_]> = needs_box.then_some(stops).into_iter().flatten().collect();
     let mut g = g.spaced();
@@ -128,6 +134,21 @@ fn layer(
         .any(|s| matches!(s.color, ColorValue::Wide(_)));
     let bake = |dark| {
         if !names.is_empty() {
+            // Thinning can remove samples between stops, but must keep both hues
+            // at a transparent stop. A platform asset can itself be transparent.
+            let split = g
+                .stops
+                .iter()
+                .enumerate()
+                .filter(|(i, s)| {
+                    (*i > 0 || pad[0])
+                        && (*i + 1 < g_count || pad[1])
+                        && (!names[*i].is_empty() || s.color.fallback().resolve(dark).a() == 0)
+                })
+                .count();
+            if g_count + usize::from(pad[0]) + usize::from(pad[1]) + split > max_stops {
+                return None;
+            }
             return Some(
                 g.stops
                     .iter()

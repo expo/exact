@@ -16,11 +16,12 @@
       }
       func mix(_ ramp: inout ExactSceneGradientRamp, _ night: Bool) {
         let count = Int(ramp.count)
+        guard count == 1 || count == colours.count else { return }
         withUnsafeMutableBytes(of: &ramp.stops) { bytes in
           let stops = bytes.bindMemory(to: ExactSceneGradientStop.self)
           for i in 0..<min(count, stops.count) {
             // A zero-area gradient collapses to its last colour.
-            if let pair = colours[count == colours.count ? i : colours.count - 1] {
+            if let pair = colours[count == 1 ? colours.count - 1 : i] {
               stops[i].rgba = night ? pair.1 : pair.0
             }
           }

@@ -332,6 +332,7 @@ component Board:
     for (view, ios, mac) in [
         (r##"text "Dot" color="#112233""##, false, false),
         (r#"text "Dot" color="dot""#, true, false),
+        (r#"text "Dot" text-decoration="underline dot""#, true, false),
         (r#"box background-color="dot""#, true, false),
         (
             r#"text "Grid" text-decoration-line="underline" text-decoration-color="dot""#,
@@ -374,4 +375,56 @@ component Board:
     assert_eq!(swift.matches("private let backdropClasses").count(), 1);
     assert!(swift.contains("exact_snapshot_platform_paint"));
     assert!(!swift.contains("exact_uniform_platform_paint"));
+}
+
+#[test]
+fn only_a_platform_gradient_links_the_mixer_in_apps_and_embedded_views() {
+    for (image, named, layers) in [
+        ("linear-gradient(dot, transparent)", true, false),
+        ("linear-gradient(red, blue)", false, false),
+        ("radial-gradient(0px 10px, red, dot)", true, true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"theme:
+  dot="-exact-platform-color(ios systemTealColor, red)"
+component Board:
+  view:
+    box width=40 height=20 background-color="dot" background-image="{image}"
+"#
+        ))
+        .unwrap();
+        let embedded = crate::build::native_session::Host::default()
+            .appearance()
+            .visual_effects()
+            .native_hints()
+            .emit(&plan)
+            .unwrap();
+        let mut hooks = crate::build::swift_hooks::SwiftHooks {
+            platform_paint: true,
+            ..Default::default()
+        };
+        let mut app = Vec::new();
+        crate::build::swift_hooks::window_hooks::attach_effect_hosts(
+            &mut hooks, &plan, false, false, &mut app,
+        );
+        assert_eq!(
+            embedded
+                .required_sources
+                .iter()
+                .any(|p| p.ends_with("BackgroundLayers.swift")),
+            layers
+        );
+        for files in [embedded.required_sources, app] {
+            let has = |name: &str| files.iter().any(|p| p.ends_with(name));
+            assert_eq!(has("GradientPaint.swift"), named, "{image}");
+            assert!(
+                has("NativeGradient.swift") && has("UIKitGradient.swift"),
+                "{image}"
+            );
+        }
+        assert_eq!(
+            embedded.required_cfgs.contains(&"exact_background_layers"),
+            layers
+        );
+    }
 }
