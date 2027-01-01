@@ -146,6 +146,9 @@ exact-service-http = { path = "../../services/http", features = ["reply-files"] 
 exact-js-value = { path = "../../js/value" }
 serde_json = "1"
 
+[target.'cfg(any(exact_world_models, all(exact_android_world, exact_android_open_url, not(target_os = "android"))))'.dependencies]
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
 [target.'cfg(exact_query_files)'.dependencies]
 exact-engine-carrier = { path = "../../engine/carrier", features = ["files"] }
 
@@ -160,6 +163,8 @@ exact-service-secrets = { path = "../../services/secrets" }
 exact-plan-observe = { path = "../../plan/observe" }
 
 [dev-dependencies]
+exact-kept = { path = "../../engine/kept" }
+exact-kept-store = { path = "../../engine/kept/store" }
 exact-engine-carrier = { path = "../../engine/carrier", features = ["files"] }
 exact-data-seam = { path = "../../data/seam" }
 base64 = "0.23"
@@ -191,6 +196,7 @@ test = false
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = [
+  'cfg(exact_kept_mutations)',
   'cfg(exact_native)',
   'cfg(exact_material_type)',
   'cfg(exact_typography)',
@@ -287,6 +293,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_pull_refresh)',
   'cfg(exact_scroll_zoom)',
   'cfg(exact_image_fade)',
+  'cfg(exact_picture_cache)',
   'cfg(exact_source_pictures)',
   'cfg(exact_android_selection)',
   'cfg(exact_android_groups)',

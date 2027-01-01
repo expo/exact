@@ -243,9 +243,14 @@ fn prepare_inner(
     cold_entries: ColdEntries,
     drawing_transport: drawing::Transport,
     app: &Path,
-    (compiled, map): &Compiled,
+    compiled: &exact_plan::Plan,
+    map: &contract::SourceMap,
+    (admitted, manifest_bytes, title): (&contract::Manifest, &[u8], &str),
+    publication: &build_inputs::Publication,
     resolve: &mut ResolveInput,
+    preparing: contract_syntax::progress::Phase,
 ) -> Result<Prepared, Box<Diagnostic>> {
+    use contract_syntax::progress::phase;
     use diagnostic::{input_error, invalid, refusal, INPUT};
     census.development = options.development;
     census.fragment.clone_from(&options.fragment);
@@ -254,8 +259,6 @@ fn prepare_inner(
     }
     let edit_measure = census.edit_only;
     let timed = || edit_measure.then(edit_timing::start).flatten();
-    let (admitted, manifest_bytes, title) =
-        build_inputs::admit(options, census, app, compiled, map, timed())?;
     let manifest = &admitted.json;
     let authored = compiled;
     census.restored = web_persist::restored(compiled);
@@ -272,9 +275,6 @@ fn prepare_inner(
     }
     let reading = timed();
     let compiled_text = map.compiled_sources().collect::<BTreeMap<_, _>>();
-    // Reuse the SourceMap's already-loaded sources and design directly instead of
-    // re-lexing and re-parsing all `.contract` files via `source_graph_base` (`LLP 1243.001` D3).
-    let graph = map.publication_graph();
     let build_inputs::Sources {
         mut inputs,
         mut editable_inputs,
@@ -283,7 +283,7 @@ fn prepare_inner(
         map,
         manifest_bytes,
         &compiled_text,
-        &graph,
+        publication,
         census.paint.is_some(),
     )?;
     finish_edit(
@@ -357,6 +357,7 @@ fn prepare_inner(
                 options.development,
                 census.check_only,
                 census.app_code.as_mut(),
+                census.app_bundle.as_mut(),
                 resolve,
                 app_source_maps.as_mut(),
             )
@@ -367,7 +368,7 @@ fn prepare_inner(
             }
             Some(app_data::Input::TypeScript(modules, module)) => {
                 // bundle_local_esm already checks against the generated local module interfaces.
-                if !module.local_imports {
+                if !module.checked_by_bundler() {
                     type_warning =
                         app_data::types::check(app, authored, map, &modules, None, None)?;
                 }
@@ -383,7 +384,7 @@ fn prepare_inner(
                 direct,
                 module,
             }) => {
-                if !ts_inputs.is_empty() && !module.local_imports {
+                if !ts_inputs.is_empty() && !module.checked_by_bundler() {
                     type_warning = app_data::types::check(
                         app,
                         authored,
@@ -419,7 +420,8 @@ fn prepare_inner(
     plan.locations = Some(&locations);
     #[cfg(test)]
     census.observe_routes(&mut plan);
-    census.length_stops = bindings::stops::Stops::collect(&plan, map, &graph.sources[0].path);
+    census.length_stops =
+        bindings::stops::Stops::collect(&plan, map, &publication.graph.sources[0].path);
     plan.facts.development = options.development;
     census.app_id = manifest["app"]["id"].as_str().map(str::to_owned);
     plan.facts.app_id = census.app_id.clone();
@@ -708,6 +710,7 @@ fn prepare_inner(
     if let (Some(edit), Some(cache)) = (&edit, &mut census.dev_site) {
         if let Some(site) = cache.reuse(edit, &hash, &plan, manifest, &collected.head_sources) {
             let witness = witness::build_witness_for_files(&compiled, &site.files, &hash);
+            preparing.end(|| [("reused_files", site.files.len())]);
             return Ok(Prepared {
                 plan: encoded_plan,
                 assets: collected.fingerprints,
@@ -761,6 +764,7 @@ fn prepare_inner(
         paint.delta = delta.ok();
         paint.draft = Some((compiled.clone(), environment, census.pointer.css.clone()));
         if paint.delta.is_some() {
+            preparing.end(|| [("paint_edits", 1)]);
             return Ok(Prepared {
                 inputs_sha256: hash,
                 assets: collected.fingerprints,
@@ -1018,6 +1022,16 @@ fn prepare_inner(
         files,
         ..Default::default()
     };
+    preparing.end(|| {
+        [
+            ("routes", plan.routes.len()),
+            ("documents", routes.len()),
+            ("assets", collected.fingerprints.len()),
+        ]
+    });
+    let views = phase("web_views", || {
+        [("nodes", plan.nodes.len()), ("regions", plan.regions.len())]
+    });
     let threads = route_documents::threads(
         &plan,
         census,
@@ -1096,6 +1110,20 @@ fn prepare_inner(
     if cache_session && census.shell_codec.is_none() {
         output::cache_session(&mut files, &activations, census.shell_entry.as_deref());
     }
+    // Only projection evaluates the selection program. A split shell includes
+    // fixed styles in the views and needs just the source table from here on.
+    census.selections = None;
+    if census.development && census.data_regions {
+        census.styles.clear();
+    }
+    views.end(|| {
+        [
+            ("views", document_files.len()),
+            ("activations", activations.len()),
+            ("bytes", files.values().map(Vec::len).sum()),
+        ]
+    });
+    let regions = phase("web_regions", || [("regions", plan.regions.len())]);
     let document_statuses = head::apply_statuses(&mut files, statuses)
         .map_err(input_error("Restore the route table"))?;
     let mut import_map = chunk_api::ImportMap::default();
@@ -1115,6 +1143,15 @@ fn prepare_inner(
         census,
         &mut import_map,
     )?;
+    regions.end(|| {
+        [
+            ("files", files.len()),
+            ("scripted", split.scripted.len()),
+            ("bytes", files.values().map(Vec::len).sum()),
+        ]
+    });
+    let document_count = document_files.len();
+    let documents = phase("web_documents", || [("documents", document_count)]);
     tx_lazy::maybe_wrap_documents(&plan, options, census, &document_files, &mut files);
     if publishes {
         startup_modules::request(&plan, &routes, &mut files);
@@ -1303,7 +1340,11 @@ fn prepare_inner(
                 .map(Box::new)
         })
         .transpose()?;
-    let head_policies = if collected.head_sources.active() && !census.edit_only && !uses_sdui {
+    let head_policies = if (collected.head_sources.active()
+        || app_data::esm::stateless_calls(&files))
+        && !census.edit_only
+        && !uses_sdui
+    {
         let docs = document_files
             .iter()
             .filter(|file| {
@@ -1375,6 +1416,13 @@ fn prepare_inner(
     if let (Some(edit), Some(cache)) = (edit, &mut census.dev_site) {
         cache.keep(edit, &prepared);
     }
+    documents.end(|| {
+        [
+            ("documents", document_count),
+            ("files", prepared.files.len()),
+            ("bytes", prepared.files.values().map(Vec::len).sum()),
+        ]
+    });
     Ok(prepared)
 }
 

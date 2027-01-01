@@ -131,7 +131,7 @@ android_recipe() {
     sound=""
     [ "$has_sounds" = 0 ] || sound="${1%/*}/libexact_sound.so"
     # The version script's contents matter. Its absolute producer path does not.
-    python3 -I - "$stage" "$1" "$sound" "$links" "$profile" "$rustflags" "$cargo_feature_flags" "$api_level" <<'PYEOF'
+    python3 -I - "$stage" "$1" "$sound" "$links" "$profile" "$rustflags" "$cargo_feature_flags${picture_recipe:-}" "$api_level" <<'PYEOF'
 from hashlib import sha256
 from pathlib import Path
 import sys
@@ -542,7 +542,7 @@ if [ "$has_markdown" = 1 ]; then
     has_paragraphs=1
     rustflags="--cfg exact_markdown_labels $rustflags"
 fi
-# The image store shows what such a source answers.
+if [ "$picture_cache" != 0 ]; then rustflags="--cfg exact_picture_cache $rustflags"; fi
 if [ "$has_source_pictures" = 1 ]; then
     has_images=1
 fi
@@ -726,6 +726,7 @@ for option in \
     "$has_sounds:sounds" \
     "$has_restoration_state:restoration_state" \
     "$has_root_settings:root_settings" \
+    "$has_kept_mutations:kept_mutations" \
     "$has_shared_settings:shared_settings" \
     "$has_swipe_rows:swipe_rows" \
     "$has_swipe_toggles:swipe_toggles" \
@@ -890,6 +891,7 @@ for option in \
     "$has_clipboard_html:html:Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_sanitizeHtml; Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_plainText;" \
     "$has_clipboard_png:png:Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_sanitizePng;" \
     "$has_root_settings:settings:Java_exact_android_SettingsNative_createApp;" \
+    "$has_kept_mutations:kept-mutations:Java_exact_android_KeptMutationsNative_*;" \
     "$has_delivery:delivery:Java_exact_android_ExactDelivery_bindRelease;" \
     "$((has_delivery * has_delivery_refusals)):refusals:Java_exact_android_RefusalNative_*;" \
     "$has_orientationlock:orientation:Java_exact_android_orientation_OrientationNative_observe;" \

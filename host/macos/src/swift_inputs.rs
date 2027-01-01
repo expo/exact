@@ -156,6 +156,14 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
         (s.video_part, "apple/video/VideoPart.swift"),
         (s.video_picture, "apple/video/VideoPicture.swift"),
         (s.video_reports, "apple/video/VideoReports.swift"),
+        (
+            s.archive_plan.world_models,
+            "apple/world/swift/ModelCanvas.swift",
+        ),
+        (
+            s.archive_plan.world_models,
+            "apple/world/swift/WorldModels.swift",
+        ),
         (s.worlds, "apple/world/swift/WorldAudio.swift"),
         (s.worlds, "apple/world/swift/WorldGamepads.swift"),
         (s.surfaces, "apple/surface/swift/SurfaceView.swift"),
@@ -176,6 +184,10 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
         (s.vector_dashes, "apple/vectors/swift/VectorDashes.swift"),
         (s.vector_loops, "apple/vectors/swift/VectorLoops.swift"),
         (s.transport, "apple/transport/Carrier.swift"),
+        (
+            s.picture_cache.is_some(),
+            "apple/transport/KeptPictures.swift",
+        ),
         (
             s.transport
                 || (s.archive_plan.app_http && s.archive_plan.app_code && s.account.is_none()),

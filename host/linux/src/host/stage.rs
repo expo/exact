@@ -29,9 +29,9 @@ pub(super) enum Aim {
     /// A mounted row for the window's own scroller.
     #[cfg(feature = "list-seek")]
     NativeRow(Vec<Value>),
-    /// `showPopover`, `hidePopover` or `togglePopover`, with its arguments.
+    /// Its number in `Told`, `showPopover`, `hidePopover` or `togglePopover`, and its arguments.
     #[cfg(feature = "popover-actions")]
-    Popover(String, Vec<Value>),
+    Popover(usize, String, Vec<Value>),
 }
 
 #[cfg(feature = "list-seek")]
@@ -471,6 +471,8 @@ impl<
     }
 
     pub(super) fn command(&mut self, name: &str, arguments: &[Value]) {
+        #[cfg(feature = "popover-actions")]
+        self.told.note(name, arguments);
         #[cfg(feature = "native-fields")]
         if self.native_aim.is_none()
             && matches!(name, "setSelectionRange" | "setRangeText" | "format")
@@ -556,9 +558,10 @@ impl<
             #[cfg(feature = "dialogs")]
             ("showModal", Some(dialog)) => self.note_opened(dialog),
             #[cfg(feature = "popover-actions")]
-            ("showPopover" | "hidePopover" | "togglePopover", Some(_)) => {
+            ("showPopover" | "hidePopover" | "togglePopover", _) => {
+                let at = self.told.last();
                 self.aimed
-                    .push(Aim::Popover(name.into(), arguments.to_vec()));
+                    .push(Aim::Popover(at, name.into(), arguments.to_vec()));
             }
             #[cfg(feature = "kept-window")]
             ("hideWindow", _) => self.asked_window = Some(false),
@@ -770,8 +773,8 @@ impl<
                     continue;
                 }
                 #[cfg(feature = "popover-actions")]
-                Aim::Popover(name, args) => {
-                    self.run_popover_command(&name, &args);
+                Aim::Popover(at, name, args) => {
+                    self.moving(at, |host| host.run_popover_command(&name, &args));
                     continue;
                 }
                 #[cfg(feature = "list-seek")]
@@ -1051,6 +1054,13 @@ impl<
     ) -> Result<(), String> {
         self.engine.audio_event(track, event)?;
         self.settle()
+    }
+
+    #[cfg(feature = "copy-output")]
+    pub fn copy_selection(&self, text: &str) {
+        if let Some(write) = &self.copy {
+            write(text)
+        }
     }
 
     /// Receive committed writes from the first turn of a press.
@@ -1404,6 +1414,8 @@ impl<
             slider: self.slider_position(),
             #[cfg(feature = "slider")]
             suggestions: Some(&self.engine),
+            #[cfg(feature = "pull-refresh")]
+            pulls: self.pulls.as_deref(),
             pictures: &self.given,
             #[cfg(feature = "artwork")]
             artwork: self.artwork.as_deref().map(|a| (a, &a.drawings)),

@@ -1,9 +1,11 @@
 extension Snapshot {
   var raw: Int { 0 }
-  func subtree(_ ids: [UInt32]) -> [UInt32] { ids }
+  func subtree(_ roots: [UInt32]) -> [UInt32] {
+    roots + roots.flatMap { subtree(children($0)) }
+  }
   func font(_: UInt32) -> Float? { nil }
   func displayNone(_: UInt32) -> Bool { false }
-  func text(_ id: UInt32) -> String { id == 17 ? "" : "A" }
+  func text(_ id: UInt32) -> String { id == 17 || id == 18 ? "" : "A" }
 }
 
 typealias SceneButtonBase = UIButton
@@ -24,10 +26,40 @@ func exact_snapshot_platform_paint(_: Int, _ node: UInt32, _ ink: Bool, _: Int) 
   return ink && (9...11).contains(node) ? "named:dot" : ""
 }
 
+func exact_snapshot_detail_platform_paint(_: Int, _ id: UInt32, _ lines: Bool, _: Int) -> String {
+  switch (id, lines) {
+  case (11, true), (13, true), (25, true): return "named:line\0"
+  case (27, true): return "tintColor\0"
+  case (28, false): return "tintColor"
+  default: return ""
+  }
+}
+
+@MainActor func paragraphOwner(_ host: SessionView, _ id: UInt32) -> Bool {
+  host.snapshot?.firstChild(id) != nil
+}
+
+@MainActor func applySelectableParagraph(_ host: SessionView, _ id: UInt32, _ view: UIView) {
+  if id == 27 { host.applyLabel(view.subviews[0] as! UILabel, id) }
+}
+
+@MainActor func syncGradient(_ host: SessionView, _ id: UInt32, _ scene: Snapshot) {
+  if id == 28 {
+    host.views[id]?.backgroundColor = host.lineColour(id, "tintColor")
+  }
+}
+
 func backdropColour(_ name: String) -> UIColor? {
   if name == "named:word" { return UIColor { $0.userInterfaceStyle == .dark ? .red : .blue } }
   if name == "named:subtitle" { return .red }
   return UIColor { $0.accessibilityContrast == .high ? .green : .blue }
+}
+
+@MainActor func unchangedLines(_ host: SessionView, _ id: UInt32, _ label: UILabel) -> Bool {
+  if id == 29 { label.tag += 1 }
+  guard id == 11 else { return true }
+  let ink = label.attributedText?.attribute(.underlineColor, at: 0, effectiveRange: nil) as? UIColor
+  return ink == host.lineColour(id)
 }
 
 extension SessionView {
@@ -35,17 +67,68 @@ extension SessionView {
     get { false }
     set {}
   }
-  var session: UnsafeMutableRawPointer? { nil }
+  var session: UnsafeMutableRawPointer? { Unmanaged.passUnretained(self).toOpaque() }
   func take() {}
   func platformFont(_: UInt32) -> UIFont { .systemFont(ofSize: 16) }
-  func controlFace(_ id: UInt32) { buttonFace(id) }
-  func applyLabel(_: UILabel, _: UInt32) {}
+  func lineColour(_ id: UInt32, _ name: String? = nil) -> UIColor {
+    let node = snapshot!.firstChild(id) ?? id
+    let pair =
+      name.map { resolvedPaint(self, snapshot!, node, $0)! }
+      ?? platformLines(self, snapshot!, node)[0]!
+    return packedColour(pair.0, pair.1)
+  }
+  func applyLabel(_ label: UILabel, _ id: UInt32) {
+    label.attributedText = NSAttributedString(
+      string: "A", attributes: [.underlineColor: lineColour(id)])
+  }
+  func controlFace(_ id: UInt32) {
+    if id == 14 {
+      buttonFace(id)
+      return
+    }
+    if id == 30 {
+      views[id]!.tag += 1
+      return
+    }
+    (views[id] as? UIButton)?.setAttributedTitle(
+      NSAttributedString(string: "A", attributes: [.underlineColor: lineColour(id)]), for: .normal)
+  }
   func glyphTextFace(_ id: UInt32) { syncGlyphTextFace(id) }
   func bringTier2OverlayToFront() {}
 }
 
 extension GlyphTextView {
   var wordBackground: UInt32? { highlights.first?.light }
+
+  static let wordFont = UIFont.systemFont(ofSize: 18)
+
+  func checkWordPixels() {
+    var letter: UniChar = 65
+    var glyph: CGGlyph = 0
+    CTFontGetGlyphsForCharacters(Self.wordFont, &letter, &glyph, 1)
+    let run = ExglWire.GlyphRun(
+      faceIndex: 0, sizeBits: Float(18).bitPattern, colorRgba: 0, decorations: 0,
+      glyphs: [glyph], positions: [CGPoint(x: 0, y: 22)], advances: [13],
+      sourceStarts: [0], sourceEnds: [1])
+    let line = DecodedLine(originX: 0, originY: 4, baseline: 22, used: 13, height: 22, runs: [run])
+    document = .init(version: 1, lines: [line], sourceText: "A", isRTL: false)
+    let label = UILabel(frame: CGRect(x: 0, y: 0, width: 40, height: 30))
+    label.attributedText = NSAttributedString(
+      string: "A",
+      attributes: [.font: Self.wordFont, .backgroundColor: UIColor.magenta])
+    for view in [label, self] {
+      let ctx = CGContext(
+        data: nil, width: 40, height: 30, bitsPerComponent: 8, bytesPerRow: 160,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+      UIGraphicsPushContext(ctx)
+      view.draw(label.bounds)
+      UIGraphicsPopContext()
+      let pixels = ctx.data!.assumingMemoryBound(to: UInt32.self)
+      let count = (0..<1200).filter { UInt32(bigEndian: pixels[$0]) == 0xff00_ffff }.count
+      precondition(count > 80, "missing wrapper pixels on \(type(of: view)): \(count)")
+    }
+  }
 
   func platformInks() -> ([Int], UInt32) {
     (SystemBackground.rgba(inkColor), inlineInks[0].light)
@@ -66,8 +149,10 @@ extension UIBarButtonItem {
 }
 
 func exact_snapshot_side_text(_: Int, _: UInt32, _: UInt64, _: Int) -> String { "" }
-func exact_session_font_ref(_: UnsafeMutableRawPointer, _: UInt32, _: UInt32) -> UnsafeRawPointer? {
-  nil
+@MainActor func exact_session_font_ref(_: UnsafeMutableRawPointer, _: UInt32, _: UInt32)
+  -> UnsafeRawPointer?
+{
+  UnsafeRawPointer(Unmanaged.passUnretained(GlyphTextView.wordFont).toOpaque())
 }
 func exact_session_tier2_invalidate_env(_: UnsafeMutableRawPointer) {}
 
@@ -264,10 +349,70 @@ func systemBackground(_ light: UInt32, _ dark: UInt32) -> UIColor? {
     scene.extra[11] = [.href: ExactSceneHref()]
     link.apply(host, 11)
     precondition(rgba(link.label.textColor) == rgba(.blue), "link ink")
+    let button = UIButton()
+    host.views[13] = button
+    host.addSubview(button)
+    host.controlFace(13)
+    func lines(_ expected: UIColor) {
+      let titles = [link.label.attributedText, button.attributedTitle(for: .normal)]
+      for title in titles {
+        let line = title?.attribute(.underlineColor, at: 0, effectiveRange: nil) as? UIColor
+        precondition(line.map(rgba) == rgba(expected), "stale underline")
+      }
+    }
+    lines(.blue)
+    button.traitOverrides.accessibilityContrast = .high
+    button.updateTraitsIfNeeded()
     link.traitOverrides.accessibilityContrast = .high
     link.updateTraitsIfNeeded()
     host.refreshStyles()
     precondition(rgba(link.label.textColor) == rgba(.green), "link contrast")
+    lines(.green)
+
+    let nested = TextControl()
+    host.views[24] = nested
+    host.addSubview(nested)
+    scene.childIDs[24] = [25]
+    host.views[25] = nested.label
+    nested.apply(host, 24)
+    nested.traitOverrides.accessibilityContrast = .high
+    nested.updateTraitsIfNeeded()
+    nested.label.updateTraitsIfNeeded()
+    let plain = UILabel()
+    let unlined = UIButton()
+    host.views[29] = plain
+    host.views[30] = unlined
+    host.refreshStyles()
+    func underline(_ label: UILabel) -> [Int]? {
+      let line = label.attributedText?.attribute(.underlineColor, at: 0, effectiveRange: nil)
+      return (line as? UIColor).map(rgba)
+    }
+    precondition(underline(nested.label) == rgba(.green), "stale link run")
+    precondition(plain.tag == 0, "checked an unlined label")
+    precondition(unlined.tag == 0, "rebuilt an unlined button")
+
+    let selectable = UILabel()
+    let ramp = SceneBox()
+    scene.childIDs[26] = [27, 28]
+    host.views[27] = UIView()
+    host.views[27]!.addSubview(selectable)
+    host.views[28] = ramp
+    text.node = 27
+    scene.nodes[27] = text
+    var box = ExactSceneNode()
+    (box.node, box.kind) = (28, SceneKind.box.rawValue)
+    scene.nodes[28] = box
+    for accent: UInt32 in [0xff00_00ff, 0x00ff_00ff] {
+      var scope = ExactSceneColourScope()
+      scope.accent = SceneScopeAccent.rgba.rawValue
+      (scope.light, scope.dark) = (accent, accent)
+      scene.extra[26] = [.colourscope: scope]
+      refreshPlatformTint(host, scene, [26])
+      let expected = rgba(host.packedColour(accent, accent))
+      precondition(underline(selectable) == expected, "stale line tint")
+      precondition(ramp.backgroundColor.map(rgba) == expected, "stale stop tint")
+    }
+
     precondition(named.wordBackground == 0x00ff_00ff, "word contrast")
 
     // An inline wrapper supplies the paint for its leaves.
@@ -279,6 +424,17 @@ func systemBackground(_ light: UInt32, _ dark: UInt32) -> UIColor? {
     scene.paints[17] = ExactScenePaint()
     host.syncGlyphTextFace(10)
     precondition(named.wordBackground == 0x0000_ffff, "missing wrapper background")
+
+    text.node = 18
+    scene.nodes[18] = text
+    scene.childIDs[17] = [18]
+    scene.childIDs[18] = [13]
+    var literal = ExactScenePaint()
+    literal.background_light = 0xff00_ffff
+    literal.background_dark = 0xff00_ffff
+    scene.paints[18] = literal
+    host.syncGlyphTextFace(10)
+    named.checkWordPixels()
 
     let tinted = UILabel()
     host.addSubview(tinted)

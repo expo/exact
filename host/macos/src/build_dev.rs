@@ -3,6 +3,14 @@ use super::*;
 
 /// Compute the cache invalidation key for `ExactDevHost.app` (`LLP 1258.002` D2).
 pub fn dev_host_cache_key(minimum_os: &str, swift_dir: &Path) -> Result<String, String> {
+    host_key(minimum_os, swift_dir, |path| fs::read(path))
+}
+
+pub(super) fn host_key(
+    minimum_os: &str,
+    swift_dir: &Path,
+    read: impl Fn(&Path) -> std::io::Result<Vec<u8>>,
+) -> Result<String, String> {
     let mut hash = Sha256::new();
     for field in [
         env!("CARGO_PKG_VERSION"),
@@ -13,8 +21,12 @@ pub fn dev_host_cache_key(minimum_os: &str, swift_dir: &Path) -> Result<String, 
         hash.update(field);
         hash.update([0]);
     }
-    crate::links::hash_shared_images(&mut hash);
-    hash.update(crate::links_desktop::PICKER_VALUE);
+    // Generated links reflect fragments embedded when the builder was compiled.
+    // Read the files listed below on each key calculation to detect live edits.
+    let (header, swift) = emit_links(&select::dynamic_dev_selection(minimum_os));
+    hash.update(header);
+    hash.update([0]);
+    hash.update(swift);
     let apple = root().join("apple");
     for source in [
         "swift/Clock.c",
@@ -23,7 +35,10 @@ pub fn dev_host_cache_key(minimum_os: &str, swift_dir: &Path) -> Result<String, 
         "url-result/URLPolicy.swift",
         "motion/SavedLinkFile.swift",
         "scene/SceneReads.swift",
+        "scene/MenuImage.swift",
+        "scene/MenuLabels.swift",
         "scene/MenuPicture.swift",
+        "controls/SwitchWidth.swift",
         "scene/Suggestions.swift",
         "scene/TokenSuggestions.swift",
         "include/Clock.h",
@@ -56,7 +71,7 @@ pub fn dev_host_cache_key(minimum_os: &str, swift_dir: &Path) -> Result<String, 
         "../modules/packages/clipboard/swift/Sanitizer.swift",
     ] {
         let path = apple.join(source);
-        let bytes = fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let bytes = read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
         hash.update((bytes.len() as u64).to_le_bytes());
         hash.update(bytes);
     }
@@ -129,9 +144,7 @@ impl Preview {
         let Some(launch) = compiled.map.preview_launch() else {
             return Ok(None);
         };
-        let sites = compiled
-            .map
-            .development_table(&compiled.plan.encode(), compiled.map.compiled_app_root())?;
+        let sites = compiled.development_sites()?;
         Ok(Some(Self {
             launch: launch.clone(),
             setup_location: compiled.map.preview_setup_location(),
@@ -569,4 +582,29 @@ export async function label() { return await read("vault.key") === null ? "" : "
         overlap.contains("app.rs and app.ts both answer `label`"),
         "{overlap}"
     );
+}
+
+#[test]
+fn shared_swift_changes_invalidate_the_development_host() {
+    let selected = select::dynamic_dev_selection("14.0");
+    let dir = tempfile::tempdir().unwrap();
+    let key = |change: Option<&Path>| {
+        host_key("14.0", dir.path(), |path| {
+            let mut bytes = fs::read(path)?;
+            if Some(path) == change {
+                bytes.push(b' ');
+            }
+            Ok(bytes)
+        })
+        .unwrap()
+    };
+    let baseline = key(None);
+    assert_eq!(baseline, key(None));
+    let apple = root().join("apple");
+    let shared = host_sources(&selected, dir.path(), true)
+        .into_iter()
+        .filter(|path| path.starts_with(&apple));
+    for path in shared {
+        assert_ne!(baseline, key(Some(&path)), "{}", path.display());
+    }
 }

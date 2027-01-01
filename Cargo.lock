@@ -908,6 +908,7 @@ version = "0.1.0"
 dependencies = [
  "exact-motion",
  "exact-num",
+ "nix",
 ]
 
 [[package]]
@@ -1521,6 +1522,8 @@ dependencies = [
  "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-js-value",
+ "exact-kept",
+ "exact-kept-store",
  "exact-layout",
  "exact-library-abi",
  "exact-library-build",
@@ -1854,6 +1857,8 @@ dependencies = [
  "exact-engine-api",
  "exact-engine-cost",
  "exact-engine-worker",
+ "exact-kept",
+ "exact-kept-store",
  "exact-loader",
  "exact-plan",
  "exact-scene",
@@ -1907,6 +1912,7 @@ dependencies = [
  "core-foundation-sys",
  "exact-app",
  "exact-apple-keychain",
+ "exact-apple-tool",
  "exact-canvas",
  "exact-core",
  "exact-core-engine",
@@ -1923,12 +1929,14 @@ dependencies = [
  "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-js-value",
+ "exact-kept-store",
  "exact-kernel-style",
  "exact-layout",
  "exact-library-build",
  "exact-library-session",
  "exact-loader",
  "exact-location",
+ "exact-macos",
  "exact-markdown",
  "exact-motion",
  "exact-pkg-background",
@@ -2417,6 +2425,7 @@ dependencies = [
  "exact-canvas",
  "exact-color",
  "exact-core",
+ "exact-core-data",
  "exact-core-eval",
  "exact-core-fetch",
  "exact-core-layout",
@@ -2431,6 +2440,8 @@ dependencies = [
  "exact-js-api",
  "exact-js-ibex",
  "exact-js-ibex-compile",
+ "exact-kept",
+ "exact-kept-store",
  "exact-kernel-style",
  "exact-layout",
  "exact-location",
@@ -3174,6 +3185,7 @@ name = "exact-js-ts-build"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-filesystem",
  "exact-grants",
  "exact-js-admit",
  "exact-js-api",
@@ -3208,6 +3220,16 @@ dependencies = [
 [[package]]
 name = "exact-kept"
 version = "0.1.0"
+
+[[package]]
+name = "exact-kept-store"
+version = "0.1.0"
+dependencies = [
+ "exact-kept",
+ "getrandom 0.3.4",
+ "rustix",
+ "tempfile",
+]
 
 [[package]]
 name = "exact-kernel-style"
@@ -3431,6 +3453,7 @@ dependencies = [
  "exact-slab",
  "libc",
  "libloading",
+ "serde_json",
 ]
 
 [[package]]
@@ -3489,6 +3512,8 @@ dependencies = [
  "exact-js-ibex-compile",
  "exact-js-ts-build",
  "exact-js-value",
+ "exact-kept",
+ "exact-kept-store",
  "exact-layout",
  "exact-library-build",
  "exact-library-session",
@@ -3817,6 +3842,7 @@ dependencies = [
 name = "exact-native-cache"
 version = "0.1.0"
 dependencies = [
+ "exact-filesystem",
  "libc",
  "serde_json",
  "sha2 0.10.9",
@@ -4424,6 +4450,7 @@ dependencies = [
  "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-js-value",
+ "exact-kept-store",
  "exact-kernel-style",
  "exact-library-build",
  "exact-library-session",
@@ -4556,6 +4583,8 @@ dependencies = [
  "exact-engine-api",
  "exact-engine-carrier",
  "exact-js-ibex-compile",
+ "exact-kept",
+ "exact-kept-store",
  "exact-module-door",
  "exact-module-doubles",
  "exact-module-schema",
@@ -5242,6 +5271,7 @@ dependencies = [
  "exact-grants",
  "exact-js-ibex-compile",
  "exact-js-ts-build",
+ "exact-kept-store",
  "exact-layout",
  "exact-library-build",
  "exact-linux",
@@ -5305,11 +5335,15 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "contract",
+ "exact-core-engine",
  "exact-core-plan",
+ "exact-engine-api",
  "exact-engine-carrier",
  "exact-grants",
  "exact-js-ibex",
  "exact-js-ibex-compile",
+ "exact-kept",
+ "exact-kept-store",
  "exact-linux",
  "exact-linux-api",
  "exact-module-schema",
@@ -5332,6 +5366,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
+ "ureq",
  "windows",
  "windows-core",
  "windows-sys 0.61.2",

@@ -459,12 +459,21 @@ impl Lowerer<'_> {
         // compose with their shorthand.
         let timed = crate::motion::attrs(expanded, crate::theme::motion_tokens(&self.cx));
         let expanded = timed.as_deref().unwrap_or(expanded);
+        self.check_longhands(expanded, scope)?;
         let composed = self.compose_animation(expanded)?;
         if shadow_part == Some(false) {
             grouped::shadow::check_animations(expanded, &self.keyframes)?;
         }
         let expanded = composed.as_deref().unwrap_or(expanded);
-        self.check_required_row(n, attrs, expanded, placed_row, native_button)?;
+        let mut segments = None;
+        if let Some(required) = attrs.iter().find(|a| a.name == grouped::REQUIRES) {
+            if matches!(&required.value, Expr::Str(value, _) if value == "segmented-control") {
+                self.require_segments(n, expanded, control_size.as_deref(), required.span)?;
+                segments = Some(required.span);
+            } else {
+                self.check_required_row(n, required, expanded, placed_row, native_button)?;
+            }
+        }
         let in_svg = svg::in_svg(self.svg_depth > 0, parent_tag);
         decorations::check_target(tag, expanded, !in_text && !in_svg && children.is_empty())?;
         svg::check_authored_names(tag, in_svg, expanded)?;
@@ -503,7 +512,7 @@ impl Lowerer<'_> {
         if let Some(a) = (boxed.iter().flatten()).find(|a| a.name == "transform") {
             self.note_transform(&a.value, a.span);
         }
-        self.check_svg(tag, parent_tag, expanded)?;
+        self.check_svg(tag, parent_tag, expanded, scope)?;
         self.check_video_cuts(tag, positional, expanded)?;
         let vertical =
             self.check_inline_content(tag, parent_tag, attrs, expanded, in_text, in_svg)?;
@@ -1349,6 +1358,9 @@ impl Lowerer<'_> {
                 .iter()
                 .find(|(node, _)| node == span)
                 .map(|(_, identity)| identity.clone());
+            if let Some(at) = segments {
+                sites.required_segments.push((id.0, at));
+            }
             sites.nodes.push(site);
             for (row, choice) in row_choices {
                 sites.pending.push(crate::selection::Pending {

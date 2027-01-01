@@ -127,9 +127,10 @@ unsafe fn track(hwnd: HWND, shown: &Shown) -> Option<(u32, u32)> {
     if ClientToScreen(hwnd, &mut origin) == 0 {
         return None;
     }
+    let mut images = menu::Images::new(&shown.icons);
     let popup = menu::Popup::new()?;
     let mut choices = Vec::new();
-    popup.commands(&shown.menu, &mut choices)?;
+    popup.commands(&shown.menu, &mut choices, &mut images)?;
     let on_screen = |r: Rect| RECT {
         left: origin.x + r.x,
         top: origin.y + r.y,
@@ -172,7 +173,11 @@ fn flags(shown: &Shown) -> TRACK_POPUP_MENU_FLAGS {
     } else {
         TPM_VERTICAL
     };
-    across | down | turn | if rtl { TPM_LAYOUTRTL } else { 0 }
+    let either = match shown.menu.binding.anchor {
+        Some(_) => TPM_RIGHTBUTTON,
+        None => TPM_LEFTBUTTON,
+    };
+    across | down | turn | either | if rtl { TPM_LAYOUTRTL } else { 0 }
 }
 
 /// Windows leaves the press that closed a menu in the queue. On the button of the menu it would

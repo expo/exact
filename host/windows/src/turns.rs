@@ -323,6 +323,8 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             a.next = Some(Duration::ZERO);
         }
     }
+    #[cfg(feature = "pull-refresh")]
+    let input = crate::pull::pulled(host, view.as_deref(), input)?;
     #[cfg(feature = "surfaces")]
     let input = if let Some(v) = view.as_deref_mut() {
         v.surfaces.drain(host, std::io::stderr())?;
@@ -485,7 +487,11 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         Input::Physical(..) | Input::Pointing(..) | Input::BlurCanvas => (),
         #[cfg(feature = "dialog-blur")]
         Input::EffectsChanged => (),
+        #[cfg(all(feature = "pointers", feature = "copy-text"))]
+        Input::ClearSelection => (),
         Input::Expose | Input::Tick => (),
+        #[cfg(feature = "pull-refresh")]
+        Input::Pull(..) => unreachable!("it has become a turn"),
     }
     #[cfg(feature = "motion")]
     swap_seen(host, view.as_deref_mut(), press);
@@ -517,6 +523,15 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                 exact_core_plan::backdrops::backdrop(view.plan, dataset)
                     .is_some_and(|b| b.blur > 0.)
             });
+    }
+    #[cfg(all(
+        windows,
+        feature = "directwrite",
+        feature = "pointers",
+        feature = "copy-text"
+    ))]
+    if let Some(labels) = view.as_deref_mut().and_then(|v| v.labels.as_mut()) {
+        due |= labels.select(host, input)?;
     }
     due |= native && resized;
     #[cfg(all(windows, feature = "uniform"))]
@@ -691,7 +706,7 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                 ..
             }) => {
                 commands.clear();
-                labels.begin(Grid::new(host.size(), dest));
+                labels.begin(Grid::new(host.size(), dest), host.palette());
                 #[cfg(feature = "dialog-blur")]
                 {
                     labels.blur = blur;
@@ -885,6 +900,8 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             }
             v.text = text;
             v.publish(changed, moved, same_port);
+            #[cfg(feature = "pull-refresh")]
+            v.publish_pulls(host, &painted);
             #[cfg(feature = "button-access")]
             v.publish_buttons(host, &painted.controls);
             v.revision = revision;

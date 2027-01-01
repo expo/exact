@@ -34,7 +34,7 @@ exact dev macos
 
 The first run can take a few minutes to compile a development host. Exact reuses a compatible host across apps, and a first `app.ts`, `copyText` or sound compiles nothing. An app that needs more than that host has, such as its own Swift, `store.rs`, `wakelock` or `overflow-wrap="anywhere"`, takes a few minutes once to compile another host, and the command names what the shared one lacks. After that, edits to Contract or `app.ts` take seconds. Run `exact why macos/publication` in the app directory to see what the last build reused.
 
-The app opens in its own window and relaunches after each saved change to the app. Saving a file that the app is not built from, such as a script in its folder, leaves it running. The keys from [Run the app](../start.md#run-the-app) work here too. Press `w` to serve the web build or `i` to add the iOS Simulator. From a second terminal in the same folder, commands such as `exact show macos` can [read the open Mac app](../testing.md#look-inside-the-mac-app).
+The app opens in its own window and relaunches after each saved change to the app. Saving a file that the app is not built from, such as a script in its folder, leaves it running. For an app with [compiled app code](../compiled-app-code.md) (`app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`, `app.swift`, or `app.aln`), edits limited to compiled code with unchanged exported sources and direct signatures recompile only `AppCode.dylib` and restart at the current screen; omit `--host-pack` for `exact build macos`. The keys from [Run the app](../start.md#run-the-app) work here too. Press `w` to serve the web build or `i` to add the iOS Simulator. From a second terminal in the same folder, commands such as `exact show macos` can [read the open Mac app](../testing.md#look-inside-the-mac-app).
 
 To open one component with sample data, pass the exact name of a Contract `preview` from the app or one of its imports. From `apps/shop`, run `exact dev macos --preview "ProductCard · Regular"`. The window shows the sample card. Omitted action props do nothing. If an edit breaks the sample or changes its name, the last working window stays open until the selected name builds again.
 
@@ -185,7 +185,7 @@ When you relaunch a Mac app without a file or link, it normally opens only the m
 
 In a standalone app with [`restore` state](../data.md#keep-a-value-with-its-window), macOS can reopen the windows that were open when the app quit. With [Exact's sign-in](../sign-in.md#keep-records-per-account), each window gets its restored values back only if the same account is still signed in.
 
-- The main window and each unnamed window, such as one opened with `openWindow` or `window="new"`, can return with their own position, size and restored values. An app with a local `collection` can restore its one window.
+- The main window and each unnamed window, such as one opened with `openWindow` or `window="new"`, can return with their own position, size, route and restored values. This includes windows that share a [local collection](../windows.md#share-state-between-windows).
 - If **Close windows when quitting an application** is on in System Settings, a normal quit leaves no windows to reopen.
 
 After a normal quit, a [named window](../windows.md#window-size-and-relaunch), such as Settings, waits for the app to open it again. It remembers its position and size even without `restore`.
@@ -1470,7 +1470,7 @@ Return `false` on `.cancel`. If the destination is missing or the write fails, t
 
 ## Preview a document
 
-For files under `app:/data/`, `app:/cache/` or `app:/tmp/`, call [`showFile("app:/data/plan.pdf", title="Plan")`](../../../@main/modules/BUILTINS.md#show-a-file) in a standalone app. Add a read grant for the file's folder, such as `"fs.read app:/data"`, to the `grants` of `app.json`. `exact check macos` refuses `showFile` in an app with a collection, `surfaces` or `worlds`. Offer a web link there.
+For files under `app:/data/`, `app:/cache/` or `app:/tmp/`, call [`showFile("app:/data/plan.pdf", title="Plan")`](../../../@main/modules/BUILTINS.md#show-a-file) in a standalone app. Add a read grant for the file's folder, such as `"fs.read app:/data"`, to the `grants` of `app.json`. `exact check macos` refuses `showFile` in an app with a collection, `surfaces`, `worlds` or a [shader canvas](../../../@main/contract/reference/docs/recipes/gpu-shader.md). Offer a web link there.
 
 Quick Look sends the arrow keys to the control that had focus. Call `showFile` for the next row to replace the document and title without moving the window. Space and Escape close it and return focus to the control.
 

@@ -200,13 +200,15 @@ pub(super) fn select_collection(
     reject_if!(compiled.map.admitted_manifest().is_some_and(|(m, _)| m.frame_health_core()) =>
         at_collection("The iOS collection host cannot collect frame_health. \
             Set frame_health.mode to \"off\" in app.json.".into()));
+    super::world::check_collection_models(compiled.plan.plan(), "ios").map_err(at_collection)?;
     super::app_code::detect_all_for(&compiled.directory, super::app_code::Host::Ios)
         .map_err(at_collection)?;
     let account = super::account_origin::select_for(&compiled.directory, &compiled.plan, true)
         .map_err(at_collection)?;
     let (plan, mut origin) =
         Origin::select(source, target, compiled, collection_declaration_range)?;
-    origin.account_windows = super::publication::supports_multiple_scenes(&plan.0);
+    origin.account_windows =
+        plan.0.has_kept_mutations() || super::publication::supports_multiple_scenes(&plan.0);
     let incoming = crate::admit::links_incoming_calls(&plan.0);
     if incoming && origin.account_windows {
         let (why, remedy) = crate::admit::COLLECTION_CALL_WINDOW;
@@ -236,9 +238,10 @@ pub(super) fn select_collection(
         origin.account_sources =
             has_ts_source && plan.1.compiled_app_root().join("app.ts").is_file();
     } else {
-        let auth = plan
-            .1
-            .admitted_manifest()
+        let manifest = plan.1.admitted_manifest();
+        reject_if!(manifest.is_some_and(|(m, _)| m.json.pointer("/host/ios/pictureCache").is_some()) =>
+            refusal(source, origin.range, super::images::PictureCache::LOCAL_IOS.into()));
+        let auth = manifest
             .map(|(manifest, _)| manifest.auth_on("ios"))
             .transpose()
             .map_err(|why| refusal(source, origin.range.clone(), why))?
@@ -492,4 +495,37 @@ fn refusal(source: &Path, range: Option<Range>, message: String) -> Failure {
         std::env::args(),
     );
     Failure::Findings(vec![diagnostic(source, range, message).fix(fix)])
+}
+
+#[test]
+fn an_ios_collection_refuses_model_calls_before_linking() {
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    let fixture = crate::root().join("contract/tests/fixtures/account");
+    std::fs::copy(fixture.join("app.json"), app.path().join("app.json")).unwrap();
+    let text = std::fs::read_to_string(fixture.join("app.contract"))
+        .unwrap()
+        .replace(
+            "  view:",
+            r#"  mutation shown as shape bool
+  action clear:
+    send shown = unloadModel("game", "stage")
+  view:"#,
+        )
+        .replace(
+            "    column:",
+            r#"    column:
+      canvas surface=game()
+      button "Clear" press=clear"#,
+        );
+    std::fs::write(&source, text).unwrap();
+    let compiled = contract::compile_path_collection_mapped(&source).unwrap();
+    let why = admit_ios_collection(&source, compiled)
+        .err()
+        .expect("collection has no model bridge")
+        .to_string();
+    assert!(
+        why.contains("unloadModel") && why.contains("without an origin collection"),
+        "{why}"
+    );
 }

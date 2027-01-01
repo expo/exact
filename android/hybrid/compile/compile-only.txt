@@ -73,6 +73,8 @@ ImageFadeStubKt.class
 InlineControlsStubKt.class
 InputEditTextStubKt.class
 InterestStubKt.class
+KeptBuildKt.class
+KeptMutationsStubKt.class
 KeptSecretsStubKt.class
 KeySurfaceStubKt.class
 KeyboardDismissalStubKt.class
@@ -105,6 +107,7 @@ OpenUrlStubKt.class
 OptionGroupsStubKt.class
 OptionLinesStubKt.class
 PageKeyframesStubKt.class
+PictureCacheStubKt.class
 PinchesStubKt.class
 PlaybackLevelStubKt.class
 PlayerReportsStubKt.class

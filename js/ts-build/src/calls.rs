@@ -59,7 +59,8 @@ fn build_mode(release: bool) -> BuildMode {
     }
 }
 
-/// Linux uses the portable product.
+/// For a Linux app without `dataActor`. Its carrier enforces native confinement and starts each
+/// call in a fresh realm (LLP 1192.001 D1).
 pub fn compile(
     dir: &Path,
     declarations: &str,
@@ -80,18 +81,8 @@ pub fn compile_with_direct(
     env: &PublicEnv,
     direct: Option<&direct::DirectSurface>,
 ) -> Result<Vec<u8>, String> {
-    app_bytecode_with_env(
-        dir,
-        declarations,
-        sources,
-        build_mode(release),
-        env,
-        Publication::Shared,
-        None,
-        direct,
-    )
-    .map(|(bytes, _)| bytes)
-    .map_err(String::from)
+    compile_app_with(dir, declarations, sources, release, env, &[], None, direct)
+        .map_err(String::from)
 }
 
 /// For a session without a host. Exact's own Ibex carrier runs the calls there, and it
@@ -120,7 +111,7 @@ pub fn compile_hostless_with_direct(
     direct: Option<&direct::DirectSurface>,
 ) -> Result<Vec<u8>, String> {
     let publication = publication(sources, actor)?;
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     let env = &env.clone().with_system_locale();
     app_bytecode_with_env(
         dir,
@@ -160,13 +151,14 @@ pub fn compile_windows_with_direct(
     direct: Option<&direct::DirectSurface>,
     sends: impl Fn(&[u8]) -> bool,
 ) -> Result<Vec<u8>, String> {
+    let env = &env.clone().with_system_locale();
     let (bytes, manifest) = app_bytecode_with_env(
         dir,
         declarations,
         sources,
         build_mode(release),
         env,
-        Publication::Shared,
+        Publication::Stateless,
         None,
         direct,
     )?;
@@ -188,7 +180,7 @@ fn publication(sources: &[String], actor: &[String]) -> Result<Publication, Stri
     })
 }
 
-/// The iOS and macOS carriers can enforce native confinement.
+/// The native carriers enforce confinement.
 pub fn compile_app(
     dir: &Path,
     declarations: &str,

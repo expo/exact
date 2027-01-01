@@ -247,11 +247,11 @@ use window::{command_control, interactions, key_routes, Interactions};
 
 pub use presenter::{
     clock, context_menus, context_part, context_presenter, field_groups, keeps_pictures, menus,
-    module_commands, popover_actions, reads_formats, sidebar, unsupported, DataWindow,
-    MotionWindow, CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR, DECORATIONS, DECORATIONS_REPAIR,
-    DROP_REPAIR, HIDE_REPAIR, LINKS, LINKS_REPAIR, OPEN_REPAIR, ORIENTATION, ORIENTATION_REPAIR,
-    PICTURES, PICTURES_REPAIR, POPOVERS, POPOVERS_REPAIR, READER, READER_REPAIR, SIDEBAR,
-    SIDEBAR_REPAIR, TRAY, TRAY_REPAIR,
+    module_commands, opens_windows, popover_actions, reads_formats, sidebar, unsupported,
+    DataWindow, MotionWindow, CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR, DECORATIONS,
+    DECORATIONS_REPAIR, DROP_REPAIR, HIDE_REPAIR, LINKS, LINKS_REPAIR, OPEN_REPAIR, ORIENTATION,
+    ORIENTATION_REPAIR, PICTURES, PICTURES_REPAIR, POPOVERS, POPOVERS_REPAIR, READER,
+    READER_REPAIR, REFRESH, REFRESH_REPAIR, SIDEBAR, SIDEBAR_REPAIR, TRAY, TRAY_REPAIR,
 };
 use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;
@@ -516,6 +516,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     let drawing = presenter.has_drawing();
     #[cfg(not(feature = "drawing-activities"))]
     let drawing = false;
+    if cfg!(not(feature = "pull-refresh")) && exact_core_link::plan_uses_refresh(p) {
+        return Err(presenter::REFRESH_REPAIR.into());
+    }
     let ranges = app.draws_ranges(p);
     if cfg!(not(feature = "field-decorations")) && ranges {
         return Err(presenter::DECORATIONS_REPAIR.into());
@@ -567,7 +570,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     }
     #[cfg(feature = "popover-commands")]
     if popovers::used(p) {
-        if collection || !presenter.context_menus() {
+        if collection && !COLLECTION_MENUS || !presenter.context_menus() {
             return Err(popovers::REFUSAL.into());
         }
         popovers::check(p, &hints::named(p))?;
@@ -1174,6 +1177,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 }
                 if !vocabulary::property(prop) && prop.widget_aria().is_none() {
                     if let Some(why) = exact_core_plan::spin_value_refusal(&b, "Linux") {
+                        return Err(why);
+                    }
+                    if let Some(why) = exact_core_plan::swipes::delete_refusal(p, &b, "Linux") {
                         return Err(why);
                     }
                     let name = prop.name();

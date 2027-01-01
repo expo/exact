@@ -324,6 +324,41 @@ component App:
 
 Each child is one version. Put your preferred version first. With `"horizontal"`, a version fits when its natural width, including margins, is at most the width inside the box's padding. Text counts with its longest unwrapped line. A percentage in the width, margin or padding of a version adds nothing to its natural width.
 
+Use `-exact-view-that-fits="horizontal-group"` inside sibling buttons to change their contents together. Put one such view directly inside each button. Marked views with the same grandparent share a choice. A button hidden with `display="none"` takes no part. A second row makes a separate group.
+
+```contract
+component App:
+  state status = ""
+  action save:
+    status = "Saved"
+  action send:
+    status = "Sent"
+  view:
+    column:
+      row gap=8:
+        button appearance="none" flex=1 min-width=0 padding=4 press=save aria-label="Save draft" aria-keyshortcuts="F3":
+          view -exact-view-that-fits="horizontal-group":
+            row gap=8:
+              text "↓"
+              text "Save draft"
+            row gap=2:
+              text "↓"
+              text "Save"
+        button appearance="none" flex=1 min-width=0 padding=4 press=send aria-label="Send now" aria-keyshortcuts="F2":
+          view -exact-view-that-fits="horizontal-group":
+            row gap=8:
+              text "↑"
+              text "Send now"
+            row gap=2:
+              text "↑"
+              text "Send"
+      text status
+```
+
+Each button offers its content width after padding. If either first row needs more room, both buttons show their second rows. Widen the pair and both first rows return as soon as they fit. Focus, shortcuts and press handlers stay on the buttons. On the web, enable shortcuts with `"web_shortcuts": {}` in `app.json`.
+
+With more than two versions, the group tries each position in order until every view fits. A view that reaches its last child keeps that fallback for all later positions.
+
 Use `-exact-view-that-fits="vertical"` to choose by height. In this panel the button keeps its place and its focus. The picture appears only when the message fits below it.
 
 ```contract
@@ -390,6 +425,17 @@ component App:
 ```
 
 Here the text shrinks from 24 to 18 points. If the lines still need more than 96 points, `flex-shrink=0` keeps the paragraph at its full height so you can scroll to the last line. Widen the window and the same paragraph fits again at a larger size.
+
+With `box-sizing="border-box"`, the minimum height includes the padding and border. On all four sides, percentage padding uses the width of the containing block. For a grid item, that width is the width of its grid area.
+
+```contract
+component App:
+  view:
+    view width=120:
+      text "a\nb\nc\nd" white-space="pre-wrap" line-height=1 font-size=24 text-fit="shrink 75%" min-height=96 box-sizing="border-box" padding="10% 0"
+```
+
+The 12 points of padding above and below leave 72 points for four lines. Each line fits at 18 points. If the parent is 180 points wide, each edge takes 18 points. The text stays at its 18-point limit and the box grows to 108 points.
 
 The host measures a text that wraps 15 to 35 times to find its size, and again only when one of these changes. In a virtualized list, that happens for the rows near the screen.
 
@@ -551,7 +597,7 @@ This app passes `exact check` on the web, iOS, macOS and Android. Each host take
 - **Windows and Linux** take the gradients of iOS in an app with the [uniform renderer](platforms/windows.md#before-you-ship).
 - **Other Windows and Linux apps and terminal apps** refuse `background-image`. Use `background-color` instead.
 
-On iOS, macOS and Android, each gradient can expand to at most 16 stops (stops after `0%` or before `100%`, `transparent` stops and transitions between different nonzero alphas add extra stops). Use fixed colors or `light-dark()`. On Android, write stop positions as percentages or omit them. These hosts accept `background-image` only on box containers such as `view`, `column` or `row`, and refuse it on other elements such as `text`, `button` or `scroll`. Put it on a container around the element.
+On iOS, macOS and Android, each gradient can expand to at most 16 stops (stops after `0%` or before `100%`, `transparent` stops and transitions between different nonzero alphas add extra stops). Use fixed colors, `light-dark()` or [tokens with a platform colour](forma.md). On iOS and macOS, both renderers resolve each named stop before mixing the colours. On Android, write stop positions as percentages or omit them. These hosts accept `background-image` only on box containers such as `view`, `column` or `row`, and refuse it on other elements such as `text`, `button` or `scroll`. Put it on a container around the element.
 
 Write each `background-image` as a complete literal. To switch gradients, choose between complete literals, as in `background-image=(on ? "linear-gradient(45deg, navy, teal)" : "linear-gradient(90deg, navy, teal)")`. `exact check` refuses an interpolated angle or color on the web, iOS and Android, a built macOS app cannot parse one at run time, and the web also refuses a gradient read from a string state. iOS and Android also refuse a `match` between gradients. Write a condition such as `saved == none` instead.
 
@@ -869,7 +915,7 @@ A placeholder colour can follow state, such as `color=(invalid ? "#bc002d" : "#6
 
 This app passes `exact check` on the web, iOS, Android and macOS. Linux refuses `::selection`.
 
-Give a search hint a fixed size while the entered text follows the reader’s body size. Here the hint stays at 16 points on iOS and macOS, 16dp on Android and 16px on Linux and the web. Clear the field to see the hint again. Omit the size to use the editor’s font size.
+Give a search hint a fixed size while the entered text follows the reader’s body size. Here the hint stays at 16 points on iOS and macOS, 16dp on Android and 16px on Linux and the web. The field’s `letter-spacing` applies to both the hint and the entered text. Clear the field to see the hint again. Omit the size to use the editor’s font size.
 
 ```contract
 component App:
@@ -877,10 +923,12 @@ component App:
   action change(value: string):
     query = value
   view:
-    input value=query input=change placeholder="Search by title or author" aria-label="Search" font="-exact-body":
+    input value=query input=change placeholder="Search by title or author" aria-label="Search" font="-exact-body" letter-spacing=1:
       ::placeholder:
         font-size=16
 ```
+
+On Android, iOS and macOS, you can write `field-sizing="fixed"` on the search input above. This is the default. The field stays on one line, and the size of the hint does not change the field’s height.
 
 On iOS, macOS and Linux, use a whole number from 1 to 127 on a text input or a textarea. A one-line hint shares the entered text’s baseline. A textarea hint starts at the top of the text area and wraps at its own size. Leave out the hint size in a system search bar or a field with `field-sizing="content"`.
 
@@ -1034,11 +1082,11 @@ component Price:
       text "$48" color="-exact-secondary-label" text-decoration="line-through light-dark(#c0392b, #ff8a7a)"
 ```
 
-`text-decoration-color` sets the colour alone, for example from state: `text-decoration-color=(late ? "light-dark(#c0392b, #ff8a7a)" : "currentcolor")`. Without a colour, or with `currentcolor`, the line has the colour of the letters. Both take a token from a theme. The line then follows the colour scheme, an [app mode](forma.md#app-modes) and a [dial that changes while the app runs](forma.md#let-a-person-change-a-dial). In a native app the token cannot name a system colour, such as `-exact-label`, in any of its modes, and `exact check` refuses one that does.
+`text-decoration-color` sets the colour alone, for example from state: `text-decoration-color=(late ? "light-dark(#c0392b, #ff8a7a)" : "currentcolor")`. Without a colour, or with `currentcolor`, the line has the colour of the letters. Both take a token from a theme. On iOS and macOS, a [token with a platform colour](forma.md) can give the line its own system colour with either renderer. The line then follows the colour scheme, an [app mode](forma.md#app-modes) and a [dial that changes while the app runs](forma.md#let-a-person-change-a-dial). In a native app the token cannot name a system colour, such as `-exact-label`, in any of its modes, and `exact check` refuses one that does.
 
 An inner `text` stands on the line of the `text` around it, in that line's colour. A link in it keeps its own underline.
 
-The web, iOS, macOS, Android and Linux draw the colour. On Linux, the line is as opaque as the letters above it, and high contrast draws it in their colour. `exact check` refuses the colour on Windows. Omit it there, and `text-decoration="underline"` draws the line in the colour of the text.
+Every host draws the colour. On Linux and Windows, the line is as opaque as the letters above it, and high contrast draws it in their colour.
 
 `text-underline-offset` moves an underline away from the letters. It takes a length, a percentage of the font size, or a calculation of both, such as `max(2px, 10%)`. A negative one moves the line up:
 
@@ -1046,12 +1094,14 @@ The web, iOS, macOS, Android and Linux draw the colour. On Linux, the line is as
 component Terms:
   view:
     column padding=16:
-      text "Read the terms" font-size=20 text-decoration="underline" text-underline-offset="4px"
+      text "Read the terms" font-size=20 line-height=1.6 text-decoration="underline #245c46" text-underline-offset="4px"
 ```
 
-The offset is the distance from the baseline of the letters to the top of the line. `auto`, the default, leaves the line where the font puts it. An inner `text` inherits the offset for an underline of its own, and a strike does not move. The web and Android draw the offset. `exact check` refuses it on iOS, macOS, Linux and Windows. Omit it there, and the line stays where the font puts it.
+The offset is the distance from the baseline of the letters to the top of the line. `auto`, the default, leaves the line where the font puts it. An inner `text` inherits the offset for an underline of its own, and a strike does not move. All hosts draw the offset on each line when text wraps.
 
-Android draws one underline for each run of letters. Where an inner `text` has an underline of its own inside an underlined `text`, the web draws both lines, and Android draws the inner one. An offset cannot read `env()` on Android, and `exact check` refuses it there.
+Give the line room below the letters with `line-height`, as in the example. On iOS a native button keeps the font’s placement for an underline it gets from a surrounding element. On macOS a native push button omits that underline. For a custom distance on either host, put the decoration and offset on the button itself and omit `buttonStyle` and `appearance="auto"`.
+
+On native hosts each run of letters has one underline. Where an inner `text` has an underline of its own inside an underlined `text`, these hosts draw the inner one. The web draws both. On iOS, macOS and Android, `exact check` refuses an offset that reads `env()`.
 
 On Android, a line with its own colour or offset casts no blurred `text-shadow` when the text wraps. The letters keep their shadow.
 
@@ -1131,7 +1181,9 @@ The text itself keeps its case, so a copy and a screen reader have "Read Later".
 
 ## Bundled fonts
 
-A `font` declaration, outside any component, bundles a font file with the app. Name the family in `font-family`, in a style or on an element, with a fallback after it, such as a generic family: `system-ui`, `ui-sans-serif`, `sans-serif`, `ui-serif`, `serif`, `ui-monospace`, `monospace` or `ui-rounded`.
+Declare a `font` outside any component. Exact checks every declaration. The plan includes every face of each family a style can select. A drawing surface can request any declared family by name, so its plan keeps them all.
+
+Set `font-family` in a style or on an element. Follow the family name with a fallback such as `system-ui`, `ui-sans-serif`, `sans-serif`, `ui-serif`, `serif`, `ui-monospace`, `monospace` or `ui-rounded`.
 
 ```contract
 font "Inter" = "assets/fonts/InterVariable.ttf"
@@ -1154,6 +1206,30 @@ This app passes `exact check` on the web, iOS, Android, macOS, Windows and Linux
 - `app.json` needs no entry. A Forma `family` token can name the bundled family: `family.text = "Inter", system-ui`.
 
 `exact check` refuses a path that is absolute, uses `..` or is outside `assets/` (`lower-font-path`), a file that is not TTF or OTF, such as WOFF2 (`lower-font-format`), a missing file (`lower-font-unreadable`), a family that repeats a generic or declared family (`lower-font-duplicate`), and a weight outside 1 to 1000 or a range that runs backwards (`syntax-font-weight`).
+
+To switch families at run time, return a literal list from each arm of a conditional or a `match`. You can call a function in an arm and pass the result through a component prop. Here the button switches the greeting to the system font.
+
+```contract
+font "Inter" = "assets/fonts/InterVariable.ttf"
+
+enum Language = English | Arabic
+fn greetingFont(lang: Language) -> string = match lang { case English => "Inter, system-ui", case Arabic => "system-ui, sans-serif" }
+
+component App:
+  state lang = Language.English
+  action arabic:
+    lang = Language.Arabic
+  view:
+    column:
+      Greeting(family=greetingFont(lang))
+      button "AR" press=arabic
+
+component Greeting(family: string):
+  view:
+    text "Hello" font-family=family
+```
+
+Exact checks the faces in every arm, including arms the app skips at launch. Windows and the web require a finite choice. Where a host accepts a runtime string, it can name only installed and generic fonts. If a literal arm names a bundled family alongside an open choice, `exact check` points to that arm (`lower-font-runtime-bundled`). Return a literal fallback such as `"system-ui"` in place of the open value.
 
 Declare the TTF or OTF file even if you have a WOFF2 copy. The web build encodes each face as WOFF2 and loads it with `@font-face` and `font-display: swap`. It also splits a TTF face into Latin, Greek, Cyrillic and all other characters, and a browser downloads only what a page draws. iOS and macOS register the files with Core Text. Keep font files in `assets/fonts/` so macOS (`ATSApplicationFontsPath`) and Android bundle them. Android takes up to 32 MiB a face and 128 MiB in all. Windows reads the files from the app's package, installs nothing on the computer and takes up to 32 MiB a face. A list there has to start with a bundled family, `system-ui` or `sans-serif`. A character that the first font lacks comes from the next one that has it, and then from the system. `exact build linux` puts the files beside the app, which gives them to Fontconfig when it opens.
 
@@ -1403,6 +1479,21 @@ component App:
 `align-self="center"` centers a child of a `column` or a grid. A `scroll` and a `view` are `display: block`, where [CSS gives `align-self` no effect](https://www.w3.org/TR/css-align-3/#align-self-property), so the box stays at the start. `exact check` warns about that with `lower-align-self-on-block`.
 
 ## Calculated sizes, padding and offsets
+
+Most styles that take a number can read one that changes. Write the state or the calculation in its place:
+
+```contract
+component App:
+  state level = 1
+  action fade:
+    level = level / 2
+  view:
+    column gap=12:
+      button "Fade" press=fade
+      text "Hello" opacity=level letter-spacing=(level * 2)
+```
+
+On the web, a number that the style refuses as a literal, such as a negative `padding-top` or a fraction for `z-index`, undoes the action that set it. The last valid style stays.
 
 `space.xl` defaults to 35 points on iOS and 32 on macOS and Android. The same scale applies to `gap`, `padding`, `width` and `border-radius`. Both `gap="calc(space.xl + 1px)"` and `gap=(wide ? "calc(space.xl + 1px)" : "4px")` give 36 points on iOS and 33 on macOS and Android when `wide` is true. On those three hosts, `gap` cannot use a changing number, so choose between complete lengths that resolve to points. On every host, a literal `gap` calculation refuses percentages and viewport units.
 

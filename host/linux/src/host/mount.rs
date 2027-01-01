@@ -138,6 +138,8 @@ impl<
             cuts: exact_core_engine::Cuts::of(engine.plan()),
             #[cfg(feature = "scroll-rests")]
             rests: rests::Rests::of(engine.plan()),
+            #[cfg(feature = "pull-refresh")]
+            pulls: pull::Pulls::of(engine.plan()),
             #[cfg(feature = "contrast")]
             desktop: stage::WindowColours {
                 design: exact_core_link::app_accent(engine.plan()),
@@ -188,7 +190,7 @@ impl<
             sheet: None,
             menus: Default::default(),
             #[cfg(feature = "popover-actions")]
-            popovers: Vec::new(),
+            told: Default::default(),
             #[cfg(feature = "shortcut-menu")]
             shortcut: None,
             #[cfg(all(target_os = "linux", feature = "desktop"))]

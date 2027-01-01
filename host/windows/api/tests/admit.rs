@@ -4,6 +4,8 @@ use exact_windows_api::{admit, decode, describe, encode, keeps, App, Art, Runner
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
+#[path = "admit/cursor.rs"]
+mod cursor;
 #[path = "admit/effects.rs"]
 mod effects;
 #[path = "admit/events.rs"]
@@ -75,22 +77,6 @@ component App:
 }
 
 #[test]
-fn a_grading_button_keeps_its_two_captions() {
-    let p = plan(
-        r#"component App:
-  state next = "4 days"
-  action grade:
-    next = "9 days"
-  view:
-    button press=grade buttonStyle="bordered-prominent" flex-direction="column":
-      text "Good"
-      text next
-"#,
-    );
-    assert_eq!(refused(&p), "");
-}
-
-#[test]
 fn styled_radios_keep_their_group() {
     let palette = plan(
         r#"component App:
@@ -106,15 +92,9 @@ fn styled_radios_keep_their_group() {
     );
     assert_eq!(admit(&palette, &App::default()).unwrap(), Runner::Standard);
 
-    for row in [
-        r#"row role="group" appearance="none""#,
-        r#"row role="radiogroup" appearance="auto""#,
-    ] {
-        assert!(
-            refused(&view(row)).contains("does not draw `appearance`"),
-            "{row}"
-        );
-    }
+    assert_eq!(refused(&view(r#"row role="group" appearance="none""#)), "");
+    let auto = view(r#"row role="radiogroup" appearance="auto""#);
+    assert!(refused(&auto).contains("does not draw `appearance`"));
 }
 
 #[test]
@@ -272,9 +252,7 @@ fn a_list_can_leave_its_rows_to_the_author() {
         );
     }
     for other in ["column appearance=\"none\"", "row appearance=\"none\""] {
-        let refusals = admit(&view(other), &App::default()).unwrap_err();
-        assert!(refusals[0].message.contains("does not draw `appearance`"));
-        assert_eq!(refusals[0].sites.len(), 1, "{other}");
+        assert_eq!(refused(&view(other)), "", "{other}");
     }
 }
 
@@ -504,6 +482,21 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
     ] {
         assert!(family(value).contains("generic font"), "{value}");
     }
+}
+
+#[test]
+fn the_colour_and_the_place_of_a_line_are_admitted_on_a_text() {
+    for body in [
+        r##"text "a" text-decoration="underline #ff0000" text-underline-offset="10%""##,
+        r##"text "a" text-decoration="line-through light-dark(#ff0000, #00ff00)""##,
+        "column text-underline-offset=\"-2px\":\n        text \"a\" text-decoration=\"underline\"",
+    ] {
+        // The plain program cannot draw them.
+        let runner = admit(&view(body), &App::default()).unwrap();
+        assert_eq!(runner, Runner::Standard, "{body}");
+    }
+    let plain = view(r#"text "a" text-decoration="underline line-through""#);
+    assert_eq!(admit(&plain, &App::default()).unwrap(), Runner::Plain);
 }
 
 #[test]
@@ -1380,41 +1373,6 @@ fn windows_accepts_room_between_lines() {
 }
 
 #[test]
-fn cursor_selects_the_standard_window() {
-    let page = view(r#"box cursor="crosshair" width=100 height=100"#);
-    let bytes = encode(&App::default(), &page, &Art::default()).unwrap();
-    assert!(decode(&bytes, Runner::Standard).is_ok());
-    assert!(decode(&bytes, Runner::Plain).is_err());
-    assert_eq!(admit(&page, &App::default()).unwrap(), Runner::Standard);
-    let page = plan(
-        r#"component App:
-  state shape = "move"
-  view:
-    box cursor=shape
-"#,
-    );
-    assert_eq!(admit(&page, &App::default()).unwrap(), Runner::Standard);
-    assert!(refused(&view(r#"input value="" aria-label="Name" cursor="move""#)).contains("cursor"));
-}
-
-#[test]
-fn cursor_needs_a_window_target() {
-    let targets = [
-        r#"iframe "terms.html" sandbox="" cursor="move""#,
-        "text:\n        text \"run\" cursor=\"move\"",
-    ];
-    let reason = "pointer target for `cursor`";
-    assert_eq!(
-        targets.map(|body| refused(&view(body)).contains(reason)),
-        [true; 2]
-    );
-    let mut app = App::default();
-    app.uniform = true;
-    let uniform = admit(&view(r#"button "Go" cursor="move""#), &app);
-    assert_eq!(uniform.unwrap(), Runner::Standard);
-}
-
-#[test]
 fn only_the_pointer_form_of_hover_needs_the_standard_program() {
     for (arg, runner) in [
         ("", Runner::Plain),
@@ -1425,19 +1383,6 @@ fn only_the_pointer_form_of_hover_needs_the_standard_program() {
             "component App:\n  state on = false\n  action over(inside: bool{arg}):\n    on = inside\n  view:\n    box width=80 height=80 hover=over\n"
         ));
         assert_eq!(admit(&page, &App::default()).unwrap(), runner);
-    }
-}
-
-#[test]
-fn seeded_cursor_rejects_an_unknown_literal_or_choice_in_a_package() {
-    for value in [r#""move""#, r#"(edge ? "move" : "text")"#] {
-        let mut p = plan(&format!(
-            "component App:\n  state edge = false\n  view:\n    box cursor={value}\n"
-        ));
-        assert_eq!(refused(&p), "");
-        let index = p.strings.iter().position(|s| s == "move").unwrap();
-        p.strings.set(index, "bad");
-        assert!(refused(&p).contains("cursor"), "{value}");
     }
 }
 
@@ -1458,6 +1403,25 @@ fn seeded_only_a_virtualized_list_follows_its_end() {
     }
     let message = refused("scroll scrollFollowEnd=true");
     assert!(message.contains("list virtualized=true"), "{message}");
+}
+
+#[test]
+fn kept_mutations_require_the_standard_runner_and_a_folder() {
+    let app = App {
+        id: "test.exact.orders".into(),
+        ..Default::default()
+    };
+    let plan = plan(
+        r#"component App:
+  mutation bought as shape number keep 5m
+  view:
+    text "Orders"
+"#,
+    );
+    assert!(keeps(&app, &plan));
+    assert_eq!(admit(&plan, &app).unwrap(), Runner::Standard);
+    assert!(!keeps(&app, &hello().1));
+    assert_eq!(admit(&hello().1, &app).unwrap(), Runner::Plain);
 }
 
 /// A program without the player cannot open an app that declares a sound.

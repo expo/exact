@@ -79,6 +79,8 @@ mod pan;
 mod pictures;
 #[cfg(feature = "pointing")]
 pub mod pointing;
+#[cfg(feature = "pull-refresh")]
+pub mod pull;
 #[cfg(feature = "scroll-rests")]
 mod rests;
 pub mod reveal;
@@ -88,6 +90,8 @@ pub(crate) use mount::Request;
 #[cfg(feature = "status-item")]
 pub mod bar;
 pub(crate) mod pointer;
+#[cfg(feature = "popover-actions")]
+pub(crate) mod popovers;
 #[cfg(feature = "share")]
 mod share;
 #[cfg(feature = "shortcut-menu")]
@@ -289,9 +293,8 @@ pub struct Host<
     companion: TerminalCompanion,
     sheet: Option<Box<height::Sheet>>,
     pub(crate) menus: exact_core_engine::terminal_menus::Menus,
-    /// The popovers that were last told that they are open, by node and generation.
     #[cfg(feature = "popover-actions")]
-    popovers: Vec<focus::Mount>,
+    told: popovers::Told,
     #[cfg(feature = "shortcut-menu")]
     shortcut: Option<Arc<shortcut::Shortcut>>,
     /// The buttons placed outside the page, in a plan that has one.
@@ -307,6 +310,9 @@ pub struct Host<
     /// The movement of the scrollers, in an app that hears it.
     #[cfg(feature = "scroll-rests")]
     rests: Option<Box<rests::Rests>>,
+    /// The pulls and signs of an app with `refresh` or `refreshing`.
+    #[cfg(feature = "pull-refresh")]
+    pulls: Option<Box<pull::Pulls>>,
     /// The revision applied and not yet presented.
     unshown: Option<std::num::NonZeroU64>,
     awaiting_display: bool,
@@ -977,6 +983,8 @@ impl<
                     self.focus = None;
                 }
                 self.refresh();
+                #[cfg(feature = "pull-refresh")]
+                self.follow_refreshing();
                 #[cfg(feature = "artwork")]
                 if self.report_artwork()? {
                     continue;

@@ -55,6 +55,15 @@ fn payload(plan: &Plan, mut ty: TypesId) -> Option<StyleType> {
     }
 }
 
+impl Scope {
+    pub(crate) fn checking_colors(mut self) -> Self {
+        self.string_choices = true;
+        self.optional_style = true;
+        self.validate_only = true;
+        self
+    }
+}
+
 impl Entry {
     pub(super) fn selected_type(&self) -> Option<StyleType> {
         self.empty.then_some(StyleType::Absent).or(self.style_type)
@@ -120,7 +129,8 @@ impl Entry {
             }
             _ => return,
         };
-        if op.op == O::LoadDerive && self.style_type == Some(StyleType::Text) {
+        // An inlined alias already carries the choices of the prop it reads.
+        if op.op == O::LoadDerive && self.style_type == Some(StyleType::Text) && !self.from_prop {
             self.among = passed(plan, id as u32);
             self.from_prop = self.among.is_some();
         }
@@ -356,6 +366,8 @@ fn numeric_css(
 ) -> Checked<String> {
     use exact_kernel_style::StyleId::*;
     let prop = crate::projection::styles::css_name(id);
+    // A page that shares its literals marks each one. This printer writes only parts of them.
+    let map = &mut |value: &Value| map(value).map(|css| css.replace('\0', ""));
     if id == LineClamp {
         // Native hosts admit the same counts: a u32, where zero sets no limit.
         let count = checked_in(plan, value, &value.js, "line-clamp", "||v!==v>>>0");
@@ -485,7 +497,7 @@ fn numeric_css(
         let whole = bare && takes(1.0) && !takes(0.5);
         let below_zero = whole && takes(-1.0);
         // The compiler refuses a literal zero for a count and for a weight.
-        let positive = matches!(id, Orphans | Widows);
+        let positive = matches!(id, Orphans | Widows | ColumnCount);
         let checked = |js: &str, signed| {
             let domain = match (whole, signed) {
                 (true, true) => "||v!==(v|0)",
@@ -813,6 +825,12 @@ pub(crate) fn finite_lower(
                 value.js
             ))
         } else if let (Some(Value::List(items)), false) = (&value.among, value.option) {
+            if cx.scope.validate_only && value.from_prop {
+                for item in items.iter() {
+                    map(item)?;
+                }
+                return Ok(String::new());
+            }
             if value.from_prop && items.len() == 1 && !*cx.traps {
                 return map(&items[0]);
             }

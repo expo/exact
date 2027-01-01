@@ -363,6 +363,9 @@ pub struct PointerHandlers {
     pub crosses: bool,
     /// It has a `contextmenu` action.
     pub menu: bool,
+    /// It has a `contextPopover`, which an empty name also sets.
+    #[cfg(feature = "shortcut-menu")]
+    pub opens: bool,
     /// It handles `pan`, which no condition has turned off.
     pub pan: bool,
     /// The directions of [`exact_core_plan::presentation::open_pans`], from which a drag of a
@@ -379,6 +382,14 @@ impl PointerHandlers {
 
     pub fn any(self) -> bool {
         self.listens() || self.pan
+    }
+
+    /// Whether a secondary click on it runs an action or opens a menu.
+    pub fn asks(self) -> bool {
+        #[cfg(feature = "shortcut-menu")]
+        return self.menu || self.opens;
+        #[cfg(not(feature = "shortcut-menu"))]
+        self.menu
     }
 
     /// Whether it handles one of the four pointer events.
@@ -580,10 +591,11 @@ pub struct MarkdownRun {
     pub continues: bool,
 }
 
-/// Only Windows paints native button captions from the companion (LLP 1258.003).
+/// Windows reads selectable labels and native button captions from the companion (LLP 1258.003).
 #[cfg(any(windows, test))]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CaptionFacts {
+    pub selectable: bool,
     pub column: bool,
     pub alignment: Option<u32>,
     pub wrap: Option<bool>,
@@ -602,6 +614,7 @@ impl CaptionFacts {
             return Self::default();
         }
         Self {
+            selectable: false,
             column: kind == Kind::Button && style.flex_direction == FlexDirection::Column,
             alignment: style
                 .written(P::TEXT_ALIGN)
@@ -906,6 +919,7 @@ pub(super) fn carried_metadata(
     #[cfg(feature = "shortcut-menu")]
     {
         meta.context_popover = text(columns, PropId::ContextPopover);
+        meta.pointer.opens = meta.context_popover.is_some();
         meta.auto_menu = row.properties.has_role_token("menu")
             && text(columns, PropId::Popover).as_deref() == Some("auto");
     }

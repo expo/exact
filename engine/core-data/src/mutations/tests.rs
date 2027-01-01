@@ -101,8 +101,6 @@ fn feed_row() -> Resource {
         binding: 0,
         sample: SampleKind::None.into(),
         fetch: None,
-        #[cfg(not(exact_core_product))]
-        any_number: false,
     }
 }
 

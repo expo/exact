@@ -1041,6 +1041,7 @@ has_head=0
 has_caret_color=0
 has_images=0
 has_source_pictures=0
+picture_cache=0
 has_image_events=0
 case "$3" in
     image) has_images=1 ;;
@@ -1381,7 +1382,7 @@ fn rust_query_services_link_only_for_their_grants() {
         let tail = &BUILD[BUILD.find(start).expect(start)..];
         &tail[..tail.find(end).expect(end)]
     };
-    let secrets = part("has_app_secrets=0", "if [ \"$app_code_http\"");
+    let secrets = part("has_app_secrets=0", "[ \"$app_code_http\"");
     let flags = part(
         "rustflags=\"--cfg exact_android_canvas",
         "\nlink_extra_flags=",

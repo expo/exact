@@ -71,6 +71,15 @@ pub fn check_ios_bundles(
     })?;
     let manifest = manifest.for_ios();
     let mut refusals = Vec::new();
+    if let Err(message) = build::images::PictureCache::read(&manifest.json, "ios")
+        .and_then(|cache| cache.map_or(Ok(()), |c| c.check_ios(plan, is_origin, account)))
+    {
+        refusals.push(app_error(
+            Some("host.ios.pictureCache".into()),
+            message,
+            None,
+        ));
+    }
     if manifest.json["renderer"] == "uniform" {
         if let Some(message) = uniform_stroke_refusal(plan) {
             refusals.push(app_error(
@@ -100,6 +109,9 @@ pub fn check_ios_bundles(
             match build::apple_shaders(plan, app_dir, !is_origin) {
                 Ok(shaders) => rows.extend(shaders.rows()),
                 Err(why) => refusals.push(app_error(Some("shader".into()), why, None)),
+            }
+            if let Err(message) = build::check_model_calls(app_dir, plan, &rows, "ios") {
+                refusals.push(app_error(Some("worlds".into()), message, None));
             }
             if let Err(message) = build::capture_folders(plan, &manifest.json, &rows) {
                 refusals.push(app_error(

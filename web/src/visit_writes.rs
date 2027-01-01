@@ -6,7 +6,7 @@ use crate::{
 };
 use exact_kernel_style::{NodeType, PropId};
 use exact_plan::bytecode::instructions;
-use exact_plan::{Code, NodesRow, Opcode, RegionKind, Stdlib, StrId};
+use exact_plan::{Code, ComponentUsesId, NodesRow, Opcode, RegionKind, Stdlib, StrId};
 use std::{
     cell::OnceCell,
     collections::{BTreeMap, BTreeSet},
@@ -82,8 +82,11 @@ fn autofill(value: &str, sensitive: bool) -> bool {
 
 #[path = "address_payloads.rs"]
 mod address_payloads;
+#[path = "component_values.rs"]
+mod component_values;
 #[path = "finite_writes.rs"]
 pub(crate) mod finite_writes;
+use component_values::Flow;
 use finite_writes::Site;
 
 pub(crate) fn addresses(raw: &exact_plan::Plan) -> Result<Vec<(usize, Sink)>, String> {
@@ -104,13 +107,15 @@ pub(crate) fn addresses(raw: &exact_plan::Plan) -> Result<Vec<(usize, Sink)>, St
         return Ok(Vec::new());
     }
     let plan = probe.get_or_init(|| Plan::new(raw));
-    let fields = address_payloads::seeds(plan, sites);
+    let mut index = Default::default();
+    let mounts = exact_core_plan::Mounts::new(raw, &mut index);
+    let fields = address_payloads::seeds(plan, &mounts, sites);
     if fields.is_empty() {
         return Ok(Vec::new());
     }
     let mut graph = Graph::new(plan)?;
     graph.walk(plan)?;
-    address_payloads::attach(&mut graph, plan)?;
+    address_payloads::attach(&mut graph, plan, &mounts)?;
     let mut leaks = BTreeSet::new();
     for (site, origins) in fields {
         let seeds: Vec<_> = origins
@@ -131,7 +136,7 @@ pub(crate) fn addresses(raw: &exact_plan::Plan) -> Result<Vec<(usize, Sink)>, St
 // A vertex names a value. Sharing intermediate vertices keeps each operand,
 // including each reference to a derive or a local, to one edge per use.
 struct Graph {
-    edges: Vec<Vec<usize>>,
+    edges: Vec<Vec<(usize, Flow)>>,
     clean: usize,
     sinks: Vec<(Sink, usize)>,
     url_args: BTreeMap<StrId, Vec<usize>>,
@@ -191,6 +196,12 @@ impl Graph {
             actions,
             numbers: None,
         };
+        // Children supplied to a slot read the caller's rows. Resolve their
+        // scopes before linking each nested arm to its parent.
+        for arm in plan.component_use_frames.iter().filter_map(|f| f.slot_arm) {
+            let outer = plan.lexical_arm(Some(arm), 0).map(|(id, _)| id);
+            graph.scopes[arm.0 as usize] = graph.scope(outer);
+        }
         graph.outer_arms = plan
             .arms
             .iter()
@@ -202,24 +213,14 @@ impl Graph {
         Ok(graph)
     }
 
-    fn walk(&mut self, plan: &Plan) -> Result<(), String> {
-        for (id, slot) in plan.slots.iter().enumerate() {
-            let value = self.code(plan, slot.init, 0, self.scope(slot.owner), None)?;
-            // A page starts from finite numbers.
-            if self.numbers.is_none() || slot.owner.is_some() {
-                self.edge(value, id);
-            }
-        }
-        for (id, action) in plan.actions.iter().enumerate() {
-            let params = self.actions[id].params;
-            self.code(plan, action.body, params, self.clean, Some(id))?;
-        }
-        for site in &plan.component_uses {
+    fn bind_components(&mut self, plan: &Plan) -> Result<(), String> {
+        for (id, site) in plan.component_uses.iter().enumerate() {
             let def = plan.component_def(site.def);
             let scope = self.scope(plan.caller_arm(site));
             for (arg, prop) in site.args.iter().zip(def.props.iter()) {
                 let value = self.code(plan, plan.arg(arg).expr, 0, scope, None)?;
-                self.edge(value, self.derives + prop.0 as usize);
+                let prop = self.derives + prop.0 as usize;
+                self.connect(value, prop, Flow::Enter(ComponentUsesId(id as u32)));
             }
         }
         for frame in &plan.component_use_frames {
@@ -241,13 +242,29 @@ impl Graph {
                 for (value, i) in (first..).zip(passed.take(plan.action(prop).params.len as usize))
                 {
                     let site = Site::Passed(id.0, i);
-                    self.argument(plan, (binding.target, i), site, value);
+                    let received = self.delivered(value, Flow::Leave(frame.use_id));
+                    self.argument(plan, (binding.target, i), site, received);
                 }
             }
         }
+        Ok(())
+    }
+
+    fn walk(&mut self, plan: &Plan) -> Result<(), String> {
+        for (id, slot) in plan.slots.iter().enumerate() {
+            let value = self.code(plan, slot.init, 0, self.scope(slot.owner), None)?;
+            // A page starts from finite numbers.
+            if self.numbers.is_none() || slot.owner.is_some() {
+                self.edge(value, id);
+            }
+        }
+        for (id, action) in plan.actions.iter().enumerate() {
+            let params = self.actions[id].params;
+            self.code(plan, action.body, params, self.clean, Some(id))?;
+        }
         for (id, derive) in plan.derives.iter().enumerate() {
             let value = self.code(plan, derive.body, 0, self.scope(derive.owner), None)?;
-            if self.numbers.is_none() || !finite_writes::derive_checked(plan, &derive) {
+            if self.numbers.is_none() || !finite_writes::checked_in_turn(plan, &derive) {
                 self.stop(plan, derive.ty, Site::Derive(id as u32), value);
                 self.edge(value, self.derives + id);
             }
@@ -258,6 +275,7 @@ impl Graph {
             for code in row.args.iter().map(|id| plan.arg(id).expr) {
                 let params = self.actions[action].params;
                 let value = self.code(plan, code, params, self.clean, Some(action))?;
+                let value = self.delivered(value, Flow::Any);
                 for &receiver in &receivers {
                     self.argument(plan, (receiver, 0), Site::Result(receiver.0), value);
                 }
@@ -296,7 +314,7 @@ impl Graph {
                 }
             }
         }
-        Ok(())
+        self.bind_components(plan)
     }
 
     fn resource_address(
@@ -352,9 +370,7 @@ impl Graph {
     }
 
     fn edge(&mut self, read: usize, write: usize) {
-        if read != self.clean {
-            self.edges[read].push(write);
-        }
+        self.connect(read, write, Flow::Local);
     }
 
     fn value(&mut self, inputs: impl IntoIterator<Item = usize>) -> usize {
@@ -364,17 +380,6 @@ impl Graph {
             self.edge(input, vertex);
         }
         vertex
-    }
-
-    fn close(&self, seeds: &[usize]) -> Vec<bool> {
-        let mut marked = vec![false; self.edges.len()];
-        let mut pending = seeds.to_vec();
-        while let Some(vertex) = pending.pop() {
-            if !std::mem::replace(&mut marked[vertex], true) {
-                pending.extend(&self.edges[vertex]);
-            }
-        }
-        marked
     }
 
     fn code(

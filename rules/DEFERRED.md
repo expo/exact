@@ -299,6 +299,9 @@ than the beta still needs that reason answered.
   Under that waiver the owner also released streaming source results.
   Actor resources can return async iterators on the web, on Linux, in standalone Android APKs, standalone iOS
   development apps, standalone macOS apps and `exact test` (LLP 1209.001 D1).
+  Under the same waiver the owner released reads of app-owned module streams
+  in the actor in standalone macOS apps and iOS development apps without
+  collections (LLP 1172.008.003 D3).
   Other new globals, durable state and heap migration remain deferred.
 
 - **Foreground-started iOS location recording** (LLP 1207 D8, LLP 1172.008.003 D2,
@@ -414,8 +417,8 @@ than the beta still needs that reason answered.
   `MouseEvent`, and `MouseEvent.pointerType`, on the web, macOS, iOS, Android, Linux and Windows.
   On the web and macOS it also covers `target`, `isPrimary`, the contact size, the
   movement and the lock keys of a `PointerEvent`, and a `PointerEvent` after
-  the boolean on `hover`. The same waiver covers `pointerdowncapture` on the web,
-  and it covers `PointerEvent.samples` on iOS
+  the boolean on `hover`. The owner released `pointerdowncapture` on the web,
+  iOS, macOS and Android under the same waiver. It also covers `PointerEvent.samples` on iOS
   and the web, and `target`, the contact size, the movement, the lock keys
   and the `PointerEvent` of `hover` on Linux. Under the same waiver the owner
   released the pointer record and its fields for `hover`, the four touch
