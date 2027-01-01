@@ -29,9 +29,9 @@ pub(super) enum Aim {
     /// A mounted row for the window's own scroller.
     #[cfg(feature = "list-seek")]
     NativeRow(Vec<Value>),
-    /// `showPopover`, `hidePopover` or `togglePopover`, with its arguments.
+    /// Its number in `moved`, `showPopover`, `hidePopover` or `togglePopover`, and its arguments.
     #[cfg(feature = "popover-actions")]
-    Popover(String, Vec<Value>),
+    Popover(usize, String, Vec<Value>),
 }
 
 #[cfg(feature = "list-seek")]
@@ -559,8 +559,9 @@ impl<
             ("showModal", Some(dialog)) => self.note_opened(dialog),
             #[cfg(feature = "popover-actions")]
             ("showPopover" | "hidePopover" | "togglePopover", _) => {
+                let at = self.moved.len() - 1;
                 self.aimed
-                    .push(Aim::Popover(name.into(), arguments.to_vec()));
+                    .push(Aim::Popover(at, name.into(), arguments.to_vec()));
             }
             #[cfg(feature = "kept-window")]
             ("hideWindow", _) => self.asked_window = Some(false),
@@ -772,8 +773,8 @@ impl<
                     continue;
                 }
                 #[cfg(feature = "popover-actions")]
-                Aim::Popover(name, args) => {
-                    self.run_popover_command(&name, &args);
+                Aim::Popover(at, name, args) => {
+                    self.moving(at, |host| host.run_popover_command(&name, &args));
                     continue;
                 }
                 #[cfg(feature = "list-seek")]

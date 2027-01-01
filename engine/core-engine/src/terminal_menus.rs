@@ -609,9 +609,11 @@ impl Menus {
                 if was.part == part {
                     return false;
                 }
+                // Until the next frame it stands where the part before showed.
+                let shown = was.shown.filter(|_| part.is_some());
                 self.stack[i] = Binding {
                     parent: open.parent,
-                    command: Some(Command { part, ..was }),
+                    command: Some(Command { part, shown, ..was }),
                     ..binding
                 };
                 return true;

@@ -965,3 +965,241 @@ fn a_button_with_an_action_and_a_command_reports_both_in_order() {
     click(&mut d, "shut");
     assert_eq!(said(&d), "two:open one:open two:closed one:closed ");
 }
+
+/// Only what a command did counts: a rectangle outside the source opens nothing, and a popover
+/// that closes because another popover or a dialog opens does so then. Chromium gives these orders.
+#[test]
+fn toggles_follow_what_each_popover_command_did() {
+    let source = r##"component App:
+  state said = ""
+  action tell(name: string, e: ToggleEvent):
+    said = said + name + ":" + e.newState + " "
+  action late:
+    showPopover("one", source="near", sourceRect=DOMRect(x=90, y=0, width=5, height=5))
+    showPopover("two")
+    showPopover("one", source="near", sourceRect=DOMRect(x=1, y=1, width=5, height=5))
+  action first:
+    showPopover("a")
+  action replace:
+    showPopover("two")
+    showPopover("b")
+  action ask:
+    showModal("c")
+  action flip:
+    togglePopover("two")
+    togglePopover("one")
+    togglePopover("two")
+    togglePopover("two")
+  view:
+    column align-items="start":
+      text "Near" id="near" height=20 width=60
+      button "Late" press=late testId="late"
+      button "First" press=first testId="first"
+      button "Flip" press=flip testId="flip"
+      text said testId="said"
+      column id="one" popover="manual" toggle=tell("one"):
+        text "One"
+      column id="two" popover="manual" toggle=tell("two"):
+        text "Two"
+      column id="a" popover="auto" toggle=tell("a"):
+        button "Replace" press=replace testId="replace"
+        button "Ask" press=ask testId="ask"
+        button "Command" commandfor="c" command="show-modal" testId="command"
+      column id="b" popover="auto" toggle=tell("b"):
+        text "B"
+      dialog id="c" popover="auto" aria-label="C" toggle=tell("c"):
+        text "C"
+"##;
+    for (presses, expected) in [
+        (&["late"][..], "two:open one:open "),
+        (&["first", "replace"], "a:open two:open a:closed b:open "),
+        (&["first", "ask"], "a:open c:open a:closed "),
+        (&["first", "command"], "a:open c:open a:closed "),
+        (&["flip"], "one:open two:open "),
+    ] {
+        let mut d = open(source);
+        for name in presses {
+            let node = d.host.find(name).unwrap();
+            d.host.press(node).unwrap();
+            show(&mut d);
+        }
+        assert_eq!(said(&d), expected, "{presses:?}");
+    }
+}
+
+/// The commands of a `toggle` action wait for the frame that shows the popover.
+#[test]
+fn toggles_follow_the_commands_of_a_toggle_action() {
+    let source = r##"component App:
+  state said = ""
+  action tell(name: string, e: ToggleEvent):
+    said = said + name + ":" + e.newState + " "
+  action show:
+    said = "show "
+    showPopover("one")
+  action more(e: ToggleEvent):
+    said = said + "one:" + e.newState + " "
+    if e.newState == "open":
+      showModal("ask")
+      showPopover("two")
+  view:
+    column:
+      button "Show" press=show testId="show"
+      text said testId="said"
+      column id="one" popover="manual" toggle=more:
+        text "One"
+      dialog id="ask" popover="auto" aria-label="Ask" toggle=tell("ask"):
+        text "Ask"
+        column id="two" popover="manual" toggle=tell("two"):
+          text "Two"
+"##;
+    let mut d = open(source);
+    click(&mut d, "show");
+    assert_eq!(said(&d), "show one:open ask:open one:closed two:open ");
+}
+
+/// A `close` action that opens a popover runs after its dialog closed.
+#[test]
+fn a_popover_of_a_close_action_reports_after_the_dialog() {
+    let source = r##"component App:
+  state said = ""
+  action tell(name: string, e: ToggleEvent):
+    said = said + name + ":" + e.newState + " "
+  action next:
+    showPopover("two")
+  view:
+    column:
+      button "Ask" commandfor="one" command="show-modal" testId="ask"
+      text said testId="said"
+      column id="two" popover="manual" toggle=tell("two"):
+        text "Two"
+      dialog id="one" popover="auto" aria-label="One" toggle=tell("one") close=next:
+        button "Close" commandfor="one" command="close" testId="close"
+"##;
+    let mut d = open(source);
+    click(&mut d, "ask");
+    click(&mut d, "close");
+    assert_eq!(said(&d), "one:open one:closed two:open ");
+}
+
+/// A box that can move, but stands where the layout puts it, is clipped like any other.
+#[test]
+fn a_rectangle_that_is_scrolled_away_in_a_box_with_a_transition_opens_nothing() {
+    for (from, to) in [
+        (
+            "height=20 width=60",
+            "height=20 width=60 transition=\"translate 1s\"",
+        ),
+        (
+            "row gap=20 align-items=\"start\"",
+            "row gap=20 align-items=\"start\" transition=\"opacity 1s\"",
+        ),
+    ] {
+        let source = part_page().replacen(from, to, 1);
+        assert_ne!(source, part_page());
+        let mut d = scrolled(&source);
+        click(&mut d, "part");
+        assert_eq!(rect(&d, "info"), None, "{to}");
+        assert_eq!(d.host.text("said"), None, "{to}");
+    }
+}
+
+/// The place in the layout is scrolled away, and the box is drawn 60 lower.
+#[test]
+fn a_rectangle_in_a_translated_source_shows() {
+    let row = "row gap=20 align-items=\"start\"";
+    let source = part_page().replace(
+        row,
+        &format!("{row} translate=\"0px 60px\" transition=\"translate 1s\""),
+    );
+    let mut d = open(&source);
+    send(&mut d, Input::Wheel(10, 10, 60.));
+    show(&mut d);
+    click(&mut d, "part");
+    assert_eq!(corner(&d, "info"), Some((10, 41)));
+    assert_eq!(said(&d), "closed>open ");
+}
+
+/// A sticky box leaves with the box around it.
+#[test]
+fn a_rectangle_in_a_sticky_source_that_left_opens_nothing() {
+    let row = "        row gap=20 align-items=\"start\":\n          if present:\n            text \"Near\" id=\"near\" height=20 width=60\n          button \"Far\" id=\"far\" testId=\"far\" height=40 width=60\n";
+    let inner = row
+        .replace("\n  ", "\n    ")
+        .replacen(
+            "        row",
+            "        column height=100:\n          row",
+            1,
+        )
+        .replace("\"start\":", "\"start\" position=\"sticky\" top=0:");
+    let source = part_page().replace(row, &inner);
+    for (by, open_at) in [(60., Some((10, 11))), (200., None)] {
+        let mut d = open(&source);
+        send(&mut d, Input::Wheel(10, 10, by));
+        show(&mut d);
+        click(&mut d, "part");
+        assert_eq!(corner(&d, "info"), open_at, "{by}");
+        assert_eq!(d.host.text("said").is_some(), open_at.is_some(), "{by}");
+    }
+}
+
+/// The page scrolls after the command and before the next frame.
+#[test]
+fn a_panel_keeps_only_its_last_place() {
+    let source = part_page().replace("id=\"near\" height=20", "id=\"near\" height=200");
+    for whole in [false, true] {
+        let mut d = open(&source);
+        click(&mut d, "part");
+        assert_eq!(corner(&d, "info"), Some((10, 41)));
+        if whole {
+            click(&mut d, "move");
+            assert_eq!(corner(&d, "info"), Some((0, 230)));
+        }
+        click(&mut d, "right");
+        let part = d.host.find("part").unwrap();
+        d.host.press(part).unwrap();
+        send(&mut d, Input::Wheel(10, 10, 80.));
+        show(&mut d);
+        let place = corner(&d, "info");
+        assert_eq!(place, (!whole).then_some((10, 41)), "{whole}");
+    }
+}
+
+/// The page starts beside the sidebar, which hides as much at its other end.
+#[cfg(feature = "custom-sidebar")]
+#[test]
+fn a_rectangle_beyond_a_page_with_a_sidebar_opens_nothing() {
+    let source = r##"component App:
+  state said = ""
+  action told(e: ToggleEvent):
+    said = said + e.newState + " "
+  action inside:
+    showPopover("info", source="aside", sourceRect=DOMRect(x=1, y=1, width=5, height=5))
+  action beyond:
+    showPopover("info", source="far", sourceRect=DOMRect(x=1, y=1, width=5, height=5))
+  view:
+    row:
+      aside toolbarPlacement="sidebar" aria-label="Sidebar" width=180:
+        text "Aside" id="aside" height=20 width=60 margin-left=150
+      column width="100%":
+        button "Inside" press=inside testId="inside"
+        button "Beyond" press=beyond testId="beyond"
+        text said testId="said"
+        row width=340:
+          box width=270 height=20 flex-shrink=0
+          text "Far" id="far" width=60 height=20 flex-shrink=0
+        column id="info" popover="manual" toggle=told width=40:
+          text "Info"
+"##;
+    for (name, expected) in [("beyond", None), ("inside", Some("open "))] {
+        let mut d = open(source);
+        let pane = exact_linux::paint::SidebarHost {
+            width: 300,
+            ..Default::default()
+        };
+        d.host.set_custom_sidebar(Some(pane)).unwrap();
+        show(&mut d);
+        click(&mut d, name);
+        assert_eq!(d.host.text("said").as_deref(), expected, "{name}");
+    }
+}

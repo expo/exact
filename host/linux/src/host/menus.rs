@@ -173,19 +173,42 @@ impl<
         }
     }
 
-    /// Keep the order in which an action opens, closes and toggles popovers and dialogs.
+    /// Keep the place of a command among those that open and close popovers and dialogs. What a
+    /// popover's command changes is known once it has run.
     #[cfg(feature = "popover-actions")]
     pub(super) fn note_moved(&mut self, name: &str, arguments: &[Value]) {
-        let last = arguments.len().saturating_sub(2);
-        let (target, opens) = match name {
-            "showModal" => (0, Some(true)),
-            "close" | "hidePopover" => (0, Some(false)),
-            "showPopover" => (last, Some(true)),
-            "togglePopover" => (last, None),
+        let opens = match name {
+            "showModal" => Some(true),
+            "close" => Some(false),
+            "showPopover" | "hidePopover" | "togglePopover" => None,
             _ => return,
         };
-        let id = arguments.get(target).and_then(Value::as_str);
-        self.moved.extend(id.map(|id| (id.to_owned(), opens)));
+        let id = arguments.first().and_then(Value::as_str).zip(opens);
+        let change = id.map(|(id, opens)| (id.to_owned(), opens));
+        self.moved.push(change.into_iter().collect());
+    }
+
+    /// Keep what `run` opened and closed as the work of the command that is number `at` in `moved`.
+    #[cfg(feature = "popover-actions")]
+    pub(super) fn moving(&mut self, at: usize, run: impl FnOnce(&mut Self)) {
+        let open = |host: &Self| -> Vec<_> {
+            let stack = host.menus.stack.iter();
+            stack.map(|b| b.root.node).collect()
+        };
+        let before = open(self);
+        run(self);
+        let after = open(self);
+        let closed = before.iter().filter(|n| !after.contains(n));
+        let opened = after.iter().filter(|n| !before.contains(n));
+        let changes = closed.map(|n| (n, false)).chain(opened.map(|n| (n, true)));
+        let named = |(&node, opens): (&u32, bool)| {
+            let id = self.companion.node(node)?.id.clone()?;
+            Some((id, opens))
+        };
+        let changes: Vec<_> = changes.filter_map(named).collect();
+        if let Some(moved) = self.moved.get_mut(at) {
+            moved.extend(changes);
+        }
     }
 
     /// The rectangle of a `DOMRect` if some of it shows in `source`, by the painter's rounding.
@@ -200,20 +223,32 @@ impl<
             return None;
         }
         let (mut x, mut y) = (0., 0.);
-        let mut clip = crate::Rect::new(0, 0, self.size.0 as i32, self.size.1 as i32);
+        #[cfg(feature = "custom-sidebar")]
+        let (w, h) = self.page_size();
+        #[cfg(not(feature = "custom-sidebar"))]
+        let (w, h) = self.size;
+        let mut clip = crate::Rect::new(0, 0, w as i32, h as i32);
+        // The top of the scroll port, and where the content of the box around ends.
+        let (mut top, mut bottom) = (None, 0.);
         let path = std::iter::successors(Some(source), |&id| self.snapshot.parent(id));
         for id in path.collect::<Vec<_>>().into_iter().rev() {
             let node = &self.snapshot.item(id)?.node;
             (x, y) = (x + node.x, y + node.y);
+            let meta = self.companion.node(id);
             // Only the next frame knows where these show. What they clip themselves is known.
-            let elsewhere = self.companion.node(id).is_some_and(|meta| {
-                meta.sticky
-                    || meta.motion.is_some()
+            let elsewhere = meta.is_some_and(|meta| {
+                meta.motion.as_ref().is_some_and(|m| m.moves())
                     || meta.popover.is_some()
                     || meta.semantic_tag.as_deref() == Some("dialog")
             });
-            if elsewhere || self.navigation.fixed.iter().any(|f| f.node == id) {
+            if elsewhere
+                || self.navigation.fixed.iter().any(|f| f.node == id)
+                || self.companion.custom_sidebar() == Some(id)
+            {
                 clip = crate::Rect::new(i32::MIN / 2, i32::MIN / 2, i32::MAX, i32::MAX);
+                top = None;
+            } else if let Some(top) = top.filter(|_| meta.is_some_and(|meta| meta.sticky)) {
+                y = (bottom - node.height).min(top).max(y);
             }
             if id == source {
                 let source = crate::Rect::snap(x, y, node.width, node.height);
@@ -228,12 +263,16 @@ impl<
                 let port = crate::Rect::snap(x + port.x, y + port.y, port.width, port.height);
                 clip = clip.intersect(port);
             }
+            bottom = y + node.height;
             if node.flags & flag::SCROLLS != 0 {
                 #[cfg(feature = "pointing")]
                 {
                     x -= self.offset_across(id).round();
                 }
-                y -= self.offset(id).round();
+                let down = self.offset(id).round();
+                top = Some(y);
+                bottom += crate::paint::scroll_limit(&self.snapshot, node) - down;
+                y -= down;
             }
         }
         None
@@ -276,7 +315,12 @@ impl<
     /// the commands that did it. Returns whether there was one.
     #[cfg(feature = "popover-actions")]
     pub(super) fn tell_popovers(&mut self) -> Result<bool, String> {
-        let moved = std::mem::take(&mut self.moved);
+        // A command that waits for a frame has yet to say what it did.
+        let waits = |aim: &stage::Aim| matches!(aim, stage::Aim::Popover(..));
+        let moved = match self.aimed.iter().any(waits) {
+            true => self.moved.clone(),
+            false => std::mem::take(&mut self.moved),
+        };
         if !self.popovers_changed() {
             return Ok(false);
         }
@@ -288,17 +332,23 @@ impl<
             .map(|p| (*p, false))
             .chain(opened.map(|p| (*p, true)));
         let mut changes: Vec<_> = changes.collect();
+        // A modal dialog closes the popovers that it makes inert, after it opened.
+        let modals = &self.companion.open_modals;
+        let opens = |(id, opens): &(String, bool)| *opens && modals.contains(id);
+        let modal = moved.iter().position(|m| m.iter().any(opens));
         changes.sort_by_key(|&((node, _), open)| {
             let id = self.companion.node(node)?.id.as_ref()?;
             // The last command that changed it. One that found it so already does not count.
             let (mut shown, mut by) = (!open, None);
-            for (i, (_, opens)) in moved.iter().enumerate().filter(|(_, m)| m.0 == *id) {
-                let opens = opens.unwrap_or(!shown);
-                if opens != shown {
-                    (shown, by) = (opens, Some(i));
+            let all = moved.iter().enumerate();
+            let all = all.flat_map(|(i, changes)| changes.iter().map(move |c| (i, c)));
+            for (i, (_, opens)) in all.filter(|(_, c)| c.0 == *id) {
+                if *opens != shown {
+                    (shown, by) = (*opens, Some(i));
                 }
             }
-            by
+            by.map(|i| (i, false))
+                .or(modal.filter(|_| !open).map(|i| (i, true)))
         });
         for (popover, open) in changes {
             self.engine.terminal_popover_event(popover, open)?;
