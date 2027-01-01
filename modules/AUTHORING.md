@@ -2660,7 +2660,8 @@ export async function saveClip(path: string): Promise<number> {
 ```
 
 - `readFile` returns a `Uint8Array`. Give whole byte offsets from zero up to
-  the file size. The end is exclusive. Read or write at most 1 MiB per call.
+  the file size. The end is exclusive. Offsets and the result of `fileSize`
+  must fit in a JavaScript safe integer. Read or write at most 1 MiB per call.
 - `await atomicWriteFile({ path, data })` replaces a file with a
   `Uint8Array`. Both writes and copies publish the new file in one rename.
   A copy streams the contents and can exceed 1 MiB.

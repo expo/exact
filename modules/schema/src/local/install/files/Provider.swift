@@ -8,16 +8,20 @@ final class FilesModule: ExactModule {
     _ path: String, _ call: CallContext,
     _ use: @escaping @Sendable (FileHandle) throws -> T
   ) async throws -> T {
-    if path.hasPrefix("app:/tmp/picked/") {
-      return try await self.context.withFile(path, for: call) { url in
-        try use(FileHandle(forReadingFrom: url))
-      }
-    }
+    let context = self.context
     return try await work {
+      if path.hasPrefix("app:/tmp/picked/") {
+        return try await context.withFile(path, for: call) { url in
+          let file = try FileHandle(forReadingFrom: url)
+          defer { try? file.close() }
+          return try use(file)
+        }
+      }
       guard path.hasPrefix("app:/data/") || path.hasPrefix("app:/cache/") else {
         throw CocoaError(.fileReadNoPermission)
       }
       let opened = try files().open(path)
+      defer { try? opened.file.close() }
       guard opened.info.st_nlink <= 1 else { throw CocoaError(.fileReadNoPermission) }
       return try use(opened.file)
     }
@@ -25,7 +29,7 @@ final class FilesModule: ExactModule {
 
   func readFile(context: CallContext, args: LocalFiles_ReadFileArgs) async throws -> [UInt8] {
     guard let start = UInt64(exactly: args.start), let end = UInt64(exactly: args.end),
-      end >= start, end - start <= limit
+      end >= start, end < 1 << 53, end - start <= limit
     else { throw CocoaError(.fileReadTooLarge) }
     return try await source(args.path, context) { file in
       guard try file.seekToEnd() >= end else { throw CocoaError(.fileReadCorruptFile) }
@@ -38,7 +42,11 @@ final class FilesModule: ExactModule {
   }
 
   func fileSize(context: CallContext, args: LocalFiles_FileSizeArgs) async throws -> Double {
-    try await source(args.path, context) { Double(try $0.seekToEnd()) }
+    try await source(args.path, context) { file in
+      let size = try file.seekToEnd()
+      guard size < 1 << 53 else { throw CocoaError(.fileReadTooLarge) }
+      return Double(size)
+    }
   }
 
   func atomicWriteFile(context: CallContext, args: LocalFiles_AtomicWriteFileArgs) async throws
@@ -77,12 +85,13 @@ final class FilesModule: ExactModule {
 
   func rm(context: CallContext, args: LocalFiles_RmArgs) async throws -> Bool {
     let path = args.path
-    if path.hasPrefix("app:/tmp/picked/") {
-      try await self.context.releasePickedFile(path, for: context)
-      return true
-    }
+    let sdk = self.context
     return try await work {
-      try parent(path) { dir, name in
+      if path.hasPrefix("app:/tmp/picked/") {
+        try await sdk.releasePickedFile(path, for: context)
+        return true
+      }
+      return try parent(path) { dir, name in
         guard let type = try kind(dir, name) else { return false }
         guard unlinkat(dir, name, type == S_IFDIR ? AT_REMOVEDIR : 0) == 0 else { throw failure() }
         return true
@@ -93,9 +102,10 @@ final class FilesModule: ExactModule {
 
 private let limit = 1 << 20
 
-private func work<T: Sendable>(_ body: @Sendable () throws -> T) async throws -> T {
+@concurrent private func work<T: Sendable>(_ body: @Sendable () async throws -> T) async throws -> T
+{
   try Task.checkCancellation()
-  return try body()
+  return try await body()
 }
 
 private func files() -> ExactAppFiles {

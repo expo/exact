@@ -1,15 +1,12 @@
+import ExactModules
 import Foundation
 
-struct CallContext {}
-@MainActor class ExactModule {
-  var context: ExactModule { self }
-  func withFile<T>(
-    _ path: String, for call: CallContext, _ use: @Sendable (URL) async throws -> T
-  ) async throws -> T { fatalError("Unexpected pick") }
-  func releasePickedFile(_ path: String, for call: CallContext) async throws {
-    fatalError("Unexpected release")
-  }
+// Both kinds of source must finish the copy away from the window's thread.
+func renameat(_ dir: Int32, _ from: String, _ target: Int32, _ to: String) -> Int32 {
+  precondition(pthread_main_np() == 0, "Publishing on the main thread")
+  return Darwin.renameat(dir, from, target, to)
 }
+
 struct LocalFiles_ReadFileArgs {
   let path: String
   let start, end: Double
@@ -25,8 +22,14 @@ typealias LocalFiles_RmArgs = LocalFiles_FileSizeArgs
 
 @main struct Test {
   @MainActor static func main() async throws {
-    let module = FilesModule()
-    let call = CallContext()
+    let module = FilesModule(context: ExactModuleContext())
+    let call = CallContext(
+      sessionId: 1, generation: 1, owner: 1, requestId: 1, origin: .app, userActivation: false,
+      foreground: true)
+    let host = ExactSDKHost()
+    host.begin(call) { true }
+    host.bind(module.context, call, grants: ["fs.read"])
+    defer { host.close() }
     let fm = FileManager.default
     let home = NSHomeDirectory()
     precondition(home == ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"])
@@ -61,6 +64,15 @@ typealias LocalFiles_RmArgs = LocalFiles_FileSizeArgs
       precondition(invalid == nil)
     }
 
+    let sparse = try FileHandle(forWritingTo: movie)
+    try sparse.truncate(atOffset: (1 << 53) + 3)
+    try sparse.close()
+    let size = try? await module.fileSize(context: call, args: .init(path: source))
+    precondition(size == nil, "Rounded an unsafe file size")
+    let offset = Double(1 << 53)
+    let unsafe = try? await read(source, offset, offset)
+    precondition(unsafe == nil, "Accepted an unsafe byte offset")
+
     let large = Data(bytes + [8, 9])
     try large.write(to: movie)
     let cache = "app:/cache/clip"
@@ -69,6 +81,23 @@ typealias LocalFiles_RmArgs = LocalFiles_FileSizeArgs
       contentsOf: URL(fileURLWithPath: home + "/Library/Caches/example.storage/cache/clip"))
     let tooLong = try? await read(cache, 0, 1_048_577)
     precondition(copied && cached == large && tooLong == nil)
+
+    let tmp = URL(fileURLWithPath: home).appendingPathComponent("example.storage")
+    let picks = try PickedFiles.copy([movie], under: tmp)
+    let pick = picks.paths[0].path
+    host.registerPickedFiles(picks.directory, paths: picks.paths)
+    host.pickedFileArguments(try JSONEncoder().encode(["path": pick]), for: call)
+    let pickedSize = try await module.fileSize(context: call, args: .init(path: pick))
+    let tail = try await read(pick, 1_048_576, pickedSize)
+    precondition(tail == [8, 9])
+    _ = try await write(cache, [0])
+    let saved = try await module.copyFile(
+      context: call, args: .init(path: pick, destination: cache))
+    let released = try await module.rm(context: call, args: .init(path: pick))
+    let stale = try? await read(pick, 0, 1)
+    let original = try Data(contentsOf: movie)
+    let savedTail = try await read(cache, 1_048_576, pickedSize)
+    precondition(saved && savedTail == tail && released && stale == nil && original == large)
 
     let folder = "app:/data/clips"
     let made = try await module.mkdir(context: call, args: .init(path: folder))
