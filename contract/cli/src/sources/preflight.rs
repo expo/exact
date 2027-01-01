@@ -117,19 +117,24 @@ pub(crate) fn preflight_entries(
         }
         // Preflight reads the admitted Contract files only. Leave errors in
         // scoping or normalization to the build, which also loads the design.
-        let Ok((mut file, _)) = loader.scope(false) else {
+        let Ok((mut file, mut scopes)) = loader.scope(false) else {
             return Ok(());
         };
-        let normalized = if let Some(selected) = loader.selected_entry(&file) {
-            file = selected;
-            contract_syntax::normalize_selected(&mut file)
-        } else {
-            contract_syntax::normalize_merged(&mut file)
-        };
-        if normalized.is_err() {
+        loader.sources.entry_names = std::mem::take(&mut scopes[0].names);
+        let selected = loader.selected_entry(&file);
+        if contract_syntax::normalize_merged(&mut file).is_err() {
             return Ok(());
         }
-        let errors = check_android_images(&file, loader.app_root);
+        let mut errors = loader.sources.check_android_snapshots(&mut file);
+        if errors.is_empty() {
+            if let Some(mut shown) = selected {
+                if contract_syntax::normalize_selected(&mut shown).is_err() {
+                    return Ok(());
+                }
+                file = shown;
+            }
+            errors = check_android_images(&file, loader.app_root, None);
+        }
         if errors.is_empty() {
             return Ok(());
         }
@@ -291,19 +296,7 @@ impl Loader<'_, '_> {
             .then(|| manifest.watch().ok().flatten())
             .flatten();
         let watch_path = watch.as_ref().map(|watch| app_root.join(&watch.source));
-        let mut app_roots: Vec<_> = manifest
-            .widgets()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|w| w.component)
-            .collect();
-        app_roots.extend(
-            manifest
-                .live_activities()
-                .unwrap_or_default()
-                .into_iter()
-                .map(|a| a.component),
-        );
+        let app_roots: Vec<_> = snapshot_roots(&manifest).collect();
         let app_key = app.canonicalize().unwrap_or_else(|_| app.clone());
         let watch_key = watch_path
             .as_ref()

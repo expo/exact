@@ -752,6 +752,22 @@ pub fn compile_path_source_mapped(
         .map_err(first)
 }
 
+#[cfg(any(windows, test))]
+fn push_android_asset(path: &str, push: impl FnMut(&str)) {
+    // A verbatim Windows path needs a native separator at every level.
+    path.split('/').for_each(push);
+}
+
+#[test]
+fn android_svg_keeps_a_verbatim_windows_path_free_of_slashes() {
+    let mut file = String::from(r"\\?\C:\app");
+    push_android_asset("assets/icons/badge.svg", |part| {
+        file.push('\\');
+        file.push_str(part);
+    });
+    assert_eq!(file, r"\\?\C:\app\assets\icons\badge.svg");
+}
+
 /// Open a bundled Android image without following links, as the APK builder does.
 pub fn android_svg(
     root: &Path,
@@ -775,7 +791,8 @@ pub fn android_svg(
         #[cfg(windows)]
         {
             use std::os::windows::fs::MetadataExt;
-            let file = app.join(path);
+            let mut file = app.clone();
+            push_android_asset(path, |part| file.push(part));
             if !file.canonicalize()?.ends_with(path) {
                 return Err(std::io::Error::other("match the case of the asset path"));
             }

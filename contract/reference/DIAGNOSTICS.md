@@ -11626,6 +11626,7 @@ Read the full message for this ID in the compiler output for your program.
 
 ```text
 Android cannot draw `…` (…). Add a readable static SVG under assets/ or use a PNG.
+Android widgets and live activities cannot draw `…`. Use a PNG asset.
 ```
 
 ### `character-range-target`

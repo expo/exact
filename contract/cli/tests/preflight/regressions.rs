@@ -1011,6 +1011,97 @@ component Badge(ext: string):
 }
 
 #[test]
+fn android_snapshot_roots_refuse_svg_even_when_the_app_bakes_it() {
+    let app = App::new();
+    std::fs::create_dir(app.0.join("assets")).unwrap();
+    app.write(
+        "assets/badge.svg",
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><rect width="9" height="9"/></svg>"#,
+    );
+    app.write(
+        "card.contract",
+        r#"type Props = { label: string }
+component Card(label: string):
+  view:
+    image "assets/badge.svg" alt=label width=9 height=9
+"#,
+    );
+    let widget = json!({"kind":"badge","component":"Badge","props":"Props","families":["systemSmall"],
+        "refresh":"refreshCard","preview":{"label":"Badge"}});
+    let activity =
+        json!({"kind":"badge","component":"Badge","state":"Props","preview":{"label":"Badge"}});
+    for (key, entry, view) in [
+        ("widgets", &widget, r#"text "App""#),
+        ("live_activities", &activity, r#"text "App""#),
+        ("widgets", &widget, r#"Badge(label="App")"#),
+    ] {
+        app.write("app.contract", &format!(
+            "use Card as Badge, Props from \"./card.contract\"\ncomponent App:\n  view:\n    {view}\n"
+        ));
+        app.manifest(&json!({"app":{"id":"example.images","name":"Images"}, (key):[entry]}));
+        for command in [PREFLIGHT, BUILD] {
+            let errors = app.run(&[command, &["--target", "android"]].concat(), 1);
+            assert_eq!(errors.len(), 1, "{errors:?}");
+            let error = &errors[0];
+            assert_eq!(error["id"], "android-svg-image", "{error}");
+            assert!(error["file"].as_str().unwrap().ends_with("card.contract"));
+            assert_eq!(error["line"], 4);
+            assert_eq!(error["col"], 11);
+            assert!(error["message"].as_str().unwrap().contains("PNG"));
+        }
+    }
+    app.manifest(&json!({"app":{"id":"example.images","name":"Images"}}));
+    app.run(&[BUILD, &["--target", "android"]].concat(), 0);
+    let map = std::fs::read(app.0.join("app.plan.map.json")).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&map).unwrap()["svgImages"],
+        json!(["assets/badge.svg"])
+    );
+}
+
+#[test]
+fn android_svg_viewport_uses_only_load_handlers_on_mounted_images() {
+    let app = App::new();
+    app.manifest(&json!({"app":{"id":"example.images","name":"Images"}}));
+    std::fs::create_dir(app.0.join("assets")).unwrap();
+    app.write(
+        "assets/plain.svg",
+        r#"<svg xmlns="http://www.w3.org/2000/svg"><rect width="4100" height="9"/></svg>"#,
+    );
+    let image = r#"image "assets/plain.svg" alt="" width=9 height=9"#;
+    let handler = r#"  state ready = false
+  action loaded(e: ImageLoadEvent):
+    ready = true
+  view:"#;
+    let check = |command: &[&str]| {
+        let errors = app.run(&[command, &["--target", "android"]].concat(), 1);
+        assert_eq!(errors[0]["id"], "android-svg-image", "{errors:?}");
+        assert!(errors[0]["message"].as_str().unwrap().contains("4096"));
+    };
+    app.write("app.contract", &format!(
+        "component App:\n  view:\n    {image}\ncomponent Unused:\n{handler}\n    {image} load=loaded\n"
+    ));
+    check(PREFLIGHT);
+    check(BUILD);
+
+    let frame = r#"iframe "https://example.com/" title="" width=9 height=9"#;
+    app.write(
+        "app.contract",
+        &format!(
+            "component App:\n{handler}\n    column:\n      {image}\n      {frame} load=loaded\n"
+        ),
+    );
+    check(PREFLIGHT);
+
+    app.write("app.contract", &format!(
+        "component App:\n  view:\n    Badge()\ncomponent Badge:\n{handler}\n    {image} load=loaded\n"
+    ));
+    for command in [PREFLIGHT, BUILD] {
+        app.run(&[command, &["--target", "android"]].concat(), 0);
+    }
+}
+
+#[test]
 fn android_svg_images_follow_arguments_defaults_and_imports() {
     let app = App::new();
     app.manifest(&json!({"app":{"id":"example.images","name":"Images"}}));

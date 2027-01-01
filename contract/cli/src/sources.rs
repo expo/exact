@@ -16,7 +16,8 @@ use helpers::{builtin_types, compiler_call, declarations, unknown, use_error};
 pub(crate) use helpers::{described, name_error, unreadable_target};
 pub(crate) use members::standalone_members;
 pub(crate) use preflight::{
-    load_admitted, load_snapshot_entries, load_snapshot_entry, preflight_entries, preflight_saved,
+    check_android_images, load_admitted, load_snapshot_entries, load_snapshot_entry,
+    preflight_entries, preflight_saved,
 };
 pub(crate) mod packages;
 mod platform;
@@ -473,13 +474,14 @@ impl Loader<'_, '_> {
                     finish(&mut file, normalized).ok()?;
                     Some(Box::new(file))
                 });
-                let shown = selected.as_deref().unwrap_or(&file);
+                self.sources.entry_names = std::mem::take(&mut scopes[0].names);
                 if target == Some("android") {
-                    let errors = preflight::check_android_images(shown, self.app_root);
+                    let errors = self.sources.check_android_snapshots(&mut file);
                     if !errors.is_empty() {
                         return Err(resolve(&self.sources, errors));
                     }
                 }
+                let shown = selected.as_deref().unwrap_or(&file);
                 self.sources.select_map_layers(shown);
                 self.sources.event_names = file
                     .modules
@@ -489,7 +491,6 @@ impl Loader<'_, '_> {
                     .collect();
                 self.sources.preview = launch;
                 self.sources.selected = selected;
-                self.sources.entry_names = std::mem::take(&mut scopes[0].names);
                 Ok(file)
             }
             Err(all) => Err(resolve(&self.sources, all)),

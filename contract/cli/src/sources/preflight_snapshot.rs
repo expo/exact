@@ -90,9 +90,56 @@ fn watch_source(manifest: &Manifest) -> Option<String> {
     manifest.watch().ok().flatten().map(|watch| watch.source)
 }
 
-pub(super) fn check_android_images(file: &File, root: &Path) -> Vec<CompileError> {
-    // Before a plan exists, use the type checker's rule for ImageLoadEvent.
-    let load_sizes = std::cell::LazyCell::new(|| contract_types::takes_record(file, "load", 0));
+fn snapshot_roots(manifest: &Manifest) -> impl Iterator<Item = String> {
+    let widgets = manifest.widgets().unwrap_or_default();
+    let activities = manifest.live_activities().unwrap_or_default();
+    widgets
+        .into_iter()
+        .map(|w| w.component)
+        .chain(activities.into_iter().map(|a| a.component))
+}
+
+impl Sources {
+    pub(super) fn check_android_snapshots(&self, file: &mut File) -> Vec<CompileError> {
+        let mut errors = Vec::new();
+        let mut sites = BTreeSet::new();
+        // The snapshot painter opens only original raster assets. A drawing
+        // that the app bakes for its own image loader cannot serve it.
+        for name in self.manifest.iter().flat_map(snapshot_roots) {
+            let root = self.entry_name(super::Kind::Component, &name);
+            let Some(index) = file.components.iter().position(|c| c.name == root) else {
+                continue;
+            };
+            file.components.swap(0, index);
+            contract_lower::visit_svg_images(file, |source, path, span, _| {
+                if path.starts_with("assets/") && sites.insert((span, path.to_owned())) {
+                    errors.push(super::name_error(
+                        "android-svg-image",
+                        format!("Android widgets and live activities cannot draw `{source}`. Use a PNG asset."),
+                        span,
+                    ));
+                }
+            });
+            file.components.swap(0, index);
+        }
+        errors
+    }
+}
+
+pub(crate) fn check_android_images(
+    file: &File,
+    root: &Path,
+    plan: Option<&exact_plan::Plan>,
+) -> Vec<CompileError> {
+    let load_sizes = std::cell::LazyCell::new(|| {
+        if let Some(plan) = plan {
+            return exact_core_plan::load_sizes(plan);
+        }
+        // Preflight has no plan. Inline the mounted components and their action arguments.
+        let (expanded, _) =
+            contract_syntax::inline::expand_pruned(file, false, &Default::default(), false);
+        contract_types::takes_image_load_size(&expanded.root)
+    });
     let mut files = HashMap::new();
     let mut sites = BTreeSet::new();
     let mut errors = Vec::new();
