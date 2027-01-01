@@ -1115,14 +1115,14 @@ impl App {{
     server.join().unwrap();
 }
 
-struct WatchSim(String);
+pub(super) struct WatchSim(pub(super) String);
 impl Drop for WatchSim {
     fn drop(&mut self) {
         let _ = run("xcrun", &strings(&["simctl", "shutdown", &self.0]));
         let _ = run("xcrun", &strings(&["simctl", "delete", &self.0]));
     }
 }
-fn boot_watch(name: &str) -> WatchSim {
+pub(super) fn boot_watch(name: &str) -> WatchSim {
     let runtimes: Value = serde_json::from_str(
         &run("xcrun", &strings(&["simctl", "list", "runtimes", "-j"])).unwrap(),
     )
