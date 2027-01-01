@@ -672,6 +672,15 @@ impl<const SELECT: u32> Sites<SELECT> {
         {
             listeners |= exact_scene::flag::SCROLLCHANGES;
         }
+        // Capture needs the displayed scroll offset even without a scroll action.
+        #[cfg(all(
+            exact_native,
+            exact_pointer_capture,
+            any(exact_pointer_events, exact_host_appkit)
+        ))]
+        if kind == Kind::Scroll && self.pointer == Some(crate::carried::PointerListeners::Capture) {
+            listeners |= exact_scene::flag::SCROLLCHANGES;
+        }
         // UIKit can publish a text button without linking the native side tables.
         let text_action = cfg!(exact_native)
             || (cfg!(target_os = "ios") && SELECT & exact_core_plan::PROPERTY_WORDS != 0);
@@ -1275,12 +1284,12 @@ impl<const SELECT: u32> Sites<SELECT> {
             );
         }
         #[cfg(all(exact_native, any(exact_host_appkit, exact_pointer_events)))]
-        if let Some(_listeners) = self.pointer {
+        if self.pointer.is_some() {
             // Only macOS shows an authored cursor.
             let cursor = paint.as_ref().filter(|_| cfg!(exact_host_appkit));
             let cursor = cursor.map(|p| p.cursor).unwrap_or_default();
             let pressable = flags & exact_scene::flag::PRESSABLE != 0;
-            #[cfg(all(exact_pointer_capture, not(exact_host_appkit)))]
+            #[cfg(all(exact_pointer_capture, exact_android_canvas, not(exact_host_appkit)))]
             let enclosing_contact = || {
                 use exact_plan::EventKind::*;
                 core.reader()
@@ -1310,9 +1319,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 node,
                 cursor,
                 pressable,
-                #[cfg(all(exact_pointer_capture, not(exact_host_appkit)))]
-                _listeners,
-                #[cfg(all(exact_pointer_capture, not(exact_host_appkit)))]
+                #[cfg(all(exact_pointer_capture, exact_android_canvas, not(exact_host_appkit)))]
                 enclosing_contact,
                 sides,
             );

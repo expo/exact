@@ -418,9 +418,12 @@ impl Plan {
             })
     }
 
-    /// A hover reader can add fields to every pointer record. Measure a contact only
-    /// if a touch or menu action reads those fields or forwards the whole record.
+    /// UIKit needs a point relative to the visible box for capture, even without
+    /// a target read. A hover reader alone does not need contact measurements.
     pub fn reads_touch_facts(&self) -> bool {
+        if self.captures_down() {
+            return true;
+        }
         use super::EventKind::{
             Contextmenu, Pointercancel, Pointerdown, Pointerdowncapture, Pointermove, Pointerup,
         };

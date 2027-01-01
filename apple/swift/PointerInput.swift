@@ -25,6 +25,8 @@ import UIKit
   view.gestureRecognizers?.first { $0 is PointerInput } as? PointerInput
 }
 
+@inline(__always) private func capturesDown<T>(_: T) -> Bool { false }
+
 @MainActor func hasPointer(_ view: UIView) -> Bool { pointerInput(view) != nil }
 
 @MainActor func pointerView(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
@@ -128,9 +130,32 @@ extension SessionView {
     host?.nativeInput(target, event, value: point.facts.value(value, drags) + point.samples.take())
   }
 
+  // The nearest ordinary listener keeps the contact. A capture-only path needs
+  // just one observer, even when several views hear the down.
+  private func downRequest(_ hit: UIView) -> Bool? {
+    let path = sequence(first: hit, next: \.superview)
+    if !capturesDown(hit) {
+      return path.first(where: hasPointer) === view ? row.down != 0 : nil
+    }
+    var first: PointerInput?
+    var holder: PointerInput?
+    var capture = false
+    for view in path {
+      guard let input = pointerInput(view) else { continue }
+      if first == nil { first = input }
+      let row = input.row
+      if row.down & 2 != 0 { capture = true }
+      if holder == nil && (row.down & 1 != 0 || row.motion != 0 || row.up != 0) {
+        holder = input
+      }
+    }
+    guard (holder ?? first) === self else { return nil }
+    return capture || row.down != 0
+  }
+
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
     guard contacts.active == nil, let touch = touches.first, let hit = touch.view,
-      sequence(first: hit, next: \.superview).first(where: hasPointer) === view,
+      let sendDown = downRequest(hit),
       let snapshot = host?.snapshot, let input = snapshot.nativeTarget(node)
     else { return }
     contacts.active = self
@@ -138,10 +163,10 @@ extension SessionView {
     finger = touch
     target = input
     flags = touch.type == .pencil ? 32 : touch.type == .indirectPointer ? 0 : 16
-    sample(touch, event, began: true, keep: row.down != 0)
+    sample(touch, event, began: true, keep: sendDown)
     let transform: ExactSceneTransform? = snapshot.row(node, .transform)
     if (transform?.touch_action ?? 0) & 0x303 == 1 { state = .began }
-    if row.down != 0 { post(.pointerdown) }
+    if sendDown { post(.pointerdown) }
   }
 
   override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {

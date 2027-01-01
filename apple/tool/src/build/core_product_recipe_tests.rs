@@ -1328,3 +1328,23 @@ pub(in crate::build) fn dynamic_recipe_compiles_the_engine_on_the_host() {
         .unwrap();
     assert!(status.success(), "dynamic recipe: {status}");
 }
+
+#[test]
+fn capture_needs_hit_testing_without_key_or_press_fields() {
+    let plan = contract::compile(
+        r#"component App:
+  state count = 0
+  action hear:
+    count = count + 1
+  view:
+    column pointerdowncapture=hear:
+      text `${count}`
+"#,
+    )
+    .unwrap();
+    let own = registered_product(&plan, Own::Core, false, false);
+    let archive = own.ios_plan(false, ("rust", "aarch64-apple-ios", "session"), false);
+    let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+    assert!(!archive.uses_no_std());
+    assert!(!args.iter().any(|arg| arg.contains("exact_event_facts")));
+}

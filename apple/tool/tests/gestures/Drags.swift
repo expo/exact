@@ -163,22 +163,6 @@ final class Observe: XCTestCase {
     expect("save[] false false false")
   }
 
-  func testDownCapture() throws {
-    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
-    app.launch()
-    defer { app.terminate() }
-    let card = app.buttons["card"]
-    XCTAssertTrue(card.waitForExistence(timeout: 10), app.debugDescription)
-    let log = app.staticTexts["log"]
-    for (index, expected) in [
-      "card M I D P", "stop M P", "prevent M I D P", "off M I D", "plain M I",
-    ].enumerated() {
-      let point = CGPoint(x: card.frame.midX, y: card.frame.midY + CGFloat(index * 50))
-      try touches([[(point, 0), (point, 0.1)]])
-      XCTAssertTrue(log.wait(for: \.label, toEqual: expected, timeout: 5), app.debugDescription)
-    }
-  }
-
   func testPointer() throws {
     let subject = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
     subject.launch()

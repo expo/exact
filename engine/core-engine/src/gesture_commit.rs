@@ -740,36 +740,34 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     fn captured_down(
         &mut self,
         target: Target,
-        owner: SlotId,
         hit: Option<[f64; 2]>,
         args: &[Value],
         writes: &mut Vec<Write>,
     ) -> Option<Verdict> {
-        use EventKind::{Pointercancel, Pointerdown, Pointerdowncapture, Pointermove, Pointerup};
+        use EventKind::{Pointerdown, Pointerdowncapture};
         let [Value::Record(fields)] = args else {
             return None;
         };
         let session = self.session.as_ref()?;
         let client = [fields[7].as_number()?, fields[8].as_number()?];
         let scene = self.view.scene.snapshot();
-        let inner = Self::event_target::<ANDROID_FACTS>(&self.view, session, target.node, hit)?;
+        let inner = Self::event_target::<{ cfg!(exact_android_canvas) }>(
+            &self.view,
+            session,
+            target.node,
+            hit,
+        )?;
         let reader = session.reader();
         let mut captures = Vec::new();
         let mut downs = Vec::new();
-        let mut holds = false;
         reader.ancestor(inner, |slot| {
             let hears = |event| session.handler(slot, event).is_some();
             if hears(Pointerdowncapture) {
                 captures.push((slot, Pointerdowncapture));
             }
-            if !holds && hears(Pointerdown) {
+            // A move-only contact still lets the nearest down listener hear the press.
+            if (cfg!(exact_host_appkit) || downs.is_empty()) && hears(Pointerdown) {
                 downs.push((slot, Pointerdown));
-            }
-            if !cfg!(exact_host_appkit) {
-                holds |= slot == owner
-                    || [Pointerdown, Pointermove, Pointerup, Pointercancel]
-                        .into_iter()
-                        .any(hears);
             }
             self.view.is_active_modal_slot(&reader, slot)
                 || self
@@ -789,36 +787,31 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let Some(node) = self.view.numbers.held(slot) else {
                 continue;
             };
-            let record = if node == target.node {
-                args[0].clone()
-            } else {
-                let Some([x, y]) = scene.press_offset(node, client, |port| {
-                    self.view
-                        .numbers
-                        .resolve(&reader, port)
-                        .map_or([0.; 2], |id| Self::travel(session, &self.view.numbers, id))
-                }) else {
-                    continue;
-                };
-                let mut record = fields.to_vec();
-                record[0] = Value::Number(x);
-                record[1] = Value::Number(y);
-                // A down has just one sample, at the listener's offset.
-                #[cfg(exact_pointer_samples)]
-                for field in &mut record {
-                    if let Value::List(samples) = field {
-                        if let Some(Value::Record(point)) = samples.first() {
-                            *field = Value::list(vec![Value::record(vec![
-                                Value::Number(x),
-                                Value::Number(y),
-                                point[2].clone(),
-                            ])]);
-                        }
+            let Some([x, y]) = scene.press_offset(node, client, |port| {
+                self.view
+                    .numbers
+                    .resolve(&reader, port)
+                    .map_or([0.; 2], |id| Self::travel(session, &self.view.numbers, id))
+            }) else {
+                continue;
+            };
+            let mut record = fields.to_vec();
+            record[0] = Value::Number(x);
+            record[1] = Value::Number(y);
+            // A down has just one sample, at the listener's offset.
+            #[cfg(exact_pointer_samples)]
+            for field in &mut record {
+                if let Value::List(samples) = field {
+                    if let Some(Value::Record(point)) = samples.first() {
+                        *field = Value::list(vec![Value::record(vec![
+                            Value::Number(x),
+                            Value::Number(y),
+                            point[2].clone(),
+                        ])]);
                     }
                 }
-                Value::record(record)
-            };
-            route.push((slot, generation, event, record));
+            }
+            route.push((slot, generation, event, Value::record(record)));
         }
         for (slot, generation, event, record) in route {
             let session = self.session.as_ref()?;
@@ -876,7 +869,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             && self.view.sites.pointer == Some(crate::carried::PointerListeners::Capture)
         {
             if let Some(verdict) =
-                slot.and_then(|id| self.captured_down(target, id, _hit, &args, writes))
+                slot.and_then(|_| self.captured_down(target, _hit, &args, writes))
             {
                 return verdict;
             }

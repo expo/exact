@@ -298,3 +298,14 @@ fn three_listeners_hear_the_down_before_the_button() {
         include_str!("DownCaptureWindow.swift"),
     );
 }
+
+#[test]
+#[ignore = "clicks a text label and controls after a field loses focus"]
+fn capture_in_a_window() {
+    exercise_list_fixture(
+        false,
+        "Capture",
+        include_str!("Capture.contract"),
+        include_str!("CaptureWindow.swift"),
+    );
+}

@@ -177,3 +177,20 @@ test('three listeners see the same down before the button, even when disabled', 
     }
   });
 }, 30000);
+
+test('a scrolled button and the capture listener each measure the down and its sample', async () => {
+  await withBrowserApp('capture-scroll', async (site, browser) => {
+    const app = resolve(import.meta.dir, '../../apple/tool/tests/gestures/capture-scroll');
+    const page = await publishedPage(app, site, browser);
+    const log = page.getByTestId('log');
+    await page.getByText('Tap').click();
+    expect(await log.textContent()).toBe('down press');
+    const {x, y} = await page.getByTestId('second').boundingBox();
+    await page.mouse.click(x + 30, y + 36);
+    expect(await log.textContent()).toBe('36/36 second 36/36');
+    await page.getByText('Release').click();
+    expect(await log.textContent()).toBe('down child up');
+    await page.getByText('Capture').click();
+    expect(await log.textContent()).toBe('down up');
+  });
+}, 30000);

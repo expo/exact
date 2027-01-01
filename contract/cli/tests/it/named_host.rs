@@ -260,7 +260,8 @@ fn pointer_down_capture_needs_a_host_that_delivers_it_before_the_child() {
                 errors
                     .iter()
                     .any(|e| e.message.contains("pointerdowncapture")
-                        && e.message.contains("target web")),
+                        && e.message.contains("Handle `pointerdown` on the child")
+                        && !e.message.contains("target web")),
                 "{host}: {errors:?}"
             );
         }
