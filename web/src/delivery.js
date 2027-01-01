@@ -1299,6 +1299,11 @@ export function createDeliveryClient({
           nextActivation(current);
         } else {
           // The page already runs these bytes, so they keep their boot attempt and their health.
+          // Failures under another range belong to its release and do not count for this one.
+          if (rangeOf(current.active.sequence) !== rangeOf(seq)) {
+            current.abnormal = 0;
+            delete current.active.failed;
+          }
           current.active.sequence = seq;
           dropOlderRange(current);
         }

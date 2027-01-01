@@ -426,6 +426,65 @@ fn a_new_mac_build_verifies_a_release_under_an_earlier_root() {
 }
 
 #[test]
+fn a_published_sequence_that_no_root_opens_counts_for_nothing() {
+    let (mut f, boot) = setup();
+    let resources = f.dir.path().join("resources");
+    fs::create_dir(&resources).unwrap();
+    let assets = [("plan.bin", b"short".as_slice()), (VECTORS, b"".as_slice())];
+    let mut manifest = f.manifest(&assets);
+    let files = FEATURE_HOSTS[0].plan_files(&manifest.assets);
+    manifest.linked_capabilities.extend(files);
+    for (name, bytes) in assets {
+        fs::write(resources.join(name), bytes).unwrap();
+    }
+    // Root 2 is dated after the release, by more than the clock skew.
+    f.root.issued_at += 460;
+    for (sequence, new_targets, counted) in [
+        ((2 << 40) - 1, true, (2 << 40) - 1),
+        (2 << 40, true, 0),
+        (3 << 40, true, 0),
+        // An app under root 2 still trusts a key that the renewal kept.
+        (2 << 40, false, 2 << 40),
+        (3 << 40, false, 0),
+    ] {
+        let case = format!("origin-{sequence}-{new_targets}");
+        let origin = f.dir.path().join(case);
+        fs::create_dir_all(origin.join("blobs")).unwrap();
+        for (name, bytes) in assets {
+            let hash = encode_hex(manifest.assets[name].sha256);
+            fs::write(origin.join("blobs").join(hash), bytes).unwrap();
+        }
+        let head = signed(&f, sequence, &manifest);
+        fs::write(origin.join("update.json"), head).unwrap();
+        let mut roots = only(&boot);
+        roots.push(later(&f, 2, new_targets)).unwrap();
+        let publish = |needs: PlanNeeds, shipped: &[u8]| {
+            publish_mac(
+                &origin,
+                &resources,
+                &boot,
+                shipped,
+                &manifest,
+                needs,
+                &roots,
+                |before| {
+                    assert_eq!(before, Some((counted, boot.root_text.as_str())));
+                    Ok(signed(&f, 2 << 40, &manifest))
+                },
+            )
+        };
+        // Its plan is still compared.
+        let refuse = PlanNeeds {
+            persisted: |_, _, newest| newest.map_or(Ok(true), |_| Err("compared".into())),
+            ..NEEDS
+        };
+        let error = publish(refuse, b"shipped").unwrap_err().to_string();
+        assert!(error.contains("compared"), "{error}");
+        publish(NEEDS, b"shipped").unwrap();
+    }
+}
+
+#[test]
 fn a_mac_release_leads_on_from_the_newest_root_of_the_one_before() {
     let (f, shipped) = setup();
     let resources = f.dir.path().join("resources");

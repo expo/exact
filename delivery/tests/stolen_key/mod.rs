@@ -397,6 +397,43 @@ fn a_binary_that_names_higher_numbers_keeps_its_stream_open() {
 }
 
 #[test]
+fn a_stage_of_an_older_binary_is_refused_again_when_it_is_activated() {
+    let mut stream = Stream::new();
+    let genuine = stream.release(A, 1);
+    let store = stream.take_healthy(stream.app.open(), &genuine);
+    let running = store.select_launch().unwrap();
+    drop(store);
+    // A binary without the limit stages the sequence, as one with a high floor does.
+    let forged = stream.release(A, NEXT);
+    stream.app.targets_floor = NEXT;
+    let id = stream
+        .app
+        .open()
+        .stage_update(forged.input(), SCHEMA)
+        .unwrap();
+    stream.app.targets_floor = 0;
+    let mut store = stream.app.open();
+    let refusal = store.activate_at(id, SCHEMA, || Some(NOW));
+    assert!(
+        matches!(
+            refusal,
+            Err(Error::Trust(TrustError::SequenceRange {
+                seq: NEXT,
+                end: NEXT
+            }))
+        ),
+        "an activation must check the range again: {refusal:?}"
+    );
+    store = stream.app.restart(store);
+    assert_eq!(store.select_launch().unwrap(), running);
+    stream.renew(B);
+    let next = stream.release(B, NEXT + 1);
+    let taken = stream.take(&mut store, &next).unwrap();
+    store = stream.app.restart(store);
+    assert_eq!(store.select_launch().unwrap(), ActiveRelease::Staged(taken));
+}
+
+#[test]
 fn new_timestamp_keys_start_again_below_the_highest_timestamp() {
     for binary_upgrade in [false, true] {
         let mut stream = Stream::new();

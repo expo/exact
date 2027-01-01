@@ -159,6 +159,27 @@ fn published(
     Err(invalid(format!("no known root of this app verifies the published update.json: {refusal}. If the root was renewed, name the folder with the newest roots.json in --keys. If that list no longer reaches back to this release, ship a new binary with an origin of its own")))
 }
 
+/// Whether an app with one of `roots` can have taken this release. A stolen key can sign a
+/// sequence that its root does not open, and a renewal that keeps the key can open it later.
+fn can_be_taken(
+    installed: &DeliveryBootstrap,
+    prior: &SignedUpdateMetadata,
+    roots: &RootList,
+) -> Result<bool> {
+    let issued = issued_at(prior)?;
+    let policy = VerifierPolicy::app(installed.targets_seq_floor);
+    Ok(roots.roots().iter().any(|(text, root)| {
+        let state = TrustState {
+            root_version: root.version,
+            root_bytes: text.clone().into_bytes(),
+            targets_seq_floor: 0,
+            ..configuration(installed).bootstrap.into_trust_state()
+        };
+        // An app holds the root from its date on.
+        authenticate(&state, prior, issued.max(root.issued_at), policy).is_ok()
+    }))
+}
+
 /// What a check and a publication refuse alike: saved states that the candidate cannot read, and
 /// a chain in `roots` that an installed app cannot follow.
 pub fn mac_saved_states(
@@ -173,7 +194,8 @@ pub fn mac_saved_states(
     Ok((compared, prior.map(|(sequence, _)| sequence)))
 }
 
-/// Also returns the sequence and the newest root of the published release.
+/// Also returns the sequence and the newest root of the published release. The sequence is 0 if no
+/// app can have taken that release.
 fn saved_states(
     origin: &Path,
     installed: &DeliveryBootstrap,
@@ -185,6 +207,7 @@ fn saved_states(
     (needs.installed)(candidate.0, shipped, candidate.1, None, None).map_err(invalid)?;
     let mut newest = None;
     let mut published_release = None;
+    let mut sequence = 0;
     let mut status = None;
     if let Some(head) = record::open(&origin.join("update.json"))? {
         let prior: SignedUpdateMetadata =
@@ -192,6 +215,9 @@ fn saved_states(
         let config = configuration(installed);
         let state = config.bootstrap.into_trust_state();
         let verified = published_release.insert(published(&state, &prior, roots)?);
+        if can_be_taken(installed, &prior, roots)? {
+            sequence = verified.targets.sequence;
+        }
         match verify_head(verified, prior.manifest.as_bytes(), &config.envelope) {
             Ok((_, manifest)) => {
                 if check_files(installed, &manifest).is_err() {
@@ -227,7 +253,7 @@ fn saved_states(
             // An app can hold the newest root of that release.
             let held = held_root(&prior)?;
             roots.check_reaches(&held)?;
-            Some((prior.targets.sequence, held))
+            Some((sequence, held))
         }
         None => None,
     };
@@ -235,8 +261,9 @@ fn saved_states(
 }
 
 /// Serialize writers across sequence reservation and replacement of the head. `sign` gets the
-/// sequence and the newest root of the published release, and must sign above that sequence. It
-/// can read a later list than `roots`, and must refuse one whose chain does not reach that root.
+/// sequence and the newest root of the published release, and must sign above that sequence, which
+/// is 0 if no app can have taken that release. It can read a later list than `roots`, and must
+/// refuse one whose chain does not reach that root.
 pub fn publish_mac(
     origin: &Path,
     resources: &Path,

@@ -1028,6 +1028,51 @@ test('the same bytes signed again under the next root are another release', asyn
   expect((await tab(storage, 'tab-3').launch()).sequence).toBe(3 * RANGE);
 });
 
+test('the failures of a sequence do not count for the same bytes in a later range', async () => {
+  const payloads = { 'app.html': '<h1>good</h1>' };
+  const storage = memoryStorage();
+  const t = tab(storage, 'tab-u', { hasBootLease: () => false });
+  await t.applySignedBundle(thief(4, { payloads }));
+  await tab(storage, 'fail-1').launch();
+  await tab(storage, 'fail-2').launch();
+  expect(stored(storage).abnormal).toBe(1);
+  await t.applySignedBundle(renewed(2 * RANGE, { payloads }));
+  // The attempt of the open page is the only one that can still count.
+  expect(stored(storage).abnormal).toBe(0);
+  expect(stored(storage).pending.owner).toBe('fail-2');
+  const next = tab(storage, 'tab-1');
+  expect((await next.launch()).sequence).toBe(2 * RANGE);
+  await next.markFirstPixel(1_000);
+  await next.markHealthy(31_000);
+  const third = { payloads, targetsKey: S3, tsKey: S3, rootChain: [ROOT2, ROOT3] };
+  await t.applySignedBundle(renewed(3 * RANGE, third));
+  expect(stored(storage).stable).toBe(true);
+});
+
+test('a release that failed without a recovery starts with no failures in a later range', async () => {
+  const storage = memoryStorage();
+  const t = tab(storage, 'tab-u', { hasBootLease: () => false });
+  await t.applySignedBundle(thief(4, { schema: KEEP }));
+  await bootHealthy(storage, 'tab-1');
+  const payloads = { 'app.html': '<h1>good</h1>' };
+  await t.applySignedBundle(renewed(2 * RANGE, { payloads, schema: MIGRATE }));
+  for (const name of ['fail-1', 'fail-2', 'fail-3']) await tab(storage, name).launch();
+  expect(stored(storage).active.failed).toBe(true);
+  const third = { payloads, schema: MIGRATE, targetsKey: S3, tsKey: S3, rootChain: [ROOT2, ROOT3] };
+  await t.applySignedBundle(renewed(3 * RANGE, third));
+  expect(stored(storage).active.failed).toBe(undefined);
+});
+
+test('failures count on within a range', async () => {
+  const payloads = { 'app.html': '<h1>bad</h1>' };
+  const storage = memoryStorage();
+  await tab(storage, 'tab-u').applySignedBundle(thief(4, { payloads }));
+  await tab(storage, 'fail-1').launch();
+  await tab(storage, 'fail-2').launch();
+  await tab(storage, 'tab-v', { hasBootLease: () => false }).applySignedBundle(thief(5, { payloads }));
+  expect((await tab(storage, 'tab-1').launch()).kind).toBe('embedded');
+});
+
 test('bytes that an older client quarantined can be signed again under the next root', async () => {
   const storage = memoryStorage();
   const t = tab(storage, 'tab-u', { hasBootLease: () => false });

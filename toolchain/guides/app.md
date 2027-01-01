@@ -363,8 +363,9 @@ stream until the root version passes it. After a stolen key,
 `exact keys renew --new-release-keys` therefore prints the `targets_seq_floor`
 for a new binary.
 
-Linux and the web hold sequences below 2^53, which is enough for 8,191 root
-versions.
+The signer takes no sequence above 9007199254740991, which is 2^53 − 1, because
+the web and the prepared updates for Linux take none. That is enough for 8,191
+root versions.
 
 ### Sign an update
 

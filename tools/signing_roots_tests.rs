@@ -636,6 +636,63 @@ fn a_release_is_compared_with_the_published_one_to_see_if_it_starts_a_range() {
 }
 
 #[test]
+fn a_published_sequence_that_no_root_opens_leaves_the_range_warning() {
+    let mut stream = Stream::new(true);
+    stream.sign(0, NOW).unwrap();
+    stream.renew(change("release"), NOW);
+    let (release, held) = (stream.dir().join("release"), stream.record()[0].clone());
+    let before = Some((0, held.as_str()));
+    let build = &stream.builds[0];
+    let signed = sign_manifest(&release, build, MANIFEST.into(), None, "r", NOW, before).unwrap();
+    assert_eq!((signed.sequence, signed.new_range), (2 << 40, true));
+}
+
+#[test]
+fn no_sequence_is_signed_above_the_last_that_every_host_holds() {
+    let mut stream = Stream::new(true);
+    let (_, mut root) = DeliveryBootstrap::parse_for_launch(&stream.builds[0]).unwrap();
+    root.version = 8191;
+    let text = forge(&stream.dir(), &root);
+    let release = stream.dir().join("release");
+    for folder in [&stream.dir(), &release] {
+        fs::write(folder.join(RECORD), serde_json::to_vec(&[&text]).unwrap()).unwrap();
+    }
+    let build = edited(&stream, |app| {
+        app.root_version = 8191;
+        app.root_text = text;
+    });
+    stream.builds.push(build);
+    let last = (1 << 53) - 1;
+    fs::write(release.join("sequence"), (last - 2).to_string()).unwrap();
+    let refusal = why(stream.sign_as(1, Some(last + 1), NOW));
+    assert!(
+        refusal.contains("Root 8191 now opens 9007199254740990 to 9007199254740991"),
+        "{refusal}"
+    );
+    assert_eq!(sequence(&stream.sign_as(1, Some(last), NOW).unwrap()), last);
+    let ends = "the range of root 8191 ends at sequence 9007199254740991 at the latest";
+    let refusal = why(stream.sign(1, NOW));
+    assert!(refusal.contains(ends), "{refusal}");
+    // A later root opens none either, and no floor in a new binary helps.
+    let renewal = stream.try_renew(1, change("release"), NOW).unwrap();
+    assert_eq!(renewal.above_old_keys, None);
+    stream.keep();
+    let refusal = why(stream.sign(2, NOW));
+    assert!(
+        refusal.contains("the range of root 8192 ends at sequence 9007199254740991"),
+        "{refusal}"
+    );
+    // So does a stream that was above it before the limit.
+    let old = Stream::new(true);
+    fs::write(old.dir().join("release/sequence"), (1u64 << 60).to_string()).unwrap();
+    let refusal = why(old.sign(0, NOW));
+    assert!(
+        refusal.contains("`channel` or `domain` of its own"),
+        "{refusal}"
+    );
+}
+
+#[test]
 fn an_app_goes_from_the_first_root_to_the_fifth_past_a_thief() {
     let mut stream = Stream::new(true);
     let forge = thief(&stream, &stream.sign(0, NOW).unwrap());
@@ -868,10 +925,10 @@ fn no_root_follows_the_highest_version() {
     stream.builds.push(build);
     let error = why(stream.try_renew(1, Change::default(), NOW + 60));
     assert!(error.contains("highest version"), "{error}");
-    // It still signs, and opens every sequence.
+    // It still signs.
     let release = stream.dir().join("release");
-    fs::write(release.join("sequence"), (1u64 << 60).to_string()).unwrap();
-    assert_eq!(sequence(&stream.sign(1, NOW + 60).unwrap()), (1 << 60) + 1);
+    fs::write(release.join("sequence"), (1u64 << 52).to_string()).unwrap();
+    assert_eq!(sequence(&stream.sign(1, NOW + 60).unwrap()), (1 << 52) + 1);
     assert_eq!(fs::read(dir.join(RECORD)).unwrap(), record);
 }
 

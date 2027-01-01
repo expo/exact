@@ -794,6 +794,27 @@ const SEEDS: &[(&str, &[(&str, &str)], &str)] = &[
         "signed again under the next root are another release",
     ),
     (
+        "failures of an older range counted",
+        &[
+            ("            current.abnormal = 0;\n            delete current.active.failed;\n", "            delete current.active.failed;\n"),
+        ],
+        "the failures of a sequence do not count",
+    ),
+    (
+        "mark of a failed release kept in a new range",
+        &[
+            ("            delete current.active.failed;\n", ""),
+        ],
+        "a release that failed without a recovery starts",
+    ),
+    (
+        "failures forgotten within a range",
+        &[
+            ("if (rangeOf(current.active.sequence) !== rangeOf(seq)) {", "if (true) {"),
+        ],
+        "failures count on within a range",
+    ),
+    (
         "same bytes in a new range stay quarantined",
         &[
             ("return Boolean(held) && rangeOf(held.sequence) >= rangeOf(rel.sequence);", "return Boolean(held);"),

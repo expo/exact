@@ -593,6 +593,11 @@ const SEEDS: &[(&str, &str, &str)] = &[
         "new timestamp keys must restart, in a new binary: false",
     ),
     (
+        "seeded_activates_a_sequence_beyond_the_range",
+        "stolen_key::a_stage_of_an_older_binary_is_refused_again_when_it_is_activated",
+        "an activation must check the range again",
+    ),
+    (
         "seeded_raises_the_boot_floor_before_trust",
         "store::tests::a_recovery_after_a_stolen_key_survives_a_stop_after_each_write",
         "writes must allow a second try",

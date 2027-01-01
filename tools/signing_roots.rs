@@ -171,6 +171,7 @@ impl Roots {
         let floor = app.targets_seq_floor;
         let top = last_range(version, floor);
         let end = range_start(top.saturating_add(1)).unwrap_or(u64::MAX);
+        let end = end.min(MAX_SEQUENCE + 1);
         let keys = |root: &RootMetadata| {
             root.targets
                 .keys
@@ -184,14 +185,14 @@ impl Roots {
             .windows(2)
             .rev()
             .find(|pair| keys(&pair[0].1) != keys(&pair[1].1));
-        let first = replaced
-            .and_then(|pair| range_start(pair[1].1.version))
-            .unwrap_or(1);
+        let first = replaced.map_or(1, |pair| range_start(pair[1].1.version).unwrap_or(u64::MAX));
         let start = first.max(last.max(floor).saturating_add(1));
         if start < end {
             return Ok(start..end);
         }
-        Err(if sequence_range(last) > top {
+        Err(if start > MAX_SEQUENCE {
+            format!("the range of root {version} ends at sequence {MAX_SEQUENCE} at the latest. The web and the prepared updates for Linux take none above it, so no renewal opens more. Ship a new binary with a `channel` or `domain` of its own, and sign for it with new keys from `exact keys`")
+        } else if sequence_range(last) > top {
             format!("the last release has sequence {last}, and an app under root {version} takes none from {end}, unless its binary says that the stream has such numbers. Put \"targets_seq_floor\": {last} into the delivery.json of the app and ship a new binary with it, then sign with that file. For binaries that are older, sign with a copy of their delivery.json that has the same line")
         } else {
             format!("the sequences below {end} are used up, and root {version} opens no more. Renew the root with `exact keys renew`. If its version is then still below {}, ship a new binary with \"targets_seq_floor\": {end} in delivery.json instead", top.saturating_add(1))
@@ -342,7 +343,7 @@ pub(crate) struct Renewal {
     pub release_files: Vec<PathBuf>,
     /// The first sequence that the replaced release keys cannot sign for an app, and whether
     /// this root opens it. If not, only a new binary with that `targets_seq_floor` does. None if
-    /// the keys stay, or if this folder signed nothing and so cannot tell.
+    /// the keys stay, if no sequence is left, or if this folder signed nothing and so cannot tell.
     pub above_old_keys: Option<(u64, bool)>,
     /// The oldest root that a release can still lead to the newest one, when that is not the first.
     pub oldest: Option<u64>,
@@ -506,7 +507,7 @@ fn renew_with(
         above_old_keys: if change.release_keys {
             let range = last_range(version, last.saturating_add(1 << 40));
             let next = (range_start(range).unwrap_or(u64::MAX), range == version);
-            (has_signed || !next.1).then_some(next)
+            (next.0 <= MAX_SEQUENCE && (has_signed || !next.1)).then_some(next)
         } else {
             None
         },

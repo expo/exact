@@ -40,6 +40,40 @@ fn serve_one(listener: &TcpListener, files: &BTreeMap<String, Vec<u8>>, corrupt:
     }
 }
 
+/// A published release that the release key of root 1 signed with a sequence root 1 does not open.
+fn beyond_the_range(dir: &std::path::Path, root: &exact_trust::RootMetadata) -> Vec<u8> {
+    use exact_trust::*;
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+    let manifest = json!({
+        "target":"macos-arm64", "runtime_abi":1, "plan_format":7, "grants":[],
+        "linked_capabilities":[], "schema":{"min_read":1, "max_read":1, "writes":1}, "assets":{}
+    })
+    .to_string();
+    let targets = serialize_targets(&TargetsMetadata {
+        domain: root.domain.clone(),
+        channel: root.channel.clone(),
+        sequence: 3 << 40,
+        issued_at: root.issued_at,
+        expires_at: root.issued_at + 3600,
+        target: "macos-arm64".into(),
+        commit: "stolen".into(),
+        manifest_sha256: sha256_bytes(manifest.as_bytes()),
+        manifest_bytes: manifest.len() as u64,
+        core_sha256: None,
+        qualification_sha256: None,
+    });
+    let key = fs::read(dir.join("private/release/targets.pk8")).unwrap();
+    let key = Ed25519KeyPair::from_pkcs8(&key).unwrap();
+    let signature = SignatureEntry {
+        key_id: key_id(key.public_key().as_ref().try_into().unwrap()),
+        signature: key.sign(targets.as_bytes()).as_ref().try_into().unwrap(),
+    };
+    let targets = encode_envelope(&targets, &[signature]);
+    json!({"root_chain":[], "targets":targets, "manifest":manifest})
+        .to_string()
+        .into_bytes()
+}
+
 /// The first sequence of root 2, whose release keys are new.
 const FIRST: u64 = 2 << 40;
 
@@ -119,6 +153,7 @@ component App:
     let mut shipped: exact_delivery::DeliveryBootstrap =
         serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     shipped.root_text = old.root_text;
+    let (_, first_root) = exact_trust::parse_root(shipped.root_text.as_bytes()).unwrap();
     let installed = serde_json::to_vec(&shipped).unwrap();
     fs::write(&file, &installed).unwrap();
     assert!(Command::new("/usr/bin/python3")
@@ -189,6 +224,8 @@ component App:
     let why = format!("{:?}", refused.findings);
     assert!(why.contains("padding-top") && why.contains("Text"), "{why}");
     run("build macos --release --out other", true);
+    fs::create_dir_all(dir.join("origin/blobs")).unwrap();
+    fs::write(&head, beyond_the_range(dir, &first_root)).unwrap();
     let unlinked = publish(FIRST, "other/Reader.app");
     assert_eq!(
         fs::read(resources.join("delivery.json")).unwrap(),

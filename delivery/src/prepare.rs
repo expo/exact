@@ -288,6 +288,14 @@ fn held_root(verified: &exact_trust::VerifiedOutcome) -> Result<String> {
     String::from_utf8(verified.next_state.root_bytes.clone()).map_err(|e| invalid(e.to_string()))
 }
 
+fn issued_at(meta: &SignedUpdateMetadata) -> Result<u64> {
+    match &meta.timestamp {
+        Some(ts) => exact_trust::parse_timestamp(ts.as_bytes()).map(|(_, t)| t.issued_at),
+        None => exact_trust::parse_targets(meta.targets.as_bytes()).map(|(_, t)| t.issued_at),
+    }
+    .map_err(Error::Trust)
+}
+
 // A recovery snapshot can outlive its short-lived timestamp. Authenticate it only
 // as historical evidence. A candidate always has to pass with the current clock.
 fn historical(
@@ -295,11 +303,7 @@ fn historical(
     meta: &SignedUpdateMetadata,
     now: u64,
 ) -> Result<exact_trust::VerifiedOutcome> {
-    let issued = match &meta.timestamp {
-        Some(ts) => exact_trust::parse_timestamp(ts.as_bytes()).map(|(_, t)| t.issued_at),
-        None => exact_trust::parse_targets(meta.targets.as_bytes()).map(|(_, t)| t.issued_at),
-    }
-    .map_err(Error::Trust)?;
+    let issued = issued_at(meta)?;
     if issued > now {
         return Err(Error::Schema("recovery snapshot is dated in the future"));
     }
@@ -490,7 +494,7 @@ pub fn compare_with(
     if linux {
         if std::iter::once(id)
             .chain(release)
-            .any(|r| !(1..(1u64 << 53)).contains(&r.sequence))
+            .any(|r| !(1..=exact_trust::MAX_SEQUENCE).contains(&r.sequence))
         {
             return Err(Error::Schema(
                 "Linux sequences must be positive and below 2^53",

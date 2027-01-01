@@ -1,9 +1,13 @@
 //! Which release sequences an app takes under a root (LLP 1193 D1).
 //!
 //! Root version `v` opens the sequences below `(v + 1) * 2^40`. Whoever steals a release key can
-//! use them up, and the next root still opens more. Linux and the web hold sequences below 2^53,
-//! so 8,191 root versions open one.
+//! use them up, and the next root still opens more. [`MAX_SEQUENCE`] leaves ranges for 8,191 root
+//! versions.
 const BITS: u32 = 40;
+
+/// The highest sequence that the tools sign for an app. The web and the prepared updates for Linux
+/// take none above it, because a JavaScript number holds no greater integer exactly.
+pub const MAX_SEQUENCE: u64 = (1 << 53) - 1;
 
 /// The range that holds `sequence`. Root version `v` opens range `v` and those below it.
 pub const fn sequence_range(sequence: u64) -> u64 {
