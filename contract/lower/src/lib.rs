@@ -65,7 +65,7 @@ mod containment;
 mod control_roles;
 pub mod controls;
 pub mod cx;
-pub use cx::{LowerCapture, LowerOptions, LowerReads, StopMode, HOSTLESS_KEYBOARD};
+pub use cx::{LowerCapture, LowerOptions, LowerReads, StopMode, HOSTLESS_KEYBOARD, LINT_VIEWPORT};
 pub mod dataset;
 mod decorations;
 mod disabled_look;
@@ -339,8 +339,8 @@ pub(crate) struct Lowerer<'a> {
     declaration_arms: std::collections::HashSet<(u32, u8)>,
     /// Rows `var_tokens::carry` rewrote by this design's token names.
     carried_rows: &'a [Attr],
-    /// Every generic and declared family name to its stack id.
-    pub font_stacks: BTreeMap<String, StacksId>,
+    /// Checked declarations and the stacks reached so far.
+    font_stacks: BTreeMap<String, fonts::FontStack<'a>>,
     /// Declared families, for the literal weight/style synthesis diagnostic.
     declared_fonts: BTreeMap<String, DeclaredFont>,
     /// Each font file whose faces' weights `declare_fonts` read from it, as
@@ -643,6 +643,11 @@ fn lower_with_sites(
                 sites.expansions = std::mem::take(&mut l.b.expansions);
             }
             l.anchors.check()?;
+            // A canvas, a module's element or the site's own style sheet can ask for a
+            // declared family by name, which no style of the view shows.
+            for font in &file.fonts {
+                l.single_family(&font.name);
+            }
             let mut plan = std::mem::take(&mut l.b).finish().map_err(|e| LowerError {
                 id: "lower-invalid-plan",
                 message: format!("{e:?}"),
