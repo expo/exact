@@ -304,7 +304,7 @@ pub fn build_shared(
     if !rust_crates.is_empty() {
         archives.push((
             Language::Rust,
-            rust_archive(work, target, &rust_crates, dependencies, release)?,
+            rust_archive(root, work, target, &rust_crates, dependencies, release)?,
         ));
     }
     if let Some(source) = blood {
@@ -501,6 +501,7 @@ fn isolate_elf(work: &Path, target: &str, archive: &Path, symbol: &str) -> Resul
 /// MSVC has no relocatable link. Let rustc include the runtime once, keeping
 /// the independently locked dependency graph of each provider.
 fn rust_archive(
+    sdk: &Path,
     work: &Path,
     target: &str,
     crates: &[PathBuf],
@@ -509,7 +510,9 @@ fn rust_archive(
 ) -> Result<PathBuf, String> {
     let root = work.join("providers.rs");
     let out = work.join("providers.lib");
+    // Use the toolchain Cargo selected for the provider crates.
     let mut rustc = Command::new("rustc");
+    rustc.current_dir(sdk);
     rustc.args([
         "--target",
         target,
@@ -517,7 +520,8 @@ fn rust_archive(
         "-Ctarget-feature=+crt-static",
     ]);
     if release {
-        rustc.arg("-Copt-level=3");
+        // Cargo leaves LLVM bitcode in the release rlibs for the final link.
+        rustc.args(["-Copt-level=3", "-Clto"]);
     }
     let mut source = String::new();
     for (i, library) in crates.iter().enumerate() {
