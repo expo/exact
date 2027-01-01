@@ -246,9 +246,9 @@ pub(crate) fn check_window(
         if Node::walk(&c.view).any(|node| {
             matches!(node, Node::Element { attrs: other, children, .. }
                 if matches!(&children[..], [Node::Children { .. }])
-                    && !same_window_policy(attrs, other))
+                    && !same_window(attrs, other))
         }) {
-            return Err("placed-scroller");
+            return Err("virtual-lists-differ");
         }
     }
     let shared = matches!(children, [Node::Children { .. }])
@@ -262,25 +262,29 @@ pub(crate) fn check_window(
     shared.then_some(()).ok_or("placed-scroller")
 }
 
-/// Contextual hosts decide once per loop whether to mount every row.
-/// Both outlets must agree on the inputs to `fallback_eager`.
-fn same_window_policy(left: &[Attr], right: &[Attr]) -> bool {
-    fn policy(attrs: &[Attr]) -> impl Iterator<Item = &Attr> {
-        attrs.iter().filter(|a| {
+/// Whether two lists decide alike, for any loop, how high a row is, whether the web measures it
+/// and whether a contextual host mounts every row. One loop has one answer to each.
+fn same_window(left: &[Attr], right: &[Attr]) -> bool {
+    let decides = |attrs: &[Attr]| -> Vec<Attr> {
+        let reads = |a: &&Attr| {
             let name = property(a);
-            name.starts_with("padding")
+            ["border", "padding", "estimated-item-"]
+                .iter()
+                .any(|prefix| name.starts_with(prefix))
                 || matches!(
                     name,
-                    "scroll-start" | "scroll-restoration" | "gap" | "row-gap" | "column-gap"
+                    "gap" | "row-gap" | "column-gap" | "scroll-start" | "scroll-restoration"
                 )
+        };
+        attrs.iter().filter(reads).cloned().collect()
+    };
+    let [left, right] = [left, right].map(decides);
+    left.len() == right.len()
+        && left.iter().all(|a| {
+            right
+                .iter()
+                .any(|b| a.name == b.name && contract_syntax::same::same(&a.value, &b.value))
         })
-    }
-    let mut other = policy(right);
-    policy(left).all(|a| {
-        other
-            .next()
-            .is_some_and(|b| a.name == b.name && contract_syntax::same::same(&a.value, &b.value))
-    }) && other.next().is_none()
 }
 
 /// The property that `a` sets, without its condition.

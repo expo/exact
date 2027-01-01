@@ -518,6 +518,30 @@ fn only_exclusive_windows_can_share_the_same_rows() {
         "scrollFollowEnd=true padding-left=8",
     );
     let both_padded = source.replace("height=90", "height=90 padding-left=8");
+    let ends = stateful
+        .replace("Feed(end: bool)", "Feed(end: bool, more: action)")
+        .replace(
+            "scrollFollowEnd=true",
+            "scrollFollowEnd=true reachstart=more",
+        )
+        .replace("listStyle=\"none\":", "listStyle=\"none\" reachend=more:")
+        .replace("end=true", "more=load, end=late")
+        .replace("end=false", "more=load, end=!late")
+        .replace(
+            "  view:\n    column:",
+            "  state late = false\n  action load:\n    late = !late\n  view:\n    column:",
+        );
+    // Each pair gives the first list `one` and the second `other`.
+    let differ = |one: &str, other: &str| {
+        source.replace("scrollFollowEnd=true", one).replace(
+            "listStyle=\"none\":",
+            &format!("listStyle=\"none\" {other}:"),
+        )
+    };
+    let reordered = differ(
+        "padding-top=8 border-width=1 padding-bottom=4",
+        "padding-bottom=4 padding-top=8 border-width=1",
+    );
     let together = source
         .replace("if end:", "column:")
         .replace("    else:\n", "");
@@ -525,10 +549,22 @@ fn only_exclusive_windows_can_share_the_same_rows() {
         assert_eq!(feed_copied(&source, web), None);
         assert_eq!(feed_copied(&stateful, web), None);
         assert_eq!(feed_copied(&both_padded, web), None);
-        assert_eq!(
-            feed_copied(&padded, web).as_deref(),
-            Some("placed-scroller")
-        );
+        assert_eq!(feed_copied(&ends, web), None);
+        assert_eq!(feed_copied(&reordered, web), None);
+        for page in [
+            padded.clone(),
+            differ("border-width=2", ""),
+            differ("border-top-width=1", "border-top-width=2"),
+            differ("padding-top=8", "padding-bottom=8"),
+            differ("scroll-start=\"end\"", ""),
+            source.replacen("item-height=30", "item-height=55", 1),
+        ] {
+            assert_eq!(
+                feed_copied(&page, web).as_deref(),
+                Some("virtual-lists-differ"),
+                "{page}"
+            );
+        }
         assert_eq!(
             feed_copied(&together, web).as_deref(),
             Some("virtual-list-children-in-multiple-places")

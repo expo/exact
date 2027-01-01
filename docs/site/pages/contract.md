@@ -1061,9 +1061,9 @@ Each virtualized list needs `listStyle="none"` and an `estimated-item-height`. P
 
 A component with local state can be the row itself or appear just once inside the loop. The compiler expands the row so the list can measure it. The feeds still share their body unless the row owns a `mutation`, in which case each call gets a copy.
 
-One `if` can choose between two virtualized lists that each draw `children`. For example, set `scrollFollowEnd=true` on the list for a chat and leave it off the list for an inbox. Switching arms starts fresh rows with their initial state. Use the same padding, gaps, `scroll-start` and `scroll-restoration` on both lists to share the body. An `if` at the root needs four calls to share the component.
+One `if` can choose between two virtualized lists that each draw `children`. For example, set `scrollFollowEnd=true` on the list for a chat and leave it off the list for an inbox. Switching arms starts fresh rows with their initial state. To share the body, give both lists the same `estimated-item-height`, borders, padding, gaps, `scroll-start` and `scroll-restoration`. Otherwise each call keeps a copy. An `if` at the root needs four calls to share the component.
 
-If both lists can appear at once, each call keeps a copy. Build with `EXACT_FRAMING_CENSUS=1` to see the reason `virtual-list-children-in-multiple-places`. A component that passes `children` through another component to the list can report `virtual-list-forwarded-children`.
+If both lists can appear at once, each call keeps a copy. Build with `EXACT_FRAMING_CENSUS=1` to see the reason: `virtual-lists-differ` or `virtual-list-children-in-multiple-places`. A component that passes `children` through another component to the list can report `virtual-list-forwarded-children`.
 
 ### Let a disclosure decide when to show its body
 

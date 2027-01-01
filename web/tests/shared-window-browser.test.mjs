@@ -214,11 +214,19 @@ const switchSteps = [
 for (const mode of ['release', 'development']) test(`${mode}: switching the list around a supplied loop matches copies`,
   () => compare(arms, mode, 'arms', switchSteps), 120000);
 
-// The second route supplies both fixed and measured rows. An edge callback on
-// one list must not interrupt another list's jump to its last measured row.
-const feeds = [0, 1, 2, 3].map(i => `          Feed(id="f${i}", end=${i % 2 ? '!' : ''}tail, more=load("${i}")):
+// The second route supplies fixed and measured rows with state of their own. Each call says
+// whether rows load at the start or at the end, as a literal or by a state that can change.
+const feeds = ['Counter', 'Tall'].flatMap((row, j) => ['true', 'false', 'tail', '!tail'].map((end, i) =>
+  `          Feed(id="f${4 * j + i}", end=${end}, more=load("${4 * j + i}")):
             for n in range(100) key=n:
-              ${i < 2 ? 'text `Row ${n}` height=30' : 'column min-height=36:\n                text `Row ${n}`'}`).join('\n');
+              ${row}(name=\`f${4 * j + i} row \${n}\`)`)).join('\n');
+const counter = (name, size) => `component ${name}(name: string):
+  state taps = 0
+  action tap:
+    taps = taps + 1
+  view:
+    button \`\${name} \${taps}\` press=tap ${size} appearance="none"
+`;
 const edges = `routes nav:
   home "/" render=build
   other "/other" render=build
@@ -246,34 +254,39 @@ ${feeds}
 ${prose}
       if top(nav).name == "notfound":
         text "404"
-component Feed(id: string, end: bool, more: action):
+${counter('Counter', 'height=30')}${counter('Tall', 'min-height=36')}component Feed(id: string, end: bool, more: action):
   slot
   view:
     if end:
-      list testId=id height=90 listStyle="none" virtualized=true estimated-item-height=30 reachstart=more:
+      list testId=id height=90 listStyle="none" virtualized=true estimated-item-height=30 reachstart=more scrollFollowEnd=true:
         children
     else:
-      list testId=id height=90 listStyle="none" virtualized=true estimated-item-height=55 border-width=2 reachend=more scrollFollowEnd=true:
+      list testId=id height=90 listStyle="none" virtualized=true estimated-item-height=30 reachend=more:
         children
 `;
 published('only the mounted list reports its edge', 'window-edges', edges, '/', async page => {
   await page.getByRole('link', {name: 'Other'}).click();
   await page.getByTestId('f0').waitFor();
   let seen = '';
-  for (const [starts, ends, measured] of [['13', '02', 'f3'], ['02', '13', 'f2']]) {
+  const reports = async expected => {
+    await settle(page);
+    const loaded = await text(page, 'loads');
+    expect([...loaded.slice(seen.length)].sort().join('')).toBe(expected);
+    seen = loaded;
+  };
+  for (const [starts, ends] of [['0347', '1256'], ['26', '37']]) {
     if (seen) await press(page, 'Flip');
-    for (const expected of [starts, ends]) {
-      if (expected === ends) {
-        await page.evaluate(() => {
-          for (const list of document.querySelectorAll('[data-testid^=f]')) list.scrollTop = 1e6;
-        });
-      }
-      await settle(page);
-      const loaded = await text(page, 'loads');
-      expect([...loaded.slice(seen.length)].sort().join('')).toBe(expected);
-      seen = loaded;
-    }
-    const gap = await page.getByTestId(measured).evaluate(list => list.scrollHeight - list.clientHeight - list.scrollTop);
-    expect(gap).toBeLessThanOrEqual(1);
+    await reports(starts);
+    await press(page, `f${ends[0]} row 0 0`);
+    await page.evaluate(() => {
+      for (const list of document.querySelectorAll('[data-testid^=f]')) list.scrollTop = 1e6;
+    });
+    await reports(ends);
+    // The edge actions of the other lists do not interrupt the jump to a measured last row.
+    expect(await page.evaluate(() => [...document.querySelectorAll('[data-testid^=f]')]
+      .filter(list => list.scrollHeight - list.clientHeight - list.scrollTop > 1).map(list => list.dataset.testid))).toEqual([]);
   }
+  // The literal call kept its list and the state of its row.
+  await page.getByTestId('f1').evaluate(list => { list.scrollTop = 0; });
+  await page.getByRole('button', {name: 'f1 row 0 1', exact: true}).waitFor();
 });

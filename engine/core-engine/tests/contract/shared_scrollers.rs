@@ -911,11 +911,12 @@ fn differing_window_eligibility_preserves_the_mounted_rows() {
     let calls = ["end", "!end", "end", "!end"].map(|end|
         format!("      Feed(end={end}):\n        for i in range(100) key=i:\n          text `Row ${{i}}` height=30\n")
     ).concat();
-    for option in [
-        "padding-left=8",
-        "scroll-start=\"end\"",
-        "padding-top=7",
-        "scroll-restoration=\"manual\"",
+    for (option, other) in [
+        ("padding-left=8", ""),
+        ("scroll-start=\"end\"", ""),
+        ("padding-top=7", ""),
+        ("scroll-restoration=\"manual\"", ""),
+        ("padding=0 padding-left=8", "padding-left=8 padding=0"),
     ] {
         let source = format!(
             r#"component App:
@@ -929,7 +930,7 @@ fn differing_window_eligibility_preserves_the_mounted_rows() {
       list height=90 listStyle="none" virtualized=true estimated-item-height=30 {option}:
         children
     else:
-      list height=90 listStyle="none" virtualized=true estimated-item-height=30:
+      list height=90 listStyle="none" virtualized=true estimated-item-height=30 {other}:
         children
 "#
         );

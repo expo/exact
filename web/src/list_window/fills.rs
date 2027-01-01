@@ -279,6 +279,22 @@ component Feed:
         }
     }
 
+    /// The web does not window a list with an offset. The other list still has to keep its rows.
+    #[test]
+    fn a_call_keeps_measured_rows_for_either_list() {
+        let arm = "      list height=120 listStyle=\"none\" virtualized=true estimated-item-height=40:\n        children\n";
+        let (app, _) = FEEDS.split_once("component Feed:").unwrap();
+        let app = app.replace("Feed()", "Feed(end=(count > 60))");
+        let calls = app.split_once("      Feed(").unwrap().1.to_string();
+        for offset in ["", " top=2"] {
+            let first = arm.replace(" height=120", &format!(" height=120{offset}"));
+            let source = format!("{app}      Feed({calls}component Feed(end: bool):\n  slot\n  view:\n    if end:\n{first}    else:\n{arm}");
+            let page = component_page(MANIFEST, &source);
+            assert!(page.contains("function _c0"));
+            assert_eq!(page.matches("kept('w").count(), 2, "{offset}");
+        }
+    }
+
     /// A page that reads the viewport keeps its other loops as ranges of the document.
     #[test]
     fn the_rows_of_a_call_are_no_range_of_a_page_that_reads_the_viewport() {

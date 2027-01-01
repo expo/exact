@@ -836,14 +836,14 @@ pub(crate) fn emit_use_call(
                 // and item bindings) and hoist to a top-level view function when `scope.flat` is
                 // active so nested closures never accumulate across deep slot-wrapper chains.
                 let mut slot_body = emit_body(plan, slot_arm, census, scope, split)?;
-                let mut measured = 0;
+                let mut measured = false;
                 let mut pitch = None;
                 for window in crate::list_window::filled(plan, Some(slot_arm)) {
                     census.list_windows.include(window);
                     pitch = pitch.or(window.call_pitch());
-                    measured += usize::from(window.measured);
+                    measured |= window.measured;
                 }
-                if measured > 1 {
+                if measured && plan.keyed_fills().contains(&u.def) {
                     // An edge action on a sibling can redraw the call during a jump
                     // to the last row. Keep the rows until their inputs change.
                     slot_body = crate::bindings::kept_children(
