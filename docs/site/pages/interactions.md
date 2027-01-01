@@ -1192,6 +1192,24 @@ For a short tip under an iPad pointer, use [`title`](#gestures-and-pointer-event
 | `auto` | Closes it | Details, pickers and menus |
 | `manual` | Leaves it open | A message that stays until you close it |
 
+On the web, Windows and Linux, a press on any button that names the open panel in `popovertarget` closes it, whichever button opened it. So **Details** in the second row closes the panel that the first row opened, and a second press opens it beside the second row. To move the panel with one press instead, open it from the action:
+
+```contract
+component App:
+  state subject = ""
+  action inspect(name: string):
+    subject = name
+    showPopover("details", source=`row-${name}`)
+  view:
+    column padding=16 gap=8 align-items="flex-start":
+      for name in ["Lunch", "Tickets"] key=name:
+        button name id=`row-${name}` press=inspect(name) testId=name
+      column id="details" popover="auto" position-area="right span-bottom" padding=16 testId="details":
+        text `About ${subject}` testId="about"
+```
+
+Keep `popovertarget` on iOS, where a `source` needs a constant `id`, and on Android, where no action opens a popover.
+
 Put `toggle` on the panel to hear when it opens or closes. This works on the web, iOS, macOS, Android, Windows and Linux. The action also runs when someone dismisses the panel by tapping outside or pressing Back on Android.
 
 ```contract
@@ -1208,6 +1226,33 @@ component App:
 ```
 
 Opening an open panel again or changing its size sends no event. On iOS a popover can appear as a sheet. Swiping it away still sends `open` to `closed`. Removing the panel from the page does not call its action. On iOS, a panel with `toggle` has no `role`, or one of `dialog`, `group`, `alert` and `status`. A native pull-down menu (`role="menu"`) sends none. On both iOS and Android, a native alert (`role="alertdialog"`) uses `close`.
+
+On iOS, Android and Windows, a `dialog` with `popover` sends `toggle` in both presentations. Open the modal with `showModal` or a button with `commandfor="info-popover" command="show-modal"`. On the web, browsers that support `toggle` on dialogs also report modal changes. On macOS, only the popover sends `toggle`.
+
+Try both buttons on a phone. Use Done for the modal and Hide for the popover. Each cycle adds `open closed` to the log. Only the modal runs `close`.
+
+```contract
+component App:
+  state changes = "Ready"
+  state closes = 0
+  action ask:
+    showModal("info-popover")
+  action done:
+    close("info-popover")
+  action closed:
+    closes = closes + 1
+  action changed(e: ToggleEvent):
+    changes = changes + " " + e.newState
+  view:
+    column padding=32 gap=12:
+      button "Modal" press=ask
+      button "Popover" popovertarget="info-popover"
+      text changes
+      text `Closes ${closes}`
+      dialog id="info-popover" popover="auto" aria-label="Workspace" toggle=changed close=closed:
+        button "Done" press=done
+        button "Hide" popovertarget="info-popover" popovertargetaction="hide"
+```
 
 For content that can be taller than the panel, set a limit such as `max-height=320` on the popover. The panel then scrolls, and the page behind it keeps its layout. To cut the content off instead, add `overflow="hidden"`.
 
@@ -1929,15 +1974,18 @@ component App:
   state w = 100
   action jump:
     scrollIntoView("shelf", 40, inline="start", behavior="instant")
+  action restore:
+    scrollIntoView("shelf", 40, offset=0, behavior="instant")
   action wider:
     w = 150
   view:
     column width=390:
-      button "Jump" press=jump
+      button "Jump" testId="jump" press=jump
+      button "Restore" testId="restore" press=restore
       button "Wider" press=wider
-      list id="shelf" virtualized=true display="flex" height=(w * 1.3) gap=14 scroll-padding="0 10%" estimated-item-width=(w + 6) overflow-x="scroll" overflow-y="hidden":
+      list testId="strip" id="shelf" virtualized=true display="flex" height=(w * 1.3) gap=14 scroll-padding="0 10%" estimated-item-width=(w + 6) overflow-x="scroll" overflow-y="hidden":
         for i in range(2000) key=i:
-          view width=w margin-left=6 scroll-margin-left=5 flex-shrink=0:
+          view testId=`card-${i}` width=w margin-left=6 scroll-margin-left=5 flex-shrink=0:
             text `Card ${i}`
 ```
 
@@ -1945,9 +1993,21 @@ Press **Wider** partway along the strip. The first visible card stays in place a
 
 Press **Jump** in a left-to-right strip. With `scroll-padding="0 10%"`, the list keeps 10% of its visible width clear on each side. At 390 points wide, that leaves 39 points on the left. The card asks for 5 more with `scroll-margin-left`, so card 40 starts 44 points from the left edge. The 6-point margin affects the spacing between cards but adds nothing to those 44 points.
 
-For a fixed distance, use `scroll-padding-left=20`. For a vertical list, use `block="start"` and `scroll-padding-top="10%"` to leave a tenth of the visible height above the row. A row can ask for extra space with `scroll-margin-top`.
+Press **Restore** to return to a saved position. An `offset` counts from the start of the item's space in the list, before its ordinary margin. Scroll padding and scroll margin don't change this position. With `offset=0`, card 40 starts 6 points from the left edge. With `offset=7`, the list clips 1 point off the left side of the card.
 
-In `exact test`, a jump to the start still aligns the wrapper around the item. In this example the card starts 6 points from the left edge there.
+Check the card’s position with `exact test`. Put this test in `app.test.contract` beside the example.
+
+```contract-test
+test "A keyed jump keeps the left edge clear":
+  tap "jump"
+  expect layout "card-40" left == layout "strip" left + 44
+  tap "restore"
+  expect layout "card-40" left == layout "strip" left + 6
+```
+
+For a fixed distance, replace the percentage padding with `scroll-padding-left=20`. **Jump** then leaves 25 points clear, including in `exact test`. For the same space above a row in a vertical list, use `block="start"`, `scroll-padding-top=20` on the list and `scroll-margin-top=5` on the row. You can also use a percentage like `scroll-padding-top="10%"` to reserve a tenth of the visible height.
+
+On the web, if a vertical list builds every row and scrolls with the page, a jump to a key ignores `offset`. Give the list its own scrolling area with a height such as `height=300` to restore a saved position.
 
 `scrollBy("shelf", 456, 0)` moves the strip by a distance. `reachstart`, `reachend` and `scroll-start="end"` work as in a vertical list on the same platform. On hosts that support `keep-mounted`, use it to keep a field in a card alive while it scrolls out of view.
 
