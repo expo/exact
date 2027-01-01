@@ -550,10 +550,12 @@ fn shell_boot(
         "const opening=()=>{{const d=codec.routeURL(location.pathname+location.search,true),names=[{first}d.row.name];{asks}{parents}{roots}return names}};"
     ));
     let start = pick(hides, "document.body.exactStart=");
+    let mut inspect = "";
     let load = if let Some(texts) = texts {
         setup.push_str(&hold_texts(texts));
         ",texts.open(names)".to_owned()
     } else if crate::texts::base_file(plan, census) {
+        inspect = crate::texts::COLD_PREVIEW;
         let read = crate::texts::fetch_base(plan);
         format!(",{read}.then(table=>r.exactBase=table)")
     } else {
@@ -561,11 +563,12 @@ fn shell_boot(
     };
     let open = format!(
         concat!(
-            "Promise.resolve().then(()=>{{let names;try{{names=opening()}}",
+            "Promise.resolve().then(()=>{{{inspect}let names;try{{names=opening()}}",
             "catch(e){{r.removeEventListener('click',d,1);r.textContent=JSON.stringify(e);return}}",
             "return Promise.all([import(regionContinuation),...names.map(n=>import(regionPaths[n])){load}])",
             ".then(([m])=>m.default(s,names,d,regionPaths))}})"
         ),
+        inspect = inspect,
         load = load,
     );
     capture(

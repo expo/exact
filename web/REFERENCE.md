@@ -409,7 +409,9 @@ you keep the same placeholders and rules for choosing the form.
 Adding or removing a key or language, changing a placeholder or changing
 a plural rule runs the full build. So does an edit that affects shared
 strings, generated code, styles or assets, or a table that a module imports.
-Pages that keep separate copies of list rows or text nodes reload on save.
+A wording change to an unused message leaves the open page alone.
+Pages that keep separate copies of list rows, text nodes or hidden views
+reload on save. So do pages that deliver field edits on leaving a route.
 Routes that select a language with `lang=` rebuild their documents. Use
 `exact check web` to check the whole app.
 

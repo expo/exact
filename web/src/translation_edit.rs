@@ -133,6 +133,7 @@ impl Edit {
             }
         }
         // The caller drops this cache on any failure, including a failed link.
+        let changed = !replacements.is_empty();
         for (id, text) in replacements {
             self.plan.strings.set(id, text);
         }
@@ -145,7 +146,12 @@ impl Edit {
         provenance.inputs_sha256 = format!("{:x}", hash.finalize());
         let mut stage = tempfile::tempdir_in(out.parent()?).ok()?;
         link(old, stage.path(), Path::new(""), Path::new(&file)).ok()?;
-        fs::write(stage.path().join(file), serde_json::to_vec(&table).ok()?).ok()?;
+        if changed {
+            fs::write(stage.path().join(file), serde_json::to_vec(&table).ok()?).ok()?;
+        } else {
+            // Only the provenance changes. The server recognizes an unchanged table by its link.
+            fs::hard_link(old.join(&file), stage.path().join(file)).ok()?;
+        }
         fs::write(
             stage.path().join("provenance.json"),
             serde_json::to_vec(&provenance).ok()?,

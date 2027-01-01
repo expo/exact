@@ -9,9 +9,11 @@ fn only_a_word_edit_can_update_the_open_page() {
         r#"{"app":{"id":"com.example.words","name":"Words"}}"#,
     )
     .unwrap();
+    let source = include_str!("../../../../apps/web-fixture/texts/app.contract");
+    let contract = root.join("app.contract");
     fs::write(
-        root.join("app.contract"),
-        include_str!("../../../../apps/web-fixture/texts/app.contract"),
+        &contract,
+        source.replace("column:", r#"column width="100%" padding=8:"#),
     )
     .unwrap();
     let strings = root.join("strings");
@@ -23,6 +25,10 @@ fn only_a_word_edit_can_update_the_open_page() {
     let mut server = DevServer::bind(root, Some(0), false, false).unwrap();
     let first = server.refresh();
     assert!(first.passed, "{}", first.summary);
+    assert!(first
+        .warnings
+        .iter()
+        .any(|w| w.contains("lower-width-padding")));
     let mut save = |tag: &str, text: &str| {
         let path = strings.join(format!("{tag}.json"));
         if text.is_empty() {
@@ -45,13 +51,19 @@ fn only_a_word_edit_can_update_the_open_page() {
     assert_eq!(version, format!("{} de", updated.revision));
     let (updated, version) = save("en", &en.replace("Add", "More"));
     assert_eq!(version, format!("{} en", updated.revision));
+    assert_eq!(updated.warnings, first.warnings);
     let extra = r#"{"count":"{n} items","add":"Add","extra":"Word"}"#;
+    let (added, version) = save("en", extra);
+    assert!(added.passed, "{}", added.summary);
+    assert_eq!(version, added.revision);
+    let (unused, _) = save("en", &extra.replace("Word", "Another"));
+    assert_eq!(unused.revision, added.revision);
+    let (used, version) = save("en", &extra.replace("Add", "More"));
+    assert_eq!(version, format!("{} en", used.revision));
     for (tag, text, pass) in [
         ("fr", de, true),
         ("fr", "", true),
         ("en", &en.replace("Add", "{who}"), false),
-        ("en", en, true),
-        ("en", extra, true),
         ("en", en, true),
         ("de", r#"{"count":"{n} Dinge"}"#, true),
         ("de", r#"{"count":"{wrong} Dinge"}"#, false),
@@ -62,6 +74,25 @@ fn only_a_word_edit_can_update_the_open_page() {
         assert_eq!(result.passed, pass, "{}", result.summary);
         assert_eq!(version, result.revision);
     }
+
+    // An unread bound input produces a publisher warning that needs a fresh build.
+    fs::write(
+        &contract,
+        format!("{source}      input value=count.toString() aria-label=\"Count\"\n"),
+    )
+    .unwrap();
+    let warned = server.refresh();
+    assert!(warned.passed, "{}", warned.summary);
+    assert!(warned
+        .warnings
+        .iter()
+        .any(|w| w.contains("web.control-readonly")));
+    let path = strings.join("en.json");
+    fs::write(&path, en.replace("Add", "More")).unwrap();
+    let full = server.publish(false, Some(&path), || false);
+    assert!(full.passed, "{}", full.summary);
+    assert_eq!(full.warnings, warned.warnings);
+    assert!(server.state.active.lock().unwrap().translation.is_none());
 }
 
 /// A page keeps its state through a save of a view that it has not loaded (LLP 1243.001 D6).

@@ -157,40 +157,84 @@ async function checkRefusal(page) {
   assert.ok(await message.isVisible(), 'a duplicate parameter shows the refusal');
 }
 
+async function inspectCold(page, label) {
+  await page.addInitScript(() => {
+    globalThis.exactSessionCold = true;
+    globalThis.reads = [];
+    globalThis.fetch = url => {
+      if (String(url).includes('/exact-texts/')) reads.push(url);
+      return new Promise(() => {});
+    };
+  });
+  await page.reload();
+  assert.deepEqual(await page.evaluate(() => reads), []);
+  assert.ok(await page.getByText(label, {exact: true}).isVisible());
+}
+
 for (const engine of ['chromium', 'firefox', 'webkit']) {
-  test(`${engine} keeps the opening request while loading the base language`, async () => {
-    const app = `routes nav:
+  for (const mode of ['inline', 'shared']) {
+    test(`${engine} keeps the opening request while loading the base language (${mode})`, async () => {
+      // A query needs a separate launch script. With ten documents the activation also has a retry.
+      const shared = mode === 'shared';
+      const routes = Array.from({length: shared ? 9 : 1}, (_, i) => `  page${i} "/page${i}" render=client`);
+      const app = `routes nav:
   home "/" ?q: string = "" render=client
-  other "/other" render=client
+${routes.join('\n')}
 type Reply = { value: string }
-source item() -> Reply:
-  url "https://requests.example/api/item"
+source item(id: string) -> Reply:
+  url "https://requests.example/api/item/{id}"
 component App:
-  resource answer = item() as shape Reply else empty()
+  resource answer = item(${shared ? 'searchParam(top(nav), "q")' : '"blue"'}) as shape Reply else empty()
   view:
     main:
       text t("title")
       text answer.value
-      link "Other" href="/other"
+      link "Other" href="/page0"
 `;
-    const server = await serve('request-' + engine, app, {en: {title: 'Item'}, de: {title: 'Artikel'}}, {});
-    try {
-      await open(engine, server, duplicate, async page => {
-        await checkRefusal(page);
-        let requests = 0;
-        await page.route('https://requests.example/api/item', route => {
-          requests++;
-          return route.fulfill({json: {value: 'Ready'}, headers: {'Access-Control-Allow-Origin': '*'}});
+      const server = await serve(`request-${mode}-${engine}`, app, {en: {title: 'Item'}, de: {title: 'Artikel'}}, {});
+      try {
+        await open(engine, server, duplicate, async page => {
+          await checkRefusal(page);
+          const gate = Promise.withResolvers();
+          await page.route('**/exact-texts/en.json', async route => {
+            await gate.promise;
+            await route.continue();
+          });
+          let requests = 0;
+          await page.route('https://requests.example/api/item/blue', route => {
+            requests++;
+            return route.fulfill({json: {value: 'Ready'}, headers: {'Access-Control-Allow-Origin': '*'}});
+          });
+          const response = await page.goto(server.origin + '/?q=blue');
+          gate.resolve();
+          if (shared) assert.match(await response.text(), /data-exact-retry/);
+          await shows(page, 'Ready');
+          assert.equal(requests, 1);
+          const work = await page.evaluate(() => document.body.routeRequestWork);
+          assert.equal(work.promoted, 1);
+          assert.equal(work.retired, 0);
         });
-        await page.goto(server.origin + '/?q=blue');
-        await shows(page, 'Ready');
-        assert.equal(requests, 1);
-        const work = await page.evaluate(() => document.body.routeRequestWork);
-        assert.equal(work.promoted, 1);
-        assert.equal(work.retired, 0);
-      });
-    } finally {
-      await server.stop();
+      } finally {
+        await server.stop();
+      }
+    }, 60_000);
+  }
+
+  test(`${engine} shows published text without a table request during cold inspection`, async () => {
+    const tables = {en: {title: 'Published'}, de: {title: 'Veröffentlicht'}};
+    const inline = 'component App:\n  view:\n    text t("title")\n';
+    const split = source(7).replace('text "Welcome"', 'text t("title")');
+    for (const [name, app, options] of [['inline', inline, {}], ['split', split, undefined]]) {
+      const server = await serve(`cold-${name}-${engine}`, app, tables, options);
+      try {
+        await open(engine, server, '/', async (page, seen) => {
+          await shows(page, 'Published');
+          assert.deepEqual(seen.tables, ['/exact-texts/en.json']);
+          await inspectCold(page, 'Published');
+        });
+      } finally {
+        await server.stop();
+      }
     }
   }, 60_000);
 

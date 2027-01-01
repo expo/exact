@@ -211,15 +211,21 @@ pub(crate) fn fetch_base(plan: &Plan) -> String {
     format!("fetch({url}).then(res=>{{if(!res.ok)throw Error(res.status);return res.json()}})")
 }
 
+pub(crate) const COLD_PREVIEW: &str = "if(globalThis.exactSessionCold){document.querySelector('style[data-exact-texts]').disabled=true;return;}";
+
 /// An inline preview waits here. A split shell loads the same table with its opening views.
 pub(crate) fn open_base(plan: &Plan) -> String {
     format!(
         concat!(
-            "let $baseTexts;for(let wait=250;;wait=Math.min(5000,wait*2)){{",
+            // The retry script looks at its preceding element. Keep the hiding style there
+            // until activation so it cannot mistake an earlier request script for a failed load.
+            "document.currentScript.replaceWith(document.querySelector('style[data-exact-texts]'));",
+            "{cold}let $baseTexts;for(let wait=250;;wait=Math.min(5000,wait*2)){{",
             "try{{$baseTexts=await {read};break}}",
             "catch(error){{console.error('Exact texts did not load',error);",
             "await new Promise(resolve=>setTimeout(resolve,wait));if(!r.isConnected)return;}}}}"
         ),
+        cold = COLD_PREVIEW,
         read = fetch_base(plan)
     )
 }
