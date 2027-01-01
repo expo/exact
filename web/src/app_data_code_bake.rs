@@ -1,5 +1,5 @@
 //! Build-time native evaluation of compiled app code for static
-//! web pages (`render=build`, `web.url_states`) and pure fixed-answer apps across hosts (LLP 1279).
+//! web pages (`render=build`, `web.url_states`) (LLP 1279).
 
 use super::{code, fold, resource_steps, rust_plan::known_at_entry};
 use crate::{active, diagnostic, plan as web_plan, provenance};
@@ -293,8 +293,6 @@ pub(super) fn specialize_build_time(
     source_owners: &BTreeMap<String, Language>,
     ts_sources: &[String],
     ts_uses_direct: bool,
-    has_direct: bool,
-    grants: &code::FetchGrants,
     resolve: &mut crate::ResolveInput,
 ) -> Result<(), Box<Diagnostic>> {
     let files_label = if langs.is_empty() {
@@ -431,47 +429,17 @@ pub(super) fn specialize_build_time(
         }
     }
 
-    let strict = build_route_ids
-        .iter()
-        .chain(snapshot_ids.iter())
-        .any(|&id| fixable[id as usize]);
-    let all_rust_fixable = compiled
-        .resources
-        .iter()
-        .enumerate()
-        .all(|(i, row)| !rust_set.contains(compiled.str(row.source)) || fixable[i]);
-    let closed_pure = !strict
-        && !compiled.routes.is_empty()
-        && ts_sources.is_empty()
-        && !has_direct
-        && grants.rules.is_empty()
-        && compiled.mutations.is_empty()
-        && all_rust_fixable
-        && fixable.iter().any(|&f| f);
-
-    if !strict && !closed_pure {
+    let mut selected = vec![false; compiled.resources.len()];
+    for id in build_route_ids.into_iter().chain(snapshot_ids) {
+        selected[id as usize] = fixable[id as usize];
+    }
+    if !selected.contains(&true) {
         return Ok(());
     }
-    let selected = if strict {
-        (0..compiled.resources.len())
-            .map(|i| {
-                fixable[i]
-                    && (build_route_ids.contains(&(i as u32)) || snapshot_ids.contains(&(i as u32)))
-            })
-            .collect()
-    } else {
-        fixable
-    };
 
     match evaluate_and_fold(compiled, app, langs, &reads, selected, resolve) {
         EvalOutcome::Folded(folded) => {
             *compiled = folded;
-            Ok(())
-        }
-        EvalOutcome::Impure(err) if closed_pure => {
-            // Non-build-time routes may run stateful, clock-reading, or HTTP sources in the
-            // browser; never silently fix them at build time.
-            let _ = err;
             Ok(())
         }
         EvalOutcome::Impure(err) => {

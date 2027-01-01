@@ -844,9 +844,9 @@ WidgetKit enforces its own operating-system limits on every widget extension:
 
 ### Answers fixed at build time
 
-For web pages rendered at build time (`render=build` or `web.url_states`), Exact calls pure sources in `app.rs`, `app.swift` and `app.kt` through the same host libraries as `exact test`. It refuses a source that sends an HTTP request, keeps state between calls, or names a clock such as `SystemTime::now()`. It cannot notice code that asks the system in another way, for example through a crate that reads a file or the time: the page would keep the build machine's answer. Render such a page on the client.
+Only `render=build` and `web.url_states` ask Exact to fix an answer on the build machine. All eight compiled languages use the same libraries as `exact test`. A `render=client` route runs its sources in the browser, even with fixed arguments.
 
-Everywhere else, `app.rs` runs on the person's own device, also when its answers never change.
+Use a source whose answer depends only on its arguments. Exact blocks HTTP, repeats calls to catch changing answers and scans the source for common clock reads such as `SystemTime::now()`. These checks help find mistakes. They cannot prove purity. A dependency that reads the time or a local file could give every visitor the build machine’s answer.
 
 ### Combining `app.rs` with other Exact features
 

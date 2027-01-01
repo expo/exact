@@ -697,6 +697,8 @@ Set `EXACT_JAVA_HOME` or `JAVA_HOME` to a JDK 17 or later. The examples use JDK 
 
 **Android and the browser.** Android runs DEX on ART with access to Android APIs, Maven libraries and compiler plugins. The browser runs Kotlin/Wasm with garbage collection. Its import check allows the Kotlin runtime and Exact imports. A page has no JVM, native UI handles, raw TCP or UDP sockets, system secret store or closed-tab background work. Use HTTP and WebSockets while the tab is open. Static pages have no Contract collections. Keep each WebAssembly turn within 16 MiB.
 
+**Web pages rendered at build time.** For `render=build` and `web.url_states`, Exact runs Kotlin on the build machine as it does for `exact test`. Use only answers determined by the arguments. The [checks for changing answers](rust.md#answers-fixed-at-build-time) catch common clock reads such as `Clock.System.now()` but can miss a read inside a dependency. Use `render=client` to read the visitor’s clock in WebAssembly.
+
 **Native toolchain.** From the same release download the Kotlin/Native 2.5.0 archive for the build machine. Check the archive against the release checksum and point `EXACT_KOTLIN_NATIVE_HOME` to the unpacked folder containing `bin/konanc`. Kotlin/Native keeps target dependencies under `KONAN_DATA_DIR` or its default cache. Populate that cache before building offline.
 
 | Build machine | Archive |

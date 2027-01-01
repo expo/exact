@@ -202,3 +202,90 @@ fn clock_scanner_catches_real_clock_reads_and_ignores_comments_and_strings() {
         None
     );
 }
+
+#[test]
+fn clock_reads_in_templates_and_after_multiline_strings() {
+    let mut missed = Vec::new();
+    for (language, lines) in [
+        (
+            "kotlin",
+            &[
+                r#""day ${Clock.System.now().epochSeconds / 86400}""#,
+                r#""""quoted " ${run { "now ${System.nanoTime()}" }}""""#,
+                r#""""odd " quote""" + LocalDate.now()"#,
+                r#""""ends in \""" + System.nanoTime()"#,
+                "java.time.LocalDate.now()",
+                "LocalDateTime.now()",
+                "java.util.Date()",
+                "Calendar.getInstance()",
+                "val clock = Clock.System",
+                "fun today(c: Clock = Clock.System)",
+                "Clock.System.todayIn(zone)",
+                "val t = TimeSource.Monotonic",
+                "measureTime {}",
+                "ExactInstant.now()",
+                "nowMs()",
+            ][..],
+        ),
+        (
+            "swift",
+            &[
+                r#""year \(Calendar.current.component(.year, from: Date()))""#,
+                r#""""odd " quote""" + Date().description"#,
+                r##"#"time \#(Date.now)"#"##,
+                "let d: Date = .now",
+                "Date.now",
+                "Date(timeIntervalSinceNow: 1)",
+                "time(nil)",
+                "DispatchTime.now()",
+                "mach_absolute_time()",
+                "ProcessInfo.processInfo.systemUptime",
+                "nowMs()",
+                "ExactInstant.now()",
+            ][..],
+        ),
+        ("rust", &["now_ms()", "libc::time(ptr)", "Utc::now()"][..]),
+        (
+            "c",
+            &["exact_clock(rt)", "clock()", "mach_absolute_time()"][..],
+        ),
+        (
+            "cpp",
+            &["exact::Instant::now()", "exact::now_ms()", "std::clock()"][..],
+        ),
+        (
+            "zig",
+            &[
+                "exact.nowMs(rt)",
+                "exact.monoNs(rt)",
+                "std.posix.gettimeofday()",
+            ][..],
+        ),
+        ("laser", &["clock_now_ms(rt)", "clock_mono_ns(rt)"][..]),
+        (
+            "blood",
+            &["exact.clock_now_ms(rt)", "exact.clock_mono_ns(rt)"][..],
+        ),
+    ] {
+        for line in lines {
+            if find_clock_symbol(language, line).is_none() {
+                missed.push((language, line));
+            }
+        }
+    }
+    assert!(missed.is_empty(), "{missed:?}");
+}
+
+#[test]
+fn fixed_dates_and_literal_clock_names_are_not_reads() {
+    for (language, line) in [
+        ("swift", "Date(timeIntervalSince1970: 0)"),
+        ("swift", r#""""odd " Date()""""#),
+        ("swift", r#""escaped \\(Date())""#),
+        ("kotlin", r#""escaped \${LocalDate.now()}""#),
+        ("kotlin", r#""""literal " System.nanoTime()\""""#),
+        ("kotlin", "java.util.Date(0)"),
+    ] {
+        assert_eq!(find_clock_symbol(language, line), None, "{line}");
+    }
+}

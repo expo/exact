@@ -1,11 +1,10 @@
 //! Build-time native evaluation of compiled app code with
-//! deterministic purity checks (LLP 1279, LLP 1279.000).
+//! replay and clock checks (LLP 1279, LLP 1279.000).
 //!
 //! Each call runs on a fresh opening of the native library with a build-time [`Services`] that
 //! refuses HTTP (`EXACT_SEND`), and is replayed on a retained opening (plus a final replay of the
 //! first call in [`Evaluator::finish`]) to reject state kept between calls or non-determinism.
-//! Source files under the app directory are also scanned for direct native clock calls so
-//! coarse-grained wall-clock reads cannot be fixed silently.
+//! A best-effort scan catches common clock reads that can agree across replays.
 
 use crate::tables::{source_layouts, split_call_args};
 use crate::DynamicEntry;
@@ -444,6 +443,7 @@ enum Tok {
     ColonColon,
     Dot,
     LParen,
+    RParen,
     LBrace,
     RBrace,
     Other,
@@ -471,173 +471,169 @@ fn in_time_use_group(tokens: &[Tok], idx: usize) -> bool {
 }
 
 fn find_clock_symbol(lang_id: &str, src: &str) -> Option<&'static str> {
-    let tokens = tokenize(src, matches!(lang_id, "rust" | "kotlin" | "swift"));
-    match lang_id {
-        "rust" => {
-            for i in 0..tokens.len() {
-                if let Tok::Ident(id) = &tokens[i] {
-                    match id.as_str() {
-                        "SystemTime" => {
-                            if matches!(
-                                (tokens.get(i + 1), tokens.get(i + 2)),
-                                (Some(Tok::ColonColon), Some(Tok::Ident(n))) if n == "now"
-                            ) {
-                                return Some("SystemTime::now");
-                            }
-                            if i >= 3
-                                && matches!(
-                                    (&tokens[i - 3], &tokens[i - 2], &tokens[i - 1]),
-                                    (Tok::Ident(t), Tok::ColonColon, Tok::Ident(m))
-                                        if (t == "std" || t == "time") && m == "time"
-                                )
-                            {
-                                return Some("std::time::SystemTime");
-                            }
-                            if i >= 2
-                                && matches!(
-                                    (&tokens[i - 2], &tokens[i - 1]),
-                                    (Tok::Ident(m), Tok::ColonColon) if m == "time"
-                                )
-                            {
-                                return Some("std::time::SystemTime");
-                            }
-                            if in_time_use_group(&tokens, i) {
-                                return Some("std::time::SystemTime");
-                            }
-                        }
-                        "Instant" => {
-                            if matches!(
-                                (tokens.get(i + 1), tokens.get(i + 2)),
-                                (Some(Tok::ColonColon), Some(Tok::Ident(n))) if n == "now"
-                            ) {
-                                return Some("Instant::now");
-                            }
-                            if i >= 2
-                                && matches!(
-                                    (&tokens[i - 2], &tokens[i - 1]),
-                                    (Tok::Ident(m), Tok::ColonColon) if m == "time"
-                                )
-                            {
-                                return Some("std::time::Instant");
-                            }
-                            if in_time_use_group(&tokens, i) {
-                                return Some("std::time::Instant");
-                            }
-                        }
-                        "clock_gettime" => return Some("clock_gettime"),
-                        "gettimeofday" => return Some("gettimeofday"),
-                        _ => {}
+    let tokens = tokenize(src, lang_id);
+    for (i, token) in tokens.iter().enumerate() {
+        let Tok::Ident(id) = token else { continue };
+        let rest = &tokens[i + 1..];
+        let call = matches!(rest.first(), Some(Tok::LParen));
+        let empty = matches!(rest, [Tok::LParen, Tok::RParen, ..]);
+        let member = match rest {
+            [Tok::Dot | Tok::ColonColon, Tok::Ident(name), ..] => name.as_str(),
+            _ => "",
+        };
+        let name = id.as_str();
+        if call {
+            match name {
+                "clock_gettime" => return Some("clock_gettime"),
+                "gettimeofday" => return Some("gettimeofday"),
+                "timespec_get" => return Some("timespec_get"),
+                "mach_absolute_time" | "mach_continuous_time" => return Some("Mach clock"),
+                "time" | "clock" if !matches!(lang_id, "kotlin" | "zig") => {
+                    return Some(if name == "time" { "time" } else { "clock" })
+                }
+                "exact_clock" | "clock_now_ms" | "clock_mono_ns" | "now_ms" | "nowMs"
+                | "monoNs" => return Some("Exact clock"),
+                _ => {}
+            }
+        }
+        match lang_id {
+            "rust" => match name {
+                "SystemTime" | "Instant" => {
+                    if member == "now" {
+                        return Some(if name == "Instant" {
+                            "Instant::now"
+                        } else {
+                            "SystemTime::now"
+                        });
+                    }
+                    if matches!(&tokens[..i], [.., Tok::Ident(m), Tok::ColonColon] if m == "time")
+                        || in_time_use_group(&tokens, i)
+                    {
+                        return Some(if name == "Instant" {
+                            "std::time::Instant"
+                        } else {
+                            "std::time::SystemTime"
+                        });
                     }
                 }
-            }
-            None
-        }
-        "c" | "cpp" => {
-            for i in 0..tokens.len() {
-                if let Tok::Ident(id) = &tokens[i] {
-                    let is_call = matches!(tokens.get(i + 1), Some(Tok::LParen));
-                    match id.as_str() {
-                        "clock_gettime" if is_call => return Some("clock_gettime"),
-                        "gettimeofday" if is_call => return Some("gettimeofday"),
-                        "timespec_get" if is_call => return Some("timespec_get"),
-                        "time" if is_call => return Some("time"),
-                        "system_clock" | "steady_clock" | "high_resolution_clock"
-                            if lang_id == "cpp" =>
-                        {
-                            return Some("std::chrono clock");
-                        }
-                        _ => {}
-                    }
+                "Utc" | "Local" | "OffsetDateTime" if matches!(member, "now" | "now_utc") => {
+                    return Some("current date")
                 }
+                _ => {}
+            },
+            "cpp"
+                if matches!(
+                    name,
+                    "system_clock" | "steady_clock" | "high_resolution_clock"
+                ) || name == "Instant" && member == "now" =>
+            {
+                return Some("C++ clock")
             }
-            None
-        }
-        "zig" => {
-            for i in 0..tokens.len() {
-                if let Tok::Ident(id) = &tokens[i] {
-                    match id.as_str() {
-                        "milliTimestamp" | "microTimestamp" | "nanoTimestamp" | "timestamp" => {
-                            return Some("std.time");
-                        }
-                        "Instant" | "Timer"
-                            if i >= 2
-                                && matches!(
-                                    (&tokens[i - 2], &tokens[i - 1]),
-                                    (Tok::Ident(m), Tok::Dot) if m == "time"
-                                ) =>
-                        {
-                            return Some("std.time");
-                        }
-                        "clock_gettime" => return Some("clock_gettime"),
-                        _ => {}
-                    }
+            "zig"
+                if matches!(
+                    name,
+                    "milliTimestamp" | "microTimestamp" | "nanoTimestamp" | "timestamp"
+                ) || name == "time" && matches!(member, "Instant" | "Timer") =>
+            {
+                return Some("std.time")
+            }
+            "kotlin" => match name {
+                "Clock" if member == "System" => return Some("Clock.System"),
+                "Monotonic" => return Some("TimeSource.Monotonic"),
+                "measureTime" | "measureTimedValue" | "measureTimeMillis" | "measureNanoTime" => {
+                    return Some("elapsed time")
                 }
-            }
-            None
-        }
-        "laser" | "blood" => {
-            for i in 0..tokens.len() {
-                if let Tok::Ident(id) = &tokens[i] {
-                    let is_call = matches!(tokens.get(i + 1), Some(Tok::LParen));
-                    match id.as_str() {
-                        "clock_gettime" if is_call => return Some("clock_gettime"),
-                        "gettimeofday" if is_call => return Some("gettimeofday"),
-                        "time" if is_call => return Some("time"),
-                        _ => {}
-                    }
+                "System" if member == "currentTimeMillis" => {
+                    return Some("System.currentTimeMillis")
                 }
-            }
-            None
-        }
-        "kotlin" => tokens.windows(4).find_map(|call| {
-            let [Tok::Ident(owner), Tok::Dot, Tok::Ident(method), Tok::LParen] = call else {
-                return None;
-            };
-            match (owner.as_str(), method.as_str()) {
-                ("System", "currentTimeMillis") => Some("System.currentTimeMillis"),
-                ("System", "nanoTime") => Some("System.nanoTime"),
-                ("System", "now") => Some("Clock.System.now"),
-                ("Instant", "now") => Some("Instant.now"),
-                ("Monotonic", "markNow") => Some("TimeSource.Monotonic.markNow"),
-                _ => None,
-            }
-        }),
-        "swift" => {
-            for i in 0..tokens.len() {
-                if let Tok::Ident(id) = &tokens[i] {
-                    match id.as_str() {
-                        "Date"
-                            if matches!(tokens.get(i + 1), Some(Tok::LParen))
-                                || matches!(
-                                    (tokens.get(i + 1), tokens.get(i + 2)),
-                                    (Some(Tok::Dot), Some(Tok::Ident(n))) if n == "now"
-                                ) =>
-                        {
-                            return Some("Date");
-                        }
-                        "ContinuousClock" => return Some("ContinuousClock"),
-                        "SuspendingClock" => return Some("SuspendingClock"),
-                        "CFAbsoluteTimeGetCurrent" => return Some("CFAbsoluteTimeGetCurrent"),
-                        "clock_gettime" => return Some("clock_gettime"),
-                        "gettimeofday" => return Some("gettimeofday"),
-                        _ => {}
-                    }
+                "System" if member == "nanoTime" => return Some("System.nanoTime"),
+                "Calendar" if member == "getInstance" => return Some("Calendar.getInstance"),
+                "Date" if empty => return Some("Date"),
+                "Clock" if matches!(member, "system" | "systemUTC" | "systemDefaultZone") => {
+                    return Some("system clock")
                 }
-            }
-            None
+                "System" | "Instant" | "ExactInstant" | "LocalDate" | "LocalTime"
+                | "LocalDateTime" | "ZonedDateTime" | "OffsetDateTime" | "OffsetTime" | "Year"
+                | "YearMonth" | "MonthDay"
+                    if member == "now" =>
+                {
+                    return Some("now")
+                }
+                _ => {}
+            },
+            "swift" => match name {
+                "Date" if empty || member == "now" => return Some("Date"),
+                "now" if i > 0 && tokens[i - 1] == Tok::Dot => return Some(".now"),
+                "timeIntervalSinceNow"
+                | "systemUptime"
+                | "ContinuousClock"
+                | "SuspendingClock"
+                | "CFAbsoluteTimeGetCurrent"
+                | "CACurrentMediaTime" => return Some("Swift clock"),
+                _ => {}
+            },
+            _ => {}
         }
-        _ => None,
     }
+    None
 }
 
-/// Strips `//` and `/* ... */` comments (nested when `nested_comments` is true) and string/char
-/// literals, yielding identifiers and minimal punctuation tokens.
-fn tokenize(src: &str, nested_comments: bool) -> Vec<Tok> {
+/// Resume a string after its interpolation closes. The stack lets a nested
+/// string contain its own expression without treating literal text as code.
+fn tokenize(src: &str, lang: &str) -> Vec<Tok> {
+    let nested_comments = matches!(lang, "rust" | "kotlin" | "swift");
+    let mut strings = Vec::new();
+    let mut literal: Option<(usize, usize, bool)> = None;
+    let mut depth = 0usize;
     let b = src.as_bytes();
     let n = b.len();
     let mut i = 0;
     let mut out = Vec::new();
     while i < n {
+        if let Some((quotes, hashes, raw)) = literal {
+            let tail = &b[i..];
+            let hashes_at = |start: usize| {
+                tail.get(start..start + hashes)
+                    .is_some_and(|part| part.iter().all(|&c| c == b'#'))
+            };
+            if tail.starts_with(&b"\"\"\""[..quotes]) && hashes_at(quotes) {
+                literal = None;
+                i += quotes + hashes;
+            } else if lang == "kotlin" && tail.starts_with(b"${")
+                || lang == "swift"
+                    && b[i] == b'\\'
+                    && hashes_at(1)
+                    && tail.get(1 + hashes) == Some(&b'(')
+            {
+                strings.push((literal.take(), depth));
+                depth = 1;
+                i += 2 + hashes;
+            } else if !raw && b[i] == b'\\' && hashes_at(1) {
+                i += 2 + hashes;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        if depth > 0 {
+            let (open, close) = if lang == "swift" {
+                (b'(', b')')
+            } else {
+                (b'{', b'}')
+            };
+            if b[i] == open {
+                depth += 1;
+            }
+            if b[i] == close {
+                depth -= 1;
+                if depth == 0 {
+                    (literal, depth) = strings.pop().unwrap();
+                    out.push(Tok::Other);
+                    i += 1;
+                    continue;
+                }
+            }
+        }
         if b[i] == b'/' && i + 1 < n && b[i + 1] == b'/' {
             i += 2;
             while i < n && b[i] != b'\n' {
@@ -661,49 +657,37 @@ fn tokenize(src: &str, nested_comments: bool) -> Vec<Tok> {
             }
             continue;
         }
-        // Rust raw string literal: r"..." / r#"..."# / br#"..."#
-        if nested_comments && (b[i] == b'r' || (b[i] == b'b' && i + 1 < n && b[i + 1] == b'r')) {
-            let mut j = i + if b[i] == b'b' { 2 } else { 1 };
-            let mut hashes = 0usize;
-            while j < n && b[j] == b'#' {
-                hashes += 1;
-                j += 1;
+        let prefix = match lang {
+            "rust" if b[i..].starts_with(b"br") => 2,
+            "rust" if b[i] == b'r' => 1,
+            _ => 0,
+        };
+        if prefix > 0 || lang == "swift" && b[i] == b'#' || b[i] == b'"' {
+            let start = i + prefix;
+            let mut quote = start;
+            while b.get(quote) == Some(&b'#') {
+                quote += 1;
             }
-            if j < n && b[j] == b'"' {
-                j += 1;
-                while j < n {
-                    if b[j] == b'"' {
-                        let mut k = j + 1;
-                        let mut seen = 0usize;
-                        while k < n && seen < hashes && b[k] == b'#' {
-                            seen += 1;
-                            k += 1;
-                        }
-                        if seen == hashes {
-                            j = k;
-                            break;
-                        }
-                    }
-                    j += 1;
-                }
-                i = j;
+            if b.get(quote) == Some(&b'"') {
+                let quotes =
+                    if matches!(lang, "swift" | "kotlin") && b[quote..].starts_with(b"\"\"\"") {
+                        3
+                    } else {
+                        1
+                    };
+                literal = Some((
+                    quotes,
+                    quote - start,
+                    prefix > 0 || lang == "kotlin" && quotes == 3,
+                ));
+                i = quote + quotes;
                 out.push(Tok::Other);
                 continue;
             }
         }
-        if b[i] == b'"' {
+        if b[i] == b')' {
+            out.push(Tok::RParen);
             i += 1;
-            while i < n {
-                if b[i] == b'\\' && i + 1 < n {
-                    i += 2;
-                } else if b[i] == b'"' {
-                    i += 1;
-                    break;
-                } else {
-                    i += 1;
-                }
-            }
-            out.push(Tok::Other);
             continue;
         }
         if b[i] == b'\'' {
