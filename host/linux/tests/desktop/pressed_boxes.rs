@@ -458,6 +458,9 @@ fn a_text_with_a_press_takes_the_pointer_and_the_keys() {
       text "Song" role="option" height=30 press=press
       text "Album" role="link" height=30 press=press
       a "Site" href="https://example.com" height=30 press=press
+      column role="listbox" aria-label="Fruit":
+        text "Apple" role="option" height=30 press=press
+        text "Pear" role="option" height=30 press=press
       text `${n} presses`
 "#;
     let name = "worker::tests::pressed_boxes::a_text_with_a_press_takes_the_pointer_and_the_keys";
@@ -478,6 +481,12 @@ fn a_text_with_a_press_takes_the_pointer_and_the_keys() {
             hand.key("Return").await;
             hand.shows(count).await;
         }
+        hand.key("Tab").await;
+        hand.focused("Apple").await;
+        hand.key("Down").await;
+        hand.focused("Pear").await;
+        hand.key("space").await;
+        hand.shows("6 presses").await;
         hand.0.close();
     });
 }

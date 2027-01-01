@@ -403,15 +403,21 @@ component App:
       input bind=name placeholder="ชื่อผู้รับ" aria-label="Name" border="1px solid -exact-separator" padding=8
 ```
 
-On iOS, a single-line `input` can take a list of placeholders, with the longest first. The field shows the first one that fits its width, or the last one if none fits. It chooses again when its width changes.
+On iOS and the web, give a fixed single-line `input` a list of hints in order of preference. Put the longest first. The field shows the first hint that fits, or the last if none fits. The initial HTML uses the last hint until the browser measures the field.
 
-```text
-input bind=query aria-label="Search books" placeholder=["Search by title or author", "Search by title", "Search"]
+```contract
+component App:
+  view:
+    Search(name="Search books", longHint="Search by title or author", shortHint="Search")
+
+component Search(name: string, longHint: string, shortHint: string):
+  view:
+    input type="search" aria-label=name placeholder=[longHint, shortHint]
 ```
 
-- Write each placeholder as a nonempty string literal without a line break.
-- Use the list on a text `input` in the page, which can have `type="search"`. A `textarea`, an input with `field-sizing="content"`, and a field in a `header`, directly in a bottom toolbar or in an alert dialog take one string.
-- On the web, macOS, Android, Linux and Windows, `exact check` refuses the list, also under `if page.platform == "ios":`. For an app that also runs there, put the field in a component of its own. Write the list in that component's `.ios.contract` file and one string in its `.contract` file, and load it with [`by platform`](contract.md#use-another-file-on-one-platform). A terminal app takes one string too.
+You can pass translated strings to `Search` or write `placeholder=[t("long"), t("short")]` directly. When the language changes, the field chooses again even at the same width. It keeps the text and selection. The hint appears when the field is empty. Each line break becomes a space. Use nonempty literals. The field skips empty translations and shows no hint if all are empty.
+
+Use one string for a `textarea`, a field with `field-sizing="content"` or a field in a `header`, directly in a bottom toolbar or in an alert dialog. On macOS, Android, Linux, Windows and the terminal, use one string for every field. To share the component, put `placeholder=shortHint` in its `.contract` file and the list in its `.ios.contract` and `.web.contract` files. Load it [by platform](contract.md#use-another-file-on-one-platform).
 
 Put a form in a `scroll`. When the keyboard opens on iOS, the page ends at its top edge, also in a `modal` route, so a row of buttons below the `scroll` stands just above the keys. In an app that reads `keyboardHeight` from `exactViewport()`, a `modal` route keeps its height, and you make that room yourself. The `scroll` moves the focused field up to the middle of the space that is left, or until the form ends. The next field and the button after it then show above the keys, as they do in a phone's browser. In a sheet that grows when its keyboard opens, the field takes its place in the larger space. On Android the `scroll` moves only until the field itself shows, so give the field a `scroll-margin-bottom` as tall as what must stay in view below it. Outside a `scroll`, content that does not fit above the keyboard stays covered.
 
@@ -1128,7 +1134,7 @@ Keep at least two plain radio buttons side by side with no gap and one choice ch
 
 You can put the buttons in a component. If you set `-exact-control-size="large"` on Grid, `exact check macos` and `exact check ios` point to that size. Remove the override to use the row’s size again. If the final layout or a bound value leaves the buttons separate, the development app warns once when they split. Omit `requires` for custom groups and on other hosts.
 
-On the web, macOS and iPad with a keyboard, a `listbox` of `option` elements or a `tree` of `treeitem` elements has one Tab stop. On the Apple hosts, use buttons or give each item a `press` action so it can take keyboard focus. On macOS, give one item `tabindex=0` to reach the group when Keyboard Navigation is off. Up and Down move past disabled items. Home and End go to the first and last available items. Type the start of a label to move to a match. Space and Enter run the focused item’s `press` action. Moving focus alone leaves the selection unchanged.
+On the web, macOS, Linux, Windows and iPad with a keyboard, a `listbox` of `option` elements or a `tree` of `treeitem` elements has one Tab stop. Except on the web, make each item a `button`, or a `row`, `column` or `box` with a `press` action, so it can take keyboard focus. On Linux and Windows, a `text` with a `press` works too. On macOS, give one item `tabindex=0` to reach the group when Keyboard Navigation is off. Up and Down move past disabled items. Home and End go to the first and last available items. Type the start of a label to move to a match. Space and Enter run the focused item’s `press` action. Moving focus alone leaves the selection unchanged.
 
 ```contract
 component App:
@@ -1138,7 +1144,7 @@ component App:
   view:
     column role="listbox" aria-label="Formatting":
       for name in ["Bold", "Italic", "Underline", "Code"] key=name:
-        text name role="option" aria-selected=(selected == name) press=pick(name)
+        button name role="option" aria-selected=(selected == name) press=pick(name)
 ```
 
 For a tree branch, set `aria-expanded` and give it a `press` action that toggles the children, in a `role="group"` after the branch. Right opens the branch or moves to its first available child. Left closes the branch or returns to the parent. In right-to-left text the keys reverse. A listbox with `aria-orientation="horizontal"` uses Left and Right instead of Up and Down.
@@ -1162,7 +1168,7 @@ component App:
 
 On the web, in a [virtualized listbox](../../@main/web/ELEMENTS-AND-STYLES.md#text-dates-images-and-lists), put `role="option"` on the root of each row. End and typing can reach options outside the visible window.
 
-Write the keys yourself on Linux, Windows and Android, for virtualized lists on native hosts and for virtualized trees on the web. A field that controls a popup keeps its own keys. Other roles, including `treegrid` and `menubar`, still need app keys. To avoid the `lower-role-keys` warning, handle the keys with `keydown` on the group or a member. If another element names the listbox or tree in `aria-controls`, handle the keys on that element. If the group uses `aria-activedescendant`, handle the keys on the group and update the active item’s id.
+Write the keys yourself on Android, for virtualized lists on native hosts and for virtualized trees on the web. A field that controls a popup keeps its own keys. Other roles, including `treegrid` and `menubar`, still need app keys. To avoid the `lower-role-keys` warning, handle the keys with `keydown` on the group or a member. If another element names the listbox or tree in `aria-controls`, handle the keys on that element. If the group uses `aria-activedescendant`, handle the keys on the group and update the active item’s id.
 
 ## Toolbars and grids
 
