@@ -322,6 +322,22 @@ mod tests {
     }
 
     #[test]
+    fn resuming_with_the_same_start_catches_up_to_the_session() {
+        let mut session = HybridGestureSession::new(8.);
+        for (paused, age, expected) in [
+            (true, 100, "@pulse inactive\n"),
+            (true, 400, "@pulse inactive\n"),
+            (false, 450, "@pulse ended\n"),
+        ] {
+            let wire = row(&[("pulse", false, paused)]);
+            let timed = format!("@1000:{age}:{wire}");
+            assert_eq!(session.tracks(2, 0., Some(&timed)), expected);
+            session.play_keyframes(2, &timed, 0., false).unwrap();
+            assert_eq!(session.tracks(2, 0., None), expected);
+        }
+    }
+
+    #[test]
     fn entries_without_an_end_are_inactive() {
         let mut session = HybridGestureSession::new(8.);
         let wire = row(&[

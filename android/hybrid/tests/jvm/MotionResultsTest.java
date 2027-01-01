@@ -412,6 +412,12 @@ final class MotionResultsTest {
     }
 
     private static void keepsTheAgeOfASurvivingEntry() {
+        var extended = new MotionResultsTest();
+        plays("@pulse ended");
+        extended.update(() -> plays("@pulse"), 7, CARD);
+        same(List.of("7 finished at 2"), extended.frame(), "extending pulse starts nothing");
+        extended.quiet();
+
         var longer = new MotionResultsTest();
         plays("@pulse ended");
         longer.update(() -> plays("@flash", "@pulse"), 7, CARD);
@@ -437,7 +443,37 @@ final class MotionResultsTest {
         }
     }
 
+    private static void onlyANewExplicitStartReplacesTheWait() {
+        var restarted = new MotionResultsTest();
+        restarted.styled("@1000:pulse");
+        plays("@pulse ended");
+        restarted.update(() -> {
+            restarted.styled("@1500:pulse");
+            plays("@pulse");
+        }, 7, CARD);
+        same(List.of(), restarted.frame(), "a new start opens a new wait");
+        plays("@pulse ended");
+        restarted.frame();
+        same(List.of("7 finished at 2"), restarted.frame(), "the restarted pulse ended");
+        restarted.quiet();
+
+        var running = new MotionResultsTest();
+        running.update(() -> {
+            running.styled("@1000:pulse");
+            plays("@pulse");
+        }, 7, CARD);
+        running.update(() -> running.styled("pulse"), 8, CARD);
+        same(List.of("8 finished at 3"), running.frame(), "clearing the start keeps the original wait");
+        running.update(() -> running.styled("@1000:pulse"), 9, CARD);
+        same(List.of("7 cancelled at 4"), running.frame(), "setting the start again replaces the wait");
+        plays("@pulse ended");
+        running.frame();
+        same(List.of("9 finished at 4"), running.frame(), "the new wait follows the new start");
+        running.quiet();
+    }
+
     static void run() {
+        onlyANewExplicitStartReplacesTheWait();
         keepsTheAgeOfASurvivingEntry();
         eachEntryKeepsItsOwnEnd();
         removingACardFromASheetCancelsItsMotion();
