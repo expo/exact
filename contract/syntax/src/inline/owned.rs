@@ -24,7 +24,10 @@ use crate::ast::{BinOp, ResourceEach};
 
 #[derive(Clone)]
 pub(super) struct Row {
+    /// For the root, whose reads stand outside the view's `let`s.
     each: ResourceEach,
+    /// For a read in the row.
+    pub(super) key: Expr,
     index: Option<String>,
 }
 
@@ -95,6 +98,7 @@ pub(super) fn inline_each(
                 key: Some(with_lets(key.clone(), &ctx.lets)),
                 span: *span,
             },
+            key: key.clone(),
             index: index.clone(),
         }));
     }
@@ -618,6 +622,32 @@ pub(super) fn keyed_mount(ctx: &Ctx<'_>) -> bool {
         })
 }
 
+/// The innermost guard mounts both the screen's timers and those of the
+/// component that supplies its page element.
+pub(super) fn guard_visit_tasks(ctx: &mut Ctx<'_>, first: usize, conditions: &[(u32, Expr)]) {
+    if let Some(&(tag, _)) = conditions.last() {
+        for (owner, _, _) in &mut ctx.visit_tasks[first..] {
+            *owner = Owner::Arm { tag, arm: 0 };
+        }
+    }
+}
+
+/// The screen expands this call to put the visit key on its element. Its timer
+/// therefore needs the same private mount as a timer written on the screen.
+pub(super) fn page_element(
+    ctx: &Ctx<'_>,
+    visit: &RouteVisit,
+    c: &Component,
+    span: crate::Span,
+) -> bool {
+    let caller = &ctx.instances[ctx.instance as usize];
+    caller.parent == Some(visit.parent_instance)
+        && matches!(c.view.as_slice(), [Node::Element { .. }])
+        && ctx.component_index.get(caller.component.as_str()).is_some_and(|&index| {
+            matches!(ctx.file.components[index].view.as_slice(), [Node::Use { span: call, .. }] if *call == span)
+        })
+}
+
 /// Whether a component here mounts once for each row or visit, in a frame of its own. A visit
 /// has its own entry on the stack, so what surrounds the `outlet` does not matter.
 pub(super) fn framed_row(ctx: &Ctx<'_>) -> bool {
@@ -874,9 +904,7 @@ fn row_refusal(r: &ResourceDecl) -> Option<String> {
         } else {
             "Remove the test. A read without `when` is never idle."
         };
-        return Some(format!(
-            "Row resource `{name}` exposes only its value, so `{name} is Idle` is unavailable. {remedy}"
-        ));
+        return Some(format!("A row cannot test `{name} is Idle`. {remedy}"));
     }
     if r.keep
         || r.pages.is_some()
