@@ -156,3 +156,38 @@ fn a_picture_loads_only_a_provider_with_a_decoder() {
         );
     }
 }
+
+#[test]
+fn desktop_programs_link_only_the_reports_a_close_guard_can_read() {
+    let source = r#"component App:
+  collect:
+    dirty: bool = any
+  action leave:
+    if dirty:
+      preventDefault()
+  view:
+    column beforeunload=leave:
+      Draft()
+component Draft:
+  report:
+    dirty = true
+  view:
+    text "Draft"
+"#;
+    let selected = |source| {
+        let plan = contract::compile(source).unwrap();
+        let mut cargo = Command::new("cargo");
+        select_reports(&mut cargo, &plan);
+        let mut vars = cargo.get_envs();
+        vars.any(|(key, value)| key == "EXACT_DESKTOP_REPORTS" && value == Some("1".as_ref()))
+    };
+    assert!(selected(source));
+    assert!(!selected(
+        &source.replace("  report:\n    dirty = true\n", "")
+    ));
+    assert!(!selected(
+        &source
+            .replace(" beforeunload=leave", "")
+            .replace("if dirty:", "if false:")
+    ));
+}

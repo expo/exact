@@ -240,3 +240,32 @@ component App:
         assert_eq!(s.now(), 0.);
     }
 }
+
+#[cfg(feature = "before-unload")]
+#[test]
+fn desktop_without_a_report_reader_refuses_an_editor_that_needs_it() {
+    use exact_core_plan::native_tables::root_before_unload;
+    let source = r#"component App:
+  collect:
+    saving: bool = any
+  action leave:
+    if saving:
+      preventDefault()
+  view:
+    column beforeunload=leave:
+      Editor()
+component Editor:
+  report:
+    saving = true
+  view:
+    text "Draft"
+"#;
+    let admitted = |s| root_before_unload(&contract::compile(s).unwrap());
+    let guard = source.replace("  report:\n    saving = true\n", "");
+    assert_eq!(admitted(&guard), Ok(true));
+    if option_env!("EXACT_DESKTOP_REPORTS") == Some("0") {
+        assert!(admitted(source).unwrap_err().contains("report"));
+    } else {
+        assert_eq!(admitted(source), Ok(true));
+    }
+}

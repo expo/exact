@@ -25,6 +25,12 @@ pub(super) fn uniform(root: &Path) -> Result<bool, String> {
 pub(super) const UNIFORM_FLAGS: &str = "--cfg exact_tier2_text --cfg exact_typography \
     --cfg exact_canvas_images --cfg exact_vectors --cfg exact_box_paint --cfg exact_background_layers";
 
+/// Let Cargo rebuild just the engine and its dependents when a guard gains a reporter.
+pub(super) fn select_reports(cargo: &mut Command, plan: &exact_plan::Plan) {
+    let reads = exact_core_plan::native_tables::mounted_reports(plan);
+    cargo.env("EXACT_DESKTOP_REPORTS", if reads { "1" } else { "0" });
+}
+
 /// The files of a generated program. It reads no others.
 #[derive(Clone, Default)]
 pub(super) struct Stage {

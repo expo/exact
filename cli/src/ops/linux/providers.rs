@@ -1324,6 +1324,7 @@ pub(super) fn link(
         release,
         built,
         |cargo, _, _| {
+            crate::ops::providers::select_reports(cargo, plan);
             if exact_lock {
                 cargo.arg("--locked");
             }

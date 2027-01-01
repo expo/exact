@@ -285,6 +285,17 @@ pub fn listeners(plan: &Plan, event: EventKind) -> impl Iterator<Item = (NodesId
         .filter(move |(_, node)| crate::handles(plan, node, event))
 }
 
+/// A collector with no reporters needs only its initial value, false.
+pub fn mounted_reports(plan: &Plan) -> bool {
+    plan.handlers
+        .iter()
+        .any(|h| h.event == EventKind::Beforeunload)
+        && plan
+            .actions
+            .iter()
+            .any(|a| plan.str(a.name).starts_with("@read:"))
+}
+
 /// Whether the app declares `beforeunload`, for a display that sends it only to a view that is
 /// always at the root. An error ends the host's sentence.
 #[cfg(feature = "before-unload")]
@@ -301,6 +312,12 @@ pub fn root_before_unload(plan: &Plan) -> Result<bool, &'static str> {
         || plan.handlers.iter().filter(|h| h.event == event).count() != 1
     {
         return Err("needs one beforeunload listener on a permanent root view");
+    }
+    #[cfg(not(exact_mounted_reports))]
+    if mounted_reports(plan) {
+        return Err(
+            "needs a mounted report reader for beforeunload. Rebuild the app with this plan",
+        );
     }
     Ok(true)
 }

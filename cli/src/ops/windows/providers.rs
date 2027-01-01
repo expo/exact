@@ -663,6 +663,7 @@ pub(super) fn link(
         release,
         (PROGRAM, output),
         |cargo, target, vendor| {
+            crate::ops::providers::select_reports(cargo, plan);
             if testing {
                 cargo.args(["--features", "exact-windows-app/authored-tests"]);
             }
