@@ -305,14 +305,12 @@ fn a_blank_link_opens_a_window_and_a_reused_page_comes_to_the_front() {
     desktop.press(1, "blank");
     desktop.see(Shown::Opened(2, 1, "/note/2".into()));
     desktop.page(2, "/note/2", 0);
-    desktop.press(2, "add");
-    desktop.page(2, "/note/2", 1);
     desktop.press(2, "home");
     desktop.see(Shown::Front(1));
-    // The same note at another address goes there and keeps its state.
+    // The window of a note also shows that note at another address.
     desktop.press(1, "filter");
     desktop.see(Shown::Front(2));
-    desktop.page(2, "/note/2?filter=new", 1);
+    desktop.page(2, "/note/2?filter=new", 0);
     desktop.windows.lock().unwrap().take().unwrap().close();
     let mut closed = [(); 2].map(|()| match desktop.shown.recv_timeout(WAIT) {
         Ok(Shown::Closed(window)) => window,

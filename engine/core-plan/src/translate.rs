@@ -160,7 +160,8 @@ pub fn opens_browser(p: &Plan, node: &NodesRow, schemes: &[&str]) -> bool {
 /// As [`opens_browser`], for a host that opens a page of the app in a window of its own.
 pub fn opens_apart(p: &Plan, node: &NodesRow, schemes: &[&str]) -> bool {
     let known = |address: &str| {
-        address.starts_with('/') || schemes.iter().any(|scheme| address.starts_with(scheme))
+        (address.starts_with('/') && !address.starts_with("//"))
+            || schemes.iter().any(|scheme| address.starts_with(scheme))
     };
     if p.router.is_none() {
         return opens_browser(p, node, schemes);

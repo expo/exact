@@ -85,7 +85,7 @@ Linux and Windows refuse `window` on a link and a `target` other than `_blank`. 
 - `close()` closes the window whose action calls it, also from a dialog or a modal page, and in the action that takes an answer. On macOS, a document with unsaved edits stays open while a dialog covers it. `close(id)` closes a dialog and leaves the window open.
 - On an iPad and on Android, the app's only window stays open. On macOS, Linux and Windows, the app ends with its last window. On Windows, each window opens where the person last left one in its place, and **Exit** on the app's icon closes them all. On Linux, `exact check` refuses `close()` in a game and in an app with live activities.
 - On macOS, `keepRunning` or a status item keeps the app running, and `close()` then hides its first window as `hideWindow()` does.
-- On Windows, `keepRunning` or an icon in the notification area keeps the first window, which the close button hides. The close button of any other window closes it. `exact check windows` refuses another window in an app whose window [covers every display](platforms/windows.md#cover-every-display).
+- On Windows, `keepRunning` or an icon in the notification area keeps the first window, which the close button hides. The close button of any other window closes it. `close()` in the first window ends it and removes its icon, and the other windows stay. `exact check windows` refuses another window in an app whose window [covers every display](platforms/windows.md#cover-every-display).
 
 ### Finish work before a window closes
 

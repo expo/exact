@@ -118,6 +118,7 @@ fn the_desktops_say_which_addresses_open_with_a_blank_target() {
         ),
         ("/item/1", [1, 1], [1, 0]),
         ("mailto:${id}", [1, 1], [1, 1]),
+        ("//example.com/${id}", [1, 1], [1, 1]),
         (
             r#"${id == "a" ? "https://example.com/a" : "/item/1"}"#,
             [1, 1],
