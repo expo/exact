@@ -5,7 +5,7 @@
 
 use super::{style_leaves, LowerError};
 use crate::repeats::{Once, Repeats};
-use contract_syntax::{Attr, Node, Span};
+use contract_syntax::{inline::Shared, Attr, Node, Span};
 use contract_types::Checked;
 use std::collections::BTreeMap;
 
@@ -24,8 +24,9 @@ pub(super) fn check(
     }
     // A component that shows twice has one place in the source.
     let mut sizes = BTreeMap::new();
+    let shared = checked.expanded.shared_calls();
     for style in &checked.file.styles {
-        read(&style.attrs, &mut sizes);
+        read(&style.attrs, shared, &mut sizes);
     }
     let mut once = Once::new(repeats);
     let mut stack: Vec<&Node> = checked.expanded.root.view.iter().collect();
@@ -33,7 +34,9 @@ pub(super) fn check(
         match node {
             // A size in a drawing counts in the units of its `viewBox`.
             Node::Element { tag, .. } if tag == "svg" => continue,
-            Node::Element { attrs, .. } | Node::WithStyle { attrs, .. } => read(attrs, &mut sizes),
+            Node::Element { attrs, .. } | Node::WithStyle { attrs, .. } => {
+                read(attrs, shared, &mut sizes)
+            }
             _ => {}
         }
         let lists = node.child_lists().filter(|list| once.first(list, || ()));
@@ -55,22 +58,26 @@ pub(super) fn check(
     });
 }
 
-/// Each size among `attrs` by its place, with its number if it is a plain one.
-fn read(attrs: &[Attr], sizes: &mut BTreeMap<(u32, u32, u32), (Option<f64>, Span)>) {
+/// Each size among `attrs` by its place, with its number if it is a plain one. Calls that are
+/// `shared` can write equal sizes at several places.
+fn read(
+    attrs: &[Attr],
+    shared: &Shared,
+    sizes: &mut BTreeMap<(u32, u32, u32), (Option<f64>, Span)>,
+) {
+    let mut add = |at: Span, number: Option<f64>| {
+        for at in shared.others(at).chain([at]) {
+            sizes.insert((at.source_id, at.line, at.col), (number, at));
+        }
+    };
     for a in attrs {
         match a.name.as_str() {
             "font-size" => {
                 for leaf in style_leaves(a) {
-                    let at = leaf.span();
-                    sizes.insert(
-                        (at.source_id, at.line, at.col),
-                        (leaf.numeric_literal(), at),
-                    );
+                    add(leaf.span(), leaf.numeric_literal());
                 }
             }
-            "font" => {
-                sizes.insert((a.span.source_id, a.span.line, a.span.col), (None, a.span));
-            }
+            "font" => add(a.span, None),
             _ => {}
         }
     }

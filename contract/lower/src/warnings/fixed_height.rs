@@ -27,6 +27,7 @@ pub(super) fn check(
         return;
     }
     let styles = &checked.file.styles;
+    let shared = checked.expanded.shared_calls();
     // A component or a class that shows twice has one place in the source.
     let mut heights = BTreeMap::new();
     let mut once = Once::new(repeats);
@@ -52,7 +53,10 @@ pub(super) fn check(
             grows = grown(&rows, grows);
             if tag == "button" && titled(children, styles, grows, &mut Once::new(repeats)) {
                 if let Some((height, at)) = fixed(&rows) {
-                    heights.insert((at.source_id, at.line, at.col), (height, at));
+                    // Calls that are shared can write equal heights at several places.
+                    for at in shared.others(at).chain([at]) {
+                        heights.insert((at.source_id, at.line, at.col), (height, at));
+                    }
                 }
                 continue;
             }

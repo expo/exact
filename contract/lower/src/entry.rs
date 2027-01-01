@@ -1,6 +1,7 @@
 use crate::cx::{LowerCapture, LowerCx, LowerOptions};
+use crate::findings::Reading;
 use crate::{
-    bundled, check_collection_port, lower_with_sites, origin::Origin, termination, theme, warnings,
+    bundled, check_collection_port, lower_with_sites, origin::Origin, theme, warnings,
     CaptureSites, LowerError, Profile, Sites,
 };
 use contract_analyze::Analysis;
@@ -575,6 +576,12 @@ fn rewritten<'c, 'a>(program: Program<'c, 'a>) -> Result<Rewritten<'c, 'a>, Vec<
     })
 }
 
+/// Make the rewrites that lowering and the warnings read in an expansion of a program that had
+/// them.
+pub(crate) fn rewrite(checked: &mut Checked<'_>) -> Result<(), Vec<LowerError>> {
+    rewritten(Program::Spent(checked)).map(drop)
+}
+
 /// Lower with every component in `apart` expanded.
 #[allow(clippy::too_many_arguments)]
 fn lower_expanded<'a>(
@@ -754,17 +761,13 @@ fn lower_expanded<'a>(
     if let Some(reads) = &mut cx.reads {
         reads.targets = targets.clone();
     }
-    let (asset_errors, asset_warnings) = asset_root
-        .filter(|_| !cx.stops_at_retention())
-        .map(|root| {
-            bundled::check(
-                crate::repeats::held(full_ex),
-                root,
-                targets.iter().any(|target| target.name != "web"),
-                cx.reads.as_mut(),
-            )
-        })
-        .unwrap_or_default();
+    let native = targets.iter().any(|target| target.name != "web");
+    let assets = asset_root.filter(|_| !cx.stops_at_retention());
+    let assets = assets.map(|root| (root, native));
+    let in_files = assets.map(|(root, native)| {
+        let view = crate::repeats::held(full_ex);
+        bundled::check(view, root, native, cx.reads.as_mut())
+    });
     let phase = progress::phase("lower", || {
         [(
             "definitions",
@@ -862,35 +865,30 @@ fn lower_expanded<'a>(
     let phase = progress::phase("warnings", || {
         [("kept", prepared.as_ref().map_or(0, |p| p.nodes()))]
     });
-    let (mut unnamed, described) = warnings::refusals_view(checked.file, full_ex, &cx);
-    let described = described.into_iter().filter(|(error, _)| {
-        error.id != warnings::described::DIALOG
-            || result.is_ok() && !cx.titled_alerts.contains(&error.span)
-    });
-    let (described, calls): (Vec<_>, _) = described
-        .map(|(error, calls)| (error.clone(), ((error.span, error.message.clone()), calls)))
-        .unzip();
-    cx.unnamed_calls = calls;
+    let reading = Reading {
+        cx: &cx,
+        result: &result,
+        text_styles: &text_styles,
+        warns: warned.as_ref().map(|_| carried_fallbacks.as_slice()),
+        assets,
+        callers: capture != CaptureSites::Verification,
+    };
+    let mut found = reading.of(checked, in_files.unwrap_or_default());
+    let mut shared = full_ex.shared_calls().clone();
+    // If lowering refuses the page, the caller compiles it with these calls apart.
+    if result.is_ok() && !found.standing(&shared).is_empty() {
+        if let Some(own) = held.own() {
+            own.expanded.root.view = Default::default();
+        }
+        (found, shared) = reading.apart(held.checked(), found, shared);
+    }
+    cx.unnamed_calls = found.calls;
     if let Some(cap) = capture_out {
         *cap = cx.take_capture();
-    }
-    let mut extra_warnings = asset_warnings;
-    if warnings::described::refuses(cx.shortcut_platform) {
-        unnamed.extend(described);
-    } else {
-        extra_warnings.extend(described);
+        cap.shared = Some(shared);
     }
     if let Some(out) = warned {
-        if let Some(w) = crate::var_tokens::fallback_warning(carried_fallbacks) {
-            extra_warnings.push(w);
-        }
-        out.extend(warnings::with_text_styles(
-            &cx,
-            checked,
-            &text_styles,
-            extra_warnings,
-        ));
-        termination::append_warnings(&result, checked, out);
+        out.extend(found.warnings);
     }
     // A retry consumes its expansion in `pruned`. Otherwise the warnings were the last reader.
     if retry.is_none() || fallback.is_some() {
@@ -899,7 +897,7 @@ fn lower_expanded<'a>(
         }
     }
     drop(phase);
-    let (plan, mut sites) = finish_lower_result(&cx, result, asset_errors, unnamed)?;
+    let (plan, mut sites) = finish_lower_result(&cx, result, found.assets, found.view)?;
     if let Some(sites) = &mut sites {
         sites.connect_saved_events(&plan);
     }
