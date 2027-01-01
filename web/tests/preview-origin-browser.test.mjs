@@ -1,5 +1,5 @@
 import {expect, test} from 'bun:test';
-import {copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {networkInterfaces, tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {staticPublication, webContentType} from '../serve/serve.mjs';
@@ -206,6 +206,90 @@ for (const [which, pageURL, frameURL] of [
   }
 }, 30_000);
 
+for (const variable of ['EXACT_DEV_PUBLIC_URL', 'EXACT_DEV_PREVIEW_URL']) {
+  const env = {EXACT_DEV_PUBLIC_URL:'', EXACT_DEV_PREVIEW_URL:'', [variable]:'http://my_app.example/'};
+
+  test(`exact dev checks ${variable} before building a gallery on startup and restart`, async () => {
+    const app = mkdtempSync(join(tmpdir(), 'exact-gallery-start-'));
+    let dev;
+    try {
+      writeReader(app, {paths:'dev'});
+      const plan = join(app, '.exact-plan');
+      const refuse = () => {
+        const run = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), 'dev', '--port', '0', '--json'],
+          {cwd:app, env:{...process.env, ...env, EXACT_EMIT_PLAN:plan}, timeout:20_000});
+        expect(existsSync(plan)).toBe(false);
+        expect(run.exitCode, run.stderr.toString()).toBe(3);
+        const {findings} = JSON.parse(run.stdout);
+        expect(findings).toHaveLength(1);
+        const {message} = findings[0];
+        expect(message).toContain(variable);
+        expect(message).toContain('my_app.example');
+        expect(message).toContain('Content Security Policy');
+        return message;
+      };
+      const cache = join(app, '.exact/dev-web');
+      const cold = refuse();
+      expect(existsSync(cache)).toBe(false);
+      const good = serve(app, [], {EXACT_DEV_PUBLIC_URL:'', EXACT_DEV_PREVIEW_URL:''});
+      dev = good.dev;
+      await good.read(/built \(/);
+      dev.kill();
+      await dev.exited;
+      dev = undefined;
+      const runs = readdirSync(cache);
+      expect(runs).toHaveLength(1);
+      expect(refuse()).toBe(cold);
+      expect(readdirSync(cache)).toEqual(runs);
+    } finally {
+      dev?.kill();
+      await dev?.exited;
+      rmSync(app, {recursive:true, force:true});
+    }
+  }, 65_000);
+
+  test(`exact dev ignores ${variable} for an unused preview origin and keeps the site on a refused edit`, async () => {
+    const app = mkdtempSync(join(tmpdir(), 'exact-gallery-edit-'));
+    let dev;
+    try {
+      writeReader(app, {paths:'dev'});
+      const file = join(app, 'app.contract');
+      const frames = readFileSync(file, 'utf8');
+      const plain = frames.replace(/iframe .+/, 'text "Home"');
+      writeFileSync(file, plain);
+      const first = serve(app, [], env);
+      dev = first.dev;
+      await first.read(/built \(/);
+      dev.kill();
+      await dev.exited;
+
+      const warm = serve(app, [], env);
+      dev = warm.dev;
+      await warm.read(/from the last run/);
+      const revision = await warm.read(/built \(([^)]+)\)/);
+      writeFileSync(file, frames);
+      const failure = await warm.read(/(build failed \([^)]+\)\n[^\n]+)\n/);
+      expect(failure).toContain(`build failed (${revision})`);
+      expect(failure).toContain(variable);
+      expect(failure).toContain('my_app.example');
+      if (variable === 'EXACT_DEV_PREVIEW_URL') {
+        const url = await warm.read(/serving (http:\/\/127\.0\.0\.1:\d+)/);
+        const page = await fetch(url);
+        expect(page.status).toBe(200);
+        const html = await page.text();
+        expect(html).toContain('Home');
+        expect(html).not.toContain('exact-dev-preview.invalid');
+      }
+      writeFileSync(file, plain.replace('Home', 'Repaired'));
+      await warm.read(/build failed[\s\S]*built \(/);
+    } finally {
+      dev?.kill();
+      await dev?.exited;
+      rmSync(app, {recursive:true, force:true});
+    }
+  }, 60_000);
+}
+
 test('a bound path stays out of a frame without an origin of its own', async () => {
   const app = mkdtempSync(join(tmpdir(), 'exact-gallery-opaque-'));
   let browser;
@@ -337,17 +421,23 @@ function publishReader(app, name, release = false) {
   return site;
 }
 
-test('a reader that uses only a literal server URL needs no editor', () => {
+test('a literal frame on another server leaves the preview origin unused', async () => {
   const app = mkdtempSync(join(tmpdir(), 'exact-preview-literal-'));
   try {
-    for (const origin of ['dev', paths]) {
-      writeReader(app, {paths:origin, origin:stranger}, origin === 'dev');
+    for (const [index, policy] of [{paths:'dev'}, {paths}, {paths, editor}].entries()) {
+      writeReader(app, {...policy, origin:stranger}, policy.paths === 'dev');
       const source = join(app, 'app.contract');
       writeFileSync(source, readFileSync(source, 'utf8').replace('path("story")', `"${stranger}/"`));
-      const site = publishReader(app, 'site-' + (origin === 'dev'));
+      const site = publishReader(app, 'site-' + index);
       const {result} = JSON.parse(readFileSync(site + '.json'));
-      expect(result.reader_policies['index.html']).toContain("frame-ancestors 'self'");
+      const normal = result.reader_policies['index.html'];
+      expect(normal).toContain("frame-ancestors 'self'");
+      expect(result.web_previews).toBeUndefined();
       expect(result.preview_policies).toBeUndefined();
+      if (policy.editor) {
+        await refusesToListen(site, /preview origin must match/, {mode:['--preview-origin', paths, '--publication']});
+        await withPublicationHost(site, url => checkResponsePolicy(url, normal));
+      }
     }
   } finally {
     rmSync(app, {recursive:true, force:true});

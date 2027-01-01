@@ -140,8 +140,8 @@ pub struct DevServer {
     force_ios: bool,
     state: Arc<Publication>,
     warnings: Vec<String>,
-    /// The last `app.rs` compile error kept off screen while a working build stayed up.
-    last_app_code_error: Option<String>,
+    /// The last error reported while the previous site stayed up.
+    last_unpublished_error: Option<String>,
     /// The last build that passed, if it was not published.
     unshown: Option<PathBuf>,
     workers: Vec<(Wake, JoinHandle<()>)>,
@@ -189,6 +189,13 @@ impl DevServer {
         let preview_url = address_variable("EXACT_DEV_PREVIEW_URL")?;
         let preview_origin = preview_origin_for(&public_url, preview_url.as_deref())?;
 
+        let public = proxied.then_some(public_url.as_str());
+        if let Err(why) = origins::check_policy_hosts(public, preview_origin.as_deref()) {
+            if exact_static_web::uses_preview_paths(&app) {
+                return Err(why);
+            }
+        }
+
         let run_id = runs::run_id();
         let web_root = super::dev_cache(&app, "dev-web");
         let run_root = web_root.join(format!("run-{run_id}"));
@@ -210,9 +217,6 @@ impl DevServer {
             changed: Condvar::new(),
             active: Mutex::new(Arc::new(ActiveState {
                 revision: format!("{run_id}-0"),
-                policies,
-                routes: kept.as_deref().map(read_routes).unwrap_or_default(),
-                retained: kept.into_iter().collect(),
                 ..ActiveState::default()
             })),
         });
@@ -232,18 +236,21 @@ impl DevServer {
             force_ios: false,
             state,
             warnings: Vec::new(),
-            last_app_code_error: None,
+            last_unpublished_error: None,
             unshown: None,
             workers: vec![worker],
             preview_port: None,
             preview_origin,
             proxied,
         };
-        let kept = server.state.active.lock().unwrap().retained.last().cloned();
         if let Some(site) = kept {
             let previews = server.serve_previews(&site)?;
             let mut active = server.state.active.lock().unwrap();
-            Arc::make_mut(&mut active).previews = previews;
+            let active = Arc::make_mut(&mut active);
+            active.previews = previews;
+            active.policies = policies;
+            active.routes = read_routes(&site);
+            active.retained.push(site);
         }
         Ok(server)
     }
@@ -256,6 +263,8 @@ impl DevServer {
         let port = match self.preview_port {
             Some(port) => port,
             None => {
+                let public = self.proxied.then_some(self.public_url.as_str());
+                origins::check_policy_hosts(public, self.preview_origin.as_deref())?;
                 let address = if self.bound.ip().is_loopback() {
                     Ipv4Addr::LOCALHOST
                 } else {
@@ -366,7 +375,7 @@ impl DevServer {
             .filter(|_| {
                 !self.release
                     && active.error_html.is_none()
-                    && self.last_app_code_error.is_none()
+                    && self.last_unpublished_error.is_none()
                     && self.warnings.is_empty()
             })
             .and_then(|path| {
@@ -443,26 +452,6 @@ impl DevServer {
                 superseded: true,
             };
         }
-        // An error in `app.rs` leaves the running web app untouched (LLP 1279 D2).
-        if app_code_error && !active.retained.is_empty() && active.error_html.is_none() {
-            let _ = fs::remove_dir_all(&out);
-            if !warnings.is_empty() {
-                summary = warnings.join("\n\n");
-                warnings.clear();
-            }
-            let repeated = !force && self.last_app_code_error.as_deref() == Some(summary.as_str());
-            self.last_app_code_error = Some(summary.clone());
-            return BuildOutcome {
-                source_paths,
-                passed: false,
-                revision: active.revision.clone(),
-                summary,
-                warnings,
-                repeated,
-                superseded: false,
-            };
-        }
-        self.last_app_code_error = None;
         let mut next = ActiveState {
             policies: policies.clone(),
             translation,
@@ -485,6 +474,10 @@ impl DevServer {
             next.error_html = Some(render_error_page(&summary));
             !force && next.error_html == active.error_html
         };
+        // Keep the current site on an app.rs error (LLP 1279 D2) or when
+        // we cannot replace the placeholder origin in the new pages.
+        let mut keep_site =
+            app_code_error && !active.retained.is_empty() && active.error_html.is_none();
         let publish_web = !same;
         if !publish_web {
             next.previews.clone_from(&active.previews);
@@ -494,9 +487,30 @@ impl DevServer {
         } else if passed {
             match self.serve_previews(&out) {
                 Ok(previews) => next.previews = previews,
-                Err(why) => warnings.push(format!("warning: {why}")),
+                Err(why) => {
+                    self.session.forget_translation();
+                    self.keep_unshown(Some(out.clone()));
+                    summary = why;
+                    warnings.clear();
+                    keep_site = true;
+                }
             }
         }
+        if keep_site {
+            let repeated =
+                !force && self.last_unpublished_error.as_deref() == Some(summary.as_str());
+            self.last_unpublished_error = Some(summary.clone());
+            return BuildOutcome {
+                source_paths,
+                passed: false,
+                revision: active.revision.clone(),
+                summary,
+                warnings,
+                repeated,
+                superseded: false,
+            };
+        }
+        self.last_unpublished_error = None;
         let repeated = !publish_web && warnings == self.warnings;
         self.warnings.clone_from(&warnings);
         // A refused build leaves the assets of the last good one in use.

@@ -2,13 +2,28 @@
 
 use std::{collections::BTreeSet, net::SocketAddr};
 
-// Both origins can appear as single sources in a document policy.
-fn web_origin(url: &url::Url) -> bool {
-    matches!(url.scheme(), "http" | "https")
-        && url.host_str().is_some_and(|host| {
-            host.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b".-:[]".contains(&b))
-        })
+/// A valid HTTP URL can have a host that cannot appear in frame-src or frame-ancestors.
+pub(super) fn check_policy_hosts(
+    public: Option<&str>,
+    preview: Option<&str>,
+) -> Result<(), String> {
+    for (name, value) in [
+        ("EXACT_DEV_PUBLIC_URL", public),
+        ("EXACT_DEV_PREVIEW_URL", preview),
+    ] {
+        let Some(value) = value else { continue };
+        let url = url::Url::parse(value).map_err(|e| format!("Invalid {name}: {e}"))?;
+        let host = url.host_str().unwrap_or_default();
+        if let Some(ch) = host
+            .chars()
+            .find(|c| !c.is_ascii_alphanumeric() && !".-:[]".contains(*c))
+        {
+            return Err(format!(
+                "Change the hostname `{host}` in {name} because Content Security Policy cannot match a hostname containing `{ch}`."
+            ));
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn address_variable(name: &str) -> Result<Option<String>, String> {
@@ -30,7 +45,7 @@ pub(super) fn preview_origin_for(
     };
     let origin = url::Url::parse(value)
         .ok()
-        .filter(web_origin)
+        .filter(|url| matches!(url.scheme(), "http" | "https"))
         .map(|url| (url.origin().ascii_serialization(), url))
         .filter(|(origin, url)| {
             url.as_str().strip_suffix('/') == Some(origin) && !value.chars().any(char::is_control)
@@ -72,10 +87,7 @@ pub(super) fn lan_hosts() -> Result<BTreeSet<String>, String> {
 
 /// A proxy can rewrite Host. Choose the parents once, before serving any frames.
 pub(super) fn editor_origins(bound: SocketAddr, public_url: &str) -> Result<String, String> {
-    let public = url::Url::parse(public_url)
-        .ok()
-        .filter(web_origin)
-        .ok_or("For separate previews, set EXACT_DEV_PUBLIC_URL to a URL with a hostname that a frame policy can name, such as https://gallery.example.")?;
+    let public = url::Url::parse(public_url).map_err(|e| e.to_string())?;
     let mut hosts = vec!["localhost".to_owned(), "127.0.0.1".to_owned()];
     if bound.ip().is_unspecified() {
         hosts.extend(lan_hosts()?);

@@ -19,6 +19,37 @@ const DEV: &str = "dev";
 /// writes for each request because it depends on the address that the browser used.
 pub const DEV_ORIGIN: &str = "http://exact-dev-preview.invalid";
 
+/// Only an incompatible proxy address needs a check before the first build.
+/// Resolve imports and component calls without compiling a plan. A literal
+/// frame on another server leaves the declared preview paths unused.
+pub fn uses_preview_paths(app: &Path) -> bool {
+    use contract_syntax::{Expr, Node};
+
+    if !contract::Manifest::read(app).is_ok_and(|m| m.json["web_previews"]["paths"].is_string()) {
+        return false;
+    }
+    let mut session = contract::CompileSession::for_target(Some("web"));
+    let entry = app.join("app.contract");
+    let Ok((_, expanded)) = contract::load_program_for_verification(&mut session, &entry) else {
+        return false;
+    };
+    for node in Node::walk_once(&expanded.root.view) {
+        let Node::Element { tag, attrs, .. } = node else {
+            continue;
+        };
+        if tag != "iframe" {
+            continue;
+        }
+        if let Some(src) = attrs.iter().find(|attr| attr.name == "src") {
+            match &src.value {
+                Expr::Str(source, _) if !root_relative(source) => continue,
+                _ => return true,
+            }
+        }
+    }
+    false
+}
+
 /// Whether the pages of a development site load previews from [`DEV_ORIGIN`].
 pub fn needs_dev_origin(site: &Path) -> bool {
     let files = std::fs::read_dir(site).into_iter().flatten().flatten();

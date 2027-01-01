@@ -433,4 +433,8 @@ Keep the build's `--json` record beside the files. For each HTML file send the c
 - On `https://gallery.example.com`, keep the site's policies. Use `result.reader_policies` or `result.regions.policies` for the files they list and `result.head_policies` for the rest, including the default `404.html`. They allow only `frame-ancestors 'self'`.
 - On `https://stories.example.com`, use `result.preview_policies` alone. The only change is `frame-ancestors https://gallery.example.com`. Both copies keep the same script hashes and worker rules.
 
-With the bundled server, use `--publication` on both listeners. When `app.json` names `editor`, add `--preview-origin https://stories.example.com` on the listener for stories. If you use `--page-data` there, give it the same origin. In a Node server, use `staticPublication(dir)` for the gallery and `staticPublication(dir, {previewOrigin: "https://stories.example.com"})` for stories. Each returns the header in `found.policy`. Without `editor` the build records no second list, so leave out `--preview-origin` and `previewOrigin`.
+With the bundled server, use `--publication` on both listeners. If the build reports `result.web_previews`, add `--preview-origin https://stories.example.com` on the listener for stories. Use the origin in `result.web_previews.paths`. If you use `--page-data` there, give it the same origin.
+
+In a Node server, use `staticPublication(dir)` for the gallery and `staticPublication(dir, {previewOrigin: "https://stories.example.com"})` for stories. Each returns the header in `found.policy`.
+
+If the build omits `result.web_previews`, leave out both `--preview-origin` and `previewOrigin`. This happens even with `editor` in `app.json` when every frame uses a literal URL on another origin.
