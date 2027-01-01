@@ -483,6 +483,7 @@ class ExactCanvasView(
     }
 
     fun destroyGestures() {
+        if (EXIT_MOTION) scene.exits.detach(this)
         if (MOTION_RESULTS) scene.motionResults?.detach(this)
         gestures.destroy()
     }

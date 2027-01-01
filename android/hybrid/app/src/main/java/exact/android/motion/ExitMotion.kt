@@ -391,6 +391,14 @@ internal class ExitMotion {
         }
     }
 
+    fun detach(canvas: ExactCanvasView) {
+        if (!running) return
+        advance(canvas.scene, 0L, still = true, canvas = canvas)
+        drop { it.on === canvas }
+        if (changed) canvas.scene.rebuildGestureAncestors()
+        changed = false
+    }
+
     fun clear() {
         drop { true }
         returning.values.forEach { ExitNative.end(it.handle) }

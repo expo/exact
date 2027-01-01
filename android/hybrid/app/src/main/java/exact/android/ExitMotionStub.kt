@@ -34,5 +34,6 @@ internal object ExitMotionStub {
         dx: Float = 0f, dy: Float = 0f,
     ) {}
     fun drawOver(view: ExactCanvasView, canvas: Canvas) {}
+    fun detach(canvas: ExactCanvasView) {}
     fun clear() {}
 }

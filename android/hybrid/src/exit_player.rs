@@ -98,12 +98,14 @@ fn interval(
             },
         });
     }
-    let first = exit
-        .keyframes
-        .0
-        .iter()
-        .take_while(|f| f.offset == 0.)
-        .find(|frame| frame.values.iter().any(|(p, _)| *p == property));
+    let start = match exit.direction {
+        Direction::Reverse | Direction::AlternateReverse => 1.,
+        Direction::Normal | Direction::Alternate => 0.,
+    };
+    let first =
+        exit.keyframes.0.iter().find(|frame| {
+            frame.offset == start && frame.values.iter().any(|(p, _)| *p == property)
+        });
     let delay = if first.is_some() && matches!(exit.fill, FillMode::Backwards | FillMode::Both) {
         exit.delay.min(0.)
     } else {
@@ -336,6 +338,28 @@ mod tests {
         }
         assert_eq!(look(0.2), Some([5., 10., 1., 1., 0., 0.4]));
         assert_eq!(look(0.31), None);
+    }
+
+    #[test]
+    fn a_reversed_exit_holds_its_last_stop_during_the_delay() {
+        let rest = [0., 0., 1., 1., 0., 1.];
+        let size = [80., 32.];
+        for direction in [Direction::Reverse, Direction::AlternateReverse] {
+            let leave = WireAnim {
+                direction: direction as u8,
+                fill_mode: FillMode::Backwards as u8,
+                ..animation(WireStop {
+                    opacity: Some(0.),
+                    ..EMPTY
+                })
+            };
+            let wire = crate::keyframes::wire::encode_base64_motion(&[], &[leave], None).unwrap();
+            let mut exit = Exit::play(&wire, size, rest).unwrap();
+            assert_eq!(exit.sample(0.08).unwrap()[5], 0.);
+            assert!(exit.turn(None, 0.08));
+            assert_eq!(exit.back(0.04, size, rest).unwrap()[5], 0.5);
+            assert_eq!(exit.back(0.08, size, rest), None);
+        }
     }
 
     #[test]

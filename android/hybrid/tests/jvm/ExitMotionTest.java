@@ -6,6 +6,7 @@ import android.content.res.AssetManager;
 import android.graphics.Canvas;
 import android.graphics.RenderNode;
 import android.os.SystemClock;
+import android.view.MotionEvent;
 import exact.android.images.ImageStore;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -636,6 +637,68 @@ final class ExitMotionTest {
         trial.gone(2900, "the item finished");
     }
 
+    private static void exploresTheReturningBox() {
+        var trial = new ExitMotionTest();
+        trial.leave("fade", 2, new int[]{4}, 3);
+        trial.at(800);
+        trial.returns(7);
+        var box = trial.scene.getNodes().get(7);
+        box.setLabel("Tooltip");
+        box.setFlags(FLAG_PRESSABLE);
+        var ax = trial.canvas.getAx$main();
+        trial.at(800);
+        ax.shownBounds$main(7);
+        trial.at(1200);
+        var bounds = ax.shownBounds$main(7);
+        same(List.of(52, 39, 98, 61), List.of(bounds.left, bounds.top, bounds.right, bounds.bottom),
+            "bounds halfway back at scale 0.9 and 6 degrees");
+        same(7, ax.getVirtualViewAt(90, 50), "touch exploration finds the moving box");
+        trial.at(1600);
+        same(false, ax.getVirtualViewAt(90, 50) == 7, "the box has moved away");
+    }
+
+    private static void dismissingASheetEndsItsReturn() {
+        var trial = new ExitMotionTest();
+        var sheet = trial.canvas(1);
+        var exits = trial.scene.getExits$main();
+        exits.setSheet(node -> sheet);
+        trial.leave("fade", 2, new int[]{4}, 3);
+        trial.at(800);
+        trial.returns(7);
+        same(true, exits.getResuming(), "the sheet owns a return");
+        sheet.destroyGestures();
+        same(false, exits.getRunning(), "the dismissed sheet no longer needs frames");
+        same(0, ExitNative.live, "the sheet released its player");
+    }
+
+    private static void aReturningFieldTakesATapAndPreviewsBack() {
+        var fields = new Fields();
+        var trial = fields.trial;
+        trial.leave("fade", 2, new int[]{4}, 3);
+        trial.at(800);
+        trial.returns(7);
+        fields.field(5, 7, 0, 0);
+        trial.scene.getNodes().get(7).setChildren(new int[]{5});
+        trial.at(800);
+        var binding = fields.host.bindings.get(5);
+        var edit = binding.getView();
+        var bounds = binding.getBounds();
+        edit.layout(bounds.leftMargin, bounds.topMargin, bounds.leftMargin + bounds.width, bounds.topMargin + bounds.height);
+        edit.getMatrix().preRotate(edit.getRotation());
+        edit.getMatrix().preScale(edit.getScaleX(), edit.getScaleY());
+        // The sibling covers the point a tap would reach without the rotation.
+        trial.node(4, 2, 82, 4, 16, 9).setFlags(FLAG_PRESSABLE);
+        var tap = MotionEvent.obtain(1, 1, MotionEvent.ACTION_DOWN, 43, 3, 0);
+        same(true, binding.acceptDown(tap), "the tilted top edge takes a tap");
+        var frame = ExactPredictiveBack.INSTANCE.computeStackFrame(0.5f, 0, 0, 0, 400, 700, 1, false);
+        fields.host.applyPredictiveBackTransform(frame, 1, 0, 0);
+        trial.at(1200);
+        same(0f, edit.getRotation(), "the preview owns the pivot");
+        fields.host.clearPredictiveBackTransform();
+        same(6f, edit.getRotation(), "the field resumes at the current angle");
+        trial.at(1600);
+    }
+
     private static void hostedViewsFollowTheReturn() {
         var fields = new Fields();
         var trial = fields.trial;
@@ -753,6 +816,9 @@ final class ExitMotionTest {
         passesOverTheFieldsOfItsList();
         returnsFromTheDepartingPose();
         aListReturnsTheRowInsideItsItem();
+        exploresTheReturningBox();
+        dismissingASheetEndsItsReturn();
+        aReturningFieldTakesATapAndPreviewsBack();
         hostedViewsFollowTheReturn();
         aTimedMountCanReturnAgain();
         aNewParentCannotTakeThePicture();
