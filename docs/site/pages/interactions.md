@@ -370,9 +370,10 @@ Each software key calls `keydown` once, with the character, `Enter` or `Backspac
 
 A page listening for `keydown` hears only finished characters. The canvas has no selection or paste menu. Use an `input` or a `textarea` for messages, names and any other text that people write in their own language.
 
-- Except on Windows, a [canvas under `surfaces` in `app.json`](../../@main/contract/reference/docs/recipes/gpu-module.md#write-japanese-chinese-and-accents) with `inputmode="text"` takes text from an input method without a page key handler, so people can write Japanese and Chinese in it. Its Rust drawer hears `Input::Edit` for composition, committed text and deletion. On iOS and Android, a tap opens the software keyboard, which makes the page shorter as it does for a field. On macOS, click the canvas first.
+- A [canvas under `surfaces` in `app.json`](../../@main/contract/reference/docs/recipes/gpu-module.md#write-japanese-chinese-and-accents) with `inputmode="text"` takes text from an input method without a page key handler, so people can write Japanese and Chinese in it. Its Rust drawer receives drafts and committed text as `Input::Edit`. Handle `Input::Key` too. For example, on Linux and Windows, Backspace outside a draft arrives as a key. On the web, iOS, Android and macOS, a deletion can arrive as an edit.
+- On iOS and Android, a tap opens the software keyboard, which makes the page shorter as it does for a field. On macOS and Windows, click the canvas first.
 - `exact check` for the web, iOS, Linux and Windows refuses a `canvas` that nothing draws, such as the one above. Give it a `surface` from a [drawing module or a game](contract-grammar.md#media-and-embedded-content) (a `surfaces` entry in `app.json` on Windows), or on iOS and Linux from the app's Rust data crate.
-- On Windows, pressing a canvas declared in `surfaces` gives its Rust drawer the physical keys. The canvas can have `inputmode="text"`, `"none"` or a choice between them, as in the example above, and the drawer gets the same keys with each. `exact check windows` refuses an `inputmode` that reads its text from a state variable. Use an `input` for typing.
+- On Windows, a key that the input method takes does not also arrive as `Input::Key`. With `inputmode="none"` or without `inputmode`, the drawer gets keys alone. You can choose between `"text"` and `"none"` as in the example above. `exact check windows` refuses an `inputmode` that reads its text directly from a state variable.
 - Linux accepts a literal `tabindex=0` on a box such as a `view` or `column`, and `0` or `-1` on a `button`. It refuses `tabindex` on a canvas. A canvas under [`surfaces` in `app.json`](../../@main/contract/reference/docs/recipes/gpu-module.md) takes the focus without `tabindex`: at a press, or when it appears and nothing else in the window has the focus. The Rust that draws it hears the keys, and a `keydown` action on the canvas does not run.
 - On iOS, a tap or `focus("id")` gives the canvas the focus when the app's Rust data crate (`data/Cargo.toml`) draws it. A tap on a canvas under `surfaces` in `app.json` gives it the hardware keyboard, and the Rust that draws it [hears the keys](../../@main/contract/reference/docs/recipes/gpu-module.md#hear-fingers-the-mouse-and-keys). With `inputmode="text"`, the tap also opens the software keyboard. Changing `inputmode` to `"none"` hides that keyboard and keeps the hardware keys. `focus("id")` does not reach that canvas, so ask the person to tap it. The canvas of a game passes `exact check ios`, but neither a tap nor `focus("id")` gives it the focus.
 - On the web, a phone opens its keyboard only for a field. A canvas under `surfaces` with `inputmode="text"` has a hidden one, and a tap opens the keyboard. `exact check web` warns about any other canvas that asks for it, which takes a hardware keyboard alone.
@@ -1002,7 +1003,7 @@ component App:
           button "Delete" press=choose("Delete")
 ```
 
-The outer column fills the window, so `clientX` and `clientY` also count from its corner. Right-click the sketch. The two buttons appear at the pointer, and a press beside them closes them. The numbers of the record say how the menu was asked for:
+The outer column fills the window, so `clientX` and `clientY` also count from its corner. Right-click the sketch. The two buttons appear at the pointer, and a press beside them closes them. The numbers of the record say how the menu was asked for, and [a test can ask in the same ways](testing.md#test-a-context-menu):
 
 | Asked with | `button` | `pointerType` | Place |
 |---|---|---|---|
@@ -1861,13 +1862,19 @@ component Shelf:
 
 On the web, `scroll-snap-type` works too, and `width="100%"` on the items makes a pager. Put `scroll-snap-align` on the item itself. A page that is `100%` wide takes no margin, and with horizontal padding or a border it also needs `box-sizing="border-box"`, which counts them in its width. Use `gap` for the space between pages.
 
+A flick stops at the next page because each page has `scroll-snap-stop="always"`. To jump straight to a page, pass its key to `scrollIntoView`. The last page here has key 1999.
+
 ```contract
 component Pages:
+  action last:
+    scrollIntoView("pages", 1999, inline="start")
   view:
-    list id="pages" virtualized=true height=320 display="flex" gap=8 scroll-snap-type="x mandatory":
-      for i in range(2000) key=i:
-        view width="100%" height="100%" scroll-snap-align="start" scroll-snap-stop="always":
-          text `Page ${i + 1}`
+    column:
+      button "Last page" press=last
+      list id="pages" virtualized=true height=320 display="flex" gap=8 scroll-snap-type="x mandatory":
+        for i in range(2000) key=i:
+          view width="100%" height="100%" scroll-snap-align="start" scroll-snap-stop="always":
+            text `Page ${i + 1}`
 ```
 
 A vertical list on the web snaps in the same way. In this feed, each post is as tall as the list:
