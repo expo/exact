@@ -60,6 +60,7 @@ struct BundleKey {
     contract_reads: BTreeMap<String, String>,
     types: String,
     exports: Vec<String>,
+    preload: Vec<String>,
     temporary: bool,
     factory: Option<Factory>,
     rust: Option<(RustModule, Vec<String>)>,
@@ -125,6 +126,7 @@ pub fn factory_esm<'a>(
         stage.path(),
         entry,
         Some(factory),
+        &[],
         maps.is_some(),
     )?;
     if let Some(inputs) = maps {
@@ -179,6 +181,7 @@ fn upload_grants(stage: &Path) -> Result<serde_json::Value, BuildError> {
 
 /// Bundle the source methods and file `handlers` that the web host calls. Account pages instantiate the graph per login.
 /// With `rust`, the sources that `app.ts` does not export are the Rust module's.
+/// The page downloads the files of the lazy imports in `preload` once it is idle.
 pub fn bundle_app_sources(
     tools: &Tools,
     app: &Path,
@@ -188,12 +191,17 @@ pub fn bundle_app_sources(
     contract_dts: &str,
     expected_sources: &[String],
     handlers: &[&str],
+    preload: &[String],
     temporary: bool,
     factory: Option<Factory>,
     rust: Option<RustBuild<'_>>,
     cache: Option<&mut AppBundleCache>,
     mut observe: impl FnMut(&Path),
 ) -> Result<Files, BuildError> {
+    let wrapped = factory.or(temporary.then_some(Factory::Page));
+    if wrapped.is_some() && !preload.is_empty() {
+        return Err(bundle_error("web_module_preload in app.json needs lazy imports in files of their own. A page with account operations, `dataActor` or `@exact/vision` keeps all of app.ts in one file, so remove web_module_preload"));
+    }
     let mut types = contract_dts.to_owned();
     crate::define::declare_settings(&mut types, settings);
     types.push_str(include_str!("web-storage.d.ts"));
@@ -277,6 +285,7 @@ pub fn bundle_app_sources(
             types: types.clone(),
             temporary,
             exports: exports.iter().map(|name| name.to_string()).collect(),
+            preload: preload.to_vec(),
             factory,
             rust: module.clone(),
         };
@@ -382,7 +391,8 @@ pub fn bundle_app_sources(
             crate::define::setting_args(settings).collect(),
             &stage,
             "__exact_entry.mjs",
-            factory.or(temporary.then_some(Factory::Page)),
+            wrapped,
+            preload,
             false,
         )?;
         if let Some((module, _)) = &module {
@@ -428,6 +438,7 @@ fn emit(
     stage: &Path,
     entry: &str,
     factory: Option<Factory>,
+    preload: &[String],
     source_map: bool,
 ) -> Result<Files, BuildError> {
     let (mut banner, footer) = (String::new(), "return __exactLogin.sources;}");
@@ -549,6 +560,12 @@ fn emit(
             }
         }
         files.insert(name.to_owned(), bytes);
+    }
+    if !preload.is_empty() {
+        let script = crate::preload::script(&meta, preload)?;
+        let entry = files.get_mut("index.mjs");
+        let entry = entry.ok_or_else(|| bundle_error("Missing web entry"))?;
+        entry.extend(script.into_bytes());
     }
     Ok(files)
 }
