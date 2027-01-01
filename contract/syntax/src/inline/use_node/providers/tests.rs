@@ -66,3 +66,21 @@ fn a_provided_record_past_the_placement_budget_is_accepted() {
         assert!(errors.is_empty(), "slot: {slot}: {:?}", errors[0]);
     }
 }
+
+#[test]
+fn a_provided_text_reads_a_computed_input_once() {
+    let mut source = String::from(
+        "component App:\n  state s = \"a\"\n  view:\n    Stage0(t0=s + \"!\")\ncomponent Stage0(t0: string):\n",
+    );
+    for stage in 0..20 {
+        let next = stage + 1;
+        source += &format!(
+            "  derive again = t{stage} + \",\"\n  provide:\n    t{next} = again + t{stage}\n  view:\n    Stage{next}()\ncomponent Stage{next}:\n  inject:\n    t{next}: string\n"
+        );
+    }
+    source += "  view:\n    text t20\n";
+    let (view, errors) = expand(&source);
+    assert!(errors.is_empty(), "{errors:?}");
+    let read = Node::walk(&view).flat_map(Node::exprs).next().unwrap();
+    assert!(read.walk().count() <= 10 * 20, "{}", read.walk().count());
+}

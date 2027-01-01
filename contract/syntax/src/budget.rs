@@ -8,6 +8,35 @@ use std::sync::{Arc, Mutex, OnceLock};
 /// A component name and the number of calls seen so far.
 pub type Counts = Vec<(String, usize)>;
 
+/// The most expressions in one value that a component receives, whatever the project asks for.
+/// Checks and lowering read the value at each place that uses it, and a chain that gets this far
+/// at least doubles it with each further component.
+pub const MAX_EXPRESSIONS: usize = 1 << 22;
+
+/// What a limit counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Measure {
+    /// Elements, regions and calls of one expansion.
+    Sites,
+    /// Bytes that the process holds.
+    Memory,
+    /// Expressions of one value, each counted as often as the value repeats it.
+    Expressions,
+}
+
+/// A value that components pass on, built from the one before it in a chain.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Passed {
+    /// The component that receives it, as declared.
+    pub component: String,
+    /// The prop or inject that it arrives in.
+    pub input: String,
+    /// Where it is built.
+    pub span: Span,
+    /// How many expressions it holds.
+    pub expressions: u64,
+}
+
 /// A sample over the requested limit.
 #[derive(Debug)]
 pub struct Excess {
@@ -15,14 +44,17 @@ pub struct Excess {
     pub phase: &'static str,
     /// Last selection pass, zero before selection.
     pub pass: usize,
-    /// The configured limit and the reading, in sites or bytes.
+    /// The limit, in the unit of `measure`.
     pub limit: u64,
     /// The reading that stopped the build.
     pub observed: u64,
-    /// True for the memory limit.
-    pub memory: bool,
+    /// What both count.
+    pub measure: Measure,
     /// The busiest components, in descending order.
     pub components: Counts,
+    /// The chain that ends in the largest value, in the order in which it is built. Empty if no
+    /// value is large.
+    pub values: Vec<Passed>,
     /// The node at the sample, or the root when between nodes.
     pub span: Span,
 }
@@ -31,7 +63,7 @@ struct Monitor {
     sites: Option<usize>,
     memory: Option<u64>,
     sample: Box<dyn Fn(&'static str) -> Option<u64> + Send + Sync>,
-    last: Mutex<(usize, Counts)>,
+    last: Mutex<(usize, Counts, Vec<Passed>)>,
     lowered: AtomicUsize,
     excess: OnceLock<Excess>,
 }
@@ -103,6 +135,26 @@ impl Budget {
         self.0.last.lock().unwrap().1 = counts;
     }
 
+    /// The chain of the finished expansion, for a memory limit that a later phase passes.
+    pub(crate) fn values(&self, values: Vec<Passed>) {
+        self.0.last.lock().unwrap().2 = values;
+    }
+
+    /// Refuse the last of `values`, which holds more than [`MAX_EXPRESSIONS`].
+    pub(crate) fn refuse_value(&self, span: Span, values: Vec<Passed>) {
+        let observed = values.last().map_or(0, |value| value.expressions);
+        self.0.excess.get_or_init(|| Excess {
+            phase: "expand",
+            pass: self.0.last.lock().unwrap().0,
+            observed,
+            limit: MAX_EXPRESSIONS as u64,
+            measure: Measure::Expressions,
+            components: Counts::new(),
+            values,
+            span,
+        });
+    }
+
     /// Start a selection pass, including one reusing a previously expanded view.
     pub fn select(&self, pass: usize, span: Span) -> bool {
         self.0.last.lock().unwrap().0 = pass;
@@ -119,7 +171,7 @@ impl Budget {
 
     /// Sample memory at a phase boundary or within lowering. True stops the compile.
     pub fn sample(&self, phase: &'static str, span: Span) -> bool {
-        self.check(phase, span, 0, || None)
+        self.check(phase, span, 0, || None, Vec::new)
     }
 
     pub(crate) fn next(&self, sites: usize) -> usize {
@@ -137,12 +189,13 @@ impl Budget {
         span: Span,
         sites: usize,
         counts: impl FnOnce() -> Option<Counts>,
+        values: impl FnOnce() -> Vec<Passed>,
     ) -> bool {
         if self.0.excess.get().is_some() {
             return true;
         }
-        let (memory, observed, limit) = if let Some(limit) = self.0.sites.filter(|&n| sites > n) {
-            (false, sites as u64, limit as u64)
+        let (measure, observed, limit) = if let Some(limit) = self.0.sites.filter(|&n| sites > n) {
+            (Measure::Sites, sites as u64, limit as u64)
         } else {
             let Some(limit) = self.0.memory else {
                 return false;
@@ -150,19 +203,24 @@ impl Budget {
             let Some(bytes) = (self.0.sample)(phase).filter(|&n| n > limit) else {
                 return false;
             };
-            (true, bytes, limit)
+            (Measure::Memory, bytes, limit)
         };
         let last = self.0.last.lock().unwrap();
         let components = counts()
             .filter(|c| !c.is_empty())
             .unwrap_or_else(|| last.1.clone());
+        let mut values = values();
+        if values.is_empty() {
+            values.clone_from(&last.2);
+        }
         self.0.excess.get_or_init(|| Excess {
             phase,
             pass: last.0,
             observed,
             limit,
-            memory,
+            measure,
             components,
+            values,
             span,
         });
         true

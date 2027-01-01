@@ -1,10 +1,59 @@
 //! What an expansion reports of itself while it runs ([`crate::progress`]).
 
 use super::Ctx;
-use crate::budget::{Budget, Counts};
+use crate::ast::Component;
+use crate::budget::{Budget, Counts, Passed, MAX_EXPRESSIONS};
 use crate::progress::{asked, record, FIRST_COUNT, NAMED};
+use crate::{Expr, Span};
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+/// The fewest expressions of a value that a refusal for another limit names.
+const NAMED_VALUE: u64 = 4_096;
+
+/// Sizes of values that hold each other. A list that several of them share is counted once and
+/// its size added at each place.
+#[derive(Default)]
+struct Sizes(HashMap<*const Expr, u64>);
+
+impl Sizes {
+    fn of(&mut self, e: &Expr) -> u64 {
+        let parts = match shared_list(e) {
+            Some(list) => match self.0.get(&list) {
+                Some(&size) => size,
+                None => {
+                    let size = self.parts(e);
+                    self.0.insert(list, size);
+                    size
+                }
+            },
+            None => self.parts(e),
+        };
+        parts.saturating_add(1)
+    }
+
+    fn parts(&mut self, e: &Expr) -> u64 {
+        e.operands()
+            .fold(0, |sum: u64, e| sum.saturating_add(self.of(e)))
+    }
+}
+
+/// The address of the operands that copies of `e` share, if a list holds them all.
+fn shared_list(e: &Expr) -> Option<*const Expr> {
+    match e {
+        Expr::Call(_, list, _) | Expr::List(list, _) => Some(list.as_ptr()),
+        _ => None,
+    }
+    .filter(|_| e.operands().next().is_some())
+}
+
+/// Every place in `e`, reading a shared list once.
+fn places(e: &Expr, read: &mut HashSet<*const Expr>, out: &mut HashSet<Span>) {
+    out.insert(e.span());
+    if shared_list(e).is_none_or(|list| read.insert(list)) {
+        e.operands().for_each(|e| places(e, read, out));
+    }
+}
 
 impl Ctx<'_> {
     /// Schedule the next sample or progress record at the first count due.
@@ -28,11 +77,16 @@ impl Ctx<'_> {
     /// Report how large the finished expansion is.
     pub(super) fn end_counts(&self) {
         if let Some(budget) = self.file.budget().filter(|b| b.tracks_memory()) {
-            let over = budget.check("expand", self.instances[0].call, self.sites, || {
-                Some(self.components())
-            });
+            let over = budget.check(
+                "expand",
+                self.instances[0].call,
+                self.sites,
+                || Some(self.components()),
+                || self.largest_chain(),
+            );
             if self.app_root && !over {
                 budget.components(self.components());
+                budget.values(self.largest_chain());
             }
         }
         if self.progress_at != usize::MAX {
@@ -52,12 +106,82 @@ impl Ctx<'_> {
         self.count_at = self.progress_at;
         if let Some(budget) = self.file.budget() {
             self.count_at = self.count_at.min(budget.next(self.sites));
-            if budget.check("expand", span, self.sites, || Some(self.components())) {
+            if budget.check(
+                "expand",
+                span,
+                self.sites,
+                || Some(self.components()),
+                || self.largest_chain(),
+            ) {
                 self.count_at = 0;
                 return true;
             }
         }
         false
+    }
+
+    /// Refuse the call at `span` if an input of `c` holds more expressions than one value can,
+    /// before anything reads it.
+    pub(super) fn refuse_large_input(
+        &mut self,
+        c: &Component,
+        values: &BTreeMap<String, Expr>,
+        span: Span,
+    ) -> bool {
+        let Some(budget) = self.file.budget() else {
+            return false;
+        };
+        let mut inputs = c.props.iter().chain(&c.injects);
+        let large = inputs.find(|p| values[&p.name].walk().nth(MAX_EXPRESSIONS).is_some());
+        let Some(input) = large else {
+            return false;
+        };
+        let last = (c.declared_name(), input.name.as_str(), &values[&input.name]);
+        budget.refuse_value(span, self.chain(Some(last)));
+        self.count_at = 0;
+        true
+    }
+
+    /// The chain of a large value, or nothing if every value is small.
+    fn largest_chain(&self) -> Vec<Passed> {
+        let chain = self.chain(None);
+        let large = chain.last().is_some_and(|v| v.expressions >= NAMED_VALUE);
+        if large {
+            chain
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// `last`, or the largest value that a component received so far, after the values that it was
+    /// built from. A value keeps the place where it is built in every larger one.
+    fn chain(&self, last: Option<(&str, &str, &Expr)>) -> Vec<Passed> {
+        let received = self.thunks.iter().filter_map(|thunk| {
+            let (input, _) = thunk.name.strip_prefix("@argument:")?.rsplit_once('#')?;
+            let name = self.instances[thunk.instance as usize].component.as_str();
+            Some((self.declared(name), input, &thunk.expr))
+        });
+        let mut sizes = Sizes::default();
+        let mut values: Vec<_> = (received.chain(last))
+            .map(|(component, input, value)| {
+                let passed = Passed {
+                    component: component.to_owned(),
+                    input: input.to_owned(),
+                    span: value.span(),
+                    expressions: sizes.of(value),
+                };
+                (passed, value)
+            })
+            .collect();
+        values.sort_by_key(|(value, _)| value.expressions);
+        let Some((_, largest)) = values.last() else {
+            return Vec::new();
+        };
+        let mut parts = HashSet::new();
+        places(largest, &mut HashSet::new(), &mut parts);
+        // A component that only passes a value on receives it a second time.
+        values.retain(|(value, _)| parts.remove(&value.span));
+        values.into_iter().map(|(value, _)| value).collect()
     }
 
     fn uses(&self) -> (BTreeMap<&str, usize>, usize) {
@@ -75,13 +199,12 @@ impl Ctx<'_> {
 
     fn components(&self) -> Counts {
         let (uses, _) = self.uses();
-        Budget::top(uses.into_iter().map(|(name, n)| {
-            let declared = self
-                .component_index
-                .get(name)
-                .map_or(name, |&i| self.file.components[i].declared_name());
-            (declared.to_owned(), n)
-        }))
+        Budget::top((uses.into_iter()).map(|(name, n)| (self.declared(name).to_owned(), n)))
+    }
+
+    fn declared<'s>(&'s self, name: &'s str) -> &'s str {
+        let index = self.component_index.get(name);
+        index.map_or(name, |&i| self.file.components[i].declared_name())
     }
 
     fn write_counts(&self, event: &str) {

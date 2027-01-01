@@ -39,6 +39,8 @@ mod counts;
 mod derives;
 pub mod forget;
 mod owned;
+#[cfg(test)]
+mod random_tests;
 mod rename;
 mod repeats;
 #[cfg(test)]

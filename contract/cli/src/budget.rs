@@ -1,9 +1,9 @@
 //! Options inherited by compiler workers and child builds. Each program takes a fresh
 //! monitor so a failed edit cannot stop the next one.
 
-use crate::CompileError;
+use crate::{CompileError, RelatedLocation};
 use contract_syntax::{
-    budget::{Budget, Excess},
+    budget::{Budget, Excess, Measure},
     File,
 };
 use exact_diag::{memory, CompilationBudget, ComponentSites};
@@ -84,16 +84,27 @@ pub(crate) fn attach(file: &mut File, manifest: &Value) {
         .and_then(|s| s.parse().ok())
         .filter(|&n| n > 0)
         .or_else(|| size(project["maxMemory"].as_str()?).ok());
-    if sites.is_some() || memory.is_some() {
-        Budget::attach(file, sites, memory, |_| memory::bytes());
-    }
+    // The size of one value has a limit of its own, so every compile has a monitor.
+    Budget::attach(file, sites, memory, |_| memory::bytes());
 }
 
 pub(crate) fn refusal(e: &Excess) -> CompileError {
-    let (metric, unit, flag, key) = if e.memory {
-        (memory::METRIC, "bytes", "--max-memory", "maxMemory")
-    } else {
-        ("expansion sites", "sites", "--max-sites", "maxSites")
+    let (metric, unit, advice) = match e.measure {
+        Measure::Memory => (
+            memory::METRIC,
+            "bytes",
+            "Reduce repeated content or raise --max-memory (compiler.maxMemory in app.json).",
+        ),
+        Measure::Sites => (
+            "expansion sites",
+            "sites",
+            "Reduce repeated content or raise --max-sites (compiler.maxSites in app.json).",
+        ),
+        Measure::Expressions => (
+            "expressions in one value",
+            "expressions",
+            "Each value below is built from copies of the one before it. Where two fields read it under a condition, put the condition around the whole record. Where the value reads the clock, provide that reading under a name of its own.",
+        ),
     };
     let mut message = format!(
         "Compilation stopped at phase={} pass={} with {metric} observed={} limit={} unit={unit}.",
@@ -106,16 +117,23 @@ pub(crate) fn refusal(e: &Excess) -> CompileError {
         }
         message.push('.');
     }
-    message.push_str(&format!(
-        " Reduce repeated content or raise {flag} (compiler.{key} in app.json)."
-    ));
+    message.push(' ');
+    message.push_str(advice);
+    let passed = e.values.iter().map(|value| RelatedLocation {
+        span: value.span,
+        file: None,
+        note: format!(
+            "`{}` of `{}` holds {} expressions",
+            value.input, value.component, value.expressions
+        ),
+    });
     CompileError {
         pass: "compile",
         id: ID.into(),
         message,
         span: e.span,
         file: None,
-        related: Box::new([]),
+        related: passed.collect(),
     }
 }
 
