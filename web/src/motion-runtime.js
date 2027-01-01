@@ -673,7 +673,8 @@ export async function engine({
           // A tap or long press inside a draggable view submits the contact on its behalf.
           const owner = /*nested{*/chain.map(key => views.get(key)).find(box =>
             /\b(photo-transform|swipe|detents|pan|pinch)\b/.test(box?.$gestureDsl)) ?? /*}else{*//*}nested*/el;
-          if (!contacts) units = handleBinding ? [1, 1] : parentScale(owner);
+          /*pinch{*/// Pinch actions report the viewport midpoint and span, just like trackpad pinches.
+          /*}else{*//*}pinch*/if (!contacts) units = handleBinding/*pinch{*/ || owner.$pinched/*}else{*//*}pinch*/ ? [1, 1] : parentScale(owner);
           /*percent{*/for (const key of chain) {
             const box = views.get(key), dsl = box?.$gestureDsl;
             if (!dsl || box.$held()) continue;

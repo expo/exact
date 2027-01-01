@@ -1459,9 +1459,12 @@ control's padding box, just inside its border, before translation, rotation
 and scale. See [gestures](../docs/site/pages/motion.md#gestures) for a photo
 that zooms at the tapped point.
 
-Gestures account for each ancestor's `scale` on each axis. Inside a column
-with `scale=0.5`, a 20 CSS pixel drag moves the photo by 40 layout units.
+Drags and photo transforms account for each ancestor's `scale` on each axis.
+Inside a column with `scale=0.5`, a 20 CSS pixel drag moves the photo by
+40 layout units.
 The point between the fingers stays under them as the photo scales.
+The `pinch` and `pinchrelease` actions report the midpoint in viewport
+coordinates and the change in distance between the fingers on screen.
 
 ```text
 column width=300 scale=0.5:

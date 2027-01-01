@@ -910,14 +910,14 @@ pub(crate) fn encode_arg(
 }
 
 pub(crate) fn source_arguments(plan: &Plan, name: &str, args: &[String]) -> Result<String, String> {
-    encode_arguments(plan, name, args, |ty, arg| encode_arg(plan, ty, arg, 0))
+    encode_arguments(plan, name, args, |_, ty, arg| encode_arg(plan, ty, arg, 0))
 }
 
 pub(crate) fn encode_arguments(
     plan: &Plan,
     source_name: &str,
     args: &[String],
-    encode: impl Fn(TypesId, &str) -> Result<String, String>,
+    encode: impl Fn(usize, TypesId, &str) -> Result<String, String>,
 ) -> Result<String, String> {
     let source_row = plan
         .sources
@@ -931,7 +931,8 @@ pub(crate) fn encode_arguments(
         .params
         .iter()
         .zip(args)
-        .map(|(id, arg)| encode(plan.source_params[id.0 as usize].ty, arg))
+        .enumerate()
+        .map(|(index, (id, arg))| encode(index, plan.source_params[id.0 as usize].ty, arg))
         .collect::<Result<Vec<_>, _>>()?
         .join(","))
 }
