@@ -55,7 +55,10 @@ private final class UIKitPlacement: AppliedPlacement {
 
   // Move only the mounted content. UIKit positions the scroll indicator separately.
   func shiftRows(_ scroll: UIScrollView, _ host: SessionView, by shift: CGFloat) {
-    guard shift != 0 || translation != 0 else { return }
+    guard shift != 0 else {
+      settle(scroll)
+      return
+    }
     restoreRows()
     #if APPEARANCE
       guard let layers = (scroll as? SceneScroll)?.sceneContentLayers() else { return }
@@ -73,7 +76,6 @@ private final class UIKitPlacement: AppliedPlacement {
       let limit = max(0, height - translation)
       if scroll.listSize != limit { scroll.listSize = limit }
     }
-    guard shift != 0 else { return }
     let across = listAcross(scroll)
     withoutRowActions {
       for layer in layers {
@@ -236,8 +238,12 @@ extension SessionView {
     let across = listAcross(scroll)
     let extent = across ? size.width : size.height
     let live = state.gesture || listAnimating(scroll)
-    let limit = max(scroll.listSize, live ? extent - shift : extent)
-    guard limit > extent else { return size }
+    // During motion the native size already includes the last translation.
+    let end = live ? max(0, extent - shift) : extent
+    // A clamp before staging would count as movement from the captured origin.
+    let wouldClamp = end < scroll.listOffset + scroll.listPort - scroll.listTrailing
+    let limit = live && !wouldClamp ? end : max(scroll.listSize, end)
+    guard limit != extent else { return size }
     state.pendingExtent = extent
     return across
       ? CGSize(width: limit, height: size.height)
@@ -370,7 +376,7 @@ extension SessionView {
       @MainActor func atRest() -> Bool {
         self.snapshot === snapshot && self.views[id] === scroll && host.existingState(id) === state
           && state.epoch == epoch && snapshot.node(id)?.generation == state.generation
-          && !scroll.isDragging && !scroll.isDecelerating
+          && !scroll.isDragging && !scroll.isDecelerating && !listAnimating(scroll)
       }
       // The last report can retire a correction or replace the scroll view.
       if let report = self.reports.pending[id], atRest() {

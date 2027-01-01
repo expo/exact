@@ -81,7 +81,7 @@ class RowRevealScroll: EndRevealScroll {
     let next = goal + (from - goal + pull * time) * left
     // Leave half the previous window visible while reports mount the rows ahead.
     let limit = viewport * min(0.5, 30 * time)
-    guard abs(next - from) > limit, time > 0 else { return next }
+    guard limit > 0, abs(next - from) > limit else { return next }
     let step = next > from ? limit : -limit
     speed = step / time
     return from + step

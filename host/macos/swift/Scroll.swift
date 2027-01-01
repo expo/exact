@@ -1283,6 +1283,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     let continued = rows > 0 && retained
     let sameCount = continued && rows == listRowCount
     let replacesPadding = rows > listRowCount && padding < 0
+    let rangeChanged = (heldExtent ?? prev) != target
     heldExtent = nil
     if sameCount, !resized, !placed.end, correction == 0, padding == 0, holdsExtent(prev, target) {
       heldExtent = target
@@ -1388,7 +1389,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
       let readerY = inspectorReader.afterResize(contentView, shift: placed.shift)
       beforeResize?.readerY = readerY
     }
-    if prev != target || (previous == nil) != (listAnchor == nil) {
+    if rangeChanged || (previous == nil) != (listAnchor == nil) {
       refreshReportedRange()
     }
     // A stationary clip may miss the first measured rows or a larger viewport.

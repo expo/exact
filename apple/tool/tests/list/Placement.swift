@@ -470,6 +470,32 @@ shrink(duringDrag: true, recycle: true)
 
 @MainActor func listAnimating(_ scroll: UIScrollView) -> Bool { scroll.animating }
 
+@MainActor func replaceExtent() {
+  let view = SessionView()
+  let scroll = view.views[7] as! UIScrollView
+  let snapshot = view.snapshot!
+  scroll.animating = true
+  snapshot.size.height = 610
+  func publish(_ sequence: UInt32, _ total: Float, _ end: CGFloat) {
+    snapshot.row = ExactSceneScrollPlacement(
+      sequence: sequence, kind: 1, input_epoch: 0, run: 1, total: total)
+    noteListPlacementsHook(view, Revision())
+    scroll.contentSize = listSizeHook(view, scroll, 7, snapshot.size)
+    check(
+      scroll.contentSize.height == end, "layout kept the old end at \(scroll.contentSize.height)")
+    stageListPlacementsHook(view)
+    check(scroll.contentSize.height == end, "staging resized the list again")
+  }
+  publish(1, -20, 630)
+  publish(2, -5, 615)
+  publish(3, 20, 590)
+  snapshot.row = ExactSceneScrollPlacement(sequence: 4, kind: 1, input_epoch: 0, run: 1, total: 0)
+  noteListPlacementsHook(view, Revision())
+  stageListPlacementsHook(view)
+  check(scroll.contentSize.height == 610, "a new revision kept a translation without a resize")
+}
+replaceExtent()
+
 @MainActor func placeAfterAnimation() {
   let view = SessionView()
   let scroll = view.views[7] as! UIScrollView
@@ -485,6 +511,13 @@ shrink(duringDrag: true, recycle: true)
   stageListPlacementsHook(view)
   applyListPlacementsHook(view)
   check(scroll.contentOffset.y == 300, "placement interrupted the animation")
+  scroll.animating = false
+  view.enqueueScroll(scroll, allowQuiet: false, interactive: false)
+  resumeListPlacementsHook(view, scroll)
+  scroll.animating = true
+  DispatchQueue.main.drain()
+  check(view.reports.pending[7] != nil, "the previous animation flushed a new animation's report")
+  view.reports.pending.removeValue(forKey: 7)
   scroll.contentOffset.y = 400
   scroll.animating = false
   resumeListPlacementsHook(view, scroll)

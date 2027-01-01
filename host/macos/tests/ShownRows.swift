@@ -7,7 +7,10 @@
   host.views[8] = list
   list.updateExtent(CGSize(width: 320, height: 4000))
   list.beginScrollGesture()
+  host.enqueueMacScroll(list, allowQuiet: false, interactive: true)
+  precondition(host.scrollReports.pending[8]?.maximum == 3800)
   list.updateExtent(CGSize(width: 320, height: 4040))
+  precondition(host.scrollReports.pending[8]?.maximum == 3840, "queued the old range")
   precondition(list.flippedDoc.frame.height == 4000)
   let maximum = list.mainAxis().maximum
   precondition(maximum == 3840, "reported the old maximum \(maximum) during a gesture")
