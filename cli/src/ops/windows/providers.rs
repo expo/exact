@@ -6,12 +6,48 @@ use exact_plan::Plan;
 use exact_windows_api as api;
 use sha2::{Digest, Sha256};
 use std::{
+    fs,
     path::{Path, PathBuf},
     process::Command,
 };
 
 /// The program's name in a build's report.
 pub(super) const PROGRAM: &str = "exact-windows-provider";
+
+pub(super) fn screen_capture_test_provider(
+    testing: bool,
+    root: &Path,
+    plan: &Plan,
+    dir: &Path,
+) -> Result<std::collections::BTreeMap<String, PathBuf>, String> {
+    let mut entries = std::collections::BTreeMap::new();
+    if testing
+        && plan
+            .app_sources()
+            .any(|row| plan.str(row.name) == "local/screen-capture.captureScreens")
+    {
+        let id = "local/screen-capture";
+        let schema = local::interface(root, id)?;
+        local::install::check_display_fixture(&schema)?;
+        let module = dir.join("modules/screen-capture");
+        let files = local::install::files("screen-capture")?;
+        for (name, mut text) in files {
+            if name == "windows/Cargo.toml" {
+                text.push_str("\nserde_json = \"1\"\n");
+            }
+            let path = module.join(&name);
+            fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+            let contents = if name == "windows/capture.rs" {
+                include_str!("display_fixture.rs")
+            } else {
+                &text
+            };
+            fs::write(path, contents).map_err(|e| e.to_string())?;
+        }
+        entries.insert(id.to_string(), module.join("windows/app.rs"));
+    }
+    Ok(entries)
+}
 
 struct Msvc {
     clang: &'static str,

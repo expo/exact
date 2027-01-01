@@ -115,13 +115,9 @@ component App:
         assert!(stage.queries.is_some());
         super::super::verify_providers(root, &plan, &package.app, package.testing).unwrap();
         let stage_dir = tempfile::tempdir().unwrap();
-        let entries = super::super::super::screen_capture_test_provider(
-            testing,
-            root,
-            &plan,
-            stage_dir.path(),
-        )
-        .unwrap();
+        let entries =
+            super::super::screen_capture_test_provider(testing, root, &plan, stage_dir.path())
+                .unwrap();
         assert_eq!(entries.len(), usize::from(testing));
         let entry = if testing {
             entries["local/screen-capture"].clone()
@@ -152,7 +148,7 @@ component App:
     let refusal = super::super::super::compile_for(root, false, true)
         .and_then(|package| {
             let (_, plan) = package.modules.unwrap();
-            super::super::super::screen_capture_test_provider(true, root, &plan, app.path())
+            super::super::screen_capture_test_provider(true, root, &plan, app.path())
         })
         .unwrap_err();
     assert!(
