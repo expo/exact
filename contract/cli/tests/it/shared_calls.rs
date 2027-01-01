@@ -12,30 +12,20 @@ const FIRST: u32 = 8_200;
 /// still said at every call that writes it.
 #[test]
 fn a_finding_at_an_argument_is_reported_at_each_call() {
-    const COUNTED: &str = "component Counted(of: number)
+    let photo = "component Photo(from: string)
   view
-    text `{of}`
+    image from alt=\"\"
 ";
-    const ICON: &str = "component Icon(name: string)
-  view
-    image name alt=\"\"
-";
-    let at = |call: &str| format!("      {call}\n").repeat(3);
+    let calls = "      Photo(from=\"a.png\")\n".repeat(3);
     let app = std::path::Path::new("App.contract");
-    let counted = page(&at("Counted(of=missing)"), COUNTED);
-    let errors = contract::compile_path_source_all(app, &counted, false)
-        .err()
-        .unwrap();
-    let (plan, warnings) = contract::compile_warned(&page(&at("Icon(name=\"symbol:plus\")"), ICON));
-    plan.unwrap();
-    for (found, id) in [
-        (errors, "type-unknown-name"),
-        (warnings, "lower-symbol-alias"),
-    ] {
-        let found = found.iter().filter(|e| e.id == id);
-        let lines: Vec<_> = found.map(|e| e.span.line).collect();
-        assert_eq!(lines, [FIRST, FIRST + 1, FIRST + 2], "{id}");
-    }
+    let result = contract::compile_path_source_all(app, &page(&calls, photo), false);
+    let errors = result.err().unwrap();
+    let found: Vec<_> = errors.iter().map(|e| (&*e.id, e.span.line)).collect();
+    assert_eq!(
+        found,
+        [0, 1, 2].map(|at| ("lower-asset-path", FIRST + at)),
+        "{errors:?}"
+    );
 }
 
 /// Each instance has its own state in the plan, although the checks read one declaration.
