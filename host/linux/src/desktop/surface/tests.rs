@@ -636,3 +636,37 @@ fn seeded_a_canvas_hears_a_state_and_its_scheme_together() {
         assert_eq!((*key, colour(args)), (left.0, 0x1e2f41ff));
     });
 }
+
+#[test]
+fn a_game_beside_a_collection_hears_that_there_is_no_sensor() {
+    let root = tempfile::tempdir().unwrap();
+    let app = r#"{"app":{"id":"com.exact.shaken","name":"Shaken"},"worlds":{"arena":"my-game"}}"#;
+    std::fs::write(root.path().join("app.json"), app).unwrap();
+    let source = r#"type Note = { id: string }
+collection notes: Note key id origin:
+  order (id)
+component App:
+  mutation answer as shape string
+  action ask:
+    send answer = requestPermission("accelerometer", "arena")
+  view:
+    column:
+      canvas surface=arena() width=100 height=40
+      button "Shake" press=ask
+      text `Sensor ${answer ?? "unasked"}`
+      list virtualized=true height=200 estimated-item-height=48:
+        for note in notes:
+          text note.id height=48
+"#;
+    device(root.path(), source, Default::default(), |input, pages| {
+        let mut window = Window {
+            input,
+            pages,
+            page: Frame::default(),
+            passed: Vec::new(),
+        };
+        window.shows("Sensor unasked");
+        window.press("Shake");
+        window.shows("Sensor unavailable");
+    });
+}

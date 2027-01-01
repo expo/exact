@@ -26,8 +26,13 @@ use gtk4::{
 };
 use std::{
     cell::{Cell, LazyCell, OnceCell, RefCell},
+    path::{Path, PathBuf},
     rc::Rc,
-    sync::{mpsc::Sender, Arc},
+    sync::{
+        mpsc::{channel, Receiver, Sender},
+        Arc,
+    },
+    time::{Duration, Instant},
 };
 use thread::{Inbox, Input, Output, Said};
 
@@ -35,12 +40,16 @@ use thread::{Inbox, Input, Output, Said};
 struct Out {
     pub key: Key,
     pub name: Arc<str>,
+    pub folder: Option<PathBuf>,
     pub app: Sender<Action>,
     pub window: UnboundedSender<Shown>,
 }
 impl Output for Out {
     fn name(&self) -> &str {
         &self.name
+    }
+    fn folder(&self) -> Option<&Path> {
+        self.folder.as_deref()
     }
     fn say(&self, said: Said) {
         let (key, name) = (self.key, self.name.clone());
@@ -279,6 +288,7 @@ struct Live {
     runs: bool,
     /// Closed once the surface has ended, which leaves its place to another.
     inbox: Arc<Inbox>,
+    ended: RefCell<Option<Ended>>,
     view: glib::WeakRef<View>,
     picture: RefCell<Option<gdk::Texture>>,
     description: RefCell<Option<String>>,
@@ -316,24 +326,50 @@ impl Live {
         }
     }
 }
+/// Disconnects when the thread of a surface has ended, and with it the save of a game.
+type Ended = Receiver<()>;
+
+/// How long a closing window, or the next surface of the same name, waits for that.
+const ENDS: Duration = Duration::from_secs(5);
+
+fn wait(ended: Vec<Ended>) {
+    let until = Instant::now() + ENDS;
+    for ended in ended {
+        let _ = ended.recv_timeout(until.saturating_duration_since(Instant::now()));
+    }
+}
+
 /// The surfaces of one window.
 #[derive(Default)]
 pub(super) struct App {
     surfaces: Option<surfaces::Surfaces>,
+    /// Where the games keep their saves.
+    folder: Option<PathBuf>,
     live: RefCell<Vec<Rc<Live>>>,
+    /// The surfaces whose canvas is gone.
+    closing: RefCell<Vec<(Arc<str>, Ended)>>,
 }
 impl Drop for App {
     fn drop(&mut self) {
+        let mut ended: Vec<_> = self.closing.take().into_iter().map(|(_, e)| e).collect();
         for live in self.live.get_mut() {
             live.inbox.close();
+            ended.extend(live.ended.take());
         }
+        wait(ended);
     }
 }
 impl App {
     pub fn new(app: &super::api::App) -> Self {
         Self {
             surfaces: app.surfaces.clone(),
+            folder: app.surfaces.as_ref().and_then(|_| {
+                let folder = super::data_dir(app);
+                let folder = folder.inspect_err(|why| eprintln!("exact: {why}"));
+                Some(folder.ok()?.join("games"))
+            }),
             live: RefCell::default(),
+            closing: RefCell::default(),
         }
     }
 
@@ -344,6 +380,9 @@ impl App {
                 Pass::Close(key) => live.retain(|live| {
                     if live.key == key {
                         live.inbox.close();
+                        let ended = live.ended.take();
+                        let ended = ended.map(|ended| (live.name.clone(), ended));
+                        self.closing.borrow_mut().extend(ended);
                     }
                     live.key != key
                 }),
@@ -388,9 +427,11 @@ impl App {
         let out = Out {
             key,
             name: name.clone(),
+            folder: self.folder.clone(),
             app: app.clone(),
             window,
         };
+        let mut ended = None;
         if !runs {
             inbox.close();
             out.say(Said::Failed(format!(
@@ -399,7 +440,15 @@ impl App {
         } else {
             inbox.push(Input::Args(packet.args.clone()));
             let (surfaces, inbox) = (self.surfaces.clone(), inbox.clone());
+            let mut closing = self.closing.borrow_mut();
+            let before = closing.extract_if(.., |(closed, _)| *closed == name);
+            let before: Vec<_> = before.map(|(_, ended)| ended).collect();
+            let (ends, waits) = channel::<()>();
+            ended = Some(waits);
             std::thread::spawn(move || {
+                let _ends = ends;
+                // A game continues the save that the canvas before it writes at its end.
+                wait(before);
                 let file = std::env::current_exe().unwrap_or_default();
                 let file = file.with_file_name(surfaces::FILE);
                 let check = || {
@@ -415,6 +464,7 @@ impl App {
             name,
             runs,
             inbox,
+            ended: RefCell::new(ended),
             view: glib::WeakRef::new(),
             picture: RefCell::default(),
             description: RefCell::default(),

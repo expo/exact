@@ -881,6 +881,11 @@ impl Display {
     }
 
     pub(super) fn update(&mut self, engine: &mut Collecting) -> Result<(), String> {
+        // No display of this host has a motion sensor.
+        #[cfg(feature = "motion-answer")]
+        while engine.engine().motion_target().is_some() {
+            engine.engine_mut().answer_motion(Some(false));
+        }
         #[cfg(feature = "sounds")]
         {
             let now = engine.engine().now_ms();

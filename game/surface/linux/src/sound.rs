@@ -1,4 +1,4 @@
-//! Pull the mounted world's stereo mix on the default Linux device.
+//! Plays the stereo mix of a mounted game on the default Linux device.
 #![forbid(unsafe_code)]
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};

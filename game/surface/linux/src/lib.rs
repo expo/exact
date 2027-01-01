@@ -9,6 +9,12 @@ pub mod ffi;
 mod game_text;
 #[cfg(all(feature = "games", target_os = "linux"))]
 pub mod games;
+#[cfg(all(feature = "sound", target_os = "linux"))]
+mod sound;
+// The Apple hosts keep a game's save by the same rules (LLP 1187.000 A14).
+#[cfg(all(feature = "games", target_os = "linux"))]
+#[path = "../../../../apple/world/src/store.rs"]
+mod store;
 #[cfg(target_os = "linux")]
 mod text;
 #[cfg(windows)]
@@ -229,6 +235,17 @@ impl Canvas {
         self.link.set_args(args);
     }
 
+    /// Names the folder where a game keeps its save, and continues the one that is there. Call it
+    /// before the first frame. A surface keeps none.
+    #[cfg(target_os = "linux")]
+    pub fn folder(&mut self, _folder: &std::path::Path) -> Result<(), String> {
+        #[cfg(feature = "games")]
+        if let Drawer::Game(game) = &mut self.drawer {
+            game.keep(_folder).map_err(why)?;
+        }
+        Ok(())
+    }
+
     pub fn post(&mut self, at: u64, text: &str) -> Result<(), String> {
         let at = HostTime(at);
         self.drawer
@@ -280,11 +297,16 @@ impl Canvas {
                 if std::mem::replace(&mut game.shown, shown) == shown {
                     return Ok(());
                 }
-                games::now()
+                game.now()
             }
         };
         let event = if shown { Event::Show } else { Event::Hide };
-        self.drawer.world().state(event, now).map_err(why)
+        self.drawer.world().state(event, now).map_err(why)?;
+        #[cfg(all(feature = "games", target_os = "linux"))]
+        if let (Drawer::Game(game), false) = (&mut self.drawer, shown) {
+            game.save();
+        }
+        Ok(())
     }
 
     /// Draws if anything asks for it. Without a new picture no pixel leaves the GPU.
