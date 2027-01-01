@@ -1466,6 +1466,7 @@ test('Swift and Kotlin read the device beside a session actor in a release', () 
   withBrowserApp('compiled-score', async (root, browser) => {
     const fixture = join(ROOT, 'app-library/fixtures/combined');
     for (const [lang, ext] of [['swift', 'swift'], ['kotlin', 'kt']]) {
+      if (missing(lang, ext === 'kt' ? HAS_KOTLIN : process.env.EXACT_SWIFT_WASM_SDK)) continue;
       const app = join(root, lang);
       mkdirSync(app);
       for (const file of ['app.json', 'app.contract', 'app.ts', 'app.' + ext]) {

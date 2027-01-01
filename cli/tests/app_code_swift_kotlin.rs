@@ -88,6 +88,40 @@ fn write_files(dir: &Path, files: &BTreeMap<String, String>, required: &[&str]) 
 }
 
 #[test]
+fn swift_and_kotlin_device_calls_run_beside_a_session_actor() {
+    let fixture = repo_root().join("app-library/fixtures/combined");
+    for lang in [Language::Swift, Language::Kotlin] {
+        if !exact_library_build::test_compiler(lang) {
+            continue;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path();
+        for name in ["app.json", "app.contract", "app.ts", lang.file_name()] {
+            fs::copy(fixture.join(name), app.join(name)).unwrap();
+        }
+        let script = fs::read_to_string(fixture.join("app.test.contract"))
+            .unwrap()
+            .replace("LANG", lang.id());
+        let path = app.join("app.test.contract");
+        fs::write(&path, &script).unwrap();
+        assert_all_tests_passed(&exact(&["test"], app), lang.file_name());
+
+        // A fresh realm per call would lose the first score.
+        let ts = app.join("app.ts");
+        let code = fs::read_to_string(&ts).unwrap();
+        fs::write(ts, code.replace("total +=", "total =")).unwrap();
+        let wrong = exact(&["test"], app);
+        assert_ne!(wrong.exit_code, 0);
+        let failures = &wrong.result["tests"][0]["failures"];
+        assert!(
+            failures.as_array().is_some_and(|f| !f.is_empty()),
+            "{}",
+            wrong.result
+        );
+    }
+}
+
+#[test]
 #[ignore = "compiles app.swift and app.kt across all capability suite rows in hostless and Chrome exact test"]
 fn swift_and_kotlin_suite_rows_pass_hostless_and_web() {
     crate::app_code_suite::run_suite_for_languages(&["swift", "kotlin"]);
