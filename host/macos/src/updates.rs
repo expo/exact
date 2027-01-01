@@ -859,6 +859,7 @@ fn a_mac_update_needs_the_departure_prompt_in_the_binary() {
 
 #[test]
 fn signed_mac_updates_refuse_every_style_gap_in_target_admission() {
+    use exact_core_plan::AdmissionSite;
     use exact_schema::StyleId;
 
     let config = crate::MacosAppConfig::defaults_for("Reader");
@@ -878,8 +879,10 @@ fn signed_mac_updates_refuse_every_style_gap_in_target_admission() {
             }
             refused += 1;
             let reason = evaluator_features(&selected, &wire, true).unwrap_err();
+            let site = AdmissionSite::Binding(exact_plan::BindingsId(index as u32));
+            let location = site.style_location(&wire).unwrap();
             assert!(
-                reason.contains(&id.name().replace('_', "-")) && reason.contains("View"),
+                location.starts_with("View element 0, ") && reason.contains(&location),
                 "{id:?}: {reason}"
             );
         }
