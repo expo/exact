@@ -425,6 +425,23 @@ pub fn opens_windows(plan: &Plan) -> bool {
     commands(plan).open_window
 }
 
+/// Refuse an app with a collection or an account that opens windows and cannot have several.
+pub(super) fn opens_beside_records(app: &App, plan: &Plan) -> Result<(), String> {
+    #[cfg(feature = "account")]
+    let signs_in = matches!(app.payload, Some(Payload::Account(_)));
+    #[cfg(not(feature = "account"))]
+    let signs_in = {
+        let _ = app;
+        false
+    };
+    let one = match signs_in {
+        true => "an account",
+        false if plan.route_guards.is_empty() => return Ok(()),
+        false => "a collection and a route guard",
+    };
+    Err(format!("An app with {one} has one window on Linux, because a sign-out reaches only the window that asks for it. Remove `openWindow` from its Linux entry."))
+}
+
 /// Whether an element answers a secondary click. Only some presenters link the code for it.
 pub fn context_menus(plan: &Plan) -> bool {
     plan.handlers

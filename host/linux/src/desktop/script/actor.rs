@@ -244,9 +244,12 @@ pub fn run_collection() -> Result<(), String> {
 }
 
 #[cfg(feature = "origin")]
-pub(in crate::desktop) fn connect(app: &mut api::App) -> Option<Connect> {
+pub(in crate::desktop) fn connect(app: &mut api::App) -> Option<Connections> {
     let client = Client::take(app);
-    Some(Box::new(move |plan, input| client?.collect(plan, input)))
+    Some(Box::new(move || {
+        let client = client.clone();
+        Box::new(move |plan, input| client?.collect(plan, input))
+    }))
 }
 
 #[cfg(test)]

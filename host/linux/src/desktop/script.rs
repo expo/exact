@@ -82,17 +82,21 @@ pub(super) type Capability = exact_engine_origin::Capability;
 pub(super) type Connect =
     Box<dyn FnOnce(&Plan, Sender<Action>) -> Result<CollectionCalls<Capability>, String> + Send>;
 
+/// Makes the [`Connect`] of each window.
+#[cfg(feature = "origin")]
+pub(super) type Connections = Box<dyn Fn() -> Connect>;
+
 /// Take app.ts out of `app`. Only a program that names its own `S` links an HTTP client.
 #[cfg(all(feature = "origin", feature = "script"))]
-pub(super) fn connect<S: Requests + Default>(app: &mut api::App) -> Option<Connect> {
+pub(super) fn connect<S: Requests + Default>(app: &mut api::App) -> Option<Connections> {
     let Some(api::Payload::DeviceScript(_, module)) = &mut app.payload else {
         return None;
     };
     let module = std::mem::take(module);
-    let folder = data_dir(app);
-    Some(Box::new(move |plan, input| {
-        let worker = opener::<S>(folder, module)(plan)?;
-        Ok(CollectionCalls::attach(worker, input))
+    let open = Arc::new(opener::<S>(data_dir(app), module));
+    Some(Box::new(move || {
+        let open = open.clone();
+        Box::new(move |plan, input| Ok(CollectionCalls::attach(open(plan)?, input)))
     }))
 }
 
