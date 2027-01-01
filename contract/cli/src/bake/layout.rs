@@ -551,8 +551,13 @@ fn solver_for(display: el::Display) -> Solver {
 }
 
 fn registry() -> SolverRegistry {
-    let mut r = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
-    r.flex = exact_layout_flex::measured_flex_factory;
+    // Each text is a measured leaf, but an inline flex box stands in a line.
+    let mut r = SolverRegistry::new(|_, kind| {
+        Ok(Box::new(
+            exact_layout_block::BlockFrame::new(kind).with_block_alignment(),
+        ))
+    });
+    r.flex = exact_layout_flex::flex_factory;
     exact_layout_grid::register_grid(&mut r);
     r.register_measured_leaves();
     r

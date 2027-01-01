@@ -130,7 +130,13 @@ impl Lowerer<'_> {
         } else {
             return None;
         };
-        let words = self.take_words(bindings, origins, items);
+        // A line that shrinks fits the scrollport instead of scrolling. Flex and grid items
+        // already have an automatic minimum.
+        let shrinks = attrs
+            .iter()
+            .rfind(|a| a.name == "text-fit")
+            .is_some_and(|a| !scroll_bounds::is_keyword(&a.value, "none"));
+        let words = self.take_words(bindings, origins, items, !items && !shrinks);
         Some(Container { kind, items, words })
     }
     /// Leave the identity, handlers and role on the authored box. The item
@@ -140,6 +146,7 @@ impl Lowerer<'_> {
         bindings: &mut Vec<BindingsRow>,
         origins: &mut Option<Vec<Origin>>,
         items: bool,
+        widen: bool,
     ) -> Option<Words> {
         use exact_kernel_style::PropId;
         let mut words = Words {
@@ -147,8 +154,8 @@ impl Lowerer<'_> {
             origins: Vec::new(),
         };
         // Hosts can clip a label at its frame even when its longest line contributes
-        // to scrollable overflow. Flex and grid items already have an automatic minimum.
-        if !items {
+        // to scrollable overflow.
+        if widen {
             words.rows.push(style_row(
                 StyleId::MinWidth,
                 self.fixed(true, "min-content"),
@@ -176,6 +183,8 @@ impl Lowerer<'_> {
                             | StyleId::LineClamp
                             | StyleId::UserSelect
                             | StyleId::TextBoxTrim
+                            | StyleId::AllowsTightening
+                            | StyleId::ContentTransition
                     )
                 )
             };
@@ -201,6 +210,7 @@ impl Lowerer<'_> {
         (!items || has_text).then_some(words)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn word_node(
         &mut self,
         parent: NodesId,
@@ -209,6 +219,7 @@ impl Lowerer<'_> {
         attrs: &[Attr],
         span: Span,
         instance: u32,
+        competing: &BTreeSet<u16>,
     ) -> NodesId {
         let id = self.b.node(
             NodeType::Text as u8,
@@ -220,6 +231,20 @@ impl Lowerer<'_> {
             None,
         );
         if let Some(sites) = &mut self.sites {
+            if let Some(authored) = &self.authored_choices {
+                // A state has no row that draws the words.
+                authored.record(
+                    sites,
+                    id,
+                    self.b.plan(),
+                    &words.rows,
+                    &words.origins,
+                    competing,
+                    &[],
+                    attrs.iter().find(|attr| attr.name == "class"),
+                    &self.styles,
+                );
+            }
             sites.record_bindings(id, self.b.plan(), attrs, &words.rows, &words.origins);
             let mut site = sites::node_site(
                 span,

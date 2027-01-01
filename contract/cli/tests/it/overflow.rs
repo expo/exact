@@ -596,3 +596,43 @@ fn text_containers_keep_inline_runs_in_a_paragraph_and_order_flex_items() {
     assert_eq!(last.x + last.width, 200.);
     assert_eq!(item("port").children.len(), 1);
 }
+
+#[test]
+fn text_containers_give_the_words_every_style_that_draws_them() {
+    use exact_core_plan::{node_bindings, BindingKey};
+    use exact_kernel_style::StyleId;
+    for container in [r#"display="flex""#, r#"overflow-x="auto""#] {
+        for (style, id) in [
+            ("-exact-allows-tightening=true", StyleId::AllowsTightening),
+            (
+                r#"-exact-content-transition="numeric""#,
+                StyleId::ContentTransition,
+            ),
+        ] {
+            let source = format!("component App:\n  view:\n    column:\n      text \"12\" width=80 height=40 {container} {style}\n");
+            let plan = native(&source, "ios");
+            let has =
+                |node| node_bindings(&plan, &plan.node(NodesId(node))).any(|b| b.is_style(id));
+            assert_eq!([has(1), has(2)], [false, true], "{container} {style}");
+        }
+    }
+}
+
+/// The line shrinks to the scrollport, as in a browser. A flex item keeps the width of its words.
+#[test]
+fn text_containers_shrink_a_line_to_the_scrollport() {
+    for (style, width) in [
+        (r#"overflow-x="auto" text-fit="shrink 50%""#, 80.),
+        (r#"overflow-x="auto" text-fit="none""#, 144.),
+        (r#"display="flex" text-fit="shrink 50%""#, 144.),
+    ] {
+        let source = format!("component App:\n  view:\n    column:\n      text \"abcdefghijklmno\" testId=\"fit\" width=80 height=40 white-space=\"nowrap\" {style}\n");
+        let (snapshot, scene) =
+            crate::exact_runner::first_scene(native(&source, "macos"), 320., 480.);
+        let outer = scene
+            .item(snapshot.find_by_test_id("fit").unwrap())
+            .unwrap();
+        let words = scene.item(outer.children[0]).unwrap().node;
+        assert_eq!(words.width, width, "{style}");
+    }
+}

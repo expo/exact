@@ -1380,7 +1380,7 @@ impl Lowerer<'_> {
         }
         let child = container
             .and_then(|c| c.words)
-            .map(|w| self.word_node(id, arm, w, attrs, *span, *instance));
+            .map(|w| self.word_node(id, arm, w, attrs, *span, *instance, &competing));
         if let Some(sites) = &mut self.sites {
             for (row, choice) in row_choices {
                 let owner = child
