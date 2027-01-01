@@ -5,7 +5,7 @@
 //! `List<T>` tables, Step 5a services (`timers`, `life`, `secrets` + hardware keys, `files` +
 //! `blocking` + `watch`, `background`), Step 5b networking (`http_stream`, `http_upload`,
 //! `http_transfer`, `websocket`, `tcp_udp`), and Step 5c services (`packages`, `platform`,
-//! `streams`, `refresh`). Leaves the verified release APK in `target/phone-check/android/` and
+//! `streams`, `refresh`). By default, leaves the APK in `target/phone-check/android/` and
 //! verifies all 20 `PHONE <check> OK:` lines on a freshly created and deleted arm64-v8a Android
 //! emulator.
 
@@ -945,31 +945,16 @@ val exactApp = exactExport(
 "#;
 
 #[test]
-#[ignore = "builds standalone release Kotlin Android APK (dev.exact.appcode) in target/phone-check/android and verifies all 20 checks on a fresh emulator"]
+#[ignore = "builds standalone release Kotlin Android APK (dev.exact.appcode) and verifies all 20 checks on a fresh emulator"]
 fn kotlin_standalone_release_phone_check_on_android_emulator() {
     let root = repo_root();
-    let status = Command::new("cargo")
-        .args([
-            "build",
-            "--offline",
-            "--manifest-path",
-            root.join("Cargo.toml").to_str().unwrap(),
-            "--profile",
-            "host-dev",
-            "--bins",
-            "-p",
-            "exact-android-tool",
-            "-p",
-            "contract",
-            "-p",
-            "exact-core-link",
-            "-p",
-            "exact-js-ts-build",
-        ])
-        .status()
-        .expect("build exact-android-tool");
-    assert!(status.success(), "building exact-android-tool failed");
-    let tool_bin = root.join("target/host-dev/exact-android-tool");
+    let tools = kotlin_emulator::build_host_tools(&[
+        "exact-android-tool",
+        "contract",
+        "exact-core-link",
+        "exact-js-ts-build",
+    ]);
+    let tool_bin = tools.join("exact-android-tool");
 
     let dir = tempfile::tempdir().unwrap();
     let app_dir = dir.path().join("phone-check-kotlin");
@@ -1030,13 +1015,15 @@ fn kotlin_standalone_release_phone_check_on_android_emulator() {
         }
     }
     fs::copy(
-        root.join("target/host-dev/exact-ts-build"),
+        tools.join("exact-ts-build"),
         ts_tools_dir.join("bin/exact-ts-build"),
     )
     .expect("stage exact-ts-build");
 
-    // 2. Build & verify release APK directly into target/phone-check/android/PhoneCheckKotlin.apk.
-    let out_dir = root.join("target/phone-check/android");
+    let out_dir = std::env::var_os("EXACT_HOURLY_PRODUCTS")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target"))
+        .join("phone-check/android");
     fs::create_dir_all(&out_dir).unwrap();
     let out_apk = out_dir.join("PhoneCheckKotlin.apk");
     let extra_gradle = find_cached_gradle_bin();

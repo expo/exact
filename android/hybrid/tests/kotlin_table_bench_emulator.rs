@@ -184,21 +184,7 @@ fn kotlin_4096_row_table_bench_on_android_art_emulator() {
     eprintln!("UPTIME: {uptime}");
 
     let root = repo_root();
-    let status = Command::new("cargo")
-        .args([
-            "build",
-            "--offline",
-            "--manifest-path",
-            root.join("Cargo.toml").to_str().unwrap(),
-            "--profile",
-            "host-dev",
-            "--bins",
-            "-p",
-            "exact-android-tool",
-        ])
-        .status()
-        .expect("build exact-android-tool");
-    assert!(status.success(), "building exact-android-tool failed");
+    kotlin_emulator::build_host_tools(&["exact-android-tool"]);
 
     let dir = tempfile::tempdir().unwrap();
     let app_dir = dir.path().join("art-bench-app");

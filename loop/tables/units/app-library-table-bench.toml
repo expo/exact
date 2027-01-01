@@ -8,6 +8,16 @@ daily = true
 platform = "macos"
 package = "exact-library-build"
 paths = ["app-library"]
-requires = ["xcrun --find swiftc", 'test -x "$EXACT_JAVA_HOME/bin/javac"', 'test -x "$EXACT_KOTLIN_HOME/bin/kotlinc"']
+requires = [
+    "xcrun --find swiftc",
+    'test -x "$EXACT_JAVA_HOME/bin/java"',
+    'test -x "$EXACT_JAVA_HOME/bin/javac"',
+    'test -x "$EXACT_JAVA_HOME/bin/jar"',
+    'test -x "$EXACT_KOTLIN_HOME/bin/kotlinc"',
+    'test -x "$EXACT_KOTLIN_HOME/bin/kotlinc-js"',
+    'test -f "$EXACT_KOTLIN_HOME/lib/kotlin-compiler.jar"',
+    'test -f "$EXACT_KOTLIN_HOME/lib/kotlin-stdlib.jar"',
+    'test -f "$EXACT_KOTLIN_HOME/lib/kotlin-stdlib-wasm-js.klib"',
+]
 
 reason = "Compare direct and dispatched sums over 4,096 rows in each language."

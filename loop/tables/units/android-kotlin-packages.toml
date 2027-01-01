@@ -11,7 +11,15 @@ package = "exact-android"
 paths = ["android/hybrid", "android/tool", "app-library", "cli", "services", "modules/packages/background", "tools/browser/cargo.rs"]
 requires = [
     'command -v gradle || ls "$HOME"/.gradle/wrapper/dists/*/*/*/bin/gradle >/dev/null 2>&1',
-    "command -v adb", "command -v java", 'test -x "$EXACT_JAVA_HOME/bin/javac"', 'test -x "$EXACT_KOTLIN_HOME/bin/kotlinc"',
+    "command -v adb", "command -v java",
+    'test -x "$EXACT_JAVA_HOME/bin/java"',
+    'test -x "$EXACT_JAVA_HOME/bin/javac"',
+    'test -x "$EXACT_JAVA_HOME/bin/jar"',
+    'test -x "$EXACT_KOTLIN_HOME/bin/kotlinc"',
+    'test -x "$EXACT_KOTLIN_HOME/bin/kotlinc-js"',
+    'test -f "$EXACT_KOTLIN_HOME/lib/kotlin-compiler.jar"',
+    'test -f "$EXACT_KOTLIN_HOME/lib/kotlin-stdlib.jar"',
+    'test -f "$EXACT_KOTLIN_HOME/lib/kotlin-stdlib-wasm-js.klib"',
 ]
 
 reason = "Run six release APKs with Android packages and overlapping services."

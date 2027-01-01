@@ -11,6 +11,21 @@ pub(super) fn repo_root() -> PathBuf {
         .expect("canonical repo root")
 }
 
+pub(super) fn build_host_tools(packages: &[&str]) -> PathBuf {
+    let status = Command::new("cargo")
+        .args(["build", "--offline", "--manifest-path"])
+        .arg(repo_root().join("Cargo.toml"))
+        .args(["--profile", "host-dev", "--bins"])
+        .args(packages.iter().flat_map(|package| ["-p", *package]))
+        .status()
+        .expect("cargo build host-dev tools");
+    assert!(status.success(), "building host-dev tools failed");
+    std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| repo_root().join("target"))
+        .join("host-dev")
+}
+
 fn sdk_root() -> PathBuf {
     for var in ["ANDROID_HOME", "ANDROID_SDK_ROOT"] {
         if let Ok(val) = std::env::var(var) {

@@ -2,7 +2,7 @@ check = "cargo test -p exact-apple-tool --test app_code_combine -- --ignored --n
 hourly_seconds = 2840.0
 
 builds = "Build release apps for a fresh iOS simulator."
-exclusive = ["simulator", "cache:apple-session"]
+exclusive = ["build-directory", "simulator", "cache:apple-session"]
 prebuilt = ["cache:apple-simulator"]
 simulator_slots = 1
 
