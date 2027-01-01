@@ -64,7 +64,7 @@ async function readerSite(client_shell,answer,run,{presentation='""',runs=true,c
     server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:async req=>{
       const {pathname}=new URL(req.url),{found}=await serve(pathname);
       if(!found)return new Response('',{status:404});
-      const headers={'Content-Type':found.policy?'text/html; charset=utf-8':pathname.endsWith('.wasm')?'application/wasm':'text/javascript','Cache-Control':'no-store'};
+      const headers={'Content-Type':!pathname.includes('.')?'text/html; charset=utf-8':pathname.endsWith('.wasm')?'application/wasm':'text/javascript','Cache-Control':'no-store'};
       if(found.policy)headers['Content-Security-Policy']=runs?found.policy:found.policy.replaceAll("'wasm-unsafe-eval'",'');
       // A browser keeps this refusal, so only a request that passes its cache gets another answer.
       if(pathname.endsWith('.wasm')&&!answer(asked.push(pathname)))return new Response('missing',{status:404,headers:{...headers,'Cache-Control':'max-age=31536000'}});
@@ -278,5 +278,77 @@ component Note:
     await page.setViewportSize({width:1000,height:700});
     await reads('preview','first');
     await quiet(1);
+  },{contract});
+},30000);
+
+// The list of a hand-written split below a page and a sheet. An even count takes its column away.
+const below=split=>`routes nav:
+  home "/"
+    about "/about"
+      note "/about/note"
+component App:
+  state draft = ""
+  state count = 0
+  action bump:
+    draft = "**first**"
+    count = count + 1
+  view:
+    main navigationKey=\`\${top(nav).id}\`:
+      for visit in stack(nav) key=visit.id:
+        if visit.name == "home":
+          column navigationKey=\`\${visit.id}\` navigationSplit=${split}:
+            text draft markup="markdown" testId="preview"
+        if visit.name == "about":
+          column navigationKey=\`\${visit.id}\`:
+            text "About"
+        if visit.name == "note":
+          column navigationKey=\`\${visit.id}\` navigationPresentation="modal":
+            button "Count" press=bump
+`;
+// Two tabs whose pages are inert by their own attribute.
+const tabs=(split='')=>`routes nav:
+  tab home "/"${split}
+  tab other "/other"
+component App:
+  state draft = ""
+  state count = 0
+  action bump:
+    draft = "**first**"
+    count = count + 1
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main navigationKey=\`\${top(nav).id}\`:
+      button "Count" press=bump
+      button "Home" press=pick("home")
+      button "Other" press=pick("other")
+      for tab in nav.tabs key=tab.name:
+        for visit in tab.stack key=visit.id:
+          column navigationKey=\`\${visit.id}\` inert=true:
+            if visit.name == "home":
+              text draft markup="markdown" testId="preview"
+`;
+const press=name=>page=>page.getByRole('button',{name,exact:true}).click();
+const width=width=>page=>page.setViewportSize({width,height:700});
+for(const [name,path,contract,cover,show] of [
+  ['the window grows','/about/note',below(320),width(500),width(1000)],
+  ['its list gets a width','/about/note',below('(count % 2 == 1 ? "320" : "0")'),press('Count'),press('Count')],
+  ['its tab is selected','/',tabs(),press('Other'),press('Home')],
+  ['its tab with a split is selected','/',tabs(' split width=280 minWidth=600:\n    detail "/detail"'),press('Other'),press('Home')],
+])test('an inert page that could not ask while it was covered asks when '+name,async()=>{
+  for(const shell of [false,true])await readerSite(shell,n=>n>1,async({page,refused,quiet,url,reads})=>{
+    await width(1000)(page);
+    await page.goto(url(path));
+    await press('Count')(page);
+    await refused(1);
+    await cover(page);
+    const preview=page.getByTestId('preview');
+    await until(()=>preview.evaluate(node=>!node.checkVisibility({visibilityProperty:true})),'the covered page');
+    await page.clock.runFor(60000);
+    await quiet(1);
+    await reads('preview','**first**');
+    await show(page);
+    await reads('preview','first');
+    await quiet(2);
   },{contract});
 },30000);
