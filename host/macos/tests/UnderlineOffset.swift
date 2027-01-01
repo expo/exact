@@ -61,6 +61,11 @@
                   && abs(CGFloat(green.count) - 2 * width) <= 2, "RTL span")
             }
           }
+          if words.count > 12 && baseline < 100 && distance == 4 {
+            let end = (0..<width).last { data[4 * (width * (baseline + 9) + $0) + 1] > 100 }
+            let word = ("H H H H H" as NSString).size(withAttributes: [.font: font]).width
+            precondition(abs(CGFloat(end!) - 2 * word) <= 2, "wrap space at \(end!)")
+          }
           let rows = ((baseline - 16)...(baseline + 18)).filter { y in
             (0..<width).contains { x in
               let i = 4 * (width * y + x)
@@ -78,6 +83,69 @@
     scene.raw = row
     defer { scene.raw = nil }
     let width = 2 * Int(label.bounds.width)
+    let short = SceneTextView(frame: NSRect(x: 0, y: 0, width: 150, height: 16))
+    host.addSubview(short)
+    defer { short.removeFromSuperview() }
+    short.appearance = NSAppearance(named: .aqua)
+    let space = CGColorSpace(name: CGColorSpace.sRGB)!
+    for ink in [TextLineInk(scene, 1), TextLineInk()] {
+      short.configure(
+        text: "Sale", font: .systemFont(ofSize: 13), lightInk: 255, darkInk: 255, hasInk: true,
+        alignment: .natural, decoration: 3, spacing: 0, lineHeight: nil, clamp: 0,
+        ellipsis: false, whitespace: 0, lineInk: ink)
+      short.updateLayer()
+      let ctx = fullBitmap(label.bounds, scale: 2, space: space)
+      ctx.translateBy(x: 0, y: CGFloat(ctx.height))
+      ctx.scaleBy(x: 2, y: -2)
+      short.layer!.render(in: ctx)
+      let bits = ctx.data!.assumingMemoryBound(to: UInt8.self)
+      let below = (32 * width..<44 * width).filter { bits[4 * $0 + 1] > 100 }
+      precondition((below.count > 20) == (ink != TextLineInk()), "short caption \(below.count)")
+    }
+
+    func greenColumns(_ image: Data) -> IndexSet {
+      var columns = IndexSet()
+      for i in 0..<(image.count / 4) where image[4 * i + 1] > 100 {
+        columns.insert(i % width)
+      }
+      return columns
+    }
+
+    let pill = NSMutableAttributedString(
+      string: "H\u{fffc}H",
+      attributes: [
+        .font: font, .foregroundColor: NSColor.black, .underlineStyle: 1,
+      ])
+    var attributes = pill.attributes(at: 0, effectiveRange: nil)
+    TextLineInk(scene, 1).mark(&attributes, dark: false)
+    pill.setAttributes(attributes, range: NSRange(0..<3))
+    pill.addAttribute(.attachment, value: NSTextAttachment(), range: NSRange(1..<2))
+    let context = fullBitmap(label.bounds, scale: 2, space: space)
+    context.scaleBy(x: 2, y: 2)
+    context.textPosition = CGPoint(x: 0, y: 50)
+    drawUnderlines(CTLineCreateWithAttributedString(pill), context)
+    let pixelsAroundPill = Data(bytes: context.data!, count: context.bytesPerRow * context.height)
+    precondition(greenColumns(pixelsAroundPill).rangeView.count == 2, "underlined attachment")
+
+    reader.textContainer!.lineFragmentPadding = 0
+    for alignment in [NSTextAlignment.center, .right, .left] {
+      let cut = alignment == .left
+      label.configure(
+        text: cut ? "H pppppppppppp HH" : "H H", font: font, lightInk: 255, darkInk: 255,
+        hasInk: true, alignment: alignment, decoration: 3, spacing: 0, lineHeight: 48, clamp: 1,
+        ellipsis: true, whitespace: 0, lineInk: TextLineInk(scene, 1))
+      reader.textContainer!.maximumNumberOfLines = 1
+      reader.textContainer!.lineBreakMode = .byTruncatingTail
+      reader.textStorage!.setAttributedString(label.readerText(label.label!))
+      if let layout = reader.textLayoutManager { layout.ensureLayout(for: layout.documentRange) }
+      let green = greenColumns(pixels(reader, scale: 2, space: space, direct: true))
+      if cut {
+        precondition(green.rangeView.count == 6, "reader tail \(green.rangeView)")
+      } else {
+        let start = alignment == .center ? 98 : 197
+        precondition(abs(green.first! - start) <= 1 && abs(green.count - 103) <= 1)
+      }
+    }
     for middle in [false, true] {
       label.configure(
         text: "H pppppppppppp HH", font: font, lightInk: 255, darkInk: 255, hasInk: true,

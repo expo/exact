@@ -1,5 +1,8 @@
 #if canImport(UIKit)
   import UIKit
+  // TextKit invalidates its own canvas. The underline belongs to the containing view.
+  @MainActor func redrawUnderline(_ reader: SelectableParagraph) { reader.setNeedsDisplay() }
+
   extension SelectableParagraph {
     override func draw(_ rect: CGRect) {
       defer { super.draw(rect) }
@@ -36,10 +39,9 @@
     if frame.maxY + origin.y < dirtyRect.minY { return true }
     for line in fragment.textLineFragments {
       let text = line.attributedString.attributedSubstring(from: line.characterRange)
-      let box = line.typographicBounds
-      ctx.textPosition = CGPoint(
-        x: frame.minX + box.minX, y: -(frame.minY + box.minY + line.glyphOrigin.y))
-      drawUnderlines(CTLineCreateWithAttributedString(text), ctx)
+      let box = line.typographicBounds.offsetBy(dx: frame.minX, dy: frame.minY)
+      let mode = layout.textContainer?.lineBreakMode ?? .byWordWrapping
+      readerUnderline(text, box, box.minY + line.glyphOrigin.y, mode, ctx)
     }
     return true
   }

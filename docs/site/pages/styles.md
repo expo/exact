@@ -1088,7 +1088,7 @@ component Terms:
 
 The offset is the distance from the baseline of the letters to the top of the line. `auto`, the default, leaves the line where the font puts it. An inner `text` inherits the offset for an underline of its own, and a strike does not move. The web, iOS, macOS and Android draw the offset on each line when text wraps. `exact check` refuses it on Linux and Windows. Omit it there, and the line stays where the font puts it.
 
-Give the line room below the letters with `line-height`, as in the example. On iOS a native button keeps the font’s placement for an underline it gets from a surrounding element. For a custom distance on the caption, put the decoration and offset on the button itself and omit `buttonStyle` and `appearance="auto"`.
+Give the line room below the letters with `line-height`, as in the example. On iOS a native button keeps the font’s placement for an underline it gets from a surrounding element. On macOS a native push button omits that underline. For a custom distance on either host, put the decoration and offset on the button itself and omit `buttonStyle` and `appearance="auto"`.
 
 On iOS, macOS and Android each run of letters has one underline. Where an inner `text` has an underline of its own inside an underlined `text`, these hosts draw the inner one. The web draws both. On the three native hosts, `exact check` refuses an offset that reads `env()`.
 

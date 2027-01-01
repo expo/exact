@@ -106,7 +106,7 @@ func readMarkdownRuns(
   return true
 }
 
-class SelectableParagraph: UITextView {}
+struct ExactSceneText { var selectable: UInt32 = 1 }
 
 @main struct LineInkProbe {
   @MainActor static func main() {
@@ -228,11 +228,7 @@ class SelectableParagraph: UITextView {}
     scene.lines[8] = (adaptive, red)
     scene.styles[8] = ExactSceneTextStyle(size: 30, decoration: 1)
     scene.nodesMap[8] = ExactSceneNode(node: 8)
-    let reader = SelectableParagraph(usingTextLayoutManager: true)
-    reader.frame = sample.bounds
-    reader.isEditable = false
-    reader.isSelectable = true
-    reader.backgroundColor = .clear
+    let reader = SelectableParagraph(frame: sample.bounds, textContainer: nil)
 
     func offsetPixels(selectable: Bool = false, night: Bool = false)
       -> (letters: [Range<Int>], tops: [Int], columns: IndexSet)
@@ -247,7 +243,8 @@ class SelectableParagraph: UITextView {}
       if selectable {
         let layout = reader.textLayoutManager!
         layout.ensureLayout(for: layout.documentRange)
-        reader.draw(reader.bounds)
+        reader.layoutIfNeeded()
+        reader.layer.render(in: ctx)
       } else {
         sample.drawText(in: sample.bounds)
       }
@@ -267,8 +264,8 @@ class SelectableParagraph: UITextView {}
       return (ink.rangeView.filter { $0.count > 10 }, rows.rangeView.map(\.lowerBound), columns)
     }
 
-    var zero: Int?
-    for words in ["H H H", "H H H H H H H H", "inner", "reader", "שלום"] {
+    let wrapped = "H H H H H H H H"
+    for words in ["H H H", wrapped, "inner", "reader", "שלום"] {
       for distance: Float in [0, 4, 3, -3] {
         scene.offsets[8] = distance
         host.applyTypography(
@@ -279,15 +276,10 @@ class SelectableParagraph: UITextView {}
             [.font: sample.font!, .foregroundColor: UIColor.black], range: NSRange(0..<2))
           sample.attributedText = part
         }
-        if words == "reader" { reader.attributedText = sample.attributedText }
+        if words == "reader" { reader.display(sample.attributedText!) }
         let (letters, tops, _) = offsetPixels(selectable: words == "reader")
-        if words == "reader" {
-          if distance == 0 { zero = tops.first }
-          precondition(tops == [zero! + Int(distance)], "reader \(distance) at \(tops)")
-          continue
-        }
         precondition(
-          letters.count == (words.count > 5 ? 2 : 1) && tops.count == letters.count,
+          letters.count == (words == wrapped ? 2 : 1) && tops.count == letters.count,
           "\(words) at \(distance), letters \(letters), underline \(tops)")
         for (row, top) in zip(letters, tops) {
           precondition(
@@ -297,6 +289,29 @@ class SelectableParagraph: UITextView {}
       }
     }
     scene.offsets[8] = 4
+    for alignment in [NSTextAlignment.center, .right, .left] {
+      let cut = alignment == .left
+      let words = cut ? "H pppppppppppp HH" : "H H"
+      sample.textAlignment = alignment
+      scene.styles[8] = ExactSceneTextStyle(
+        size: 30, decoration: 1, clamp: 1, overflow: 1)
+      host.applyTypography(sample, 8, text: words)
+      reader.textContainer.maximumNumberOfLines = 1
+      reader.textContainer.lineBreakMode = .byTruncatingTail
+      reader.display(sample.attributedText!)
+      let green = offsetPixels(selectable: true).columns
+      if cut {
+        // TextKit replaces all but the first four descenders with an ellipsis.
+        precondition(
+          green.rangeView.count == 5 && abs(green.last! - 126) <= 1,
+          "reader tail \(green.rangeView)")
+      } else {
+        let start = alignment == .center ? 44 : 88
+        precondition(abs(green.first! - start) <= 1 && abs(green.count - 52) <= 1)
+      }
+    }
+    sample.textAlignment = .natural
+    scene.styles[8] = ExactSceneTextStyle(size: 30, decoration: 1)
     for words in ["שלום עולם", "H שלום H"] {
       host.applyTypography(sample, 8, text: words)
       let columns = offsetPixels().columns
@@ -332,7 +347,7 @@ class SelectableParagraph: UITextView {}
     let attrs = selected.attributes(at: 0, effectiveRange: nil)
     precondition(
       attrs[.underlineStyle] == nil && attrs[.strikethroughStyle] != nil, "duplicate underline")
-    reader.attributedText = selected
+    reader.display(selected)
     precondition(offsetPixels(selectable: true).tops.count == 1)
     scene.offsets[2] = nil
 
@@ -355,16 +370,15 @@ class SelectableParagraph: UITextView {}
         precondition(!offsetPixels(selectable: true, night: true).columns.isEmpty, "dark reader")
       }
     }
-    let sale = TypographyLabel(frame: CGRect(x: 0, y: 0, width: 100, height: 20))
+    let sale = PlainTypographyLabel(frame: CGRect(x: 0, y: 0, width: 100, height: 20))
     sale.font = .systemFont(ofSize: 17)
     sale.textColor = .black
     scene.lines[9] = (adaptive, red)
     scene.nodesMap[9] = ExactSceneNode(node: 9)
     scene.styles[9] = ExactSceneTextStyle(size: 17, decoration: 1)
-    for offset: Float in [4, 0] {
+    for offset: Float in [0, 4, 0] {
       scene.offsets[9] = offset
       host.applyTypography(sale, 9, text: "Sale")
-      sale.setNeedsLayout()
       sale.layoutIfNeeded()
       let ctx = CGContext(
         data: nil, width: 300, height: 90, bitsPerComponent: 8, bytesPerRow: 1200,

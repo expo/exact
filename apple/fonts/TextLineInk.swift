@@ -12,7 +12,7 @@ struct TextLineInk: Hashable {
   private var underline: Pair?
   private var through: Pair?
   fileprivate var outline: Pair?
-  private var metrics = DecorationMetrics()
+  private(set) var metrics = DecorationMetrics()
   fileprivate var width: Float { strokeWidth(metrics) }
 
   init() {}

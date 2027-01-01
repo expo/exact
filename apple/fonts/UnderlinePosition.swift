@@ -36,9 +36,17 @@ func drawUnderlines(_ line: CTLine, _ ctx: CGContext) {
   ctx.saveGState()
   defer { ctx.restoreGState() }
   ctx.translateBy(x: origin.x, y: origin.y)
-  for run in CTLineGetGlyphRuns(line) as! [CTRun] {
+  let runs = CTLineGetGlyphRuns(line) as! [CTRun]
+  let space = CTLineGetTrailingWhitespaceWidth(line)
+  if space > 0, let first = runs.first {
+    let width = CTLineGetTypographicBounds(line, nil, nil, nil) - space
+    let rtl = CTRunGetStatus(first).contains(.rightToLeft)
+    clipUnderline(ctx, CGRect(x: rtl ? space : 0, y: 0, width: max(0, width), height: 0))
+  }
+  for run in runs {
     let attrs = CTRunGetAttributes(run) as NSDictionary
-    guard let offset = attrs[underlineDistance] as? CGFloat,
+    guard attrs[NSAttributedString.Key.attachment] == nil,
+      let offset = attrs[underlineDistance] as? CGFloat,
       let face = attrs[kCTFontAttributeName],
       let value = attrs[NSAttributedString.Key.underlineColor] ?? attrs[
         NSAttributedString.Key.foregroundColor] ?? attrs[kCTForegroundColorAttributeName]
@@ -109,7 +117,8 @@ private final class OffsetLayout: NSLayoutManager {
     font: LineFont, textMatrix: CGAffineTransform, attributes: [NSAttributedString.Key: Any],
     in ctx: CGContext
   ) {
-    if count > 0, let offset = attributes[underlineDistance] as? CGFloat,
+    if count > 0, attributes[.attachment] == nil,
+      let offset = attributes[underlineDistance] as? CGFloat,
       let ink = (attributes[.underlineColor] ?? attributes[.foregroundColor]) as? LineColor
     {
       let baseline = positions[0].y
@@ -141,6 +150,26 @@ private func hasOffset(_ source: NSAttributedString) -> Bool {
   return found
 }
 
+// Keep only the ink beyond the label. A large offset needs no bitmap
+// for the space between the letters and the underline.
+private func includeEdge(
+  _ strips: inout [CGRect], _ clip: CGRect, _ low: CGFloat, _ high: CGFloat, margin: CGFloat = 0
+) {
+  guard low < clip.minY || high > clip.maxY else { return }
+  let start = floor(low) - margin
+  let end = ceil(high) + margin
+  let from = low < clip.minY ? start : max(clip.maxY, start)
+  let to = low < clip.minY ? min(clip.minY, end) : end
+  var edge = CGRect(x: clip.minX, y: from, width: clip.width, height: to - from)
+  guard !edge.isEmpty else { return }
+  strips.removeAll { other in
+    guard other.intersects(edge) else { return false }
+    edge = edge.union(other)
+    return true
+  }
+  strips.append(edge)
+}
+
 #if canImport(UIKit)
   // Markdown supplies decoration bits on each span, after the paragraph's own attributes.
   @MainActor func positionMarkdown(
@@ -160,8 +189,6 @@ private func hasOffset(_ source: NSAttributedString) -> Bool {
 
   func labelLayout(_: SelectionLayout.Type) -> NSLayoutManager { OffsetLayout() }
 
-  // An underline can fall outside a label even when all its letters fit. Keep the
-  // strip as thin as the ink, including when a large distance separates the two.
   @MainActor func underlineEdges(_ label: PlainTypographyLabel, _ strips: [CGRect]) -> [CGRect] {
     guard let text = label.attributedText, hasOffset(text), !label.textContentBounds.isEmpty else {
       return strips
@@ -182,16 +209,7 @@ private func hasOffset(_ source: NSAttributedString) -> Bool {
         else { return }
         let top = base + distance
         let bottom = top + max(1, CTFontGetUnderlineThickness(font))
-        guard bottom > bounds.maxY || top < bounds.minY else { return }
-        let y = top < bounds.minY ? floor(top) - 1 : max(bounds.maxY, floor(top) - 1)
-        let end = top < bounds.minY ? min(bounds.minY, ceil(bottom) + 1) : ceil(bottom) + 1
-        var edge = CGRect(x: bounds.minX, y: y, width: bounds.width, height: end - y)
-        result.removeAll { other in
-          guard other.intersects(edge) else { return false }
-          edge = edge.union(other)
-          return true
-        }
-        result.append(edge)
+        includeEdge(&result, bounds, top, bottom, margin: 1)
       }
     }
     return result
@@ -220,6 +238,53 @@ private func hasOffset(_ source: NSAttributedString) -> Bool {
     return true
   }
 #else
+  private final class UnderlineEdge: CALayer {
+    override func action(forKey event: String) -> CAAction? { nil }
+  }
+
+  @MainActor func clearUnderlineEdges(_ view: SceneTextView) {
+    for case let edge as UnderlineEdge in view.layer?.sublayers ?? [] {
+      edge.removeFromSuperlayer()
+    }
+  }
+
+  // A cached row image covers only the label. Keep any overhanging ink with the view.
+  @MainActor func needsUnderlineEdges(_ view: SceneTextView, _ label: MacLabel) -> Bool {
+    clearUnderlineEdges(view)
+    if label.runs.joined != nil { return hasOffset(view.readerText(label)) }
+    return label.decoration & 1 != 0 && label.lineInk.metrics.distance != nil
+  }
+
+  @MainActor func drawWithUnderlineEdges(
+    _ view: SceneTextView, _ line: CTLine, _ baseline: CGFloat, _ ctx: CGContext,
+    _ scale: CGFloat, _ space: CGColorSpace, _ draw: (CGContext) -> Void
+  ) {
+    draw(ctx)
+    let clip = ctx.boundingBoxOfClipPath
+    var strips = [CGRect]()
+    for run in CTLineGetGlyphRuns(line) as! [CTRun] {
+      let attrs = CTRunGetAttributes(run) as NSDictionary
+      guard let offset = attrs[underlineDistance] as? CGFloat,
+        let face = attrs[kCTFontAttributeName]
+      else { continue }
+      let top = baseline - offset
+      let bottom = top - max(1, CTFontGetUnderlineThickness(face as! CTFont))
+      includeEdge(&strips, clip, bottom, top)
+    }
+    for rect in strips {
+      let edge = UnderlineEdge()
+      edge.frame = CGRect(
+        x: rect.minX, y: view.bitmapHeight - rect.maxY, width: rect.width, height: rect.height)
+      edge.contentsScale = scale
+      edge.contents = macDrawBitmap(rect.size, scale, space) { extra in
+        extra.translateBy(x: -rect.minX, y: -rect.minY)
+        extra.textMatrix = .identity
+        draw(extra)
+      }
+      view.layer?.addSublayer(edge)
+    }
+  }
+
   @MainActor func drawOffsetTail(
     _ text: NSAttributedString, _ baseline: CGFloat, _ rect: CGRect, _ ctx: CGContext
   ) -> Bool {
@@ -256,6 +321,30 @@ private func clipUnderline(_ ctx: CGContext, _ used: CGRect) {
   ctx.clip(to: CGRect(x: used.minX, y: clip.minY, width: used.width, height: clip.height))
 }
 
+// TextKit reports the width of the displayed line, but its range can include
+// the characters replaced by an ellipsis. They must not cut gaps in the line.
+func readerUnderline(
+  _ text: NSAttributedString, _ box: CGRect, _ baseline: CGFloat, _ mode: NSLineBreakMode,
+  _ ctx: CGContext
+) {
+  guard hasOffset(text), box.width > 0 else { return }
+  var line = CTLineCreateWithAttributedString(text)
+  if mode == .byTruncatingTail || mode == .byTruncatingMiddle,
+    CTLineGetTypographicBounds(line, nil, nil, nil) > box.width + 0.5
+  {
+    let attrs = text.attributes(at: 0, effectiveRange: nil)
+    let token = CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: attrs))
+    let cut: CTLineTruncationType = mode == .byTruncatingMiddle ? .middle : .end
+    guard let visible = CTLineCreateTruncatedLine(line, box.width + 0.5, cut, token) else { return }
+    line = visible
+  }
+  ctx.saveGState()
+  defer { ctx.restoreGState() }
+  clipUnderline(ctx, box)
+  ctx.textPosition = CGPoint(x: box.minX, y: -baseline)
+  drawUnderlines(line, ctx)
+}
+
 @MainActor func drawOffsetLines(
   _ layout: NSLayoutManager, _ glyphs: NSRange, _ origin: CGPoint, _ ctx: CGContext
 ) {
@@ -264,15 +353,11 @@ private func clipUnderline(_ ctx: CGContext, _ used: CGRect) {
   defer { ctx.restoreGState() }
   ctx.translateBy(x: origin.x, y: origin.y)
   ctx.scaleBy(x: 1, y: -1)
-  layout.enumerateLineFragments(forGlyphRange: glyphs) { box, used, _, row, _ in
+  layout.enumerateLineFragments(forGlyphRange: glyphs) { box, used, container, row, _ in
     guard row.length > 0 else { return }
     let range = layout.characterRange(forGlyphRange: row, actualGlyphRange: nil)
     let text = storage.attributedSubstring(from: range)
-    ctx.saveGState()
-    defer { ctx.restoreGState() }
-    clipUnderline(ctx, used)
     let baseline = box.minY + layout.location(forGlyphAt: row.location).y
-    ctx.textPosition = CGPoint(x: used.minX, y: -baseline)
-    drawUnderlines(CTLineCreateWithAttributedString(text), ctx)
+    readerUnderline(text, used, baseline, container.lineBreakMode, ctx)
   }
 }
