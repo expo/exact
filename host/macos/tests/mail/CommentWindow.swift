@@ -28,6 +28,27 @@ extension ExactMacAppDelegate {
     precondition(font(11) == base && font(17) == base)
     paintMacField(area, area)
     precondition(paragraph === layout.textLayoutFragment(for: origin))
+    func chips() -> [CALayer] {
+      window.display()
+      return (area.layer?.sublayers ?? []).flatMap { $0.sublayers ?? [] }
+        .filter { $0.backgroundColor == packedNSColor(0xffdd_88ff).cgColor }
+    }
+    let wide = chips().map(\.cornerRadius)
+    let container = area.textContainer!
+    let size = container.size
+    container.widthTracksTextView = false
+    container.size.width = base.pointSize * 3
+    area.needsLayout = true
+    let wrapped = chips()
+    guard wide.count == 1, wide.first == 6, wrapped.count >= 2,
+      Set(wrapped.map { $0.frame.minY }).count == wrapped.count,
+      wrapped.allSatisfy({ $0.cornerRadius > 0 })
+    else { fatalError("rounded lines \(wide.count) then \(wrapped.map { $0.frame })") }
+    container.size = size
+    container.widthTracksTextView = true
+    area.needsLayout = true
+    precondition(chips().count == 1 && area.typingAttributes[.backgroundColor] == nil)
+    precondition(area.textStorage!.attribute(.backgroundColor, at: 11, effectiveRange: nil) == nil)
     for offset in [18, 14, 0] {
       guard font(11).fontName == "Exeter-Italic", font(14).fontName == "Exeter-BoldItalic",
         font(14).pointSize == base.pointSize
@@ -37,6 +58,7 @@ extension ExactMacAppDelegate {
       if offset == 18 { area.changeOnly = true }
       area.insertText("x", replacementRange: area.selectedRange())
       if offset == 18 {
+        precondition(chips().isEmpty)
         precondition(host.snapshot?.text(area.nodeId) == original && font(18) == base)
         area.changeOnly = false
         area.publishEdit()

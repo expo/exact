@@ -88,6 +88,10 @@ import UIKit
         checkLine(host)
         return
       }
+      area.text = "hi @lee"
+      checkPaint(area, 0..<0)
+      area.text = expected.text
+      checkPaint(area, expected.paint)
       let ink = firstInk(area)
       host.controlFace(UInt32(area.tag))
       if ink == nil || firstInk(area) !== ink { failures.append("repainted unchanged spans") }
@@ -458,11 +462,38 @@ import UIKit
     {
       failures.append("comment font")
     }
+    func chips() -> [CALayer] {
+      area.setNeedsLayout()
+      area.layoutIfNeeded()
+      let yellow = controlColour(0xffdd_88ff, 0xffdd_88ff).resolvedColor(with: area.traitCollection)
+      return (area.layer.sublayers ?? []).flatMap { $0.sublayers ?? [] }
+        .filter { $0.backgroundColor == yellow.cgColor }
+    }
+    let wide = chips().map(\.cornerRadius)
+    let container = area.textContainer
+    let size = container.size
+    container.widthTracksTextView = false
+    container.size.width = face(0)!.pointSize * 3
+    let wrapped = chips()
+    if wide.count != 1 || wide.first != 6
+      || Set(wrapped.map { $0.frame.minY }).count != wrapped.count || wrapped.count < 2
+      || wrapped.contains(where: { $0.cornerRadius <= 0 })
+    {
+      failures.append("rounded lines \(wide.count) then \(wrapped.map { $0.frame })")
+    }
+    container.size = size
+    container.widthTracksTextView = true
+    if chips().count != 1 || area.typingAttributes[.backgroundColor] != nil
+      || area.textStorage.attribute(.backgroundColor, at: 11, effectiveRange: nil) != nil
+    {
+      failures.append("background after reflow")
+    }
     area.selectedRange = NSRange(location: 0, length: 18)
     area.copy(nil)
     if UIPasteboard.general.string != source { failures.append("copied source") }
     area.selectedRange = NSRange(location: 18, length: 0)
     area.insertText("x")
+    if !chips().isEmpty { failures.append("stale chips after typing") }
     if face(18) != face(0) { failures.append("inherited comment font") }
     area.undoManager?.undo()
     if area.text != source || area.selectedRange.location != 18 { failures.append("undo") }

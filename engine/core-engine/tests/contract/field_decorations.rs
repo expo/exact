@@ -29,7 +29,7 @@ component App:
     {
         use exact_scene::FieldDecorations;
         links.columns = Some(&exact_core_plan::ColumnLink {
-            decoration: |_, _, name| (name == "mention").then_some([1, 2, 3, 0, 0]),
+            decoration: |_, _, name| (name == "mention").then_some([1, 2, 3, 0, 0, 0]),
             ..exact_core_plan::COLUMNS
         });
         for (mode, text, shown, start, end) in [
@@ -73,6 +73,12 @@ component App:
                 .row::<FieldDecorations>(field)
                 .map(|(_, wire)| wire.to_owned())
         };
+        let fresh = [0u32, 4, 1, 2, 3, 0, 0].map(u32::to_le_bytes).concat();
+        assert_eq!(
+            published("@sam", "0"),
+            Some(exact_scene::exgl::encode_base64(&fresh))
+        );
+        assert_eq!(published("@lee", "0"), Some(String::new()));
         assert_eq!(published("", "1"), Some(String::new()));
         let bytes = [4u32, 7, 1, 2, 3, 0, 0].map(u32::to_le_bytes).concat();
         assert_eq!(

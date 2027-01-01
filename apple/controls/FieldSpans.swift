@@ -1,18 +1,127 @@
 #if canImport(UIKit)
   import UIKit
   typealias FieldFace = UIFont
+  typealias FieldColour = UIColor
 #else
   import AppKit
   typealias FieldFace = NSFont
+  typealias FieldColour = NSColor
 #endif
 
-func fieldSpans(_ wire: String) -> [ExactSceneFieldSpan]? {
+func fieldSpans(_ wire: String, radius: (Int, CGFloat) -> Void = { _, _ in })
+  -> [ExactSceneFieldSpan]?
+{
   let width = MemoryLayout<ExactSceneFieldSpan>.stride
-  guard let data = Data(base64Encoded: wire), data.count.isMultiple(of: width) else { return nil }
+  guard let data = Data(base64Encoded: wire) else { return nil }
   return data.withUnsafeBytes { bytes in
-    stride(from: 0, to: bytes.count, by: width).map {
-      bytes.loadUnaligned(fromByteOffset: $0, as: ExactSceneFieldSpan.self)
+    var spans = [ExactSceneFieldSpan]()
+    spans.reserveCapacity(bytes.count / width)
+    var offset = 0
+    while offset < bytes.count {
+      guard offset + width <= bytes.count else { return nil }
+      let span = bytes.loadUnaligned(fromByteOffset: offset, as: ExactSceneFieldSpan.self)
+      offset += width
+      if span.flags & 32 != 0 {
+        guard offset + 4 <= bytes.count else { return nil }
+        let value = bytes.loadUnaligned(fromByteOffset: offset, as: Float.self)
+        guard value.isFinite && value >= 0 else { return nil }
+        radius(spans.count, CGFloat(value))
+        offset += 4
+      }
+      spans.append(span)
     }
+    return spans
+  }
+}
+
+/// A paint belongs to the matching Text row in one snapshot. Any character edit
+/// ends that match, including an edit that leaves all the offsets in bounds.
+@MainActor final class FieldPaint: NSObject {
+  private weak var layout: NSTextLayoutManager?
+  private(set) var spans: [ExactSceneFieldSpan] = []
+  private var fills: [(NSRange, CGFloat, FieldColour)] = []
+  private var background: CALayer?
+  private(set) var current = true
+
+  init(
+    _ decoded: [ExactSceneFieldSpan], _ radii: [Int: CGFloat],
+    _ storage: NSTextStorage, _ layout: NSTextLayoutManager,
+    _ colour: (UInt32, UInt32) -> FieldColour
+  ) {
+    var spans = decoded
+    self.layout = layout
+    super.init()
+    if !radii.isEmpty {
+      background = CALayer()
+      // Resolve all the backgrounds together so a later colour wins even across a rounded edge.
+      var covered = IndexSet()
+      for index in spans.indices.reversed() where spans[index].flags & 2 != 0 {
+        let span = spans[index]
+        spans[index].flags &= ~2
+        guard span.start < span.end, Int(span.end) <= storage.length else { continue }
+        let range = Int(span.start)..<Int(span.end)
+        let ink = colour(span.background_light, span.background_dark)
+        for part in IndexSet(integersIn: range).subtracting(covered).rangeView {
+          fills.append((NSRange(part), radii[index] ?? 0, ink))
+        }
+        covered.insert(integersIn: range)
+      }
+    }
+    self.spans = spans
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(edited), name: NSTextStorage.didProcessEditingNotification,
+      object: storage)
+  }
+
+  @objc private func edited(_ note: Notification) {
+    if (note.object as? NSTextStorage)?.editedMask.contains(.editedCharacters) == true {
+      clear()
+    }
+  }
+
+  func clear() {
+    guard current else { return }
+    current = false
+    background?.removeFromSuperlayer()
+    if let layout { layout.invalidateRenderingAttributes(for: layout.documentRange) }
+  }
+
+  func place(in layer: CALayer?, at origin: CGPoint) {
+    guard current, let background, let layer, let layout, let content = layout.textContentManager
+    else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+    if background.superlayer !== layer { layer.insertSublayer(background, at: 0) }
+    background.position = origin
+    let layers = background.sublayers ?? []
+    var count = 0
+    for (range, radius, colour) in fills {
+      guard let a = content.location(content.documentRange.location, offsetBy: range.location),
+        let b = content.location(a, offsetBy: range.length),
+        let text = NSTextRange(location: a, end: b)
+      else { continue }
+      var previous: CGRect?
+      layout.enumerateTextSegments(in: text, type: .standard, options: [.rangeNotRequired]) {
+        _, rect, _, _ in
+        // TextKit can report the final segment twice. A translucent fill must paint once.
+        guard !rect.isEmpty, previous != rect else { return true }
+        previous = rect
+        let chip: CALayer
+        if count < layers.count {
+          chip = layers[count]
+        } else {
+          chip = CALayer()
+          background.addSublayer(chip)
+        }
+        chip.frame = rect
+        chip.cornerRadius = min(radius, rect.width / 2, rect.height / 2)
+        chip.backgroundColor = colour.cgColor
+        count += 1
+        return true
+      }
+    }
+    for layer in layers.dropFirst(count) { layer.removeFromSuperlayer() }
   }
 }
 
