@@ -1,0 +1,265 @@
+use super::*;
+
+const SWIFT: &str = "modules/meter/ios/Meter.swift";
+
+/// An app with its own Swift view and `app.ts`. The view appends each caption that it shows to
+/// the returned file.
+fn fixture() -> (TempDir, PathBuf) {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    let shown = dir.join("shown.log");
+    fs::create_dir_all(dir.join("modules/meter/ios")).unwrap();
+    let write = |file: &str, text: &str| fs::write(dir.join(file), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.phone","name":"Phone Trial"},"start_url":"/sheet","packages":["local/meter"]}"#,
+    );
+    write(
+        "modules/meter/module.contract",
+        "module:\n  view meter-label:\n    prop caption: string\n",
+    );
+    let swift = r#"import ExactAppModules
+import UIKit
+final class MeterModule: ExactModule {
+  override class var views: [String: ExactNativeFactory] {
+    [Label.tag: Label.factory { _, events in Label(events: events) }]
+  }
+}
+private final class VisibleLabel: UILabel {
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    record()
+  }
+  func record() {
+    guard window != nil, let text, let log = fopen("OUTPUT", "a") else { return }
+    fputs(text + "\n", log)
+    fclose(log)
+  }
+}
+private final class Label: LocalMeter_MeterLabel {
+  let label = VisibleLabel()
+  override var view: UIView { label }
+  override func update(_ props: Props) {
+    label.text = props.caption
+    label.record()
+  }
+}
+"#;
+    write(SWIFT, &swift.replace("OUTPUT", shown.to_str().unwrap()));
+    write(
+        "app.contract",
+        r#"use meter-label from "local/meter"
+routes nav:
+  home "/" Home:
+    sheet "/sheet" modal Sheet
+component App:
+  view:
+    main width="100%" height="100%":
+      outlet
+component Home(visitId: string):
+  view:
+    text "Home"
+component Sheet(visitId: string):
+  resource word = words() as shape string
+  view:
+    meter-label(caption=`${word}: label`, height=48)
+"#,
+    );
+    write("app.ts", "export const words = (): string => \"first\";\n");
+    (app, shown)
+}
+
+fn edit(dir: &Path, file: &str, from: &str, to: &str) {
+    let text = fs::read_to_string(dir.join(file)).unwrap();
+    assert!(text.contains(from), "{file}: {from}");
+    fs::write(dir.join(file), text.replace(from, to)).unwrap();
+}
+
+fn request(dir: &Path, more: &str) -> Request {
+    let line = format!(
+        "dev ios --phone --device probe --sign-identity cert --provisioning-profile profile {more}"
+    );
+    let args: Vec<_> = line.split_whitespace().map(String::from).collect();
+    let (_, request) = crate::parse::parse(&crate::grammar(), &args, dir).unwrap();
+    check(&request).unwrap();
+    request
+}
+
+#[test]
+fn an_app_with_its_own_swift_view_is_linked_whole() {
+    let (app, _) = fixture();
+    assert!(!runs_template(app.path()).unwrap());
+    assert!(runs_template(Path::new("../apps/hello")).unwrap());
+    let pair = pair::Pair::bind(Ipv4Addr::LOCALHOST).unwrap();
+    let request = request(app.path(), "--bundle-id org.example.other");
+    let refusal = Whole::launch(
+        &request,
+        SdkTarget::Device,
+        app.path(),
+        &pair,
+        sign::development_driver,
+    );
+    let refusal = refusal.err().unwrap().to_string();
+    assert!(refusal.contains("Omit --bundle-id"), "{refusal}");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "links an app from the checkout and needs a booted, disposable EXACT_PHONE_SIMULATOR"]
+fn a_whole_app_takes_paired_revisions_and_keeps_its_page_on_a_refusal() {
+    let sim = std::env::var("EXACT_PHONE_SIMULATOR").unwrap();
+    let simctl = |args: &[&str]| exact_apple_tool::simulator::simctl(args).unwrap();
+    let (app, log) = fixture();
+    let dir = app.path();
+    let request = request(dir, "");
+    let start = || {
+        let phone = Phone::build(&request, SdkTarget::Simulator, Ipv4Addr::LOCALHOST).unwrap();
+        assert!(matches!(phone.host, Host::Whole(_)));
+        simctl(&["install", &sim, phone.bundle.to_str().unwrap()]);
+        let launched = simctl(&[
+            "launch",
+            "--terminate-running-process",
+            &sim,
+            &phone.identifier,
+        ]);
+        let pid: u32 = launched.trim().rsplit(' ').next().unwrap().parse().unwrap();
+        drop(phone.pair.connect(30).unwrap());
+        (phone, pid)
+    };
+    let captions = || {
+        let text = fs::read_to_string(&log).unwrap_or_default();
+        text.lines().map(str::to_owned).collect::<Vec<_>>()
+    };
+    let shows = |expected: &str| {
+        let until = Instant::now() + Duration::from_secs(30);
+        while captions().last().map(String::as_str) != Some(expected) {
+            assert!(Instant::now() < until, "{expected}: {:?}", captions());
+            thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let (phone, pid) = start();
+    shows("first: label");
+    let product = dev_cache(dir, "dev-ios").join("phone/Phone Trial.app");
+    assert!(product.join("hello.plan").is_file() && !product.join(PHONE_PAIRING).exists());
+
+    let save = || phone.save(&request, || false);
+    save().unwrap();
+    let before = captions();
+    edit(dir, "app.contract", ": label", ": changed");
+    save().unwrap();
+    shows("first: changed");
+    assert!(captions().len() > before.len());
+    edit(dir, "app.ts", "\"first\"", "JSON.stringify(2).normalize()");
+    save().unwrap();
+    shows("2: changed");
+
+    // The launcher refuses an edit that does not compile, and the app refuses a broken revision.
+    let kept = captions();
+    edit(dir, "app.ts", "=> JSON", "=> (JSON");
+    assert!(save().is_err());
+    edit(dir, "app.ts", "=> (JSON", "=> JSON");
+    let whole = ios::revision(&product).unwrap();
+    let plan = u32::from_be_bytes(whole[..4].try_into().unwrap()) as usize;
+    let truncated_plan = [&8u32.to_be_bytes(), &whole[4..12], &whole[4 + plan..]].concat();
+    let refusal = phone.pair.connect(10).unwrap().publish(truncated_plan);
+    eprintln!("refused: {}", refusal.unwrap_err());
+    // A save of the revision on the page opens nothing.
+    save().unwrap();
+    assert_eq!(captions(), kept);
+
+    edit(
+        dir,
+        SWIFT,
+        "= props.caption",
+        "= props.caption.uppercased()",
+    );
+    let refusal = save().unwrap_err().to_string();
+    assert!(
+        refusal.contains(&format!("{SWIFT} changed")) && refusal.contains("rebuild"),
+        "{refusal}"
+    );
+    edit(dir, "app.contract", ": changed", ": again");
+    assert!(save().unwrap_err().to_string().contains(SWIFT));
+    assert_eq!(captions(), kept);
+    edit(dir, SWIFT, ".uppercased()", "");
+    save().unwrap();
+    shows("2: again");
+    assert!(super::super::super::pid_alive(pid));
+
+    edit(
+        dir,
+        SWIFT,
+        "= props.caption",
+        "= props.caption.uppercased()",
+    );
+    let (next, _) = start();
+    shows("2: AGAIN");
+    // The older launch may not send a save to an executable that another one replaced.
+    assert!(save().unwrap_err().to_string().contains("rebuild"));
+    drop(next);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "links an app for a device from the checkout, in development and release"]
+fn only_the_phone_launch_links_the_save_client() {
+    // Accepts every signing input, so that the checks of the unsigned bundle run without one.
+    fn driver() -> Command {
+        let mut command = Command::new("/usr/bin/python3");
+        let answer = "import json, sys; print(json.dumps('bundle' in json.load(sys.stdin)))";
+        command.args(["-I", "-S", "-c", answer]);
+        command
+    }
+    let (app, _) = fixture();
+    let dir = app.path();
+    let work = tempfile::tempdir().unwrap();
+    let pair = pair::Pair::bind(Ipv4Addr::LOCALHOST).unwrap();
+    let phone = request(dir, "");
+    let (whole, bundle, _) =
+        Whole::launch(&phone, SdkTarget::Device, work.path(), &pair, driver).unwrap();
+    edit(dir, "app.contract", ": label", ": changed");
+    assert!(!whole.save(&phone).unwrap().is_empty());
+    edit(
+        dir,
+        SWIFT,
+        "= props.caption",
+        "= props.caption.uppercased()",
+    );
+    let refusal = whole.save(&phone).unwrap_err().to_string();
+    assert!(refusal.contains(&format!("{SWIFT} changed")), "{refusal}");
+
+    check_client(&bundle, &whole.out, true);
+
+    for release in ["", " --release"] {
+        let line = format!("build ios --sdk device --unsigned{release}");
+        let args: Vec<_> = line.split(' ').map(String::from).collect();
+        let (_, build) = crate::parse::parse(&crate::grammar(), &args, dir).unwrap();
+        let built = actor::link(&build, |_, _, _| panic!("an unsigned build has no signer"));
+        let built = dir.join(built.unwrap().result["bundle"].as_str().unwrap());
+        check_client(&built, built.parent().unwrap(), false);
+    }
+}
+
+/// Whether the device product in `bundle` holds the save client and what it needs.
+fn check_client(bundle: &Path, out: &Path, expected: bool) {
+    let text = |command: &str, args: &[&str]| {
+        let args: Vec<_> = args.iter().map(|arg| arg.to_string()).collect();
+        exact_apple_tool::run(command, &args).unwrap()
+    };
+    let executable = bundle.join("Phone Trial");
+    let build = text(
+        "xcrun",
+        &["vtool", "-show-build", executable.to_str().unwrap()],
+    );
+    assert!(build.contains("platform IOS\n"), "{build}");
+    let symbols = fs::read_to_string(out.join("symbols.txt")).unwrap();
+    assert!(symbols.contains("SessionView"));
+    for client in ["PhoneSaves", "LiveDevReloader", "LiveDevRevision"] {
+        assert_eq!(symbols.contains(client), expected, "{client}");
+    }
+    assert_eq!(bundle.join(PHONE_PAIRING).exists(), expected);
+    let plist = bundle.join("Info.plist");
+    let info = text("/usr/bin/plutil", &["-p", plist.to_str().unwrap()]);
+    assert_eq!(info.contains("NSLocalNetworkUsageDescription"), expected);
+    assert!(!info.contains("NSAppTransportSecurity"), "{info}");
+}

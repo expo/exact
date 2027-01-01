@@ -82,6 +82,7 @@ fn the_client_reconnects_and_waits_for_its_scene() {
         .arg("-L")
         .arg(ios.join("usr/lib"))
         .args([
+            "../apple/phone/SaveConnection.swift",
             "../apple/phone/SessionSaves.swift",
             "../apple/phone/PhoneSaves.swift",
         ])
@@ -200,8 +201,12 @@ fn phone_saves_on_the_standalone_host() {
     let build = |request: &Request| {
         Phone::build(request, SdkTarget::Simulator, Ipv4Addr::LOCALHOST).unwrap()
     };
+    let pack = |phone: &Phone| match &phone.host {
+        Host::Template(template, _) => template.pack.clone(),
+        Host::Whole(_) => panic!("hello runs on the prebuilt phone host"),
+    };
     let written = |phone: &Phone| {
-        let manifest = phone.build.pack.join("apple/manifest.json");
+        let manifest = pack(phone).join("apple/manifest.json");
         fs::metadata(manifest).unwrap().modified().unwrap()
     };
     let mut phone = build(&request);
@@ -210,14 +215,14 @@ fn phone_saves_on_the_standalone_host() {
     request.cwd = app.clone();
     save("Hello rebuilt");
     let rebuilt = build(&request);
-    assert_eq!(phone.build.pack, rebuilt.build.pack);
+    assert_eq!(pack(&phone), pack(&rebuilt));
     assert_eq!(built_at, written(&rebuilt));
     assert_ne!(phone.pair.identity, rebuilt.pair.identity);
     assert_ne!(phone.pair.key, rebuilt.pair.key);
-    let product = &phone.first.product;
-    let bundle = product.bundle.to_str().unwrap();
-    simctl(&["install", &sim, bundle]);
-    simctl(&["launch", &sim, &product.identifier]);
+    let bundle = phone.bundle.to_str().unwrap().to_owned();
+    let id = phone.identifier.clone();
+    simctl(&["install", &sim, &bundle]);
+    simctl(&["launch", &sim, &id]);
     drop(phone.pair.connect(30).unwrap());
     // While the Mac is idle, the phone drops a connection and others stay without an owner.
     let address = phone.pair.listener.local_addr().unwrap();
@@ -230,8 +235,8 @@ fn phone_saves_on_the_standalone_host() {
         })
         .collect();
     thread::sleep(Duration::from_secs(2));
-    simctl(&["terminate", &sim, &product.identifier]);
-    let launch = simctl(&["launch", &sim, &product.identifier]);
+    simctl(&["terminate", &sim, &id]);
+    let launch = simctl(&["launch", &sim, &id]);
     thread::sleep(Duration::from_secs(40));
     save("Hello again");
     let start = Instant::now();

@@ -32,9 +32,13 @@ impl SwiftHooks {
     ) {
         if self.linked_live {
             sources.swift(true, "development/LiveReload");
+            sources.swift(!self.phone_live, "development/LiveServer");
+            if self.phone_live {
+                sources.group("phone", &["SaveConnection", "PhoneSaves", "PhoneRevisions"]);
+            }
         } else if own.phone || saves {
             own.config.uikit.simulator_saves = saves;
-            sources.swift(true, "phone/SessionSaves");
+            sources.group("phone", &["SaveConnection", "SessionSaves"]);
             let client = swift(own.phone, "phone/PhoneSaves", "phone/SimulatorSaves");
             sources.swift(true, client);
             *header += "bool exact_phone_save(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n";

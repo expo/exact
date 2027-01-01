@@ -739,6 +739,7 @@ pub(super) struct SwiftHooks {
     pub canvas_field_events: bool,
     pub resident: bool,
     pub linked_live: bool,
+    pub phone_live: bool,
     pub development: bool,
     pub observation: bool,
     pub simulator_nav_walk: bool,

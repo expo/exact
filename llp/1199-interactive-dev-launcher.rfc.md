@@ -195,7 +195,13 @@ Send the Simulator save's plan and source table. Only the Simulator needs the st
 
 Between saves the phone keeps one connection open and dials again within 5 seconds when it is lost. The Mac checks pending connections without blocking, newest first, under one deadline. A silent peer cannot delay another phone’s proof. The phone reads each record in pieces of at most 64 KiB until it has the declared length. Only an explicit rebuild installs another app. A checkout builds `dev-phone` with a private placeholder. Reuse the pack for the same Exact sources, tools, target SDK and build kind across app edits, including edits to `apps/hello`.
 
-Run `cargo test -p exact-cli --lib the_client_reconnects` for the client alone. For the whole host, run `cargo test -p exact-cli --lib phone_saves_on_the_standalone_host -- --ignored` with `EXACT_PHONE_SIMULATOR` set to a booted disposable Simulator's UDID. A signed iPhone run remains unmeasured.
+**Revisions on a development iPhone.** From a checkout, link an app that the phone template cannot run, such as one with its own Swift views, whole for the device. It uses the same connection, pairing and signing inputs. Resolve the signer before the link. Keep the unsigned product and the record of its link in the app's development cache, without credentials. Copy the bundle to the private build directory before adding the pairing and signing it.
+
+A save compiles the app again and compares every input of the recorded link. If one changed, such as a Swift file or `app.json`, name it and ask for a rebuild without linking. Otherwise send the plan, source table and bytecode in one record. An app without `app.ts` sends an empty bytecode. The phone links the Simulator's live host. It opens the revision at the current URL and acknowledges it after UIKit settles. A refusal keeps the previous session and its revision, and the reply carries the reason. A revision with the bytes of the current page opens nothing. Reverting a refused native edit lets saves continue.
+
+Refuse a canvas, a shader, a collection, a Rust query crate, the uniform renderer, several windows and an embedded extension at launch. No other build links the client, and the link check refuses a product that holds it. Check on a booted disposable Simulator with `EXACT_PHONE_SIMULATOR` set to its UDID and `cargo test -p exact-cli --lib a_whole_app_takes_paired_revisions -- --ignored`. Check the unsigned device products with `cargo test -p exact-cli --lib only_the_phone_launch_links_the_save_client -- --ignored`.
+
+Run `cargo test -p exact-cli --lib the_client_reconnects` for the client alone. For the whole template host, run `cargo test -p exact-cli --lib phone_saves_on_the_standalone_host -- --ignored` with `EXACT_PHONE_SIMULATOR` set to a booted disposable Simulator's UDID. A signed iPhone run remains unmeasured.
 
 ### D4 — Local web dev server, input watching, and zero-overhead reload
 
