@@ -815,6 +815,21 @@ pub(crate) fn line_span(text: &str, at: oxc_span::Span) -> Span {
     Span::at(line, col, col + width, 0)
 }
 
+/// Whether the manifest delegates sources to the page.
+pub fn app_sources(manifest: &serde_json::Value) -> bool {
+    manifest["modules"]
+        .as_array()
+        .is_some_and(|tags| tags.iter().any(|tag| tag == "app-sources"))
+}
+
+/// The page loads this module in preference to bundling app.ts for trusted sources.
+pub fn app_web_entry(app: &Path) -> Option<&'static str> {
+    let dir = app.join("modules/web");
+    ["index.mjs", "index.js"]
+        .into_iter()
+        .find(|name| dir.join(name).is_file())
+}
+
 /// The package names TypeScript reached from `app.ts` through relative
 /// imports, by importing directory and name. App-owned type imports load
 /// the schema so their declarations can be checked without a provider.
@@ -850,12 +865,11 @@ fn imported(
     let actor = manifest.is_some_and(|m| !m.data_actor().is_empty());
     let android_actor = actor && target == Some("android");
     let web_bundle = target == Some("web")
-        && (actor
-            || manifest.is_some_and(|m| {
-                m.json["modules"]
-                    .as_array()
-                    .is_some_and(|tags| tags.iter().any(|tag| tag == "app-sources"))
-            }));
+        && if manifest.is_some_and(|m| app_sources(&m.json)) {
+            app_web_entry(app).is_none()
+        } else {
+            actor
+        };
     let mut next = vec![module.to_path_buf()];
     scripts.walk();
     while let Some(file) = next.pop() {
@@ -896,9 +910,10 @@ fn imported(
                 refusal = Some((format!("Android dataActor cannot import {spec}. Remove the import from the TypeScript module or remove dataActor from app.json."), *at));
             }
         }
-        if web_bundle {
+        if web_bundle && refusal.is_none() {
             if let Some((spec, _, at)) = script.imports.iter().find(|(spec, bindings, _)| {
-                spec.starts_with("local/") && (bindings.all || !bindings.names.is_empty())
+                spec.starts_with("local/")
+                    && (bindings.side_effect || bindings.all || !bindings.names.is_empty())
             }) {
                 refusal = Some((format!("To call `{spec}` from TypeScript on the web, use app.json without dataActor or app-sources. Otherwise, call the package from Contract."), *at));
             }
@@ -1118,6 +1133,8 @@ pub(super) struct ImportedNames {
     pub(super) refuse_stream: bool,
     #[cfg(feature = "ts-imports")]
     pub(super) star: bool,
+    #[cfg(feature = "ts-imports")]
+    pub(super) side_effect: bool,
     /// One package can be imported by several files in the same directory.
     pub(super) sites: BTreeMap<String, (PathBuf, Span)>,
 }

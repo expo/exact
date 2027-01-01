@@ -4,6 +4,7 @@
 mod data;
 #[cfg(feature = "ts-imports")]
 pub(crate) use data::line_span;
+pub use data::{app_sources, app_web_entry};
 mod entry_file;
 mod helpers;
 mod home;

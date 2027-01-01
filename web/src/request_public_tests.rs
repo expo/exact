@@ -478,12 +478,31 @@ fn preparation_refuses_what_app_ts_does_not_answer_with_one_value() {
     assert_eq!(wrong, []);
 }
 
-/// Only an app whose `app.ts` imports a stream can answer a resource with an iterator.
+#[test]
+fn web_entry_takes_precedence_over_native_package_imports() {
+    let manifest = OWNED.replacen('{', r#"{"packages":["local/link"],"#, 1);
+    let live = live();
+    let files = [
+        ("modules/web/index.mjs", MODULE),
+        ("app.ts", "export { lookup } from './native';"),
+        ("native.ts", "import * as link from 'local/link'; export async function lookup(id: string) { return { title: await link.title() }; }"),
+        ("modules/link/module.contract", "module:\n  async title() -> string\n"),
+        ("modules/link/web/index.mjs", "export async function title() { return 'Lamp'; }"),
+    ];
+    let app = app_of(&manifest, &live, &files);
+    let out = tempfile::tempdir().unwrap();
+    let options = crate::tests::options(app.path(), out.path());
+    let findings = crate::check(&options);
+    assert!(findings.is_empty(), "{findings:?}");
+    let built = crate::build(&options);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+}
+
 #[test]
 fn preparation_refuses_a_function_that_can_return_an_iterator() {
     let manifest = r#"{"name":"Stream","app":{"id":"dev.exact.web.stream","name":"Stream"},"packages":["local/link"]}"#;
-    let live = edit(&[("render=build", "render=client")]);
-    let answer = |manifest: &str, lookup: &str| {
+    let live = live();
+    let answer = |lookup: &str| {
         let app = format!("import {{ titles }} from \"local/link\";\n{lookup}");
         let files = [
             ("app.ts", app.as_str()),
@@ -503,15 +522,14 @@ fn preparation_refuses_a_function_that_can_return_an_iterator() {
         format!("export async function* lookup(id: string) {{ {each} yield {{ title }}; }}\n");
 
     let one = format!("export async function lookup(id: string): Promise<{{title: string}}> {{ {each} return {{ title }}; return {{ title: id }}; }}\n");
-    let owned = manifest.replacen('{', r#"{"modules":["app-sources"],"#, 1);
-    for (manifest, why) in [
-        (manifest, "only a function of app.ts"),
-        (&owned, "async iterator"),
-    ] {
-        let error = answer(manifest, &many).unwrap_err();
-        assert!(error.contains(why), "{error}");
-    }
-    assert_eq!(answer(manifest, &one), Ok(()));
+    let error = answer(&many).unwrap_err();
+    assert!(error.contains("only a function of app.ts"), "{error}");
+    let generator = "export async function* lookup(id: string) { yield { title: id }; }";
+    let error = prepared_with(OWNED, &live, &[("app.ts", generator)], &["lookup"])
+        .err()
+        .expect("a public source must return one answer");
+    assert!(error.contains("async iterator"), "{error}");
+    assert_eq!(answer(&one), Ok(()));
 }
 
 #[test]

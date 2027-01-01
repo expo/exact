@@ -193,7 +193,8 @@ pub use rust::{
     ValueCrate,
 };
 pub use sources::{
-    code_beside, design_path, environment_settings, GraphBase, Package, Source, SourceGraph,
+    app_sources, app_web_entry, code_beside, design_path, environment_settings, GraphBase, Package,
+    Source, SourceGraph,
 };
 pub use strings::languages;
 pub use symbols::{editor_symbols_json, symbols_json, PartialSymbols};

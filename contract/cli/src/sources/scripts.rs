@@ -204,7 +204,10 @@ impl<'a> Visit<'a> for Imports {
         if type_only && !local {
             return;
         }
-        let mut bindings = ImportedNames::default();
+        let mut bindings = ImportedNames {
+            side_effect: !type_only && node.specifiers.is_none(),
+            ..Default::default()
+        };
         for specifier in node.specifiers.iter().flatten() {
             let (name, ty) = match specifier {
                 ImportDeclarationSpecifier::ImportNamespaceSpecifier(row) => {

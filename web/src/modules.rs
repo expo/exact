@@ -11,6 +11,7 @@ use crate::diagnostic::{input_error, Refused};
 use crate::regions::data_library::word;
 use crate::routes::select_template;
 use crate::{plan::Plan, projection::props, resource::quote, ResolveInput};
+pub(crate) use contract::{app_sources, app_web_entry};
 use exact_js_ts_build::{Factory, RustBuild};
 use exact_kernel_style::{NodeType, PropId};
 use exact_module_schema::local::clipboard::{
@@ -1168,13 +1169,6 @@ pub(crate) fn native_view_tag<'a>(plan: &'a exact_plan::Plan, node: &NodesRow) -
         .find_map(|b| crate::plan::literal_string(plan, b.expr))
 }
 
-pub(crate) fn app_web_entry(app: &Path) -> Option<&'static str> {
-    let dir = app.join("modules/web");
-    ["index.mjs", "index.js"]
-        .into_iter()
-        .find(|name| dir.join(name).is_file())
-}
-
 /// The files that move with a directory's scripts, and the directory they move to.
 fn addressed_directory(assets: &BTreeMap<String, Vec<u8>>, from: &str) -> (Vec<String>, String) {
     let member = |name: &&String| {
@@ -1326,12 +1320,6 @@ fn beyond_policy(path: &str, js: &[u8], workers: crate::chunk_api::Workers) -> b
                 .any(|&name| word(&text, name) && !(workers.verified && name == "Worker"))
         || script.iter().any(|tag| lower.contains(tag))
         || lower.match_indices("//").any(remote)
-}
-
-pub(crate) fn app_sources(manifest: &Value) -> bool {
-    manifest["modules"]
-        .as_array()
-        .is_some_and(|tags| tags.iter().any(|tag| tag == "app-sources"))
 }
 
 fn bundle_app_web_dir(app: &Path, assets: &mut BTreeMap<String, Vec<u8>>) -> Result<(), String> {

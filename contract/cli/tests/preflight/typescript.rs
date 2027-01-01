@@ -190,6 +190,15 @@ component App:
     manifest.as_object_mut().unwrap().remove("dataActor");
     app.manifest(&manifest);
     refused("app-sources");
+    app.write("app.ts", "export { go } from './helper';");
+    for source in [
+        "import * as lens from 'local/lens'; export const go = async () => lens.measure();",
+        "export { measure as go } from 'local/lens';",
+        "import 'local/lens'; export const go = async () => 1;",
+    ] {
+        app.write("helper.ts", source);
+        refused("app-sources");
+    }
     manifest.as_object_mut().unwrap().remove("modules");
     app.manifest(&manifest);
     assert_eq!(refusal(&app, "web"), None);

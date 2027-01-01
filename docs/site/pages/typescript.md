@@ -686,7 +686,9 @@ The limits, events and grants of timers and sockets are those above, with these 
 - If `app.json` lists origins under [`host.web.csp.connect-src`](../../@main/contract/reference/APP-JSON.md#add-tags-to-every-page), the `net.websocket` origins join the list.
 - The build refuses `net.websocket local-network`, `auth` and `rust.module` beside `dataActor`.
 
-On the web, importing a call or stream from `local/<slug>` in `app.ts` requires plain TypeScript sources. Leave both `dataActor` and `app-sources` out of `app.json`. For example, the [preference reader](../../@main/modules/AUTHORING.md#keep-drafts-and-preferences) can still use `await getItem({ key: "theme", persistent: true })` with the `storage.files` grant. To keep a web client, call the package from Contract instead.
+When the web build uses `app.ts`, importing a call or stream from `local/<slug>` or a standard module such as `@exact/location` requires plain TypeScript sources. Leave both `dataActor` and `app-sources` out of `app.json`. For example, the [preference reader](../../@main/modules/AUTHORING.md#keep-drafts-and-preferences) can still use `await getItem({ key: "theme", persistent: true })` with the `storage.files` grant. To keep a web client, call the package from Contract instead.
+
+If native hosts use these imports and the page supplies its own sources, keep `app-sources` and omit `dataActor` in the web manifest. The page then loads [`modules/web/index.mjs`](../../@main/web/DATA.md#trusted-browser-sources) in place of `app.ts`.
 
 With `dataActor` in the browser, `app.ts` cannot import npm packages or send HTTP requests unless `app.json` has `"modules": ["app-sources"]`. That line gives the module the [privileges of the page](../../@main/web/DATA.md#trusted-browser-sources), with the browser's `fetch`. Then `pickFiles`, `shareFiles`, `saveFile` and the functions that `dataActor` does not name share one other instance until the page reloads. Without that line, each call of a function that `dataActor` does not name gets an instance of its own.
 
