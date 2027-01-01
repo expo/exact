@@ -682,6 +682,15 @@ impl<const SELECT: u32> Sites<SELECT> {
                 || cfg!(target_os = "ios") && SELECT & exact_core_plan::CARRIED != 0);
         let activation = if (text_action && kind == Kind::Text || box_action) && site.press {
             exact_scene::flag::PRESSABLE | exact_scene::flag::FOCUSABLE
+        } else if cfg!(all(
+            target_os = "ios",
+            any(not(exact_core_product), exact_control_focus)
+        )) && matches!(kind, Kind::Button | Kind::Pressable)
+            && site.press
+        {
+            // UIKit mounts even an empty button as pressable. Its input listener
+            // distinguishes a press action from a Tab stop without an action.
+            exact_scene::flag::FIELDINPUT
         } else {
             0
         };
@@ -779,7 +788,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         };
         #[cfg(exact_native)]
         let flags = if flags & exact_scene::flag::EDITABLE != 0
-            || cfg!(any(exact_mac_focus, exact_key_routes))
+            || cfg!(any(exact_mac_focus, exact_key_routes, exact_control_events))
                 && flags & exact_scene::flag::FOCUSABLE != 0
         {
             crate::submit::focus_flags(self, core, row, site, flags)
