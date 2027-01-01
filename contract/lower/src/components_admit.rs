@@ -2,8 +2,7 @@
 //! (`LLP 1191` S4a, `LLP 1243.002` D4).
 
 use crate::components::{
-    component_inputs, component_reads, reads_outer, reads_own_resource, router_read, ContextKey,
-    SiteContexts,
+    component_inputs, reads_outer, reads_own_resource, router_read, ContextKey, SiteContexts,
 };
 use crate::components_admit_sites::{
     attr_is_literal, attrs_of, holding, keeps, mostly_repeats, places_scroller,
@@ -15,7 +14,9 @@ use crate::components_empty;
 use crate::components_frames::{
     action_prop_params, is_scroller, plain_scroller, Signatures, SVG_INNER_TAGS,
 };
-use crate::components_inputs::{expanded_input_refusals, shared_inputs, text_menu_needs_caller};
+use crate::components_inputs::{
+    derive_depth, expanded_input_refusals, shared_inputs, text_menu_needs_caller,
+};
 use crate::components_slots::{holds_page, one_place, one_scroller, Scrolled};
 use crate::labelled_by::untyped;
 use contract_syntax::{inline::calls, Attr, Component, Expr, File, Node, Span};
@@ -144,33 +145,6 @@ pub(crate) struct AdmissionWork {
     pub(crate) style_probes: usize,
 }
 
-/// The deepest chain of unsettled derive reads a use of `c` starts, a prop read one more.
-fn derive_depth(c: &Component) -> usize {
-    if c.derives.is_empty() {
-        return 1;
-    }
-    let index: BTreeMap<_, _> = (c.derives.iter().enumerate())
-        .map(|(i, d)| (d.name.as_str(), i))
-        .collect();
-    let props: BTreeSet<_> = component_inputs(c).map(|p| p.name.as_str()).collect();
-    let mut depth = vec![0usize; c.derives.len()];
-    for i in component_reads(c, true).1 {
-        let (mut most, mut operands) = (0, vec![&c.derives[i].expr]);
-        while let Some(e) = operands.pop() {
-            if let Expr::Ident(n, _) | Expr::Call(n, _, _) = e {
-                match index.get(n.as_str()) {
-                    Some(&d) if d != i => most = most.max(depth[d]),
-                    _ if props.contains(n.as_str()) => most = most.max(1),
-                    _ => {}
-                }
-            }
-            operands.extend(e.operands());
-        }
-        depth[i] = most + 1;
-    }
-    depth.into_iter().max().unwrap_or(0).max(1)
-}
-
 /// Each retained use site's context in an expanded view: `Some(ContextKey)` when its
 /// nearest element is a [`PLAIN`] container or a paragraph with no tainting ancestor and the
 /// caller supplies suitable SVG tints and action bindings.
@@ -185,6 +159,7 @@ fn use_contexts<'a>(
     styles: &BTreeMap<&str, &[Attr]>,
     svg_tint_props: &BTreeMap<String, BTreeSet<String>>,
     dimension_props: &crate::components_svg_tint::StyleProps,
+    caller_mode: Option<&dyn Fn(&str) -> bool>,
     optional_paint_props: &BTreeMap<
         String,
         BTreeMap<String, BTreeSet<exact_kernel_style::StyleId>>,
@@ -291,6 +266,8 @@ fn use_contexts<'a>(
                     (None, Some("unproved_action"))
                 } else if !tint_ok || !dim_ok || !opt_paint_ok {
                     (None, Some("unproved_tint"))
+                } else if at.pinned && caller_mode.is_some_and(|reads| reads(name)) {
+                    (None, Some("caller_mode"))
                 } else if !guard_ok {
                     (None, Some("open-guard"))
                 } else if holds_page(children) {
@@ -364,6 +341,12 @@ fn use_contexts<'a>(
                 at.boxed |= crate::buttons::boxes_buttons(n);
                 at.header |= tag == "header";
                 at.dialog |= dialog;
+                if caller_mode.is_some() && !at.pinned {
+                    let pin = |a: &Attr| a.name == "-exact-mode";
+                    at.pinned = attrs.iter().any(pin)
+                        || attrs.iter().any(|a| a.name == "class")
+                            && crate::class::classed(attrs, &file.styles).iter().any(pin);
+                }
                 at.scroller |=
                     !around.scrollers.is_empty() && places_scroller(n, styles, &around.grouped);
             }
@@ -404,6 +387,7 @@ struct Place {
     boxed: bool,
     dialog: bool,
     header: bool,
+    pinned: bool,
     /// Where an element around it changes how a scroller lowers.
     scroller: bool,
 }
@@ -697,6 +681,7 @@ pub(crate) fn prepare_with_expanded_tier(
     });
     let mut untyped_actions = BTreeMap::new();
     let mut svg_tint_props: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut mode_colors = BTreeSet::new();
     let mut dimension_props: crate::components_svg_tint::StyleProps = BTreeMap::new();
     let mut optional_paint_props: BTreeMap<
         String,
@@ -821,6 +806,9 @@ pub(crate) fn prepare_with_expanded_tier(
                         inputs.tint_props.into_iter().map(str::to_owned).collect(),
                     );
                 }
+                if options.web_target && inputs.caller_mode {
+                    mode_colors.insert(c.name.as_str());
+                }
                 if !inputs.dimension_props.is_empty() {
                     dimension_props.insert(
                         c.name.clone(),
@@ -855,6 +843,14 @@ pub(crate) fn prepare_with_expanded_tier(
         }
     }
     propagate_dimension_props(file, &keep, &mut dimension_props, &fns);
+    // A web factory has no argument for the mode pinned around a call.
+    // A wrapper can pass a token to a child even when it takes no props.
+    let colors = std::cell::LazyCell::new(|| {
+        holding(&file.components, |c| mode_colors.contains(c.name.as_str()))
+    });
+    let reads_mode = |name: &str| colors.contains(name);
+    let caller_mode = (!mode_colors.is_empty() && folding().is_some_and(|f| f.tuples > 1))
+        .then_some(&reads_mode as &dyn Fn(&str) -> bool);
     // A shared body can hold a copy of a child that is not shared. The copy lowers without
     // the caller's values, so its inputs pass the same check.
     let mut copied = BTreeSet::new();
@@ -1077,6 +1073,7 @@ pub(crate) fn prepare_with_expanded_tier(
             &style_map,
             &svg_tint_props,
             &dimension_props,
+            caller_mode,
             &optional_paint_props,
             &empty_guard_props,
             &fns,
@@ -1133,6 +1130,7 @@ pub(crate) fn prepare_with_expanded_tier(
                         &style_map,
                         &svg_tint_props,
                         &dimension_props,
+                        caller_mode,
                         &optional_paint_props,
                         &empty_guard_props,
                         &fns,

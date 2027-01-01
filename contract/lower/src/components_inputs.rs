@@ -1,6 +1,6 @@
 //! Which inputs a shared body can read without expanding its calls.
 
-use crate::components::component_inputs;
+use crate::components::{component_inputs, component_reads};
 #[cfg(test)]
 use crate::components_admit::AdmissionWork;
 use crate::components_frames::{bundled_family, style_prop_reads, style_results};
@@ -40,6 +40,7 @@ pub(crate) struct SharedInputs<'a> {
     pub(crate) dimension_props: BTreeMap<&'a str, crate::components_svg_tint::StyleUse>,
     /// Whether a string needs expansion because the web cannot enumerate it for this style.
     pub(crate) web_literal: Option<&'a Attr>,
+    pub(crate) caller_mode: bool,
     /// Optional SVG paint props (`option<string>`) mapped to the exact `StyleId`s that
     /// consume them (`Fill`, `Stroke`), validated strictly per consumer style.
     pub(crate) optional_paint_props: BTreeMap<&'a str, BTreeSet<exact_kernel_style::StyleId>>,
@@ -47,6 +48,33 @@ pub(crate) struct SharedInputs<'a> {
     pub(crate) hidden_prop: bool,
     /// A size reads its number through another prop, such as a field of a record.
     pub(crate) number_within: Option<&'a Attr>,
+}
+
+/// The deepest chain of unsettled derive reads a use of `c` starts, a prop read one more.
+pub(crate) fn derive_depth(c: &Component) -> usize {
+    if c.derives.is_empty() {
+        return 1;
+    }
+    let index: BTreeMap<_, _> = (c.derives.iter().enumerate())
+        .map(|(i, d)| (d.name.as_str(), i))
+        .collect();
+    let props: BTreeSet<_> = component_inputs(c).map(|p| p.name.as_str()).collect();
+    let mut depth = vec![0usize; c.derives.len()];
+    for i in component_reads(c, true).1 {
+        let (mut most, mut operands) = (0, vec![&c.derives[i].expr]);
+        while let Some(e) = operands.pop() {
+            if let Expr::Ident(n, _) | Expr::Call(n, _, _) = e {
+                match index.get(n.as_str()) {
+                    Some(&d) if d != i => most = most.max(depth[d]),
+                    _ if props.contains(n.as_str()) => most = most.max(1),
+                    _ => {}
+                }
+            }
+            operands.extend(e.operands());
+        }
+        depth[i] = most + 1;
+    }
+    depth.into_iter().max().unwrap_or(0).max(1)
 }
 
 /// Whether AppKit decides from the caller's action to show the menu of a text in `c`.
@@ -652,9 +680,8 @@ pub(crate) fn shared_inputs<'a>(
                                     use exact_kernel_style::StyleId::{
                                         BackgroundColor, Fill, Stroke,
                                     };
-                                    if !matches!(rows, [Fill | Stroke | BackgroundColor]) {
-                                        inputs.web_literal = Some(a);
-                                    }
+                                    inputs.caller_mode |=
+                                        !matches!(rows, [Fill | Stroke | BackgroundColor]);
                                     inputs
                                         .dimension_props
                                         .entry(name)
