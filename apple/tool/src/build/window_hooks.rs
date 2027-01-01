@@ -1227,6 +1227,11 @@ public func exactUIKitGroupedInsets(
     }
 
     pub(super) fn emit_viewport_hooks(&self, out: &mut String) {
+        // A large title can track a scroll view in a page with the default window fit.
+        out.when(
+            self.scroll && !self.viewport,
+            "extension SessionView { var viewportCover: Bool { false } }\n",
+        );
         if self.fold_env {
             self.emit_fold_hooks_body(out);
         }

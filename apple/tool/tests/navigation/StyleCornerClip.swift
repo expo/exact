@@ -78,6 +78,7 @@ struct ExactSceneSlop {
   var right: Float = 0
 }
 struct ExactSceneTextColour {
+  var node: UInt32 = 0
   var light: UInt32 = 0
   var dark: UInt32 = 0
 }

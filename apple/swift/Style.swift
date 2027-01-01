@@ -406,7 +406,7 @@ extension SessionView {
     return bounds
   }
 
-  #if NAV_CHROME && VIEWPORT && SCROLL
+  #if NAV_CHROME && SCROLL
     // Compare scene coordinates before pixel snapping. Style can run before
     // placement, and a change in title height can leave native bounds unchanged.
     private func fullListClip(_ id: UInt32, _ clip: ExactSceneClipRect) -> Bool {
@@ -537,7 +537,7 @@ extension SessionView {
     let painted: ExactScenePaint? = snapshot?.row(id, .paint)
     let radii = painted.map(paintRadii) ?? []
     let rounded = radii.contains(where: isRounded)
-    #if NAV_CHROME && VIEWPORT && SCROLL
+    #if NAV_CHROME && SCROLL
       if !rounded, let parent = scroll?.superview,
         parent is SceneContent
           || (parent.superview is SceneContent && parent.tag == parent.superview?.tag),

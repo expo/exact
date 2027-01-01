@@ -307,7 +307,7 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
     fs::write(&snap, include_str!("../../swift/Snap.swift")).unwrap();
     fs::write(&reveal, include_str!("../../swift/Reveal.swift")).unwrap();
     let offset = repo_root().join("apple/reveal/RevealOffset.swift");
-    let compile = |style: &Path, out: &Path| {
+    let compile = |style: &Path, out: &Path, modes: &[&str]| {
         compile_swift(
             &[
                 style,
@@ -322,7 +322,13 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
             out,
         );
     };
-    compile(&style_path, &bin);
+    compile(&style_path, &bin, modes);
+    let contained = tmp.path().join("contained");
+    compile(
+        &style_path,
+        &contained,
+        &["BOX_PAINT", "NAV_CHROME", "SCROLL"],
+    );
 
     let seeded_style = style_src.replacen(
         "let rounded = radii.contains(where: isRounded)",
@@ -336,19 +342,21 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
     let seeded_path = tmp.path().join("StyleSeed.swift");
     let seeded_bin = tmp.path().join("style_corner_clip_seed");
     fs::write(&seeded_path, &seeded_style).unwrap();
-    compile(&seeded_path, &seeded_bin);
+    compile(&seeded_path, &seeded_bin, modes);
 
     let Some(sim) = acquire_simulator() else {
         eprintln!("no simulator runtime; verified compilation only");
         return;
     };
-    let res = run_on_sim(&sim, &bin);
-    let stdout = String::from_utf8_lossy(&res.stdout);
-    let stderr = String::from_utf8_lossy(&res.stderr);
-    assert!(
-        res.status.success() && stdout.contains("STYLE_ROUNDED_CORNER_CLIP_PASSED"),
-        "Style rounded corner clip failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
-    );
+    for binary in [&bin, &contained] {
+        let res = run_on_sim(&sim, binary);
+        let stdout = String::from_utf8_lossy(&res.stdout);
+        let stderr = String::from_utf8_lossy(&res.stderr);
+        assert!(
+            res.status.success() && stdout.contains("STYLE_ROUNDED_CORNER_CLIP_PASSED"),
+            "Style rounded corner clip failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+    }
     let seeded_res = run_on_sim(&sim, &seeded_bin);
     assert!(
         !seeded_res.status.success(),
@@ -503,7 +511,7 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
         assert_eq!(src.matches(anchor).count(), 1, "missing {name} anchor");
         fs::write(path, src.replace(anchor, replacement)).unwrap();
         let mutant = tmp.path().join(name);
-        compile(&style_path, &mutant);
+        compile(&style_path, &mutant, modes);
         fs::write(path, src).unwrap();
         let result = run_on_sim(&sim, &mutant);
         let stderr = String::from_utf8_lossy(&result.stderr);
