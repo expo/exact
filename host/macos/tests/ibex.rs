@@ -706,7 +706,7 @@ mod forms;
 mod crop;
 
 #[test]
-fn local_headers_need_a_grant_and_a_fixed_https_origin() {
+fn seeded_local_headers_need_a_grant_and_a_fixed_https_origin() {
     let app = tempfile::tempdir().unwrap();
     let dir = app.path();
     let notes = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notes/fixtures/local");
