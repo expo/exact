@@ -186,6 +186,17 @@ pub(crate) fn copyable(
     ok && (!scrolls || crate::scroll_bounds::bounded_anywhere(c, styles))
 }
 
+/// A shared body and its caller lower separately. Only the keyed retry carries
+/// these defaults between them.
+pub(crate) fn sets_inherited_style(
+    tag: &str,
+    attrs: &[Attr],
+    styles: &BTreeMap<&str, &[Attr]>,
+) -> bool {
+    crate::attrs::sizing::sets_size(tag, attrs, styles)
+        || crate::system_spacing::declaration(attrs).is_some()
+}
+
 /// Return whether the body needs a frame, and what each retained use must bind its bare
 /// `action` props to. `ids` names components that declare an id directly or through a call,
 /// `scrolled` that a scroller of the body can hold its `children`, and `placed` that the host can
@@ -284,7 +295,7 @@ pub(crate) fn framed_candidate<'a>(
                 if tag == "text" && holds() {
                     return Err("paragraph-children");
                 }
-                if strict && crate::attrs::sizing::sets_size(tag, attrs, styles) && holds() {
+                if strict && sets_inherited_style(tag, attrs, styles) && holds() {
                     return Err("styled-children");
                 }
                 // Call-sized boxes around `children` only affect `scroll` bounds; per-call-site
@@ -294,11 +305,8 @@ pub(crate) fn framed_candidate<'a>(
                 saw_framed_feature |= matches!(tag.as_str(), "button" | "link" | "input");
                 if is_scroller(tag) && !in_svg {
                     framed_scroller(attrs, styles, grouped)?;
-                    if crate::collection::is_virtual_list(tag, attrs)
-                        && holds()
-                        && !crate::components_slots::holds_window(c, attrs, children)
-                    {
-                        return Err("placed-scroller");
+                    if crate::collection::is_virtual_list(tag, attrs) && holds() {
+                        crate::components_slots::check_window(c, attrs, children)?;
                     }
                     if holds() && !(scrolled && plain_scroller(attrs)) {
                         return Err("scrolled-children");
