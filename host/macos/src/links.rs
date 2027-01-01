@@ -232,12 +232,8 @@ class MacMenuView: SceneSelectView {
             header.push_str(exact_apple_tool::build::CAPTURE_HEADER);
         }
         if selected.archive_plan.world_models {
-            exact_apple_tool::build::emit_model_calls(
-                selected.captured,
-                "MacWorldView",
-                &mut header,
-                &mut swift,
-            );
+            swift.push_str("typealias ModelCanvasBase = MacWorldView\n");
+            exact_apple_tool::build::emit_model_calls(selected.captured, &mut header, &mut swift);
         }
         if let Some(captured) = selected.captured {
             captured.emit_worlds(selected.surfaces, &mut header, &mut swift);

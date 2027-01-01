@@ -1327,20 +1327,17 @@ pub fn check_model_calls(
 }
 
 /// The request owns its UTF-8 strings until Swift returns it to the session.
-pub fn emit_model_calls(
-    captured: Option<CapturedInputs>,
-    base: &str,
-    header: &mut String,
-    swift: &mut String,
-) {
+pub fn emit_model_calls(captured: Option<CapturedInputs>, header: &mut String, swift: &mut String) {
     let prefix = CapturedInputs::session_prefix(captured, false);
     *header += include_str!("../../../world/include/exact_world_models.h");
     *header += &format!("void *{prefix}take_model(void *, uint32_t *, uint32_t *, const uint8_t **, size_t *, const uint8_t **, size_t *);\nbool {prefix}answer_model(void *, void *, bool, const uint8_t *, size_t);\n");
-    *swift += &format!("typealias ModelCanvasBase = {base}\nlet takeWorldModel = {prefix}take_model\nlet answerWorldModel = {prefix}answer_model\n");
+    *swift += &format!(
+        "let takeWorldModel = {prefix}take_model\nlet answerWorldModel = {prefix}answer_model\n"
+    );
 }
 
 impl swift_hooks::SwiftHooks {
-    fn world_base(&self) -> &'static str {
+    pub(super) fn world_base(&self) -> &'static str {
         if self.contact_surfaces.is_empty() {
             "WorldView"
         } else {
@@ -1356,7 +1353,7 @@ impl swift_hooks::SwiftHooks {
         swift: &mut String,
     ) {
         if self.world_models {
-            emit_model_calls(inputs, self.world_base(), header, swift);
+            emit_model_calls(inputs, header, swift);
             sources.swift(true, "world/swift/WorldModels");
             sources.swift(true, "world/swift/ModelCanvas");
         }
@@ -1400,11 +1397,10 @@ component App:
 #[test]
 fn model_calls_add_only_the_game_view_to_a_page_with_drawers() {
     for enabled in [false, true] {
-        let hooks = swift_hooks::SwiftHooks {
+        let mut hooks = swift_hooks::SwiftHooks {
             worlds: true,
             surfaces: true,
             world_models: enabled,
-            contact_surfaces: vec![("game".into(), 2)],
             ..Default::default()
         };
         let mut sources = Vec::new();
@@ -1416,7 +1412,13 @@ fn model_calls_add_only_the_game_view_to_a_page_with_drawers() {
             &mut header,
             &mut swift,
         );
-        emit_view_hooks(&mut swift, &hooks);
+        // The product adds the manifest's contacts after linking the session bridge.
+        hooks.contact_surfaces = vec![("game".into(), 16)];
+        hooks.emit(&mut swift);
+        assert_eq!(
+            swift.contains("typealias ModelCanvasBase = TwoContactWorldView"),
+            enabled
+        );
         assert!(swift.contains("typealias SurfaceBase = TwoContactWorldView"));
         assert_eq!(swift.contains("ModelCanvas.self"), enabled);
         assert_eq!(swift.contains("drainModelCalls()"), enabled);

@@ -39,6 +39,40 @@ fn only_products_with_model_sends_link_the_download_controller() {
         assert_eq!(flags.contains(&"exact_world_models"), enabled);
         assert_eq!(header.contains("exact_session_answer_model"), enabled);
         assert_eq!(swift.contains("return ModelCanvas(frame:"), enabled);
-        assert_eq!(swift.contains("host.drainModelCalls()"), enabled);
+        let drain = swift.split_once("func drainAppHostCommands(").unwrap().1;
+        let body = drain.split_once("\n}").unwrap().0;
+        assert_eq!(body.contains("host.drainModelCalls()"), enabled);
+        assert_eq!(
+            swift.matches("host.drainModelCalls()").count(),
+            usize::from(enabled)
+        );
     }
+}
+
+#[test]
+fn a_game_without_model_places_names_the_worlds_entry() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"org.example.preview","name":"Preview"},"worlds":{"game":"exact-game-plant-life"}}"#,
+    ).unwrap();
+    let plan = contract::compile(
+        r#"component App:
+  mutation shown as shape bool
+  action clear:
+    send shown = unloadModel("game", "stage")
+  view:
+    column:
+      canvas surface=game() width=80 height=48
+      button "Clear" press=clear
+"#,
+    )
+    .unwrap();
+    let why =
+        exact_macos::admit::check_macos_plan(&plan, app.path(), None, false, false).unwrap_err();
+    let refusal = why
+        .iter()
+        .find(|r| r.message.contains("models = true"))
+        .unwrap();
+    assert_eq!(refusal.key.as_deref(), Some("worlds"));
 }

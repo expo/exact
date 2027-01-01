@@ -998,6 +998,9 @@ impl SwiftHooks {
 
     pub(super) fn emit(&self, out: &mut String) {
         out.reserve(8192);
+        if self.world_models {
+            let _ = writeln!(out, "typealias ModelCanvasBase = {}", self.world_base());
+        }
         self.emit_scroll_links(out);
         if self.scroll
             && !self.canvas

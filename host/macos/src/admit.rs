@@ -808,13 +808,12 @@ pub(super) fn plan_refusals(
     let why = rows.map_or_else(
         |why| vec![why],
         |rows| {
-            let mut why = exact_apple_tool::build::canvas_refusals(plan, &rows);
             if let Err(message) =
                 exact_apple_tool::build::check_model_calls(app_dir, plan, &rows, "macos")
             {
-                why.push(message);
+                out.push(keyed("worlds", message));
             }
-            why
+            exact_apple_tool::build::canvas_refusals(plan, &rows)
         },
     );
     out.extend(why.into_iter().map(|message| keyed("surfaces", message)));

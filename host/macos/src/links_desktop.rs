@@ -1012,7 +1012,7 @@ struct MacVideoSeek {{
     swift_sources!(swift; selected.worlds => [r#"@MainActor func drainMacWorldCommands(_ host: SessionView) {
   guard let s = host.session else { return }
   turnMacSurfaces(host)
-"#, optional(selected.archive_plan.world_models, "  host.drainModelCalls()\n"), r#"  while true {
+  while true {
     var tPtr: UnsafePointer<UInt8>?
     var mPtr: UnsafePointer<UInt8>?
     var tLen = 0
