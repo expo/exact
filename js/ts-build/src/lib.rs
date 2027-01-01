@@ -613,7 +613,7 @@ fn build_staged(
         if !publication.actor() {
             return Err(BuildError::new(
                 "contract-ts-admission",
-                "Use `exact:fetch` inside a dataActor source, in a Linux app, a standalone Android app or a standalone Apple development app. For a complete response in a mutation, import `exact:http`.",
+                "Use `exact:fetch` inside a dataActor source, in a Linux app, a standalone Android app or a standalone Apple app. For a complete response in a mutation, import `exact:http`.",
             ));
         }
         fs::write(
@@ -763,7 +763,10 @@ fn build_staged(
         {
             return Err(default);
         }
-        attempt(Some("browser")).map_err(|_| default)
+        match attempt(Some("browser")) {
+            Err(error) if error.code == "contract-ts-bundle" => Err(default),
+            result => result,
+        }
     });
     if refused_grants.is_some() {
         let reasons = refused_grants.into_iter().chain(built.err());
