@@ -664,7 +664,7 @@ On iOS the bar shows a chevron for that control. Write `navigationBackDisplay="t
 
 On iOS, adding `testId="detail-back"` to that control keeps the system Back button and its history menu. In an XCTest on iOS 17 or later, use `app.navigationBars.buttons["detail-back"]`. On iOS 16, find the system button with `app.navigationBars["detail-back"].buttons["BackButton"]`. If the control is disabled or has a nonblank `aria-label`, the bar shows a custom button with the identifier on the button itself.
 
-On Android, Back on the first screen of any tab leaves the app.
+On Android, Back on the first screen of any tab leaves the app, unless the control that `navigationBack` names is on that screen. A menu that opens over the first screen closes with Back when its closing button has that `id`.
 
 A screen that opens or closes on Android slides a short way in the reading direction while the old screen fades out and the new one fades in. On Android 14 and later, a Back gesture moves the screen with the finger instead, where the screen can follow it. If one of the two screens has a text field, a video, a frame or another native view, the new screen is in its place at once, and the old one slides away over it without that view. The change shows at once in these cases:
 
@@ -932,7 +932,7 @@ On macOS, `toolbarPlacement="sidebar-adaptable"` moves a tab bar whose tabs each
 
 On a Mac, if any tab has an `https://` photo, the whole bar stays in the page.
 
-For a sidebar with your own controls, use [`aside toolbarPlacement="sidebar"`](../../@main/apps/custom-sidebar/app.contract). On macOS, Linux and Windows, the first visible such aside on an uncovered screen gets the pane. A visible native tab sidebar takes precedence. Other asides stay in the page. Use `appearance="none"` to keep an aside in the page everywhere. On the web and on hosts without a native sidebar, all asides stay in the page. On macOS and Linux they also stay there in an app with a collection or an account, and on Linux in one with a drawing, a game or signed updates. A Linux app needs [presenters with the `custom-sidebar` feature](platforms/linux.md#show-a-sidebar).
+For a sidebar with your own controls, use [`aside toolbarPlacement="sidebar"`](../../@main/apps/custom-sidebar/app.contract). On macOS, Linux and Windows, the first visible such aside on an uncovered screen gets the pane. A visible native tab sidebar takes precedence. Other asides stay in the page. Use `appearance="none"` to keep an aside in the page everywhere. On the web and on hosts without a native sidebar, all asides stay in the page. On macOS and Linux they also stay there in an app with a collection or an account, and on Linux in one with a drawing, a game, or signed updates without `dataActor` or compiled app code. A Linux app needs [presenters with the `custom-sidebar` feature](platforms/linux.md#show-a-sidebar).
 
 The page gets the remaining space, but `exactViewport()` reports the full window width. If you show the aside at 700 points or wider, opening it in an 860-point window or dragging the divider leaves the reported width at 860. Narrowing the window below 700 hides the aside.
 

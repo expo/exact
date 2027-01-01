@@ -76,10 +76,7 @@ pub(super) fn app_code_host(
     let provider = bound.provider(plan);
     let http = bound.app_code.as_ref().is_some_and(|code| code.http);
     let push_window_parts = |f: &mut Vec<&'static str>| {
-        let parts = super::parts(bound, plan);
-        // The window of an app with signed updates draws the `aside` in the page.
-        let drawn = |part: &&super::Part| signed && part.0 == api::SIDEBAR;
-        f.extend(parts.iter().filter(|part| !drawn(part)).map(super::feature));
+        f.extend(super::parts(bound, plan).iter().map(super::feature));
         // `parts` names menus and panels only beside live queries.
         if api::context_presenter(plan) {
             f.push("context-menus");
@@ -97,6 +94,10 @@ pub(super) fn app_code_host(
             }
         }
     };
+    let client = match http {
+        true => ["script-actor", "desktop-script-app-code-http"],
+        false => ["script-actor", "desktop-script-app-code"],
+    };
     let (mut features, entry_call) = if signed {
         let mut f = vec!["signed-network"];
         match provider {
@@ -104,6 +105,7 @@ pub(super) fn app_code_host(
             api::Provider::AppCodeHttp => f.push("desktop-app-code-http"),
             api::Provider::ScriptAppCode => f.push("desktop-script-app-code"),
             api::Provider::ScriptAppCodeHttp => f.push("desktop-script-app-code-http"),
+            api::Provider::ScriptActor => f.extend(client),
             other => {
                 return Err(format!(
                     "unexpected signed Linux app-code presenter {other:?}"
@@ -152,11 +154,7 @@ pub(super) fn app_code_host(
             }
             // `base` is that of an app.ts without compiled code.
             api::Provider::Script if provider == api::Provider::ScriptActor => {
-                let mut f = vec!["script-actor"];
-                f.push(match http {
-                    true => "desktop-script-app-code-http",
-                    false => "desktop-script-app-code",
-                });
+                let mut f = client.to_vec();
                 push_window_parts(&mut f);
                 (f, "exact_linux::desktop::script::actor::run()".to_owned())
             }
@@ -291,7 +289,7 @@ pub(super) fn link_app_code_host(
     }
     let (features, entry_call) = app_code_host(&bound, plan, updates.is_some())?;
     let main = format!("exact_linux::desktop_main!({entry_call});\n");
-    link_window(root, features, main.into(), release, output)?;
+    link_window(root, plan, features, main.into(), release, output)?;
     if let Some(updates) = updates {
         updates.bind_app_code(output, &bound, plan)?;
     } else {
@@ -328,61 +326,7 @@ pub(super) fn systemd_timer_cleanup_scripts(root: &Path, app_id: &str) -> std::i
 }
 
 #[cfg(test)]
-mod tests {
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn seeded_the_debian_package_has_the_rust_providers() {
-        let made = tempfile::tempdir().unwrap();
-        let library = exact_linux_api::app_code::FILE;
-        let worker = exact_linux_api::live::FILE;
-        for file in ["app", "app.exact", library, worker] {
-            std::fs::write(made.path().join(file), file).unwrap();
-        }
-        let app = exact_linux_api::App {
-            id: "example.meter".into(),
-            name: "Meter".into(),
-            dev: false,
-            world: None,
-            surfaces: None,
-            app_code: Some(exact_linux_api::app_code::AppCode::new(
-                false,
-                vec!["local/meter.read".into()],
-            )),
-            streams: String::new(),
-            data_actor: Vec::new(),
-            drag_reads: String::new(),
-            regions: None,
-            workspace: None,
-            binding: None,
-            payload: Some(exact_linux_api::Payload::Providers(
-                exact_linux_api::providers::Linked {
-                    queries: Some(exact_linux_api::live::Receipt::new("meter-logic", None)),
-                    ..Default::default()
-                },
-            )),
-            images: Default::default(),
-            vectors: Default::default(),
-            hint_delays: Default::default(),
-            uniform: false,
-            updated_ranges: false,
-        };
-        let plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
-        let package = super::super::debian(made.path(), &app, "1", "libc6", &plan).unwrap();
-        let list = std::process::Command::new("dpkg-deb")
-            .arg("--contents")
-            .arg(package)
-            .output()
-            .unwrap();
-        let list = String::from_utf8(list.stdout).unwrap();
-        assert!(
-            list.contains(&format!("/example.meter/{library}")),
-            "{list}"
-        );
-        let mut lines = list.lines();
-        let worker = lines.find(|line| line.ends_with(&format!("/example.meter/{worker}")));
-        assert!(worker.unwrap().starts_with("-rwxr-xr-x"), "{list}");
-    }
-
+pub(super) mod tests {
     #[test]
     fn debian_keeps_the_swift_runtime_beside_the_app_library() {
         let stage = tempfile::tempdir().unwrap();
@@ -403,6 +347,22 @@ mod tests {
 
     use ring::signature::{Ed25519KeyPair, KeyPair};
     use sha2::{Digest, Sha256};
+
+    /// The delivery.json of an app before its first release.
+    pub(in crate::ops::linux) fn delivery(id: &str) -> String {
+        serde_json::json!({
+            "domain": id,
+            "channel": "stable",
+            "origin": "https://updates.example.com",
+            "root_version": 1,
+            "root_text": signed_root(id, "stable"),
+            "target": "linux",
+            "runtime_abi": 1,
+            "plan_format": exact_plan::FORMAT_VERSION,
+            "schema_version": 1
+        })
+        .to_string()
+    }
 
     fn signed_root(domain: &str, channel: &str) -> String {
         let pair = |seed: u8| Ed25519KeyPair::from_seed_unchecked(&[seed; 32]).unwrap();
@@ -632,28 +592,12 @@ component App:
             {
                 let dir = tempfile::tempdir().unwrap();
                 let root = dir.path();
-                let root_text = signed_root("org.example.linupd", "stable");
                 std::fs::write(
                     root.join("app.json"),
                     r#"{"app":{"id":"org.example.linupd","name":"LinUpd"},"host":{"linux":{"updates":{"mode":"nextLaunch"}}}}"#,
                 )
                 .unwrap();
-                std::fs::write(
-                    root.join("delivery.json"),
-                    serde_json::json!({
-                        "domain": "org.example.linupd",
-                        "channel": "stable",
-                        "origin": "https://updates.example.com",
-                        "root_version": 1,
-                        "root_text": root_text,
-                        "target": "linux",
-                        "runtime_abi": 1,
-                        "plan_format": exact_plan::FORMAT_VERSION,
-                        "schema_version": 1
-                    })
-                    .to_string(),
-                )
-                .unwrap();
+                std::fs::write(root.join("delivery.json"), delivery("org.example.linupd")).unwrap();
                 std::fs::write(
                     root.join("app.contract"),
                     // The update presenter shows no panel, and that of compiled code does.

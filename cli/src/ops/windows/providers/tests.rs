@@ -1014,6 +1014,7 @@ directory = "vendor"
         root: &sdk,
         lock: &fs::read(sdk.join("Cargo.lock")).unwrap(),
         manifest: &manifest,
+        plan: &contract::compile_path(&app.join("app.contract")).unwrap(),
         builds: &dir.path().join("builds"),
         key: [0; 32],
     }

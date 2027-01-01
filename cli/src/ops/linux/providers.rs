@@ -398,7 +398,7 @@ fn compile_script(
     release: bool,
 ) -> Result<Vec<u8>, String> {
     if !actor.is_empty() {
-        return super::actor::compile(map, plan, actor, app_code, release);
+        return super::actor::compile(map, plan, actor, None, app_code, release);
     }
     let direct = crate::ops::stage::direct_surface(
         exact_library_build::Host::Linux,
@@ -1305,6 +1305,7 @@ pub(super) fn link(
         root: &sdk,
         lock: &lock,
         manifest: &manifest,
+        plan,
         builds: &root.join("target/exact-linux/modules/v1"),
         key: version,
     };
