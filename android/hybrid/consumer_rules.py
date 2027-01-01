@@ -101,7 +101,6 @@ def fits(option, rest):
         [n.replace(".", "/").encode() for n in re.findall(r"(?<!!)@(?!interface\s)([\w$.-]+)", text)]
         for text in (option, members)]
     # A condition also finds inherited members. Other rules do not require the members to exist.
-    qualified = bool(base or on_class or on_members)
     inherits = option.startswith("-if")
     if not inherits and not option.startswith("-keepclasseswith"):
         on_members = []
@@ -110,25 +109,27 @@ def fits(option, rest):
         return (all(n in load(name) for n in on_class)
                 and all(any(n in load(c) for c in (lineage(name) if inherits else [name])) for n in on_members)
                 and (not base or base in supertypes(name)))
-    return test, qualified
+    return test, bool(base or on_class or on_members)
 
 
 def select(patterns, values, scope, users=None, qualified=False):
     """Yield the classes that a list selects. The first pattern that fits a class decides."""
+    default = users if users is not None and qualified else scope
     decided = set()
     for item in map(str.strip, fill(patterns, values).split(",")):
         # A Kotlin library can name callbacks in the app or another dependency.
         # A bare wildcard (including one in a list) still belongs to the library.
         pattern = item.lstrip("!")
         named = re.match(r"[\w$-]+(?:\.|$)", pattern)
-        candidates = users if users is not None and (qualified or named or item.startswith("!")) else scope
+        # Exclusions must also cover named callbacks selected by a later pattern.
+        candidates = users if users is not None and (named or item.startswith("!")) else default
         for name, held in match(pattern, candidates):
             if name not in decided:
                 decided.add(name)
                 if item[0] != "!":
                     yield name, held
     if item[0] == "!":
-        yield from ((name, {}) for name in scope if name not in decided)
+        yield from ((name, {}) for name in default if name not in decided)
 
 
 def resolve(texts, scope, users=None):
@@ -189,11 +190,15 @@ def resolve(texts, scope, users=None):
                 yield MARK.sub(lambda m: m[2], rule).replace("\0", "*")
 
 
+def class_entry(name):
+    return name.lower().endswith(".class") and not name.startswith("META-INF/") and name != "module-info.class"
+
+
 def render(src, graph, paths, provider=None, kotlin_app=False):
     provided = set()
     for path in paths:
         jar = zipfile.ZipFile(path)
-        names = {n[:-6].replace("/", "."): (jar, n) for n in jar.namelist() if n.endswith(".class")}
+        names = {n[:-6].replace("/", "."): (jar, n) for n in jar.namelist() if class_entry(n)}
         files.update(names)
         if path == provider:
             # Exact's glue and modules are compiled with the provider code but belong to the host.

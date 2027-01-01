@@ -1281,6 +1281,51 @@ fn kotlin_consumer_rules_reach_r8_only_in_library_scope() {
         rules.contains("-keep class app.Callback") && !rules.contains("app.Unused"),
         "{rules}"
     );
+    for (file, entry) in [
+        ("exact-types.jar", "app/Record.CLASS"),
+        ("exact-app.jar", "app/Bridge.class"),
+        ("dep-01-exact-packages.jar", "app/Package.class"),
+    ] {
+        fs::write(
+            work.join(file),
+            build_stored_zip(&[(entry, b"Lsdk/Anno;".to_vec())]),
+        )
+        .unwrap();
+    }
+    fs::write(
+        work.join("dep-02-runtime.jar"),
+        build_stored_zip(&[
+            ("runtime/Plugin.CLASS", vec![1]),
+            ("META-INF/proguard/legacy.pro", b"-dontshrink".to_vec()),
+            (
+                "META-INF/com.android.tools/r8-from-1.0/rules.pro",
+                b"-keep class **".to_vec(),
+            ),
+        ]),
+    )
+    .unwrap();
+    write(
+        b"-keepclassmembers interface * { @sdk.http.* <methods>; }\n\
+            -keep @sdk.Anno class !app.Package\n\
+            -keep class app.Package\n\
+            -keep class !app.Callback, **",
+    );
+    merge().unwrap();
+    let rules = list("consumer.pro");
+    let expected = [
+        "-keepclassmembers interface sdk.Api { @sdk.http.* <methods>; }",
+        "-keep @sdk.Anno class app.Bridge,app.Callback,app.Record",
+        "-keep class sdk.Api",
+        "-keep class app.Package",
+        "-keep class runtime.Plugin",
+    ];
+    assert!(
+        expected
+            .iter()
+            .all(|line| rules.lines().any(|r| r == *line)),
+        "{rules}"
+    );
+    assert!(!rules.contains("app.Unused"), "{rules}");
 }
 
 #[test]

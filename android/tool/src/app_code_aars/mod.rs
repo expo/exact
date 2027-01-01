@@ -266,40 +266,6 @@ pub fn merge_kotlin_aars(args: &MergeArgs<'_>) -> Result<()> {
     if layouts_pro.is_file() && fs::metadata(&layouts_pro).map_or(0, |m| m.len()) > 0 {
         proguard_list.push(layouts_pro);
     }
-    if !active_artifacts.is_empty() {
-        let inputs: Vec<_> = active_artifacts
-            .iter()
-            .map(|art| {
-                serde_json::json!({
-                    "coordinate": art.coordinate,
-                    "jars": art.jars,
-                    "rules": art.proguard_files,
-                })
-            })
-            .collect();
-        let input = out_dir.join("consumer.json");
-        fs::write(
-            &input,
-            serde_json::to_vec(&inputs).map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| format!("{}: {e}", input.display()))?;
-        let script = concat!(
-            include_str!("../native_views/libraries/metadata.py"),
-            include_str!("../../../hybrid/consumer_rules.py"),
-            include_str!("consumer.py"),
-        );
-        run_cmd(
-            Command::new("python3")
-                .args(["-I", "-c", script, "--kotlin"])
-                .arg(&input)
-                .arg(args.kotlin_work.join("app.jar"))
-                .args(&extra_jars),
-            "Read Kotlin consumer rules",
-        )?;
-        proguard_list.push(out_dir.join("consumer.pro"));
-    }
-    write_lines(&out_dir.join("proguard.list"), &proguard_list)?;
-
     // 8. Deduplicate classes across `kotlin-stdlib`, kept `$nv_stage/src/*.jar`, core app JARs,
     //    and active Kotlin dependency JARs when Maven deps are present so R8/D8 never sees a class
     //    defined twice. When only `<app_dir>/AndroidManifest.xml` was merged without Maven deps,
@@ -375,6 +341,40 @@ pub fn merge_kotlin_aars(args: &MergeArgs<'_>) -> Result<()> {
         }
         candidate_jars.extend(extra_jars);
 
+        if !active_artifacts.is_empty() || !candidate_jars.is_empty() {
+            let inputs: Vec<_> = active_artifacts
+                .iter()
+                .map(|art| {
+                    serde_json::json!({
+                        "coordinate": art.coordinate,
+                        "jars": art.jars,
+                        "rules": art.proguard_files,
+                    })
+                })
+                .collect();
+            let input = out_dir.join("consumer.json");
+            fs::write(
+                &input,
+                serde_json::to_vec(
+                    &serde_json::json!({"artifacts": inputs, "paths": candidate_jars}),
+                )
+                .map_err(|e| e.to_string())?,
+            )
+            .map_err(|e| format!("{}: {e}", input.display()))?;
+            let script = concat!(
+                include_str!("../native_views/libraries/metadata.py"),
+                include_str!("../../../hybrid/consumer_rules.py"),
+                include_str!("consumer.py"),
+            );
+            run_cmd(
+                Command::new("python3")
+                    .args(["-I", "-c", script, "--kotlin"])
+                    .arg(&input),
+                "Read Kotlin consumer rules",
+            )?;
+            proguard_list.push(out_dir.join("consumer.pro"));
+        }
+
         let dedup_dir = out_dir.join("dedup-jars");
         let mut r8_jars: Vec<PathBuf> = Vec::new();
         for (idx, jar) in candidate_jars.into_iter().enumerate() {
@@ -386,6 +386,8 @@ pub fn merge_kotlin_aars(args: &MergeArgs<'_>) -> Result<()> {
         let dropped_list: Vec<PathBuf> = dropped_nv_jars.into_iter().collect();
         write_lines(&out_dir.join("drop-nv-jars.list"), &dropped_list)?;
     }
+
+    write_lines(&out_dir.join("proguard.list"), &proguard_list)?;
 
     // 9. Emit `assets/ExactKotlinAars.json` ONLY when Kotlin AARs actually contributed APK entries
     //    or manifest components (zero bytes when unused, P9).
