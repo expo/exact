@@ -724,6 +724,12 @@ function checkBrowserExports(exports) {
   return exportKinds;
 }
 
+// The descriptor qualifies a module function as $scope$package$name.
+// Each Wasm instance exports the author's local identifier.
+export function directSymbol(name) {
+  return 'exact_function_' + name.slice(name.lastIndexOf('$') + 1);
+}
+
 export function inspectWasmModule(module) {
   const inert = { exact: { wake() {}, read() { return 1; } } };
   let exportKinds;
@@ -762,7 +768,7 @@ export function inspectWasmModule(module) {
     throw new Error(`the library exports ${functions.length} functions and gives ${functionCount}`);
   }
   for (const fn of functions) {
-    const symbol = `exact_function_${fn.name}`;
+    const symbol = directSymbol(fn.name);
     if (exportKinds.get(symbol) !== 'function') {
       throw new Error(`the library exports function ${fn.name} without ${symbol}`);
     }

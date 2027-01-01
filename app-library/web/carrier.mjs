@@ -78,6 +78,7 @@ import {
   createOpfsStore,
   createWebStream,
   decodeWorkBatch,
+  directSymbol,
   handleWebFileWork,
   inspectWasmModule,
   instantiateModule,
@@ -92,7 +93,7 @@ import {
   writeNetEvent,
 } from './net.mjs';
 
-export { LIMIT_BYTES, createWebNetService, reserve };
+export { LIMIT_BYTES, createWebNetService, directSymbol, reserve };
 
 const VIEW_SIZE = 16;
 const BATCH_SIZE = 16;
@@ -1382,7 +1383,7 @@ export function start(module, services) {
         (entry) => entry.function && entry.name === name && entry.digest === digest,
       );
       if (!found) return null;
-      const symbol = `exact_function_${name}`;
+      const symbol = directSymbol(name);
       return (views = [], outSize = 0) => {
         const instance = ensureDirectInstance();
         const byteViews = views.map(asBytes);
