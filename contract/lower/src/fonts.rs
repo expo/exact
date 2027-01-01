@@ -244,37 +244,63 @@ impl Lowerer<'_> {
         Ok(())
     }
 
-    /// Face checks and the binding must see the same stacks. Leave runtime
-    /// strings and design tokens to their own paths.
-    fn family_helper(&self, e: &Expr) -> Option<Expr> {
+    /// Visit each returned helper once, even when several arms call it.
+    /// An open result leaves the entire choice on the runtime string path.
+    fn family_helpers(&self, e: &Expr) -> Option<BTreeMap<String, Expr>> {
         let Expr::Call(name, ..) = e else {
             return None;
         };
-        if !self.types.shapes.fns.get(name)?.1.is_string() {
-            return None;
+        let mut pending = vec![name.clone()];
+        let mut bodies = BTreeMap::new();
+        while let Some(name) = pending.pop() {
+            if bodies.contains_key(&name) {
+                continue;
+            }
+            if !self.types.shapes.fns.get(&name)?.1.is_string() {
+                return None;
+            }
+            let mut body = self.fns.get(name.as_str())?.1.clone();
+            fold_constant_families(&mut body);
+            if !Self::family_arms(&body, &mut |arm| match arm {
+                Expr::Str(s, _) => crate::theme::measure_named(&self.cx, s).is_none(),
+                Expr::Call(next, ..) => {
+                    pending.push(next.clone());
+                    true
+                }
+                _ => false,
+            }) {
+                return None;
+            }
+            bodies.insert(name, body);
         }
-        let mut body = self.fns.get(name.as_str())?.1.clone();
-        fold_constant_families(&mut body);
-        if !Self::literal_arms(&body) || crate::components_frames::style_results(&body).any(
-            |e| matches!(e, Expr::Str(s, _) if crate::theme::measure_named(&self.cx, s).is_some()),
-        ) {
-            return None;
-        }
-        Some(body)
+        Some(bodies)
     }
 
     /// The declared families a node's `font-family` can name, for the face
     /// checks ([`font_use`]).
     pub(super) fn font_use(&self, attrs: &[Attr]) -> Result<Vec<FontUse>, LowerError> {
-        let mut attrs = std::borrow::Cow::Borrowed(attrs);
-        if !self.declared_fonts.is_empty() {
-            if let Some(i) = attrs.iter().position(|a| a.name == "font-family") {
-                if let Some(body) = self.family_helper(&attrs[i].value) {
-                    attrs.to_mut()[i].value = body;
-                }
+        let helpers = if self.declared_fonts.is_empty() {
+            None
+        } else {
+            attrs
+                .iter()
+                .position(|a| a.name == "font-family")
+                .and_then(|i| {
+                    self.family_helpers(&attrs[i].value)
+                        .map(|bodies| (i, bodies))
+                })
+        };
+        let uses = if let Some((i, bodies)) = helpers {
+            let mut attrs = attrs.to_vec();
+            let mut uses = Vec::new();
+            for body in bodies.into_values() {
+                attrs[i].value = body;
+                uses.extend(font_use(&self.cx, &self.declared_fonts, &attrs)?);
             }
-        }
-        let uses = font_use(&self.cx, &self.declared_fonts, &attrs)?;
+            uses
+        } else {
+            font_use(&self.cx, &self.declared_fonts, attrs)?
+        };
         debug_assert!(uses
             .iter()
             .all(|u| self
@@ -293,9 +319,11 @@ impl Lowerer<'_> {
         scope: &Scope,
         locals: u16,
     ) -> Result<Code, LowerError> {
-        if let Some(mut body) = self.family_helper(&a.value) {
-            self.replace_arms(&mut body)?;
-            return expr::style_call(self, &a.value, &body, scope, locals);
+        if let Some(mut bodies) = self.family_helpers(&a.value) {
+            for body in bodies.values_mut() {
+                self.replace_arms(body)?;
+            }
+            return expr::family_call(self, &a.value, &bodies, scope, locals);
         }
         let mut value = a.value.clone();
         fold_constant_families(&mut value);
@@ -396,14 +424,21 @@ impl Lowerer<'_> {
         Ok(())
     }
 
-    fn literal_arms(e: &Expr) -> bool {
+    fn family_arms(e: &Expr, check: &mut impl FnMut(&Expr) -> bool) -> bool {
         match e {
-            Expr::Str(..) | Expr::None(_) => true,
-            Expr::Ternary(_, yes, no, _) => Self::literal_arms(yes) && Self::literal_arms(no),
-            Expr::Match { some, none, .. } => Self::literal_arms(some) && Self::literal_arms(none),
-            Expr::Let { body, .. } => Self::literal_arms(body),
-            _ => false,
+            Expr::Ternary(_, yes, no, _)
+            | Expr::Match {
+                some: yes,
+                none: no,
+                ..
+            } => Self::family_arms(yes, check) && Self::family_arms(no, check),
+            Expr::Let { body, .. } => Self::family_arms(body, check),
+            _ => check(e),
         }
+    }
+
+    fn literal_arms(e: &Expr) -> bool {
+        Self::family_arms(e, &mut |arm| matches!(arm, Expr::Str(..) | Expr::None(_)))
     }
 
     pub(super) fn literal_family_arms(e: &Expr) -> bool {
@@ -474,7 +509,9 @@ impl Lowerer<'_> {
                 self.replace_arms(none)?;
             }
             Expr::Let { body, .. } => self.replace_arms(body)?,
-            _ => unreachable!("literal_arms admitted only these"),
+            // Each returned call has its own body in family_helpers.
+            Expr::Call(..) => {}
+            _ => unreachable!("checked family arms"),
         }
         Ok(())
     }

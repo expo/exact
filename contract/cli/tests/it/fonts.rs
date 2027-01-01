@@ -49,6 +49,36 @@ component App:
 }
 
 #[test]
+fn nested_family_calls_keep_text_and_arguments_as_strings() {
+    let source = r#"fn family(tag: string) -> string = tag == "ar" ? "system-ui, serif" : "monospace"
+fn choose(lang: option<string>) -> string = match lang { case some(tag) => family(tag), case none => "sans-serif" }
+component App:
+  state lang: option<string> = some("ar")
+  view:
+    text choose(lang) font-family=choose(lang) testId="sample"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let stack = crate::exact_runner::bridge::plan_stack(&plan, "system-ui, serif").unwrap();
+    let runner = Runner::boot(
+        plan,
+        NoData,
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let kernel = runner.kernel();
+    let node = kernel
+        .node_by_key(kernel.find_by_test_id("sample")[0])
+        .unwrap();
+    assert_eq!(
+        node.props.str(exact_kernel_style::PropId::Text),
+        Some("system-ui, serif")
+    );
+    assert_eq!(node.style.font_family, stack);
+}
+
+#[test]
 fn an_enum_names_a_family_as_a_string_does() {
     let bound = |ty: &str, init: &str| {
         let plan = contract::compile(&format!(
@@ -89,6 +119,7 @@ fn an_enum_family_that_names_a_bundled_font_is_refused() {
             &format!(
                 r#"font "Fixture Sans" = "assets/fixture.ttf"
 fn face(on: bool) -> string = on ? "Fixture Sans" : "serif"
+fn label(on: bool) -> string = face(on)
 component App
   state family: enum<"Arial", "Fixture Sans"> = "Arial"
   state choice: option<enum<"Arial", "fixture sans, serif">> = none
@@ -101,8 +132,10 @@ component App
         contract::compile_path(&path)
     };
     compile(r#"(useFamily ? "Fixture Sans" : "serif")"#).unwrap();
-    let bold = compile("face(useFamily) font-weight=700").unwrap_err();
-    assert_eq!(bold.id, "lower-font-face");
+    for helper in ["face", "label"] {
+        let bold = compile(&format!("{helper}(useFamily) font-weight=700")).unwrap_err();
+        assert_eq!(bold.id, "lower-font-face");
+    }
     compile(r#"(match choice { case some(name) => "Arial", case none => "serif" })"#).unwrap();
     for value in [
         "family",
