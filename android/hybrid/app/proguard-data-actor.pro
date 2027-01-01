@@ -8,6 +8,9 @@
 -keep class exact.android.LibrarySocketsFactory {
     public exact.android.LibrarySocketsPool open(long);
 }
+-keepclassmembers class * extends exact.android.LibrarySocketsFactory {
+    public exact.android.LibrarySocketsPool open(long);
+}
 -keep interface exact.android.LibrarySocketsPool {
     public void connect(long, java.nio.ByteBuffer);
     public void send(long, long, int, java.nio.ByteBuffer);

@@ -570,7 +570,7 @@ component App:
       list virtualized=true height=200 estimated-item-height=24:
         for mark in marks:
           text mark.price height=24
-      input value=code aria-label="Code" type="password"
+      input bind=code aria-label="Code" type="password"
       button "Sign in" press=enter
       button "Sign out" press=leave
 ```
@@ -610,7 +610,7 @@ component App:
         text line
       view padding=16 background-color="-exact-fill" dropAccept="x-exact/price" drop=keep:
         text `Kept: ${kept}`
-      input value=code aria-label="Code" type="password"
+      input bind=code aria-label="Code" type="password"
       button "Sign in" press=enter
       button "Sign out" press=leave
 ```
@@ -648,7 +648,7 @@ adb reverse tcp:8787 tcp:8787
 - Android can cut the network of an app in the background, for example in [Doze](https://developer.android.com/training/monitoring-device-state/doze-standby). The host sends a ping on a socket after 60 seconds of silence. Without a sign of life in the next 60 seconds, the socket fires `error` and `close` with code 1006. Connect again in `onclose`, as the example does. The server may not hear that the old connection ended, so let it drop connections that stay silent.
 - A `WebSocket` uses no proxy.
 - A release APK refuses the `net.websocket` and `secret.keep` grants even when the bundle never uses them. Run `exact check android --release` to find them. Support awaits a run on a physical phone.
-- An app with `auth`, `rust.module` or compiled code such as `app.rs` cannot have those two grants beside `dataActor` yet.
+- An app with `auth`, `rust.module` or compiled code such as `app.rs` cannot declare those two grants beside `dataActor` yet, even in a development build.
 
 ### Keep a client on the web
 

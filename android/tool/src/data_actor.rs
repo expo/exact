@@ -12,12 +12,12 @@ const EXPORTS: [&str; 2] = [
 ];
 
 /// What a confined module asks for beyond HTTP, in words for the author.
-fn asked(module: &[u8], release: Option<&Path>) -> Result<Vec<&'static str>> {
+fn asked(module: &[u8], app: Option<&Path>) -> Result<Vec<&'static str>> {
     let sockets = exact_js_ibex::socket_grants(module).map_err(|e| e.to_string())?;
     let secrets = exact_js_ibex::secret_grants(module).map_err(|e| e.to_string())?;
-    // Bundling drops unused grants. Release admission also covers the declaration.
+    // Bundling drops unused grants. An APK that refuses either grant checks declarations too.
     let (mut sockets, mut secrets) = (!sockets.is_empty(), !secrets.is_empty());
-    if let Some(entry) = release.map(|app| app.join("app.ts")) {
+    if let Some(entry) = app.map(|app| app.join("app.ts")) {
         match std::fs::read_to_string(&entry) {
             Ok(text) => {
                 if let Some(grants) =
@@ -42,7 +42,18 @@ pub fn admit(app: &Path, module: &[u8], development: bool) -> Result<bool> {
     if manifest.data_actor().is_empty() {
         return Ok(false);
     }
-    let asked = asked(module, (!development).then_some(app))?;
+    let beside = if manifest.json.get("auth").is_some() {
+        Some("`auth`".into())
+    } else if let Some(file) = exact_library_build::file(app) {
+        let file = file.file_name().unwrap_or_default().to_string_lossy();
+        Some(format!("`{file}`"))
+    } else if manifest.json.pointer("/rust/module").is_some() {
+        Some("`rust.module`".into())
+    } else {
+        None
+    };
+    let declarations = (!development || beside.is_some()).then_some(app);
+    let asked = asked(module, declarations)?;
     if asked.is_empty() {
         return Ok(false);
     }
@@ -50,14 +61,7 @@ pub fn admit(app: &Path, module: &[u8], development: bool) -> Result<bool> {
     if !development {
         return Err(format!("A release APK does not yet give {asked} to the sources of `dataActor`. Run `exact build android` without --release, or remove the grant from app.ts."));
     }
-    let beside = if manifest.json.get("auth").is_some() {
-        "`auth`".into()
-    } else if let Some(file) = exact_library_build::file(app) {
-        let file = file.file_name().unwrap_or_default().to_string_lossy();
-        format!("`{file}`")
-    } else if manifest.json.pointer("/rust/module").is_some() {
-        "`rust.module`".into()
-    } else {
+    let Some(beside) = beside else {
         return Ok(asked.contains("net.websocket"));
     };
     Err(format!("An Android app with {beside} cannot give {asked} to the sources of `dataActor` yet. Remove {beside}, or remove the grant from app.ts."))
@@ -143,6 +147,12 @@ mod tests {
         assert_eq!(admit(code.path(), &module(FETCH), true), Ok(false));
         let why = admit(code.path(), &module(SOCKET), true).unwrap_err();
         assert!(why.contains("with `app.rs`"), "{why}");
+        for (grant, name) in [(SOCKET, "`net.websocket`"), (SECRET, "`secret.keep`")] {
+            let source = format!(r#"export const grants = "{grant}""#);
+            std::fs::write(code.path().join("app.ts"), source).unwrap();
+            let why = admit(code.path(), &module(FETCH), true).unwrap_err();
+            assert!(why.contains("with `app.rs`") && why.contains(name), "{why}");
+        }
     }
 
     #[test]

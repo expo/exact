@@ -32,6 +32,12 @@ This RFC establishes four buildable decisions (**D1–D4**), stages the Collecti
 
 ### D1. Version 2 Stateful Data-Actor Contract (`engine/wire/tables/actor_v2.toml` + `data/actor-api/`)
 
+When a native session actor retires, the runtime revokes access to secrets,
+HTTP and the turn host before calling `return()` on its iterators. Cleanup
+can release local state but cannot restore a token after sign-out, send a
+request or open another socket. Cancelling one reader in a live actor
+leaves the actor's grants in force.
+
 #### Android session driver
 
 The first call starts the worker. Only an app that uses the network waits

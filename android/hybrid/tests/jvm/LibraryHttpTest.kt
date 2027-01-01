@@ -964,6 +964,12 @@ object LibraryHttpTest {
                         out.write(resp.toString().toByteArray(StandardCharsets.US_ASCII))
                         out.flush()
 
+                        if (req.path == "/restart") {
+                            writeServerWsFrame(out, 0x8, encodeWsClosePayload(1012, "Service restart"))
+                            readClientWsFrame(input)
+                            return@thread
+                        }
+
                         if (req.path == "/flood") {
                             for (i in 0 until 20) {
                                 writeServerWsFrame(out, 0x1, "msg-$i".toByteArray())
@@ -1050,6 +1056,16 @@ object LibraryHttpTest {
         check(closedEv.kind == 4 && closedEv.argInt == 4001 && String(closedEv.d1) == "done-ok") {
             "expected close 4001/done-ok, got $closedEv"
         }
+
+        val restart = queues.computeIfAbsent(3L) { LinkedBlockingQueue() }
+        pool.connect(3L, encodeWsSpec("ws://127.0.0.1:$port/restart"))
+        check(restart.poll(5, TimeUnit.SECONDS)!!.kind == 1)
+        pool.read(3L, 1)
+        val close = restart.poll(5, TimeUnit.SECONDS)!!
+        check(close.kind == 4 && close.argInt == 1012 && String(close.d1) == "Service restart") {
+            "expected close 1012/Service restart, got $close"
+        }
+        check(isValidWireCloseCode(1013) && isValidWireCloseCode(1014) && !isValidWireCloseCode(1015))
 
         // 2. Credit-gated backpressure: only 2 messages delivered when 2 credits granted.
         val q2 = queues.computeIfAbsent(2L) { LinkedBlockingQueue() }
