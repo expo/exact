@@ -18,6 +18,7 @@ fn motion_answers_reach_the_game_page() {
             .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
             .arg(std::env::join_paths([&android, &stdlib]).unwrap())
             .arg(root.join("app/src/main/java/exact/android/world/ExactWorldHost.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ExactWorldPostQueue.kt"))
             .arg(root.join("tests/jvm/url/Native.kt"))
             .arg(root.join("tests/jvm/world"))
             .arg("-d")
@@ -28,10 +29,15 @@ fn motion_answers_reach_the_game_page() {
     let source = r#"component App:
   mutation answer as shape string
   action ask:
-    send answer = requestPermission("accelerometer", "world")
+    postMessage("a", "other")
+    postMessage("b", "other")
+    postMessage("one", "world")
+    postMessage("two", "world")
+    send answer = requestPermission("accelerometer", "other")
   view:
     column:
       canvas surface=world() width=80 height=48
+      canvas surface=other() width=80 height=48
       button "Shake" press=ask testId="ask"
       text (failed(answer) ? "failed" : answer ?? "waiting")
 "#;

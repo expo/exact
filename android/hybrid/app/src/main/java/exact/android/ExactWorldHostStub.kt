@@ -9,7 +9,6 @@ import android.widget.FrameLayout
  * Zero-cost world host stub linked into apps without embedded worlds (P9).
  */
 internal class ExactWorldHost {
-    fun turned(session: Long) {}
     fun answerMotion(session: Long): Boolean = false
 
     companion object {
@@ -38,6 +37,16 @@ internal class ExactWorldHost {
     fun onTrimMemory(level: Int) {}
     fun dispatchKeyEvent(event: KeyEvent): Boolean = false
     fun dispatchGenericMotionEvent(event: MotionEvent): Boolean = false
+}
+
+internal class ExactWorldPostQueue {
+    fun isNotEmpty() = false
+    fun clearRetryScheduled() {}
+    fun drainOnOwner(sessionHandle: Long, worldHost: ExactWorldHost, scheduleRetry: () -> Unit) {
+        while (takeWorldPost(sessionHandle) != null) {
+            // A shared page can send a post on a host without a world.
+        }
+    }
 }
 
 internal const val APP_SURFACES = false

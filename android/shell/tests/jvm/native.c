@@ -253,6 +253,16 @@ JNIEXPORT void JNICALL Java_dev_exact_shell_ActivityStatusTest_reportFrameFailur
 
 JNIEXPORT jlong JNICALL Java_dev_exact_shell_ExactWorldSurface_nativeOpen(
         JNIEnv *env, jclass type, jobject world, jstring game, jobject assets, jstring files) {
+    // WorldInputTest supplies the expected directory as the game name.
+    const char *expected = (*env)->GetStringUTFChars(env, game, NULL);
+    const char *path = (*env)->GetStringUTFChars(env, files, NULL);
+    int mismatch = expected[0] == '/' && strcmp(expected, path) != 0;
+    (*env)->ReleaseStringUTFChars(env, files, path);
+    (*env)->ReleaseStringUTFChars(env, game, expected);
+    if (mismatch) {
+        refuse_view_report(env, "wrong save directory for canvas");
+        return 0;
+    }
     report(env, world, NULL);
     return 42;
 }

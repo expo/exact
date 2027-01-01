@@ -4,6 +4,7 @@ import android.app.Activity
 import android.util.Log
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.ViewTreeObserver
 import android.widget.FrameLayout
 import dev.exact.shell.ExactWorldSurface
 import java.nio.ByteBuffer
@@ -28,53 +29,46 @@ internal class ExactWorldHost {
         const val POST_OVERSIZED: Int = ExactWorldSurface.POST_OVERSIZED
         const val POST_CLOSED: Int = ExactWorldSurface.POST_CLOSED
 
-        internal const val STATE_UNATTACHED = 0
-        internal const val STATE_ATTACHED = 1
-        internal const val STATE_CLOSED = 2
-
-        /**
-         * Map lifecycle state + optional surface post result into the wire outcome:
-         * - While unattached (before `attach()` finishes), return `POST_FULL` so callers
-         *   queue initial messages in `pendingWorldPosts` until `attach()` / `onReady()` wakes them.
-         * - Once permanently closed (no world asset, attach failure, or `onDestroy()`), return
-         *   `POST_CLOSED`.
-         */
-        internal fun resolvePostStatus(
-            target: String,
-            state: Int,
-            surfacePost: (() -> Int)?,
-        ): Int {
-            if (target != "world") return POST_ACCEPTED
-            return when (state) {
-                STATE_ATTACHED -> surfacePost?.invoke() ?: POST_CLOSED
-                STATE_UNATTACHED -> POST_FULL
-                else -> POST_CLOSED
-            }
-        }
+        private const val STATE_UNATTACHED = 0
+        private const val STATE_ATTACHED = 1
+        private const val STATE_CLOSED = 2
     }
 
     private data class Canvas(val node: Int, val generation: Int, val name: String)
     private class Mount(val canvas: Canvas, val game: ExactWorldSurface, val view: android.view.SurfaceView) {
         val placement = FieldPlacement()
-        fun place(page: ExactCanvasView) {
+        private var clip: android.graphics.Rect? = null
+
+        fun place(page: ExactCanvasView): Boolean {
             val node = page.scene.nodes[canvas.node]
             val d = page.density
             if (node == null || node.generation != canvas.generation ||
                 !placement.resolve(page.scene, node, 0, d, page::gestureTransform) || placement.alpha <= 0f) {
                 view.visibility = android.view.View.INVISIBLE
-                return
+                return true
             }
-            val w = (node.shownWidth * placement.scale * d).roundToInt()
-            val h = (node.shownHeight * placement.scaleY * d).roundToInt()
+            val w = (node.shownWidth * placement.scale * d).roundToInt().coerceAtLeast(0)
+            val h = (node.shownHeight * placement.scaleY * d).roundToInt().coerceAtLeast(0)
             val params = view.layoutParams
-            if (params.width != w || params.height != h) {
-                params.width = w.coerceAtLeast(0)
-                params.height = h.coerceAtLeast(0)
+            val resized = params.width != w || params.height != h
+            if (resized) {
+                params.width = w
+                params.height = h
                 view.layoutParams = params
             }
             view.x = page.x + placement.x * d
             view.y = page.y + placement.y * d
-            view.visibility = if (w > 0 && h > 0) android.view.View.VISIBLE else android.view.View.INVISIBLE
+            val left = (placement.left * placement.scale * d).roundToInt()
+            val top = (placement.top * placement.scaleY * d).roundToInt()
+            val right = (placement.right * placement.scale * d).roundToInt().coerceAtMost(w)
+            val bottom = (placement.bottom * placement.scaleY * d).roundToInt().coerceAtMost(h)
+            val old = clip
+            if (old == null || old.left != left || old.top != top || old.right != right || old.bottom != bottom) {
+                clip = android.graphics.Rect(left, top, right, bottom)
+                view.clipBounds = clip
+            }
+            view.visibility = if (right > left && bottom > top) android.view.View.VISIBLE else android.view.View.INVISIBLE
+            return !resized
         }
     }
 
@@ -93,8 +87,7 @@ internal class ExactWorldHost {
     private var focused = false
     private var active: Mount? = null
 
-    // The owner stops taking posts at the first full inbox. Its retry belongs to that generation.
-    private var waiting: Canvas? = null
+    private var preDraw: ViewTreeObserver.OnPreDrawListener? = null
 
     fun attach(
         activity: Activity,
@@ -104,16 +97,26 @@ internal class ExactWorldHost {
         onWake: () -> Unit = {},
     ) {
         if (state == STATE_CLOSED) return
-        game = activity.assets.open("world.name").bufferedReader().use { it.readText().trim() }
+        game = try {
+            activity.assets.open("world.name").bufferedReader().use { it.readText().trim() }
+        } catch (_: Throwable) {
+            ""
+        }
+        if (game.isEmpty()) {
+            onDestroy()
+            onWake()
+            return
+        }
         page = canvasView
         page.passThroughUnclaimedTouches = true
         record = onRecord
         wake = onWake
         root = rootLayout
-        rootLayout.viewTreeObserver.addOnPreDrawListener {
-            for (mount in mounted) mount.place(page)
-            true
-        }
+        preDraw = ViewTreeObserver.OnPreDrawListener {
+            var ready = true
+            for (mount in mounted) if (!mount.place(page)) ready = false
+            ready
+        }.also { rootLayout.viewTreeObserver.addOnPreDrawListener(it) }
         reconcile()
     }
 
@@ -124,7 +127,7 @@ internal class ExactWorldHost {
 
     internal fun show(bytes: ByteArray) {
         val rows = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-        wanted = buildList {
+        val shown = buildList {
             while (rows.hasRemaining()) {
                 val node = rows.int
                 val generation = rows.int
@@ -134,10 +137,15 @@ internal class ExactWorldHost {
                 rows.position(rows.position() + args + 4)
             }
         }
+        synchronized(this) {
+            if (state == STATE_CLOSED) return
+            wanted = shown
+        }
         root?.post { reconcile() }
     }
 
     private fun reconcile() {
+        if (state == STATE_CLOSED) return
         val parent = root ?: return
         val shown = wanted
         for (old in mounted) if (old.canvas !in shown) remove(old)
@@ -193,7 +201,7 @@ internal class ExactWorldHost {
 
     fun answerMotion(session: Long): Boolean {
         if (!WorldMotionNative.pending(session)) return false
-        val available = surface?.accelerometerAvailable()
+        val available = mounted.firstNotNullOfOrNull { it.game.accelerometerAvailable() }
         WorldMotionNative.answer(session, available != null, available == true)
         return WorldMotionNative.pending(session)
     }
@@ -201,15 +209,25 @@ internal class ExactWorldHost {
     fun latestRecord(): String? = latestJson
 
     fun postMessage(target: String, text: String): Int {
-        val row = wanted.firstOrNull { it.name == target }
-        val retry = waiting
-        waiting = null
-        if (retry != null && retry != row) return POST_CLOSED
-        if (row == null) return resolvePostStatus(target, state, null)
-        val current = mounted.find { it.canvas == row }
-        val result = current?.game?.postMessage(text) ?: POST_FULL
-        if (result == POST_FULL) waiting = row
-        return result
+        if (state == STATE_CLOSED) return POST_CLOSED
+        val row = wanted.find { it.name == target }
+            ?: return if (state == STATE_UNATTACHED) POST_FULL else POST_CLOSED
+        return deliver(row, text)
+    }
+
+    // Bind each retry before the next turn can reuse the name for another canvas.
+    fun retry(target: String, text: String): () -> Int {
+        var row = wanted.find { it.name == target }
+        return {
+            val canvas = row ?: wanted.find { it.name == target }?.also { row = it }
+            if (canvas == null) postMessage(target, text) else deliver(canvas, text)
+        }
+    }
+
+    private fun deliver(row: Canvas, text: String): Int {
+        if (state == STATE_CLOSED || row !in wanted) return POST_CLOSED
+        return mounted.find { it.canvas == row }?.game?.postMessage(text)
+            ?: if (state == STATE_CLOSED) POST_CLOSED else POST_FULL
     }
 
     fun onStart() {
@@ -233,8 +251,12 @@ internal class ExactWorldHost {
     }
 
     fun onDestroy() {
-        state = STATE_CLOSED
-        wanted = emptyList()
+        synchronized(this) {
+            state = STATE_CLOSED
+            wanted = emptyList()
+        }
+        preDraw?.let { root?.viewTreeObserver?.removeOnPreDrawListener(it) }
+        preDraw = null
         for (mount in mounted) remove(mount)
         root = null
     }
@@ -253,6 +275,78 @@ internal class ExactWorldHost {
 
     fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
         (active?.game ?: surface ?: mounted.firstOrNull()?.game)?.dispatchGenericMotionEvent(event) ?: false
+}
+
+/**
+ * Owner-thread backpressure queue and animation-frame retry coordinator for Contract
+ * `postMessage` calls targeting an embedded native world surface (`LLP 1221.000` D4.3).
+ */
+internal class ExactWorldPostQueue {
+    private val pending = mutableMapOf<String, ArrayDeque<() -> Int>>()
+    private var retryScheduled: Boolean = false
+
+    fun isNotEmpty(): Boolean = pending.isNotEmpty()
+
+    fun clearRetryScheduled() {
+        retryScheduled = false
+    }
+
+    fun drainOnOwner(
+        sessionHandle: Long,
+        worldHost: ExactWorldHost,
+        scheduleRetry: () -> Unit,
+    ) {
+        worldHost.turned(sessionHandle)
+        drain(sessionHandle, worldHost, scheduleRetry)
+    }
+
+    internal fun drain(sessionHandle: Long, worldHost: ExactWorldHost, scheduleRetry: () -> Unit) {
+        val entries = pending.iterator()
+        while (entries.hasNext()) {
+            val (target, posts) = entries.next()
+            while (posts.isNotEmpty()) {
+                when (posts.first().invoke()) {
+                    ExactWorldHost.POST_FULL -> break
+                    ExactWorldHost.POST_OVERSIZED -> Log.w("Exact", "oversized world post: $target")
+                    ExactWorldHost.POST_CLOSED -> Log.e("Exact", "closed world: $target")
+                }
+                posts.removeFirst()
+            }
+            if (posts.isEmpty()) entries.remove()
+        }
+        while (true) {
+            val msg = takeWorldPost(sessionHandle) ?: break
+            if (msg.size >= 2) {
+                val (target, text) = msg
+                val status = if (target in pending) ExactWorldHost.POST_FULL else worldHost.postMessage(target, text)
+                when (status) {
+                    ExactWorldHost.POST_ACCEPTED -> {}
+                    ExactWorldHost.POST_FULL -> {
+                        val posts = pending.getOrPut(target) { ArrayDeque() }
+                        if (posts.size < MAX_PENDING) {
+                            posts.addLast(worldHost.retry(target, text))
+                        } else {
+                            Log.w("Exact", "world postMessage retry slot full: target=$target")
+                        }
+                    }
+                    ExactWorldHost.POST_OVERSIZED -> {
+                        Log.w("Exact", "world postMessage refused (oversized): target=$target bytes=${text.length}")
+                    }
+                    else -> {
+                        Log.e("Exact", "world postMessage refused (world closed): target=$target")
+                    }
+                }
+            }
+        }
+        if (pending.isNotEmpty() && !retryScheduled) {
+            retryScheduled = true
+            scheduleRetry()
+        }
+    }
+
+    private companion object {
+        const val MAX_PENDING = 16
+    }
 }
 
 internal const val APP_SURFACES = false

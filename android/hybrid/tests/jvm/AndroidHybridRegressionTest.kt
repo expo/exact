@@ -858,8 +858,9 @@ object AndroidHybridRegressionTest {
         }
         show(1)
         requireHybridEquals(ExactWorldHost.POST_FULL, host.postMessage("other", "tap"), "second canvas awaits attach")
+        val retry = host.retry("other", "tap")
         show(2)
-        requireHybridEquals(ExactWorldHost.POST_CLOSED, host.postMessage("other", "tap"), "replacement cannot take the tap")
+        requireHybridEquals(ExactWorldHost.POST_CLOSED, retry(), "replacement cannot take the tap")
         requireHybridEquals(ExactWorldHost.POST_FULL, host.postMessage("world", "tap"), "first canvas awaits attach")
         show(3)
         requireHybridEquals(ExactWorldHost.POST_FULL, host.postMessage("world", "tap"), "first canvas keeps its tap")
@@ -875,33 +876,9 @@ object AndroidHybridRegressionTest {
             "unattached ExactWorldHost queues world posts via POST_FULL",
         )
         requireHybridEquals(
-            ExactWorldHost.POST_ACCEPTED,
-            host.postMessage("other", "ignored"),
-            "non-world target accepted without blocking",
-        )
-
-        // Pure state-machine checks across all lifecycle states.
-        requireHybridEquals(
             ExactWorldHost.POST_FULL,
-            ExactWorldHost.resolvePostStatus("world", ExactWorldHost.STATE_UNATTACHED, null),
-            "STATE_UNATTACHED returns POST_FULL",
-        )
-        var forwarded = 0
-        requireHybridEquals(
-            ExactWorldHost.POST_ACCEPTED,
-            ExactWorldHost.resolvePostStatus("world", ExactWorldHost.STATE_ATTACHED) {
-                forwarded++
-                ExactWorldHost.POST_ACCEPTED
-            },
-            "STATE_ATTACHED forwards to surface",
-        )
-        requireHybridEquals(1, forwarded, "attached surface postMessage invoked once")
-        requireHybridEquals(
-            ExactWorldHost.POST_CLOSED,
-            ExactWorldHost.resolvePostStatus("world", ExactWorldHost.STATE_CLOSED) {
-                throw AssertionError("closed host must not call surface")
-            },
-            "STATE_CLOSED returns POST_CLOSED without calling surface",
+            host.postMessage("other", "boot-ping"),
+            "second canvas also waits for attach",
         )
 
         // After onDestroy(), host transitions to permanently closed and returns POST_CLOSED.

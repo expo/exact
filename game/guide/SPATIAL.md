@@ -940,7 +940,7 @@ To use the [preview](../fixtures/model-preview/src/hosted.rs) in your own Androi
 {"app":{"id":"org.exact.twogames","name":"Two games"},"worlds":{"world":"exact-game-drift","other":"exact-game-drift"}}
 ```
 
-In `app.contract`, each canvas takes touches inside its own bounds. The last game touched gets the keys. Toggle removes or remounts the second game. Home suspends both and keeps their mounts.
+In `app.contract`, each canvas takes touches inside its own bounds. The last game touched gets the keys. Toggle removes or remounts the second game. Home suspends both and keeps their mounts. Both games receive the system bar and cutout insets of the whole window. For a canvas inside the safe area, place the HUD in the page to avoid applying those insets twice.
 
 ```contract
 component App:

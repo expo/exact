@@ -9,11 +9,13 @@ public final class WorldInputTest {
     public static void main(String[] args) {
         Activity activity = new Activity();
         InputManager inputs = activity.getSystemService(InputManager.class);
-        ExactWorldSurface world = new ExactWorldSurface(activity, "game", new ExactWorldSurface.Listener() {
+        ExactWorldSurface.Listener events = new ExactWorldSurface.Listener() {
             public void onReady() {}
             public void onFailure(String message) { throw new AssertionError(message); }
             public void onRecord(String json) {}
-        });
+        };
+        String original = activity.getFilesDir().getAbsolutePath();
+        ExactWorldSurface world = new ExactWorldSurface(activity, original, "world", events);
         if (inputs.listener != null) inputs.listener.onInputDeviceRemoved(5);
         activity.runMainCallbacks();
         InputManager.InputDeviceListener listener = inputs.listener;
@@ -26,6 +28,9 @@ public final class WorldInputTest {
         // A callback already queued when the native holder retained the handle.
         listener.onInputDeviceRemoved(8);
         if (!calls().equals("remove:7;destroy:42;")) throw new AssertionError(calls());
+        String expected = new java.io.File(activity.getFilesDir(), "canvas-b3RoZXI").getAbsolutePath();
+        ExactWorldSurface other = new ExactWorldSurface(activity, expected, "other", events);
+        other.onDestroy();
     }
 }
 
