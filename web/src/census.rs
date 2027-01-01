@@ -738,13 +738,21 @@ impl Census {
                         };
                         if let Some(name) = name {
                             d.actual = Some(format!("{kind} `{name}` ({site})"));
+                            if let Some(member) = d.message.strip_prefix("Invalid enum member ")
+                                .filter(|_| b.kind == exact_plan::BindingKind::Style)
+                            {
+                                d.message = format!("`{name}` cannot use enum member {member}");
+                                if let Some(fix) = d.fixes.first_mut() {
+                                    fix.title = format!("Map this member to a valid `{name}` value or change its spelling in the enum");
+                                }
+                            }
                         }
                         if b.kind == exact_plan::BindingKind::Style
                             && d.message
                                 .contains("replace the unbounded result with literal arms")
                         {
-                            if crate::bindings::length(&b) {
-                                d.fixes[0].title = "Bind a number or choose between literal lengths with a condition".into();
+                            if let Some(fix) = d.fixes.first_mut().filter(|_| crate::bindings::length(&b)) {
+                                fix.title = "Bind a number or choose between literal lengths with a condition".into();
                             }
                             if plan.any_instruction(vec![b.expr], |i| i.op == exact_plan::Opcode::LoadResource) {
                                 d.fixes.push(exact_diag::Fix::command(
@@ -1054,12 +1062,19 @@ impl Census {
         // route test around the view, even when the missing item is inside a match.
         if !views.is_empty() {
             let guards = crate::regions::route_guard_regions(plan);
+            // A condition can compute with the route, as `top(nav).name.length > 20` does.
+            let route = plan.router.map(|slot| slot.0).into_iter().collect();
+            let reads_route = |id: exact_plan::RegionsId| {
+                let region = plan.region(id);
+                region.kind != exact_plan::RegionKind::Each
+                    && active::reads_any(plan, region.subject, &route)
+            };
             let condition = first.iter().cloned().chain(lost).find_map(|(_, node)| {
                 plan.lexical_arms(node.arm)
                     .into_iter()
                     .rev()
                     .find_map(|(_, id)| {
-                        if !guards.contains(&id.0)
+                        if !(guards.contains(&id.0) || reads_route(id))
                             || !views.iter().any(|view| {
                                 view.route_arm(id.0).is_none()
                                     && crate::regions::included(view, node.parent, node.arm)
