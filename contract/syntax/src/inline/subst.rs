@@ -328,14 +328,26 @@ fn repack<T: SubstitutionValue>(e: &Expr, s: &Subst<'_, T>) -> Option<Expr> {
     let Replacement::Expr(input) = s.get(source)? else {
         return None;
     };
-    let mut record = input;
-    while let Expr::Typed(inner, ..) = record {
-        record = inner;
-    }
-    let Expr::Call(shape, values, _) = record else {
+    // Typed expansion needs the input ascription and the shape recorded
+    // at the original update span for Lean emission.
+    let Expr::Call(shape, values, _) = input else {
         return None;
     };
     if !s.records.contains(shape) {
+        return None;
+    }
+    let (target, span, update) = match body {
+        Expr::Call(name, _, span) => (name, span, false),
+        Expr::RecordUpdate { base, span, .. } if matches!(base.as_ref(), Expr::Ident(name, _) if name == reader) => {
+            (shape, span, true)
+        }
+        _ => return None,
+    };
+    if !fields
+        .iter()
+        .skip(1)
+        .all(|field| read(field).is_some_and(|(base, _)| base == reader))
+    {
         return None;
     }
     let mut by_name = std::collections::HashMap::with_capacity(values.len());
@@ -353,23 +365,18 @@ fn repack<T: SubstitutionValue>(e: &Expr, s: &Subst<'_, T>) -> Option<Expr> {
             return None;
         }
     }
-    let (target, span, mut args) = match body {
-        Expr::Call(name, _, span) => (name, span, Vec::with_capacity(fields.len())),
-        Expr::RecordUpdate { base, span, .. } if matches!(base.as_ref(), Expr::Ident(name, _) if name == reader) => {
-            (shape, span, values.to_vec())
-        }
-        _ => return None,
+    let mut args = if update {
+        values.to_vec()
+    } else {
+        Vec::with_capacity(fields.len())
     };
     for field in fields.iter() {
         let Expr::NamedArg(name, _, at) = field else {
             return None;
         };
-        let (base, key) = read(field)?;
-        if base != reader {
-            return None;
-        }
+        let (_, key) = read(field)?;
         let arg = Expr::NamedArg(name.clone(), by_name.get(key)?.1.clone(), *at);
-        if matches!(body, Expr::RecordUpdate { .. }) {
+        if update {
             // Consume only the destination. A second write must reach the
             // duplicate field check, while a swap still reads the original value.
             let index = by_name.get_mut(name.as_str())?.0.take()?;

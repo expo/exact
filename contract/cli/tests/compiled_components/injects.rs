@@ -890,3 +890,18 @@ component App:
         "type-record-duplicate"
     );
 }
+
+#[test]
+fn lean_keeps_the_declared_input_and_update_shape() {
+    let src = r#"type Pair = { a: string, b: string }
+data x: string = "first"
+data y: string = "second"
+component App:
+  inject:
+    p: Pair = Pair(a=x, b=y)
+  view:
+    text((p with { a: p.b }).a)
+"#;
+    let lean = contract::lean::lean(src, "PairUpdate").unwrap();
+    assert!(lean.contains("(.record \"Pair\" (.some (.typed "), "{lean}");
+}
