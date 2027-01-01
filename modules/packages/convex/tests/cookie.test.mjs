@@ -22,9 +22,9 @@ let browser, server, doors, context, play;
 
 const TOKEN = 'convex/token', SIGN_IN = 'sign-in/email', SIGN_OUT = 'sign-out';
 
-/** What the servers know. `held` has a promise for each path whose answer waits, and others take `delay` ms. */
+/** What the servers know. `deaf` refuses each sign-out with a 401. `held` has a promise for each path whose answer waits, and others take `delay` ms. */
 const fresh = () => ({
-  site: 'sibling', life: 3600, delay: 0, named: true, serial: 0, access: new Map(), sessions: new Map(), heard: [], revoked: [], running: 0, most: 0, held: {},
+  site: 'sibling', life: 3600, delay: 0, named: true, deaf: false, serial: 0, access: new Map(), sessions: new Map(), heard: [], revoked: [], running: 0, most: 0, held: {},
 });
 
 /** Starts a session and returns the value of its cookie. */
@@ -57,6 +57,7 @@ async function answer(request) {
     headers.append('set-cookie', `${COOKIE}=${session(login.email)}; Path=/; HttpOnly; SameSite=Lax`);
     reply = json(200, { user: { email: login.email } });
   } else if (path === SIGN_IN) reply = json(401, { code: 'INVALID_EMAIL_OR_PASSWORD' });
+  else if (play.deaf) reply = json(401, null);
   else {
     if (known) play.revoked.push(known.user);
     play.sessions.delete(secret);
@@ -128,7 +129,8 @@ async function signIn(tab, name) {
 }
 const shows = (tab, text) => tab.getByText(text, { exact: true }).waitFor();
 const signedOut = tab => tab.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
-const count = path => play.heard.filter(heard => heard === path).length;
+/** The requests for `path`, or all. */
+const count = path => play.heard.filter(heard => !path || heard === path).length;
 async function heard(path, times) {
   for (const end = Date.now() + 30_000; count(path) < times; await Bun.sleep(50)) {
     if (Date.now() > end) throw Error(`${count(path)} of ${times} requests for ${path}`);
@@ -314,38 +316,101 @@ test('the late answer to a sign-out leaves the cookie of the next sign-in', asyn
   expect(await owner()).toBe('robin');
 }, 60_000);
 
-for (const next of ['nobody', 'somebody on another site', 'somebody here']) {
-  test(`a sign-out before the page knew the person ends no other session: ${next} signs in next`, async () => {
-    const errors = await start();
-    await elsewhere('kit');
+test('a sign-out of an unknown person ends before the next sign-in, or at the next start', async () => {
+  const errors = await start();
+  await elsewhere('kit');
+  const offline = async page => {
     await context.route(REQUESTS, route => route.abort());
-    const page = await tab();
     await press(page, 'Leave');
     await shows(page, WARNING);
     expect(await entry(page)).toBe('-');
     await context.unroute(REQUESTS);
+  };
+  await context.route(REQUESTS, route => route.abort());
+  const page = await tab();
+  await offline(page);
+  await signIn(page, 'robin');
+  await shows(page, 'for robin');
+  expect(play.revoked).toEqual(['kit']);
+  await page.reload();
+  await shows(page, 'for robin');
+  expect(await entry(page)).toBe('+session-robin');
 
-    const here = next === 'somebody here';
-    if (here) {
-      await signIn(page, 'robin');
-      await shows(page, 'for robin');
-    } else if (next !== 'nobody') await elsewhere('robin');
-    const before = count(TOKEN), connections = [];
-    page.on('websocket', socket => connections.push(socket.url()));
+  // The page cannot know that it is somebody else, and ends the session that it finds.
+  await page.evaluate(() => localStorage.clear());
+  await context.route(REQUESTS, route => route.abort());
+  await page.reload();
+  await offline(page);
+  await elsewhere('sam');
+  await page.reload();
+  await page.waitForFunction(name => localStorage.getItem(name) === null, ENTRY);
+  await signedOut(page);
+  expect(play.revoked).toEqual(['kit', 'sam']);
+  expect(await owner()).toBe(undefined);
+  expect(errors).toEqual([]);
+}, 60_000);
+
+test('a tab that has not heard of a sign-out does not undo it', async () => {
+  const errors = await start();
+  const first = await tab(), second = await context.newPage();
+  await signIn(first, 'kit');
+  await shows(first, 'for kit');
+  // As if the events came after the answer.
+  await second.addInitScript(() => {
+    delete globalThis.BroadcastChannel;
+    const add = globalThis.addEventListener;
+    globalThis.addEventListener = (type, ...rest) => { if (type !== 'storage') add(type, ...rest); };
+  });
+  const wait = hold(TOKEN);
+  await second.goto(page('sibling'));
+  await wait.heard;
+  delete play.held[TOKEN];
+  await press(first, 'Sign out');
+  await first.waitForFunction(name => localStorage.getItem(name) === '-session-kit', ENTRY);
+  wait.release();
+  await signedOut(first);
+  await idle(first);
+  expect(play.revoked).toEqual(['kit']);
+  expect(await owner()).toBe(undefined);
+  expect(await entry(first)).toBe(null);
+  expect(errors).toEqual([]);
+}, 60_000);
+
+test('a sign-out that the server refuses stays unfinished', async () => {
+  await start({ deaf: true });
+  const page = await tab();
+  await signIn(page, 'kit');
+  await shows(page, 'for kit');
+  await press(page, 'Sign out');
+  await shows(page, WARNING);
+  for (const times of [1, 2]) {
+    await signedOut(page);
+    expect(count(SIGN_OUT)).toBe(times);
+    expect(await entry(page)).toBe('-session-kit');
+    expect(await owner()).toBe('kit');
     await page.reload();
-    await heard(TOKEN, before + 1);
-    if (here) await shows(page, 'for robin');
-    await page.waitForFunction(async () => !(await navigator.locks.query()).held.length);
-    if (!here) {
-      await signedOut(page);
-      expect(connections).toEqual([]);
-    }
-    expect(play.revoked).toEqual([]);
-    expect(await owner()).toBe(next === 'nobody' ? 'kit' : 'robin');
-    expect(await entry(page)).toBe(here ? '+session-robin' : '-');
-    expect(errors).toEqual([]);
-  }, 60_000);
-}
+    await page.getByText('An earlier sign-out is not finished.').waitFor();
+  }
+  play.deaf = false;
+  await page.reload();
+  await page.waitForFunction(name => localStorage.getItem(name) === null, ENTRY);
+  await signedOut(page);
+  expect(play.revoked).toEqual(['kit']);
+  expect(await owner()).toBe(undefined);
+}, 60_000);
+
+test('a browser without Web Locks refuses the sign-in', async () => {
+  await start({}, () => Object.defineProperty(navigator, 'locks', { value: undefined }));
+  await elsewhere('kit');
+  const page = await tab(), reasons = page.getByText('This page has no Web Locks (`navigator.locks`)');
+  await reasons.waitFor();
+  await signIn(page, 'robin');
+  await reasons.nth(1).waitFor();
+  await signedOut(page);
+  await press(page, 'Leave');
+  await shows(page, WARNING);
+  expect(play.heard).toEqual([]);
+}, 60_000);
 
 test('only a sign-in that succeeds replaces the one before', async () => {
   const errors = await start();
@@ -425,16 +490,27 @@ test('a browser that keeps only short entries refuses a sign-in that the other t
 
 test('a token without a session identifier signs nobody in', async () => {
   await start({ named: false });
-  const page = await tab();
+  const page = await tab(), reason = page.getByText('`sessionId` claim');
   await signedOut(page);
-  for (const again of [() => signIn(page, 'kit'), () => page.reload()]) {
-    const before = count(TOKEN);
-    await again();
-    await page.getByText('`sessionId` claim').waitFor();
-    await signedOut(page);
-    expect(count(TOKEN)).toBe(before + 1);
-    expect(await entry(page)).toBe(null);
-  }
+  await signIn(page, 'kit');
+  await reason.waitFor();
+  await signedOut(page);
+  expect(play.revoked).toEqual(['kit']);
+  expect(await entry(page)).toBe(null);
+
+  // The page did not start this session, so only a sign-out ends it.
+  await elsewhere('robin');
+  const before = count(TOKEN);
+  await page.reload();
+  await reason.waitFor();
+  await signedOut(page);
+  expect(count(TOKEN)).toBe(before + 1);
+  expect(await owner()).toBe('robin');
+  await press(page, 'Leave');
+  await heard(SIGN_OUT, 2);
+  await idle(page);
+  expect(play.revoked).toEqual(['kit', 'robin']);
+  expect(await entry(page)).toBe(null);
 }, 60_000);
 
 test('a session that the server has ended asks for the sign-in', async () => {
@@ -455,7 +531,7 @@ test('a session that the server has ended asks for the sign-in', async () => {
  * the page waits for the answer to its first question:
  *
  * - `start`: the answer comes, also after a reload or a reset.
- * - `leave`: the person leaves. Without an entry, that is whoever owns the cookie.
+ * - `leave`: the person leaves. Without a name in the entry, that is whoever owns the cookie.
  * - `cut`: the person leaves without a network, and the next start has one.
  * - `enter`: ROBIN signs in.
  *
@@ -463,12 +539,12 @@ test('a session that the server has ended asks for the sign-in', async () => {
  */
 const NOBODY = 'nobody | - | none | nobody', ROBIN = 'robin | - | +robin | robin', SAM = 'sam | - | +sam | sam';
 const KIT = 'kit | - | +kit | kit', KIT_LEFT = 'nobody | kit | none | nobody', KIT_THEN_ROBIN = 'robin | kit | +robin | robin';
-const SAM_LEFT = 'nobody | sam | none | nobody', KIT_UNKNOWN = 'nobody | - | - | kit', SAM_UNKNOWN = 'nobody | - | - | sam';
+const SAM_LEFT = 'nobody | sam | none | nobody', SAM_THEN_ROBIN = 'robin | sam | +robin | robin';
 const STATES = {
   'no entry': {
     nobody: { start: NOBODY, leave: NOBODY, cut: NOBODY, enter: ROBIN },
-    kit: { start: KIT, leave: KIT_LEFT, cut: KIT_UNKNOWN, enter: ROBIN },
-    sam: { start: SAM, leave: SAM_LEFT, cut: SAM_UNKNOWN, enter: ROBIN },
+    kit: { start: KIT, leave: KIT_LEFT, cut: KIT_LEFT, enter: ROBIN },
+    sam: { start: SAM, leave: SAM_LEFT, cut: SAM_LEFT, enter: ROBIN },
   },
   '+kit': {
     nobody: { start: NOBODY, leave: NOBODY, cut: NOBODY, enter: ROBIN },
@@ -482,8 +558,8 @@ const STATES = {
   },
   '-': {
     nobody: { start: NOBODY, leave: NOBODY, cut: NOBODY, enter: ROBIN },
-    kit: { start: KIT_UNKNOWN, leave: KIT_UNKNOWN, cut: KIT_UNKNOWN, enter: ROBIN },
-    sam: { start: SAM_UNKNOWN, leave: SAM_UNKNOWN, cut: SAM_UNKNOWN, enter: ROBIN },
+    kit: { start: KIT_LEFT, leave: KIT_LEFT, cut: KIT_LEFT, enter: KIT_THEN_ROBIN },
+    sam: { start: SAM_LEFT, leave: SAM_LEFT, cut: SAM_LEFT, enter: SAM_THEN_ROBIN },
   },
 };
 /** No tab asks the server or waits to. */
@@ -513,12 +589,13 @@ async function cell(stored, person, step) {
   const cookies = person === 'nobody' ? [] : [cookieOf(person)];
   const localStorage = stored === 'no entry' ? [] : [{ name: ENTRY, value: stored.replace('kit', 'session-kit') }];
   context = await browser.newContext({ storageState: { cookies, origins: [{ origin: page('sibling'), localStorage }] } });
-  const wait = hold(TOKEN), screen = await tab();
+  // An unfinished sign-out without a name comes before every question.
+  const question = stored === '-' ? SIGN_OUT : TOKEN, wait = hold(question), screen = await tab();
   await wait.heard;
-  delete play.held[TOKEN];
+  delete play.held[question];
   await during[step](screen);
   // The first answer is still held, so a second request is that of the step.
-  if (step !== 'start') await heard(TOKEN, 2);
+  if (step !== 'start') await heard('', 2);
   wait.release();
   await idle(screen);
   const expected = STATES[stored][person][step === 'reload' || step === 'reset' ? 'start' : step];
@@ -538,6 +615,99 @@ for (const stored of Object.keys(STATES)) {
       for (const step of Object.keys(during)) cells.push(await cell(stored, person, step));
     }
     expect(cells.map(([result]) => result)).toEqual(cells.map(([, expected]) => expected));
+  }, 60_000);
+}
+
+/**
+ * What runs while the person leaves, and whose session that must end. Each resolves once the server
+ * has the request, whose answer waits.
+ */
+const MOMENTS = {
+  'a sign-in without an answer': [undefined, async page => {
+    const wait = hold(SIGN_IN);
+    await press(page, 'Enter again');
+    await wait.heard;
+    expect(await owner()).toBe(undefined);
+  }],
+  'a sign-in without an answer on top of another': ['kit', async page => {
+    await signIn(page, 'kit');
+    await shows(page, 'for kit');
+    const wait = hold(SIGN_IN);
+    await press(page, 'Enter again');
+    await wait.heard;
+  }],
+  'a sign-in between its cookie and its token': ['robin', async page => {
+    const wait = hold(TOKEN);
+    await press(page, 'Enter again');
+    await wait.heard;
+    expect(await owner()).toBe('robin');
+  }],
+  'the restore of an unknown person': ['kit', async page => {
+    await elsewhere('kit');
+    const wait = hold(TOKEN);
+    await page.reload();
+    await wait.heard;
+  }],
+  'a request for the next token': ['kit', async page => {
+    play.life = 12;
+    await signIn(page, 'kit');
+    await shows(page, 'for kit');
+    await hold(TOKEN).heard;
+  }],
+  'no request, and nobody is known': ['kit', () => elsewhere('kit')],
+};
+/** How the sign-out goes on. */
+const ENDS = {
+  async 'with a network'(page) {
+    await press(page, 'Leave');
+    await heard(SIGN_OUT, 1);
+    await idle(page);
+    expect(await page.getByText(WARNING).count()).toBe(0);
+  },
+  async 'without a network until the next start'(page) {
+    await context.route(REQUESTS, route => route.abort());
+    await press(page, 'Leave');
+    await shows(page, WARNING);
+    expect(await entry(page)).toStartWith('-');
+    expect(play.revoked).toEqual([]);
+    await context.unroute(REQUESTS);
+    await page.reload();
+  },
+  async 'through a reload before the answer'(page) {
+    const wait = hold(SIGN_OUT);
+    await press(page, 'Leave');
+    await wait.heard;
+    expect(await entry(page)).toStartWith('-');
+    await page.reload({ waitUntil: 'commit' });
+    wait.release();
+  },
+};
+for (const [moment, [person, begin]] of Object.entries(MOMENTS)) {
+  test(`a sign-out during ${moment} ends the session`, async () => {
+    for (const [how, end] of Object.entries(ENDS)) {
+      const errors = await start();
+      const page = await tab();
+      await signedOut(page);
+      await idle(page);
+      await begin(page);
+      // The first answer still waits. Later ones do not.
+      const waiting = Object.values(play.held);
+      play.held = {};
+      await end(page);
+      await page.waitForFunction(name => localStorage.getItem(name) === null, ENTRY);
+      for (const wait of waiting) wait.release();
+      await idle(page);
+      const connections = [];
+      page.on('websocket', socket => connections.push(socket.url()));
+      await page.reload();
+      await signedOut(page);
+      await idle(page);
+      expect([how, play.revoked, await owner(), await entry(page)]).toEqual([how, person ? [person] : [], undefined, null]);
+      expect(count(SIGN_OUT)).toBeGreaterThan(0);
+      expect(connections).toEqual([]);
+      expect(errors).toEqual([]);
+      await context.close();
+    }
   }, 60_000);
 }
 

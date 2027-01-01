@@ -260,14 +260,14 @@ export function convexAccount<Login extends unknown[]>(
 
   /** Resolves to undefined if the sign-in ends first. */
   async function exchange(refreshToken: string): Promise<Tokens | null | undefined> {
-    let ended: Promise<undefined> | undefined
     for (let wait = 1000; ; wait = Math.min(wait * 2, 30_000)) {
       try {
         return await apart(mutate => auth.refresh(mutate, refreshToken))
       } catch {
-        // Resolves only when the sign-in ends.
-        ended ??= until(new Promise<undefined>(() => {}))
-        if (!await within(wait, ended).catch(() => true)) return
+        // Resolves to undefined if the sign-in ends during the wait. `quit` takes it from `waiting`.
+        let quit!: (value?: undefined) => void
+        const ended = until(new Promise<undefined>(resolve => { quit = resolve }))
+        if (!await within(wait, ended).catch(() => { quit(); return true })) return
       }
     }
   }

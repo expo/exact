@@ -1086,26 +1086,31 @@ async function ask(path: string, init: RequestInit, body?: object) {
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   } : init)
-  if (reply.status === 401) return null
-  if (!reply.ok) throw Error(`Status ${reply.status}`)
-  return reply.json()
+  if (!reply.ok && reply.status !== 401) throw Error(`Status ${reply.status}`)
+  return reply
 }
 
 async function refresh(init: RequestInit) {
-  const answer = await ask("convex/token", init)
-  if (!answer) return null
-  const accessToken = String(answer.token)
+  const reply = await ask("convex/token", init)
+  if (reply.status === 401) return null
+  const accessToken = String((await reply.json()).token)
   const claims = accessToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")
   return { accessToken, id: JSON.parse(atob(claims)).sessionId }
 }
 
 export const cookieAuth: CookieServer<[email: string, password: string]> = {
   async signIn(init, email, password) {
-    const answer = await ask("sign-in/email", init, { email, password })
-    return (answer && await refresh(init)) ?? { refused: "INVALID_CREDENTIALS" }
+    const reply = await ask("sign-in/email", init, { email, password })
+    if (reply.status === 401) return { refused: "INVALID_CREDENTIALS" }
+    const session = await refresh(init)
+    if (!session) throw Error("The browser did not send the cookie of the sign-in")
+    return session
   },
   refresh,
-  signOut: (init) => ask("sign-out", init, {}),
+  async signOut(init) {
+    const reply = await ask("sign-out", init, {})
+    if (!reply.ok || !(await reply.json()).success) throw Error("The session has not ended")
+  },
 }
 ```
 
@@ -1133,12 +1138,15 @@ export function messages(channel: string) {
 - **On another origin, the auth server must allow the page by name.** It answers with `Access-Control-Allow-Origin: https://app.example.com` and `Access-Control-Allow-Credentials: true`, and allows the `content-type` header. For Better Auth, also add the page to `trustedOrigins`. If `app.json` lists origins under [`host.web.csp.connect-src`](../../@main/contract/reference/APP-JSON.md#add-tags-to-every-page), add the auth server there.
 - **Pass `init` to every `fetch`.** It sends the cookie and stops the request when the sign-in ends. Otherwise a late reply could remove the cookie of the next person.
 - **`id` names the session.** It must stay the same when the server replaces the cookie, and must not be a token, because `localStorage` keeps it to tell the other tabs who is signed in. In the example it is the `sessionId` claim, which Better Auth's [`convex` plugin](https://www.convex.dev/components/better-auth) adds to the token on the server. If you issue the token with Better Auth's own `jwt` plugin, return `sessionId: session.id` from [`jwt.definePayload`](https://www.better-auth.com/docs/plugins/jwt). Without an `id`, `signIn` and `resume` fail, and `failure(resumed)` has a `message` that names the claim.
-- **Return `null` from `refresh` only when nobody is signed in.** If it throws, the package asks again after one second, and then after longer pauses of up to 30 seconds.
+- **`signIn` returns `refused` only when the server has set no cookie.** For every other answer that is not a session, it throws.
+- **`refresh` returns `null` only when the cookie has no session.** If it throws, the package asks again after one second, and then after longer pauses of up to 30 seconds.
+- **`signOut` returns only when the server has said that the cookie has no session now,** also if it had none before. It throws for every other answer, a 401 included, because the session can still live then.
 - **Keep `account()` and `resume()` in the root component.** `resume` asks the server at each start, also on a first visit.
-- **Tabs share one sign-in, and one at a time asks for its next token.** Signing out in one tab closes the connection in the others. Before a sign-out, the tab asks the server whose cookie it is. If somebody else has signed in since, their session stays and the tab shows their account.
+- **Tabs share one sign-in, and one at a time asks for its next token.** Signing out in one tab closes the connection in the others. Before a sign-out, the tab asks the server whose cookie it is. If somebody else has signed in since, their session stays and the tab shows their account. During a sign-in, or when the page does not know who is signed in, `signOut` ends the session of whoever owns the cookie.
+- **The browser must have [Web Locks](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API),** which Chrome, Firefox and Safari have all had since 2022, on HTTPS and localhost. Without them, `signIn` and `resume` fail.
 - **A new sign-in replaces the cookie,** whoever it belongs to, once the server accepts it. A wrong password changes nothing for the other tabs, and a reload shows the earlier account again. The page cannot end the replaced session, so it lasts on the server until it expires, unless your server ends it at the sign-in.
 - **If the browser refuses to write `localStorage`,** the tabs tell each other over a [`BroadcastChannel`](https://developer.mozilla.org/en-US/docs/Web/API/BroadcastChannel). Without that too, `signIn` and `resume` fail, because a sign-out would not reach the other tabs. [`failure`](contract-grammar.md) gives the app the message to show.
-- **If a sign-out gets no answer,** `failed(left)` lets the app warn the person, because only the server can remove the cookie. The next start of the page finishes the sign-out before it shows an account, unless somebody has signed in since. If the person left before the server said whose cookie it is, the page cannot tell their session from a newer person's. It then ends neither and shows nobody signed in until the next sign-in on this page. If the browser also refuses `localStorage`, the next start cannot know of the sign-out.
+- **If a sign-out fails,** `failed(left)` lets the app warn the person, because only the server can remove the cookie. The next start of the page finishes the sign-out before it shows an account, unless somebody has signed in since. If that fails too, `resume` fails, and the person can sign in or out. If the page did not know who was signed in, it cannot recognize a newer person who signed in on another site of the auth server, and ends their session. If the browser also refuses `localStorage`, the next start cannot know of the sign-out.
 - **Scripts on the page cannot read the cookie,** but they can still send requests with it while the page is open. Better Auth also returns its session token in the answer to a sign-in. The example drops it.
 - **Use `cookieAccount` only on the web, in a session actor,** as with `keptInStorage`.
 

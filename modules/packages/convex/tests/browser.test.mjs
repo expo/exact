@@ -2,7 +2,7 @@
 // The test's server is the site, a Convex deployment with Convex Auth. It needs
 // SDK_MATRIX, a directory with `convex` in its node_modules.
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { suiteBrowser } from '../../../../tools/browser/launch.mjs';
@@ -422,4 +422,31 @@ test('a browser without Web Locks keeps and shares the sign-in', async () => {
   await signedOut(first);
   await signedOut(second);
   expect(errors).toEqual([]);
+}, 60_000);
+
+test('an interrupted exchange leaves nothing behind', async () => {
+  const app = join(root, 'alone'), sets = [], { Set: Plain, setTimeout } = globalThis;
+  mkdirSync(app);
+  cpSync(join(import.meta.dir, '../index.ts'), join(app, 'index.ts'));
+  symlinkSync(join(process.env.SDK_MATRIX, 'node_modules'), join(app, 'node_modules'));
+  const { convexAccount } = await import(join(app, 'index.ts'));
+  let interrupted = false, exchanges = 0;
+  try {
+    globalThis.Set = class extends Plain { constructor(...items) { super(...items); sets.push(this); } };
+    globalThis.setTimeout = run => setTimeout(run, 0);
+    const { resume } = convexAccount('https://example.com', {
+      async refresh() {
+        exchanges++;
+        interrupted = !interrupted;
+        if (interrupted) throw Error('offline');
+      },
+    }, { read: async () => 'token', write: async () => {}, remove: async () => {} });
+    for (let times = 0; times < 100; times++) expect(await resume()).toBe(false);
+  } finally {
+    Object.assign(globalThis, { Set: Plain, setTimeout });
+  }
+  expect(exchanges).toBe(200);
+  // What waits for a server is a set of callbacks.
+  expect(sets.length).toBeGreaterThan(0);
+  expect(sets.flatMap(set => [...set])).toEqual([]);
 }, 60_000);
