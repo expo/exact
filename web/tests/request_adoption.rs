@@ -136,6 +136,21 @@ fn numbered(source: &str) -> String {
     )
 }
 
+/// A press asks the stock with a number that is not finite.
+fn numbered_later() -> String {
+    replace(
+        &paged(),
+        &[
+            ("source stock(id: string)", "source stock(id: number)"),
+            ("stock(route.params.id)", "stock(odd ? 0 / 0 : 1)"),
+            (
+                "  action again:\n",
+                "  state odd = false\n  action again:\n    odd = true\n",
+            ),
+        ],
+    )
+}
+
 /// The list is asked with a number that is not finite.
 fn numbered_pages() -> String {
     replace(
@@ -357,6 +372,7 @@ fn publish_request_adoption() {
         ),
         ("numbered-paged", numbered(&paged())),
         ("numbered-pages", numbered_pages()),
+        ("numbered-later", numbered_later()),
         ("kept", kept()),
         ("paged", paged()),
         ("live", live()),

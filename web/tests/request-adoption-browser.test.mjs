@@ -333,6 +333,14 @@ for (const [session, id, text, options = {}] of [
   assert.deepEqual(asked, []);
 }, {...options, session}), 30000);
 
+test('a press that asks with a number that is not finite is refused, and nothing is sent', () => visit(async (page, reads) => {
+  await page.locator('[data-testid="again"]').click();
+  await page.locator('[data-testid="save"]').click();
+  await reads('save', 'Saved');
+  await reads('left', '3 left');
+  assert.deepEqual(asked, []);
+}, {session: 'numbered-later'}), 30000);
+
 test('a page of another address calls app.ts', () => visit((_, reads) => reads('title', 'Browser 8'), {...details, address: '/details/8'}), 30000);
 
 const stale = html => html.replace(/ data-exact-plan="\w+"/, ' data-exact-plan="0"');

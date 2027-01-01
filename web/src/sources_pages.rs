@@ -6,18 +6,18 @@ use crate::events::Template;
 const RUNTIME: &str = include_str!("sources-pages.js");
 pub(super) const SCALAR: &str = include_str!("sources-scalar.js");
 
-/// Lets the gates of an app with a document take an argument that is not finite. The document holds
-/// the failure of that read, and refusing the turn would stop the page that takes it over
-/// (LLP 1153.004 §5). NaN is not equal to itself, so `equal` would ask in every turn.
+/// Lets the gates take an argument that is not finite once `pageAny` is set, which the reader of the
+/// answers does for a document with such a read. That document holds the failure, and refusing the
+/// turn would stop the page that takes it over (LLP 1153.004 §5). NaN is not equal to itself, so
+/// `equal` would ask in every turn.
 pub(super) fn any_number(runtime: &mut String) -> Checked<()> {
     runtime.patch_all(&[
-        (
-            "if(!pageFinite(value))throw Error('source argument is not finite');",
-            "",
-        ),
+        ("if(!pageFinite(value))", "if(!pageAny&&!pageFinite(value))"),
         ("equal(args,row.identity)", "pageSame(args,row.identity)"),
     ])?;
-    runtime.push_str("function pageSame(a,b){return a===b||Object.is(a,b)||Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((v,i)=>pageSame(v,b[i]));}");
+    // Only a runtime with a `with` read compares the context apart.
+    *runtime = runtime.replace("equal(previous.slice(", "pageSame(previous.slice(");
+    runtime.push_str("var pageAny;function pageSame(a,b){return a===b||Object.is(a,b)||Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((v,i)=>pageSame(v,b[i]));}");
     Ok(())
 }
 

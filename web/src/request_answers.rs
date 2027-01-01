@@ -9,7 +9,8 @@ pub(crate) const MARK: &str = "data-exact-answers";
 
 /// Whether the app's pages can open from a document with answers. Any other app keeps its script.
 pub(crate) fn enabled(plan: &Plan, census: &Census) -> bool {
-    has_document(plan)
+    let mut routes = plan.routes.iter();
+    routes.any(|r| r.render == RenderPolicy::Request)
         && has_data(plan)
         && refusal(plan).is_none()
         && crate::routes::enabled(plan)
@@ -17,12 +18,6 @@ pub(crate) fn enabled(plan: &Plan, census: &Census) -> bool {
         && census.embed.is_none()
         && !census.development
         && !census.split_regions
-}
-
-/// Whether a server renders a page of the app for a request.
-pub(crate) fn has_document(plan: &Plan) -> bool {
-    let mut routes = plan.routes.iter();
-    routes.any(|r| r.render == RenderPolicy::Request)
 }
 
 /// Whether the app has a resource that a server can answer. The browser answers its own sources.
@@ -135,6 +130,10 @@ pub(crate) fn reader(plan: &Plan, js: &str, asked: bool) -> String {
         .replace("/*asked*/", pick(asked, "asked"))
         .replace("/*shell*/", pick(shell, "let answered=false;"))
         .replace("/*answered*/", pick(shell, "answered=true;"))
+        .replace(
+            "/*any*/",
+            pick(js.contains("var pageAny;"), "pageAny=sent.exactAny;"),
+        )
         .replace(
             "/*feeds*/",
             pick(live, choose(asked, "if(!asked)feedAsks();", "feedAsks();")),

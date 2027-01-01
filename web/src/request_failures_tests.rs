@@ -252,6 +252,38 @@ fn a_host_is_not_asked_with_an_argument_that_is_not_finite() {
     assert_eq!(data(&page)["1"]["[[null]]"], sent);
 }
 
+/// `JSON.stringify` gives `null` for both arguments, so the browser would take one answer for both.
+#[test]
+fn a_list_that_asks_app_ts_with_none_and_with_no_number_is_refused_by_name() {
+    let costs = "  resource costs = price(n == 1 ? none : n == 2 ? some(0 / 0) : some(1)) for n in (open ? LIST : []) as shape number\n  action again";
+    let shown = r#"text `${costs.map(c => `${c}`).join(",")} ${failed(costs)}`"#;
+    let state = r#"text failed(item) ? "No answer" : "Answered""#;
+    let app = "export async function lookup(id: string) { return {title: id}; }\nexport async function price(of: number | null) { return of ?? 5; }\n";
+    let get = |get: Get<'_>| -> io::Result<Upstream<io::Empty>> { panic!("{}", get.url) };
+    for (list, refused) in [("[1, 2]", true), ("[2, 1]", true), ("[2, 3]", false)] {
+        let source = edit(
+            PUBLIC,
+            &[
+                ("  action again", &costs.replace("LIST", list)),
+                (state, shown),
+            ],
+        );
+        let server = prepared(&source, Some(app), &["lookup", "price"]);
+        let limits = Limits {
+            requests: 3,
+            ..LIMITS
+        };
+        let page = render_public(&server, "/details/7", limits, get, |ask| match ask.source {
+            "lookup" => Ok(json!({"title": "Lamp"})),
+            _ => Ok(json!(5)),
+        })
+        .unwrap();
+        let why = page.refusal.as_deref().unwrap_or_default();
+        assert_eq!(page.status, if refused { 500 } else { 200 }, "{page:?}");
+        assert_eq!(why.contains("costs"), refused, "{why}");
+    }
+}
+
 /// The message of a host's own failure stays with the host too.
 #[test]
 fn the_log_has_the_message_of_the_host() {

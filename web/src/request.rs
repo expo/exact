@@ -689,7 +689,7 @@ fn settle<R: Read>(
                 failures.push(format!("{}: {why}", request.target()));
             }
             if let (Some(answers), Some(sent)) = (answers.as_mut(), sent) {
-                answers.keep(engine, request, sent);
+                answers.keep(engine, request, sent)?;
             }
             let destination = engine.url();
             if destination != canonical {

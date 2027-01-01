@@ -503,7 +503,13 @@ fn published(manifest: &str, source: &str, files: &[(&str, &str)]) -> String {
     let app = app_of(manifest, source, files);
     let out = tempfile::tempdir().unwrap();
     crate::tests::publish(app.path(), out.path());
-    let mut pending = vec![out.path().to_owned()];
+    let text = texts(out.path());
+    assert!(text.contains("function readAnswers("));
+    text
+}
+
+fn texts(out: &std::path::Path) -> String {
+    let mut pending = vec![out.to_owned()];
     let mut text = String::new();
     while let Some(path) = pending.pop() {
         if path.is_dir() {
@@ -512,7 +518,6 @@ fn published(manifest: &str, source: &str, files: &[(&str, &str)]) -> String {
             text += &script;
         }
     }
-    assert!(text.contains("function readAnswers("));
     text
 }
 
@@ -570,6 +575,25 @@ fn an_app_publishes_only_the_parts_of_the_reader_that_its_reads_need() {
         }
     }
     assert_eq!(wrong, []);
+}
+
+/// A fragment opens no document with answers, so its gates are those of any other app.
+#[test]
+fn only_an_app_that_opens_documents_has_gates_for_a_number_that_is_not_finite() {
+    let (source, pages) = paged();
+    let app = app_of(MANIFEST, &source, &[("app.ts", &pages)]);
+    for (fragment, expected) in [(None, true), (Some("app".to_owned()), false)] {
+        let out = tempfile::tempdir().unwrap();
+        let mut options = crate::tests::options(app.path(), out.path());
+        options.fragment = fragment;
+        let built = crate::build(&options);
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        let text = texts(out.path());
+        assert!(text.contains("source argument is not finite"));
+        for part in ["pageAny", "pageSame("] {
+            assert_eq!(text.contains(part), expected, "{part}");
+        }
+    }
 }
 
 #[test]
