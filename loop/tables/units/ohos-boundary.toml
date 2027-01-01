@@ -6,6 +6,6 @@ platform = "linux"
 
 package = "exact-ohos"
 
-paths = ["host/linux"]
+paths = ["fonts/explain-sans/ExplainSans-Regular.ttf", "host/linux", "uniform/text/fonts/InterVariable.ttf"]
 
 reason = "Use an app through the C boundary of the OpenHarmony host on the build machine, and refuse each seeded shell (LLP 1284)."
