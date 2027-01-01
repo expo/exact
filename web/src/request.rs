@@ -651,6 +651,47 @@ struct Guards {
     ask_host: bool,
 }
 
+/// A guard or opening offset must be known before adoption. Follow initializers as well
+/// as derives and resource arguments to catch indirect reads of browser state.
+fn server_inputs(
+    plan: &Plan,
+    predicates: Vec<exact_plan::Code>,
+    public: Option<&BTreeSet<String>>,
+) -> Option<Guards> {
+    // A state can start from a persisted one.
+    let mut seen = BTreeSet::new();
+    let mut reads = crate::active::walk(plan, predicates);
+    let mut guards = Guards::default();
+    while let Some(read) = reads.pop() {
+        let id = read.args[0] as usize;
+        if read.op == exact_plan::Opcode::LoadSlot && seen.insert(id) {
+            if plan.slots[id].persist {
+                return None;
+            }
+            if plan.slots[id].init.len != 0 {
+                reads.extend(crate::active::walk(plan, vec![plan.slots[id].init]));
+            }
+        }
+        if read.op == exact_plan::Opcode::Call
+            && exact_plan::Stdlib::from_wire(id as u8).is_some_and(crate::active::reads_host)
+        {
+            return None;
+        }
+        if crate::active::reads_resource(read.op) {
+            let resource = &plan.resources[id];
+            if browser_source(plan, resource) {
+                let named = |public: &BTreeSet<_>| public.contains(plan.str(resource.source));
+                if !public.is_some_and(named) {
+                    return None;
+                }
+                guards.ask_host = true;
+            }
+            guards.inputs.insert(plan.str(resource.name).to_owned());
+        }
+    }
+    Some(guards)
+}
+
 // Resolve the guard's dependencies and the route-name branches once, at publication.
 // The request engine alone decides the guard and the branches that depend on data.
 // A page with a script names the sources that its host can answer.
@@ -696,32 +737,9 @@ fn policy(
             }
         }
     }
-    // A state can start from a persisted one.
-    let mut seen = BTreeSet::new();
-    let mut reads = crate::active::walk(plan, predicates);
-    let mut guards = Guards::default();
-    while let Some(read) = reads.pop() {
-        let id = read.args[0] as usize;
-        if read.op == exact_plan::Opcode::LoadSlot && seen.insert(id) {
-            if plan.slots[id].persist {
-                return Policy::Shell;
-            }
-            if plan.slots[id].init.len != 0 {
-                reads.extend(crate::active::walk(plan, vec![plan.slots[id].init]));
-            }
-        }
-        if crate::active::reads_resource(read.op) {
-            let resource = &plan.resources[id];
-            if browser_source(plan, resource) {
-                let named = |public: &BTreeSet<_>| public.contains(plan.str(resource.source));
-                if !public.is_some_and(named) {
-                    return Policy::Shell;
-                }
-                guards.ask_host = true;
-            }
-            guards.inputs.insert(plan.str(resource.name).to_owned());
-        }
-    }
+    let Some(mut guards) = server_inputs(plan, predicates, public) else {
+        return Policy::Shell;
+    };
     for resource in &plan.resources {
         let settles = interactive
             && (crate::resource::sources::platform(plan, resource)
@@ -752,8 +770,20 @@ fn policy(
     if !interactive && crate::tx_opt::has_cold_interactive_handlers(&selected) {
         return Policy::Refuse("Serve the published shell for a page with event handlers".into());
     }
-    if crate::page_scroll::offset(&selected) {
-        return Policy::Shell;
+    for (site, axis, binding) in crate::page_scroll::offsets(&selected) {
+        if !interactive {
+            // Only an adopting session can place the window.
+            return Policy::Shell;
+        }
+        let Some(offset) = server_inputs(plan, vec![binding.expr], public) else {
+            let place = plan
+                .places
+                .and_then(|(map, app)| crate::provenance::binding(map, site, &binding, app))
+                .map(|(_, at)| format!("{}:{}", at.file, at.line))
+                .unwrap_or_else(|| format!("node {site}"));
+            return Policy::Refuse(format!("{place} `scroll document` needs a browser value for `{}`. Use a number, initial state or a public answer for the opening offset.", axis.name()));
+        };
+        guards.ask_host |= offset.ask_host;
     }
     let mut css = String::new();
     let replies = &plan.facts.replies;

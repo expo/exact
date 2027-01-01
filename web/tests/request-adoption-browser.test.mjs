@@ -480,6 +480,18 @@ test('a page keeps the answer of its host, and only a refresh or another visit c
   await reads('title', 'Browser 7');
 }, details), 30000);
 
+test('Back restores the reader’s place over the offset from the public answer', () => visit(async (page, reads) => {
+  await reads('title', 'Host 7');
+  assert.ok(await kept(page));
+  assert.equal(await page.evaluate(() => scrollY), 120);
+  await page.evaluate(() => scrollTo(0, 640));
+  await page.goto(site.origin + '/');
+  await page.goBack();
+  await reads('title', 'Host 7');
+  await page.waitForFunction(() => scrollY === 640, null, {timeout: 5000});
+  assert.ok(await kept(page));
+}, details), 30000);
+
 test('a wrong hash in the published policy blocks a script and fails the visit', async () => {
   const file = join(work, 'public-policies.json'), original = readFileSync(file, 'utf8');
   const policies = JSON.parse(original), route = 'routes/1.html';

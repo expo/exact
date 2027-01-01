@@ -693,6 +693,69 @@ fn publish_request_adoption() {
     }
 }
 
+fn scrolling_details(offsets: &str) -> String {
+    let source = include_str!("request-public/app.contract");
+    let (app, rest) = source.split_once(" gap=12 padding=16:\n").unwrap();
+    let (body, button) = rest.split_once("\ncomponent SaveButton").unwrap();
+    let body = body
+        .lines()
+        .map(|line| format!("  {line}\n"))
+        .collect::<String>();
+    format!("{app}:\n      scroll document height=\"100dvh\" id=\"page\" scroll-restoration=\"auto\" {offsets}:\n{body}\ncomponent SaveButton{button}")
+}
+
+#[test]
+fn request_document_offsets() {
+    let lookup = &["lookup"][..];
+    for (offset, state, public, accepted) in [
+        ("scrollTop=0", "", lookup, true),
+        ("scrollLeft=24", "", lookup, true),
+        ("scrollTop=position", "  state position = 0\n", lookup, true),
+        (
+            "scrollLeft=position",
+            "  state position = 0 persist\n",
+            lookup,
+            false,
+        ),
+        (
+            "scrollTop=(item.title == \"Seven\" ? 80 : 0)",
+            "",
+            &[],
+            false,
+        ),
+    ] {
+        let source = scrolling_details(offset)
+            .replace("component App:\n", &format!("component App:\n{state}"));
+        let temp = tempfile::tempdir().unwrap();
+        let site = request_site(&temp, &source);
+        fs::write(
+            site.app.join("app.ts"),
+            include_str!("request-public/app.ts"),
+        )
+        .unwrap();
+        let built = request::build_public(&site, None, public);
+        assert_eq!(
+            built.exit_code == 0,
+            accepted,
+            "{offset} {:?}",
+            built.findings
+        );
+        if !accepted {
+            let message = &built.findings[0].message;
+            let axis = offset.split_once('=').unwrap().0;
+            let line = source
+                .lines()
+                .position(|line| line.contains(offset))
+                .unwrap()
+                + 1;
+            assert!(
+                message.contains(axis) && message.contains(&format!("app.contract:{line}")),
+                "{message}"
+            );
+        }
+    }
+}
+
 /// An app whose reads of `app.ts` the host answers (LLP 1153.004 §9). `keyed` also reads one
 /// answer for each item of a list, with a record among the arguments. A guard of `guarded` waits for
 /// the host. The browser asks for the later pages of `pages`, for `paged`, which the host does not
@@ -831,8 +894,10 @@ fn publish_public_sources() {
         r#"{"dataActor":{"scope":"session-reset","sources":["lookup"]},"#,
         1,
     );
+    let scrolling =
+        scrolling_details(r#"min-height=2400 scrollTop=(item.title == "Host 7" ? 120 : 0)"#);
     for (name, source, app_ts, manifest, public) in [
-        ("public", source, app, manifest, &["lookup"][..]),
+        ("public", scrolling.as_str(), app, manifest, &["lookup"][..]),
         (
             "public-mixed",
             &notifications,
