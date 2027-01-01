@@ -6,6 +6,8 @@ use super::*;
 #[derive(Clone, Copy)]
 pub(super) enum Expansion {
     Full(Places),
+    /// Keep both outlets for a node-by-node comparison with the Lean expander.
+    Written,
     /// What the checks read: [`Self::Full`] with one body of each component it retains
     /// ([`Expanded::unexpanded`]).
     Checked {
@@ -19,6 +21,11 @@ pub(super) enum Expansion {
         owning: bool,
         places: Places,
     },
+}
+
+/// Expand every written arm for the structural comparison with `Contract.Expand`.
+pub fn expand_written(file: &File) -> (Expanded, Vec<SyntaxError>) {
+    expand_with_sites(file, (true, Expansion::Written), None)
 }
 
 /// What an expansion holds for the places that draw one fill.
@@ -53,7 +60,7 @@ impl Expansion {
             Self::Full(places) | Self::Checked { places, .. } | Self::Pruned { places, .. } => {
                 places
             }
-            Self::Typed => Places::Own,
+            Self::Typed | Self::Written => Places::Own,
         }
     }
 
@@ -280,10 +287,11 @@ pub(super) fn wrapper<'n>(
     else {
         return (node, None);
     };
-    if ctx
-        .fill
-        .as_ref()
-        .is_none_or(|f| f.unknown || f.nodes.is_empty())
+    if matches!(ctx.mode, Expansion::Written)
+        || ctx
+            .fill
+            .as_ref()
+            .is_none_or(|f| f.unknown || f.nodes.is_empty())
     {
         return (node, None);
     }

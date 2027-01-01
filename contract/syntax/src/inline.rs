@@ -57,7 +57,7 @@ mod use_node;
 pub mod visit_visible;
 mod vnext;
 
-pub use arms::settled;
+pub use arms::{expand_written, settled};
 use arms::{inline_match, inline_when, Expansion, Places};
 pub use derives::resolved_derives;
 use owned::Gate;

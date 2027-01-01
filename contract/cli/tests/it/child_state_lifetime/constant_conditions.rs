@@ -125,3 +125,29 @@ component Control(linked: bool):
     assert_eq!(error.id, "lower-attr-type");
     assert_eq!(error.span.line, 10);
 }
+
+/// The differential check compares each node with the expansion in Lean.
+#[test]
+fn the_structural_oracle_sees_both_written_outlets() {
+    let source = r#"component App:
+  view:
+    column:
+      Frame(wide=true):
+        text "label"
+component Frame(wide: bool):
+  slot
+  view:
+    if wide:
+      row:
+        children
+    else:
+      column:
+        children
+"#;
+    let plain = contract::lean::lean_plain(source, "page").unwrap();
+    assert!(plain.contains("(.when "), "{plain}");
+    assert_eq!(plain.matches("\"label\"").count(), 2);
+    let typed = contract::lean::lean(source, "page").unwrap();
+    assert!(!typed.contains("(.when "), "{typed}");
+    assert_eq!(typed.matches("\"label\"").count(), 1);
+}
