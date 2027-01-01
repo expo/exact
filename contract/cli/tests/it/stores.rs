@@ -807,34 +807,23 @@ fn a_screen_with_a_store_is_not_shown_by_another_component() {
     }
 }
 
-/// A call in a store's argument is in the file that writes it.
+/// Another file's function of the name of a built-in call does not take the call in an argument.
 #[test]
-fn an_argument_calls_the_function_of_its_own_file() {
-    let app = SMALL
-        .replace("Desk(\"7\")", "Desk(path(\"home\"))")
-        .replace(
-            "      Reader()\n",
-            "      Reader()\n      Chip()\n      outlet\n",
-        );
-    let app = format!("use Chip from \"./chip.contract\"\n\nroutes nav:\n  home \"/\" Home\n\n{app}\ncomponent Home:\n  view:\n    text \"Home\"\n");
+fn an_argument_calls_what_its_own_file_sees() {
     let chip = "fn path(name: string) -> string = `chip ${name}`\n\ncomponent Chip:\n  view:\n    text path(\"c\")\n";
-    let plan = contract::compile_path(&Folder::app(&[
-        ("app.contract", &app),
-        ("chip.contract", chip),
-    ]));
-    let plan = format!("{:#?}", plan.unwrap());
-    let by_hand = app.replace(
-        "store desk = Desk(path(\"home\"))",
-        "store desk = Desk(\"/\")",
-    );
-    let same = contract::compile_path(&Folder::app(&[
-        ("app.contract", &by_hand),
-        ("chip.contract", chip),
-    ]));
-    assert_eq!(
-        plan.matches("chip ").count(),
-        format!("{:#?}", same.unwrap()).matches("chip ").count()
-    );
+    let app = "use Chip from \"./chip.contract\"\n\nroutes nav:\n  home \"/\" Home\n\nstore Desk(id: string):\n  state draft = id\n\ncomponent App:\n  store desk = Desk(path(\"home\"))\n  view:\n    column:\n      text desk.draft\n      Chip()\n      outlet\n\ncomponent Home:\n  view:\n    text \"Home\"\n";
+    let by_hand = app
+        .replace("store Desk(id: string):\n  state draft = id\n\n", "")
+        .replace(
+            "store desk = Desk(path(\"home\"))",
+            "state draft = path(\"home\")",
+        )
+        .replace("desk.draft", "draft");
+    let [store, by_hand] = [app, &by_hand].map(|app| {
+        let root = Folder::app(&[("app.contract", app), ("chip.contract", chip)]);
+        format!("{:#?}", contract::compile_path(&root).unwrap()).replace("desk.", "")
+    });
+    same(&store, &by_hand);
 }
 
 /// An argument of the wrong type hides what follows from it in the store, and nothing else.
