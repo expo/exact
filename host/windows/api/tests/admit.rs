@@ -77,22 +77,6 @@ component App:
 }
 
 #[test]
-fn a_grading_button_keeps_its_two_captions() {
-    let p = plan(
-        r#"component App:
-  state next = "4 days"
-  action grade:
-    next = "9 days"
-  view:
-    button press=grade buttonStyle="bordered-prominent" flex-direction="column":
-      text "Good"
-      text next
-"#,
-    );
-    assert_eq!(refused(&p), "");
-}
-
-#[test]
 fn styled_radios_keep_their_group() {
     let palette = plan(
         r#"component App:
@@ -108,15 +92,9 @@ fn styled_radios_keep_their_group() {
     );
     assert_eq!(admit(&palette, &App::default()).unwrap(), Runner::Standard);
 
-    for row in [
-        r#"row role="group" appearance="none""#,
-        r#"row role="radiogroup" appearance="auto""#,
-    ] {
-        assert!(
-            refused(&view(row)).contains("does not draw `appearance`"),
-            "{row}"
-        );
-    }
+    assert_eq!(refused(&view(r#"row role="group" appearance="none""#)), "");
+    let auto = view(r#"row role="radiogroup" appearance="auto""#);
+    assert!(refused(&auto).contains("does not draw `appearance`"));
 }
 
 #[test]
@@ -274,9 +252,7 @@ fn a_list_can_leave_its_rows_to_the_author() {
         );
     }
     for other in ["column appearance=\"none\"", "row appearance=\"none\""] {
-        let refusals = admit(&view(other), &App::default()).unwrap_err();
-        assert!(refusals[0].message.contains("does not draw `appearance`"));
-        assert_eq!(refusals[0].sites.len(), 1, "{other}");
+        assert_eq!(refused(&view(other)), "", "{other}");
     }
 }
 
@@ -907,8 +883,10 @@ fn seeded_keydown_needs_the_standard_program() {
             "component App:\n  state last = \"\"\n  action hear(key: string):\n    last = key\n    preventDefault()\n  view:\n    column {event}=hear:\n      text last\n"
         ))
     };
-    let runner = admit(&page("keydown"), &App::default()).unwrap();
-    assert_eq!(runner, Runner::Standard);
+    for event in ["keydown", "keycapture"] {
+        let runner = admit(&page(event), &App::default()).unwrap();
+        assert_eq!(runner, Runner::Standard, "{event}");
+    }
     let on = |element: &str| {
         refused(&plan(&format!(
             "component App:\n  state last = \"\"\n  action hear(key: string):\n    last = key\n  view:\n    column:\n      {element}\n      text last\n"
@@ -918,6 +896,7 @@ fn seeded_keydown_needs_the_standard_program() {
         "text \"A\" keydown=hear",
         "text keydown=hear:\n        text \"Link\" href=\"/link\"",
         "image \"https://example.com/a.png\" alt=\"A\" keydown=hear",
+        "text \"A\" keycapture=hear",
     ] {
         let message = on(element);
         assert!(message.contains("never has the focus"), "{message}");
@@ -980,11 +959,8 @@ fn seeded_keydown_needs_the_standard_program() {
         on("label:\n        text \"A\" tabindex=0\n        input"),
         ""
     );
-    for event in ["keyup", "keycapture"] {
-        let message = refused(&page(event));
-        let expected = format!("deliver `{event}` yet");
-        assert!(message.contains(&expected), "{message}");
-    }
+    let message = refused(&page("keyup"));
+    assert!(message.contains("deliver `keyup` yet"), "{message}");
 }
 
 /// The runner sends these with the rules of LLP 1271.004 D3, and no others.

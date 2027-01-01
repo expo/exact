@@ -231,6 +231,10 @@ class MacMenuView: SceneSelectView {
         if selected.archive_plan.canvas_capture {
             header.push_str(exact_apple_tool::build::CAPTURE_HEADER);
         }
+        if selected.archive_plan.world_models {
+            swift.push_str("typealias ModelCanvasBase = MacWorldView\n");
+            exact_apple_tool::build::emit_model_calls(selected.captured, &mut header, &mut swift);
+        }
         if let Some(captured) = selected.captured {
             captured.emit_worlds(selected.surfaces, &mut header, &mut swift);
         } else {
@@ -545,25 +549,6 @@ extension SessionView {
     (header, swift)
 }
 
-pub(crate) fn emit_world_view(selected: &SelectedPlan, swift: &mut String) {
-    swift.push_str(
-        "@MainActor func makeAppWorldView(_ id: UInt32, _ snapshot: Snapshot) -> MacWorldView {\n",
-    );
-    if selected.surfaces {
-        let view = if selected.surface_editor {
-            "WritingSurface"
-        } else {
-            "SurfaceView"
-        };
-        writeln!(
-            swift,
-            "  if drawsSurface(worldSurface(snapshot.row(id, .site))) {{ return {view}(frame: .zero) }}"
-        )
-        .unwrap();
-    }
-    swift.push_str("  return MacWorldView(frame: .zero)\n}\n");
-}
-
 pub(crate) fn href_schemes() -> String {
     use contract_types::url::{allowed_schemes, UrlSink};
     allowed_schemes(UrlSink::Href, &[]).join(r#"", ""#)
@@ -612,6 +597,9 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
     }
 
     if selected.origin {
+        if selected.uniform {
+            exact_apple_tool::build::origin_fonts(selected.view_prefix(), header, swift);
+        }
         if collection_back {
             let prefix = selected.view_prefix();
             writeln!(header, "bool {prefix}back(void *);").unwrap();

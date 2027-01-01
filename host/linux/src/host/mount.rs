@@ -136,6 +136,8 @@ impl<
             placed: status::uses(engine.plan()).then(Default::default),
             #[cfg(feature = "text-cuts")]
             cuts: exact_core_engine::Cuts::of(engine.plan()),
+            #[cfg(feature = "box-sizes")]
+            sizes: exact_core_engine::Sizes::of(engine.plan()),
             #[cfg(feature = "scroll-rests")]
             rests: rests::Rests::of(engine.plan()),
             #[cfg(feature = "pull-refresh")]
@@ -190,9 +192,7 @@ impl<
             sheet: None,
             menus: Default::default(),
             #[cfg(feature = "popover-actions")]
-            popovers: Vec::new(),
-            #[cfg(feature = "popover-actions")]
-            moved: Vec::new(),
+            told: Default::default(),
             #[cfg(feature = "shortcut-menu")]
             shortcut: None,
             #[cfg(all(target_os = "linux", feature = "desktop"))]
@@ -209,6 +209,8 @@ impl<
             focus: None,
             #[cfg(feature = "focus-groups")]
             last_stops: None,
+            #[cfg(feature = "focus-groups")]
+            typed_label: None,
             scroll: HashMap::new(),
             #[cfg(feature = "pointing")]
             across: HashMap::new(),

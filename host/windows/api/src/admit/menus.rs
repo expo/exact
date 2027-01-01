@@ -1,6 +1,8 @@
 //! The menus that buttons open (LLP 1271.005 D7 and D13).
 use super::{literal, Report};
-use exact_core_plan::{node_bindings, AdmissionSite, BindingKey};
+use exact_core_plan::{
+    native_tables::is_popover_show_action, node_bindings, AdmissionSite, BindingKey,
+};
 use exact_plan::{BindingsRow, NodesId, NodesRow, Plan};
 use exact_plan_analysis::arguments::popover_commands;
 use exact_schema::{NodeType, PositionArea, PropId};
@@ -143,9 +145,8 @@ impl<'a> Menus<'a> {
 
     /// Whether some element is a popover that a button can name by `id`, or by a computed one. A
     /// computed `id` of a menu can be any name.
-    fn named(&self, plan: &Plan, id: Option<&str>, submenu: bool) -> bool {
-        (!submenu && id.is_some_and(|id| self.icons.contains(id)))
-            || self.on_page(plan, id, submenu)
+    fn named(&self, plan: &Plan, id: Option<&str>, system: bool) -> bool {
+        (!system && id.is_some_and(|id| self.icons.contains(id))) || self.on_page(plan, id, system)
     }
 
     /// The same for the popovers of the page alone.
@@ -177,6 +178,18 @@ impl Report<'_> {
         }
         match kind {
             _ if bound(self.plan, node, PropId::Href) => true,
+            NodeType::Image
+                if node_bindings(self.plan, node)
+                    .find(|b| b.is_prop(PropId::ImageSource))
+                    .and_then(|b| {
+                        exact_core_plan::binding_closed_values(self.plan, &b, |v| {
+                            v.as_str()?.starts_with("symbol:").then_some(())
+                        })
+                    })
+                    .is_some() =>
+            {
+                !around(self.plan, node).any(|n| button(self.plan, &n))
+            }
             NodeType::Text => !around(self.plan, node).any(|n| button(self.plan, &n)),
             NodeType::View | NodeType::ScrollView => self.acts(node),
             _ => !button(self.plan, node),
@@ -265,8 +278,9 @@ impl Report<'_> {
             let target = text(PropId::Popovertarget);
             let closes = hides(plan, node);
             let submenu = !closes && around(plan, node).any(|n| menu(plan, &n));
-            let known =
-                bound(plan, node, PropId::Popovertarget) && menus.named(plan, target, submenu);
+            let show = text(PropId::Popovertargetaction).is_some_and(is_popover_show_action);
+            let known = bound(plan, node, PropId::Popovertarget)
+                && menus.named(plan, target, submenu || show);
             let action = bound(plan, node, PropId::Popovertargetaction);
             if submenu
                 && !action
@@ -276,8 +290,10 @@ impl Report<'_> {
             } else {
                 let works = if closes {
                     !icon
+                } else if action {
+                    show && !icon && !submenu && button(plan, node)
                 } else {
-                    !action && (icon || button(plan, node))
+                    icon || button(plan, node)
                 };
                 (!known || !works).then_some(POPOVER)
             }
@@ -331,7 +347,7 @@ const NESTED: &str =
     "To open a menu inside a menu on Windows, name it in the `popovertarget` of a button in the outer menu. Keep the menu of a status icon flat.";
 
 pub(super) const PART: &str =
-    "Windows shows only buttons and `hr` lines in a menu. Write each row as a `button` with a text or an `aria-label`, or remove `role=\"menu\"` to show a panel with fields, pictures and links.";
+    "Windows shows only buttons and `hr` lines in a menu. Write each row as a `button` with text or an `aria-label` and an optional symbol, or remove `role=\"menu\"` to show a panel with fields, pictures and links.";
 
 const HINT_ANCHOR: &str =
     "Windows opens a hint at the element with `interestfor`. Remove `position-anchor`.";

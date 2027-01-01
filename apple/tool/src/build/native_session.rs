@@ -527,6 +527,7 @@ impl Host {
         hooks.captured_shown = carrier.shown;
         hooks.captured_clock = hooks.clock;
         hooks.frame_timers = selection::frame_timers(plan);
+        hooks.popover_toggle = selection::popover_toggle(plan);
         hooks.popover_rect = selection::popover_rect(plan);
         hooks.popover_side = hooks.popover_rect;
         hooks.popover_range = exact_core_plan::native_tables::popover_range(plan);
@@ -627,6 +628,7 @@ impl Host {
                 (hooks.keyboard_context, "exact_keyboard_context"),
                 (hooks.focus_pairs, "exact_focus_pairs"),
                 (hooks.control_focus, "exact_control_focus"),
+                (hooks.field_keys, "exact_key_routes"),
                 (hooks.control_events, "exact_control_events"),
                 (hooks.choice_keys, "exact_choice_keys"),
                 (number, "exact_number_field"),

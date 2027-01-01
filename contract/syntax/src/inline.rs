@@ -46,6 +46,10 @@ mod repeats_tests;
 pub mod routes;
 #[cfg(test)]
 mod routes_tests;
+mod shared_calls;
+pub(crate) mod status;
+#[cfg(test)]
+mod status_tests;
 mod subst;
 #[cfg(test)]
 mod tests;
@@ -54,7 +58,7 @@ pub mod visit_visible;
 mod vnext;
 
 pub use arms::settled;
-use arms::{inline_when, Expansion, Places};
+use arms::{inline_match, inline_when, Expansion, Places};
 pub use derives::resolved_derives;
 use owned::Gate;
 pub use owned::{draws_window_rows, inlines_shared_calls, or_shared, Refusal, COPIES};
@@ -63,6 +67,8 @@ pub(crate) use rename::map_attr_value;
 use rename::map_positional;
 pub(crate) use rename::rename_nodes;
 pub(crate) use rename::renamed_values;
+pub use shared_calls::Shared;
+pub use status::status_input;
 pub use subst::subst_values;
 use subst::{renamed_locals, subst_expr, subst_stmts, Subst};
 pub use vnext::{guard_name, is_popover};
@@ -85,36 +91,8 @@ pub fn lifted(name: &str, n: u32) -> String {
     format!("{name}#{n}")
 }
 
-/// The sources a child may read itself: the device's facts, which hold no
-/// app data and open no request, the same for every instance.
-pub const DEVICE_FACTS: &[&str] = &["exactViewport", "exactPage", "exactTime"];
-
-/// Whether `r` reads a device fact, gated or not, as a child may declare.
-pub fn device_fact(r: &ResourceDecl) -> bool {
-    // A literal element id names the same mounted box in every use.
-    let shared = (DEVICE_FACTS.contains(&r.source.as_str()) && r.args.is_empty())
-        || match r.args.as_slice() {
-            [Expr::Str(..)] => matches!(r.source.as_str(), "exactGeometry" | "exactNativeChain"),
-            [Expr::Str(..), Expr::NamedArg(_, value, _)] => {
-                r.source == "exactGeometry" && matches!(**value, Expr::Number(..))
-            }
-            _ => false,
-        };
-    shared && r.placeholder.is_none() && r.each.is_none() && r.pages.is_none()
-}
-
-/// Whether `r` reads an ungated device fact, which every instance shares.
-/// A gated one is its instance's own: its gate reads the instance's props.
-pub fn reads_device(r: &ResourceDecl) -> bool {
-    device_fact(r) && r.gate.is_none()
-}
-
-/// The root's name for child `component`'s device-fact resource `name`:
-/// one for every instance, as the answer is. `@` cannot appear in an
-/// authored identifier.
-pub fn hoisted(component: &str, name: &str) -> String {
-    format!("{name}@{component}")
-}
+mod device;
+pub use device::{device_fact, hoisted, reads_device, DEVICE_FACTS};
 
 /// The root's view with every component use inlined.
 pub fn inline(file: &File) -> Result<Vec<Node>, SyntaxError> {
@@ -214,6 +192,7 @@ pub struct Expanded {
     pub thunks_left_out: bool,
     /// For each instance, at how many places it stands. Those past its end stand at one.
     times: Vec<usize>,
+    shared: shared_calls::Shared,
 }
 
 impl Expanded {
@@ -763,6 +742,8 @@ fn expand_once<'a>(
         copies: owned::Copies::default(),
         drawing: Vec::new(),
         times: Vec::new(),
+        calls: Default::default(),
+        shared: Default::default(),
         repeated: 0,
         repeats: false,
         thunks_left_out: false,
@@ -781,7 +762,10 @@ fn expand_once<'a>(
     ctx.begin_counts();
     let defaults = vnext::root_defaults(app_root, &mut root, &mut ctx);
     let default_names = defaults.keys().cloned().collect();
-    let mut subst = Subst::new(&defaults, &records).with_value_only(&default_names);
+    let requests = status::root(file, source);
+    let mut subst = Subst::new(&defaults, &records)
+        .with_value_only(&default_names)
+        .with_resources(&requests);
     use_node::root_providers(&mut ctx, &mut subst, app_root);
     root.view = inline_nodes(&renamed, &mut subst, &mut ctx);
     ctx.end_counts();
@@ -855,6 +839,7 @@ fn expand_once<'a>(
         repeats: ctx.repeats,
         thunks_left_out: ctx.thunks_left_out,
         times: ctx.times,
+        shared: ctx.shared,
     };
     (expanded, errors, misplaced)
 }
@@ -982,6 +967,8 @@ struct Ctx<'a> {
     drawing: Vec<repeats::Drawing>,
     /// See [`Expanded::times`]. Instances past its end stand once.
     times: Vec<usize>,
+    calls: shared_calls::Calls<'a>,
+    shared: shared_calls::Shared,
     /// How many of `sites` hold the nodes of earlier ones.
     repeated: usize,
     /// See [`Expanded::repeats`].
@@ -1100,30 +1087,6 @@ impl Ctx<'_> {
             span,
         });
     }
-}
-
-#[inline(never)]
-fn inline_match(
-    subject: &Expr,
-    some: &(String, Nodes),
-    none: &[Node],
-    span: crate::Span,
-    subst: &mut Subst<'_, Expr>,
-    ctx: &mut Ctx<'_>,
-    out: &mut Vec<Node>,
-) {
-    let tag = ctx.tag();
-    let body = ctx.in_arm(tag, 0, Gate::Option, |ctx| {
-        inline_nodes(&some.1, subst, ctx)
-    });
-    let none = ctx.in_arm(tag, 1, Gate::Option, |ctx| inline_nodes(none, subst, ctx));
-    out.push(Node::Match {
-        tag,
-        subject: subst_expr(subject, subst),
-        some: (some.0.clone(), body.into()),
-        none: none.into(),
-        span,
-    });
 }
 
 /// Inline each of `nodes`. The stack holds this frame under every view site,

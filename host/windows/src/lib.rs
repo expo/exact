@@ -804,6 +804,8 @@ pub enum Input {
     /// made it.
     Context(Option<(i32, i32)>, Held, PointerType),
     Cancel,
+    #[cfg(all(feature = "pointers", feature = "copy-text"))]
+    ClearSelection,
     Wheel(i32, i32, f32),
     /// Travel as in `Wheel`, from a finger or a touchpad that can pull a page to refresh it.
     #[cfg(feature = "pull-refresh")]
@@ -819,6 +821,9 @@ pub enum Input {
     /// A key that types a character, outside a field.
     #[cfg(feature = "tray")]
     Typed(char, Held, bool),
+    /// A key that the page heard before the focused field, and that the field then left.
+    #[cfg(feature = "forms")]
+    Left(&'static str, Held, bool),
     #[cfg(feature = "fields")]
     FieldFocus(bool),
     #[cfg(feature = "fields")]
@@ -1270,6 +1275,12 @@ impl<C: Sources> Display<C> {
         self.view.forms.publish(&self.host, self.view.shown)
     }
 
+    /// Tell the window what to do with the key that it offered, if there is one.
+    #[cfg(feature = "forms")]
+    pub fn answer_key(&mut self) {
+        self.view.forms.answer();
+    }
+
     /// What the app asked of that editor since the last call, in order.
     #[cfg(feature = "forms")]
     pub fn field_commands(&mut self) -> Vec<display::EditorCommand> {
@@ -1349,6 +1360,8 @@ impl<C: Sources> Display<C> {
         #[cfg(feature = "forms")]
         if C::FORMS {
             let event = message.field.filter(|_| input.is_some());
+            #[cfg(feature = "hints")]
+            let event = event.filter(|event| !self.view.hints.closes_with(event));
             let key = event.map(|e| self.view.forms.deliver(&mut self.host, e));
             return Ok(key.transpose()?.flatten().or(input));
         }
