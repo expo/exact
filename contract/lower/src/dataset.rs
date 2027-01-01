@@ -747,7 +747,7 @@ impl Lowerer<'_> {
             for end in ["\r\n", "\r", "\n"] {
                 let at = item.span();
                 text = Expr::Call(
-                    "replaceAll".into(),
+                    contract_types::BUILTIN_REPLACE_ALL.into(),
                     vec![text, Expr::Str(end.into(), at), Expr::Str(" ".into(), at)].into(),
                     at,
                 );

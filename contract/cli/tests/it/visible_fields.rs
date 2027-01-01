@@ -951,7 +951,8 @@ fn localized_placeholder_alternatives() {
         "strings/de.json",
         r#"{"long":"Nach\r\nTitel\noder\rAutor suchen","short":"Suchen"}"#,
     );
-    let source = r#"component App:
+    let source = r#"fn replaceAll(value: string) -> string = value
+component App:
   action german:
     setLocale("de")
   action english:

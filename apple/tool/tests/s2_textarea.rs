@@ -100,6 +100,13 @@ fn seeded_sources(
         "expected Find, saw ",
     );
     seed(
+        "all-empty-hints",
+        "HintChoices.swift",
+        "field.placeholder = nil",
+        "if !$active { field.placeholder = nil }",
+        "empty alternatives left a hint",
+    );
+    seed(
         "hint-width",
         "HintChoices.swift",
         "field.placeholderRect(forBounds: field.bounds).width",

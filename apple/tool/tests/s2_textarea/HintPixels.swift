@@ -125,6 +125,15 @@ extension TextAreaProbeMain {
     scene.placeholders[1] = "\nFind"
     host.fieldFace(1)
     resize(360, "Find")
+    for empty in ["\n", ""] {
+      scene.placeholders[1] = empty
+      host.fieldFace(1)
+      field.layoutIfNeeded()
+      check(field.placeholder == nil, "empty alternatives left a hint")
+    }
+    scene.placeholders[1] = " \nFind"
+    host.fieldFace(1)
+    resize(360, " ")
     scene.placeholders[1] = original
     host.fieldFace(1)
     resize(360, "Search by title or author")
