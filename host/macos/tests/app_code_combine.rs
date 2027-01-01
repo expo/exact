@@ -733,3 +733,63 @@ final class RecorderModule: ExactModule {
         assert!(texts.iter().any(|t| t == text), "{probe}");
     }
 }
+
+#[path = "../../../app-library/fixtures/combined/cases.rs"]
+mod combined;
+
+#[test]
+#[ignore = "builds and launches AppKit releases"]
+fn swift_runs_with_collections_session_actors_and_signed_updates() {
+    for (name, expected) in [
+        ("collection", "note:tea"),
+        ("actor", "swift:macos:2:30"),
+        ("delivery", "swift:macos:1:10"),
+        ("query", "swift:macos:1:42"),
+    ] {
+        let app = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        if name == "collection" {
+            combined::collection(app.path(), "swift");
+        } else if name == "query" {
+            combined::query(app.path(), "swift");
+        } else {
+            combined::score(
+                app.path(),
+                "swift",
+                (name == "delivery").then_some("macos-arm64"),
+            );
+        }
+        let product = build_app(
+            app.path(),
+            &MacosBuildOptions {
+                release: true,
+                unsigned: true,
+                out_dir: Some(out.path().to_owned()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        if name == "delivery" {
+            let data = fs::read(product.bundle.join("Contents/Resources/delivery.json")).unwrap();
+            let boot: exact_delivery::DeliveryBootstrap = serde_json::from_slice(&data).unwrap();
+            assert!(boot
+                .linked_capabilities
+                .iter()
+                .any(|s| s.starts_with(exact_delivery::MAC_APP_CODE)));
+        }
+        let store = out.path().join("store");
+        let script = match name {
+            "collection" => "wait-for:stored:30000",
+            "actor" => "wait-for:status-1:30000;press:bump;wait-for:status-2:30000",
+            _ => "wait-for:status-1:30000",
+        };
+        let probe = run_probe(
+            &product.executable,
+            &out.path().join("probe.json"),
+            Some(script),
+            &["--exact-origin-dir", store.to_str().unwrap()],
+        );
+        let texts = probe_texts(&probe);
+        assert!(texts.iter().any(|s| s == expected), "{name}: {texts:?}");
+    }
+}
