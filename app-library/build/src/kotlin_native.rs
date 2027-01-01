@@ -930,9 +930,10 @@ impl Package<'_> {
         let entry_c = out_dir.join("exact_kotlin_native_entry.c");
         write_changed(&entry_c, &entry_c_src)?;
 
-        // 1. Compile Kotlin/Native static library (`libexact_kn.a`) using static caches + IC in debug.
-        let kn_base = out_dir.join("exact_kn");
-        let kn_archive = out_dir.join("libexact_kn.a");
+        // 1. Compile the Kotlin/Native static library, using static caches + IC in debug. Its
+        // Objective-C classes take their prefix from this name, so each library has its own.
+        let kn_base = out_dir.join(symbol);
+        let kn_archive = out_dir.join(format!("lib{symbol}.a"));
         let mut cmd = Command::new(&tools.konanc);
         tools.configure_cmd(&mut cmd);
         cmd.args(["-target", kn_target, "-p", "static"]);
