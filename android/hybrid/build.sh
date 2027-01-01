@@ -627,6 +627,7 @@ for option in \
     "$has_list_reveals:--cfg exact_list_reveals" \
     "$has_list_pins:--cfg exact_list_pins" \
     "$has_list_strip:--cfg exact_list_strip" \
+    "$has_list_marks:--cfg exact_list_marks" \
     "$has_list_transitions:--cfg exact_list_transitions" \
     "$has_forget:--cfg exact_forget" \
     "$has_reveal_results:--cfg exact_reveal_results" \
@@ -1002,6 +1003,11 @@ else
         host_tool exact-core-link "$stage/assets/app.plan" "$stage/core-links.rs" $link_extra_flags
     )
 fi
+# An app.ts that arrives later, by an edit or a signed update, can read a stream that this one does not.
+if [ "$dev_host" = 1 ] || { [ "$app_ibc" = 1 ] && [ "$has_delivery$(provider_flag module_streams)" != 00 ]; }; then
+    rustflags="--cfg exact_script_streams --cfg exact_data_actor $rustflags"
+fi
+
 # Published module previews read layout through the dynamic engine. So does an app with signed
 # updates, which bring another plan, or with a collection, whose engine adds records to the plan.
 links=""
@@ -1015,7 +1021,6 @@ if [ "$use_core" = 1 ] && [ "$dev_host$has_delivery$has_collection" = 000 ] && {
         host_tool exact-android-tool ibex-links "$stage/assets/app.ibc" >> "$links"
     fi
     rustflags="--cfg exact_core_product $rustflags"
-    [ "$has_ibc" != 1 ] || [ "$(provider_flag module_streams)" = 0 ] || rustflags="--cfg exact_script_streams --cfg exact_data_actor $rustflags"
     [ "$has_data_actor${app_code_streams:-0}" = 00 ] || rustflags="--cfg exact_data_actor $rustflags"
     if [ "$viewport_scheme" = 1 ]; then
         rustflags="--cfg exact_viewport_scheme $rustflags"
