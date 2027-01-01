@@ -257,6 +257,27 @@ fn burst_needs_the_hostless_reply_schedule() {
 }
 
 #[test]
+fn calling_a_tool_requires_a_hostless_test() {
+    let suite = br#"test "join":
+  call tool "join" with {}
+"#;
+    for host in ["web", "ios", "windows", "macos"] {
+        let (out, _) = run(
+            &format!("exact check {host} app.test.contract"),
+            &[("app.test.contract", suite)],
+        );
+        assert!(
+            out.findings
+                .iter()
+                .any(|f| f.message.contains("`call tool`")
+                    && f.message.contains("without a host")
+                    && f.range.as_ref().is_some_and(|r| r.line == 2)),
+            "{out:?}"
+        );
+    }
+}
+
+#[test]
 fn a_separate_drag_release_requires_a_hostless_test() {
     let suite = br#"test "draw"
   tap "pad" drag 0 10 release 20 30

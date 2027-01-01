@@ -446,14 +446,15 @@ pub(crate) fn state_holds(
     comparison: contract_syntax::StateComparison,
     values: &[String],
 ) -> bool {
-    use crate::{property::number, state_path::some_value};
+    use crate::{
+        property::number,
+        state_path::{some_value, unwrapped, Literal},
+    };
     use contract_syntax::StateComparison as C;
     let Some(got) = got else { return false };
-    let mut plain = got;
-    while let Some(inner) = some_value(plain) {
-        plain = inner;
-    }
+    let plain = unwrapped(got);
     match comparison {
+        C::NotEqual if plain.starts_with('{') => false,
         C::Equal | C::In | C::NotEqual => {
             let matches = values.iter().any(|value| {
                 let actual = if some_value(value).is_some() {
@@ -461,7 +462,7 @@ pub(crate) fn state_holds(
                 } else {
                     plain
                 };
-                crate::state_path::matches_literal(actual, value)
+                Literal::Contract.matches(actual, value)
             });
             matches != (comparison == C::NotEqual)
         }
@@ -651,6 +652,7 @@ mod tests {
             ("0", "0"),
             ("-1.5", "-1.5"),
             ("[1, -2]", "[1, -2]"),
+            (r#"[some("a"), none]"#, r#"["a", null]"#),
             ("true", "true"),
             ("false", "false"),
             ("none", "null"),
@@ -663,7 +665,7 @@ mod tests {
             };
             let source = format!("component App\n  state value = {initial}\n{writer}  derive copy = true\n  view\n    text \"ok\"\ntest \"literal\"\n  clock until state value == {literal} within 10\n  clock until state copy == true within 10\n");
             let s = scripted("until", &source, None).unwrap().remove(0);
-            assert!(s.delivery.stopped.is_none(), "{literal}");
+            assert_eq!(s.delivery.stopped, None, "{literal}");
             assert_eq!(s.delivery.until_met, 2);
             assert_eq!(s.case.events, [Event::Land, Event::Land]);
         }

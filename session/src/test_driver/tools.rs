@@ -12,10 +12,17 @@ fn declared<'a>(plan: &'a Plan, name: &str) -> Result<&'a ToolsRow, String> {
         })
 }
 
+// A JSON map would discard earlier members with the same name.
+pub(super) fn unique_members(json: &str) -> Result<(), crate::request_json::Error> {
+    if json.contains('{') {
+        crate::request_json::Body::parse(json)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn arguments(plan: &Plan, name: &str, json: &str) -> Result<Vec<Value>, String> {
     let tool = declared(plan, name)?;
-    // Check before the JSON map can discard an earlier argument of the same name.
-    crate::request_json::Body::parse(json).map_err(|why| format!("tool {name:?}: {why}"))?;
+    unique_members(json).map_err(|why| format!("tool {name:?}: {why}"))?;
     let mut object: serde_json::Map<String, serde_json::Value> =
         serde_json::from_str(json).map_err(|_| format!("give tool {name:?} a JSON object"))?;
     let mut args = Vec::new();
@@ -73,6 +80,7 @@ pub(crate) fn check(
         })?;
         let shape = Shape::from_plan(plan, plan.derive(id).ty)?;
         let value = read(id)?;
+        unique_members(expected).map_err(|why| format!("tool {name:?} returns: {why}"))?;
         if *value
             != from_json_text(expected, &shape)
                 .map_err(|why| format!("tool {name:?} returns: {why}"))?

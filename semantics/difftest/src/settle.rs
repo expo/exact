@@ -3,6 +3,7 @@
 use crate::{
     observe::Driver,
     script::{Event, Item, Scripted},
+    state_path::Literal,
 };
 
 pub(crate) const HOST_WORLD: &str = "settle omits host waits on motion, scrolling and hatches, seeks to re-ask due times (the oracle schedules none), and advances to animation ends";
@@ -127,7 +128,7 @@ pub(crate) fn expand(script: &mut Scripted, plan: Option<&exact_plan::Plan>) -> 
                 let got = crate::state_path::value(&plan, &lines, &path);
                 if !got
                     .as_deref()
-                    .is_some_and(|got| crate::state_path::matches_literal(got, &want))
+                    .is_some_and(|got| Literal::Json.matches(got, &want))
                 {
                     let got = got.as_deref().unwrap_or("<not printed>");
                     let shown = crate::property::number(got)

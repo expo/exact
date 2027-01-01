@@ -363,11 +363,16 @@ pub fn check_calls(
         if let Step::CallTool {
             name,
             arguments,
+            returns,
             span,
             ..
         } = step
         {
             tools::arguments(plan()?, name, arguments).map_err(|why| format!("{span}: {why}"))?;
+            if let Some(expected) = returns {
+                tools::unique_members(expected)
+                    .map_err(|why| format!("{span}: tool {name:?} returns: {why}"))?;
+            }
             continue;
         }
         if let Step::Emit {

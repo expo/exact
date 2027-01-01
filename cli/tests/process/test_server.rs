@@ -149,14 +149,18 @@ fn a_failed_request_names_its_cookies_without_their_values() {
     }
 }
 
-const ROOMS: &str = r#"component App:
+const ROOMS: &str = r#"type Room = { name: string }
+component App:
   state rooms: string[5] = []
   state failedToJoin = false
+  tool getRoom reads "The current room" = getRoom
+    returns Room(name="Tea")
   tool reset writes "Reset" = reset
   tool joinRoom writes "Join a room" = join
     returns rooms.length
     fails when failedToJoin
     available when rooms.length < 2
+  action getRoom
   action reset:
     rooms = []
   action join(name: string):
@@ -172,6 +176,7 @@ const CASES: &str = r#"test "Join a room" on macos, web:
   at "/"
   request POST "/rooms" {"name":"Tea"} expect 201
   call tool "joinRoom" with {"name":"Tea"} returns 1
+  call tool "getRoom" with {} returns {"name":"Tea"}
   expect state rooms != []
   clock until state rooms == ["Tea"] within 100
   expect text "title" == "Rooms 1"
@@ -262,6 +267,10 @@ fn calling_a_tool_checks_the_declaration_and_the_committed_outcome() {
         (r#"call tool "joinRoom" with {}"#, "missing"),
         (
             r#"call tool "joinRoom" with {"name":42,"name":"Tea"}"#,
+            r#"duplicate JSON member "name""#,
+        ),
+        (
+            r#"call tool "getRoom" with {} returns {"name":42,"name":"Tea"}"#,
             r#"duplicate JSON member "name""#,
         ),
         (
