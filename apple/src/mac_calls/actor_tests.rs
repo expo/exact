@@ -1321,7 +1321,7 @@ pub(crate) fn deadlines(
             r#"
 async function count() {{
   try {{
-    await fetch("http://127.0.0.1:{port}/start", {{ exactTimeout: 500 }});
+    await fetch("http://127.0.0.1:{port}/start", {{ exactTimeout: 1000 }});
     return 0;
   }} catch (e) {{ return e.kind === "Timeout" ? 1 : 2; }}
 }}
@@ -1351,6 +1351,11 @@ async function count() {{
         let mut socket = accept(&server);
         assert!(read_head(&mut socket).starts_with("GET /start "));
         if redirect {
+            // Each wait fits a fresh second. Together they exceed one deadline.
+            assert!(matches!(
+                worker.replies.recv_timeout(Duration::from_millis(600)),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            ));
             write!(
                 socket,
                 "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{port}/next\r\n\
@@ -1359,8 +1364,16 @@ async function count() {{
             .unwrap();
             socket = accept(&server);
             assert!(read_head(&mut socket).starts_with("GET /next "));
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nx")
+                .unwrap();
         }
-        let answers = worker.replies.recv_timeout(Duration::from_secs(3)).unwrap();
+        let wait = if redirect {
+            Duration::from_millis(800)
+        } else {
+            Duration::from_secs(3)
+        };
+        let answers = worker.replies.recv_timeout(wait).unwrap();
         assert_eq!(answers[0].1, value(1.));
         assert_eq!(socket.read(&mut [0]).unwrap(), 0);
     }

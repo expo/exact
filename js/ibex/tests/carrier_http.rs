@@ -105,7 +105,7 @@ function upload(url) {
     for (let i = 0; i < bytes.length; i++) bytes[i] = (i * 31) & 255;
     const headers = { Authorization: "Bearer t", "Content-Type": "application/octet-stream", "x-trace": "abc", "x-tab": "a\tb" };
     try {
-        const r = request(url, { method: "PUT", headers, body: bytes });
+        const r = request(url, { method: "PUT", headers, body: bytes, get exactTimeout() { throw new Error("actor only"); } });
         if (!Object.isFrozen(r) || !Object.isFrozen(r.headers) || !Object.isFrozen(r.setCookies)) return "mutable response";
         return [r.status, r.headers["content-type"], r.headers["x-echo"], ...r.setCookies, new Uint8Array(r.body).join(",")].join("|");
     } catch (e) { return "refused:" + (e.reason || e.message); }
@@ -143,8 +143,6 @@ function parts(url) {
     } catch (e) { return e.message; }
 }
 function spoof(url) {
-    try { fetch(url, { exactTimeout: 100 }); return "ignored timeout"; }
-    catch (e) { if (!e.message.includes("dataActor")) return e.message; }
     for (const headers of [
         { "Content-Length": "5" }, { "Transfer-Encoding": "chunked" }, { Connection: "close" },
         { "Keep-Alive": "timeout=1" }, { TE: "trailers" }, { Trailer: "Digest" },
@@ -1179,9 +1177,9 @@ export { get };"#;
     for (ms, expected) in [
         ("0", "invalid"),
         ("1.5", "invalid"),
-        ("3600001", "invalid"),
+        ("30001", "invalid"),
         ("100", "Timeout"),
-        ("3600000", "ok"),
+        ("30000", "ok"),
     ] {
         let ticket = start(&mut actor, ms);
         if expected != "invalid" {
@@ -1203,4 +1201,88 @@ export { get };"#;
         );
         assert!(actor.take_fetch().is_none());
     }
+}
+
+struct Held(std::sync::mpsc::Sender<std::sync::mpsc::Sender<()>>);
+impl HttpTransport for Held {
+    fn resolve_ips(&self, host: &str) -> Result<Vec<IpAddr>, String> {
+        let (release, held) = std::sync::mpsc::channel();
+        self.0.send(release).unwrap();
+        held.recv_timeout(Duration::from_secs(5)).unwrap();
+        Echo.resolve_ips(host)
+    }
+    fn send_hop(
+        &self,
+        req: &HttpRequest,
+        ip: IpAddr,
+        reserve: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
+    ) -> Result<HttpResponse<Box<dyn std::io::Read>>, CarrierError> {
+        Echo.send_hop(req, ip, reserve)
+    }
+}
+#[test]
+fn a_timed_out_resolver_keeps_its_place_until_it_returns() {
+    let source = r#"import { fetch } from "exact:http";
+async function get(name) {
+    try {
+        await fetch("https://api.example.test/", {exactTimeout: 250});
+        return "ok";
+    } catch (e) { return e.kind || e.message; }
+}
+export { get };"#;
+    let (mut actor, start) = actor_get(Default::default(), source);
+    let ticket = start(&mut actor, "");
+    let request = actor.take_fetch().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (sent, held) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        request.dispatch(Arc::new(Held(sent)), Arc::default(), |reply| {
+            tx.send(reply).unwrap()
+        });
+    });
+    let release = held.recv_timeout(Duration::from_secs(3)).unwrap();
+    actor.complete_fetch(rx.recv_timeout(Duration::from_secs(3)).unwrap());
+    let answer = |s: &str| Reply::Called(Ok(Value::str(s).to_bytes()));
+    assert_eq!(actor.take_replies(), [(ticket, answer("Timeout"))]);
+    for _ in 0..7 {
+        start(&mut actor, "");
+    }
+    let ninth = start(&mut actor, "");
+    let replies = actor.take_replies();
+    release.send(()).unwrap();
+    worker.join().unwrap();
+    assert_eq!(
+        replies,
+        [(
+            ninth,
+            answer("dataActor has 8 requests out. Await one before starting another")
+        )]
+    );
+    start(&mut actor, "");
+    assert!(actor.take_replies().is_empty());
+}
+
+#[test]
+fn scripted_actor_replies_follow_the_driver_clock() {
+    let source = r#"import { fetch } from "exact:http";
+async function get(name) {
+    try {
+        await fetch("https://api.example.test/", {exactTimeout: 100});
+        return "ok";
+    } catch (e) { return e.kind; }
+}
+export { get };"#;
+    let (mut actor, start) = actor_get(Default::default(), source);
+    let ticket = start(&mut actor, "");
+    let request = actor.take_fetch().unwrap();
+    let (sent, held) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || request.send(Arc::new(Held(sent))));
+    let release = held.recv_timeout(Duration::from_secs(3)).unwrap();
+    std::thread::sleep(Duration::from_millis(150));
+    release.send(()).unwrap();
+    actor.complete_fetch(worker.join().unwrap());
+    assert_eq!(
+        actor.take_replies(),
+        [(ticket, Reply::Called(Ok(Value::str("ok").to_bytes())))]
+    );
 }

@@ -994,3 +994,28 @@ fn account_readers_follow_their_window_and_login() {
         assert!(shows!(c, 0.));
     }
 }
+
+#[test]
+fn actor_deadline_cancels_a_buffered_account_request() {
+    let (_world, mut host) = client(
+        "macos",
+        r#"
+import { fetch } from "exact:http"
+export const grants = "net.fetch http://127.0.0.1:PORT"
+export function change(): number { return 42 }
+export async function visit(draft: string): Promise<number> {
+  if (!draft) return 0
+  try {
+    return (await fetch("http://127.0.0.1:PORT/api/me", {exactTimeout: 500})).status
+  } catch (e) { return (e as {kind:string}).kind === "Timeout" ? 1 : 2 }
+}
+"#,
+    );
+    host.sign_in(ACCOUNTS[0]);
+    let (request, done) = hold(&mut host, "timeout");
+    wait_value(&mut host, 1.);
+    assert!(host.carrier.cancels().contains(&request.id));
+    done(response(Vec::new(), Vec::new()));
+    host.settle();
+    assert_eq!(host.engine().resource("visits"), Some(&Value::Number(1.)));
+}

@@ -58,10 +58,16 @@ impl HttpTransport for Transport {
     ) -> Result<HttpResponse<Box<dyn Read>>, CarrierError> {
         let stopped = || CarrierError::Transport("Account request cancelled".into());
         let (inbox, capability) = self.caller.as_ref().ok_or_else(stopped)?;
+        // A buffered hop ends on either actor reset or its own deadline.
+        let _hop;
         let owner = if req.streaming {
-            self.reader.as_ref().unwrap_or(&self.actor)
+            self.reader.as_ref().unwrap_or(&self.actor).clone()
         } else {
-            &self.actor
+            let token = Arc::new(());
+            let owner = Arc::downgrade(&token);
+            _hop =
+                HttpCalls::start(&self.calls, || token, |_| {}).map_err(CarrierError::Transport)?;
+            owner
         };
         if owner.strong_count() == 0 {
             return Err(stopped());
@@ -77,7 +83,7 @@ impl HttpTransport for Transport {
                 peers: req.peers(ip).collect(),
                 answer: send,
                 stream,
-                owner: owner.clone(),
+                owner,
             },
         ));
         drop(queue);
@@ -123,10 +129,24 @@ pub(super) fn install(carrier: IbexAppCarrier) -> Result<IbexAppCarrier, String>
 }
 
 #[derive(Default)]
+struct Requests {
+    actor: Arc<()>,
+    calls: Vec<Weak<HttpCalls<()>>>,
+}
+
+impl Drop for Requests {
+    fn drop(&mut self) {
+        for calls in self.calls.iter().filter_map(Weak::upgrade) {
+            calls.retain(|_| false);
+        }
+    }
+}
+
+#[derive(Default)]
 pub(super) struct Actor {
     vm: Option<IbexActorRuntime>,
     pending: Vec<(ActorTicket, Job)>,
-    owner: Arc<()>,
+    requests: Requests,
     #[cfg(feature = "account-sockets")]
     pub(super) sockets: sockets::Connections,
     ran_timer: bool,
@@ -152,7 +172,7 @@ impl Actor {
     }
 
     fn reset(&mut self) {
-        self.owner = Arc::default();
+        self.requests = Requests::default();
         self.caller = None;
         #[cfg(feature = "account-sockets")]
         self.sockets.clear();
@@ -248,7 +268,7 @@ impl Actor {
     ) {
         let vm = self.vm.as_mut().unwrap();
         if vm.instance() != instance {
-            self.owner = Arc::default();
+            self.requests = Requests::default();
             #[cfg(feature = "account-sockets")]
             self.sockets.clear();
         }
@@ -277,9 +297,11 @@ impl Actor {
             });
             let owner = Arc::new(HttpCalls::default());
             owner.issue(0, ());
+            self.requests.calls.retain(|calls| calls.strong_count() > 0);
+            self.requests.calls.push(Arc::downgrade(&owner));
             let transport = Transport {
                 caller: self.caller.clone(),
-                actor: Arc::downgrade(&self.owner),
+                actor: Arc::downgrade(&self.requests.actor),
                 reader,
                 calls: Arc::downgrade(&owner),
             };
