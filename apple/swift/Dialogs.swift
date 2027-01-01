@@ -1164,7 +1164,9 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         let (seq, target, popover) = item
         if popover {
           reportPopover(self, target, open: false)
-        } else if barrier > seq {
+          continue
+        }
+        if barrier > seq {
           deferredRetirements.append((seq, target))
         } else if let current = dialogTarget(target, in: host) {
           host.nativeInput(current, .close)
