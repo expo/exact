@@ -582,3 +582,58 @@ component App:
     assert_eq!(lock, "Provider.lock");
     super::super::tests::open(&product, &plan, root).unwrap();
 }
+
+#[test]
+fn compiled_code_beside_live_queries_links_a_window_and_keeps_the_worker() {
+    let dir = tempfile::tempdir().unwrap();
+    app(dir.path());
+    let root = dir.path().join("app");
+    let export = "use exact_app::Error;\n#[derive(Default)]\nstruct App;\nexact_app::export!(App: word);\nimpl App {\n    async fn word(&self) -> Result<String, Error> { Ok(\"one\".into()) }\n}\n";
+    file(&root, "app.rs", export);
+    let grants = "fn grants(&self) -> &str {\n    \"secret.keep token\"\n}\n";
+    file(&root, "data/src/lib.rs", grants);
+    let app = |source: &str, call: &str, look: &str| {
+        format!("{source}component App:\n  state away = false\n  resource total = twice(1) as shape number\n  resource word = word() as shape string\n{call}  view:\n    column:\n      text word\n      text total.toString(){look}\n")
+    };
+    let load = |method: &str| {
+        format!("source load() -> string:\n  url \"https://team.example/a\"\n{method}")
+    };
+    let read = "  resource names = load() as shape string\n";
+    let send = "  mutation names as shape string\n  action go:\n    send names = load()\n";
+    let fade = " opacity=(away ? 0 : 1) transition=\"opacity 1s\"";
+    let timed = "\n      time datetime=1700000300000 format=\"countdown\"";
+    use api::Provider::*;
+    for (source, provider, features) in [
+        (app("", "", ""), Queries, &["queries"][..]),
+        (app("", "", timed), TimedQueries, &["query-clock"]),
+        (
+            app(&load(""), read, fade),
+            QueryCommands,
+            &["commands", "query-clock", "reads", "query-motion"],
+        ),
+        (
+            app(&load("  method \"POST\"\n"), send, ""),
+            QueryCommands,
+            &["commands", "query-clock", "sends"],
+        ),
+    ] {
+        file(&root, "app.contract", &source);
+        let (product, plan, _) = super::super::compile(&root, false, None).unwrap();
+        assert_eq!(product.provider(&plan), provider, "{source}");
+        assert_eq!(product.app_code.as_ref().unwrap().sources, ["word"]);
+        assert_eq!(api::live::grants(&product), "secret.keep token");
+        assert!(receipt(&product).is_some(), "the build has a worker");
+        assert!(super::super::app_code::links(&product, &plan, false));
+        let (linked, _) = super::super::app_code::app_code_host(&product, &plan, false).unwrap();
+        for feature in features.iter().chain(&["app-code", "query-secrets"]) {
+            assert!(linked.contains(feature), "{feature}: {linked:?}\n{source}");
+        }
+    }
+
+    // A crate that answers nothing of the plan brings no worker.
+    let alone =
+        "component App:\n  resource word = word() as shape string\n  view:\n    text word\n";
+    file(&root, "app.contract", alone);
+    let (product, _, _) = super::super::compile(&root, false, None).unwrap();
+    assert!(receipt(&product).is_none());
+}
