@@ -9,6 +9,8 @@ pub(super) struct OpenElement {
     pub(super) interactive: bool,
     pub(super) label: bool,
     pub(super) saved_preloads: Option<usize>,
+    /// Around a covered page, whether the markup before it shows live Markdown.
+    pub(super) saved_live_markdown: Option<bool>,
     pub(super) literal_press: Option<String>,
     pub(super) enabled: bool,
     pub(super) window: Option<crate::list_window::Window>,
@@ -221,6 +223,7 @@ pub(super) fn open(
     } else {
         None
     };
+    let mut saved_live_markdown = None;
     page.shows_live_markdown |= crate::live_replies::opens(plan, site.0 as usize, tag, node.props);
     let heading = heading_tag(node.props).map_err(|e| at(unsupported(e)))?;
     let tag = heading.as_deref().unwrap_or(tag);
@@ -467,6 +470,7 @@ pub(super) fn open(
         });
         attrs.push_str(&format!(r#" data-route-top="{top}""#));
         if !top {
+            saved_live_markdown = Some(page.shows_live_markdown);
             collect_links = false;
             if node.props.bool(PropId::Inert) != Some(true) {
                 interactive = false;
@@ -589,6 +593,7 @@ pub(super) fn open(
                         page.covered = true;
                         collect_links = false;
                         if !shown || modal.is_some() {
+                            saved_live_markdown = Some(page.shows_live_markdown);
                             attrs.push_if(!*split, " data-route-pane");
                             if node.props.bool(PropId::Inert) != Some(true) {
                                 interactive = false;
@@ -988,6 +993,7 @@ pub(super) fn open(
         interactive,
         label: label.is_some(),
         saved_preloads: in_dialog.then(|| page.hero_preloads.len()),
+        saved_live_markdown,
         literal_press,
         enabled,
         window,
