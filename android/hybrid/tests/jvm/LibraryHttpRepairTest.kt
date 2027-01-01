@@ -20,6 +20,7 @@ import java.net.Socket
 import java.net.SocketAddress
 import java.net.SocketTimeoutException
 import java.net.URI
+import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
@@ -91,6 +92,7 @@ object LibraryHttpRepairTest {
             "ws_reset_during_send" to ::testResetDuringSend,
             "ws_message_limit" to ::testWsMessageLimit,
             "ws_host_and_port" to ::testWsHostAndPort,
+            "http_keeps_port_zero" to ::testHttpKeepsPortZero,
             "item20_http_and_ws_error_kinds_401_503_utf8" to ::testItem20ErrorKindsAndWs401503,
             "item21_ws_zero_idle_wakeups_timeout_and_proxy" to ::testItem21ZeroWakeupsTimeoutProxy,
             "item22_300_open_http_streams_plus_one" to ::testItem22ThreeHundredOpenHttpStreams,
@@ -116,6 +118,15 @@ object LibraryHttpRepairTest {
             kotlin.system.exitProcess(1)
         }
         println("LibraryHttpRepairTest passed")
+    }
+
+    private fun testHttpKeepsPortZero() {
+        check(URL("http://1.1.1.1:0/").portOrDefault == 0 && URL("http://1.1.1.1/").portOrDefault == 80)
+        check(originKeyOf("https://1.1.1.1:0/") == "https://1.1.1.1:0")
+        check(originKeyOf("https://1.1.1.1/") == originKeyOf("https://1.1.1.1:443/"))
+        val policy = TransferGrantPolicy.parse("net.fetch https://1.1.1.1", "1.1.1.1")
+        check(policy.checkRedirectUrl("https://1.1.1.1/") == null)
+        check(policy.checkRedirectUrl("https://1.1.1.1:0/")!!.contains("outside net.fetch grants"))
     }
 
     private fun testItem9DuplicateRunningTransfer() {
