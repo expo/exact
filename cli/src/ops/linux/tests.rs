@@ -1327,8 +1327,13 @@ component Phone:
     let phone = "export function phone() { return 'phone only'; }";
     write("app.ts", phone);
     let build = || super::compile(root, false, None);
-    build().unwrap();
-    if exact_js_ts_build::Tools::resolve().is_err() {
+    let (linux, plan, _) = build().unwrap();
+    assert!(linux.payload.is_none());
+    assert!(!exact_core_plan::has_app_sources(&plan));
+    let windows = super::super::windows::compile(root, false).unwrap();
+    assert!(windows.app.module.is_empty());
+    if let Err(error) = exact_js_ts_build::Tools::resolve() {
+        eprintln!("Skipping mixed bundle checks without TypeScript tools: {error:?}");
         return;
     }
     write(
@@ -1341,8 +1346,24 @@ component Phone:
     );
     let both = format!("{phone}\nexport function shared() {{ return 'everywhere'; }}");
     write("app.ts", &both);
-    build().unwrap();
-    super::super::windows::compile(root, false).unwrap();
+    let (linux, plan, _) = build().unwrap();
+    assert_eq!(exact_core_plan::app_sources(&plan), ["shared"]);
+    let Some(super::api::Payload::Script(module)) = linux.payload else {
+        panic!("missing Linux script")
+    };
+    let windows = super::super::windows::compile(root, false).unwrap();
+    let contract::PortCompiled::Ordinary(phone_plan, _) =
+        contract::compile_path_ported_for_target(&root.join("app.contract"), "ios").unwrap()
+    else {
+        panic!("unexpected collection")
+    };
+    assert!(exact_core_plan::app_sources(&phone_plan).contains(&"phone".to_owned()));
+    for bytes in [module, windows.app.module] {
+        use super::api::script::IbexAppCarrier;
+        IbexAppCarrier::verify_plan_exports(&plan, &bytes).unwrap();
+        let error = IbexAppCarrier::verify_plan_exports(&phone_plan, &bytes).unwrap_err();
+        assert!(error.contains("phone"), "{error}");
+    }
     write(
         "app.ts",
         &format!("{both}\nexport function stray() {{ return 1; }}"),
