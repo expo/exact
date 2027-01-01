@@ -569,7 +569,7 @@ function __faces(doc,signal){{\n\
         crate::view_that_fits::SCRIPT,
     ] {
         if script.selected(plan) {
-            adapter.push_str(&script.embedded());
+            adapter.push_str(&script.embedded(plan));
         }
     }
     if page.boot.widget_press {

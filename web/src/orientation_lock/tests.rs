@@ -40,3 +40,29 @@ fn wake_and_orientation_select_their_own_scripts() {
         assert!(!html.contains("wakeLock") && !html.contains("wakelock"));
     }
 }
+
+#[test]
+fn a_constant_derive_needs_no_wake_script_even_with_live_updates() {
+    let source = r#"component App:
+  state count = 0
+  derive idle = "none"
+  action add:
+    count = count + 1
+  view:
+    column wakelock=idle:
+      button "Count" press=add
+      if count > 0:
+        text "More"
+"#;
+    for development in [true, false] {
+        let (dir, result) = crate::tests::build_app(
+            r#"{"app":{"name":"Clip","id":"org.example.clip"}}"#,
+            source,
+            development,
+        );
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let html = std::fs::read_to_string(dir.path().join("out/index.html")).unwrap();
+        assert!(!html.contains("wakeLock.request("));
+        assert!(!html.contains("data-exact-wakelock"));
+    }
+}

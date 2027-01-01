@@ -90,7 +90,20 @@ beforeAll(async () => {
   const fluid = split.replace('width=(wide ? 800 : 400)', 'width="100%" wakelock="screen"');
   const wake = source.replaceAll('orientationlock=', 'wakelock=')
     .replace('"landscape"', '"screen"').replace('"portrait"', '"screen"').replace('"portrait-primary"', '"none"');
-  for (const [name, contract] of [['wake', wake], ['app', source], ['split', split], ['fluid', fluid]]) {
+  const toggle = `component App:
+  state on = false
+  derive request = on ? "screen" : "none"
+  action flip:
+    on = !on
+  view:
+    column:
+      button "Toggle" press=flip
+      text "Clip" wakelock=request
+`;
+  const stacked = wake.replace('modal Sheet', 'modal Sheet:\n    next "/sheet/next" modal Detail')
+    .replace('    close: action', '    close: action\n    open: action(string)')
+    .replace('      button "done"', '      button "next" press=open("/sheet/next")\n      button "done"');
+  for (const [name, contract] of [['toggle', toggle], ['stacked', stacked], ['wake', wake], ['app', source], ['split', split], ['fluid', fluid]]) {
     mkdirSync(join(work, name));
     writeFileSync(join(work, name, 'app.contract'), contract);
     writeFileSync(join(work, name, 'app.json'), '{"app":{"name":"Turn","id":"org.example.turn"}}');
@@ -249,9 +262,14 @@ test.serial('an embedded app asks only while the element in full screen shows it
       await page.waitForFunction(name => document.fullscreenElement?.localName === name, name);
     };
     const leave = () => page.evaluate(() => document.exitFullscreen());
+    await page.evaluate(() => { document.querySelector('section').hidden = true; });
+    await log();
+    expect(await page.evaluate(() => wakes.splice(0))).toEqual(['screen1', 'release1']);
+    await page.evaluate(() => { document.querySelector('section').hidden = false; });
+    await log();
     await show('video');
     expect(await log()).toEqual([]);
-    expect(await page.evaluate(() => wakes)).toEqual(['screen1', 'release1']);
+    expect(await page.evaluate(() => wakes)).toEqual(['screen2', 'release2']);
     await leave();
     await show('section');
     expect(await log()).toEqual(['landscape']);
@@ -263,7 +281,7 @@ test.serial('an embedded app asks only while the element in full screen shows it
     expect(await log()).toEqual(['unlock']);
     await leave();
     await page.evaluate(() => app.destroy());
-    expect(await page.evaluate(() => wakes)).toEqual(['screen1', 'release1', 'screen2', 'release2']);
+    expect(await page.evaluate(() => wakes)).toEqual(['screen2', 'release2', 'screen3', 'release3']);
   } finally {
     await page.close();
   }
@@ -313,7 +331,12 @@ function display() {
       log.push(type + id);
       if (window.deny) throw new DOMException('no', 'NotAllowedError');
       if (window.wait) await new Promise(resolve => { window.grant = resolve; });
-      return {async release() { log.push('release' + id); }};
+      const lock = window.lock = new EventTarget();
+      lock.release = async () => {
+        log.push('release' + id);
+        lock.dispatchEvent(new Event('release'));
+      };
+      return lock;
     },
   }});
 }
@@ -350,8 +373,10 @@ test('a late wake grant cannot outlive its request or release the next one', () 
   expect(await log()).toEqual(['release3']);
   await page.evaluate(() => { window.deny = true; });
   await press('screen');
-  await press('also screen');
   expect(await log()).toEqual(['screen4']);
+  await page.evaluate(() => { window.deny = false; });
+  await press('also screen');
+  expect(await log()).toEqual(['screen5']);
 }, display, 'wake'));
 
 test('a page without the wake API still handles presses', () => open(async ({ page, press }) => {
@@ -360,3 +385,43 @@ test('a page without the wake API still handles presses', () => open(async ({ pa
   await press('toggle');
   expect(await page.getByText('Clip').isVisible()).toBe(true);
 }, () => Object.defineProperty(navigator, 'wakeLock', {value: undefined}), 'wake'));
+
+test('a later interaction can replace a wake lock released by the browser', () => open(async ({ page, press, log }) => {
+  await page.evaluate(() => lock.release());
+  await page.getByText('Clip').click();
+  expect(await log()).toEqual(['screen1', 'release1', 'screen2']);
+  await press('none');
+  expect(await log()).toEqual(['release2']);
+}, display, 'wake'));
+
+test('a sibling modal can cover and reveal the only wake holder', () => open(async ({ page, press, log }) => {
+  await press('sheet');
+  expect(await log()).toEqual(['screen1']);
+  const sheet = page.locator('[data-route-modal]');
+  await sheet.evaluate(node => node.setAttribute('navigationpresentation', 'fullscreen'));
+  expect(await log()).toEqual(['release1']);
+  await sheet.evaluate(node => node.setAttribute('navigationpresentation', 'modal'));
+  expect(await log()).toEqual(['screen2']);
+  await sheet.evaluate(node => { node.inert = true; });
+  expect(await log()).toEqual(['release2']);
+  await sheet.evaluate(node => { node.inert = false; });
+  expect(await log()).toEqual(['screen3']);
+}, display, 'wake'));
+
+test('a second sheet leaves the visible presenter awake', () => open(async ({ page, press, log }) => {
+  await press('sheet');
+  await press('next');
+  expect(await page.locator('dialog[data-route-sheet]:modal').count()).toBe(2);
+  expect(await page.getByText('Clip').isVisible()).toBe(true);
+  await page.evaluate(() => dispatchEvent(new Event('resize')));
+  expect(await log()).toEqual(['screen1']);
+}, display, 'stacked'));
+
+test('a live holder drops the wake attribute when it asks for none', () => open(async ({ page, press }) => {
+  const attr = () => page.getByText('Clip').getAttribute('data-exact-wakelock');
+  expect(await attr()).toBeNull();
+  await press('Toggle');
+  expect(await attr()).toBe('screen');
+  await press('Toggle');
+  expect(await attr()).toBeNull();
+}, display, 'toggle'));

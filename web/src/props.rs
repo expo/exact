@@ -1054,6 +1054,9 @@ pub(crate) fn expression_scoped(
         value = idref::field::live(plan, site, value);
     }
     let value = value.as_str();
+    if id == PropId::Wakelock {
+        return Ok(crate::wakelock::live(plan, site, value));
+    }
     if id == PropId::AccessibilityKeyShortcuts {
         if let Some(keys) = crate::shortcuts::live(plan, code, scope, value) {
             return Ok(script_attribute("aria-keyshortcuts", &keys));
