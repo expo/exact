@@ -1,6 +1,7 @@
 //! Animations that follow a drag instead of the clock.
 
 use super::*;
+use crate::desktop::motion::Play;
 
 const DRAG: &str = r##"keyframes show:
   from opacity=0
