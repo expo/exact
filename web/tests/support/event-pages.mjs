@@ -44,8 +44,7 @@ export async function published(contract, check, implementation, seeds = [], {mo
     // The pages share one clipboard, so they take turns.
     const entry = host ? '/index.js' : '/index.html';
     const visit = async (site, seed) => {
-      const context = await owned.newContext(
-        engine === 'chromium' ? {permissions: ['clipboard-read', 'clipboard-write']} : {});
+      const context = await owned.newContext();
       const page = await context.newPage(), errors = [];
       page.setDefaultTimeout(seed ? 500 : 5000);
       page.on('pageerror', error => errors.push(String(error)));
