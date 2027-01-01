@@ -6,9 +6,9 @@ pub use exact_library_carrier::{
     Failure, FileChangeEvent, FileReply, FileRequest, HttpBodySpec, HttpOpenRequest,
     HttpResponseSpec, HttpStreamEvent, Library, LifeEvent, LifeTaskReply, MainClosure,
     PackageCallRequest, PackageEvent, PackageReply, PackageSubscribeRequest, Replies, Reply,
-    Request, SecretOptionsWire, SecretReply, SecretRequest, ServiceError, ServiceOp, ServiceReply,
-    Services, StreamEvent, StreamKind, StreamSample, Table, Timeout, Token, TransferEventWire,
-    TransferReply, TransferRequest, WsConnectRequest, WsEventWire,
+    ReplyFailure, Request, SecretOptionsWire, SecretReply, SecretRequest, ServiceError, ServiceOp,
+    ServiceReply, Services, StreamEvent, StreamKind, StreamSample, Table, Timeout, Token,
+    TransferEventWire, TransferReply, TransferRequest, WsConnectRequest, WsEventWire,
 };
 use std::{
     any::Any,

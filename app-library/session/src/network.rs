@@ -7,9 +7,9 @@
 //! ends (P12). Replies on native hosts have no 16 MB cap.
 
 use exact_library_carrier::{
-    abi, HttpBodySpec, HttpOpenRequest, HttpResponseSpec, HttpStreamEvent, Replies, Reply, Request,
-    ServiceError, ServiceOp, ServiceReply, Services, Table, Timeout, Token, TransferEventWire,
-    TransferReply, TransferRequest,
+    abi, HttpBodySpec, HttpOpenRequest, HttpResponseSpec, HttpStreamEvent, Replies, Reply,
+    ReplyFailure, Request, ServiceError, ServiceOp, ServiceReply, Services, Table, Timeout, Token,
+    TransferEventWire, TransferReply, TransferRequest,
 };
 use exact_plan::Value;
 use exact_service_authority::CapSecSession;

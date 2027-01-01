@@ -64,6 +64,7 @@ import {
   FILE_PRIVATE_LIST,
   STREAM_LATEST,
   STREAM_EVERY,
+  NET_ERR_OTHER,
 } from './abi.mjs';
 
 const UTF8_DECODE = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
