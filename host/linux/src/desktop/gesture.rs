@@ -57,8 +57,7 @@ impl Handoff {
 pub(super) struct Rest {
     origin: Cell<Origin>,
     held: Cell<Option<Held>>,
-    /// The last contact began a drag of the height.
-    resizes: Cell<bool>,
+    kind: api::Gesture,
 }
 
 /// Where a contact begins.
@@ -74,22 +73,32 @@ pub(super) struct Held {
     pub offset: [f32; 2],
     pub scale: f32,
     pub height: i32,
+    pub swipe: Option<f64>,
 }
 
 impl Rest {
+    pub fn new(origin: Origin, kind: api::Gesture) -> Self {
+        Self {
+            origin: Cell::new(origin),
+            held: Cell::default(),
+            kind,
+        }
+    }
+
     pub fn origin(&self) -> Origin {
         self.origin.get()
     }
 
     /// Whether a contact goes on. A frame that only draws the element anew or moves it in the
     /// layout leaves it. A reply ends it, because the element can stand for something else now, and
-    /// so does another translation, scale or width.
+    /// so does another translation or scale. A swipe keeps its initial width.
     pub fn keeps(&self, began: &Origin) -> bool {
         let now = self.origin.get();
-        let height = |origin: &Origin| self.resizes.get().then(|| origin.pose.held().height);
         now.deliveries == began.deliveries
             && now.pose.rests_at(&began.pose)
-            && height(&now) == height(began)
+            && (self.kind == api::Gesture::Swipe || now.pose.width() == began.pose.width())
+            && (self.kind != api::Gesture::Height
+                || now.pose.held().height == began.pose.held().height)
     }
 
     /// Take the place that a frame gives the element.
@@ -105,8 +114,8 @@ impl Rest {
     }
 
     /// The translation that a contact gives the element now.
-    pub fn held(&self) -> Option<[f64; 2]> {
-        self.held.get().map(|held| held.offset.map(f64::from))
+    pub fn held(&self) -> Option<Held> {
+        self.held.get()
     }
 
     pub fn show(&self, parent: &Fixed, widget: &Widget) {
@@ -182,13 +191,17 @@ impl Drag {
     fn restore(&self, rest: &Rest, parent: &Fixed, widget: &Widget) {
         rest.hold(None);
         rest.show(parent, widget);
-        self.follow(self.origin.pose.offset);
+        self.follow(self.origin.pose.held());
     }
 
     /// Take the animations that name this drag where it is.
-    fn follow(&self, offset: [f32; 2]) {
+    fn follow(&self, held: Held) {
         if let Some(follow) = self.follow.as_ref().filter(|_| !self.resizes) {
-            follow(self.target, offset.map(f64::from));
+            follow(
+                self.target,
+                held.offset.map(f64::from),
+                held.swipe.unwrap_or_default(),
+            );
         }
     }
 
@@ -200,6 +213,11 @@ impl Drag {
             Some(at) => held.offset = [at.x as f32, at.y as f32],
             None => {}
         }
+        held.swipe = self.runtime.swipe_percent(
+            &self.engine,
+            u64::from(self.target.node),
+            held.offset[0].into(),
+        );
         held
     }
 
@@ -238,12 +256,16 @@ impl Drag {
 
 /// The innermost widget of a window under an event.
 pub(super) fn hit(widget: &Widget, event: &gdk::Event) -> Option<Widget> {
+    pick(widget, event, gtk4::PickFlags::DEFAULT)
+}
+
+pub(super) fn pick(widget: &Widget, event: &gdk::Event, flags: gtk4::PickFlags) -> Option<Widget> {
     // Pick where GTK routed the event. Converting to the scaled child's
     // coordinates first can round a point on its edge outside the child.
     let native = widget.native()?;
     let (dx, dy) = native.surface_transform();
     let (x, y) = event.position()?;
-    native.pick(x - dx, y - dy, gtk4::PickFlags::DEFAULT)
+    native.pick(x - dx, y - dy, flags)
 }
 
 /// Whether a widget is a control that keeps its own press.
@@ -303,17 +325,13 @@ pub(super) fn attach(
     follow: Option<motion::Dragged>,
 ) -> Result<Rc<Rest>, String> {
     let pose = photo::Pose::from_control(c)?;
-    let rest = Rc::new(Rest {
-        origin: Cell::new(Origin { pose, deliveries }),
-        held: Cell::default(),
-        resizes: Cell::default(),
-    });
     let (kind, spec) = c
         .meta
         .dataset
         .as_deref()
         .and_then(api::gesture_spec)
         .ok_or("unsupported mounted gesture")?;
+    let rest = Rc::new(Rest::new(Origin { pose, deliveries }, kind));
     if c.kind != Kind::Box || !c.group {
         return Err("Linux gesture needs a container".into());
     }
@@ -366,8 +384,7 @@ pub(super) fn attach(
         }
         let origin = shown.origin();
         runtime.measure(key, origin.pose.width());
-        let resizes = runtime.has_height_program(key);
-        shown.resizes.set(resizes);
+        let resizes = kind == api::Gesture::Height;
         let (property, value) = if resizes {
             (
                 exact_motion::Property::Height,
@@ -478,7 +495,7 @@ pub(super) fn attach(
         let hit = drag.hit.clone();
         let deliveries = drag.origin.deliveries;
         let place = drag.held();
-        drag.follow(place.offset);
+        drag.follow(place);
         let scroll = drag.handoff.as_ref().map(|h| (h.axis.clone(), h.offset));
         drop(held);
         if claims && !claim(g, &hit) {

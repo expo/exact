@@ -8,6 +8,11 @@ pub(super) fn text(columns: Columns<'_>, key: PropId) -> Option<String> {
     carried::column_text(columns?, key)?.try_string().ok()
 }
 
+pub(super) fn horizontal(columns: Columns<'_>) -> bool {
+    let way = columns.and_then(|set| carried::column_text(set, PropId::AccessibilityOrientation));
+    way.is_some_and(|way| way.with_str(|way| way == "horizontal"))
+}
+
 /// Optional settings carried alongside a control’s value.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FieldPreferences {
@@ -315,6 +320,8 @@ pub struct TerminalNodeMeta {
     pub has_key: bool,
     /// A `keydown`, `keycapture` or `keyup` action, which turns off the keys of the group around it.
     pub supplies_keys: bool,
+    /// `aria-orientation="horizontal"`.
+    pub horizontal: bool,
     pub has_submit: bool,
     #[cfg(feature = "contact-input")]
     pub has_select: bool,
@@ -354,6 +361,8 @@ pub struct PointerHandlers {
     #[cfg(feature = "windows-cursor")]
     pub cursor: exact_schema::Cursor,
     pub down: bool,
+    /// It hears a press before the elements in it do, and holds none.
+    pub captures: bool,
     pub moves: bool,
     pub up: bool,
     pub cancel: bool,
@@ -382,6 +391,11 @@ impl PointerHandlers {
 
     pub fn any(self) -> bool {
         self.listens() || self.pan
+    }
+
+    /// Whether a press on it is not for a control under it.
+    pub fn takes_press(self) -> bool {
+        self.any() || self.captures
     }
 
     /// Whether a secondary click on it runs an action or opens a menu.
@@ -914,6 +928,7 @@ pub(super) fn carried_metadata(
     }
     meta.controls = text(columns, PropId::AccessibilityControls);
     meta.active_descendant = text(columns, PropId::AccessibilityActiveDescendant);
+    meta.horizontal = horizontal(columns);
     meta.interest = text(columns, PropId::Interestfor);
     meta.described_by = text(columns, PropId::AccessibilityDescribedBy);
     #[cfg(feature = "shortcut-menu")]

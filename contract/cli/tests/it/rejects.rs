@@ -210,7 +210,9 @@ const SECTIONS: &[Section] = &[
     ),
     section(
         "Previews, assertions and tools",
-        &["preview-", "assert-", "tool-", "fmt-", "lean-", "migrate-"],
+        &[
+            "preview-", "assert-", "compile-", "tool-", "fmt-", "lean-", "migrate-",
+        ],
     ),
 ];
 
@@ -220,6 +222,7 @@ const NOT_DIAGNOSTICS: &[&str] = &[
     "aria-controls",
     "background-color",
     "button-context",
+    "check-calls-apart", // Starts another compile, and is never shown.
     "forma-check",
     "forma-dtcg",
     "module-schema",

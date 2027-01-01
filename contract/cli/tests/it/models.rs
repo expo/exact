@@ -102,28 +102,22 @@ fn a_host_without_uploads_refuses_each_send_that_can_run_there() {
     };
     let guarded = APP.replace("    send ", "    if page.platform == \"web\":\n      send ");
     assert!(refused(APP, "web").is_empty());
-    assert!(refused(APP, "android").is_empty());
-    for host in ["ios", "macos"] {
+    for host in ["android", "ios", "macos", "linux"] {
         assert!(
             refused(APP, host).is_empty(),
             "{host}: {:?}",
             refused(APP, host)
         );
     }
-    for host in ["tvos", "linux", "windows"] {
+    for host in ["tvos", "windows"] {
         let errors = refused(APP, host);
         let lines: Vec<_> = errors.iter().map(|e| e.span.line).collect();
         assert_eq!(lines, [6, 8], "{host}: {errors:?}");
         assert!(errors[0].message.contains(host) && errors[0].message.contains("`platform`"));
         assert!(refused(&guarded, host).is_empty(), "{host}");
     }
-    let listed = |app: &str| app.replace("shape bool", "shape LoadedModel");
-    assert!(refused(&listed(APP), "android").is_empty());
-    for host in ["ios", "macos"] {
-        let errors = refused(&listed(APP), host);
-        let lines: Vec<_> = errors.iter().map(|e| e.span.line).collect();
-        assert_eq!(lines, [6, 8], "{host}: {errors:?}");
-        assert!(errors[0].message.contains("shape bool"), "{errors:?}");
-        assert!(refused(&listed(&guarded), host).is_empty());
+    let listed = APP.replace("shape bool", "shape LoadedModel");
+    for host in ["web", "android", "ios", "macos", "linux"] {
+        assert!(refused(&listed, host).is_empty(), "{host}");
     }
 }

@@ -48,8 +48,7 @@ impl Surfaces {
     }
 }
 
-/// Checks compiled app code for a desktop host, refusing `app.swift` and `app.kt`. Shared by
-/// Linux and Windows.
+/// Checks the compiled sources and services used by the desktop plan.
 pub(super) fn check_app_code(
     root: &Path,
     host: exact_library_build::Host,
@@ -64,8 +63,7 @@ pub(super) fn check_app_code(
     exact_library_build::check_desktop(root, host, &manifest, &exact_core_plan::app_sources(plan))
 }
 
-/// Builds `app.rs` or `app.c` into the desktop shared library at `out_lib`, returning watched
-/// source files (including C headers). Shared by Linux and Windows.
+/// Links the desktop library and returns the files to watch, including C headers.
 pub(super) fn build_app_code(
     root: &Path,
     work: &Path,
@@ -401,7 +399,11 @@ impl<P: Product> Shown<P> {
     /// A terminal's output can itself be a watched file, so say each reason once.
     fn refuse(&mut self, why: String, mut say: impl FnMut(&str)) {
         if self.refused.as_ref() != Some(&why) {
-            say(&why);
+            if let Some(refusal) = contract::budget::host_refusal(&why) {
+                say(exact_diag::render(&refusal).trim_end());
+            } else {
+                say(&why);
+            }
         }
         self.refused = Some(why);
     }
@@ -527,6 +529,10 @@ mod tests {
                     return Ok(Page("early".into(), &opened, hidden.clone()));
                 }
                 match fs::read_to_string(file).unwrap().trim() {
+                    "budget" => Err(concat!(
+                        "app.contract:4:7 [compile-budget] Compilation stopped at phase=expand ",
+                        "pass=0 with expansion sites observed=2 limit=1 unit=sites. Reduce repeated content."
+                    ).into()),
                     "broken" => Err("app.contract:1:1".into()),
                     text => Ok(Page(text.into(), &opened, hidden.clone())),
                 }
@@ -539,6 +545,7 @@ mod tests {
             let end = shown.follow("Windows", &mut inputs, build, open, say);
             (end.unwrap().is_some(), shown.builds, opened.get())
         };
+        assert_eq!(save("budget", ""), (false, 1, 1));
         assert_eq!(save("broken", ""), (false, 1, 1));
         assert_eq!(save("broken ", ""), (false, 1, 1));
         // An edit that leaves the app as it was leaves the window too.
@@ -547,9 +554,12 @@ mod tests {
         assert_eq!(save("hidden", ""), (false, 4, 3));
         // A save during the build replaces it, so only the window of that save opens.
         assert_eq!(save("early", ""), (false, 5, 4));
-        assert_eq!(save("late", ""), (false, 6, 4));
+        // Identical bytes need no build. A whitespace edit builds the same product.
+        assert_eq!(save("late", ""), (false, 5, 4));
+        assert_eq!(save("late ", ""), (false, 6, 4));
         assert_eq!(save("three", "build"), (true, 6, 4));
         assert_eq!(save("fourth", "open"), (true, 6, 6));
+        assert!(said.remove(0).contains("exact explain compile-budget"));
         assert_eq!(
             said,
             ["app.contract:1:1", "The Windows window is up to date."]

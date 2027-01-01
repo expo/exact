@@ -120,8 +120,8 @@ pub(super) fn add_launch_sources(
         sources.push(root().join("apple/development/LaunchObservation.swift"));
     }
     if let Some(audit) = audit_launch {
-        reject_if!(!options.simulator || !launch_marks =>
-            "a launch audit requires a simulator development app with transport");
+        reject_if!(!launch_marks =>
+            "a launch audit requires a development app with transport");
         sources.push(audit.to_path_buf());
     }
     Ok(())
@@ -531,7 +531,7 @@ pub(super) fn signing_inputs(
         if !inputs.contains_key(&path) && bundle.join(&path).is_dir() {
             let mut extension = derive(app, manifest);
             if path == watch::path(bundle) {
-                watch::sign_health(&bundle.join(&path), &mut extension)?;
+                watch::sign_modules(&bundle.join(&path), &mut extension)?;
             }
             if share_reads_secrets && path == Path::new(share_target::EXTENSION) {
                 extension.read_keychain_of(app);
@@ -834,18 +834,10 @@ pub(super) fn check_executable_markers(
     Ok(())
 }
 
-/// Recreate the bundle to drop removed providers and all standalone icons
-/// from the previous catalog, including sizes the new build no longer uses.
+/// Removed resources can leave arbitrary paths in the previous bundle.
 pub(super) fn prepare_bundle(bundle: &Path) -> Result<()> {
     reject_if!(bundle.is_symlink() => "product bundle cannot be a symlink");
-    if bundle.join("ExactModules.json").is_file()
-        || bundle.join("Metadata.appintents").is_dir()
-        || bundle.join("PlugIns").is_dir()
-        || bundle.join("Frameworks").is_dir()
-        || bundle.join("Watch").is_dir()
-        || bundle.join("Assets.car").is_file()
-        || bundle.join("default.metallib").is_file()
-    {
+    if bundle.is_dir() {
         fs::remove_dir_all(bundle)?;
     }
     fs::create_dir_all(bundle)?;

@@ -39,10 +39,13 @@ impl CoreEngine {
     ) -> Result<Self, String> {
         let plan = plan.into_plan();
         let links = exact_core_link::development(&plan, host.column, accounts);
-        // UIKit selects the clipboard adapter at build time after checking the grant.
+        // The Apple builders check the grant before linking the clipboard adapter.
         #[cfg(target_os = "ios")]
         let links = links
             .with_clipboard_writer(accounts && exact_core_plan::clipboard_writer_required(&plan));
+        #[cfg(exact_host_appkit)]
+        let links = links
+            .with_clipboard_writer(!accounts && exact_core_plan::clipboard_writer_required(&plan));
         Self::selected(plan, id, host, links)
     }
 
@@ -73,6 +76,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// The decoded plan this engine runs.
     pub fn plan(&self) -> &Plan {
         &self.plan
+    }
+
+    /// Share the window's admitted plan with its off-main app worker.
+    pub fn shared_plan(&self) -> exact_core_plan::PlanRef {
+        self.plan.clone()
     }
 
     /// Names of app sources declared on this plan that need a host call carrier.

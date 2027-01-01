@@ -88,6 +88,8 @@ fn seeded_name_without_one_drag_in_its_scope_follows_nothing() {
     };
     use exact_motion::NamedTimeline::{Inactive, Missing, Source};
     assert!(matches!(bound(DRAG), Source(_)));
+    let knee = DRAG.replace("0px 64px", "knee 0% knee -20%");
+    assert!(matches!(bound(&knee), exact_motion::NamedTimeline::Knee(_)));
     assert_eq!(bound(&DRAG.replace(scope, "")), Missing);
     assert_eq!(
         bound(&DRAG.replace(card, &format!("{card}{second}"))),
@@ -165,5 +167,63 @@ fn follow_the_pointer(source: &str, name: &str, stays: bool) {
         stage.wait();
         assert_eq!((left(), stage.widget().opacity()), (0., 0.), "cancelled");
         run(&["mouseup", "1"]);
+    }
+}
+
+#[test]
+fn only_a_swipe_keeps_its_position_when_the_card_narrows() {
+    use crate::desktop::{
+        gesture::{Origin, Rest},
+        photo::Pose,
+    };
+    let origin = |width| {
+        let source = DRAG.replace("width=240", &format!("width={width}"));
+        let host = boot(&source);
+        let card = target(&host, "card");
+        let frames = replies_with::<true>(host, [Action::End], Options::default());
+        let control = frames[0]
+            .controls
+            .iter()
+            .find(|c| c.target == card)
+            .unwrap();
+        let pose = Pose::from_control(control).unwrap();
+        assert_eq!(pose.width(), f64::from(width));
+        Origin {
+            pose,
+            deliveries: 0,
+        }
+    };
+    let began = origin(400);
+    let narrow = origin(300);
+    for (program, swipe) in [
+        ("swipe(both, knee=25%)", Some(80.)),
+        ("detents(translate, 0, 100, scroll=handoff)", None),
+    ] {
+        let dataset = format!(r#"{{"exact-gesture":"{program}"}}"#);
+        let (kind, _) = api::gesture_spec(&dataset).unwrap();
+        let rest = Rest::new(began, kind);
+        rest.settle(narrow);
+        assert_eq!(
+            rest.keeps(&began),
+            swipe.is_some(),
+            "before motion: {program}"
+        );
+        rest.settle(began);
+        let mut held = began.pose.held();
+        held.swipe = swipe;
+        held.offset[0] = 80.;
+        rest.hold(Some(held));
+        rest.settle(narrow);
+        assert_eq!(
+            rest.keeps(&began),
+            swipe.is_some(),
+            "during motion: {program}"
+        );
+        assert_eq!(rest.held().and_then(|h| h.swipe), swipe);
+        rest.settle(Origin {
+            deliveries: 1,
+            ..narrow
+        });
+        assert!(!rest.keeps(&began) && rest.held().is_none());
     }
 }
