@@ -484,8 +484,9 @@ passed directly through a prop or an injection. For example, call
 `Editor(entries=notes)` and write
 `mutation saved as shape string refreshes entries` in `Editor`. See
 [Refresh a page from its sheet](../../../docs/site/pages/contract.md#refresh-a-page-from-its-sheet)
-for a whole app. A root resource passed this way is asked again even if the
-child closes before the reply arrives.
+for a whole app. A successful save refreshes the root resource even if the
+child closes before the reply arrives. A failed save refreshes it only if no
+other write to that resource is pending.
 
 A computed value such as `notes.slice(0)` cannot be refreshed. Pass the
 resource and slice it in the child. A child that receives one row of a `for`
