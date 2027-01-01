@@ -754,6 +754,15 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
 
   private var boxPaint: LabelPaint?
 
+  func withoutTextBackground(_ capture: () -> Void) {
+    guard let boxPaint else { return capture() }
+    let saved = boxPaint.row
+    defer { boxPaint.row = saved }
+    boxPaint.row.background_light = 0
+    boxPaint.row.background_dark = 0
+    capture()
+  }
+
   func resetForRecycle(live: Bool = false) {
     removeMacTextShadow(self)
     clearMacCollection()
@@ -1303,7 +1312,7 @@ class SceneDrawingView: SceneIdentifiedView {
   _: @autoclosure () -> T, _: CGFloat, _: CGRect, _: CGContext
 ) -> Bool { false }
 @inline(__always) private func clearUnderlineEdges<T>(_: T) {}
-@inline(__always) private func needsUnderlineEdges<T>(_: T, _: MacLabel) -> Bool { false }
+@inline(__always) private func needsUnderlineEdges<T, L>(_: T, _: L) -> Bool { false }
 @inline(__always) private func drawWithUnderlineEdges<T>(
   _: T, _: CTLine, _: CGFloat, _ ctx: CGContext, _: CGFloat, _: CGColorSpace,
   _ draw: (CGContext) -> Void

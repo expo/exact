@@ -6546,6 +6546,7 @@ A wheel needs a single-choice `select`. Remove `appearance="-exact-wheel"` to ke
 An inline wheel cannot use `…`. Remove `appearance="-exact-wheel"` to keep the usual control
 Choose between "-exact-thumbless" and "auto" for a slider's `appearance`.
 Each option on a wheel has one line. Remove `appearance="-exact-wheel"` to keep the usual control
+This row requires `segmented-control`, but …. For separate buttons, remove `requires`.
 Write `appearance="-exact-wheel"` for an iOS wheel or omit `appearance` for the menu
 `appearance="-exact-stepper"` is for an `input type="range"`, whose value is always a number from `min` to `max`
 `appearance="-exact-thumbless"` is for an `input type="range"`. Remove it here.
@@ -10572,7 +10573,7 @@ notification action names must be nonempty, contain neither `,` nor `=`, and be 
 
 ```text
 To call `…` from `…` on Android, use Contract or remove dataActor from app.json.
-To read the stream `…` from `…` in app.ts on iOS or macOS, use a standalone app without dataActor or collections.
+To read the stream `…` from `…` in app.ts on iOS or macOS, use a standalone app without collections.
 Use `…` from `…` as a Contract resource. TypeScript can call only `async` operations….
 `…` is a send of `…`: a mutation sends it, `send m = …(…)`
 `…` is a source of `…`: a resource reads it, `resource r = …(…) as shape …`
@@ -11653,8 +11654,8 @@ iOS cannot load this image data URL. For SVG, bind `d` and `fill` on a `path` in
 ### `model-target`
 
 ```text
-`android` answers `…` without the model's animations. Declare the mutation as `shape bool`, or call it only where the `platform` field of `exactPage()` is `"web"`.
-`…` does not answer `…` yet. Call it only where the `platform` field of `exactPage()` is `"web"` or `"android"`.
+`…` answers `…` without the model's animations. Declare the mutation as `shape bool`, or call it only where the `platform` field of `exactPage()` is `"web"`.
+`…` does not answer `…` yet. Call it only where the `platform` field of `exactPage()` is `"web"`, `"android"`, `"ios"` or `"macos"`.
 ```
 
 ### `mouse-detail-target`

@@ -128,6 +128,9 @@ pub struct PreparedCore {
     pub(super) has_negative_edges: bool,
     /// Prefix differences suffice for measuring line candidates.
     pub(super) plain_measure: bool,
+    /// Every line runs from left to right on one baseline, and prefix differences
+    /// give the sum of its advances and inline edges. The paragraph has inline boxes.
+    pub(super) boxed_ltr: bool,
     /// Plain prefix differences give the same sum as adding each cluster.
     pub(super) exact_advances: bool,
     pub(crate) estimated_heap_bytes: u32,
@@ -342,13 +345,19 @@ impl PreparedRef<'_> {
         width: f64,
     ) -> bool {
         let cells = &self.flow.cells;
-        let i = self.trim_end_at(end);
-        if i == 0 || i >= end || !matches!(cells[i].ch(), ' ' | '\t') {
+        let word = self.trim_end_at(end);
+        // An empty inline without edges can stand between the word and the space.
+        let skipped = cells[word..end]
+            .iter()
+            .take_while(|c| c.is_undecorated_empty())
+            .count();
+        let i = word + skipped;
+        if word == 0 || i >= end || !matches!(cells[i].ch(), ' ' | '\t') {
             return false;
         }
         let (open, close) = self.edge_width_at(i);
         let through = used + (self.prefix[i + 1] - self.prefix[i]);
-        let separate = || cells[i].ch() == ' ' && self.bidi.level(i) != self.bidi.level(i - 1);
+        let separate = || cells[i].ch() == ' ' && self.bidi.level(i) != self.bidi.level(word - 1);
         match whitespace::phase_two(self.styles[self.flow.style(i)].white_space) {
             whitespace::Trailing::Remove => {
                 can_rewind && used + open > width && used + self.removed_edges(i..end) > width

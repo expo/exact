@@ -27,7 +27,7 @@ Build one feature at a time. After each one:
 
 At the end, run `exact fmt --canonical`, then `exact check <platform>` for each of `web`, `ios`, `macos`, `android`, `linux` and `windows` that the app runs on. Rerun `exact test`. On macOS or Linux, also rerun `exact verify`. Report what each command printed and explain any claim that `exact verify` lists as false or unknown.
 
-Show me the files to edit and how to open the app on each platform. Use `exact dev` for the web, iOS, macOS, Linux and Windows. For Android, use `exact dev android` with a CLI built from an Exact checkout on macOS or Linux. For the terminal, follow the platform guide at https://exact.expo.dev/docs/platforms/terminal.md.
+Show me the files to edit and how to open the app on each platform. Use `exact dev` for the web, iOS, macOS, Linux and Windows. For Android, use `exact dev android` on macOS or Linux with a CLI built from an Exact checkout or an installed toolchain with `android-builder`. For the terminal, follow the platform guide at https://exact.expo.dev/docs/platforms/terminal.md.
 ```
 
 ## Install Exact
@@ -124,6 +124,7 @@ In `app.json`, replace `Hello` with your app's name and `com.exact.hello` with a
 | `app.json` | The app's name and identity, and settings for each platform under `host`. Required. |
 | `app.contract` | The app's views, state, routes and actions, written in [Contract](contract.md). Required. |
 | `app.ts` | [TypeScript functions](typescript.md) that the app's resources call. |
+| `app.rs`, `app.c`, `app.swift`, `app.kt`, ... | [Compiled app code](compiled-app-code.md) in Rust, C, C++, Zig, Laser S, Blood, Swift, Kotlin, or Alien called from Contract or `app.ts`. |
 | `app.forma` | Design tokens for colors and lengths that styles read. |
 | `app.test.contract` | Tests that `exact test` runs. |
 | `terminal.contract` | The [terminal](platforms/terminal.md) app's view, with sizes in character cells. |
@@ -140,7 +141,11 @@ Open `hello-site/index.html` in your browser. You should see **Hello world**. Af
 
 ## Run the app
 
-Run `exact dev` in the app's directory. It builds the app, serves the web build at a local address such as `http://127.0.0.1:8765` and rebuilds after each saved change. Open pages reload when the site changes. If you save again during a build, the pages wait for the newest save. While saves keep coming, a version appears every few seconds. Open the address to see **Hello world**. While it runs, press a key to open the app on another platform.
+Run `exact dev` in the app's directory. It builds the app, serves the web build at a local address such as `http://127.0.0.1:8765` and rebuilds after each saved change. Open pages reload when the site changes. If you save again during a build, the pages wait for the newest save. While saves keep coming, a version appears every few seconds. Open the address to see **Hello world**.
+
+Change `Hello world` to `Good morning` in `app.contract` and save. The page shows **Good morning**. Undo the edit and save again. On macOS and Linux, a file notification tells `exact dev` to check for changes in the app folder. It also checks periodically so a missed notification or an edit in a linked module outside the folder still starts a build.
+
+While `exact dev` runs, press a key to open the app on another platform.
 
 | Key | Action |
 | --- | --- |
@@ -154,7 +159,7 @@ Run `exact dev` in the app's directory. It builds the app, serves the web build 
 | `?` | List the keys. |
 | `q` | Quit. |
 
-To start on one platform, name it. Use `exact dev web` for the browser, `exact dev ios` for the iOS Simulator or `exact dev android` for a connected Android phone or emulator. Android needs a CLI built from an Exact checkout on macOS or Linux. Use `exact dev macos`, `exact dev linux` or `exact dev windows` to open a native desktop window. The terminal has its own command in the [terminal guide](platforms/terminal.md).
+To start on one platform, name it. Use `exact dev web` for the browser, `exact dev ios` for the iOS Simulator or `exact dev android` for a connected Android phone or emulator. Android needs macOS or Linux and a CLI built from an Exact checkout or an installed toolchain with `android-builder`. Use `exact dev macos`, `exact dev linux` or `exact dev windows` to open a native desktop window. The terminal has its own command in the [terminal guide](platforms/terminal.md).
 
 ## Edit, check and test
 
