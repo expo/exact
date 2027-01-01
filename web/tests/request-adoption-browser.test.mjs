@@ -236,7 +236,7 @@ test('a refused shell URL releases the early submit listener', () => visit(async
 for (const [session, when, gestures] of [
   ['shared-edits', 'before the shared boot', ['Keep', 'Enter']],
   ['pending', 'on a control added by an answer', ['Keep', 'Enter']],
-  ['disabled', 'on a button enabled by an answer', ['Keep']]
+  ['disabled', 'on a control enabled by an answer', ['Keep', 'Enter']]
 ]) for (const gesture of gestures) test(gesture + ' ' + when + ' keeps the draft without navigating', () => visit(async (page, reads, resume) => {
   const field = page.getByLabel('Draft');
   await field.fill('ab');

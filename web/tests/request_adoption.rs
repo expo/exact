@@ -187,9 +187,10 @@ fn publish_request_adoption() {
         (
             "disabled",
             replace(
-                &pending,
+                &submitted(&pending),
                 &[
                     ("if !pending(item):", "column:"),
+                    ("submit=keep", "submit=keep disabled=pending(item)"),
                     ("press=keep", "press=keep disabled=pending(item)"),
                 ],
             ),
@@ -967,6 +968,68 @@ fn request_site(temp: &tempfile::TempDir, source: &str) -> Build {
     )
     .unwrap();
     options
+}
+
+#[test]
+fn request_actions_respect_fixed_ancestors() {
+    let source = r#"routes nav:
+  home "/" render=build:
+    item "/items/:id" render=request
+source read(id: string) -> string:
+  url "https://shop.example/api/read/{id}"
+component App:
+  resource item = read(top(nav).params.id) as shape string else empty()
+  state draft = ""
+  state kept = ""
+  action keep:
+    kept = draft
+  view:
+    main:
+      fieldset disabled=true:
+        button "Keep" press=keep
+      column inert=true:
+        input bind=draft submit=keep aria-label="Draft"
+      text item
+      text kept
+"#;
+    for (closed, value) in [(true, "true"), (false, "pending(item)")] {
+        let temp = tempfile::tempdir().unwrap();
+        let options = request_site(&temp, &source.replace("=true", &format!("={value}")));
+        let built = build(&options);
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        let html = fs::read_to_string(options.out.join("routes/1.html")).unwrap();
+        assert_eq!(html.contains("r.onclick="), !closed, "{value}");
+        assert_eq!(html.contains("r.onsubmit="), !closed, "{value}");
+    }
+}
+
+#[test]
+fn a_waiting_label_in_place_of_a_button_needs_no_extra_adoption() {
+    let temp = tempfile::tempdir().unwrap();
+    let options = request_site(
+        &temp,
+        r#"source read() -> string:
+  url "https://shop.example/api/read"
+component App:
+  resource item = read() as shape string else empty()
+  state draft = ""
+  state kept = ""
+  action keep:
+    kept = draft
+  view:
+    main:
+      input bind=draft aria-label="Draft"
+      if pending(item):
+        text "Waiting"
+      else:
+        button "Keep" press=keep
+      text kept
+"#,
+    );
+    let built = build(&options);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let html = fs::read_to_string(options.out.join("index.html")).unwrap();
+    assert!(html.contains("adopt(r,view());"));
 }
 
 fn compare_request_markup(source: &str, marker: &str) {

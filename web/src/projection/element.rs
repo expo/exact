@@ -1066,6 +1066,38 @@ pub(super) fn request_inputs(
     page.cold_unread.dedup();
 }
 
+// An answer can change a bound condition, but cannot open a permanently closed control.
+fn answer_can_enable(plan: &Plan, site: usize, tag: &str) -> bool {
+    let fixed = |site, id| {
+        props::binding(plan, site, id).and_then(|b| crate::bindings::constant_value(plan, b.expr))
+            == Some(exact_plan::Value::Bool(true))
+    };
+    if fixed(site, PropId::Disabled) || fixed(site, PropId::Inert) {
+        return false;
+    }
+    let mut child = NodesId(site as u32);
+    let mut modal = false;
+    let field = matches!(tag, "input" | "textarea" | "select" | "button");
+    for parent in crate::mode::ancestry(plan, crate::mode::parent(plan, &plan.node(child))) {
+        let id = parent.0 as usize;
+        if !modal && fixed(id, PropId::Inert) {
+            return false;
+        }
+        let element = props::direct(plan, id, PropId::SemanticTag);
+        modal |= element == Some("dialog");
+        // A legend can be the fieldset's first legend in the answered document.
+        if field
+            && element == Some("fieldset")
+            && fixed(id, PropId::Disabled)
+            && props::direct(plan, child.0 as usize, PropId::SemanticTag) != Some("legend")
+        {
+            return false;
+        }
+        child = parent;
+    }
+    true
+}
+
 struct Early {
     point: bool,
     control_press: bool,
@@ -1127,14 +1159,7 @@ fn early_controls(
     let persisted = live && text_reader && crate::web_persist::persisted_field(plan, census, site);
     page.cold.persisted_text |= persisted;
 
-    // An answer may enable a button that the fallback disables while it waits.
-    let enabled = enabled
-        && (mounted.is_some()
-            || ![PropId::Disabled, PropId::Inert].into_iter().any(|id| {
-                props::binding(plan, site, id)
-                    .and_then(|b| crate::bindings::constant_value(plan, b.expr))
-                    == Some(exact_plan::Value::Bool(true))
-            }));
+    let enabled = enabled && (mounted.is_some() || answer_can_enable(plan, site, tag));
     let control_press = plan.router.is_some() && kind == 1;
     let records_press =
         enabled && (tag == "button" || control_press) && handles(exact_plan::EventKind::Press);
