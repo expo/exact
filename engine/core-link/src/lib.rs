@@ -78,10 +78,12 @@ pub mod reader;
 mod returned_lengths;
 mod style;
 mod style_entries;
+mod style_reader;
 pub use lengths::{loaded_input, record_texts};
 pub use open_colours::follows_view;
 pub use style::{accent_follows_dial, app_accent, font_stack};
 use style_entries::style_entries;
+pub use style_reader::StyleReader;
 mod terminal;
 pub mod tier2;
 
@@ -101,8 +103,6 @@ pub use tier2::{
 
 const DISPLAY_CHOICES: u32 = exact_core_plan::DISPLAY_TOGGLE | exact_core_plan::OPTIONAL_DISPLAY;
 const KEYWORDS: u32 = DISPLAY_CHOICES | exact_core_plan::POSITION_CHOICES;
-/// The expression evaluator selects this reader even without a call in the shipped styles.
-pub const STYLE_GUARD_READER: &str = "style guard calls";
 const STYLE_CHOICES: u32 = exact_core_plan::GUARD_CALLS | KEYWORDS | exact_core_plan::STATEFUL;
 
 /// Emit the native collection entries named by the admitted plan's census, the page loop
@@ -718,7 +718,7 @@ fn link_product<const EMIT: bool>(
         style_links,
         host,
         &mut sites.paint,
-        |_, _, _| Some(()),
+        |_, _, _, _| Some(()),
     )
     .unwrap_or_else(|| ("None".into(), false));
     if host == AdmissionHost::UIKit && !sites.paint.is_empty() {

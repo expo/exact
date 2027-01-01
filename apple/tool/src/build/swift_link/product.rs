@@ -454,7 +454,12 @@ pub(super) fn link_and_finalize(
             .as_ref()
             .filter(|_| ctx.hooks.app_code_loaded),
     )?;
-    delivery::record_links(&product, ctx.delivery_json, delivery_links)?;
+    delivery::record_links(
+        &product,
+        ctx.delivery_json,
+        delivery_links,
+        ctx.hooks.checks_script(),
+    )?;
     Ok(Some(product))
 }
 

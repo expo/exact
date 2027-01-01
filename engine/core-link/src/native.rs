@@ -1,4 +1,7 @@
-use super::{link_product, Admission, AdmissionHost, Reach, StyleColumn, DYNAMIC_LITERAL_COLOURS};
+use super::{
+    link_product, Admission, AdmissionHost, Reach, StyleColumn, StyleReader,
+    DYNAMIC_LITERAL_COLOURS,
+};
 use exact_core_plan::{AdmissionSite, BindingKey};
 use exact_kernel_style::StyleId;
 use exact_plan::{BindingsId, BindingsRow, NodesId, Plan};
@@ -279,7 +282,7 @@ pub fn linked_styles(p: &Plan) -> Option<String> {
         super::DYNAMIC,
         AdmissionHost::CURRENT,
         &mut Vec::new(),
-        |_, _, _| Some(()),
+        |_, _, _, _| Some(()),
     )
     .map(|(styles, _)| styles)
 }
@@ -302,7 +305,10 @@ fn reads_apple_length(plan: &Plan, binding: &BindingsRow, host: AdmissionHost) -
         .is_some_and(|d| update_literal(host)(plan, binding, &v) == Some(d))
 }
 
-pub fn each_uikit_style(p: &Plan, visit: &mut dyn FnMut(BindingsId, &str)) -> Result<(), String> {
+pub fn each_uikit_style(
+    p: &Plan,
+    visit: &mut dyn FnMut(BindingsId, &str, Option<StyleReader>),
+) -> Result<(), String> {
     each_apple_style(p, AdmissionHost::UIKit, visit)
 }
 
@@ -315,13 +321,13 @@ pub fn each_appkit_style(
 ) -> Result<(), String> {
     let mut last = None;
     let mut covered = false;
-    each_apple_style(p, AdmissionHost::AppKit, &mut |id, key| {
+    each_apple_style(p, AdmissionHost::AppKit, &mut |id, key, reader| {
         if last != Some(id) {
             last = Some(id);
             covered =
                 any_expression && reads_apple_length(p, &p.binding(id), AdmissionHost::AppKit);
         }
-        if !covered && !(any_expression && key == super::STYLE_GUARD_READER) {
+        if !covered && !(any_expression && reader == Some(StyleReader::GuardCalls)) {
             visit(id, key);
         }
     })
@@ -333,7 +339,7 @@ pub fn each_appkit_style(
 fn each_apple_style(
     p: &Plan,
     host: AdmissionHost,
-    visit: &mut dyn FnMut(BindingsId, &str),
+    visit: &mut dyn FnMut(BindingsId, &str, Option<StyleReader>),
 ) -> Result<(), String> {
     use super::{style::math, style_entries};
     let mut gaps = Vec::new();
@@ -353,7 +359,7 @@ fn each_apple_style(
         links,
         host,
         &mut gaps,
-        |index, case, math| {
+        |index, case, math, reader| {
             let id = BindingsId(index as u32);
             if let Some(source) = math {
                 let b = p.binding(id);
@@ -363,9 +369,9 @@ fn each_apple_style(
                 for op in ops {
                     key.push_str(&math::format_op(op));
                 }
-                visit(id, &key);
+                visit(id, &key, reader);
             } else {
-                visit(id, case);
+                visit(id, case, reader);
             }
             Some(())
         },

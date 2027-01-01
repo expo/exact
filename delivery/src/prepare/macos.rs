@@ -127,7 +127,8 @@ pub fn mac_saved_states(
     candidate: (&BundleManifest, &[u8]),
     needs: PlanNeeds,
 ) -> Result<(String, Option<u64>)> {
-    (needs.installed)(candidate.0, shipped, candidate.1, None, None).map_err(invalid)?;
+    (needs.installed)(candidate.0, shipped, ("plan.bin", candidate.1), None, None)
+        .map_err(invalid)?;
     let mut newest = None;
     let mut sequence = None;
     let mut status = None;

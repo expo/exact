@@ -666,8 +666,9 @@ fn only_the_linked_release_leaves_an_expression_record_beside_the_app() {
     };
     let path = dir.path().join(EXPRESSION_RECORD);
     fs::hard_link(&product.executable, &path).unwrap();
-    record_links(&product, Some(b"bootstrap"), linked.delivery.as_ref()).unwrap();
+    record_links(&product, Some(b"bootstrap"), linked.delivery.as_ref(), true).unwrap();
     let record: BuildRecord = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert!(record.reads_script);
     assert!(!record.links.bodies.is_empty());
     assert!(!record.links.styles.is_empty());
     record
@@ -683,7 +684,7 @@ fn only_the_linked_release_leaves_an_expression_record_beside_the_app() {
     );
     assert_eq!(fs::read(&product.executable).unwrap(), b"release");
     assert!(!product.bundle.join(EXPRESSION_RECORD).exists());
-    record_links(&product, None, None).unwrap();
+    record_links(&product, None, None, false).unwrap();
     assert!(!path.exists());
 }
 

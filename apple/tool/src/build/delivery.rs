@@ -1,5 +1,6 @@
 use super::*;
 use exact_apple_stamp::drag_files::needs_drag_reads;
+use exact_core_link::StyleReader;
 use sha2::{Digest, Sha256};
 
 pub const EXPRESSION_RECORD: &str = "linked-expressions.json";
@@ -12,6 +13,9 @@ pub struct LinkedValues {
     #[serde(default)]
     pub native_controls: bool,
     pub styles: Vec<String>,
+    /// The names of the style readers that the recording linker knew. Older records omit them.
+    #[serde(default)]
+    pub readers: Vec<String>,
     /// A fixed evaluator records these beside its bodies. Older records omit the list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kinds: Option<Vec<String>>,
@@ -49,12 +53,8 @@ impl LinkedValues {
         let mut styles = std::collections::BTreeSet::new();
         if any_expression.is_some() {
             styles.insert(length_reader_key());
-            styles.insert(format!(
-                "{:x}",
-                Sha256::digest(exact_core_link::STYLE_GUARD_READER)
-            ));
         }
-        each_style(plan, |_, key| {
+        each_style(plan, |_, key, _| {
             styles.insert(key);
         })?;
         Ok(Self {
@@ -66,6 +66,7 @@ impl LinkedValues {
                 None
             },
             styles: styles.into_iter().collect(),
+            readers: StyleReader::NAMES.iter().map(|&name| name.into()).collect(),
             any_expression,
         })
     }
@@ -92,6 +93,37 @@ impl LinkedValues {
         expression_instructions(body)
             .all(|name| name.is_some_and(|name| instructions.binary_search(&name).is_ok()))
     }
+
+    fn has_style(&self, key: &str, reader: Option<StyleReader>) -> bool {
+        // An evaluator that takes any expression links the guard calls.
+        (reader == Some(StyleReader::GuardCalls) && self.any_expression.is_some())
+            || (self.styles)
+                .binary_search_by(|own| own.as_str().cmp(key))
+                .is_ok()
+    }
+
+    /// Whether the record can tell if the build has this reader.
+    fn names(&self, reader: Option<StyleReader>) -> bool {
+        reader.is_none_or(|reader| self.readers.iter().any(|name| name == reader.name()))
+    }
+
+    /// The keys that the record has no name for and that the archived plan uses. The plan counts
+    /// only if the record has all its other keys: then the build linked it.
+    fn archived_readers(
+        &self,
+        plan: &exact_plan::Plan,
+    ) -> std::result::Result<std::collections::BTreeSet<String>, String> {
+        let mut own = std::collections::BTreeSet::new();
+        let mut linked = true;
+        each_style(plan, |_, key, reader| {
+            if self.names(reader) {
+                linked &= self.has_style(&key, reader);
+            } else {
+                own.insert(key);
+            }
+        })?;
+        Ok(if linked { own } else { Default::default() })
+    }
 }
 
 /// The same wire names identify a candidate's instructions on both Apple hosts.
@@ -109,18 +141,15 @@ pub fn expression_instructions(body: &[u8]) -> impl Iterator<Item = Option<Strin
 }
 
 fn length_reader_key() -> String {
-    format!(
-        "{:x}",
-        Sha256::digest(exact_core_plan::update_lengths::READER)
-    )
+    digest(exact_core_plan::update_lengths::READER)
 }
 
 fn each_style(
     plan: &exact_plan::Plan,
-    mut visit: impl FnMut(exact_plan::BindingsId, String),
+    mut visit: impl FnMut(exact_plan::BindingsId, String, Option<StyleReader>),
 ) -> std::result::Result<(), String> {
-    exact_core_link::each_uikit_style(plan, &mut |id, key| {
-        visit(id, format!("{:x}", Sha256::digest(key.as_bytes())));
+    exact_core_link::each_uikit_style(plan, &mut |id, key, reader| {
+        visit(id, digest(key), reader);
     })
 }
 
@@ -132,7 +161,19 @@ pub struct BuildRecord<L = LinkedValues> {
     pub target: String,
     pub executable_sha256: String,
     pub bootstrap_sha256: Option<String>,
+    /// Whether the build opens `app.ibc` of every update. Older records omit it.
+    #[serde(default)]
+    pub reads_script: bool,
     pub links: L,
+}
+
+/// What a build record says of the style values and readers that a plan needs.
+#[derive(Default)]
+pub struct StyleGaps {
+    /// The build has no code for these.
+    pub missing: Vec<exact_plan::BindingsId>,
+    /// The record is from before their readers had names.
+    pub unrecorded: Vec<exact_plan::BindingsId>,
 }
 
 impl<L> BuildRecord<L> {
@@ -143,6 +184,7 @@ impl<L> BuildRecord<L> {
             target: "ios-arm64".into(),
             executable_sha256: digest(executable),
             bootstrap_sha256: bootstrap.map(digest),
+            reads_script: false,
             links,
         }
     }
@@ -176,36 +218,52 @@ impl BuildRecord {
         mut missing: impl FnMut(&'static str, u32),
     ) -> std::result::Result<(), String> {
         use exact_core_plan::BindingKey;
-        self.each_missing_style_binding(plan, |id| {
+        for id in self.style_gaps(plan, None)?.missing {
             let row = plan.binding(id);
             missing(
                 row.style_id().map_or("style", |id| id.name()),
                 row.expr.offset,
             );
-        })
+        }
+        Ok(())
     }
 
-    /// Preserve the binding identity so a diagnostic can name its element.
-    pub fn each_missing_style_binding(
+    /// Keep the binding identity so a diagnostic can name its element. `archived` is the plan in
+    /// the archived app, for the readers that an older record could not name.
+    pub fn style_gaps(
         &self,
         plan: &exact_plan::Plan,
-        mut missing: impl FnMut(exact_plan::BindingsId),
-    ) -> std::result::Result<(), String> {
-        let lengths = self
-            .links
-            .styles
-            .binary_search(&length_reader_key())
-            .is_ok();
-        let mut seen = std::collections::BTreeSet::new();
-        each_style(plan, |id, key| {
-            if self.links.styles.binary_search(&key).is_err() && seen.insert(id) {
-                let row = plan.binding(id);
-                if lengths && exact_core_link::reads_update_length(plan, &row) {
-                    return;
-                }
-                missing(id);
+        archived: Option<&exact_plan::Plan>,
+    ) -> std::result::Result<StyleGaps, String> {
+        let links = &self.links;
+        let lengths = links.has_style(&length_reader_key(), None);
+        let mut gaps = std::collections::BTreeMap::new();
+        each_style(plan, |id, key, reader| {
+            if links.has_style(&key, reader)
+                || (lengths && exact_core_link::reads_update_length(plan, &plan.binding(id)))
+            {
+                return;
             }
-        })
+            let (lacks, unnamed) = gaps.entry(id).or_insert((false, Vec::new()));
+            if links.names(reader) {
+                *lacks = true;
+            } else {
+                unnamed.push(key);
+            }
+        })?;
+        let own = match archived.filter(|_| gaps.values().any(|(lacks, _)| !lacks)) {
+            Some(plan) => links.archived_readers(plan)?,
+            None => Default::default(),
+        };
+        let mut out = StyleGaps::default();
+        for (id, (lacks, unnamed)) in gaps {
+            if lacks {
+                out.missing.push(id);
+            } else if unnamed.iter().any(|key| !own.contains(key)) {
+                out.unrecorded.push(id);
+            }
+        }
+        Ok(out)
     }
 
     /// The kinds in `plan` that the build has no code for.
@@ -284,6 +342,7 @@ pub(super) fn record_links(
     product: &Product,
     bootstrap: Option<&[u8]>,
     links: Option<&LinkedValues>,
+    reads_script: bool,
 ) -> Result<()> {
     let path = product.bundle.with_file_name(EXPRESSION_RECORD);
     let Some(links) = links else {
@@ -293,7 +352,10 @@ pub(super) fn record_links(
         return Ok(());
     };
     let executable = fs::read(&product.executable)?;
-    let record = BuildRecord::new(&executable, bootstrap, links);
+    let record = BuildRecord {
+        reads_script,
+        ..BuildRecord::new(&executable, bootstrap, links)
+    };
     let dir = path.parent().unwrap();
     let temp = tempfile::NamedTempFile::new_in(dir)?;
     let mut writer = std::io::BufWriter::new(temp);

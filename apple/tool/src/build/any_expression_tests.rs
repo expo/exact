@@ -543,9 +543,10 @@ fn the_full_evaluator_already_links_calls_in_style_conditions() {
         let mut keys = Vec::new();
         exact_core_link::each_appkit_style(&after, any, &mut |_, key| keys.push(key.to_owned()))
             .unwrap();
+        let guard = exact_core_link::StyleReader::GuardCalls.name();
         assert_eq!(
             keys.iter()
-                .any(|key| key == exact_core_link::STYLE_GUARD_READER),
+                .any(|key| key == guard),
             !any,
             "{keys:?}"
         );
