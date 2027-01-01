@@ -934,7 +934,9 @@ Run this in the [public read fixture](tests/request-public/app.contract) or in y
 exact build web --release --out dist --request-server --public-source lookup --json
 ```
 
-Repeat `--public-source` for each function of `app.ts` that the host may answer. Omit it for HTTP reads alone.
+Repeat `--public-source` for each function of `app.ts` that the host may answer. The browser still calls
+any function you leave out. You can omit the flag even when the browser handles every read.
+
 Copy `dist` and the file at `result.request_server.path` to the host. Serve only `dist`. Keep the file
 private, here renamed to `server.json`. Set `REQUEST_SHA256` in trusted deployment configuration to
 `result.request_server.sha256` from the build. Taking the digest from the deployed file would let
@@ -959,11 +961,12 @@ A publication can mix `render=request` with `render=cached` and `render=build`. 
 gets a server answer. For the other routes the renderer returns `None`, so serve the published page.
 A cached route gets no server cache from this API. Keep the `regions` directory with the publication
 when the build splits data or loads routes on demand, including in a client shell. A split of scalar
-controls alone has no reads to answer. For that split or a site without an answerable request route,
-omit `--request-server`.
+controls alone has no reads to answer. Omit `--request-server` for that split. Export requires at least
+one interactive `render=request` route whose published script can read answers from the document.
 
-For live Markdown, event streams, games, drawing surfaces, motion, media players, module views or viewport style sheets,
-use `prepare_public` with the app directory. The build names the feature it cannot export.
+The exporter refuses live Markdown, event streams, game or drawing surfaces, motion, media players,
+module views and viewport style sheets. The build names the feature. Serve the published page for
+these sites, or use `prepare_public` with the app directory where it supports the route.
 
 #### Answer `app.ts` reads from the server
 

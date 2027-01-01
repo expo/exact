@@ -495,6 +495,39 @@ fn only_a_web_release_exports_a_request_server() {
     assert!(file.is_file() && !file.starts_with(root.join("dist")));
     let pin = private["sha256"].as_str().unwrap();
     assert_eq!(pin, exact_toolchain::digest(&std::fs::read(file).unwrap()));
+    use exact_static_web::request;
+    use std::time::Duration;
+    let server = request::load_public(&root.join("dist"), file, pin, &["lookup"]).unwrap();
+    let limits = request::Limits {
+        requests: 1,
+        waves: 1,
+        reply_bytes: 1024,
+        total_bytes: 1024,
+        fetch_timeout: Duration::from_secs(5),
+        render_timeout: Duration::from_secs(10),
+    };
+    let answer = request::render_public::<std::io::Empty>(
+        &server,
+        "/details/7",
+        limits,
+        |_| panic!("unexpected GET"),
+        |ask| {
+            assert_eq!(ask.source, "lookup");
+            Ok(json!({"title": "Seven"}))
+        },
+    )
+    .unwrap();
+    assert_eq!(answer.status, 200, "{answer:?}");
+    assert!(answer.html.contains(">Seven</h1>"));
+    assert!(
+        built.text.contains(&format!(
+            "Private request server {}\nSHA-256 {pin}",
+            file.display()
+        )),
+        "{}",
+        built.text
+    );
+
     for command in [
         "build web --public-source lookup",
         "build web --request-server",

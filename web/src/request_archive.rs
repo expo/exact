@@ -98,6 +98,8 @@ pub(crate) struct Archive {
     options: crate::routes::codec::Options,
     app_module: crate::app_data::esm::AppModule,
     bundled_app_ts: bool,
+    file_picker: bool,
+    frame_sizing: crate::preview::FrameSizing,
     rust_sources: Box<[String]>,
     asset_urls: BTreeMap<String, String>,
     asset_dims: BTreeMap<String, (u32, u32)>,
@@ -127,8 +129,9 @@ impl Server {
         plan: &[u8],
     ) -> Result<Box<Archive>, Box<Diagnostic>> {
         let facts = (self.recipe.facts)();
-        let refuse =
-            |why| diagnostic::unsupported(why, "Serve the published page without --request-server");
+        let refuse = |why: &str| {
+            diagnostic::unsupported(why, "Serve the published page without --request-server")
+        };
         if census.split_regions {
             return Err(refuse(
                 "Deferred scalar regions have no reads to answer on a render=request route",
@@ -136,18 +139,6 @@ impl Server {
         }
         if self.policies.is_empty() {
             return Err(refuse("A request server needs a render=request route. It cannot render a render=cached route"));
-        }
-        if !self.interactive.values().any(|(_, shell)| shell.is_some()) {
-            let reason = self
-                .interactive
-                .values()
-                .find_map(|(policy, _)| match policy {
-                    Policy::Refuse(why) => Some(why.as_str()),
-                    _ => None,
-                });
-            return Err(refuse(reason.unwrap_or(
-                "No render=request route can take an answer from the server",
-            )));
         }
         let unsupported = [
             (facts.replies.enabled(), "live Markdown or event streams"),
@@ -163,11 +154,20 @@ impl Server {
         ];
         for (present, feature) in unsupported {
             if present {
-                return Err(diagnostic::unsupported(
-                    format!("--request-server cannot export {feature}"),
-                    "Use request::prepare_public with the app directory",
-                ));
+                return Err(refuse(&format!("--request-server cannot export {feature}")));
             }
+        }
+        if !self.interactive.values().any(|(_, shell)| shell.is_some()) {
+            let reason = self
+                .interactive
+                .values()
+                .find_map(|(policy, _)| match policy {
+                    Policy::Refuse(why) => Some(why.as_str()),
+                    _ => None,
+                });
+            return Err(refuse(reason.unwrap_or(
+                "No render=request route can take an answer from the server",
+            )));
         }
         Ok(Box::new(Archive {
             version: VERSION.into(),
@@ -178,6 +178,8 @@ impl Server {
             options: self.options,
             app_module: facts.app_module,
             bundled_app_ts: census.modules.bundled_app_ts,
+            file_picker: census.modules.file_picker,
+            frame_sizing: census.frame_sizing.clone(),
             rust_sources: census.modules.rust_sources.clone(),
             asset_urls: Arc::unwrap_or_clone(self.asset_urls),
             asset_dims: Arc::unwrap_or_clone(self.asset_dims),
@@ -206,12 +208,32 @@ impl Server {
     }
 }
 
+pub(crate) struct Staged {
+    path: std::path::PathBuf,
+    sha256: String,
+    created: Option<tempfile::TempPath>,
+}
+
+impl Staged {
+    pub(crate) fn publish(mut self, outcome: &mut exact_op::Outcome) {
+        if let Some(file) = &mut self.created {
+            file.disable_cleanup(true);
+        }
+        outcome.text += &format!(
+            "\nPrivate request server {}\nSHA-256 {}",
+            self.path.display(),
+            self.sha256
+        );
+        outcome.result["request_server"] = json!({"path": self.path, "sha256": self.sha256});
+    }
+}
+
 impl Archive {
-    pub(crate) fn write(
+    pub(crate) fn stage(
         mut self: Box<Self>,
         parent: &Path,
         files: &BTreeMap<String, String>,
-    ) -> Result<Json, Box<Diagnostic>> {
+    ) -> Result<Staged, Box<Diagnostic>> {
         self.files.clone_from(files);
         let write = || -> io::Result<_> {
             let bytes = serde_json::to_vec(&self)?;
@@ -219,15 +241,36 @@ impl Archive {
             let path = parent.join(format!("exact-request-{sha256}.json"));
             let mut temp = tempfile::NamedTempFile::new_in(parent)?;
             temp.write_all(&bytes)?;
-            if let Err(e) = temp.persist_noclobber(&path) {
-                if e.error.kind() != io::ErrorKind::AlreadyExists
-                    || !path.symlink_metadata()?.is_file()
-                    || fs::read(&path)? != bytes
+            let created = match temp.persist_noclobber(&path) {
+                Ok(_) => Some(tempfile::TempPath::try_from_path(&path)?),
+                Err(e)
+                    if e.error.kind() == io::ErrorKind::AlreadyExists
+                        && path.symlink_metadata()?.is_file() =>
                 {
-                    return Err(e.error);
+                    // Another site can still depend on this file if publication fails.
+                    let mut existing = fs::File::open(&path)?;
+                    let mut contents = Vec::new();
+                    existing.read_to_end(&mut contents)?;
+                    if contents != bytes {
+                        return Err(e.error);
+                    }
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        let mode = existing.metadata()?.permissions().mode();
+                        if mode & 0o077 != 0 {
+                            existing.set_permissions(fs::Permissions::from_mode(mode & 0o600))?;
+                        }
+                    }
+                    None
                 }
-            }
-            Ok(json!({"path": path, "sha256": sha256}))
+                Err(e) => return Err(e.error),
+            };
+            Ok(Staged {
+                path,
+                sha256,
+                created,
+            })
         };
         write().map_err(|e| {
             diagnostic::refusal(
@@ -292,6 +335,8 @@ pub fn load_public(
         _ => return Err("Invalid color scheme in the request server".into()),
     };
     census.modules.bundled_app_ts = archive.bundled_app_ts;
+    census.modules.file_picker = archive.file_picker;
+    census.frame_sizing = archive.frame_sizing;
     census.modules.rust_sources = archive.rust_sources;
     census.app_id = archive.app_id;
     census.webpage_origin = archive.origin;

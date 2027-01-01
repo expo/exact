@@ -772,7 +772,7 @@ pub(crate) fn publish_recorded(
     let digests = artifacts.iter().map(|a| a.revision.clone());
     let digests = names.iter().cloned().zip(digests).collect();
     let private = server
-        .map(|server| server.write(parent, &digests))
+        .map(|server| server.stage(parent, &digests))
         .transpose()?;
     let mut receipt = receipt
         .map(|r| r.stage(out, stage.path(), digests))
@@ -810,11 +810,7 @@ pub(crate) fn publish_recorded(
         format!("Built {} files", names.len()),
     );
     if let Some(private) = private {
-        outcome.text += &format!(
-            "\nPrivate request server {}\nSHA-256 {}",
-            private["path"], private["sha256"]
-        );
-        outcome.result["request_server"] = private;
+        private.publish(&mut outcome);
     }
     outcome.artifacts = artifacts;
     #[cfg(test)]

@@ -818,6 +818,15 @@ fn a_scalar_route_checks_arguments_in_one_place() {
     assert!(!text.contains("function gates("));
 }
 
+fn release_at(app: &Path, out: std::path::PathBuf) -> crate::Build {
+    crate::Build {
+        app: app.into(),
+        out,
+        development: false,
+        fragment: None,
+    }
+}
+
 #[test]
 fn a_private_server_belongs_to_one_publication_and_can_only_narrow_its_sources() {
     use sha2::{Digest, Sha256};
@@ -825,12 +834,7 @@ fn a_private_server_belongs_to_one_publication_and_can_only_narrow_its_sources()
     let source = edit(&[("render=build", "render=cached")]);
     let app = app_of(MANIFEST, &source, &[("app.ts", APP)]);
     let temp = tempfile::tempdir().unwrap();
-    let build = |out: &str| crate::Build {
-        app: app.path().into(),
-        out: temp.path().join(out),
-        development: false,
-        fragment: None,
-    };
+    let build = |out: &str| release_at(app.path(), temp.path().join(out));
     let site = build("dist");
     let ordinary = crate::build_unmeasured(&build("ordinary"));
     let built = build_public(&site, None, &["lookup"]);
@@ -897,6 +901,15 @@ fn a_private_server_belongs_to_one_publication_and_can_only_narrow_its_sources()
     fs::write(&extra, "unexpected").unwrap();
     assert!(load(&[]).err().unwrap().contains("Unexpected file extra"));
     fs::rename(extra, temp.path().join("extra")).unwrap();
+    let module = built
+        .artifacts
+        .iter()
+        .find(|a| a.path.ends_with(".mjs"))
+        .unwrap();
+    let bytes = fs::read(&module.path).unwrap();
+    fs::write(&module.path, "changed").unwrap();
+    assert!(load(&[]).err().unwrap().contains(".mjs changed"));
+    fs::write(&module.path, bytes).unwrap();
     let path = site.out.join("routes/1.html");
     fs::write(&path, "changed").unwrap();
     assert!(load(&[]).err().unwrap().contains("routes/1.html"));
@@ -924,12 +937,7 @@ component App:
     let cached = FIXTURE.replace("render=request", "render=cached");
     for (source, word) in [(source, "regions"), (cached.as_str(), "render=cached")] {
         let app = app_of(MANIFEST, source, &[("app.ts", APP)]);
-        let site = crate::Build {
-            app: app.path().into(),
-            out: app.path().join("site"),
-            development: false,
-            fragment: None,
-        };
+        let site = release_at(app.path(), app.path().join("site"));
         let result = build_public(&site, None, &[]);
         assert_ne!(result.exit_code, 0);
         assert!(
@@ -938,5 +946,201 @@ component App:
             result.findings
         );
         assert!(!site.out.exists());
+    }
+}
+
+#[test]
+fn request_export_names_unsupported_features_before_publishing() {
+    let source = include_str!("../tests/request-adoption/app.contract");
+    let surface = r#"canvas surface=meter() height=80 aria-label="Meter""#;
+    let cases = [
+        (
+            "live Markdown or event streams",
+            json!({"web_live_markdown":true}),
+            r#"text item.name markup="markdown""#,
+        ),
+        (
+            "game surfaces",
+            json!({"surfaces":{"meter":"m::Meter"}}),
+            surface,
+        ),
+        (
+            "drawing surfaces",
+            json!({"web_drawers":{"meter":{"wasm":"drawer.wasm","memory_pages":1}}}),
+            surface,
+        ),
+        (
+            "motion",
+            json!({}),
+            r#"text "Out" -exact-exit-animation="leave 2s""#,
+        ),
+        (
+            "media players",
+            json!({}),
+            r#"video src="/movie.mp4" aria-label="Movie""#,
+        ),
+        (
+            "module views",
+            json!({"modules":["map-view"]}),
+            "map-view width=200 height=120",
+        ),
+        (
+            "viewport style sheets",
+            json!({}),
+            r#"text "Touch" padding=(device.pointer == "coarse" ? 20 : 10)"#,
+        ),
+    ];
+    for (name, mut manifest, view) in cases {
+        manifest["app"] = json!({"id":"dev.exact.web.export","name":"Export"});
+        let mut source = source.replace(
+            "        SaveButton()",
+            &format!("        {view}\n        SaveButton()"),
+        );
+        let mut files = vec![];
+        match name {
+            "motion" => source = format!("keyframes leave:\n  to opacity=0\n{source}"),
+            "module views" => files.push(("modules/web/index.js", r#"
+                export const abi = 1;
+                export const roster = {'map-view': {}};
+                export function create() {}
+                export function setProps() {}
+                export function destroy() {}
+            "#)),
+            "viewport style sheets" => source = source.replace(
+                "component App:",
+                "type Device = { pointer: string }\ncomponent App:\n  resource device = exactViewport() as shape Device",
+            ),
+            _ => {}
+        }
+        let app = app_of(&manifest.to_string(), &source, &files);
+        if name == "drawing surfaces" {
+            let drawer = wat::parse_str(
+                r#"(module
+                (@custom "exact.drawer.layout" "{\"version\":3,\"args\":[]}")
+                (memory (export "memory") 1 1)
+                (global (export "__heap_base") i32 (i32.const 8))
+                (func (export "draw_layout") (result i32) i32.const 1826105702)
+                (func (export "draw_run") (param i32 i32 i32) (result i32) i32.const 0))"#,
+            )
+            .unwrap();
+            std::fs::write(app.path().join("drawer.wasm"), drawer).unwrap();
+        }
+        let site = release_at(app.path(), app.path().join("site"));
+        let recording = crate::build_record::Recording {
+            toolchain: "test",
+            previous: None,
+            app_source_maps: false,
+            surfaces: Some(|_, _, _, _| crate::SurfaceModule {
+                files: Ok([("surface.wasm".into(), b"compiled".to_vec())].into()),
+                sources: Vec::new(),
+            }),
+        };
+        let result = build_public(&site, Some(&recording), &[]);
+        assert_ne!(result.exit_code, 0, "{name}");
+        assert_eq!(
+            result.findings[0].message,
+            format!("--request-server cannot export {name}")
+        );
+        assert!(!site.out.exists());
+        assert!(app.path().read_dir().unwrap().all(|entry| {
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with("exact-request-")
+        }));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn request_export_rolls_back_a_new_private_file_and_preserves_a_reused_one() {
+    use std::{
+        fs,
+        os::unix::fs::{symlink, PermissionsExt},
+    };
+    let app = app_of(MANIFEST, FIXTURE, &[("app.ts", APP)]);
+    let temp = tempfile::tempdir().unwrap();
+    let publish = |out| {
+        build_public(
+            &release_at(app.path(), temp.path().join(out)),
+            None,
+            &["lookup"],
+        )
+    };
+    // The destination appears absent until rename tries to replace a link with a directory.
+    symlink("absent", temp.path().join("blocked")).unwrap();
+    let failed = || {
+        let result = publish("blocked");
+        assert_ne!(result.exit_code, 0);
+        assert!(
+            result.findings[0]
+                .message
+                .contains("publish staging directory"),
+            "{:?}",
+            result.findings
+        );
+    };
+    failed();
+    assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 1);
+
+    let built = publish("dist");
+    let private = Path::new(built.result["request_server"]["path"].as_str().unwrap());
+    let bytes = fs::read(private).unwrap();
+    failed();
+    assert_eq!(fs::read(private).unwrap(), bytes);
+    fs::set_permissions(private, fs::Permissions::from_mode(0o644)).unwrap();
+    let again = publish("second");
+    assert_eq!(again.exit_code, 0, "{:?}", again.findings);
+    assert_eq!(
+        again.result["request_server"],
+        built.result["request_server"]
+    );
+    assert_eq!(
+        fs::metadata(private).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+}
+
+#[test]
+fn request_export_restores_the_file_picker_and_managed_frame_display() {
+    let picker = format!("{APP}\nexport function pickFiles(files: File[]) {{ return []; }}");
+    let frames = MANIFEST.replacen(
+        '{',
+        r#"{"web_previews":{"origin":"https://preview.example"},"#,
+        1,
+    );
+    let frame = edit(&[
+        (
+            "  derive route",
+            "  state url = \"https://preview.example/view\"\n  derive route",
+        ),
+        (
+            "        SaveButton()",
+            r#"        SaveButton()
+        iframe src=url sandbox="" frame-sizing="content-height" display="block" max-height=240"#,
+        ),
+    ]);
+    let file = edit(&[(
+        "        SaveButton()",
+        r#"        input type="file" aria-label="Import""#,
+    )]);
+    for (manifest, source, ts) in [
+        (OWNED, file, picker.as_str()),
+        (frames.as_str(), frame, APP),
+    ] {
+        let app = app_of(manifest, &source, &[("app.ts", ts)]);
+        let site = release_at(app.path(), app.path().join("dist"));
+        let resolve = |s: &Server| ask(s, LIMITS, |_| Ok(json!({"title":"Seven"})));
+        let expected = resolve(&prepare_public(app.path(), &["lookup"]).unwrap());
+        assert_eq!(expected.status, 200, "{:?}", expected.refusal);
+        let built = build_public(&site, None, &["lookup"]);
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        let private = &built.result["request_server"];
+        let file = Path::new(private["path"].as_str().unwrap());
+        let pin = private["sha256"].as_str().unwrap();
+        let answer = resolve(&load_public(&site.out, file, pin, &["lookup"]).unwrap());
+        assert_eq!(answer.status, 200, "{:?}", answer.refusal);
+        assert_eq!(answer.html, expected.html);
     }
 }
