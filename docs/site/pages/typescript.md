@@ -97,6 +97,10 @@ bun web/serve/serve.mjs --publication target/site/words
 
 The page shows **3 words, longest: TypeScript**. Clear the field and select **Save** to see **Not saved: E_EMPTY**.
 
+To try an edit, open another terminal in `words` and run `exact dev web`, `exact dev ios` or `exact dev android`. In `text.ts`, replace `word !== ""` with `word.length > 4` and save. The initial title now gives **2 words, longest: TypeScript**. Restore the filter before running the tests below.
+
+Keep the command running between saves. The compiler that tracks imports remembers what each module imports. The web bundler and the native file watcher also keep their copies of unchanged modules. They check recently written files again because two quick saves can have the same timestamp. Saving the same text again in this example starts no build.
+
 To run the same functions in ibex, [choose the TypeScript tools](#check-your-code) for the import from `./text`. Add `app.test.contract` to the folder and run `target/debug/exact test words`.
 
 ```contract-test app.test.contract
@@ -528,7 +532,9 @@ With `dataActor` in the browser, `app.ts` cannot import npm packages or send HTT
 
 Those instances also run the top level of `app.ts`, but they have no timers and no `WebSocket`: `new WebSocket` or `setTimeout` at the top level makes their functions fail with a `ReferenceError`. If `app.ts` has such functions, open the connection in the first call of a source that `dataActor` names.
 
-On the web, on Linux, in a standalone Android APK built from source, and in a standalone macOS app or iOS development app, including an [account app](sign-in.md#keep-records-per-account), a resource can keep receiving answers from a source in `dataActor.sources`. `exact test` runs it too, except in an account app, which you try in the built app. Return an async iterator directly. Each value must match the resource shape. Exact waits for one value at a time and keeps the last one when the iterator finishes. An empty iterator or a rejected read sets `failure`. Each mutation or page of results takes one answer.
+On the web, on Linux, in a standalone Android APK built from source, and in a standalone macOS app or iOS development app, including an [account app](sign-in.md#keep-records-per-account), a resource can keep receiving answers from a source in `dataActor.sources`. `exact test` runs it too, except in an account app, which you try in the built app. Return an async iterator directly. Each value must match the resource shape. Exact waits for one value at a time and keeps the last one when the iterator finishes. An empty iterator or a rejected read sets `failure`. Each mutation takes one answer.
+
+A [paginated resource](contract.md#load-more-pages) opens a separate iterator for each loaded page. On Android, a source in `dataActor` can yield pages itself. If `app.ts` reads a [module stream](../../@main/modules/AUTHORING.md#read-a-stream-in-appts), leave `dataActor` out of `app.json` on Android.
 
 A resource in a [route's screen](#follow-a-list-in-each-screen) has an iterator for each open screen. A resource with `for` has one for each item. When a screen or an item goes away, Exact calls `return()` on its iterator alone.
 

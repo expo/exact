@@ -49,6 +49,28 @@ A step finds a node by its `testId`. Give each control and each value you check 
 
 Put `prefer` lines first to set preferences before the app opens, or between steps to change them while it runs. A reload keeps the latest preferences and viewport.
 
+In a hostless test, a `prefer`, `resize`, `rotate` or `fold` between steps also runs the `resize` action of each element whose size it changes. The next step sees the result. Here the top inset moves to the left edge:
+
+```contract
+component App:
+  state columns = 0
+  action sized(width: number, height: number):
+    columns = floor(width / 100)
+  view:
+    column width="100%" box-sizing="border-box" padding-left="env(safe-area-inset-left)":
+      column resize=sized width="100%":
+        text `${columns} columns` testId="columns"
+```
+
+```contract-test
+test "columns follow the safe area":
+  size 400x800
+  prefer safe-area "50 0 0 0"
+  expect text "columns" == "4 columns"
+  rotate landscapeLeft
+  expect text "columns" == "7 columns"
+```
+
 A page needs to mount before it can receive reserved regions. The headless runner applies `prefer reserved-regions.owner` just after opening the app or at the step where you set it. Replace `owner` with the test ID on the page that carries `navigationKey`. Use a Contract identifier or several separated by dots, such as `right-pane2` or `book.page_2`. Each part starts with an ASCII letter or underscore. Digits can follow, and a hyphen must precede a letter. Avoid reserved words. On `reload`, the runner restores samples for pages that mount again and drops the rest.
 
 Each step replaces that page’s whole list. Separate regions with commas. Give each a unique positive integer ID, `division` or `occlusion`, `active` or `inactive`, then x, y, width and height in page points. Origins can be negative. Optional margins follow in top, right, bottom, left order and default to zero. Use `empty` for a measured list with no regions and `absent` for no reading.
@@ -236,6 +258,7 @@ test "The panel takes input after its fade":
 - `ready` runs when the clock reaches the end of the longest motion that the action started on that element. That includes its entrance, its `-exact-exit-animation`, a layout change and a spring coming to rest. `clock +5000` stops there on the way, so a timer or another motion that `ready` starts also has its time.
 - If nothing plays, `ready` runs right after the step, and the test needs no `clock`. With `prefer prefers-reduced-motion reduce`, that is so for `--target ios`, `macos`, `android`, `linux` and `windows`. Web tests, and tests without `--target`, still wait, because a browser keeps the time of CSS transitions and keyframes.
 - If a later step turns the motion around, or removes the element, `ready` never runs.
+- If a later step gives the running animation a new duration, `ready` runs at its new end, or right after the step if that has passed.
 - `exact test web` runs in a browser, which plays CSS in its own time. `clock` does not end a motion there.
 
 ## Test a context menu
@@ -945,7 +968,7 @@ In `exact test`, `app.ts` has no global `fetch`. A test of a function that calls
 
 ### Answer a request from compiled app code
 
-`exact test` runs the [compiled app code](compiled-app-code.md) files beside `app.contract` (`app.kt` through the JVM on macOS and Linux), alone or combined alongside `app.ts` (with at most one large-runtime language, `app.kt` or `app.aln`). `app.ts` can call [direct functions](compiled-app-code.md#call-compiled-code-from-contract-and-typescript) exported by any of them. A second run without an edit skips compilation.
+`exact test` runs the [compiled app code](compiled-app-code.md) files beside `app.contract` (`app.kt` through the JVM on macOS and Linux), alone or combined alongside `app.ts`. `app.ts` can call [direct functions](compiled-app-code.md#call-compiled-code-from-contract-and-typescript) exported by any of them. A second run without an edit skips compilation.
 
 `exact test web` runs the WebAssembly build of each in Chrome. There, [the same steps answer its requests](#answer-the-requests-of-appts-in-a-browser).
 
@@ -1223,7 +1246,21 @@ test "Select part of the display" on windows:
   tap "stage" drag 360 220 from 40 40 mouse
 ```
 
-The test build replaces `local/screen-capture` for the whole case. Every call returns the same picture as one primary display at (0, 0), with scale 1 and the pointer at its center. The PNG dimensions are physical pixels. The window keeps its own size and scale, so use a picture the size of the desktop for a full-screen overlay. Without an answer the call fails. Neither case reads the desktop.
+The single PNG gives one primary display at (0, 0), with scale 1 and the pointer at its center. For several displays, give each one a PNG. With two 720 × 900 PNGs, this example puts the pointer 120 pixels from the left edge of a 1440 × 900 desktop.
+
+```contract-test
+test "Select across displays" on windows:
+  answer call "captureScreens" with {"displays":[{"image":"left.png","left":-720,"top":0,"scale":1.5,"primary":false},{"image":"primary.png","left":0,"top":0,"scale":1,"primary":true}],"pointerX":-600,"pointerY":40}
+  tap "stage" drag 800 0 from 120 40 mouse
+```
+
+Use physical desktop pixels for `left`, `top`, `pointerX` and `pointerY`. The PNG gives the display's size. If you supply `width` or `height`, it must match. Put exactly one primary display at (0, 0). Give each display a positive scale. The rectangles may touch but cannot overlap. Keep the pointer on a display and the desktop within 16,384 pixels per side.
+
+An overlay covers the rectangle around the displays. Windows assigns the window one scale on the runner. The synthetic scales are values in the reply. A drag sends mouse down, moves and mouse up in the same window coordinates across the join. On a full-window stage at 100%, the example moves from desktop x = −600 to x = 200. The pointer in the reply does not move the mouse.
+
+The test build replaces `local/screen-capture` for the whole case. Each capture returns fresh files, primary first, under the usual [screen capture grants](platforms/windows.md#take-a-picture-of-every-display). Release or the next capture closes them. Without an answer the call fails. The test never reads your desktop.
+
+For a test that also runs without a window, use the declared name `captureScreens`, omit `on windows` and use steps both drivers support. Both forms of the answer work with `exact test --target windows`. That command supplies the snapshot data without drawing the images.
 
 Use a plain `tap` to press the center of a visible element by `testId`, including a Rust canvas. Check the text the window presented after the tap. For example, in the meter app, run this test.
 
@@ -1273,6 +1310,8 @@ test "A tap leaves the bar alone" on windows:
 ```
 
 To see that the test can fail, add `tap "high"` before the last line. The bar then covers the crop.
+
+Run `exact test windows` in a signed-in Windows session. Exact opens the window on a private desktop. In a remote shell such as SSH, Windows can report success without writing the picture. If any pixel in the crop stays unwritten, Exact reports `unknown`.
 
 The [offsets, sizes, `within N` and `except P%`](../../@main/contract/reference/docs/contract-grammar.md#steps-that-need-a-host) are those of `exact test web`. At a display scale such as 150%, Exact compares every physical pixel of the crop and names the first difference in CSS pixels. The picture includes native fields, so keep the caret outside the crop. Exact waits until each canvas in the crop shows its latest arguments and input. A canvas in the crop that draws on every display frame makes the test `unknown` after 15 seconds. One that draws at later times, such as a clock, is compared as it looks in between. If a canvas starts to draw later by itself, for example after it has read a file, first wait with `expect text` for something it reports.
 
@@ -1865,4 +1904,4 @@ ok: List · Dark, large text (5 nodes)
 2. `exact test` reports 0 failed.
 3. `exact verify` reports `verified (hostless)`, or each unknown claim is one you can explain.
 4. `contract verify` reports every property held, when the test file has properties.
-5. The app works on each host it ships to. `exact dev` runs it on the web, iOS, macOS, Linux and Windows. On a Mac or Linux computer, a CLI built from an Exact checkout also runs it on [Android](platforms/android.md). You can also [try a Mac app from a script](platforms/macos.md#try-the-app-from-a-script).
+5. The app works on each host it ships to. `exact dev` runs it on the web, iOS, macOS, Linux and Windows. On a Mac or Linux computer, `exact dev android` runs it on [Android](platforms/android.md#run-the-app), with a CLI built from an Exact checkout or an installed toolchain that includes a matching Android host. You can also [try a Mac app from a script](platforms/macos.md#try-the-app-from-a-script).

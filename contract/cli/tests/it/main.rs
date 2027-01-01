@@ -47,6 +47,7 @@ mod collection_bounds;
 mod color_alpha;
 mod color_scheme;
 mod color_spaces;
+mod component_costs;
 mod compose;
 mod computed_delay;
 mod concentric;
@@ -296,6 +297,7 @@ mod properties;
 
 mod child_derive_costs;
 
+mod shared_calls;
 mod shared_derives;
 mod shared_shapes;
 mod shared_then;

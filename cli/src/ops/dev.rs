@@ -36,7 +36,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use macos::MacosRunner;
+use macos::{macos_refusals, report_macos_error, MacosRunner};
 use runs::{pid_alive, prune as prune_stale_runs, run_id};
 use server::DevServer;
 use sharing::Sharing;
@@ -217,7 +217,7 @@ fn run_with(
     }
     let launch = match host {
         Some("ios") => {
-            ios::observe(&mut inputs, &ios);
+            ios::observe(&mut inputs, &mut ios);
             if request.flag("phone") {
                 phone::Phone::launch(request)
                     .map(|running| {
@@ -296,7 +296,7 @@ fn run_with(
                         inputs.opens(Some("ios"));
                         let chosen = ios.choose(sim_arg, key == b'I', Some(&mut term));
                         if ios.active_sim.is_some() {
-                            ios::observe(&mut inputs, &ios);
+                            ios::observe(&mut inputs, &mut ios);
                         }
                         if let Err(err) = chosen.and_then(|host| ios.stamp_and_launch(host)) {
                             report_ios_error(request, err);
@@ -349,7 +349,7 @@ fn run_with(
                     }
                 }
                 if ios.active_sim.is_some() || phone.is_some() {
-                    ios::observe(inputs, &ios);
+                    ios::observe(inputs, &mut ios);
                 }
                 if let Some(phone) = &mut phone {
                     ios.generation += 1;
@@ -603,6 +603,7 @@ fn listener_socket(dir: &Option<tempfile::TempDir>) -> Option<PathBuf> {
 }
 
 struct IosRunner {
+    compiler: Option<Box<contract::CompileSession>>,
     kotlin: app_code::KotlinNativeDevCompiler,
     preview: Option<String>,
     store: Option<preview::Store>,
@@ -643,6 +644,7 @@ impl IosRunner {
             kotlin: Default::default(),
             app,
             run_root,
+            compiler: None,
             preview: None,
             store: None,
             generation: 0,
@@ -1309,43 +1311,6 @@ fn ios_refusals(request: &Request, error: exact_apple_tool::Failure) -> Vec<Diag
     found
 }
 
-fn report_macos_error(request: &Request, error: BuildError) {
-    if matches!(
-        error,
-        BuildError::Source(_)
-            | BuildError::Presentation(_)
-            | BuildError::Tool(_)
-            | BuildError::GroupIdentity(_)
-            | BuildError::GroupProfile(_)
-            | BuildError::ExternalSigning
-    ) {
-        for refusal in macos_refusals(request, error) {
-            eprint!("{}", exact_diag::render(&refusal));
-        }
-    } else {
-        eprintln!("exact dev (macOS): {error}");
-    }
-}
-
-fn macos_refusals(request: &Request, error: BuildError) -> Vec<Diagnostic> {
-    let mut found = match error {
-        BuildError::Source(findings) => findings,
-        error @ (BuildError::Presentation(_)
-        | BuildError::GroupProfile(_)
-        | BuildError::GroupIdentity(_)
-        | BuildError::ExternalSigning) => {
-            super::release::macos_refusal(request, true, error).findings
-        }
-        BuildError::Tool(log) => {
-            vec![crate::module_error(&request.cwd, &log, &request.argv)
-                .unwrap_or_else(|| refused(log, None))]
-        }
-        error => vec![refused(error.to_string(), None)],
-    };
-    explain_shapes(&request.cwd, "macos", &mut found);
-    found
-}
-
 const SIMULATOR_BUILD: &str = "exact build ios --sdk simulator --profile direct";
 
 /// Why no prebuilt host of `exact dev ios` runs an app with its own module, by the plan of its
@@ -1436,16 +1401,6 @@ fn launch_refusal(app: &Path, error: exact_apple_tool::Failure) -> Diagnostic {
             "Launch the app",
             &["xcrun", "simctl", "launch", "booted", &identifier],
         ))
-}
-
-fn stamped_bundle_id(app: &Path) -> Option<String> {
-    let mut value: Value = serde_json::from_slice(&fs::read(app.join("app.json")).ok()?).ok()?;
-    contract::apply_variant(&mut value).ok()?;
-    let id = value
-        .pointer("/app/id")
-        .or_else(|| value.get("id"))?
-        .as_str()?;
-    Some(format!("org.exact.skeleton.{id}.development.{DEV_SESSION}"))
 }
 
 fn open_browser(url: &str) {

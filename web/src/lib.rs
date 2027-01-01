@@ -23,6 +23,7 @@ mod embed_build;
 pub use embed_build::{build_embed, build_recorded_embed};
 pub use route_embed::EmbedBuild;
 mod app_data;
+mod autofocus;
 mod baked_arms;
 #[doc(hidden)]
 pub use app_data::{rust_snapshot, RustBakeEntry, RustBakeRefusal};
@@ -77,6 +78,7 @@ mod ground;
 mod grouped;
 pub(crate) mod head;
 mod height_drag;
+mod hint_fit;
 pub(crate) mod image_decoder;
 pub(crate) mod image_fade;
 mod img_dims;
@@ -489,6 +491,7 @@ fn prepare_inner(
     }
     plan.facts.asset_dims = std::sync::Arc::new(collected.dims());
     plan.facts.asset_urls = std::sync::Arc::new(collected.urls());
+    plan.facts.route_options.head_scroll_padding = collected.site_head.scroll_padding;
     plan.facts.templates = std::sync::Arc::new(collected.templates);
     if let Some(client) = &app_module.client {
         collected.head_sources.connect(&client.sockets);
@@ -1080,7 +1083,7 @@ fn prepare_inner(
     } = out;
     for (idx, (selected, node)) in local_sites.into_iter().zip(plan.nodes.iter()).enumerate() {
         if !selected {
-            census.unshown(exact_plan::NodesId(idx as u32), &node);
+            census.unshown(&plan, exact_plan::NodesId(idx as u32), &node);
         }
     }
     census.cold_documents = colds;
