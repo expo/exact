@@ -438,7 +438,7 @@ extension SessionView {
         fullListClip(id, clip)
       else { return original }
       let sheet = (parent.next as? UIViewController)?.inPresentedSheet == true
-      guard sheet || !viewportCover else { return original }
+      guard sheet || !chromeCoversWindow else { return original }
       let wrapped = node == route || box != nil
       if sheet && snapshot?.role(id) != .list { return original }
       // A route painting its own ground sits between the list and UIKit.
@@ -458,10 +458,9 @@ extension SessionView {
       // At 3x, adding the snapped origin and height can round differently
       // from subtracting the safe inset, even at the same physical pixel.
       let safeBottom = bottom - parent.safeAreaInsets.bottom
-      // UIKit can move the safe top before the scene gets its new height.
-      // Resizing a full-page scroll for that interval clamps an active bounce.
-      let fillsPage =
-        !sheet && bottom == bounds.height && abs(rect.height - viewport.height) <= bottom.ulp
+      // Both the safe top and the viewport can advance before the scene.
+      // Compare unsnapped heights from the same scene to avoid clamping a bounce.
+      let fillsPage = !sheet && snapshot?.node(route)?.height == clip.height
       let edge = fillsPage || abs(rect.maxY - safeBottom) <= bottom.ulp ? bottom : rect.maxY
       return CGRect(x: original.minX, y: 0, width: original.width, height: edge)
     }

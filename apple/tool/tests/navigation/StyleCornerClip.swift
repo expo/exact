@@ -196,6 +196,18 @@ final class SessionView: UIView {
   var entryByNode: [UInt32: UInt32] = [:]
   var viewport = CGSize.zero
   var viewportCover = false
+  // Window fit
+  func titleFrames(_ revision: Revision, whole: Bool = false) -> [UInt32] {
+    var geometry: [UInt32] = []
+    // Apply title frames
+    return geometry
+  }
+  func mountTitle(_ object: UIView, _ target: UIView, _ rect: CGRect) -> CGRect {
+    let id = UInt32(object.tag)
+    var resolved = rect
+    // Mount title frame
+    return resolved
+  }
   var snapEvents: [String] = []
   var glass = false
   var bar = ExactSceneChrome()
@@ -968,9 +980,7 @@ extension StyleCornerClipMain {
     host.views[11] = scroll
     parent.addSubview(scroll)
     func frames(_ revision: Revision) -> [UInt32] {
-      var changed: [UInt32] = []
-      host.addTitleFrames(revision, &changed)
-      return changed
+      host.titleFrames(revision)
     }
     check(frames(Revision(chrome: [host.bar])).isEmpty, "unchanged title moved the list")
     check(
@@ -989,7 +999,7 @@ extension StyleCornerClipMain {
     snapshot.nodes[11] = ExactSceneNode(node: 11, flags: 0, frame: frame)
     snapshot.clips[11] = ExactSceneClipRect(width: 390, height: 657)
     func place(_ rect: CGRect) -> CGRect {
-      scroll.frame = host.titleBacking(11, parent, rect)
+      scroll.frame = host.mountTitle(scroll, parent, rect)
       host.clip(11, scroll)
       return scroll.frame
     }
@@ -998,10 +1008,20 @@ extension StyleCornerClipMain {
     check(scroll.frame == full, "list stopped above the home indicator")
     check(scroll.clipsToBounds && scroll.layer.mask == nil, "logical clip cut off the last rows")
     // UIKit expands the title before the scene with the shorter viewport arrives.
+    snapshot.nodes[7] = ExactSceneNode(node: 7, flags: 0, frame: frame)
     host.viewport = frame.size
     parent.top = 172
     let expanding = frame.offsetBy(dx: 0, dy: 19)
     check(place(expanding) == full, "title expansion resized the scroll during a bounce")
+    // A second resize can precede acknowledgement of the first scene.
+    host.viewport.height -= 19
+    parent.top += 12
+    let pending = expanding.offsetBy(dx: 0, dy: 12)
+    check(place(pending) == full, "pending resize interrupted the bounce")
+    host.frame.size.height += 60
+    check(place(pending) == full, "short outlet interrupted the bounce")
+    host.frame = full
+    snapshot.nodes[7] = nil
     host.viewport = .zero
     // Style can apply the new clip before the frame pass, which skips unchanged bounds.
     parent.top = 358.0 / 3
@@ -1053,7 +1073,9 @@ extension StyleCornerClipMain {
     check(place(small) == small, "transparent bar changed the list frame")
     host.bar.mode = 0
     host.viewportCover = true
-    check(place(small) == small, "covered list moved under the bar")
+    #if VIEWPORT
+      check(place(small) == small, "covered list moved under the bar")
+    #endif
     host.viewportCover = false
     snapshot.policy = ExactSceneScrollPolicy()
     check(place(small) == small, "authored scroll policy lost its frame")
@@ -1139,7 +1161,11 @@ extension StyleCornerClipMain {
       Set(frames(Revision(paints: [.init(node: 7)]))) == [7, 11],
       "changing route corners missed the list")
     page.modalPresentationStyle = .fullScreen
-    mounted(false, "covered page extended its route twice")
+    #if VIEWPORT
+      mounted(false, "covered page extended its route twice")
+    #else
+      mounted(true, "default window fit stopped extending the route")
+    #endif
     host.viewportCover = false
     mounted(true, "pushed list moved with the title")
     check(
@@ -1164,7 +1190,9 @@ extension StyleCornerClipMain {
     host.viewportCover = true
     parent.addSubview(scroll)
     snapshot.nodes[11]?.frame = small
-    check(place(small) == small, "covered full screen list extended twice")
+    #if VIEWPORT
+      check(place(small) == small, "covered full screen list extended twice")
+    #endif
     host.viewportCover = false
     check(place(small) == full, "full screen list stopped below the large title")
     parent.top = 60

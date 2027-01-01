@@ -279,15 +279,8 @@ fn nonfinite_rect_json_guard_and_live_region_debounce_pass_with_w1_seeds() {
 // 4. Style.swift: rounded corner clipping on SceneScroll and SceneBox
 // ---------------------------------------------------------------------------
 
-const STYLE_CORNER_CLIP_HARNESS: &str = concat!(
-    include_str!("navigation/StyleCornerClip.swift"),
-    include_str!("../../clip/InsetClip.swift"),
-    include_str!("../../swift/SnapAreas.swift"),
-    include_str!("../../scroll/SnapChanges.swift"),
-    include_str!("../../swift/SnapRests.swift"),
-    include_str!("../../list-placement/AppliedPlacement.swift"),
-    include_str!("../../list-placement/ListPlacement.swift"),
-);
+#[path = "navigation/style_harness.rs"]
+mod style_harness;
 
 #[test]
 fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
@@ -298,8 +291,9 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
     let bin = tmp.path().join("style_corner_clip");
 
     fs::write(&style_path, &style_src).unwrap();
-    fs::write(&harness_path, STYLE_CORNER_CLIP_HARNESS).unwrap();
+    fs::write(&harness_path, style_harness::source()).unwrap();
     let modes = &["BOX_PAINT", "NAV_CHROME", "VIEWPORT", "SCROLL"];
+    let contained_modes = &["BOX_PAINT", "NAV_CHROME", "SCROLL"];
     let visibility = repo_root().join("apple/development/Visibility.swift");
     let label = repo_root().join("apple/controls/ControlLabel.swift");
     let snap = tmp.path().join("Snap.swift");
@@ -324,11 +318,7 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
     };
     compile(&style_path, &bin, modes);
     let contained = tmp.path().join("contained");
-    compile(
-        &style_path,
-        &contained,
-        &["BOX_PAINT", "NAV_CHROME", "SCROLL"],
-    );
+    compile(&style_path, &contained, contained_modes);
 
     let seeded_style = style_src.replacen(
         "let rounded = radii.contains(where: isRounded)",
@@ -431,8 +421,8 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
         ),
         (
             "short_sheet",
-            "sheet || !viewportCover",
-            "!viewportCover",
+            "sheet || !chromeCoversWindow",
+            "!chromeCoversWindow",
             "sheet list tracked the collapsed safe top",
         ),
         (
@@ -484,6 +474,12 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
             "retained bounds kept a short mask",
         ),
         (
+            "pending_resize",
+            "snapshot?.node(route)?.height == clip.height",
+            "rect.height == viewport.height",
+            "pending resize interrupted the bounce",
+        ),
+        (
             "short_bottom",
             "? bottom : rect.maxY",
             "? rect.maxY : rect.maxY",
@@ -511,7 +507,11 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
         assert_eq!(src.matches(anchor).count(), 1, "missing {name} anchor");
         fs::write(path, src.replace(anchor, replacement)).unwrap();
         let mutant = tmp.path().join(name);
-        compile(&style_path, &mutant, modes);
+        let flags: &[&str] = match name {
+            "pending_resize" | "lost_title" | "missed_policy" => contained_modes,
+            _ => modes,
+        };
+        compile(&style_path, &mutant, flags);
         fs::write(path, src).unwrap();
         let result = run_on_sim(&sim, &mutant);
         let stderr = String::from_utf8_lossy(&result.stderr);

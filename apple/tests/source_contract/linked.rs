@@ -242,7 +242,7 @@ fn every_app_links_what_the_applier_calls() {
     let allowed = [
         "NSLog(\"settleFields() failed\")\n",
         "#if HOVER\nvar hover: SceneHover?\n#endif\n",
-        "func sample(_ samplesBeforeOpen: Bool) { if samplesBeforeOpen {} }\n",
+        "func cover(_ viewportCover: Bool) { if viewportCover {} }\n",
         "#if CANVAS\n#elseif FIELD\nsettleFields()\n#endif\n",
     ];
     assert_eq!(with(&allowed), [] as [&str; 0]);
@@ -251,11 +251,8 @@ fn every_app_links_what_the_applier_calls() {
     let (names, lines): (Vec<_>, Vec<_>) = [
         ("FieldChangeDraft", "var draft: FieldChangeDraft?\n"),
         ("settleFields", "settleFields()\n"),
-        ("samplesBeforeOpen", "if self.samplesBeforeOpen {}\n"),
-        (
-            "samplesBeforeOpen",
-            "if self?.samplesBeforeOpen == true {}\n",
-        ),
+        ("viewportCover", "if self.viewportCover {}\n"),
+        ("viewportCover", "if self?.viewportCover == true {}\n"),
         ("rect", "let box = rect(view)\n"),
         ("settleFields", "open(\"exact3:///\"); settleFields()\n"),
         ("settleFields", "#if FIELD\n#else\nsettleFields()\n#endif\n"),
