@@ -461,15 +461,16 @@ pub(crate) fn bundle_module(
     embed: &EmbedBuild,
     app_id: Option<&str>,
 ) -> Result<String, String> {
+    let (shared_css, urls) = crate::svg_refs::shared_sheet(plan, root_css);
     // Two versions of an app on one page each find their own sheet by it.
-    let app_hash = digest(&[&crate::route_window::app_id_hash(plan, app_id), root_css]);
+    let app_hash = digest(&[&crate::route_window::app_id_hash(plan, app_id), &shared_css]);
     let mut app_hash = app_hash[..16].to_owned();
     if plan.facts.embedded_faces.is_some() {
         // The sheet names the fonts of its folder.
         app_hash.push_str(BESIDE);
     }
     let shadow_sheet = shadow_css(root_css);
-    let light_sheet = light_scope_css(&app_hash, root_css);
+    let light_sheet = light_scope_css(&app_hash, &shared_css);
     let markup_len = page.html.len().saturating_sub(page.shape_data.len());
     let markup = &page.html[..markup_len];
     let initial_html_json = serde_json::to_string(markup).unwrap_or_else(|_| "\"\"".into());
@@ -755,7 +756,7 @@ export function mount(host,opts={{}}){{\n\
     container=document.createElement('div');\n\
     container.dataset.exactApp=__APP_HASH;\n\
     container.dataset.exactInst=instId;\n\
-    host.appendChild(container);{anchors}\n\
+    {urls}host.appendChild(container);{anchors}\n\
   }}\n\
   const r=container;{mode}\n\
   r.innerHTML=__INITIAL_HTML;\n\

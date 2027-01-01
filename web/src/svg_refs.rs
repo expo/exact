@@ -242,7 +242,8 @@ fn common<T: PartialEq>(a: &[T], b: &[T]) -> usize {
     a.iter().zip(b).take_while(|(a, b)| a == b).count()
 }
 
-fn body(plan: &Plan, arms: &[ArmsId]) -> bool {
+/// Whether the outermost of `arms` is the body of a shared component or of content that a call gives.
+pub(crate) fn body(plan: &Plan, arms: &[ArmsId]) -> bool {
     let root = arms.first();
     root.is_some_and(|&arm| {
         plan.fill_call(arm).is_some() || plan.component_defs.iter().any(|def| def.arm == arm)
@@ -287,6 +288,34 @@ pub(crate) fn local_references(plan: &Plan) -> bool {
     definitions(plan).local_references
 }
 
+/// The sheet that several light DOM mounts share, with a custom property in place of each URL of a
+/// local definition, and the JavaScript that gives one mount its own value for each.
+pub(crate) fn shared_sheet(plan: &Plan, css: &str) -> (String, String) {
+    let (mut sheet, mut values) = (String::new(), String::new());
+    let (mut end, mut seen) = (0, Vec::new());
+    let local = &definitions(plan).named;
+    for (range, name) in urls(css) {
+        if !local.contains_key(&name) {
+            continue;
+        }
+        let index = seen.iter().position(|n| *n == name).unwrap_or_else(|| {
+            let id = Token::QuotedString(name.as_str().into()).to_css_string();
+            values.push_str(&format!(
+                "container.style.setProperty('--exact-url-{}','url(\"#'+instId+{});",
+                seen.len(),
+                quote(&format!("-{})", &id[1..])),
+            ));
+            seen.push(name);
+            seen.len() - 1
+        });
+        sheet.push_str(&css[end..range.start]);
+        sheet.push_str(&format!("var(--exact-url-{index})"));
+        end = range.end;
+    }
+    sheet.push_str(&css[end..]);
+    (sheet, values)
+}
+
 /// Whether a drawing refers to a definition that each row has.
 pub(crate) fn rows(plan: &Plan) -> bool {
     let definitions = definitions(plan);
@@ -325,18 +354,22 @@ pub(crate) fn follows_row(plan: &Plan, site: usize, b: &BindingsRow) -> bool {
         })
 }
 
-/// Each `url(#id)` of a style, and where it stands.
+/// Each `url(#id)` of a style or a sheet, and where it stands.
 fn urls(css: &str) -> Vec<(std::ops::Range<usize>, String)> {
     let mut found = Vec::new();
     if !css.contains('#') {
         return found;
     }
     let mut input = ParserInput::new(css);
-    let mut parser = Parser::new(&mut input);
+    collect_urls(&mut Parser::new(&mut input), &mut found);
+    found
+}
+
+fn collect_urls(parser: &mut Parser, found: &mut Vec<(std::ops::Range<usize>, String)>) {
     loop {
         let start = parser.position().byte_index();
         let url = match parser.next_including_whitespace() {
-            Err(_) => return found,
+            Err(_) => return,
             Ok(Token::UnquotedUrl(url)) => Some(url.to_string()),
             Ok(Token::Function(name)) if name.eq_ignore_ascii_case("url") => parser
                 .parse_nested_block(|p| {
@@ -344,6 +377,18 @@ fn urls(css: &str) -> Vec<(std::ops::Range<usize>, String)> {
                     url.map_err(cssparser::ParseError::<()>::from)
                 })
                 .ok(),
+            Ok(
+                Token::Function(_)
+                | Token::ParenthesisBlock
+                | Token::SquareBracketBlock
+                | Token::CurlyBracketBlock,
+            ) => {
+                let _ = parser.parse_nested_block(|p| {
+                    collect_urls(p, found);
+                    Ok::<_, cssparser::ParseError<()>>(())
+                });
+                None
+            }
             Ok(_) => None,
         };
         if let Some(name) = url.as_deref().and_then(|url| url.strip_prefix('#')) {

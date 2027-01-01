@@ -604,6 +604,30 @@ pub(crate) fn opens(
     replies.sites.contains(&site) && props.str(PropId::Text).is_some_and(|text| !text.is_empty())
 }
 
+/// Whether a dialog or a popover can hide a text or a field that the reader in the browser works on.
+fn waits_for_panel(plan: &Plan) -> bool {
+    let replies = &plan.facts.replies;
+    let panel = |site: usize| crate::routes::dialog_or_popover(plan, site);
+    if !plan.view_nodes().any(|(site, _)| panel(site)) {
+        return false;
+    }
+    plan.view_nodes().any(|(site, node)| {
+        let field = || {
+            nodes::textarea(plan, &node)
+                && [PropId::Atoms, PropId::Markup]
+                    .into_iter()
+                    .any(|prop| props::has_prop(plan, site, prop))
+        };
+        // The callers of a shared component can stand anywhere in the document.
+        let inside = || {
+            crate::svg_refs::body(plan, &props::idref::arms(plan, site))
+                || crate::mode::ancestry(plan, Some(exact_plan::NodesId(site as u32)))
+                    .any(|id| panel(id.0 as usize))
+        };
+        (replies.sites.contains(&site) || replies.editor && field()) && inside()
+    })
+}
+
 /// Asks for the shared reader in the head of a document whose page in view needs it, because its
 /// script can start as late as the first input. A client shell also opens at the addresses
 /// of other views, so its script asks.
@@ -772,9 +796,7 @@ pub fn emit(plan: &Plan, picks: bool, callbacks: &str, development: bool, js: &m
                 "function atomColor(color){{return {{{colors}}}[color?.trim()]??color}}\n"
             ));
         }
-        let panels = plan
-            .view_nodes()
-            .any(|(site, _)| crate::routes::dialog_or_popover(plan, site));
+        let panels = waits_for_panel(plan);
         let mut covered = Vec::new();
         let pages = crate::focus::pages(plan);
         if let Some(pages) = &pages {

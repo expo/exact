@@ -389,6 +389,24 @@ const drawingApp = `component App:
         use href=(other ? "#bar" : "#mark")
 `;
 
+// Styles that the publisher moves from the elements to the sheet of the app.
+const sheetApp = `type Window = {pointer: string}
+
+component App:
+  resource viewport = exactViewport() as shape Window
+  view:
+    svg width=40 height=40:
+      defs:
+        linearGradient id="ink":
+          stop offset=0 stop-color="red"
+        linearGradient id="wash":
+          stop offset=0 stop-color="blue"
+        clipPath id="half":
+          rect width=20 height=40
+${'      rect width=40 height=40 fill="url(#ink)" stroke="url(#wash)" clip-path="url(#half)"\n'.repeat(4)}\
+      circle r=9 fill=(viewport.pointer == "coarse" ? "url(#wash)" : "url(#ink)")
+`;
+
 for (const engine of ['chromium', 'firefox', 'webkit']) {
   test(`two light DOM mounts draw with their own SVG references in ${engine}`, async () => {
     const app = publish('drawing-' + engine, drawingApp, '--embed');
@@ -406,6 +424,21 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
       await second.getByRole('button').click();
       expect(await drawing(second)).toEqual(['wash', 'wash', 'bar', 20]);
       expect(await drawing(page.locator('#a'))).toEqual(['ink', 'wash', 'mark', 10]);
+    });
+  }, 30000);
+
+  test(`a drawing whose styles are in the sheet of the app uses its own definitions in ${engine}`, async () => {
+    const app = publish('sheet-' + engine, sheetApp, '--embed');
+    for (const shadow of [false, true]) await mounted(app, {shadow, engine}, async (second, page) => {
+      for (const host of [second, page.locator('#a')]) expect(await host.evaluate(host => {
+        const svg = (host.shadowRoot ?? host).querySelector('svg');
+        const target = value => {
+          const id = value.split('#')[1]?.split(/[")]/)[0], node = svg.getRootNode().getElementById(id);
+          return svg.contains(node) ? id.split('-').at(-1) : value;
+        };
+        const rect = getComputedStyle(svg.querySelector(':scope>rect')), circle = getComputedStyle(svg.querySelector('circle'));
+        return [rect.fill, rect.stroke, rect.clipPath, circle.fill].map(target);
+      })).toEqual(['ink', 'wash', 'half', 'ink']);
     });
   }, 30000);
 }
