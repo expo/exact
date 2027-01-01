@@ -57,12 +57,20 @@ pub(super) fn public_url_for(port: u16, override_url: Option<&str>) -> Result<St
         })
 }
 
-pub(super) fn editor_origin(public_url: &str) -> Result<String, String> {
-    url::Url::parse(public_url)
+/// A proxy can change Host on the way to the preview listener. Only the
+/// editor's IPv4 listener and its configured public URL name parents.
+pub(super) fn editor_origins(port: u16, public_url: &str) -> Result<String, String> {
+    let public = url::Url::parse(public_url)
         .ok()
         .filter(web_origin)
-        .map(|url| url.origin().ascii_serialization())
-        .ok_or_else(|| {
-            "For separate previews, set EXACT_DEV_PUBLIC_URL to a URL with a hostname that a frame policy can name, such as https://gallery.example.".into()
-        })
+        .ok_or("For separate previews, set EXACT_DEV_PUBLIC_URL to a URL with a hostname that a frame policy can name, such as https://gallery.example.")?;
+    let mut origins = format!("http://localhost:{port} http://127.0.0.1:{port}");
+    let local = public.scheme() == "http"
+        && public.port_or_known_default() == Some(port)
+        && matches!(public.host_str(), Some("localhost" | "127.0.0.1"));
+    if !local {
+        origins.push(' ');
+        origins.push_str(&public.origin().ascii_serialization());
+    }
+    Ok(origins)
 }

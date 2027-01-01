@@ -409,8 +409,12 @@ address. If a reverse proxy serves the preview at another address, set
 EXACT_DEV_PUBLIC_URL=https://preview.example.com/ exact dev web --port 8765
 ```
 
-The variable changes only the address that the command prints and opens. It
-takes an `http` or `https` URL. A blank value keeps the default, and the server
+`EXACT_DEV_PUBLIC_URL` sets the address the command prints and opens. When
+previews use a separate port, it also lets that URL's origin frame them.
+The editor's port on `localhost` and `127.0.0.1` still works. Rewriting
+`Host` at the proxy does not change which origins may frame a preview.
+
+Use an `http` or `https` URL. A blank value keeps the default. The server
 refuses to start with any other value.
 
 Without `--lan`, the server still listens only on loopback. Run the proxy on

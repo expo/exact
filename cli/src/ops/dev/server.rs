@@ -78,7 +78,7 @@ struct ActiveState {
     views: Option<Views>,
 }
 
-/// One of the two origins of a gallery with `web_previews.paths`.
+/// The origin that serves the frames of a gallery with `web_previews.paths`.
 #[derive(Clone, Debug)]
 enum PreviewOrigin {
     /// On this port of the address that the browser used.
@@ -269,12 +269,8 @@ impl DevServer {
                     .local_addr()
                     .map_err(|e| format!("read bound address: {e}"))?
                     .port();
-                let editor = if self.proxied {
-                    PreviewOrigin::Public(origins::editor_origin(&self.public_url)?)
-                } else {
-                    PreviewOrigin::Port(self.port())
-                };
-                let worker = serve(listener, Arc::clone(&self.state), Some(editor))?;
+                let editors = origins::editor_origins(self.port(), &self.public_url)?;
+                let worker = serve(listener, Arc::clone(&self.state), Some(editors.into()))?;
                 self.workers.push(worker);
                 eprintln!("exact dev: serving previews on port {port}");
                 if self.proxied && self.preview_origin.is_none() {
@@ -654,7 +650,7 @@ fn try_acquire_slot(active: &Arc<AtomicUsize>) -> Option<ConnectionGuard> {
 fn serve(
     listener: TcpListener,
     state: Arc<Publication>,
-    editor: Option<PreviewOrigin>,
+    editors: Option<Arc<str>>,
 ) -> Result<(Wake, JoinHandle<()>), String> {
     let bound = listener
         .local_addr()
@@ -663,7 +659,7 @@ fn serve(
         .set_nonblocking(true)
         .map_err(|e| format!("configure listener: {e}"))?;
     let (stop, wake) = shutdown_pair().map_err(|e| format!("create shutdown pair: {e}"))?;
-    let worker = thread::spawn(move || serve_loop(listener, bound, state, editor, stop));
+    let worker = thread::spawn(move || serve_loop(listener, bound, state, editors, stop));
     Ok((wake, worker))
 }
 
@@ -671,7 +667,7 @@ fn serve_loop(
     listener: TcpListener,
     bound: SocketAddr,
     state: Arc<Publication>,
-    editor: Option<PreviewOrigin>,
+    editors: Option<Arc<str>>,
     stop: Stop,
 ) {
     let active = Arc::new(AtomicUsize::new(0));
@@ -696,10 +692,10 @@ fn serve_loop(
                 }
                 let _ = stream.set_nonblocking(false);
                 let state = Arc::clone(&state);
-                let editor = editor.clone();
+                let editors = editors.clone();
                 let _ = thread::Builder::new().spawn(move || {
                     let _guard = guard;
-                    handle_connection(stream, bound, &state, editor);
+                    handle_connection(stream, bound, &state, editors.as_deref());
                 });
             }
             Err(_) => thread::sleep(Duration::from_millis(20)),
@@ -925,9 +921,9 @@ fn handle_connection(
     mut stream: TcpStream,
     bound: SocketAddr,
     state: &Publication,
-    editor: Option<PreviewOrigin>,
+    editors: Option<&str>,
 ) {
-    let previews = editor.is_some();
+    let previews = editors.is_some();
     let deadline = Instant::now() + IO_TIMEOUT;
     let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
     let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
@@ -989,8 +985,8 @@ fn handle_connection(
     };
     if let Some(origin) = &state.previews {
         resolved = resolved.with_previews(&origin.at(&request.host));
-        if let (Some(editor), Some(policy)) = (editor, &mut policy) {
-            *policy = exact_static_web::preview_policy(policy, &editor.at(&request.host));
+        if let (Some(editors), Some(policy)) = (editors, &mut policy) {
+            *policy = exact_static_web::preview_policy(policy, editors);
         }
     }
     let page = (state.revision.as_str(), policy.as_deref());
