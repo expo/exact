@@ -153,3 +153,32 @@ fn seeded_a_key_comes_up_where_it_went_down() -> Result<()> {
         check,
     )
 }
+
+#[test]
+#[ignore = "requires a signed-in Windows session for UI Automation"]
+fn seeded_tab_comes_up_in_the_field_that_it_leaves() -> Result<()> {
+    const FIELD: &str = r#"component App:
+  state log = ""
+  action hear(at: string, k: string, e: KeyboardEvent):
+    log = `${log}${at}:${k}@${e.target} `
+  view:
+    column keydown=hear("down") keyup=hear("up") align-items="start":
+      input id="name" aria-label="Name"
+      button "Next"
+      text `Heard ${log}.`
+"#;
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        const TAB: (usize, isize) = (0x09, 0x0f);
+        let window = Window::open_dev(desktop, program)?;
+        window.shows("Heard .");
+        until("the field", || window.find("Name")).SetFocus()?;
+        let editor = until("the editor", || {
+            let child = FindWindowExW(Some(window.hwnd), None, None, None).ok()?;
+            IsWindowVisible(child).as_bool().then_some(child)
+        });
+        key(editor, TAB)?;
+        window.shows("Heard down:Tab@name up:Tab@name .");
+        window.close()
+    }
+    packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), FIELD, check)
+}

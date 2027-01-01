@@ -421,7 +421,7 @@ impl FieldHost for Port {
         self.post_field(self.targets.field_focus(self.sender(hwnd)?, true))
     }
 
-    unsafe fn traverse(&self, hwnd: HWND, back: bool) -> Result<()> {
+    unsafe fn traverse(&self, hwnd: HWND, back: bool, _: LPARAM) -> Result<()> {
         self.post_field(self.targets.field_tab(self.sender(hwnd)?, back))
     }
 

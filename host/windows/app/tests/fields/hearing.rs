@@ -164,6 +164,38 @@ fn a_field_sends_the_release_of_each_key_that_the_page_heard() {
     assert!(window.log().ends_with(&format!("up:a@first {second}")));
 }
 
+/// Each field that a held Tab leaves hears the key come up before the next one hears it go down.
+#[test]
+fn a_held_tab_comes_up_in_each_field_that_it_leaves() {
+    const TAB: u16 = 0x09;
+    let mut window = Window::open(
+        r#"component App:
+  state log = ""
+  action hear(at: string, k: string, e: KeyboardEvent):
+    log = `${log}${at}:${k}${e.repeat ? "+repeat" : ""}@${e.target} `
+  view:
+    column width=300 keydown=hear("down") keyup=hear("up"):
+      input id="first" testId="first" aria-label="First" width=200 height=32
+      input id="second" testId="second" aria-label="Second" width=200 height=32
+      input id="third" testId="third" aria-label="Third" width=200 height=32
+      text log testId="log"
+"#,
+    );
+    window.click("first");
+    for repeat in [false, true] {
+        let field = window.active().face.field;
+        let tab = (window.display.targets()).field_key(field, "Tab", Held::default(), repeat);
+        window.deliver(tab.with_key(TAB));
+    }
+    let third = window.node("third");
+    assert_eq!(window.display.host.focus(), Some(third));
+    window.send(Input::Release(TAB, Some(Name("Tab")), Held::default()));
+    assert_eq!(
+        window.log(),
+        "down:Tab@first up:Tab@first down:Tab+repeat@second up:Tab@second"
+    );
+}
+
 #[test]
 fn a_key_that_the_field_leaves_is_not_heard_again() {
     let mut window = Window::open(CAPTURE);

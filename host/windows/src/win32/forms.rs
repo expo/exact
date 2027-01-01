@@ -1117,7 +1117,7 @@ impl FieldHost for Window<'_> {
         Ok(())
     }
 
-    unsafe fn traverse(&self, _: HWND, shift: bool) -> Result<()> {
+    unsafe fn traverse(&self, _: HWND, shift: bool, key: LPARAM) -> Result<()> {
         let Some(open) = self.editor.current() else {
             return Ok(());
         };
@@ -1126,8 +1126,11 @@ impl FieldHost for Window<'_> {
             locks: message_keys().locks,
             ..Default::default()
         };
-        let key = (self.editor).left(self.port, open.control.id, "Tab", held, false);
-        self.port.post_field(key)
+        let repeat = key.0 & (1 << 30) != 0;
+        let message = (self.editor)
+            .left(self.port, open.control.id, "Tab", held, repeat)
+            .with_key(keys::code(VK_TAB.0.into(), key.0));
+        self.port.post_field(message)
     }
 
     unsafe fn install(&self) -> Result<()> {
