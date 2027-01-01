@@ -641,6 +641,34 @@ component Frame(wide: bool):
       children
 ```
 
-For example, if a call passes `Choice(on=true)` and its view branches on `if on:`, the compiler checks both arms. At `prune` it releases the full view and action bodies before expanding the chosen arm. A second `lower` after `prune` builds the smaller candidate. An error in the other arm still stops the build.
+When the two controls do different jobs, let each call say which one it needs. Here the first call draws a button and the second draws a link. The compiler expands each label once from the first pass.
+
+```contract
+component App:
+  state count = 0
+  action tap:
+    count = count + 1
+  view:
+    column:
+      text count.toString()
+      Control(href=none, onPress=tap):
+        text "Add one"
+      Control(href=some("/help"), onPress=tap):
+        text "Help"
+
+component Control(href: string?, onPress: action()):
+  slot
+  view:
+    if href != none:
+      link href=(href ?? "/"):
+        children
+    else:
+      button press=onPress:
+        children
+```
+
+A value from state can require both arms. The compiler also expands both when it needs to check more of the view, such as a second component beside `children`. Look for `branches` on the line with `fills`. Each entry names the wrapper, points to its `if` and counts its `callers`. The `settled` count tells you how many calls supply values that decide the condition. The `kept` count tells you how many still expanded both arms in this pass. A call can count in both groups. If callers already know which control they need, two components with one `children` each can save those copies. Keep the branch when the control needs to change at runtime.
+
+For other constant branches, the compiler checks both arms first. At `prune` it releases the full view and action bodies before expanding the chosen arm. A second `lower` after `prune` builds the smaller candidate. An error in the other arm still stops the build.
 
 A build for one platform compiles the app twice if the app has conditions on `exactPage().platform`: the whole app, and the app for that platform. The two run at the same time while the view is small, and the lines of the second then have `"program":"selected"`. When the view has more than 16,384 nodes, with `children` counted in every branch that draws them, the second waits until the first has given its memory back. It also waits under `--max-sites`, `--max-memory` or their `app.json` settings. The `nodes` after `check` can be far fewer, because they count such `children` once. Its lines then stand between the `phase` and the `ended` of `selected`.

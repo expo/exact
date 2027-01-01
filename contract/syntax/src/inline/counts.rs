@@ -3,10 +3,62 @@
 use super::Ctx;
 use crate::budget::{Budget, Counts};
 use crate::progress::{asked, record, FIRST_COUNT, NAMED};
+use crate::{Node, Span};
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
+/// One count for the whole branch, even when every fill has a different span.
+pub(super) type Branches = BTreeMap<(usize, Span), Branch>;
+
+#[derive(Default)]
+pub(super) struct Branch {
+    callers: usize,
+    settled: usize,
+    kept: usize,
+}
+
 impl Ctx<'_> {
+    pub(super) fn count_branch(
+        &mut self,
+        index: usize,
+        span: Span,
+        arms: [&[Node]; 2],
+        settled: bool,
+        picked: bool,
+    ) {
+        let draws = |arm: &[Node]| {
+            Node::walk(arm)
+                .filter(|n| matches!(n, Node::Children { .. }))
+                .take(2)
+                .count()
+                == 1
+        };
+        if !arms.into_iter().all(draws) {
+            return;
+        }
+        let branch = self.branches.entry((index, span)).or_default();
+        branch.callers += 1;
+        branch.settled += usize::from(settled);
+        branch.kept += usize::from(!(picked || settled && self.mode.prunes()));
+    }
+
+    fn write_branches(&self) -> String {
+        let counts = self
+            .branches
+            .iter()
+            .filter(|(_, b)| b.kept > 0)
+            .map(|(&key, b)| (key, b.kept));
+        most(counts, |(index, span)| {
+            let name = self.file.components[index].declared_name();
+            let branch = &self.branches[&(index, span)];
+            let hint = "If callers know the choice, two components can each expand children once.";
+            format!(
+                r#""name":"{name}","source_id":{},"line":{},"col":{},"callers":{},"settled":{},"hint":"{hint}","kept""#,
+                span.source_id, span.line, span.col, branch.callers, branch.settled
+            )
+        })
+    }
+
     /// Schedule the next sample or progress record at the first count due.
     pub(super) fn begin_counts(&mut self) {
         if let Some(budget) = self.file.budget() {
@@ -96,7 +148,9 @@ impl Ctx<'_> {
         });
         let held = self.sites - self.repeated;
         let counts = [("sites", self.sites), ("held", held), ("instances", places)];
-        let rest = format!(",\"components\":[{components}],\"fills\":[{fills}]");
+        let branches = self.write_branches();
+        let rest =
+            format!(",\"components\":[{components}],\"fills\":[{fills}],\"branches\":[{branches}]");
         record(event, &self.path[0], &counts, &rest);
     }
 }

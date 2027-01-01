@@ -102,3 +102,26 @@ fn an_arm_that_never_shows_is_checked_however_often_its_component_is_used() {
         }
     }
 }
+
+/// Even a link no caller shows must have a string destination.
+#[test]
+fn a_settled_control_checks_the_other_controls_destination() {
+    let source = r#"component App:
+  view:
+    column:
+      Control(linked=false):
+        text "Choose"
+component Control(linked: bool):
+  slot
+  view:
+    if linked:
+      link href=42:
+        children
+    else:
+      button:
+        children
+"#;
+    let error = contract::compile(source).unwrap_err();
+    assert_eq!(error.id, "lower-attr-type");
+    assert_eq!(error.span.line, 10);
+}
