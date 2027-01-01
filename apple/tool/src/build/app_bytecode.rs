@@ -168,8 +168,10 @@ pub(super) fn resolve_for_host(
             ] {
                 reject_if!(used => "An iOS device collection cannot use {feature} in app.ts. Remove {feature} or build without the collection.");
             }
-            reject_if!(dir.join("delivery.json").is_file() =>
-                "An iOS device collection reads app.ts from its bundle. Remove delivery.json or build without the collection.");
+            let delivery = contract::delivery_file(dir);
+            reject_if!(delivery.is_file() =>
+                "An iOS device collection reads app.ts from its bundle. Remove {} or build without the collection.",
+                delivery.display());
         }
         if target == "ios" && !development && !actor.is_empty() {
             admit_release_sockets(&dir.join("app.ts"), &bytes)?;

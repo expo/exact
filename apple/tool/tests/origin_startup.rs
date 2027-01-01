@@ -830,7 +830,7 @@ component App:
   task record when count > 0 key=count:
     change(add)
   action add:
-    total = total + count
+    total = total * 10 + count
   view:
     column:
       link "New" href="/" target="_blank" testId="new"

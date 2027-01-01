@@ -591,3 +591,74 @@ fn policy_warning_renews_the_selected_variant() {
         "{out}"
     );
 }
+
+#[test]
+fn ios_collection_streams_check_only_the_selected_delivery_file() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let app = json!({
+        "app": {"id": "org.example.notes", "name": "Notes"},
+        "packages": ["local/recorder"],
+        "variants": {"dev": {"idSuffix": ".dev", "name": "Notes Dev"}}
+    });
+    let dir = Scratch::new(&[
+        ("app.json", app.to_string().as_bytes()),
+        (
+            "app.contract",
+            br#"type Note = { id: string }
+collection notes: Note key id origin:
+  order (id)
+component App:
+  resource title = heading() as shape string else empty()
+  view:
+    column:
+      text title
+      list virtualized=true height=180 estimated-item-height=40:
+        for note in notes:
+          row height=40:
+            text note.id
+"#,
+        ),
+        (
+            "modules/recorder/module.contract",
+            b"module:\n  stream titles: string lossless(2)\n",
+        ),
+        ("modules/recorder/ios/Recorder.swift", b""),
+        (
+            "app.ts",
+            br#"import { titles } from "local/recorder"
+export async function* heading() {
+  for await (const title of titles()) yield title
+}
+"#,
+        ),
+    ]);
+    let selected = dir.0.join("delivery.dev.json");
+    std::fs::write(&selected, stream("org.example.notes.dev", 7, "ios")).unwrap();
+    let check = || exact_with("dev", &dir.0, &["check", "ios"]);
+    let plan = || {
+        exact_with(
+            "dev",
+            &dir.0,
+            &["build", "ios", "--plan", "--sdk", "simulator"],
+        )
+    };
+    let refused = [check(), plan()];
+    std::fs::remove_file(selected).unwrap();
+    std::fs::write(
+        dir.0.join("delivery.json"),
+        stream("org.example.notes", 8, "ios"),
+    )
+    .unwrap();
+    let accepted = [check(), plan()];
+    for (ok, out) in refused {
+        assert!(
+            !ok && out.to_string().contains("delivery.dev.json"),
+            "{out}"
+        );
+    }
+    for (ok, out) in accepted {
+        assert!(ok, "{out}");
+    }
+}

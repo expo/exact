@@ -4,7 +4,7 @@ extension LocalNotes {
   func run(_ first: LocalScene) async throws -> String {
     if CommandLine.arguments.contains("--compiled") {
       try await wait("latest caption and both counter values") {
-        ids(first).contains("caption-general-done-3")
+        ids(first).contains("caption-general-done-12")
       }
       return "compiled"
     }
