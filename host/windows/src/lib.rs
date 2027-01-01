@@ -953,7 +953,7 @@ pub struct Message {
     status: Option<(u32, u32)>,
     /// The menu of a button that the system closed, and the row that the person picked in it.
     #[cfg(all(windows, feature = "tray"))]
-    popover: Option<win32::popover::Closed>,
+    popover: Option<win32::popover::Event>,
     #[cfg(all(windows, feature = "authored-tests"))]
     request: Option<win32::observations::Request>,
     /// How fast the pointer was at a release.

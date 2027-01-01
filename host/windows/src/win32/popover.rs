@@ -28,6 +28,11 @@ enum Tracking {
     Closed(u64),
 }
 
+pub(crate) enum Event {
+    Show { serial: u64, button: u32 },
+    Close(Closed),
+}
+
 pub(crate) struct Closed {
     pub serial: u64,
     /// The node and the generation of the row that the person picked.
@@ -110,11 +115,11 @@ pub(super) unsafe fn show(
         Some(_) => None,
     };
     let mut message = targets.capture(Input::Tick);
-    message.popover = Some(Closed {
+    message.popover = Some(Event::Close(Closed {
         serial,
         picked: row,
         button,
-    });
+    }));
     if row.is_some() && foreground() {
         message.press = Some(targets.copies.lock().unwrap().interval());
     }
@@ -145,6 +150,13 @@ unsafe fn track(hwnd: HWND, shown: &Shown) -> Option<(u32, u32)> {
         cbSize: size_of::<TPMPARAMS>() as u32,
         rcExclude: on_screen(r),
     });
+    let mut hook = null_mut();
+    if shown.buttons.iter().any(|b| b.2) {
+        let thread = GetWindowThreadProcessId(hwnd, null_mut());
+        if thread != 0 && SetPropW(hwnd, FILTERING, hwnd) != 0 {
+            hook = SetWindowsHookExW(WH_MSGFILTER, Some(filter), null_mut(), thread);
+        }
+    }
     let command = TrackPopupMenuEx(
         popup.0,
         TPM_RETURNCMD | TPM_NONOTIFY | flags(shown),
@@ -153,6 +165,10 @@ unsafe fn track(hwnd: HWND, shown: &Shown) -> Option<(u32, u32)> {
         hwnd,
         keep.as_ref().map_or(null(), |keep| keep),
     );
+    if !hook.is_null() {
+        UnhookWindowsHookEx(hook);
+    }
+    RemovePropW(hwnd, FILTERING);
     choices
         .get(usize::try_from(command).ok()?.checked_sub(1)?)
         .copied()
@@ -193,8 +209,54 @@ unsafe fn pass_over(hwnd: HWND, shown: &Shown) -> Option<u32> {
             return None;
         }
         let [x, y] = [press.lParam, press.lParam >> 16].map(|at| at as i16 as i32);
-        shown.reopens(x, y)
+        let (button, false) = shown.opener(x, y)? else {
+            return None;
+        };
+        Some(button)
     };
     peek(PM_NOREMOVE)?;
     peek(PM_REMOVE)
+}
+
+const FILTERING: PCWSTR = w!("Exact.MenuTracking");
+pub(super) const PRESS: u32 = WM_APP + 71;
+
+// A menu consumes outside presses before the window sees them. Ask its owner about
+// show buttons while the menu loop still has the press (Win32 MessageProc).
+unsafe extern "system" fn filter(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if code == MSGF_MENU as i32 {
+        let msg = &*(l as *const MSG);
+        if matches!(msg.message, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK) {
+            let hwnd = GetActiveWindow();
+            if !hwnd.is_null() && GetPropW(hwnd, FILTERING) == hwnd {
+                let mut at = msg.pt;
+                if msg.hwnd == hwnd {
+                    at.x = msg.lParam as i16 as i32;
+                    at.y = (msg.lParam >> 16) as i16 as i32;
+                } else if WindowFromPoint(at) != hwnd || ScreenToClient(hwnd, &mut at) == 0 {
+                    return CallNextHookEx(null_mut(), code, w, l);
+                }
+                if SendMessageW(hwnd, PRESS, at.x as usize, at.y as isize) != 0 {
+                    return 1;
+                }
+            }
+        }
+    }
+    CallNextHookEx(null_mut(), code, w, l)
+}
+
+pub(super) fn press(targets: &Targets, x: i32, y: i32) -> Option<Message> {
+    let (serial, button) = {
+        let state = targets.popover.0.lock().unwrap();
+        let Tracking::Open(open) = &state.tracking else {
+            return None;
+        };
+        let (button, true) = open.opener(x, y)? else {
+            return None;
+        };
+        (open.menu.serial, button)
+    };
+    let mut message = targets.capture(Input::Tick);
+    message.popover = Some(Event::Show { serial, button });
+    Some(message)
 }

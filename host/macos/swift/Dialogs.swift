@@ -489,7 +489,17 @@ final class MacDialogHost {
     else { return true }
     // Resolve toggle-popover against the stack left by the action.
     if handlePageMenu(host, current, buttonId, tgt, cmd) { return true }
-    if cmd == 6 { cmd = isOpenDialog(tgt) ? 5 : 4 }
+    if cmd == 6 {
+      // AppKit can dismiss the panel before delivering the click to another toggle.
+      if let lastDismissal, lastDismissal.popover.dialog == tgt,
+        lastDismissal.popover.generation == targetGeneration,
+        ProcessInfo.processInfo.systemUptime - lastDismissal.time < 0.25
+      {
+        self.lastDismissal = nil
+        return true
+      }
+      cmd = isOpenDialog(tgt) ? 5 : 4
+    }
     runCommand(cmd, tgt, buttonId, explicit: false)
     return true
   }
