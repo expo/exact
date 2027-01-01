@@ -1002,6 +1002,12 @@ fn macos_checker<'a>(
                     format!("macOS {reason}. Put beforeunload on the outer column, row or box."),
                 )]
             })?;
+        if guarded && crate::select::embeds_routes(plan) {
+            return Err(vec![keyed(
+                "handlers.event.beforeunload",
+                "Remove beforeunload or open embedded routes such as route-panel in separate windows with openWindow(). macOS reviews only window sessions.",
+            )]);
+        }
         if guarded && !config.documents.is_empty() {
             return Err(vec![keyed("handlers.event.beforeunload", "Remove beforeunload from apps with host.macos.document so AppKit can review unsaved documents.")]);
         }

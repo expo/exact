@@ -2618,9 +2618,11 @@ Each standalone window can put one `beforeunload` listener on a
 permanent root view. Close consults only that window's session. Quit reviews
 live sessions in creation order, including hidden windows. Approval advances
 to the next session without closing a window. Cancellation ends the review.
-A second Quit cannot restart a pending review. Dismiss sheets on all windows
+A second Quit cannot restart a pending review. While a window decides,
+ignore Close and `close()` in other windows. Dismiss sheets on all windows
 only after the last approval. Refuse the listener with `host.macos.document`
-so AppKit retains save review for edited packages.
+so AppKit retains save review for edited packages. Refuse it with embedded
+routes because their sessions have no window delegate to review them.
 Finish composition and commit the current edit before
 asking about a close or quit. A veto also prevents hiding the window. If the
 app declares `cancelClose()`, hold a vetoed quit with `.terminateLater`

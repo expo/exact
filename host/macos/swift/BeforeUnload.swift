@@ -4,7 +4,15 @@
   private var reply: (@MainActor (Bool) -> Void)?
   private var modalPump: Timer?
   private var asking = false
-  fileprivate var isReviewing: Bool { asking || reply != nil }
+  private var isReviewing: Bool { asking || reply != nil }
+
+  fileprivate static var reviewInProgress: Bool {
+    macosHasMultiWindow
+      && NSApp.windows.contains { window in
+        let host = (window as? ExactWindow)?.sessionView
+        return (host?.workspaceStorage as? MacUnloadReview)?.isReviewing == true
+      }
+  }
 
   static func review(_ host: SessionView, quit: (@MainActor (Bool) -> Void)? = nil)
     -> NSApplication.TerminateReply
@@ -92,7 +100,7 @@
     guard !host.retired, review?.asking != true else { return }
     if let review, review.reply != nil {
       review.finish(approve)
-    } else if approve, let window = host.window as? ExactWindow {
+    } else if approve, !reviewInProgress, let window = host.window as? ExactWindow {
       for sheet in window.sheets { window.endSheet(sheet) }
       if !hideMacWindowIfKept(window) { window.close() }
     }
@@ -101,6 +109,7 @@
 
 @MainActor func allowsMacClose(_ window: ExactWindow) -> Bool {
   guard let host = window.sessionView, !host.retired else { return true }
+  guard !MacUnloadReview.reviewInProgress else { return false }
   return MacUnloadReview.review(host) == .terminateNow
 }
 
@@ -118,14 +127,11 @@
     }
     return MacUnloadReview.review(host, quit: completion)
   }
+  guard !MacUnloadReview.reviewInProgress else { return .terminateCancel }
   // AppKit's orderedWindows omits hidden windows. Session IDs stay stable
   // when bringing a window forward changes the order.
   var pending = NSApp.windows.compactMap { ($0 as? ExactWindow)?.sessionView }
     .sorted { $0.sessionId > $1.sessionId }
-  // A later window can still be waiting for a save. Do not ask earlier ones again.
-  if pending.contains(where: { ($0.workspaceStorage as? MacUnloadReview)?.isReviewing == true }) {
-    return .terminateCancel
-  }
   func advance() -> NSApplication.TerminateReply {
     while let host = pending.popLast() {
       if host.retired { continue }

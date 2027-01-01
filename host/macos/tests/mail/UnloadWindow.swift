@@ -124,12 +124,23 @@ extension ExactMacAppDelegate {
       press("edit", in: other)
       second.performClose(nil)
       press("stay", in: other)
+      let deferredSheet = NSWindow()
+      second.beginSheet(deferredSheet)
       for approve in [false, true] {
+        second.orderOut(nil)
+        check(!second.isVisible)
         let count = replies.count
         check(reviewMacQuit { replies.append($0) } == .terminateLater)
         mode = .modalPanel
+        check(!second.isVisible, "reviewed the hidden window first")
         press("finish")
         until("second prompt") { other.testIds.values.contains("stay") }
+        check(second.isVisible && second.attachedSheet === deferredSheet)
+        press("save")
+        let allowed = allowsMacClose(window)
+        MacUnloadReview.answer(host, true)
+        check(!allowed && !host.retired && window.isVisible, "closed an earlier window")
+        press("edit")
         let repeated = reviewMacQuit { _ in fatalError("second quit received a reply") }
         press(approve ? "finish" : "stay", in: other)
         until("both reviews") { replies.count > count }
@@ -137,6 +148,11 @@ extension ExactMacAppDelegate {
         check(repeated == .terminateCancel, "restarted quit")
         check(replies.count == count + 1 && replies.last == approve)
         check(!host.retired && !other.retired)
+        if approve {
+          until("deferred sheet dismissal") { second.sheets.isEmpty }
+        } else {
+          check(second.attachedSheet === deferredSheet)
+        }
       }
       replies.removeLast(2)
       press("save", in: other)
