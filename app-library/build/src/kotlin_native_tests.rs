@@ -36,6 +36,23 @@ fn build_kn_test_plans() -> ContractPlans {
 }
 
 #[test]
+fn kotlin_native_library_errors_name_the_target_and_file_type() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"code":{"kotlin":{"macos":{"libraries":[42]}}}}"#,
+    )
+    .unwrap();
+    let err = crate::kotlin_maven::load_kotlin_config(app.path(), "aarch64-apple-darwin")
+        .err()
+        .expect("a library path must be a string");
+    assert!(
+        err.contains("code.kotlin.macos.libraries") && err.contains(".klib"),
+        "{err}"
+    );
+}
+
+#[test]
 fn kotlin_native_discovery_reports_actionable_install_and_version_errors() {
     let tmp = tempfile::tempdir().unwrap();
     let bad = tmp.path().join("bad-kn");

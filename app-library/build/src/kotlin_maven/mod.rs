@@ -319,7 +319,7 @@ fn merge_kotlin_layer(
             .ok_or_else(|| format!("app.json: `code.{ctx}.libraries` must be a list."))?;
         for item in arr {
             let rel = item.as_str().ok_or_else(|| {
-                format!("app.json: `code.{ctx}.libraries` entries must be .jar or .aar paths.")
+                format!("app.json: `code.{ctx}.libraries` entries must be paths to .klib files for Kotlin/Native or .jar or .aar files for the JVM or Android.")
             })?;
             let path = resolve_file(app, rel, &format!("code.{ctx}.libraries"))?;
             if !out.local_jars.contains(&path) {
