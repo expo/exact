@@ -753,9 +753,11 @@ impl Program {
             node_bindings(&plan, node).any(|b| b.is_prop(PropId::Target))
         };
         let opens = |node: &exact_plan::NodesRow| {
-            let routed = cfg!(feature = "app-windows") && plan.router.is_some();
-            routed && exact_core_plan::targets_blank(&plan, node)
-                || exact_core_plan::opens_browser(&plan, node, &["https://", "http://"])
+            #[cfg(feature = "app-windows")]
+            use exact_core_plan::opens_apart as opens;
+            #[cfg(not(feature = "app-windows"))]
+            use exact_core_plan::opens_browser as opens;
+            opens(&plan, node, &["https://", "http://"])
         };
         if (plan.nodes.iter()).any(|n| targets(&n) && !opens(&n)) {
             return Err("Windows preview opens only web addresses with a link target".into());

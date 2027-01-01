@@ -248,6 +248,8 @@ pub(super) const COMMANDS: &[(&str, u64)] = &[
     ("saveFile", 4),
     ("showFile", 2),
     ("showPicker", 1),
+    ("openWindow", 1),
+    ("openWindow", 2),
     ("setScheme", 1),
     // The engine runs it, so no host sees the command.
     ("setMode", 2),
@@ -293,6 +295,7 @@ pub(super) const STANDARD: &[&str] = &[
     "dialog backdrops with blur",
     "fitted frames",
     "links to the browser",
+    "several windows of an app",
     "search tabs",
     "a client header to loopback",
     "a page that asks with POST",

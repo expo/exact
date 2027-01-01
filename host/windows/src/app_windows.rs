@@ -55,8 +55,7 @@ pub struct AppWindows(Arc<Shared>);
 
 /// Whether an action or a link of the app can open another window.
 pub fn uses(plan: &exact_plan::Plan) -> bool {
-    exact_core_link::plan_uses_open_window(plan)
-        || exact_core_plan::native_tables::plan_uses_android_window_links(plan)
+    exact_core_link::plan_opens_windows(plan, &["https://", "http://"])
 }
 
 /// Open the app at `url` and return when its last window has closed, with the result of the first
