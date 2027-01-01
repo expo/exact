@@ -47,6 +47,12 @@ extension ExactMacAppDelegate {
       return true
     }
     let turn = departing()!.presentation()!.opacity
+    func picture(_ width: CGFloat) -> CALayer {
+      layers("holder").first { $0.name == "exact.exit" && $0.bounds.width == width }!
+        .presentation()!
+    }
+    let slide = picture(65).affineTransform()
+    let fade = picture(61).opacity
     let returned = CACurrentMediaTime()
     press("toggle")
     until("Tooltip did not return") { find("tip") != nil }
@@ -55,6 +61,12 @@ extension ExactMacAppDelegate {
     until("missing Tooltip layer") { tip.superlayer != nil && tip.presentation() != nil }
     let first = tip.presentation()!.opacity
     guard abs(first - turn) < 0.1 else { fatalError("Tooltip jumped from \(turn) to \(first)") }
+    let resumed = layers("slide")[0].presentation()!.affineTransform()
+    let enter = layers("enter")[0]
+    let alpha = enter.presentation()!.opacity
+    guard slide.tx > 10, slide.a < 0.9, abs(slide.tx - resumed.tx) < 4,
+      abs(slide.a - resumed.a) < 0.04, abs(alpha - fade) < 0.06
+    else { fatalError("return \(slide) -> \(resumed), opacity \(fade) -> \(alpha)") }
     press("widen")
     until("Tooltip did not resize") { tip.bounds.width == 90 }
     until("return did not advance") { (tip.presentation()?.opacity ?? 0) > first + 0.06 }
@@ -70,6 +82,11 @@ extension ExactMacAppDelegate {
         "resize \(resized), steps \(String(describing: stepped)), discrete \(String(describing: discrete))"
       )
     }
+    until("delayed entrance did not advance") {
+      (enter.presentation()?.opacity ?? 0) >= fade + (1 - fade) / 2
+    }
+    let half = CACurrentMediaTime() - returned
+    guard abs(half - 0.3) < 0.12 else { fatalError("entrance halfway at \(half)") }
     until("Tooltip stayed faded") { tip.presentation()?.opacity == 1 }
     let duration = CACurrentMediaTime() - returned
     guard abs(duration - 2 * Double(1 - turn)) < 0.25 else {
@@ -122,6 +139,8 @@ extension ExactMacAppDelegate {
     run("gone", atLeast: 0.6)
     // Neither the fill nor the turn that started with prime belongs to the next update.
     press("prime")
+    // AppKit can coalesce two updates before it paints the first fill.
+    until("prime did not start the fill") { tracks("fresh").contains("exact.backgroundColor") }
     run("fresh", atLeast: 0.3, older: "exact.backgroundColor")
     press("pause")
     run("resume", atLeast: 0.3)
