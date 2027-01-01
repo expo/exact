@@ -614,20 +614,20 @@ fn an_account_update_checks_the_exports_of_its_collection() {
     };
     // Account views publish their first pixel to the store without writing a tree.
     origin.serve(missing.json());
-    let first = journey.device.start(&journey.app, &[]).unwrap();
+    let first = journey.start(&[], &[]);
     journey.refused(1, None);
     let refusal = journey.logged_pid(first, "refused the update");
     eprintln!("{refusal}");
     assert!(refusal.contains("export `heading` not found"), "{refusal}");
     journey.stop_pid(first);
     origin.serve(matching.json());
-    let second = journey.device.start(&journey.app, &[]).unwrap();
+    let second = journey.start(&[], &[]);
     journey.until("account update selected", 30, |r| {
         sequence(&r["a"]) == Some(3)
     });
     journey.stop_pid(second);
     origin.serve(Vec::new());
-    journey.device.start(&journey.app, &[]).unwrap();
+    journey.start(&[], &[]);
     journey.until("account update healthy", 60, |r| {
         sequence(&r["a"]) == Some(3) && blessed(r)
     });

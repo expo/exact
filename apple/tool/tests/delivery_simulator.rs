@@ -479,19 +479,9 @@ impl Journey {
         }
         let output = format!("--stdout={}", stdout.display());
         let errors = format!("--stderr={}", stderr.display());
-        let mut command = vec![
-            "launch",
-            &output,
-            &errors,
-            &self.device.id,
-            &self.app.identifier,
-            "--tree",
-            &name,
-        ];
-        command.extend_from_slice(args);
-        let answer = simctl(&command).unwrap();
-        let pid: i32 = answer.rsplit(':').next().unwrap().trim().parse().unwrap();
-        self.device.adopt(pid);
+        let mut arguments = vec!["--tree", &name];
+        arguments.extend_from_slice(args);
+        let pid = self.start(&[&output, &errors], &arguments);
         let tree = self.device.tree_in(&documents, &name, pid).unwrap();
         let proxy = tree["launchProxyMs"].as_f64().unwrap_or(f64::NAN);
         eprintln!(
@@ -505,6 +495,17 @@ impl Journey {
             stdout,
             stderr,
         }
+    }
+
+    fn start(&mut self, options: &[&str], arguments: &[&str]) -> i32 {
+        let mut command = vec!["launch"];
+        command.extend_from_slice(options);
+        command.extend_from_slice(&[&self.device.id, &self.app.identifier]);
+        command.extend_from_slice(arguments);
+        let answer = simctl(&command).unwrap();
+        let pid = answer.rsplit(':').next().unwrap().trim().parse().unwrap();
+        self.device.adopt(pid);
+        pid
     }
 
     /// The lines with `text` that the app sent to the system log.
