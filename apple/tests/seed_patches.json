@@ -2242,11 +2242,12 @@
     {
       "file": "Navigation.swift",
       "seeds": [
-        "lifts-stack-outside-wrapper"
+        "lifts-stack-outside-wrapper",
+        "root-paint-lifts-scroll"
       ],
       "infrastructure": false,
       "find": "      #else\n        var target = placed?.0 ?? self\n      #endif\n      if placed != nil, let own",
-      "replace": "      #else\n        var target = seeded(\"lifts-stack-outside-wrapper\") ? self : placed?.0 ?? self\n      #endif\n      if !seeded(\"lifts-stack-outside-wrapper\"), placed != nil, let own"
+      "replace": "      #else\n        var target = seeded(\"lifts-stack-outside-wrapper\") ? self : placed?.0 ?? self\n      #endif\n      if !seeded(\"lifts-stack-outside-wrapper\"), !seeded(\"root-paint-lifts-scroll\"), placed != nil,\n        let own"
     },
     {
       "file": "Navigation.swift",

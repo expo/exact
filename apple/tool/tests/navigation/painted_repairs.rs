@@ -58,9 +58,14 @@ fn painted_root_keeps_the_outlet_in_its_scroll_view() -> Result<()> {
         if development {
             assert_eq!(after["work"]["navigation-insert"].as_u64().unwrap_or(0), 0);
             let scroll = [json!({"scroll":"56"})];
-            let seed = walk(&mut device, &product, "/", &scroll, "root-paint-lifts-scroll")?;
+            let seed = walk(
+                &mut device,
+                &product,
+                "/",
+                &scroll,
+                "root-paint-lifts-scroll",
+            )?;
             assert_eq!(last(&seed)["refusal"], "");
-            eprintln!("LIFTED {}", last(&seed));
             assert_eq!(last(&seed)["hits"]["Clipped"], "Clipped");
             eprintln!("root-paint-lifts-scroll: refused, the scroll does not clip the pages");
         }
