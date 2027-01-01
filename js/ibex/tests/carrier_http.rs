@@ -143,6 +143,8 @@ function parts(url) {
     } catch (e) { return e.message; }
 }
 function spoof(url) {
+    try { fetch(url, { exactTimeout: 100 }); return "ignored timeout"; }
+    catch (e) { if (!e.message.includes("dataActor")) return e.message; }
     for (const headers of [
         { "Content-Length": "5" }, { "Transfer-Encoding": "chunked" }, { Connection: "close" },
         { "Keep-Alive": "timeout=1" }, { TE: "trailers" }, { Trailer: "Digest" },
@@ -1028,6 +1030,7 @@ async function get(name) {
     const url = "https://api.example.test/run";
     try {
         if (name === "open") { response = await fetch(url, {}, true); return "open"; }
+        if (name === "timeout") await fetch(url, {exactTimeout: 100}, true);
         if (name === "file") await fetch(url, {exactBodyTo:"app:/data/out"}, true);
         if (name === "pull") return "" + (await readBody(response)).byteLength;
         if (name === "guess") { readBody(1, true); return "done"; }
@@ -1038,6 +1041,11 @@ async function get(name) {
 export { get };"#;
     let (mut actor, start) = actor_get(Default::default(), source);
     let answer = |s: &str| Reply::Called(Ok(Value::str(s).to_bytes()));
+    let timeout = start(&mut actor, "timeout");
+    assert_eq!(
+        actor.take_replies(),
+        [(timeout, answer("Use exact:http for exactTimeout"))]
+    );
     let file = start(&mut actor, "file");
     assert_eq!(
         actor.take_replies(),
@@ -1133,4 +1141,66 @@ fn an_update_requires_the_installed_http_binding() {
     IbexAppCarrier::verify_update_load::<false, true>(bytes).unwrap_err();
     IbexAppCarrier::verify_update_load::<true, false>(bytes).unwrap();
     IbexAppCarrier::verify_update_load::<true, true>(bytes).unwrap();
+}
+
+#[test]
+fn actor_timeout_retires_the_hop_and_discards_a_late_success() {
+    struct Late(Arc<HttpCalls<()>>);
+    impl HttpTransport for Late {
+        fn resolve_ips(&self, host: &str) -> Result<Vec<IpAddr>, String> {
+            Echo.resolve_ips(host)
+        }
+        fn send_hop(
+            &self,
+            req: &HttpRequest,
+            ip: IpAddr,
+            reserve: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
+        ) -> Result<HttpResponse<Box<dyn std::io::Read>>, CarrierError> {
+            let (tx, rx) = std::sync::mpsc::channel::<()>();
+            let owner = Arc::downgrade(&self.0);
+            let _hop = HttpCalls::start(&owner, || tx, |_| {}).map_err(CarrierError::Transport)?;
+            assert!(matches!(
+                rx.recv_timeout(Duration::from_secs(3)),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+            ));
+            assert!(HttpCalls::start(&owner, || (), |_| {}).is_err());
+            Echo.send_hop(req, ip, reserve)
+        }
+    }
+    let source = r#"import { fetch } from "exact:http";
+async function get(name) {
+  try {
+    await fetch("https://api.example.test/", {exactTimeout: Number(name)});
+    return "ok";
+  } catch (e) { return e.kind || "invalid"; }
+}
+export { get };"#;
+    let (mut actor, start) = actor_get(Default::default(), source);
+    for (ms, expected) in [
+        ("0", "invalid"),
+        ("1.5", "invalid"),
+        ("3600001", "invalid"),
+        ("100", "Timeout"),
+        ("3600000", "ok"),
+    ] {
+        let ticket = start(&mut actor, ms);
+        if expected != "invalid" {
+            let owner = Arc::new(HttpCalls::default());
+            owner.issue(0, ());
+            let transport: Arc<dyn HttpTransport> = if expected == "ok" {
+                Arc::new(Echo)
+            } else {
+                Arc::new(Late(owner.clone()))
+            };
+            actor
+                .take_fetch()
+                .unwrap()
+                .dispatch(transport, owner, |reply| actor.complete_fetch(reply));
+        }
+        assert_eq!(
+            actor.take_replies(),
+            [(ticket, Reply::Called(Ok(Value::str(expected).to_bytes())))]
+        );
+        assert!(actor.take_fetch().is_none());
+    }
 }

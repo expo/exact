@@ -198,8 +198,13 @@ impl CapSecResolver {
                     };
                     if let Some(options) = args.get(1).copied().filter(|v| v.is_object()) {
                         let url = url.into_owned();
-                        let (method, headers, body, to) =
+                        let (method, headers, body, to, timeout) =
                             http_options(vm, options, binding.files, binding.replies)?;
+                        if timeout.is_some() {
+                            return Err(
+                                vm.make_type_error("Use exactTimeout in a dataActor source")
+                            );
+                        }
                         let limit = http_headroom(vm);
                         let began = Instant::now();
                         let answer = binding
@@ -400,7 +405,13 @@ pub(crate) fn js_str(vm: &Vm, val: JsValue) -> Option<Cow<'_, str>> {
     Some(borrow_vm_str(vm, ptr))
 }
 
-type HttpOptions = (String, Vec<(String, String)>, RequestBody, Option<Download>);
+type HttpOptions = (
+    String,
+    Vec<(String, String)>,
+    RequestBody,
+    Option<Download>,
+    Option<u64>,
+);
 
 pub(crate) fn http_headroom(vm: &Vm) -> usize {
     vm.heap
@@ -491,6 +502,19 @@ pub(crate) fn http_options(
         let atom = vm.roots.atoms.intern(name);
         get_prop_result(vm, vm.root_at(options.index()), atom, None)
     };
+    let timeout = field(vm, "exactTimeout")?;
+    let timeout = if timeout.is_undefined() {
+        None
+    } else if let Some(ms) = timeout
+        .as_f64()
+        .filter(|n| n.fract() == 0. && (1.0..=3_600_000.).contains(n))
+    {
+        Some(ms as u64)
+    } else {
+        return Err(vm.make_type_error(
+            "exactTimeout must be a whole number of milliseconds from 1 through 3600000",
+        ));
+    };
     let method = field(vm, "method")?;
     let method = if method.is_undefined() {
         "GET".to_owned()
@@ -522,7 +546,7 @@ pub(crate) fn http_options(
     };
     let headers = field(vm, "headers")?;
     if headers.is_undefined() {
-        return Ok((method, Vec::new(), body, to));
+        return Ok((method, Vec::new(), body, to, timeout));
     }
     if !headers.is_object() {
         return Err(vm.make_type_error("fetch: headers must be an object"));
@@ -550,7 +574,7 @@ pub(crate) fn http_options(
         remaining = left;
         pairs.push((name.into_owned(), value.into_owned()));
     }
-    Ok((method, pairs, body, to))
+    Ok((method, pairs, body, to, timeout))
 }
 
 #[test]

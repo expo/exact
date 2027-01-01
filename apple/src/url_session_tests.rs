@@ -256,6 +256,8 @@ fn swift_sender_honors_the_selected_address_and_heap_limit() {
     let owner = Arc::new(HttpCalls::default());
     owner.issue(0, ());
     let (sender, home) = load_sender(&owner);
+    #[cfg(feature = "data-actor")]
+    crate::mac_calls::actor_tests::deadlines(&sender, accept, read_head);
     #[cfg(all(not(feature = "data-actor"), not(exact_core_product)))]
     cancellation_stops_a_hop_before_the_reply(&sender);
     each_hop_reaches_the_address_the_carrier_selected(&sender);

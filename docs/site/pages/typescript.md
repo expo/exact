@@ -310,7 +310,7 @@ export const grants = "net.fetch https://api.example.test"
 let refresh: Promise<number> | undefined
 
 async function rotate() {
-  const reply = await fetch("https://api.example.test/session", {method: "POST"})
+  const reply = await fetch("https://api.example.test/session", {method: "POST", exactTimeout: 5000})
   return reply.status
 }
 
@@ -325,6 +325,8 @@ Together, the sources of an actor can have eight requests out. A ninth `fetch` t
 To read a reply in parts, use [`exact:fetch`](#read-a-reply-as-it-arrives). `exact:http` keeps each reply body in memory as a whole, unless it [saves the body to an app file](#save-a-reply-to-an-app-file). A body that does not fit beside the others is rejected with a `RangeError`, so load large files one after another.
 
 With `exact:http`, use `await fetch(url, {})` for a GET. The options also accept string headers and a text or binary body. The reply contains `status`, lowercase `headers` and the complete `body` as an `ArrayBuffer`.
+
+In a native actor, `exactTimeout` gives one `exact:http` request a deadline in whole milliseconds from 1 through 3600000. The five seconds in the example include redirects and reading the reply. When time runs out, the host cancels the request and the promise rejects with `kind` set to `"Timeout"`. Omit this option outside the actor and when reading in parts with `exact:fetch`.
 
 The client can answer other calls while it waits. Resetting navigation, closing the session or replacing the code cancels its requests. Losing one caller leaves a shared refresh running. A cancelled write may already have reached the server.
 

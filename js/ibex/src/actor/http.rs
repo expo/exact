@@ -23,6 +23,7 @@ use std::sync::{
     mpsc::{sync_channel, SyncSender},
     Arc, Mutex,
 };
+use std::time::{Duration, Instant};
 
 /// The requests that one actor can have out.
 const LIMIT: usize = 8;
@@ -37,6 +38,7 @@ type SendRequest =
 
 enum Event {
     Complete(ResultBytes),
+    Timeout,
     Head(HttpResponse, SyncSender<u64>, Owner),
     Chunk(u64, Result<Vec<u8>, CarrierError>),
 }
@@ -63,6 +65,42 @@ impl Fetch {
             post(FetchReply(self.0.clone(), self.1, event))
         });
     }
+}
+
+// One owner covers the entire redirect chain. Only this receiver can post a
+// completion, even if the last hop races cancellation or ignores it.
+fn timed_fetch(
+    deadline: Instant,
+    owner: Option<Owner>,
+    post: &mut dyn FnMut(Event),
+    fetch: impl FnOnce() -> ResultBytes + Send,
+) {
+    if Instant::now() >= deadline {
+        return post(Event::Timeout);
+    }
+    let (tx, rx) = sync_channel(1);
+    std::thread::scope(|scope| {
+        let worker = std::thread::Builder::new()
+            .name("exact.actor.deadline".into())
+            .spawn_scoped(scope, move || {
+                let result = fetch();
+                let _ = tx.send((Instant::now(), result));
+            });
+        if let Err(error) = worker {
+            return post(Event::Complete(Err(CarrierError::Transport(
+                error.to_string(),
+            ))));
+        }
+        match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok((finished, reply)) if finished < deadline => post(Event::Complete(reply)),
+            _ => {
+                if let Some(owner) = owner {
+                    owner.retain(|_| false);
+                }
+                post(Event::Timeout);
+            }
+        }
+    });
 }
 
 fn serve(mut response: AdmittedResponse<'_>, owner: Owner, post: &mut dyn FnMut(Event)) {
@@ -151,6 +189,13 @@ impl Exchanges {
 
     fn settle(&mut self, vm: &mut Vm, number: usize, event: Event) {
         let result = match event {
+            Event::Timeout => {
+                self.out.remove(&number);
+                vm.alloc_str("Timeout")
+                    .map_err(|_| vm.make_range_error("out of memory"))
+                    .and_then(|kind| wrap_frozen_binding(vm, &[("kind", Value::from_string(kind))]))
+                    .and_then(Err)
+            }
             Event::Complete(reply) => {
                 self.out.remove(&number);
                 match reply.and_then(|(response, written)| Ok((fitting(vm, response)?, written))) {
@@ -296,8 +341,12 @@ impl CapabilityResolver for Resolver {
                         replies
                     };
                     // Getters may themselves call fetch. Read all fields before claiming a number.
-                    let (method, headers, body, to) =
+                    let (method, headers, body, to, timeout) =
                         http_options(vm, *options, Ok(upload::read), replies)?;
+                    if stream && timeout.is_some() {
+                        return Err(vm.make_type_error("Use exact:http for exactTimeout"));
+                    }
+                    let deadline = timeout.map(|ms| Instant::now() + Duration::from_millis(ms));
                     let mut exchanges = exchanges.lock().unwrap();
                     let Some(roots) = exchanges.roots else {
                         return Err(vm.make_type_error("Call fetch inside the actor source"));
@@ -323,9 +372,11 @@ impl CapabilityResolver for Resolver {
                     let send: SendRequest = Box::new(move |transport, owner, post| {
                         let http = ExactHttpCarrier::new(session, transport);
                         if !stream {
-                            return post(Event::Complete(
-                                http.fetch_to(&package, &url, &method, headers, body, limit, to),
-                            ));
+                            let fetch = move || http.fetch_to(&package, &url, &method, headers, body, limit, to);
+                            return match deadline {
+                                Some(deadline) => timed_fetch(deadline, owner, post, fetch),
+                                None => post(Event::Complete(fetch())),
+                            };
                         }
                         let Some(owner) = owner else {
                             let why = "Run exact:fetch in a Linux app or a standalone Apple development app";
