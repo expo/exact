@@ -403,8 +403,10 @@ impl<const SELECT: u32> Sites<SELECT> {
             // A plain radio row need not link the presentation reader. The
             // development host still needs its requirement at the point of fallback.
             #[cfg(exact_preview_clock)]
-            let edges = if row.properties.string(StringProperty::SemanticTag)
-                == Some("segmented-control")
+            let edges = if row
+                .properties
+                .string(StringProperty::SemanticTag)
+                .is_some_and(|tag| tag == "segmented-control")
             {
                 edges | (1 << 16)
             } else {
