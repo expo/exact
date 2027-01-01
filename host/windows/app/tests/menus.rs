@@ -972,7 +972,8 @@ fn checked_command_keeps_its_symbol_and_name() {
     let mut display = open(&PAGE.replace(
         r#"button "Pin" press=pin aria-checked=low"#,
         r#"button press=pin aria-checked=low:
-          image "symbol:add" alt="" aria-hidden=true
+          row:
+            image "symbol:add" alt="" aria-hidden=true
           text "Pin""#,
     ));
     let menu = press_open(&mut display);

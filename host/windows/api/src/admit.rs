@@ -555,7 +555,14 @@ impl Report<'_> {
                     }
                 }
                 Some(PropId::Decorations | PropId::DecorationStyles) => (),
-                Some(PropId::ButtonStyle) if on == NodeType::Control && exact_core_plan::binding_closed_values(self.plan, b, |v| exact_schema::button_style(v.as_str()?).map(|_| ())).is_some() => (),
+                Some(PropId::ButtonStyle)
+                    if on == NodeType::Control
+                        && exact_core_plan::binding_closed_values(self.plan, b, |v| {
+                            exact_schema::button_style(v.as_str()?).map(|_| ())
+                        }).is_some() =>
+                {
+                    self.controls = true;
+                }
                 Some(PropId::Refreshing) if cfg!(feature = "pull-refresh") => (),
                 Some(prop) if PROPS.contains(&prop) => (),
                 // A slider marks its suggestions. A text field cannot offer any.

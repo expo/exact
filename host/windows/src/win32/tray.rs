@@ -49,7 +49,42 @@ pub(crate) struct Slot {
 #[derive(Default)]
 pub(super) struct Painter {
     look: u32,
-    shown: Vec<(Status, Option<Face>)>,
+    shown: Vec<Published>,
+}
+
+type Published = (Status, Option<Face>, crate::popover::Icons);
+
+fn published(status: &Status, face: Option<Face>, rows: crate::popover::Icons) -> Published {
+    (status.clone(), face, rows)
+}
+
+#[test]
+fn a_changed_menu_symbol_refreshes_the_tray() {
+    let button = Row {
+        node: 1,
+        generation: 1,
+        name: "Tools".into(),
+        enabled: true,
+        checked: false,
+    };
+    let status = Status {
+        menu: vec![Some(Row {
+            node: 2,
+            ..button.clone()
+        })],
+        button,
+        tip: String::new(),
+        acts: false,
+    };
+    let shown = |pixel| {
+        let picture = Picture {
+            width: 1,
+            height: 1,
+            pixels: vec![pixel],
+        };
+        published(&status, None, [(2, picture)].into())
+    };
+    assert_ne!(shown(0), shown(0xffffffff));
 }
 
 impl Painter {
@@ -57,13 +92,19 @@ impl Painter {
         let look = slot.look.load(Ordering::Acquire);
         let (side, light) = (look & !LIGHT, look & LIGHT != 0);
         let ink = if light { 0x0000_00ff } else { 0xffff_ffff };
-        let face = |s: &Status| (s.clone(), host.status_face(s, side, ink, !light));
+        let face = |s: &Status| {
+            published(
+                s,
+                host.status_face(s, side, ink, !light),
+                crate::popover::icons(host, &s.menu),
+            )
+        };
         let shown: Vec<_> = host.statuses().iter().map(face).collect();
         if self.look == look && self.shown == shown {
             return;
         }
-        let icon = |(status, face): &(Status, Option<Face>)| Icon {
-            rows: crate::popover::icons(host, &status.menu),
+        let icon = |(status, face, rows): &Published| Icon {
+            rows: rows.clone(),
             status: status.clone(),
             image: face.as_ref().and_then(|face| match face {
                 Face::Drawn(picture) => Some(resource(picture, side)),

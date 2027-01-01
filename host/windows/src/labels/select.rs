@@ -32,6 +32,8 @@ impl Paragraph {
 #[derive(Default)]
 pub(super) struct Selection {
     page: Vec<Paragraph>,
+    covers: Vec<(usize, Rect)>,
+    pub(super) contrast: Option<display::paint::Contrast>,
     active: Option<((u32, u32), Vec<u16>)>,
     start: u32,
     end: u32,
@@ -39,7 +41,15 @@ pub(super) struct Selection {
 }
 
 impl Selection {
-    pub(super) fn begin(&mut self) {
+    pub(super) fn cover(&mut self, seen: Rect) {
+        if !self.page.is_empty() && !seen.is_empty() {
+            self.covers.push((self.page.len(), seen));
+        }
+    }
+
+    pub(super) fn begin(&mut self, palette: Palette) {
+        self.contrast = palette.contrast();
+        self.covers.clear();
         if self.current().is_none() {
             self.active = None;
             self.dragging = false;
@@ -71,7 +81,17 @@ impl Selection {
             Input::MouseDown(x, y, _) => {
                 let old = self.active.take();
                 self.dragging = false;
-                if let Some(p) = self.page.iter().rev().find(|p| p.area.contains(x, y)) {
+                let first = self
+                    .covers
+                    .iter()
+                    .rev()
+                    .find(|(_, area)| area.contains(x, y))
+                    .map_or(0, |&(at, _)| at);
+                if let Some(p) = self.page[first..]
+                    .iter()
+                    .rev()
+                    .find(|p| p.area.contains(x, y))
+                {
                     self.start = p.hit(x, y, grid)?;
                     self.end = self.start;
                     self.active = Some((p.node, p.text.clone()));

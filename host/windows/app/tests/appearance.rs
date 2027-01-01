@@ -377,6 +377,8 @@ fn selectable_label_copies_the_dragged_clusters_only() {
 "#,
         144,
     );
+    display.host.set_contrast(Some(SYSTEM));
+    show(&mut display);
     let writes = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let output = writes.clone();
     display
@@ -386,6 +388,9 @@ fn selectable_label_copies_the_dragged_clusters_only() {
     for y in [12, 60] {
         send(&mut display, Input::MouseDown(1, y, keys));
         send(&mut display, Input::MouseUp(190, y, keys));
+        if y == 12 {
+            assert!(count(&display, "yes", SYSTEM.highlight >> 8) > 0);
+        }
         send(&mut display, Input::Cancel);
         send(
             &mut display,
@@ -424,6 +429,51 @@ fn desktop_styles_draw_distinct_button_faces() {
     assert!(![0x0000ff, 0xff0000].contains(&sample("edge")));
     display.host.set_contrast(Some(SYSTEM));
     show(&mut display);
-    assert!(count(&display, "fill", SYSTEM.highlight >> 8) > 0);
+    for name in ["plain", "fill"] {
+        assert!(count(&display, name, SYSTEM.button >> 8) > 0, "{name}");
+        assert!(count(&display, name, SYSTEM.button_text >> 8) > 0, "{name}");
+    }
     assert!(count(&display, "edge", SYSTEM.button >> 8) > 0);
+}
+
+#[cfg(windows)]
+#[test]
+fn covered_labels_do_not_copy() {
+    for overlay in [
+        r#"button "Cover" position="absolute" top=0 left=0 width=200 height=32"#,
+        r#"column background-color="red" position="absolute" top=0 left=0 width=200 height=32"#,
+        r#"button "Open" commandfor="info" command="show-modal" testId="open"
+      dialog id="info" aria-label="Info":
+        text "Info""#,
+    ] {
+        let mut display = painted(
+            &format!(
+                r#"component App:
+  view:
+    column:
+      text "Hidden" width=200 height=32 user-select="text"
+      {overlay}
+"#
+            ),
+            96,
+        );
+        if display.host.find("open").is_some() {
+            click(&mut display, "open");
+        }
+        display.host.on_copy(|_| panic!("copied covered text"));
+        let keys = Held::default();
+        send(&mut display, Input::MouseDown(1, 12, keys));
+        send(&mut display, Input::MouseUp(190, 12, keys));
+        send(
+            &mut display,
+            Input::Stroke(
+                "c",
+                Held {
+                    control: true,
+                    ..keys
+                },
+                false,
+            ),
+        );
+    }
 }

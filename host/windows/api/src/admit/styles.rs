@@ -13,7 +13,6 @@ pub(super) const ANY: &[StyleId] = {
     use StyleId::*;
     &[
         Mode,
-        Appearance,
         CaretColor,
         UserSelect,
         TouchCallout,
@@ -153,6 +152,7 @@ pub(super) const ONLY: &[(&[NodeType], &[StyleId])] = {
                 StyleId::ScrollbarWidth,
             ],
         ),
+        (&[Pressable, Control, TextInput], &[StyleId::Appearance]),
         (&[TextInput], &[StyleId::PlaceholderColor]),
         (&[Image], &[StyleId::ObjectFit, StyleId::TintColor]),
         (
@@ -256,6 +256,17 @@ impl Report<'_> {
         b: &BindingsRow,
         site: AdmissionSite,
     ) {
+        if style == StyleId::Appearance && b.direct_text(self.plan) == Some("none") {
+            return;
+        }
+        if style == StyleId::UserSelect
+            && !(on == NodeType::Text && matches!(b.direct_text(self.plan), Some("text" | "none")))
+        {
+            return self.refuse(
+                "On Windows, put `user-select` on a text element and use the literal `text` or `none`.".into(),
+                Some(site),
+            );
+        }
         if style == StyleId::Cursor {
             let blocked = matches!(on, NodeType::TextInput | NodeType::WebView)
                 || matches!(site, AdmissionSite::NodeBinding(id, _) if self.unheard(on, &self.plan.node(id)).is_some());

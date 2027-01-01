@@ -405,10 +405,10 @@ impl Labels {
 
     /// Start a frame. Forget the pixels of what neither of the last two frames drew, and
     /// its layouts too once there are many.
-    pub(super) fn begin(&mut self, grid: Grid) {
+    pub(super) fn begin(&mut self, grid: Grid, _palette: Palette) {
         #[cfg(all(feature = "pointers", feature = "copy-text"))]
         if let Some(s) = &mut self.selection {
-            s.begin();
+            s.begin(_palette);
         }
         self.grid = grid;
         self.frame += 1;
@@ -754,7 +754,8 @@ impl Labels {
                     u32::from_be_bytes([r, g, b, 255])
                 };
                 let mut hits = vec![Default::default(); 4];
-                let ground = system(COLOR_HIGHLIGHT);
+                let contrast = self.selection.as_ref().and_then(|s| s.contrast);
+                let ground = contrast.map_or_else(|| system(COLOR_HIGHLIGHT), |c| c.highlight);
                 for hit in boxes(&layout, range, &mut hits)? {
                     let area = Rect::snap(
                         origin.0 + hit.left * sx,
@@ -764,7 +765,9 @@ impl Labels {
                     );
                     fill_inline::<true>(frame, batch, self, area, clip, ground);
                 }
-                inks.push((range, system(COLOR_HIGHLIGHTTEXT)));
+                let ink =
+                    contrast.map_or_else(|| system(COLOR_HIGHLIGHTTEXT), |c| c.highlight_text);
+                inks.push((range, ink));
             }
         }
         #[cfg(feature = "forms")]
@@ -1263,6 +1266,13 @@ impl Native for Labels {
         frame.border(rect, radii, outer, [ink; 4], clip);
         let (rect, radii) = inner(rect, radii, outer);
         frame.border(rect, radii, width(1.), [ink ^ 0xffffff00; 4], clip);
+    }
+
+    #[cfg(all(feature = "pointers", feature = "copy-text"))]
+    fn cover_selection(&mut self, seen: Rect) {
+        if let Some(s) = &mut self.selection {
+            s.cover(seen);
+        }
     }
 
     fn grid(&self) -> Grid {

@@ -450,6 +450,8 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
             (x as f32, y as f32)
         } else {
             // An open dialog takes input, dims the frame and centres its box.
+            #[cfg(windows)]
+            native.cover_selection(surface);
             out.controls.clear();
             #[cfg(feature = "toggles")]
             out.labels.clear();

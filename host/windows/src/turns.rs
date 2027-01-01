@@ -704,7 +704,7 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                 ..
             }) => {
                 commands.clear();
-                labels.begin(Grid::new(host.size(), dest));
+                labels.begin(Grid::new(host.size(), dest), host.palette());
                 #[cfg(feature = "dialog-blur")]
                 {
                     labels.blur = blur;

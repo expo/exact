@@ -274,9 +274,17 @@ impl<
             };
             artwork.artist.borrow_mut().draw(&art).map(Face::Drawn)
         };
-        let children = &self.snapshot.item(row.node)?.children;
-        children.iter().find_map(|id| {
-            if let Some(rows) = artwork.drawings.vectors.get(id) {
+        let mut pending = self.snapshot.item(row.node)?.children.to_vec();
+        pending.reverse();
+        let mut descendants = std::iter::from_fn(|| {
+            let id = pending.pop()?;
+            if let Some(item) = self.snapshot.item(id) {
+                pending.extend(item.children.iter().rev().copied());
+            }
+            Some(id)
+        });
+        descendants.find_map(|id| {
+            if let Some(rows) = artwork.drawings.vectors.get(&id) {
                 let palette = crate::paint::Palette {
                     dark,
                     ..Default::default()
@@ -285,7 +293,7 @@ impl<
                 let site = rows[0].0.site;
                 return draw(Subject::Vector { site, parts });
             }
-            let source = self.companion.nodes.get(id)?.image_source.as_deref()?;
+            let source = self.companion.nodes.get(&id)?.image_source.as_deref()?;
             match source.strip_prefix("symbol:") {
                 Some(name) => draw(Subject::Symbol(name)),
                 None => {

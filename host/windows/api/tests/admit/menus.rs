@@ -396,3 +396,37 @@ fn desktop_styles_and_a_checked_symbol_row() {
 "#;
     assert_eq!(refused(&plan(source)), "");
 }
+#[test]
+fn styled_buttons_use_the_system_palette() {
+    let button = view(r#"button "Pin" buttonStyle="plain""#);
+    assert_eq!(admit(&button, &App::default()).unwrap(), Runner::Standard);
+}
+
+#[test]
+fn selection_requires_a_literal_on_text() {
+    assert!(refused(&view(r#"column user-select="text""#)).contains("user-select"));
+    let computed = plan(
+        r#"component App:
+  state active = true
+  view:
+    text "Note" user-select=(active ? "text" : "none")
+"#,
+    );
+    assert!(refused(&computed).contains("user-select"));
+}
+
+#[test]
+fn a_grading_button_keeps_its_two_captions() {
+    let p = plan(
+        r#"component App:
+  state next = "4 days"
+  action grade:
+    next = "9 days"
+  view:
+    button press=grade buttonStyle="bordered-prominent" flex-direction="column":
+      text "Good"
+      text next
+"#,
+    );
+    assert_eq!(refused(&p), "");
+}
