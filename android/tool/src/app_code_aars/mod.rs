@@ -3,7 +3,7 @@
 //! Merges AAR `AndroidManifest.xml`, `res/`, `assets/`, `META-INF/services/`, `jni/<abi>/*.so`,
 //! and R8 keep rules; deduplicates classes across Exact's Android modules, `kotlin-stdlib`, and
 //! app Kotlin dependencies (higher Maven version wins); and writes `assets/ExactKotlinAars.json`
-//! for fail-closed verification in `verify-hybrid`.
+//! for APK and Play verification.
 
 use crate::hybrid_verify::{
     assets::is_host_asset, component_tree, manifest::library_background_tree,
@@ -36,8 +36,7 @@ enum ServiceOrder {
     ModuleFirst,
 }
 
-/// Signed-in-APK verification receipt for Kotlin AAR contributions.
-/// Only accepted by `verify-hybrid` when compiled `app.kt` code is present (P9).
+/// Only apps with compiled `app.kt` code may carry this receipt (P9).
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct KotlinAarsReceipt {
@@ -467,6 +466,12 @@ fn merge_assets(
     Ok(())
 }
 
+fn service_lines(text: &str) -> impl Iterator<Item = &str> {
+    text.lines()
+        .map(|line| line.split_once('#').map_or(line, |(name, _)| name).trim())
+        .filter(|line| !line.is_empty())
+}
+
 fn merge_services(
     artifacts: &[DepArtifact],
     nv_src: &Path,
@@ -495,11 +500,7 @@ fn merge_services(
                 continue;
             }
             let text = fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
-            for raw_line in text.lines() {
-                let line = raw_line.split('#').next().unwrap_or("").trim();
-                if line.is_empty() {
-                    continue;
-                }
+            for line in service_lines(&text) {
                 if looks_like_class_name(line) {
                     merged
                         .entry(service.to_owned())
@@ -514,10 +515,9 @@ fn merge_services(
     }
     let svc_dir = out_dir.join("META-INF/services");
     fs::create_dir_all(&svc_dir).map_err(|e| format!("{}: {e}", svc_dir.display()))?;
-    for (service, impls) in merged {
-        let list: Vec<String> = impls.into_iter().collect();
+    for (service, mut additions) in merged {
         keep_rules.push_str(&format!("-keep class {service} {{ *; }}\n"));
-        for imp in &list {
+        for imp in &additions {
             keep_rules.push_str(&format!("-keep class {imp} {{ *; }}\n"));
         }
         let dest = svc_dir.join(&service);
@@ -528,16 +528,22 @@ fn merge_services(
         if nv_existing.is_file() {
             let prev = fs::read_to_string(&nv_existing)
                 .map_err(|e| format!("{}: {e}", nv_existing.display()))?;
-            written.extend(prev.lines().map(String::from));
+            let mut seen = BTreeSet::new();
+            for name in service_lines(&prev) {
+                if seen.insert(name) {
+                    additions.remove(name);
+                    written.push(name.to_owned());
+                }
+            }
         }
-        let mut additions = list;
-        additions.retain(|provider| !written.contains(provider));
         written.extend(additions.iter().cloned());
         fs::write(&dest, format!("{}\n", written.join("\n")))
             .map_err(|e| format!("{}: {e}", dest.display()))?;
         if !additions.is_empty() {
             receipt.service_order = Some(ServiceOrder::ModuleFirst);
-            receipt.services.insert(service, additions);
+            receipt
+                .services
+                .insert(service, additions.into_iter().collect());
         }
     }
     Ok(())

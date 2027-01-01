@@ -963,7 +963,7 @@ fn play_checks_kotlin_services_alongside_the_module_marker() {
     fs::write(&descriptor, "sdk.Provider\n").unwrap();
     fs::write(
         dir.join(RECEIPT_ASSET),
-        br#"{"services":{"sdk.Probe":["sdk.Provider"]}}"#,
+        br#"{"service_order":"module-first","services":{"sdk.Probe":["sdk.Provider"]}}"#,
     )
     .unwrap();
     let mut dex = std::collections::HashSet::from(["sdk.Probe".into(), "sdk.Provider".into()]);
@@ -973,6 +973,14 @@ fn play_checks_kotlin_services_alongside_the_module_marker() {
     assert!(check(&dex).is_err());
     dex.insert("ExactAppEntry".into());
     check(&dex).unwrap();
+    let missing_order = br#"{"services":{"sdk.Probe":["sdk.Provider"]}}"#;
+    fs::write(dir.join(RECEIPT_ASSET), missing_order).unwrap();
+    for result in [check(&dex), parse_receipt(Some(missing_order), None, &dex)] {
+        assert!(result
+            .unwrap_err()
+            .contains("Rebuild the APK with this version"));
+    }
+
     let modules = EMPTY_MODULES;
     fs::write(dir.join("assets/ExactModules.json"), modules).unwrap();
     let services = BTreeMap::from([(
@@ -981,10 +989,18 @@ fn play_checks_kotlin_services_alongside_the_module_marker() {
     )]);
     let marker = crate::native_views::release_class(modules, None, None, None, &services, None);
     dex.extend(["sdk.Zed".into(), "sdk.First".into()]);
-    fs::write(&descriptor, "sdk.Zed\nsdk.First\n").unwrap();
+    fs::write(
+        &descriptor,
+        "# module\n sdk.Zed # first\n\nsdk.First\nsdk.Zed\n",
+    )
+    .unwrap();
     let deps = dir.join("deps");
     fs::create_dir(&deps).unwrap();
-    fs::write(deps.join("sdk.Probe"), "sdk.First\nsdk.Provider\n").unwrap();
+    fs::write(
+        deps.join("sdk.Probe"),
+        "sdk.First\n# library\n\nsdk.Provider # new\n",
+    )
+    .unwrap();
     let mut dep = mk_dep("g:a:1", dir);
     dep.services_dir = Some(deps.display().to_string());
     let mut receipt = KotlinAarsReceipt::default();
@@ -1007,42 +1023,4 @@ fn play_checks_kotlin_services_alongside_the_module_marker() {
     dex.insert("sdk.Provider".into());
     fs::write(&descriptor, "sdk.Other\n").unwrap();
     assert!(check(&dex).is_err());
-}
-
-#[test]
-fn apk_accepts_sorted_providers_only_for_legacy_kotlin_receipts() {
-    let modules = EMPTY_MODULES;
-    let mut services = BTreeMap::from([("sdk.Probe".into(), vec!["sdk.Zed".into()])]);
-    let marker = crate::native_views::release_class(modules, None, None, None, &services, None);
-    let dex = std::collections::HashSet::from([
-        "ExactAppEntry".into(),
-        "sdk.Probe".into(),
-        "sdk.First".into(),
-        "sdk.Zed".into(),
-        format!("exact.android.app.{marker}"),
-    ]);
-    services
-        .get_mut("sdk.Probe")
-        .unwrap()
-        .insert(0, "sdk.First".into());
-    let verify = |services: &crate::native_views::Services, receipt: &[u8]| {
-        let parsed = parse_receipt(Some(receipt), None, &dex).unwrap();
-        verify_components_and_services(
-            &dex,
-            Some(modules),
-            None,
-            None,
-            None,
-            services,
-            None,
-            parsed.as_ref(),
-        )
-    };
-    verify(&services, br#"{"services":{"sdk.Probe":["sdk.First"]}}"#).unwrap();
-    let current = br#"{"service_order":"module-first","services":{"sdk.Probe":["sdk.First"]}}"#;
-    assert!(verify(&services, current)
-        .unwrap_err()
-        .contains("sdk.Probe"));
-    services.get_mut("sdk.Probe").unwrap().reverse();
-    verify(&services, current).unwrap();
 }

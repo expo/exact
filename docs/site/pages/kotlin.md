@@ -379,7 +379,7 @@ python3 -B toolchain/mobile_worker.py android /path/to/sync \
 
 To try the example ID locally, add `--rehearsal`. You cannot submit a rehearsal to Google Play.
 
-The Play bundle also carries library assets, arm64 JNI libraries and service descriptors. For example, set `code.kotlin.dependencies` to this list in `app.json` and run the rehearsal above after `exact check android` updates the lock file.
+The Play bundle also carries library assets, JNI libraries and service descriptors. For example, set `code.kotlin.dependencies` to this list in `app.json` and run the rehearsal above after `exact check android` updates the lock file.
 
 ```json
 [
@@ -390,6 +390,8 @@ The Play bundle also carries library assets, arm64 JNI libraries and service des
 ```
 
 In `base.zip`, look for `assets/org/threeten/bp/TZDB.dat`, `lib/arm64-v8a/libpl_droidsonroids_gif.so` and `root/META-INF/services/org.slf4j.spi.SLF4JServiceProvider`. Two libraries can supply the same asset or native library only if the bytes match. A service provider registered by both a module and a Kotlin dependency appears once.
+
+Play builds accept JNI libraries from Kotlin dependencies only for `arm64-v8a`. If a dependency ships native code, keep the default `host.android.abis` value of `["arm64-v8a"]`.
 
 Within one AAR, keep all providers for a service in one descriptor. If `classes.jar` and a JAR under `libs/` both declare the same service, only the last descriptor extracted survives.
 

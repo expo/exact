@@ -271,9 +271,23 @@ class AndroidLibraries:
             self.preview_module(root, meta, mixed)
             with self.assertRaisesRegex(ValueError, "unexpected providers"):
                 self.preview_module(root, meta, mixed | {service: b"sdk.Provider\nsdk.First\n"})
-            with self.assertRaisesRegex(ValueError, "invalid service order"):
-                unknown = json.dumps(receipt | {"service_order": "unknown"})
-                self.preview_module(root, meta, mixed | {release.KOTLIN: unknown})
+            for order in [{}, {"service_order": "unknown"}]:
+                changed = {k: v for k, v in receipt.items() if k != "service_order"} | order
+                with self.subTest(order=order), self.assertRaisesRegex(ValueError, "invalid service order"):
+                    self.preview_module(root, meta, mixed | {release.KOTLIN: json.dumps(changed)})
+            for byte in [True, 1.0, -1, 256]:
+                changed = receipt | {"module_components": [byte] * 32}
+                with self.subTest(byte=byte), self.assertRaisesRegex(ValueError, "invalid module component digest"):
+                    self.preview_module(root, meta, mixed | {release.KOTLIN: json.dumps(changed)})
+            for name in ["assets/app.plan", "assets/App.PLAN", "assets/app_assets/icon.png",
+                         "assets/widgets/today.plan", "assets/game.shaders", "assets/map/Style.json"]:
+                data = entries.get(name, b"style")
+                changed = receipt | {"assets": receipt["assets"] | {name: release.digest(data)}}
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, "ExactKotlinAars"):
+                    self.preview_module(root, meta, mixed | {name: data, release.KOTLIN: json.dumps(changed)})
+            for change in [{"assets": {asset: 123}}, {"natives": {"librender.so": 123}}, {"components": 123}]:
+                with self.subTest(change=change), self.assertRaisesRegex(ValueError, "ExactKotlinAars"):
+                    self.preview_module(root, meta, mixed | {release.KOTLIN: json.dumps(receipt | change)})
             for change in [{"assets/ExactModules.json": b"other"}, {service: b"sdk.Provider\n"},
                            {"assets/ExactKeep.json": b'["digest",[],[]]'}]:
                 with self.assertRaisesRegex(ValueError, "provider DEX"):

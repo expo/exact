@@ -417,6 +417,10 @@ def android_debug_files(root, libraries, files):
 
 
 KOTLIN = "assets/ExactKotlinAars.json"
+HOST_ASSETS = {"app.plan", "app.plan.admission.json", "vectors.bin", "app.ibc", "launch.exls", "font-stacks.json",
+               "event-streams", "app.collection", "world.name", "exact-origin.txt", "exactresources.json",
+               "exactmodules.json", "exactkeep.json", "exactkotlinaars.json", "exactnotices.txt", "delivery.json",
+               "delivery-assets.json", "app_assets"}
 
 
 def dex_classes(data):
@@ -452,7 +456,7 @@ def check_module_marker(z, names, classes, services, components):
     markers = {c for c in classes if c.startswith((b"Lexact/android/app/ExactModuleRelease_",
                                                    b"Lexact/android/app/ExactConsumerRelease_"))}
     if "assets/ExactModules.json" not in names:
-        check(not (markers or services or components), "unexpected Android module providers")
+        check(not markers and not services and components is None, "unexpected Android module providers")
         return
     h = hashlib.sha256(z.read("assets/ExactModules.json") + b"\0")
     if "assets/ExactResources.json" in names:
@@ -460,7 +464,8 @@ def check_module_marker(z, names, classes, services, components):
     if "assets/ExactNotices.txt" in names:
         h.update(b"\0" + hashlib.sha256(z.read("assets/ExactNotices.txt")).digest())
     if components is not None:
-        check(isinstance(components, list) and len(components) == 32, "invalid module component digest")
+        check(isinstance(components, list) and len(components) == 32
+              and all(type(b) is int and 0 <= b <= 255 for b in components), "invalid module component digest")
         h.update(b"\0components\0" + bytes(components))
     if services:
         h.update(b"\0services\0" + json.dumps(services, sort_keys=True, ensure_ascii=False,
@@ -486,21 +491,26 @@ def archive_libraries(base, names):
             files.update(dict(*receipt[3:]))
         if KOTLIN in names:
             kotlin = json.loads(z.read(KOTLIN))
-            if isinstance(kotlin, dict) and "service_order" in kotlin:
-                check(kotlin.pop("service_order") == "module-first" and kotlin.get("services"),
-                      f"invalid service order in {KOTLIN}")
             check(isinstance(kotlin, dict) and any(kotlin.values()) and kotlin.keys() <= {
-                "resources", "components", "module_components", "assets", "natives", "services",
+                "resources", "components", "module_components", "assets", "natives", "services", "service_order",
                 "author_cleartext", "custom_network_security_config"}, f"invalid {KOTLIN}")
+            check(isinstance(kotlin.get("components", ""), str), f"invalid component digest in {KOTLIN}")
+            services = kotlin.get("services", {})
+            check(kotlin.get("service_order") == "module-first" if services else "service_order" not in kotlin,
+                  f"invalid service order in {KOTLIN}")
             for key, pattern in [("assets", r"assets/.+"), ("natives", r"[^/]+\.so")]:
                 check(isinstance(kotlin.get(key, {}), dict), f"invalid {key} in {KOTLIN}")
                 for name, sha in kotlin.get(key, {}).items():
-                    check(re.fullmatch(pattern, name) and files.setdefault(name, sha) == sha,
+                    check(re.fullmatch(pattern, name) and isinstance(sha, str) and files.setdefault(name, sha) == sha,
                           f"invalid or conflicting {KOTLIN} entry {name}")
+            check(len({n.lower() for n in files}) == len(files), f"case conflict in {KOTLIN}")
+            for name in kotlin.get("assets", {}):
+                path = name.removeprefix("assets/").lower()
+                check(path not in HOST_ASSETS and not path.startswith(("app_assets/", "widgets/"))
+                      and not path.endswith((".shaders", ".assets")), f"host asset {name} in {KOTLIN}")
             classes = {cls for path in names if re.fullmatch(r"dex/classes[0-9]*\.dex", path)
                        for cls in dex_classes(z.read(path))}
             check(b"LExactAppEntry;" in classes, f"{KOTLIN} requires app.kt in DEX")
-            services = kotlin.get("services", {})
             actual = {name[len(SERVICES):] for name in names if name.startswith(SERVICES)}
             check(isinstance(services, dict) and services.keys() <= actual, f"missing service of {KOTLIN}")
             modules = {}
