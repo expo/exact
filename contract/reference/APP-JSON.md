@@ -1154,7 +1154,7 @@ Which packages and native modules the app links, and how each is configured.
 | `permissions` | object | Android permission names and usage text. For the standard packages, which require each of their Android permissions here (for example, `"android.permission.CAMERA": "Take a photo."`). What a module of the app's own requests goes in `android.permissions`. iOS and macOS read `apple.permissions`. |
 | `android` | `{ permissions, contributions }` | What the app approves for the local modules it selects. `permissions` is an array of the Android permissions that their `AndroidManifest.xml` fragments and libraries can request, without usage text. The top-level `permissions` is for the standard packages. `contributions` lists the [native libraries](../../modules/AUTHORING.md#approve-native-code-in-an-android-library) to take from each Android archive. |
 | `apple` | object | Apple build switches: `permissions` (usage text by permission name), `haptics` ([a haptic cue to an AHAP file](../../docs/site/pages/ios-haptics.md) under `haptics/`), `twoFingerWorlds` and `launchLink`. |
-| `code` | object | What [compiled app code](../../docs/site/pages/c.md#sibling-files-headers-libraries-and-flags) is built with, by language (`c`, `cpp`, `zig`, `laser` or `blood`): `sources`, `includes`, `libraries` and `flags`. Add more for one host under `macos`, `ios`, `watchos`, `android`, `linux`, `windows` or `web`. |
+| `code` | object | What [compiled app code](../../docs/site/pages/compiled-app-code.md#configure-builds-grants-and-toolchains) is built with, by language: `c`, `cpp`, `zig`, `laser`, `blood` or `alien` (`sources`, `includes`, `libraries` and `flags`, with per-host overrides under `macos`, `ios`, `watchos`, `android`, `linux`, `windows` or `web`); `swift` (`sources`, `packages`, `frameworks`, `libraries`, `flags`, `entitlements` and `infoPlist`, with `macos`, `ios` or `watchos` overrides); and `kotlin` (`sources`, `dependencies`, `repositories`, `libraries`, `plugins`, `coroutines`, `flags` and `manifestPlaceholders`, with `android` or `web` overrides). |
 | `surfaces` | object | [Canvases that your own Rust and shaders draw](docs/recipes/gpu-module.md) on the web, macOS, Android, Linux, Windows and [standalone iOS builds](../../docs/site/pages/platforms/ios.md#build-a-standalone-simulator-app): each Contract canvas surface name to its crate and type, such as `{ "meter": "meter_view::Meter" }`. Android takes either `worlds` or `surfaces`. A name can be in `surfaces` or in `worlds`, not in both. |
 | `worlds` | object | 3D game world surfaces on iOS, macOS, Android, Linux and the web: each Contract canvas surface name to its Rust world crate. The `canvas` takes no arguments, and `postMessage` sends the game its values. On iOS and macOS, a `canvas` without `surface` shows the first name in alphabetical order. Android supports a single `"world"` surface key. The [Apple TV simulator](../../docs/site/pages/platforms/index.md) takes one game. For `"worlds": {"arena": "chronobounce"}`, use `canvas surface=arena() width="100%" height="100%"` at the root, read `exactSurface("arena")` and send `postMessage("rewind", "arena")`. |
 | `multiTouchWorlds` | list of surface names | The surfaces of `worlds` whose game receives [every finger](../../game/guide/TWO-FINGER.md#every-finger-on-ios-android-and-the-web), up to sixteen, on iOS and Android. On the web, `page.mjs` opts in instead. The other hosts refuse this key. |
@@ -1257,7 +1257,7 @@ For a [macOS provider that writes its own files](../../modules/AUTHORING.md#read
 
 To [run a command-line tool](../../modules/AUTHORING.md#run-a-command-line-tool) from a Mac, Linux or Windows app, install `local/process` and name each program in `grants`, as in `"process.run git node"`. A call of any other program is refused.
 
-To [open a route from a Spotlight result](../../modules/AUTHORING.md#open-a-link-in-the-app) on iOS or macOS, declare `requires app.spotlight` in the `module.contract` of one Swift module and list `"app.spotlight"` in `grants`. The app must declare `routes`, and only one of its modules can require this grant. Build a standalone app without collections. On iOS, also omit Canvas drawers in `data/`, `surfaces` and `worlds`.
+To [open a route from a Spotlight result](../../modules/AUTHORING.md#open-a-link-in-the-app) on iOS or macOS, declare `requires app.spotlight` in the `module.contract` of one Swift module and list `"app.spotlight"` in `grants`. The app must declare `routes`, and only one of its modules can require this grant. Build a standalone app without collections. On iOS, also omit `worlds` and Canvas drawers in `data/`.
 
 The other hosts refuse a module that requires `app.spotlight`. In an app that also runs there, call the module under `if page.platform == "ios" || page.platform == "macos":`, with `page` from [`exactPage()`](../../modules/BUILTINS.md). The grant can stay in `app.json`.
 
@@ -1785,6 +1785,12 @@ Use `host.web.head` in `app.json` for tags shared by all web pages, including th
 ```
 
 Serve the feed at `/feed.xml` separately. Use an absolute HTTP or HTTPS URL for a remote script or stylesheet. Exact fingerprints local files such as `assets/setup.js` and `assets/site.css`. Put one import map before all module scripts. Use `imports` and `scopes` for site modules. Exact supplies module integrity and reserves names starting with `regions/` for page navigation. On split pages the build combines both sets of imports in the same tag.
+
+The scripts that fit text, scroll a box or play an animation keep their helpers off `window`. Your script can still call the browser’s own functions. For example, to select the first “Details” on load in browsers that support `find`, add `{"script":{"src":"assets/setup.js"}}` to `host.web.head` and put this in `assets/setup.js`.
+
+```js
+addEventListener("load", () => window.find?.("Details"))
+```
 
 Write inline JavaScript or CSS as a `text` string. Avoid `<!--` and `</script` in strings and `</style` in CSS. For JSON-LD or an import map, pass the object directly. Exact writes each `<` as `\u003C` so a value containing `</script>` survives the HTML parser.
 
