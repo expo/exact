@@ -57,8 +57,7 @@ impl Handoff {
 pub(super) struct Rest {
     origin: Cell<Origin>,
     held: Cell<Option<Held>>,
-    /// The last contact began a drag of the height.
-    resizes: Cell<bool>,
+    kind: api::Gesture,
     returning: RefCell<Option<Return>>,
     clock: Cell<Option<gtk4::TickCallbackId>>,
 }
@@ -109,11 +108,11 @@ impl Drop for Rest {
 }
 
 impl Rest {
-    pub fn new(origin: Origin) -> Self {
+    pub fn new(origin: Origin, kind: api::Gesture) -> Self {
         Self {
             origin: Cell::new(origin),
             held: Cell::default(),
-            resizes: Cell::default(),
+            kind,
             returning: RefCell::default(),
             clock: Cell::default(),
         }
@@ -128,12 +127,11 @@ impl Rest {
     /// so does another translation or scale. A swipe keeps its initial width.
     pub fn keeps(&self, began: &Origin) -> bool {
         let now = self.origin.get();
-        let height = |origin: &Origin| self.resizes.get().then(|| origin.pose.held().height);
         now.deliveries == began.deliveries
             && now.pose.rests_at(&began.pose)
-            && (now.pose.width() == began.pose.width()
-                || self.held.get().is_some_and(|h| h.swipe.is_some()))
-            && height(&now) == height(began)
+            && (self.kind == api::Gesture::Swipe || now.pose.width() == began.pose.width())
+            && (self.kind != api::Gesture::Height
+                || now.pose.held().height == began.pose.held().height)
     }
 
     /// Take the place that a frame gives the element.
@@ -413,12 +411,16 @@ impl Drag {
 
 /// The innermost widget of a window under an event.
 pub(super) fn hit(widget: &Widget, event: &gdk::Event) -> Option<Widget> {
+    pick(widget, event, gtk4::PickFlags::DEFAULT)
+}
+
+pub(super) fn pick(widget: &Widget, event: &gdk::Event, flags: gtk4::PickFlags) -> Option<Widget> {
     // Pick where GTK routed the event. Converting to the scaled child's
     // coordinates first can round a point on its edge outside the child.
     let native = widget.native()?;
     let (dx, dy) = native.surface_transform();
     let (x, y) = event.position()?;
-    native.pick(x - dx, y - dy, gtk4::PickFlags::DEFAULT)
+    native.pick(x - dx, y - dy, flags)
 }
 
 /// Whether a widget is a control that keeps its own press.
@@ -486,13 +488,13 @@ pub(super) fn attach(
     follow: Option<motion::Dragged>,
 ) -> Result<Rc<Rest>, String> {
     let pose = photo::Pose::from_control(c)?;
-    let rest = Rc::new(Rest::new(Origin { pose, deliveries }));
     let (kind, spec) = c
         .meta
         .dataset
         .as_deref()
         .and_then(api::gesture_spec)
         .ok_or("unsupported mounted gesture")?;
+    let rest = Rc::new(Rest::new(Origin { pose, deliveries }, kind));
     if c.kind != Kind::Box || !c.group {
         return Err("Linux gesture needs a container".into());
     }
@@ -545,8 +547,7 @@ pub(super) fn attach(
         shown.catch(&parent, &widget, target, follow.as_ref());
         let origin = shown.origin();
         runtime.measure(key, origin.pose.width());
-        let resizes = runtime.has_height_program(key);
-        shown.resizes.set(resizes);
+        let resizes = kind == api::Gesture::Height;
         let (property, value) = if resizes {
             (
                 exact_motion::Property::Height,

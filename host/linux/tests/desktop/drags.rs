@@ -246,7 +246,7 @@ fn released(spec: &str, animations: bool) -> (gesture::Rest, gesture::Held, bool
         gesture::{PointerPhase::*, PointerSample},
         Change, Engine, Property, Value,
     };
-    let rest = gesture::Rest::new(origin(240));
+    let rest = gesture::Rest::new(origin(240), api::Gesture::Swipe);
     let mut runtime = gesture::register(1, spec).unwrap();
     let mut engine = Engine::new();
     engine
@@ -336,14 +336,35 @@ fn a_press_a_reply_or_animations_off_end_a_return() {
 fn only_a_swipe_keeps_its_position_when_the_card_narrows() {
     let began = origin(400);
     let narrow = origin(300);
-    for swipe in [None, Some(80.)] {
-        let rest = gesture::Rest::new(began);
+    for (program, swipe) in [
+        ("swipe(both, knee=25%)", Some(80.)),
+        ("detents(translate, 0, 100, scroll=handoff)", None),
+    ] {
+        let dataset = format!(r#"{{"exact-gesture":"{program}"}}"#);
+        let (kind, _) = api::gesture_spec(&dataset).unwrap();
+        let rest = gesture::Rest::new(began, kind);
+        rest.settle(narrow);
+        assert_eq!(
+            rest.keeps(&began),
+            swipe.is_some(),
+            "before motion: {program}"
+        );
+        rest.settle(began);
         let mut held = began.pose.held();
         held.swipe = swipe;
         held.offset[0] = 80.;
         rest.hold(Some(held));
         rest.settle(narrow);
-        assert_eq!(rest.keeps(&began), swipe.is_some());
+        assert_eq!(
+            rest.keeps(&began),
+            swipe.is_some(),
+            "during motion: {program}"
+        );
         assert_eq!(rest.held().and_then(|h| h.swipe), swipe);
+        rest.settle(gesture::Origin {
+            deliveries: 1,
+            ..narrow
+        });
+        assert!(!rest.keeps(&began) && rest.held().is_none());
     }
 }
