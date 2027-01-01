@@ -709,7 +709,13 @@ fn build(session: &mut crate::CompileSession, options: &Options) -> ExitCode {
         let envelope = envelope
             .as_deref()
             .map(|path| (path, collection.as_deref()));
-        if let Err(error) = crate::publication::publish(output, Some(&bytes), sidecars, envelope) {
+        let retire_map = map_path
+            .as_deref()
+            .filter(|_| target == Some("android") && map_json.is_none())
+            .map(Path::new);
+        if let Err(error) =
+            crate::publication::publish(output, Some(&bytes), sidecars, envelope, retire_map)
+        {
             return report(&error, json, 1);
         }
     } else {

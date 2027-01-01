@@ -753,7 +753,11 @@ pub fn compile_path_source_mapped(
 }
 
 /// Open a bundled Android image without following links, as the APK builder does.
-pub fn android_svg(root: &Path, path: &str) -> Result<exact_svg_file::Drawing, String> {
+pub fn android_svg(
+    root: &Path,
+    path: &str,
+    load_sizes: bool,
+) -> Result<exact_svg_file::Drawing, String> {
     if !path.starts_with("assets/")
         || !exact_plan::is_portable_asset_path(path)
         || !path.to_ascii_lowercase().ends_with(".svg")
@@ -785,7 +789,7 @@ pub fn android_svg(root: &Path, path: &str) -> Result<exact_svg_file::Drawing, S
     };
     let bytes = read().map_err(|e| e.to_string())?;
     let xml = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
-    exact_svg_file::Drawing::parse(xml, true)
+    exact_svg_file::Drawing::parse(xml, load_sizes)
 }
 
 /// Every source compiling `path` reads, the root first, with where each came

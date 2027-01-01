@@ -492,7 +492,7 @@ component App:
     };
     let dir = tempfile::tempdir().unwrap();
     let decoded = exact_plan::Plan::decode(&plan).unwrap();
-    let stage = crate::windows_host::stage(dir.path(), dir.path(), &decoded).unwrap();
+    let stage = crate::windows_host::stage(dir.path(), dir.path(), &decoded, &[]).unwrap();
     let valid = std::fs::read(stage.join("assets/launch.exls")).unwrap();
     assert_eq!(
         Some(&valid),
@@ -768,7 +768,7 @@ fn the_files_that_an_app_lists_reach_its_apk() {
 
     let plan = exact_plan::Plan::decode(minimal_plan_bytes()).unwrap();
     let out = tempfile::tempdir().unwrap();
-    let stage = crate::windows_host::stage(app.path(), out.path(), &plan).unwrap();
+    let stage = crate::windows_host::stage(app.path(), out.path(), &plan, &[]).unwrap();
     let staged = |name: &str| std::fs::read(stage.join("assets/app_assets").join(name));
     assert_eq!(staged("words/order.json").unwrap(), b"[]");
     assert!(staged("draft.json").is_err());

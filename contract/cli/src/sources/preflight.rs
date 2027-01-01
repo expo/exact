@@ -115,13 +115,28 @@ pub(crate) fn preflight_entries(
         {
             return Ok(());
         }
-        let path = loader.root_given.clone();
-        loader.finish(&path, Ok(())).map(drop).map_err(|errors| {
-            errors
-                .into_iter()
-                .map(|e| source_diagnostic(e, &path))
-                .collect()
-        })
+        // Preflight reads the admitted Contract files only. Leave errors in
+        // scoping or normalization to the build, which also loads the design.
+        let Ok((mut file, _)) = loader.scope(false) else {
+            return Ok(());
+        };
+        let normalized = if let Some(selected) = loader.selected_entry(&file) {
+            file = selected;
+            contract_syntax::normalize_selected(&mut file)
+        } else {
+            contract_syntax::normalize_merged(&mut file)
+        };
+        if normalized.is_err() {
+            return Ok(());
+        }
+        let errors = check_android_images(&file, loader.app_root);
+        if errors.is_empty() {
+            return Ok(());
+        }
+        Err(errors
+            .into_iter()
+            .map(|e| source_diagnostic(loader.sources.resolve(e), &loader.root_given))
+            .collect())
     })?
 }
 

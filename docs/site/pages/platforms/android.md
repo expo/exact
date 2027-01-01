@@ -71,6 +71,8 @@ After an edit, build and install again. The first build from a source checkout c
 
 From a source checkout on Windows, `exact build android` builds a test-signed `arm64-v8a` development APK (`--profile direct`) for plain Contract apps: views, text, bundled images, buttons, keyed rows, text inputs with local state, declared sounds and `event_streams`. Run `exact build android --plan` first to check the Android SDK, NDK Clang for `host.android.minSdkVersion` (default 29), `KOTLIN_HOME` and plan compatibility before compiling.
 
+For a Windows source build without `--host-pack`, give `image` a literal path under `assets/`. You can pass the path through component arguments and defaults. If the compiled plan still reads a `data` binding or chooses the path from state, use a matching host pack or build on macOS or Linux.
+
 Exact keeps your Windows test key in `%LOCALAPPDATA%\exact\android\debug.keystore`. Builds from different folders use the same key, including builds with a host pack. To check that two builds can update the same installation, run this command in each app folder with the Android SDK build tools on your path. The signer certificate’s SHA-256 digest should match.
 
 ```powershell

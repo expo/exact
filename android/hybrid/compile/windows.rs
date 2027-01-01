@@ -954,7 +954,7 @@ pub fn compile(app: &Path, pack: Option<&Path>, relink: bool) -> Result<Plan> {
     compile_for(app, pack, relink, false).map(|(plan, _, _)| plan)
 }
 
-fn compile_for(
+pub(crate) fn compile_for(
     app: &Path,
     pack: Option<&Path>,
     relink: bool,
@@ -1045,10 +1045,9 @@ pub fn prepare<'a>(
     }
     Ok(move |apk: &Path| {
         let dir = apk.parent().ok_or("Missing APK output directory")?;
-        let assets = relink.then(|| stage(app, dir, &plan)).transpose()?;
-        if let Some(payload) = &assets {
-            crate::delivery::stage_drawings(app, &payload.join("assets"), &drawings)?;
-        }
+        let assets = relink
+            .then(|| stage(app, dir, &plan, &drawings))
+            .transpose()?;
         crate::hybrid_verify::package::package(
             pack.as_deref(),
             app,
@@ -1061,7 +1060,7 @@ pub fn prepare<'a>(
     })
 }
 
-pub fn stage(app: &Path, dir: &Path, plan: &Plan) -> Result<PathBuf> {
+pub(crate) fn stage(app: &Path, dir: &Path, plan: &Plan, drawings: &[String]) -> Result<PathBuf> {
     let payload = dir.join("resources");
     let assets = payload.join("assets");
     fs::create_dir_all(&assets).map_err(|e| e.to_string())?;
@@ -1080,6 +1079,7 @@ pub fn stage(app: &Path, dir: &Path, plan: &Plan) -> Result<PathBuf> {
     images(app, plan, Some(&assets.join("app_assets")))?;
     clips(app, plan, &assets)?;
     crate::stage_assets(app, &assets)?;
+    crate::delivery::stage_drawings(app, &assets, plan, drawings)?;
     Ok(payload)
 }
 

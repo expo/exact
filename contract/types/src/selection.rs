@@ -666,7 +666,7 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
 
 /// Whether a handler of `event` takes its record after `scalars` other values. In an app where no
 /// action names that record, one that names the event's second record does not count.
-fn takes_record(file: &File, event: &str, scalars: usize) -> bool {
+pub fn takes_record(file: &File, event: &str, scalars: usize) -> bool {
     let mut params =
         (file.components.iter()).flat_map(|c| c.actions.iter().flat_map(|a| &a.params));
     let names = |ty: &Option<TypeExpr>| matches!(ty, Some(TypeExpr::Named(name, _)) if event_record(event) == Some(name.as_str()));

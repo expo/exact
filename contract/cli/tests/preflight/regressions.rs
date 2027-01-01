@@ -979,6 +979,38 @@ component App:
 }
 
 #[test]
+fn android_preflight_checks_images_without_loading_the_design() {
+    let app = App::new();
+    app.manifest(&json!({"app":{"id":"example.images","name":"Images"}}));
+    std::fs::write(app.0.join("app.forma"), [0xff]).unwrap();
+    let android = ["--target", "android"];
+    let preflight = [PREFLIGHT, &android].concat();
+    app.write("app.contract", "component App:\n  view:\n    text \"g\"\n");
+    app.run(&preflight, 0);
+    assert_eq!(
+        app.run(&[BUILD, &android].concat(), 1)[0]["id"],
+        "forma-unreadable"
+    );
+    app.write(
+        "app.contract",
+        r#"component App:
+  view:
+    Badge(ext="g")
+component Badge(ext: string):
+  view:
+    image `assets/sign.sv${ext}` alt=""
+"#,
+    );
+    let errors = app.run(&preflight, 1);
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0]["id"], "android-svg-image");
+    assert!(errors[0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("assets/sign.svg"));
+}
+
+#[test]
 fn android_svg_images_follow_arguments_defaults_and_imports() {
     let app = App::new();
     app.manifest(&json!({"app":{"id":"example.images","name":"Images"}}));
@@ -1036,6 +1068,35 @@ component App:
     for command in [PREFLIGHT, BUILD] {
         app.run(&[command, &android].concat(), 0);
     }
+    let map = app.0.join("app.plan.map.json");
+    assert!(map.is_file());
+    app.write(
+        "assets/home.svg",
+        r#"<svg xmlns="http://www.w3.org/2000/svg"><rect width="4100" height="9"/></svg>"#,
+    );
+    for command in [PREFLIGHT, BUILD] {
+        let errors = app.run(&[command, &android].concat(), 1);
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0]["id"], "android-svg-image");
+        assert!(errors[0]["file"]
+            .as_str()
+            .unwrap()
+            .ends_with("badge.contract"));
+        assert!(errors[0]["message"].as_str().unwrap().contains("4096"));
+    }
+    app.write(
+        "app.contract",
+        "component App:\n  view:\n    text \"Done\"\n",
+    );
+    app.run(&[BUILD, &android].concat(), 0);
+    assert!(
+        !map.exists(),
+        "the previous plan's drawings must be retired"
+    );
+    let foreign = r#"{"svgImages":[],"digest":"unrelated"}"#;
+    app.write("app.plan.map.json", foreign);
+    app.run(&[BUILD, &android].concat(), 0);
+    assert_eq!(std::fs::read_to_string(map).unwrap(), foreign);
 }
 
 #[test]

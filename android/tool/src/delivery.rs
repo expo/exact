@@ -129,15 +129,23 @@ pub fn stage_assets(app: &Path, stage: &Path) -> Result<()> {
             }
             let paths: Vec<String> =
                 serde_json::from_value(images.clone()).map_err(|e| e.to_string())?;
-            stage_drawings(app, stage, &paths)?;
+            let plan = exact_plan::Plan::decode(&plan)
+                .map_err(|e| format!("decode Android plan for SVG images: {e}"))?;
+            stage_drawings(app, stage, &plan, &paths)?;
         }
     }
     Ok(())
 }
 
-pub(crate) fn stage_drawings(app: &Path, stage: &Path, paths: &[String]) -> Result<()> {
+pub(crate) fn stage_drawings(
+    app: &Path,
+    stage: &Path,
+    plan: &exact_plan::Plan,
+    paths: &[String],
+) -> Result<()> {
+    let load_sizes = !paths.is_empty() && exact_core_plan::load_sizes(plan);
     for path in paths {
-        let png = contract::android_svg(app, path)
+        let png = contract::android_svg(app, path, load_sizes)
             .and_then(|drawing| drawing.png(false))
             .map_err(|e| format!("Cannot draw {path} ({e}). Use a static SVG or PNG."))?;
         let name = path
@@ -261,6 +269,10 @@ pub fn stage_delivery(app: &Path, stage: &Path, facts: &Path, modules: &Path) ->
     let mut packaged = BTreeMap::new();
     for (folder, prefix) in [("assets", "assets/"), ("lib", "lib/"), ("dex", "")] {
         for (name, path) in files(&stage.join(folder))? {
+            // The first pass precedes drawing the images and discarding the map.
+            if folder == "assets" && name == "app.plan.map.json" {
+                continue;
+            }
             let bytes = io(fs::read(path), "read a packaged file")?;
             packaged.insert(format!("{prefix}{name}"), Sha256::digest(bytes).into());
         }

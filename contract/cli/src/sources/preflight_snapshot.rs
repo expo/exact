@@ -91,6 +91,8 @@ fn watch_source(manifest: &Manifest) -> Option<String> {
 }
 
 pub(super) fn check_android_images(file: &File, root: &Path) -> Vec<CompileError> {
+    // Before a plan exists, use the type checker's rule for ImageLoadEvent.
+    let load_sizes = std::cell::LazyCell::new(|| contract_types::takes_record(file, "load", 0));
     let mut files = HashMap::new();
     let mut sites = BTreeSet::new();
     let mut errors = Vec::new();
@@ -100,7 +102,7 @@ pub(super) fn check_android_images(file: &File, root: &Path) -> Vec<CompileError
         }
         let error = files
             .entry(path.to_owned())
-            .or_insert_with(|| crate::android_svg(root, path).err());
+            .or_insert_with(|| crate::android_svg(root, path, *load_sizes).err());
         if let Some(reason) = error {
             errors.push(super::name_error(
                 "android-svg-image",

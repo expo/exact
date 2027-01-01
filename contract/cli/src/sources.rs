@@ -291,6 +291,15 @@ impl Loader<'_, '_> {
         self.load_static_data()
     }
 
+    fn selected_entry(&self, file: &File) -> Option<File> {
+        // A session without a host or a target answers `exactPage().platform` as the web.
+        let hostless = self.cx.hostless.then_some("web");
+        let target = self.cx.page_target.as_deref().or(hostless)?;
+        let manifest = self.sources.manifest.as_ref();
+        let started = manifest.map_or_else(Vec::new, |m| m.started_actions());
+        contract_syntax::select_platform(file, target, &exact_plan::page::PLATFORMS, &started)
+    }
+
     /// The program rooted at `path` (canonically `root_key`), loaded and scoped.
     fn finish(
         &mut self,
@@ -441,22 +450,7 @@ impl Loader<'_, '_> {
                     file = sample;
                     launch = Some(options);
                 }
-                // A session without a host or a target answers `exactPage().platform` as the web.
-                let hostless = self.cx.hostless.then_some("web");
-                let started = manifest.map_or_else(Vec::new, |m| m.started_actions());
-                let mut selected = self
-                    .cx
-                    .page_target
-                    .as_deref()
-                    .or(hostless)
-                    .and_then(|target| {
-                        contract_syntax::select_platform(
-                            &file,
-                            target,
-                            &exact_plan::page::PLATFORMS,
-                            &started,
-                        )
-                    });
+                let mut selected = self.selected_entry(&file);
                 // The children of a map become lists, in which an arm can no longer be left out.
                 if let Some(map) = self.sources.map_view() {
                     let lists = |file: &mut File| crate::package_views::map_children(map, file);
