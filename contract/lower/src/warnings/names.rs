@@ -359,7 +359,7 @@ pub(super) struct Names<'a> {
 /// nothing describes ([`super::described`]).
 pub(crate) fn refusals(file: &File, expanded: &Expanded) -> (Vec<LowerError>, Vec<Finding>) {
     let names = Names::read(file, expanded);
-    (names.out, names.described.findings(&expanded.instances))
+    (names.out, names.described.findings(expanded))
 }
 
 impl<'a> Names<'a> {

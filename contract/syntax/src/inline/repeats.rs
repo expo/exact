@@ -20,7 +20,7 @@ pub(super) type Draws = RefCell<BTreeMap<Option<String>, Rc<Drawn>>>;
 
 /// What an expansion reads of the place where it draws a fill.
 #[derive(PartialEq)]
-struct Place {
+pub(super) struct Place {
     flags: [bool; 11],
     /// The outlet arm around it, and whether the fill is directly in it.
     visit: Option<(String, u32, usize, bool)>,
@@ -42,9 +42,9 @@ pub(super) struct Drawn {
     tags: u32,
     names: u32,
     sites: usize,
-    instances: Range<usize>,
+    pub(super) instances: Range<usize>,
     /// How often each of these instances stands in this draw.
-    times: Vec<usize>,
+    pub(super) times: Vec<usize>,
     copies: BTreeMap<Span, usize>,
 }
 
@@ -117,8 +117,22 @@ impl Ctx<'_> {
                 let entry = visit.entry.clone();
                 (entry, visit.parent_instance, visit.depth, direct)
             }),
-            asks: (self.requests.values().any(|&(of, _)| of == owner)).then_some(owner),
+            asks: self.asks().then_some(owner),
         }
+    }
+
+    /// [`Self::place`] for a component that asks nothing of the visit around it.
+    pub(super) fn place_of_call(&self) -> Place {
+        Place {
+            visit: None,
+            ..self.place()
+        }
+    }
+
+    /// Whether a request has the owner of what is declared here.
+    pub(super) fn asks(&self) -> bool {
+        let owner = self.arms.last().copied().unwrap_or(Owner::Instance);
+        self.requests.values().any(|&(of, _)| of == owner)
     }
 
     fn path_of_arms(&self) -> Path {
@@ -141,24 +155,43 @@ impl Ctx<'_> {
         ])
     }
 
-    /// Draw `slot` as `drawn` did, unless this place differs for it. A page that passes a limit
-    /// here is expanded further, so that it stops where it would without this.
+    /// Draw a fill as `drawn` did, unless this place differs for it.
     #[inline(never)]
     pub(super) fn repeat(&mut self, drawn: &Drawn, out: &mut Vec<Node>) -> bool {
-        let deeper = self.depth > drawn.depth.0 || self.site_depth > drawn.depth.1;
-        if deeper || self.place() != drawn.place || self.copies.passes(&drawn.copies) {
+        if self.place() != drawn.place {
             return false;
         }
         let path = self.path_of_arms();
         if !drawn.paths.borrow().iter().all(|p| exclude(p, &path)) {
             return false;
         }
+        let Some(held) = self.hold(drawn, out) else {
+            return false;
+        };
+        if held {
+            drawn.paths.borrow_mut().push(path);
+            self.times.resize(self.instances.len(), 1);
+            let times = self.times[drawn.instances.clone()].iter_mut();
+            for (times, more) in times.zip(&drawn.times) {
+                *times += more;
+            }
+        }
+        true
+    }
+
+    /// Take the nodes of `drawn`, and count what another expansion of them would. `None` if that
+    /// passes a limit: the page is expanded further, so that it stops where it would without
+    /// this. `false` if the page was refused.
+    pub(super) fn hold(&mut self, drawn: &Drawn, out: &mut Vec<Node>) -> Option<bool> {
+        let deeper = self.depth > drawn.depth.0 || self.site_depth > drawn.depth.1;
+        if deeper || self.copies.passes(&drawn.copies) {
+            return None;
+        }
         let ahead = self.sites <= super::ahead::LOOK_AHEAD
             && self.sites + drawn.sites > super::ahead::LOOK_AHEAD;
         if ahead && self.look_ahead() {
-            return true;
+            return Some(false);
         }
-        drawn.paths.borrow_mut().push(path);
         self.copies.add(&drawn.copies);
         for draw in &mut self.drawing {
             for (&span, copies) in &drawn.copies {
@@ -170,15 +203,8 @@ impl Ctx<'_> {
         self.repeated += drawn.sites;
         self.next_tag += drawn.tags;
         *self.counter += drawn.names;
-        self.times.resize(self.instances.len(), 1);
-        for (times, more) in self.times[drawn.instances.clone()]
-            .iter_mut()
-            .zip(&drawn.times)
-        {
-            *times += more;
-        }
         out.extend_from_slice(&drawn.nodes);
-        true
+        Some(true)
     }
 
     #[inline(never)]

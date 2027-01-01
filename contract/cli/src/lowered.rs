@@ -560,18 +560,29 @@ fn compile_file_lowered_with_holes<'a>(
             }
             cx.retention.clone_from(retention);
         }
-        let result = compile_file_as_shared(
-            cx,
-            (shared, file),
-            assets,
-            strings.clone(),
-            target,
-            warned.as_deref_mut(),
-            finalize_account.as_mut().map(|f| &mut **f as _),
-            holes_out.as_deref_mut(),
-            targets,
-            declared_views.clone(),
-        );
+        let designs = cx.retention.is_some();
+        let mut once = |shared: &File| {
+            compile_file_as_shared(
+                cx,
+                (shared, file),
+                assets,
+                strings.clone(),
+                target,
+                warned.as_deref_mut(),
+                finalize_account.as_mut().map(|f| &mut **f as _),
+                holes_out.as_deref_mut(),
+                targets,
+                declared_views.clone(),
+            )
+        };
+        // The design server keeps what one compile checked for the next, so its calls are apart.
+        let shares = (!designs).then(|| once(shared));
+        let result = shares.filter(|result| !needs_calls_apart(result));
+        let result = result.unwrap_or_else(|| {
+            let mut apart = shared.clone();
+            apart.names.vnext_mut().expand_all_calls = true;
+            once(&apart)
+        });
         // No errors means that the build stopped where the design server asked.
         match result {
             Err(all) if !all.is_empty() => Err(all),
@@ -606,6 +617,21 @@ pub(crate) fn or_keyed<T>(
         return result;
     }
     contract_syntax::inline::or_shared(file, compile)
+}
+
+/// The refusal of a compile whose findings need each call expanded for the checks. It leaves no
+/// warning, and is never shown.
+const CALLS_APART: &str = "check-calls-apart";
+
+fn needs_calls_apart<T>(result: &Result<T, Vec<CompileError>>) -> bool {
+    (result.as_ref().err().into_iter().flatten()).any(|e| e.id == CALLS_APART)
+}
+
+/// Whether `error` could be needed at other calls than the one it is at.
+fn stands_in(shared: &contract_syntax::inline::Shared, error: &CompileError) -> bool {
+    let related = error.related.iter().map(|r| (r.span, &*r.note));
+    (related.chain([(error.span, &*error.message)]))
+        .any(|(span, text)| shared.stands_in(span, text))
 }
 
 /// One compile of `file`, which is `authored` with the calls shared that it says.
@@ -780,6 +806,7 @@ fn compile_file_as_shared<'a>(
         in_box: Default::default(),
     };
     let mut captured = contract_lower::LowerCapture::default();
+    let shared = checked.expanded.shared_calls().clone();
     let result = match analysis {
         Ok(_) => {
             let phase = progress::phase("evaluate", || []);
@@ -861,6 +888,19 @@ fn compile_file_as_shared<'a>(
             Err(with_lint(symbols::authored_action_hints(file, all)))
         }
     };
+    if (result.as_ref().err().into_iter().flatten()).any(|e| stands_in(&shared, e))
+        || lower_warnings
+            .iter()
+            .any(|e| shared.stands_in(e.span, &e.message))
+    {
+        let message = "Each call is checked apart.".into();
+        return Err(vec![contract_lower::LowerError {
+            id: CALLS_APART,
+            message,
+            span: file.components[0].span,
+        }
+        .into()]);
+    }
     let calls = std::mem::take(&mut captured.unnamed_calls);
     let included = |mut error: CompileError| {
         if let (Some(element), Some(calls)) = (
