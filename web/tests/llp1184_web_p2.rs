@@ -1272,7 +1272,7 @@ component App:
   action far:
     nav = push(nav, path("far"))
   view:
-    column:
+    column navigationKey=`${top(nav).id}`:
       outlet
 
 component Home:
@@ -1287,13 +1287,17 @@ component Home:
       button("Far", press=far)
       button("Show", press=show)
       textarea value=note input=write aria-label="Note"
+      list virtualized=true display="block" max-height="none" estimated-item-height=50:
+        for row in rows key=row.id:
+          text `${row.id}`
       list id="rows" virtualized=true estimated-item-height=40 height="200px":
         for row in rows key=row.id:
           text `${row.id}`
 
 component Far:
   view:
-    text "Far"
+    view navigationPresentation="modal":
+      text "Far"
 "#;
     let (_tmp, req) = fixture(source);
     write(
@@ -1311,6 +1315,7 @@ component Far:
     assert_eq!(env.exit_code, 0, "{:?}", env.findings);
     let bundle = fs::read_to_string(req.out.join("index.js")).unwrap();
     for own in [
+        "if(list?.port===node)",
         "node.scrollTo({top:offset,",
         "node.scrollTo({left,top,",
         "n.scrollTo({top:",
@@ -1323,6 +1328,8 @@ component Far:
         "__noop(left,top)",
         "window:[window.scrollX,window.scrollY]",
         "place(window",
+        "node!==window",
+        "windowRestore(list,entry.key,top)",
         "window).scrollTo(",
         "scrollX-left",
         "scrollY-top",

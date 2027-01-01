@@ -224,7 +224,7 @@ function placeNow(apply){
 }
 /*}else{*//*}scroll-task*//*private-offsets{*/const filtered=saved&&!captures.get(historyEntry().key)?.scroll;
 /*}else{*//*}private-offsets*//*kept{*/const kept=r._kept=/*scroll-task{*/task||/*}else{*//*}scroll-task*/saved?null:Object.assign(new Map(),{visit:routeTop()[0],nodes:()=>[/*place-window{*/document.scrollingElement??r,/*}else{*//*}place-window*/...routeScrollers()]});
-/*}else{*//*}kept*//*holds-end{*/let recorded=saved;/*}else{*//*}holds-end*/function place(node,/*public-offsets{*/left=saved?0:node._offsets?.scrollLeft??0,top=saved?0:node._offsets?.scrollTop??0/*}else{*/left,top/*}public-offsets*/){/*modal-place{*/if(uncovered&&node!==window&&(/*modal-columns{*/routeSplitPanes.some(p=>p.contains(node))||/*}else{*//*}modal-columns*/uncovered.contains(node)))return;
+/*}else{*//*}kept*//*holds-end{*/let recorded=saved;/*}else{*//*}holds-end*/function place(node,/*public-offsets{*/left=saved?0:node._offsets?.scrollLeft??0,top=saved?0:node._offsets?.scrollTop??0/*}else{*/left,top/*}public-offsets*/){/*modal-place{*/if(uncovered/*window-node{*/&&node!==window/*}else{*//*}window-node*/&&(/*modal-columns{*/routeSplitPanes.some(p=>p.contains(node))||/*}else{*//*}modal-columns*/uncovered.contains(node)))return;
  /*}else{*//*}modal-place*//*scroll-peers{*/if(movedPanes?.has(node))return;/*}else{*//*}scroll-peers*//*holds-end{*/if(node._endVisit?.(recorded))return;/*}else{*//*}holds-end*/
  /*private-offsets{*/if(left===undefined){
    let offsets=node._offsets;
@@ -236,7 +236,7 @@ function placeNow(apply){
  /*kept{*/const [x,y]=kept?.visit===routeTop()[0]&&kept.get(p)||[];
  [left,top]=[left||(x?p.scrollLeft:0),top||(y?p.scrollTop:0)];
  /*}else{*//*}kept*//*scroll-task{*/if(task){const x=p.scrollLeft,y=p.scrollTop;if(x!==left||y!==top)(undo??=[]).push([p,x,y]);}/*}else{*//*}scroll-task*/
- if(/*scroll-task{*/task||/*}else{*/!restore&&node!==window||/*}scroll-task*/move(p.scrollLeft,left,p.scrollWidth-p.clientWidth)||move(p.scrollTop,top,p.scrollHeight-p.clientHeight))node.scrollTo({left,top,behavior:'instant'});
+ if(/*scroll-task{*/task||/*}else{*/!restore/*window-node{*/&&node!==window/*}else{*//*}window-node*/||/*}scroll-task*/move(p.scrollLeft,left,p.scrollWidth-p.clientWidth)||move(p.scrollTop,top,p.scrollHeight-p.clientHeight))node.scrollTo({left,top,behavior:'instant'});
 }
 /*scroll-task{*/(task?placeNow:requestAnimationFrame)/*}else{*/requestAnimationFrame/*}scroll-task*/(()=>{/*kept{*/if(r._kept===kept)r._kept=null;
 /*}else{*//*}kept*//*embed-presenter{*/correct?.();
@@ -263,7 +263,7 @@ function /*scroll-task{*/scrollCancel/*}else{*/routeScrollCancel/*}scroll-task*/
      /*pending-panes{*/if(!pending){
        if(scrollWait())routeScrollRestore(true);
        return;
-     }/*}else{*//*window-peer{*/panes.add(window);/*}else{*//*}window-peer*/
+     }/*}else{*//*window-node{*/panes.add(window);/*}else{*//*}window-node*/
      return routeScrollRestore(true);/*}pending-panes*/
    }
  }
@@ -500,7 +500,7 @@ pub(crate) fn scroll_session(
     task: bool,
     carry: bool,
     native: bool,
-    (keep_rows, document_window): (bool, bool),
+    ports @ (keep_rows, document_window): (bool, bool),
 ) -> Result<String, String> {
     use crate::projection::nodes::{disposition, Disposition::Element, SVG};
     use crate::routes::select_template;
@@ -552,8 +552,7 @@ pub(crate) fn scroll_session(
             .replace("/*query*/", &query)
             .replace("/*captured*/", CAPTURE_BLOCKED);
         let runtime = format!("const {name}='{selector}';{runtime}");
-        let page_rows = document_window && window;
-        let runtime = crate::list_window::route_restore(&runtime, keep_rows, page_rows, split)?;
+        let runtime = crate::list_window::route_restore(&runtime, ports, window, split)?;
         let capture = format!("let fields=focus.length?{FOCUS}:null;{key}if(/*scroll-peers{{*/movedPanes||/*}}else{{*//*}}scroll-peers*/{ready}){scroll}{waiting}if(fields){SAVE}(fields);"
         );
         let restore = "routeScrollRestore(/*cover{*/routeStart!==routeTop()[0]&&(/*}else{*//*}cover*//*continuation{*/sameVisit?'same':/*}else{*//*}continuation*/true/*cover{*/)/*}else{*//*}cover*/);/*cover{*/routeStart=null;/*}else{*//*}cover*/";
@@ -581,6 +580,7 @@ pub(crate) fn scroll_session(
     let runtime = select_template(&runtime, "private-rows", pattern.is_some());
     let presenter = crate::page_scroll::presenter_selector(plan);
     let modal = presenter.is_some();
+    let runtime = select_template(&runtime, "window-node", window);
     let runtime = select_template(&runtime, "modal-columns", columns);
     let runtime = select_template(&runtime, "modal-place", modal);
     let runtime = crate::page_scroll::session(plan, &runtime);
@@ -692,7 +692,6 @@ function routeRefocus(record){/*native-pop{*/record=routeTop()[opener]||record||
     // The set holds the visible visit and its moved elements. A second Back can change the visit.
     let pending = native && peers && !direct && !kinds.is_empty();
     let source = select_template(&source, "pending-panes", pending);
-    let source = select_template(&source, "window-peer", window);
     let source = select_template(&source, "scroll-peers", peers);
     let source = select_template(&source, "place-window", window);
     let source = select_template(&source, "kept", crate::commands::scrolls_placed(plan));

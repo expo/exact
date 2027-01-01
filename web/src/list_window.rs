@@ -1204,23 +1204,28 @@ pub(crate) fn route_capture(node: &str, boxes_only: bool) -> String {
 
 pub(crate) fn route_restore(
     runtime: &str,
-    keep_rows: bool,
-    document_window: bool,
+    (keep_rows, document_window): (bool, bool),
+    places_window: bool,
     split: bool,
 ) -> Result<String, String> {
     let entry_key = "/*native-pop{*/entry.key/*}else{*/key/*}native-pop*/";
     let wait_at = choose(split, "waitAt(path)", "waiting=true");
     let element_target = format!("if(next===undefined){wait_at};else y=next;");
     let restore_row = if document_window {
+        let page = optional(places_window, || {
+            format!("else if(top===recorded)top=windowRestore(list,{entry_key},top);")
+        });
         format!(
-            "const list=windowLists.get(node);if(list?.port===node){{const next=windowRestore(list,{entry_key},y);{element_target}}}else if(top===recorded)top=windowRestore(list,{entry_key},top);"
+            "const list=windowLists.get(node);if(list?.port===node){{const next=windowRestore(list,{entry_key},y);{element_target}}}{page}"
         )
     } else if keep_rows {
         format!("const next=windowRestore(windowLists.get(node),{entry_key},y);{element_target}")
     } else {
         String::new()
     };
-    let (before, after) = if document_window {
+    let (before, after) = if !places_window {
+        ("", "")
+    } else if document_window {
         let pending = if split {
             "if(top===undefined){top=recorded;waiting=outside=true;}"
         } else {

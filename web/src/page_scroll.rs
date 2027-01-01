@@ -227,7 +227,18 @@ pub(crate) fn places_window(plan: &Plan) -> bool {
 /// The pane still in view immediately below the top visit. A split marks its last column
 /// even on a direct visit, before any history entry has recorded a sheet.
 pub(crate) fn presenter_selector(plan: &Plan) -> Option<String> {
-    if plan.scroll_sites().automatic.is_empty() || !crate::output::has_overlay(plan) {
+    use exact_plan::RoutePresentation::{ModalOnCompact, Sheet};
+    if plan.scroll_sites().automatic.is_empty() {
+        return None;
+    }
+    // A declared split projects these routes even when the embed has no sheet runtime.
+    let columns = plan.facts.split_navigation && !plan.route_splits.is_empty();
+    let split_modal = columns
+        && plan
+            .routes
+            .iter()
+            .any(|r| matches!(r.presentation, Sheet | ModalOnCompact));
+    if !split_modal && !crate::output::has_overlay(plan) {
         return None;
     }
     if !plan.facts.split_navigation {
@@ -239,7 +250,7 @@ pub(crate) fn presenter_selector(plan: &Plan) -> Option<String> {
         return Some(selector.into());
     }
     let mut selectors = Vec::new();
-    if !plan.route_splits.is_empty() {
+    if columns {
         selectors.push(r#"[data-route-base=""]:has(+[data-route-top=true])"#.to_owned());
     }
     if let Some(sheet) = crate::routes::split::sheet_selector(plan).filter(|_| !embedded(plan)) {

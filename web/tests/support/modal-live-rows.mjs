@@ -177,7 +177,7 @@ export function modalLiveRows({publish, published, test}) {
       expect(inert).toBe(true);
     }, [], {}, engine);
   }
-  const embedded = (title, engine, kind, app, check, path = '/', history = 'document') => {
+  const embedded = (title, engine, kind, app, check, path = '/', {history = 'document', viewport} = {}) => {
     test(`${title} in ${engine}`, async () => {
       const {site} = publish(`modal-embed-${kind}-${engine}`, app, '--embed', '--history', history);
       const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: request =>
@@ -187,7 +187,7 @@ export function modalLiveRows({publish, published, test}) {
       const browser = await suiteBrowser(engine);
       try {
         for (const shadow of [true, false]) {
-          const page = await browser.newPage();
+          const page = await browser.newPage({viewport});
           const errors = [];
           page.on('pageerror', error => errors.push(error.message));
           await page.goto(new URL(path, server.url).href);
@@ -285,6 +285,13 @@ export function modalLiveRows({publish, published, test}) {
     published(`closing a modal at its own address keeps the split detail in place in ${engine}`,
       `modal-split-${engine}`, split, '/compose', closeSplit, [], {}, engine);
     embedded('closing a modal keeps the split detail in place', engine, 'split', split, closeSplit, '/compose');
+    for (const mode of ['modal', 'modal-on-compact']) {
+      const declared = split.replace('compose "/compose"', `compose "/compose" ${mode}`)
+        .replace(' navigationPresentation="modal"', '').replace('minWidth=700', 'minWidth=500');
+      const viewport = mode === 'modal-on-compact' ? {width: 560, height: 720} : undefined;
+      embedded(`closing a route-declared ${mode} keeps the split detail in place`, engine, `split-${mode}`,
+        declared, closeSplit, '/compose', {viewport});
+    }
 
     embedded('closing a modal leaves the surrounding page in place', engine, 'host', inbox, closeOverHost, '/compose');
     published(`closing a modal in a fragment leaves the surrounding page in place in ${engine}`,
@@ -301,7 +308,7 @@ export function modalLiveRows({publish, published, test}) {
           await moveBehind(page);
           await press(page, 'Close Viewer');
           await uncovered(page);
-        }, history === 'hash' ? '/#/viewer' : '/viewer', history);
+        }, history === 'hash' ? '/#/viewer' : '/viewer', {history});
     }
 
     embedded('a measured list that grows with the surrounding page leaves its window in place', engine, 'growing',
