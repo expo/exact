@@ -3,10 +3,10 @@
 //! disabled state and test identifier from the row. In a grouped list
 //! the scroll owns the separator and the content owns the row insets.
 
-use contract_syntax::Nodes;
 use crate::list_actions::SwipeButton;
 use crate::metrics::grouped as metric;
 use crate::{tags, LowerError};
+use contract_syntax::Nodes;
 use contract_syntax::{Attr, BinOp, Expr, Node, Span, StyleDecl, TemplatePart, VisitSpans};
 use exact_kernel_style::StyleId;
 use std::borrow::Cow;
@@ -669,7 +669,10 @@ pub(crate) fn written(node: &Node, row: &dyn Fn(&Node) -> Node) -> Option<Node> 
                 } => Node::Match {
                     tag: *tag,
                     subject: subject.clone(),
-                    some: (some.0.clone(), styled(&some.1, named, row, span, outer).into()),
+                    some: (
+                        some.0.clone(),
+                        styled(&some.1, named, row, span, outer).into(),
+                    ),
                     none: styled(none, named, row, span, outer).into(),
                     span: *at,
                 },

@@ -1,9 +1,9 @@
 //! A grouped row's actions and disclosures (LLP 1116.019 D6): what the
 //! platform's list draws in the tint, and in its disclosure's grey.
 
-use contract_syntax::Nodes;
 use super::{accessory, count, hidden, over, s, symbol, with, LABEL, MARK, TERTIARY};
 use contract_syntax::Node;
+use contract_syntax::Nodes;
 
 /// Whether a row's shown parts are an action cell's: one text, a symbol
 /// that is no accessory before it at most. A symbol an `if` shows (every

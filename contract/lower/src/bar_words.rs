@@ -1,8 +1,8 @@
 //! The words of a header button whose role the system names, on a host that has no system
 //! toolbar buttons (LLP 1252, "System buttons in a native header").
 
-use contract_syntax::Nodes;
 use crate::{controls, err, menus::BUTTON_ROLE, LowerError, Lowerer};
+use contract_syntax::Nodes;
 use contract_syntax::{Attr, Node, Span};
 use contract_types::{Scope, Ty};
 

@@ -6,10 +6,10 @@
 //! targets and actions (`commandfor` as well as `popovertarget`); a confirmation is the
 //! platform's own.
 
-use contract_syntax::Nodes;
 use crate::labelled_by::untyped;
 use crate::LowerError;
 use contract_syntax::inline::settled;
+use contract_syntax::Nodes;
 use contract_syntax::{Attr, Expanded, Expr, Node, Owner, Span, Stmt, UnOp};
 use std::collections::{BTreeMap, BTreeSet};
 

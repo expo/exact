@@ -13,11 +13,11 @@
 //! - Top-level grouped `use { ... }`, `style ... with` / parameterized `style` /
 //!   `&:hover` / `@media`, `api` groups, `assert ===`, `preview`, and `app uses [...]`.
 
-use crate::Nodes;
 use super::*;
 use crate::ast::vnext::{
     EnumVocab, OutcomeVariant, RefinementKind, RefinementTarget, ScalarRefinement, STYLE_LIST_ATTR,
 };
+use crate::Nodes;
 
 /// Format a float cleanly without trailing `.0` for CSS unit strings (`14px`, `1.5rem`).
 pub(super) fn format_unit_number(n: f64) -> String {
@@ -915,7 +915,11 @@ impl Parser<'_> {
         }
         self.eat_block_colon_newline()?;
         let body = self.view_block()?;
-        out.push(Node::WithStyle { attrs, body: body.into(), span });
+        out.push(Node::WithStyle {
+            attrs,
+            body: body.into(),
+            span,
+        });
         Ok(())
     }
 

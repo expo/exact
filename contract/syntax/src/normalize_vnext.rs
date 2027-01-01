@@ -17,13 +17,13 @@
 //! `chrome`, `a11y-merge=true`, `Node::Let`, `Node::WithStyle`, and `Node::MatchArms` stay
 //! first-class through `inline::expand` and lower cleanly in `contract/lower`.
 
-use crate::Nodes;
 use crate::ast::vnext::{FragmentDecl, VNextSyntax, STYLE_LIST_ATTR};
 use crate::ast::{
     Action, Attr, Component, Expr, Field, File, Node, Param, ResourceDecl, ShapeDecl, Stmt,
     StyleDecl, TypeExpr, NOOP,
 };
 use crate::parser::SyntaxError;
+use crate::Nodes;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod bind;
@@ -1178,7 +1178,10 @@ fn expand_fragments(
             } => out.push(Node::Match {
                 tag: *tag,
                 subject: subject.clone(),
-                some: (some.0.clone(), expand_fragments(&some.1, frags, stack)?.into()),
+                some: (
+                    some.0.clone(),
+                    expand_fragments(&some.1, frags, stack)?.into(),
+                ),
                 none: expand_fragments(none, frags, stack)?.into(),
                 span: *span,
             }),
@@ -1312,7 +1315,10 @@ fn substitute_fragment_children(nodes: &[Node], fill: &[Node]) -> Vec<Node> {
             } => out.push(Node::Match {
                 tag: *tag,
                 subject: subject.clone(),
-                some: (some.0.clone(), substitute_fragment_children(&some.1, fill).into()),
+                some: (
+                    some.0.clone(),
+                    substitute_fragment_children(&some.1, fill).into(),
+                ),
                 none: substitute_fragment_children(none, fill).into(),
                 span: *span,
             }),

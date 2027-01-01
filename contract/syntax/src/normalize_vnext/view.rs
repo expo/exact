@@ -7,13 +7,13 @@
 //! - Lower honest `list` `@section`s (`@header`, `@sticky`, `@grid`, `@rows`, `@empty`,
 //!   `@loading`, `@error`, `@footer`), refusing invalid `virtualized=true` combinations loudly.
 
-use crate::Nodes;
 use super::merge_attrs;
 use crate::ast::vnext::STYLE_LIST_ATTR;
 use crate::ast::{Attr, BinOp, Expr, Node, StyleDecl, TemplatePart};
 use crate::parser::SyntaxError;
 use crate::spans::VisitSpans;
 use crate::state::state_of;
+use crate::Nodes;
 use crate::Span;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -282,7 +282,8 @@ fn normalize(
                 }
                 if tag == "list" && children.iter().any(|ch| matches!(ch, Node::Section { .. })) {
                     let children = std::mem::take(children);
-                    *node = lower_list_sections(expanded, children.into(), *span, *instance, styles)?;
+                    *node =
+                        lower_list_sections(expanded, children.into(), *span, *instance, styles)?;
                 } else {
                     *attrs = expanded;
                     normalize(children, styles)?;
@@ -802,7 +803,8 @@ fn split_list_sections(
                 then: body,
                 otherwise: Nodes::new(),
                 span: sec_span,
-            }].into();
+            }]
+            .into();
         }
         if group == EMPTY || bodies[group].is_empty() {
             spans[group] = sec_span;
@@ -1047,7 +1049,8 @@ fn join_list_sections(
             children: scroll_children.into(),
             span,
             instance,
-        }].into(),
+        }]
+        .into(),
         span,
         instance,
     }
