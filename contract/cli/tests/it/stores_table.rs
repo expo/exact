@@ -770,6 +770,15 @@ fn compare(place: Place, uses: &[Use]) {
             if used == Use::Unowned && (hand.is_ok() || placed) {
                 hand = outcome(&app(&NOTHING, used, place, true), used);
             }
+            // An inject by hand has no `where`, so an action with one cannot be provided by hand. A
+            // `where` leaves nothing in the plan, which is then that of the form without it.
+            if store.is_ok() && hand == Err("type-refinement-unproved at `put`".to_owned()) {
+                let mut files = app(kind, used, place, true);
+                for (_, text) in &mut files {
+                    *text = text.replace(" where 0..10", "");
+                }
+                hand = outcome(&files, used);
+            }
             if let Err(hand) = &hand {
                 refused.push(format!("{cell}: {hand}"));
             }
