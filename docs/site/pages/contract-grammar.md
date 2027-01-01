@@ -928,7 +928,7 @@ component App:
 | `with a, b` | Passes these values as further arguments. A change asks again even at the same address. While the same request shows as pending, it finishes first. One or more changes during that read trigger one more read with the latest values. A change replaces a quiet poll immediately. |
 | `for x in xs key=x` | One request for each item. It excludes `with`, `when` and `else`. |
 | `pages … limit N` | Reads a list page by page, up to `N` pages. `more` asks for the next one. It excludes `with`, `else`, `keep` and `for`. |
-| `else empty(…)`, `else source(…)` | The value until the first answer: a zero record with optional field overrides (`empty(field=val)`), or a fallback source call. |
+| `else empty(…)`, `else source(…)` | The value until the first answer: a zero record with optional field overrides (`empty(field=val)`), or [the answer of a second source](contract.md#show-another-source-until-the-first-answer). |
 | `keep` | Keeps the last answer for the next launch, to show while a new one is on its way and without a connection. A `when` that turns false takes it off the screen, as without `keep`. The paragraphs below the table say where this works and what deletes the answer. |
 | `transient` | Leaves the answer out of the cache for the next launch. |
 | `keep duration [for owner]` | Keeps a root mutation's request across interruptions. Use a positive duration of at most 30d. `owner` is a string or an option of a string, and is required in an app with sign-in. It combines with `queue`, `refreshes`, `then` and `on failed`, but excludes `parallel` and `key=`. Its source is declared HTTP, without picked files or streaming. Without `queue`, a send while an operation is open does nothing. |
@@ -2018,7 +2018,7 @@ On the web, iOS, macOS, Android and Windows, `input` also runs for each change d
 
 If your action gives the field another `value` in between, such as the text in capitals, the field on the web, macOS and Android keeps the marked text and takes the new value when the composition ends. A press on a button ends it first, so a Send button finds the whole text and a Clear button empties the field. Leaving the field or the app ends it too.
 
-`selectionStart` and `selectionEnd` of `input` are the selection after the edit on the web. They are too in a field on iOS and in a `textarea` on macOS that also has `selectionchange`. Everywhere else both are 0.
+On the web, in iOS text fields and in a macOS `textarea`, an `input` handler that takes an `InputEvent` receives the selection after the edit. `selectionStart` and `selectionEnd` count UTF-16 units from zero. Inserting 🍑 between A and B leaves both offsets at 3. To paste without extra spaces on iOS and macOS, set `-exact-smart-insert-delete=false`. Use `selectionchange` to track moves between edits. On other fields and hosts both offsets are 0.
 
 There is no `compositionupdate`. `compositionstart` carries only the old text, so on its own it leaves an `input` or `textarea` with `value` read-only. Add `input`, `change` or `compositionend`. To leave Enter or Escape to the input method, read `isComposing` of the `KeyboardEvent`.
 
