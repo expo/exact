@@ -46,7 +46,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             exact_mac_file_drops
         )),
         AdmissionHost::Portable => links.windows_forms(),
-        _ => false,
+        #[cfg(any(not(exact_core_product), exact_android_placement))]
+        AdmissionHost::AndroidHybrid => false,
     };
     let controls = || SELECT & links.property_mask & CONTROLS != 0;
     let styled = SELECT & STYLE_MASK != 0;
