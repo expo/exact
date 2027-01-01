@@ -286,6 +286,7 @@ The web, Android, Linux, Windows and standalone iOS and macOS apps run it. `exac
 - It does not wait for an animation without an end, for a motion that was already under way, or for another element.
 - If nothing plays, `advance` runs right after the action. That is so when no value changes, when no element or more than one has the `id`, after `motion(transition="none")`, and for a motion that Reduce Motion leaves out.
 - If a later action turns the motion around or replaces it, `advance` never runs. Above, that is a press of Undo before the card is gone.
+- If a later action gives a running `animation` new timing, `advance` runs at its new end. If that has passed, it runs right away.
 - If the action opens a page that has an element with the `id`, it waits for that one and not for the one on the page it came from.
 - `then=` can give the action values, as in `then=advance(card.id)`. They are the values at the time of the call.
 - An action cannot name itself. To repeat a motion, use `keyframes` with `infinite`.
@@ -378,6 +379,8 @@ component Timer:
 - The web turns a spring into CSS `linear()` stops, and refuses a curve that needs more than 8,192 segments. iOS and macOS run a `CASpringAnimation`. Android runs springs on `opacity`, `rotate`, `scale`, `translate` and layout transitions. Linux runs them on every property that it animates.
 
 ## Play a sequence with `keyframes`
+
+Declare every animation name a choice can return. For example, if a helper builds an animation from `on ? "breathe" : "pulse"`, declare both `keyframes breathe` and `keyframes pulse`. To switch the animation off, use `"none"`. A percentage in `transform-origin` measures from the left and top of the box. With just `transform-origin="25%"`, the vertical origin is halfway down.
 
 A `keyframes` block lists steps: `from`, `to`, a percentage, or a list such as `0%, 100%`, each followed by styles and an optional `animation-timing-function`. `animation` plays it with the CSS shorthand, such as `pulse 1.6s ease-in-out 200ms 3 alternate both`. A bound choice with `"none"` starts and stops it.
 

@@ -383,7 +383,7 @@ fn lower_for_port_tier(
     let mut program = rewritten(program)?;
     let full = lower_expanded(
         &mut program,
-        (asset_root, manifest, None),
+        (asset_root, manifest),
         args,
         warned,
         origin,
@@ -411,7 +411,7 @@ fn lower_for_port_tier(
             let reuse = Some(reuse);
             lower_expanded(
                 &mut program,
-                (asset_root, manifest, Some(&full.output.plan)),
+                (asset_root, manifest),
                 args,
                 None,
                 None,
@@ -447,6 +447,13 @@ fn lower_for_port_tier(
         }
         if let Some(captured) = capture_out {
             captured.delays = own.delays;
+            if own
+                .framing_census
+                .as_ref()
+                .is_some_and(|c| c.detail.is_some())
+            {
+                captured.framing_census = own.framing_census;
+            }
         }
         return Ok((plan, sites));
     }
@@ -568,7 +575,7 @@ fn rewritten<'c, 'a>(program: Program<'c, 'a>) -> Result<Rewritten<'c, 'a>, Vec<
 #[allow(clippy::too_many_arguments)]
 fn lower_expanded<'a>(
     program: &mut Rewritten<'_, 'a>,
-    (asset_root, manifest, original): (Option<&Path>, Option<&serde_json::Value>, Option<&Plan>),
+    (asset_root, manifest): (Option<&Path>, Option<&serde_json::Value>),
     (capture, profile, tier): (CaptureSites, Profile, ComponentTier),
     warned: Option<&mut Vec<LowerError>>,
     origin: Option<&mut Origin>,
@@ -591,6 +598,9 @@ fn lower_expanded<'a>(
     let env_census = crate::components_census::env_enabled();
     let mut census = (env_census || options.capture_framing_census)
         .then(|| crate::FramingCensus::new(checked.file));
+    if let (Some(census), Some(output)) = (&mut census, &options.costs) {
+        census.detail = Some(Box::new(crate::components_costs::Detail::new(output)));
+    }
     let mut admit = |checked: &Checked<'_>,
                      expanded: &contract_syntax::Expanded,
                      census: Option<&mut crate::FramingCensus>,
@@ -706,6 +716,9 @@ fn lower_expanded<'a>(
             refers || bodies.chain([&p.expanded.root]).any(undecided)
         })
         .map(|_| options.clone());
+    if let (Some(census), Some(output)) = (&mut census, &options.costs) {
+        census.admission(output, checked.file, full_ex, selective.as_ref())?;
+    }
     let mut cx = LowerCx::from_options(options);
     if let Some(previous) = reuse {
         cx.style_cache.replace(previous.styles);
@@ -753,7 +766,7 @@ fn lower_expanded<'a>(
         &checked.types,
         full_ex,
         var_tokens.carried_rows(),
-        (asset_root, targets, original),
+        (asset_root, targets),
         capture,
         profile,
         warned.as_ref().map(|_| &mut text_styles),
@@ -783,7 +796,7 @@ fn lower_expanded<'a>(
         let args = (capture, profile, tier);
         return lower_expanded(
             program,
-            (asset_root, manifest, original),
+            (asset_root, manifest),
             args,
             warned,
             None,
