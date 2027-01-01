@@ -183,7 +183,7 @@ fn workers_share_the_published_inspector_table() {
     assert_eq!(shared, script(&worker));
     drop(worker);
     let mut files = Default::default();
-    inspector.publish(&mut files, Default::default(), false);
+    inspector.publish(&mut files, Default::default());
     assert_eq!(shared, files.values().next().unwrap().as_ptr());
 }
 

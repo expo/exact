@@ -125,7 +125,7 @@ declaration = use | type | enum | fn | data
             | source | api | collection
             | style | keyframes | theme | font | sound | timeline
             | decoration | atom | color-profile
-            | app | routes | component | members | assert | preview ;
+            | app | routes | component | store | members | assert | preview ;
 members     = "members" NAME block( member | provision ) ;
 ```
 
@@ -689,6 +689,26 @@ Only the routes with `handoff=true` are offered. Leave it off pages with private
 
 A `component` holds state, actions and a view. [Components and actions](#components-and-actions) gives its grammar.
 
+### store
+
+```text
+store      = "store" NAME [ "(" param [ "=" expr ] { "," param [ "=" expr ] } [ "," ] ")" ] block( store-part ) ;
+store-part = state | derive | query | resource | mutation | action | "members" STRING NL ;
+store-use  = "store" NAME "=" NAME "(" [ expr { "," expr } [ "," ] ] ")" NL ;
+```
+
+A `store` holds the state, derived values, resources, mutations and actions of one feature. The root component or the screen of a route owns an instance with a `store-use` line among its members, such as `store desk = NoteDesk(id)`. [Keep one feature in a store](contract.md#keep-one-feature-in-a-store) has a complete example of each.
+
+- The arguments follow the order of the parameters, without names. They stay live: a change to one reaches the members that read it.
+- `provide:` with `desk` alone on its line provides the store, and `inject:` with `desk: NoteDesk` takes the nearest `desk`. The compiler refuses a `desk` that is a value or another store, and an `inject:` that gives a store any other type (`syntax-store-inject`).
+- A component reads `desk.draft`, `pending(desk.saved)` and `match desk.note` as it would its own member, and calls `desk.save`. Anything that changes a member from outside the store is refused (`syntax-store-access`), also in the component that owns it.
+- The compiler checks every member, also one that no component reads.
+- A store has no `view`, `props`, `slot`, `provide` or `inject`. It also has no `task`, `sequence` or `store`, its state takes no `persist` or `restore`, and its actions have no `write` to a collection (`syntax-store-member`). Keep a task in the component that owns the store, and let it start an action there that calls the store's, because a task names an action of its own component. Pass a value that outlives a launch as an argument.
+- No other component can own a store, and nor can a row of a list. A screen that owns one is shown by its route or a preview, and by no other component (`syntax-store-place`).
+- The alias shares one set of names with the other members of its component and with the file's `api` names, also where `inject:` takes the store. A store and a type of the app cannot have one name (`syntax-store-name`).
+- A `where` on a parameter holds for each argument. One on a state or on a parameter of an action holds in the store and in every call, also from a component that takes the store with `inject:`. It is checked in the store by itself, so a parameter that gives such a state its value needs a `where` too. An action whose parameter has a `where` can only be called, with all of its arguments. An event, a prop, `provide:` or the `then` of a mutation cannot take it, as in `input=desk.edit` or `pick = desk.edit("7")`. Write an action without the `where` that checks the value with `if` and then calls `desk.edit`.
+- `store` is a word of the language only at the start of a declaration or a member, so an `api`, an action or a state can be named `store`.
+
 ### app
 
 ```text
@@ -754,7 +774,7 @@ section    = "props" block( param [ "=" expr ] NL )
            | "chrome" block( chrome-row NL )
            | "parts" block( NAME ":" NAME { NAME } NL )
            | "params" block( NAME ":" NAME "=" STRING { NAME "=" ( STRING | NUMBER ) } NL )
-           | tool
+           | tool | store-use
            | "members" STRING NL
            | "requires" expr NL
            | ( "always" | "after" | "never" ) ...
@@ -1447,7 +1467,7 @@ A program can follow the grammar and still be refused. These rules cover names, 
 
 ### Names
 
-- The props, `inject` bindings, states, derived values, resources, mutations and actions of a component share one set of names (`type-duplicate-name`).
+- The props, `inject` bindings, [stores](#store), states, derived values, resources, mutations and actions of a component share one set of names (`type-duplicate-name`).
 - A `let` cannot reuse a name that is already in scope (`type-let-shadow`). A `fn`, `type` or `action` cannot share the name of a built-in method (such as `trim`, `map` or `length`) that the same file calls with dot syntax (`syntax-method-shadowed`).
 - Actions cannot call each other in a loop (`syntax-call-cycle`), derived values cannot depend on each other in one (`type-derive-cycle`), and a component cannot use itself (`syntax-inline-depth`).
 - A state whose type cannot be inferred, such as `state items = []` that nothing writes, needs a type (`type-cannot-infer`).
@@ -3230,8 +3250,8 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `showModal(id)`, `close(id)` | Opens and closes a `dialog`. On iOS, `close(id)` also [ends the search](navigation.md#put-controls-beside-the-search-field) of a route's `header`. For a search field outside a `header`, or on any other host, use `blur()`. | All five, Windows |
-| `showPopover(id[, source=])`, `hidePopover(id)` | Opens and closes a popover. `source` is the ID of the element it opens beside. | Web, iOS, macOS, Windows, Linux |
-| `togglePopover(id[, source=])` | Opens a closed popover, or closes an open one. | Web, iOS, macOS, Windows, Linux |
+| `showPopover(id[, source=])`, `hidePopover(id)` | Opens and closes a popover. `source` is the ID of the element it opens beside. | Web, iOS, Android, macOS, Windows, Linux |
+| `togglePopover(id[, source=])` | Opens a closed popover, or closes an open one. | Web, iOS, Android, macOS, Windows, Linux |
 | `showPopover(id, source=, sourceRect=)`, `togglePopover(id, source=, sourceRect=)` | Points at a [rectangle in the source](interactions.md#popovers). Pass a `DOMRect` in points from the view's top left. | iOS, iPadOS, macOS, Windows |
 | `showPopover(id, source=, selectionStart=, selectionEnd=)` | Points at [words in a plain text field](interactions.md#popovers). Pass UTF-16 offsets. | iOS, iPadOS, macOS, Windows |
 | `openWindow(location[, reuse=])` | Opens a route in a window. It needs `routes`. | All five, Windows |
