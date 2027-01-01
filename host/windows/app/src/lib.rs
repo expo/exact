@@ -571,7 +571,7 @@ impl Sources for Standard {
                 let rows = Box::new(kept.ok_or("the app has no folder")?.folder.entry("rows"));
                 exact_windows::Local::over(rows, local)
             };
-            return Ok(Some(Box::new(self.carriers.local(open)?)));
+            return Ok(Some(Box::new(self.carriers.rows(open)?)));
         }
         let open = || {
             let record: Box<dyn exact_windows::Record> = if plan.has_kept_mutations()

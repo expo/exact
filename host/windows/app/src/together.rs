@@ -19,7 +19,7 @@ struct State {
     service: Option<Service>,
     #[cfg(feature = "picture-cache")]
     reads: Option<Reads>,
-    local: Option<Rows>,
+    rows: Option<Rows>,
 }
 
 fn opened<T>(slot: &mut Option<T>, open: impl FnOnce() -> Result<T, String>) -> Result<&T, String> {
@@ -46,9 +46,9 @@ impl Carriers {
         Ok(opened(&mut self.0.lock().unwrap().reads, open)?.window())
     }
 
-    pub fn local(&self, open: impl FnOnce() -> Result<Local, String>) -> Result<Rows, String> {
+    pub fn rows(&self, open: impl FnOnce() -> Result<Local, String>) -> Result<Rows, String> {
         let open = || Ok(Arc::new(Mutex::new(open()?)));
-        Ok(opened(&mut self.0.lock().unwrap().local, open)?.clone())
+        Ok(opened(&mut self.0.lock().unwrap().rows, open)?.clone())
     }
 }
 
