@@ -1,5 +1,13 @@
 //! One hook thread per recording. The hook never calls the provider or waits for a reader.
-use super::api::windows_sys::Win32::{
+use super::{EveryStream, GlobalPointerEvent};
+use std::{
+    cell::RefCell,
+    ptr::{null, null_mut},
+    sync::{Arc, Mutex},
+    thread::JoinHandle,
+    time::{SystemTime, UNIX_EPOCH},
+};
+use windows_sys::Win32::{
     Foundation::{LPARAM, LRESULT, POINT, WPARAM},
     Graphics::Gdi::*,
     System::{
@@ -7,17 +15,6 @@ use super::api::windows_sys::Win32::{
         Threading::GetCurrentThreadId,
     },
     UI::{HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-};
-use super::api::{
-    Context, GlobalPointerEvent, Operations, PressesArgs, Sender, StartListeningArgs,
-    StopListeningArgs,
-};
-use std::{
-    cell::RefCell,
-    ptr::{null, null_mut},
-    sync::{Arc, Mutex},
-    thread::JoinHandle,
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 #[derive(Default)]
@@ -29,7 +26,7 @@ pub struct Provider {
 #[derive(Default)]
 pub(super) struct Recording {
     pub(super) armed: bool,
-    pub(super) readers: Vec<Sender<GlobalPointerEvent>>,
+    pub(super) readers: Vec<EveryStream<GlobalPointerEvent>>,
     pub(super) wake: Option<Box<dyn Fn() + Send>>,
 }
 
@@ -43,7 +40,7 @@ impl Recording {
 
     pub(super) fn prune(&mut self) {
         if !self.readers.is_empty() {
-            self.readers.retain(|reader| !reader.closed());
+            self.readers.retain(|reader| !reader.is_closed());
             if self.readers.is_empty() {
                 self.stop();
             }
@@ -53,16 +50,14 @@ impl Recording {
     pub(super) fn send(&mut self, event: GlobalPointerEvent) {
         if self.armed {
             self.readers
-                .retain(|reader| reader.send_or_fail(event.clone()));
+                .retain(|reader| reader.try_send(event.clone()).is_ok());
             self.armed = !self.readers.is_empty();
         }
     }
 
-    fn fail(&mut self, reason: &str) {
+    fn end(&mut self) {
         self.armed = false;
-        for reader in self.readers.drain(..) {
-            reader.fail(reason);
-        }
+        self.readers.clear();
     }
 }
 
@@ -96,7 +91,7 @@ impl Provider {
                         .map_err(|_| "Mouse monitor stopped.".into());
                 }
                 Err(error) => {
-                    session.fail("Could not start the mouse monitor.");
+                    session.end();
                     return Err(error.to_string());
                 }
             }
@@ -105,23 +100,18 @@ impl Provider {
     }
 }
 
-impl Operations for Provider {
-    fn start_listening(&mut self, _: &Context, _: StartListeningArgs) -> Result<bool, String> {
+impl Provider {
+    pub fn start_listening(&mut self) -> Result<bool, String> {
         self.connect(true)
     }
 
-    fn stop_listening(&mut self, _: &Context, _: StopListeningArgs) -> Result<bool, String> {
+    pub fn stop_listening(&mut self) -> Result<bool, String> {
         self.session.lock().unwrap().stop();
         self.join();
         Ok(true)
     }
 
-    fn presses(
-        &mut self,
-        _: &Context,
-        _: PressesArgs,
-        reader: Sender<GlobalPointerEvent>,
-    ) -> Result<(), String> {
+    pub fn presses(&mut self, reader: EveryStream<GlobalPointerEvent>) -> Result<(), String> {
         let weak = Arc::downgrade(&self.session);
         {
             let mut session = self.session.lock().unwrap();
@@ -130,7 +120,10 @@ impl Operations for Provider {
         }
         reader.on_close(move || {
             if let Some(session) = weak.upgrade() {
-                session.lock().unwrap().prune();
+                // Dropping a reader during a broadcast also calls this hook.
+                if let Ok(mut recording) = session.try_lock() {
+                    recording.prune();
+                }
             }
         });
         self.connect(false).map(|_| ())
@@ -320,7 +313,7 @@ unsafe fn listen(shared: Arc<Mutex<Recording>>, ready: std::sync::mpsc::Sender<b
     let handle = SetWindowsHookExW(WH_MOUSE_LL, Some(hook), GetModuleHandleW(null()), 0);
     let _ = ready.send(!handle.is_null());
     if handle.is_null() {
-        return session.fail("Could not monitor mouse buttons.");
+        return session.end();
     }
     let thread = GetCurrentThreadId();
     session.wake = Some(Box::new(move || {
@@ -339,18 +332,18 @@ unsafe fn listen(shared: Arc<Mutex<Recording>>, ready: std::sync::mpsc::Sender<b
             break;
         }
         if received <= 0 {
-            session.fail("Mouse monitor stopped.");
+            session.end();
             break;
         }
         for sample in batch.drain(..) {
             let Some(event) = sample.event() else {
-                session.fail("Missing pointer location.");
+                session.end();
                 break;
             };
             session.send(event);
         }
         if overflow {
-            session.fail("OverflowError");
+            session.end();
         }
     }
     session.wake = None;

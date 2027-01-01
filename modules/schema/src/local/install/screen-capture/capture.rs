@@ -1,5 +1,13 @@
 // Takes a still of all displays at one moment, when the app asks for it.
-use super::api::windows_sys::{
+use super::{Snapshot, Still};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::Write,
+    os::windows::fs::OpenOptionsExt,
+    path::Path,
+    ptr::{null, null_mut},
+};
+use windows_sys::{
     core::{BOOL, GUID},
     Win32::{
         Foundation::{GENERIC_WRITE, LPARAM, POINT, RECT},
@@ -17,14 +25,6 @@ use super::api::windows_sys::{
         UI::{HiDpi::*, Shell::*, WindowsAndMessaging::*},
     },
 };
-use super::api::{CaptureScreensArgs, Context, Operations, ReleaseScreensArgs, Snapshot, Still};
-use std::{
-    fs::{self, File, OpenOptions},
-    io::Write,
-    os::windows::fs::OpenOptionsExt,
-    path::Path,
-    ptr::{null, null_mut},
-};
 
 /// GDI+ names its PNG encoder by this.
 const PNG: GUID = GUID::from_u128(0x557cf406_1a04_11d3_9a73_0000f81ef32e);
@@ -39,18 +39,14 @@ pub struct Provider {
     calls: u32,
 }
 
-impl Operations for Provider {
-    fn release_screens(&mut self, _: &Context, _: ReleaseScreensArgs) -> Result<bool, String> {
+impl Provider {
+    pub fn release(&mut self) -> bool {
         let held = !self.files.is_empty();
         self.files.clear();
-        Ok(held)
+        held
     }
 
-    fn capture_screens(
-        &mut self,
-        context: &Context,
-        _: CaptureScreensArgs,
-    ) -> Result<Snapshot, String> {
+    pub fn capture(&mut self, folder: &Path) -> Result<Snapshot, String> {
         let displays = unsafe { displays() };
         let edges = |edge: fn(&Display) -> i32| displays.iter().map(edge);
         let all = RECT {
@@ -63,7 +59,6 @@ impl Operations for Provider {
         let taken = unsafe { take(all) };
         self.files.clear();
         let (pixels, pointer) = taken?;
-        let folder = context.data_dir()?;
         // Losing power leaves the files of the last call behind.
         let kept = fs::create_dir_all(folder).and_then(|()| fs::read_dir(folder));
         for file in kept.map_err(|e| e.to_string())?.flatten() {

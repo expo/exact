@@ -13,7 +13,7 @@ fn wide(text: &str) -> Vec<u16> {
 fn command(exe: &Path) -> Vec<u16> {
     let mut command = vec![u16::from(b'"')];
     command.extend(exe.as_os_str().encode_wide());
-    command.extend(wide(&format!("\" {}", exact_windows::LOGIN_ARGUMENT)));
+    command.extend(wide(&format!("\" {}", super::LOGIN_ARGUMENT)));
     command
 }
 

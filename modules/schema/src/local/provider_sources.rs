@@ -119,6 +119,10 @@ fn provider_files(
         return Ok(vec![]);
     }
     let dir = child(root, folder)?;
+    if matches!(target, Target::Windows | Target::Linux) && dir.join("app.rs").is_file() {
+        tree_inputs(root, folder, consulted, bound, 0, target)?;
+        return Ok(vec![format!("{folder}/app.rs")]);
+    }
     let mut paths = vec![];
     for entry in dir
         .read_dir()

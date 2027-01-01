@@ -1,16 +1,5 @@
 //! Places the app's window and holds the shape of its page.
-use super::api::windows_sys::{
-    core::BOOL,
-    Win32::{
-        Foundation::{HWND, LPARAM, RECT},
-        Graphics::{Dwm::*, Gdi::*},
-        UI::{HiDpi::*, WindowsAndMessaging::*},
-    },
-};
-use super::api::{
-    app_window, hold_shape, shaped, Context, GetWindowBoundsArgs, Operations, SetAspectRatioArgs,
-    SetBoundsArgs, WindowBounds,
-};
+use super::{hold_shape, shaped, SetAspectRatioOptions, SetBoundsOptions, WindowBounds};
 use std::{
     array::from_fn,
     io::Error,
@@ -22,6 +11,14 @@ use std::{
     thread::{sleep, spawn, JoinHandle},
     time::{Duration, Instant},
 };
+use windows_sys::{
+    core::BOOL,
+    Win32::{
+        Foundation::{HWND, LPARAM, RECT},
+        Graphics::{Dwm::*, Gdi::*},
+        UI::{HiDpi::*, WindowsAndMessaging::*},
+    },
+};
 
 const STEP: Duration = Duration::from_millis(16);
 const MOVE: Duration = Duration::from_millis(200);
@@ -32,13 +29,9 @@ const GRIP: [f64; 2] = [200., 32.];
 #[derive(Default)]
 pub struct Provider(Option<(JoinHandle<Result<bool, String>>, Arc<AtomicBool>)>);
 
-impl Operations for Provider {
-    fn get_window_bounds(
-        &mut self,
-        _: &Context,
-        _: GetWindowBoundsArgs,
-    ) -> Result<WindowBounds, String> {
-        let (window, displays) = (own()?, unsafe { displays() }?);
+impl Provider {
+    pub fn get_window_bounds(&mut self, window: HWND) -> Result<WindowBounds, String> {
+        let displays = unsafe { displays() }?;
         let frame = match unsafe { restored(window, &displays) } {
             Some(frame) => frame,
             None => unsafe { frames(window) }?.0,
@@ -59,7 +52,12 @@ impl Operations for Provider {
     }
 
     /// False if a newer call or the person's hand ends the move early.
-    fn set_bounds(&mut self, context: &Context, args: SetBoundsArgs) -> Result<bool, String> {
+    pub fn set_bounds(
+        &mut self,
+        window: HWND,
+        cancelled: impl Fn() -> bool,
+        args: SetBoundsOptions,
+    ) -> Result<bool, String> {
         for (name, value) in [("width", args.width), ("height", args.height)] {
             if value <= 0. {
                 return Err(format!("{name}: Give a size above 0."));
@@ -70,7 +68,6 @@ impl Operations for Provider {
             stop.store(true, Relaxed);
             let _ = thread.join();
         }
-        let window = own()?;
         if unsafe { taken(window) } {
             return Ok(false);
         }
@@ -90,7 +87,7 @@ impl Operations for Provider {
         let thread = spawn(move || unsafe { glide(handle as HWND, &displays, to, &told) });
         while !thread.is_finished() {
             // The page has left this call. The window still arrives, unless the next call moves it.
-            if context.cancelled() {
+            if cancelled() {
                 self.0 = Some((thread, stop));
                 return Ok(false);
             }
@@ -103,14 +100,17 @@ impl Operations for Provider {
 
     /// Holds the width of the page at `ratio` times its height while a person resizes the window.
     /// 0 lets go. False if the display has no room for the shape.
-    fn set_aspect_ratio(&mut self, _: &Context, args: SetAspectRatioArgs) -> Result<bool, String> {
+    pub fn set_aspect_ratio(
+        &mut self,
+        window: HWND,
+        args: SetAspectRatioOptions,
+    ) -> Result<bool, String> {
         if args.ratio < 0. {
             return Err("ratio: Give the width divided by the height, or 0 to let go.".into());
         }
         if let Some((thread, _)) = self.0.take() {
             let _ = thread.join();
         }
-        let window = own()?;
         if unsafe { taken(window) } {
             return Ok(false);
         }
@@ -133,10 +133,6 @@ impl Operations for Provider {
         let to = reachable(&displays, display, [seen[0], seen[1], right, bottom]);
         unsafe { settle(window, &displays, to) }
     }
-}
-
-fn own() -> Result<HWND, String> {
-    app_window().ok_or("The app has no window.".into())
 }
 
 /// Left, top, right and bottom: in pixels, or in the page's units of 96 to the inch.

@@ -1,5 +1,12 @@
 //! Hears a shortcut of the app while the person works in any program.
-use super::api::windows_sys::{
+use exact_app::{Error, Stream};
+use exact_types::{GlobalShortcut, GlobalShortcutOptions};
+use std::cell::RefCell;
+use std::{
+    ptr::null_mut,
+    thread::{spawn, JoinHandle},
+};
+use windows_sys::{
     core::w,
     Win32::{
         Foundation::{GetLastError, ERROR_HOTKEY_ALREADY_REGISTERED, ERROR_SUCCESS},
@@ -7,42 +14,39 @@ use super::api::windows_sys::{
         UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
 };
-use super::api::{Context, GlobalShortcut, GlobalShortcutArgs, Operations, Sender};
-use std::{
-    ptr::null_mut,
-    thread::{spawn, JoinHandle},
-};
 
 /// The sender and the thread of each shortcut that the page has opened. A shortcut that Windows
 /// refused stays here too, so that the page keeps the reason.
 #[derive(Default)]
-pub struct Provider(Vec<(Sender<GlobalShortcut>, JoinHandle<()>)>);
+struct Provider(RefCell<Vec<(Stream<GlobalShortcut>, JoinHandle<()>)>>);
 
-impl Operations for Provider {
-    fn global_shortcut(
-        &mut self,
-        _: &Context,
-        args: GlobalShortcutArgs,
-        sender: Sender<GlobalShortcut>,
-    ) -> Result<(), String> {
+exact_app::export!(Provider: globalShortcut);
+
+impl Provider {
+    async fn global_shortcut(
+        &self,
+        args: GlobalShortcutOptions,
+        sender: Stream<GlobalShortcut>,
+    ) -> Result<(), Error> {
+        let mut listeners = self.0.borrow_mut();
         // A closed shortcut keeps its keys until its thread ends, and this one can ask for them.
-        let opened = std::mem::take(&mut self.0).into_iter();
-        let (closed, open): (Vec<_>, _) = opened.partition(|(sender, _)| sender.closed());
-        self.0 = open;
+        let opened = std::mem::take(&mut *listeners).into_iter();
+        let (closed, open): (Vec<_>, _) = opened.partition(|(sender, _)| sender.is_closed());
+        *listeners = open;
         for (_, thread) in closed {
             let _ = thread.join();
         }
         let listener = sender.clone();
         let thread = spawn(move || unsafe { listen(&listener, &args.keys) });
-        self.0.push((sender, thread));
+        listeners.push((sender, thread));
         Ok(())
     }
 }
 
 /// Hold the keys until the page closes the stream. Windows sends the presses to this thread.
-unsafe fn listen(sender: &Sender<GlobalShortcut>, keys: &str) {
+unsafe fn listen(sender: &Stream<GlobalShortcut>, keys: &str) {
     let said = |reason: &str, presses| {
-        let _ = sender.send(GlobalShortcut {
+        let _ = sender.push(GlobalShortcut {
             registered: reason.is_empty(),
             reason: reason.into(),
             presses,
