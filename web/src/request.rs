@@ -243,6 +243,21 @@ pub fn render_public<R: Read>(
     server.respond(url, limits, fetch, Some(&resolve), Instant::now, true)
 }
 
+fn request_refusal(why: String) -> Box<Diagnostic> {
+    let message = format!(
+        "The request renderer cannot prepare the first HTML for `render=request` with {why}."
+    );
+    let mut error = Diagnostic::new(crate::diagnostic::STATIC, message)
+        .lost("The server cannot render this app per request.")
+        .fix(exact_diag::Fix::command(
+            "Remove the named feature or use `render=client`, then check the app again",
+            exact_diag::Applicability::None,
+            ["exact", "check", "web"],
+        ));
+    error.doc = "web/REFERENCE.md#request-rendering".into();
+    Box::new(error)
+}
+
 // Only the request engine gets absolute URLs. The published script still resolves
 // the same paths against the browser's origin, including on later refreshes.
 fn request_index(
@@ -375,14 +390,13 @@ impl Server {
         let serves = interactive.values().any(|(_, shell)| shell.is_some());
         let request = (serves || !rendered.is_empty())
             .then(|| {
-                // Export validates the unbound plan. Only the host knows its serving origin.
-                let index = if config.export {
+                // Checks and exports admit the graph before the host binds the serving origin.
+                let index = if census.check_only || config.export {
                     routing.index
                 } else {
                     request_index(plan, routing.index, config.origin.as_deref())?
                 };
-                RequestPlan::new(index, snapshot::host().column)
-                    .map_err(|e| Box::new(projection::unsupported(e)))
+                RequestPlan::new(index, snapshot::host().column).map_err(request_refusal)
             })
             .transpose()?;
         Ok(Self {
