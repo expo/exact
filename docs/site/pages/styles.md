@@ -1023,7 +1023,7 @@ component Price:
 
 An inner `text` stands on the line of the `text` around it, in that line's colour. A link in it keeps its own underline.
 
-The web, iOS, macOS, Android and Linux draw the colour. On Linux, the line is as opaque as the letters above it, and high contrast draws it in their colour. `exact check` refuses the colour on Windows. Omit it there, and `text-decoration="underline"` draws the line in the colour of the text.
+Every host draws the colour. On Linux and Windows, the line is as opaque as the letters above it, and high contrast draws it in their colour.
 
 `text-underline-offset` moves an underline away from the letters. It takes a length, a percentage of the font size, or a calculation of both, such as `max(2px, 10%)`. A negative one moves the line up:
 
@@ -1034,9 +1034,9 @@ component Terms:
       text "Read the terms" font-size=20 text-decoration="underline" text-underline-offset="4px"
 ```
 
-The offset is the distance from the baseline of the letters to the top of the line. `auto`, the default, leaves the line where the font puts it. An inner `text` inherits the offset for an underline of its own, and a strike does not move. The web and Android draw the offset. `exact check` refuses it on iOS, macOS, Linux and Windows. Omit it there, and the line stays where the font puts it.
+The offset is the distance from the baseline of the letters to the top of the line. `auto`, the default, leaves the line where the font puts it. An inner `text` inherits the offset for an underline of its own, and a strike does not move. The web, Android, Linux and Windows draw the offset. `exact check` refuses it on iOS and macOS. Omit it there, and the line stays where the font puts it.
 
-Android draws one underline for each run of letters. Where an inner `text` has an underline of its own inside an underlined `text`, the web draws both lines, and Android draws the inner one. An offset cannot read `env()` on Android, and `exact check` refuses it there.
+Android, Linux and Windows draw one underline for each run of letters. Where an inner `text` has an underline of its own inside an underlined `text`, the web draws both lines, and they draw the inner one. An offset cannot read `env()` on Android, and `exact check` refuses it there.
 
 On Android, a line with its own colour or offset casts no blurred `text-shadow` when the text wraps. The letters keep their shadow.
 

@@ -49,7 +49,7 @@ pub(super) fn runs(
     let inline::Parts {
         spans,
         spaces,
-        line_inks,
+        line_looks,
         links,
     } = parts;
     let owners = |id| native::hover::ink_owners(scene, companion, id);
@@ -155,15 +155,15 @@ pub(super) fn runs(
             ink.filter(|_| !follows),
             language(scene, id),
         );
-        let (shown, inks) = palette.text_lines(scene, id, lines);
+        let (shown, look) = palette.text_lines(scene, id, lines);
         run.decoration = shown;
         let mut push = |run: Run| {
-            if let Some(inks) = inks {
-                line_inks.push((runs.len(), inks));
+            if let Some(look) = look {
+                line_looks.push((runs.len(), look));
             }
             runs.push(run);
         };
-        run.decoration |= if inks.is_some() { COLOURED } else { 0 };
+        run.decoration |= if look.is_some() { OWN_LINES } else { 0 };
         let Some(markdown) = markdown else {
             push(run);
             continue;
@@ -213,14 +213,29 @@ pub(super) fn runs(
     runs
 }
 
+fn line_looks(c: &Control) -> &[(usize, crate::paint::LineLook)] {
+    c.inner
+        .as_ref()
+        .map_or(&[], |inner| &inner.parts.line_looks)
+}
+
+/// The underlines that a presenter draws itself.
+pub(super) fn moved(c: &Control) -> Vec<Moved> {
+    let moved = line_looks(c).iter().filter_map(|(i, look)| {
+        let run = c.runs.get(*i)?;
+        let start = i.checked_sub(1).map_or(0, |before| c.runs[before].end);
+        Moved::new(look, start..run.end, run.ink)
+    });
+    moved.collect()
+}
+
 pub(super) fn attrs(c: &Control) -> pango::AttrList {
     let attrs = pango::AttrList::new();
     for part in inline::parts(c).into_iter().flat_map(|p| &p.spaces) {
         part.space.apply(&attrs, &c.title);
     }
     let mut start = 0;
-    let inks = c.inner.as_ref().map_or(&[][..], |i| &i.parts.line_inks);
-    let mut inks = inks.iter().peekable();
+    let mut looks = line_looks(c).iter().peekable();
     for (i, &run) in c.runs.iter().enumerate() {
         let mut run = run;
         // The theme has a colour for a link.
@@ -228,8 +243,8 @@ pub(super) fn attrs(c: &Control) -> pango::AttrList {
             run.ink = None;
         }
         run.apply(&attrs, start);
-        if let Some((_, inks)) = inks.next_if(|(run, _)| *run == i) {
-            run.colour_lines(&attrs, start, inks);
+        if let Some((_, look)) = looks.next_if(|(run, _)| *run == i) {
+            run.colour_lines(&attrs, start, &look.inks);
         }
         start = run.end;
     }
@@ -242,7 +257,7 @@ pub(super) fn attrs(c: &Control) -> pango::AttrList {
         }
         run.apply(&attrs, 0);
     }
-    if c.role == Role::Link {
+    if c.role == Role::Link && !inline::moves_lines(c) {
         attrs.insert(pango::AttrInt::new_underline(pango::Underline::Single));
     }
     attrs

@@ -158,6 +158,82 @@ mod native {
         }
     }
 
+    /// The top and height of each band of rows that a channel leads in.
+    #[cfg(feature = "forms")]
+    fn bands(frame: &Frame, lead: usize) -> Vec<[i32; 2]> {
+        let mut bands: Vec<[i32; 2]> = Vec::new();
+        for (y, row) in (0..).zip(frame.pixels.chunks_exact(frame.width as usize)) {
+            let leads = |p: &&u32| {
+                let p = p.to_le_bytes();
+                let mut others = (0..3).filter(|&i| i != lead);
+                others.all(|i| p[lead] > p[i].saturating_add(60))
+            };
+            if row.iter().filter(leads).count() < 6 {
+                continue;
+            }
+            match bands.last_mut() {
+                Some([top, height]) if *top + *height == y => *height += 1,
+                _ => bands.push([y, 1]),
+            }
+        }
+        bands
+    }
+
+    /// Chrome draws the line in the same rows.
+    #[cfg(feature = "forms")]
+    #[test]
+    fn seeded_an_underline_keeps_its_distance_and_each_line_its_colour() {
+        let shown = |text: &str, style: &str, dpi: u32| {
+            let source = format!(
+                r##"component App:
+  view:
+    column width=200 height=160 background-color="#ffffff" color="#ff0000" font-size=20 line-height="40px":
+{}
+"##,
+                text.replace("{}", style)
+            );
+            let frame = render_at(&source, (200 * dpi / 96, 160 * dpi / 96), dpi);
+            [1, 2].map(|lead| bands(&frame, lead))
+        };
+        for (text, lines) in [
+            ("      text \"HHHHH\" {}", 1),
+            ("      text \"HHHHH HHHHH\" width=100 {}", 2),
+            (
+                "      text \"םםםםם םםםםם\" width=80 direction=\"rtl\" {}",
+                2,
+            ),
+            (
+                "      text:\n        text \"HHH \"\n        text \"HHHHH\" {}",
+                1,
+            ),
+        ] {
+            for dpi in [96, 192] {
+                let [_, letters] = shown(text, "", dpi);
+                assert_eq!(letters.len(), lines, "{text}");
+                for (offset, points) in [("0", 0), ("4px", 4), ("10%", 2), ("-25px", -25)] {
+                    let style = format!(
+                        "text-decoration=\"underline #00ff00\" text-underline-offset=\"{offset}\""
+                    );
+                    let [under, _] = shown(text, &style, dpi);
+                    let tops: Vec<_> = under.iter().map(|band| band[0]).collect();
+                    let move_by = points * dpi as i32 / 96;
+                    let wanted = letters.iter().map(|[top, height]| top + height + move_by);
+                    assert_eq!(
+                        tops,
+                        wanted.collect::<Vec<_>>(),
+                        "{offset} at {dpi}: {text}"
+                    );
+                }
+                let style = "text-decoration=\"line-through #00ff00\"";
+                let [through, _] = shown(text, style, dpi);
+                assert_eq!(through.len(), lines, "{text}");
+                for ([top, _], [letters, height]) in through.iter().zip(&letters) {
+                    assert!((letters + 1..letters + height).contains(top), "{text}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn seeded_directwrite_repaints_ranges_on_cached_text() {
         let program = compile(super::MATCHES).with_directwrite();

@@ -507,6 +507,17 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
 }
 
 #[test]
+fn the_colour_and_the_place_of_a_line_are_admitted_on_a_text() {
+    for body in [
+        r##"text "a" text-decoration="underline #ff0000" text-underline-offset="10%""##,
+        r##"text "a" text-decoration="line-through light-dark(#ff0000, #00ff00)""##,
+        "column text-underline-offset=\"-2px\":\n        text \"a\" text-decoration=\"underline\"",
+    ] {
+        assert_eq!(refused(&view(body)), "", "{body}");
+    }
+}
+
+#[test]
 fn seeded_text_transform_is_admitted() {
     for transform in ["none", "uppercase", "lowercase", "capitalize"] {
         for body in [

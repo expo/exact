@@ -110,6 +110,7 @@ pub(super) const ANY: &[StyleId] = {
         TextTransform,
         WhiteSpace,
         TextWrapStyle,
+        TextUnderlineOffset,
         OverflowWrap,
         // CSS leaves hyphenation to the platform's dictionaries. There are none here.
         Hyphens,
@@ -131,6 +132,7 @@ pub(super) const ONLY: &[(&[NodeType], &[StyleId])] = {
             &[Text],
             &[
                 StyleId::TextDecorationLine,
+                StyleId::TextDecorationColor,
                 StyleId::TextOverflow,
                 StyleId::LineClamp,
             ],
@@ -318,11 +320,7 @@ impl Report<'_> {
                     );
                 }
                 let mut message = format!("Windows does not draw the style `{name}` yet.");
-                if style == StyleId::TextDecorationColor {
-                    message.push_str(" Remove it from the Windows entry. `text-decoration` draws the line in the text's own colour.");
-                } else if style == StyleId::TextUnderlineOffset {
-                    message.push_str(" Remove it from the Windows entry. The underline is where the font puts it.");
-                } else if style == StyleId::SymbolEffect {
+                if style == StyleId::SymbolEffect {
                     message.push_str(" Remove `-exact-symbol-effect` from the Windows entry.");
                 }
                 return self.refuse(message, Some(site));

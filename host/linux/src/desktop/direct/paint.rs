@@ -639,7 +639,7 @@ impl Model {
                 caption.highlight(ctx, x, y, s.ordered(), highlight(c.palette));
             }
             color(ctx, ink);
-            caption.draw(ctx, x, y);
+            caption.draw(ctx, x, y).map_err(failed)?;
             if let Some(parts) = inline::parts(c).filter(|p| !p.spaces.is_empty()) {
                 let (dark, ink) = (c.palette.dark, raster::rgba(ink));
                 for (line, x, y) in caption.placed((x, y)) {

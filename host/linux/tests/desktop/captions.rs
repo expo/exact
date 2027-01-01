@@ -325,7 +325,7 @@ fn only_an_app_that_colours_a_line_keeps_its_colour() {
     assert!(controls
         .iter()
         .flat_map(|c| &c.runs)
-        .all(|run| run.decoration < text::COLOURED));
+        .all(|run| run.decoration < text::OWN_LINES));
     // A colour in the run would make each one larger.
     assert_eq!(std::mem::size_of::<text::Run>(), 56);
 
@@ -337,4 +337,108 @@ fn only_an_app_that_colours_a_line_keeps_its_colour() {
     );
     assert_eq!(lines, [text, format!("Underline 0..3, {green} 0..3")]);
     assert!(controls.iter().all(|c| inline::parts(c).is_none()));
+}
+
+/// The tops of the rows that a colour leads in, in premultiplied BGRA.
+fn bands(pixels: &[u8], width: i32, lead: usize) -> Vec<[i32; 2]> {
+    let mut bands: Vec<[i32; 2]> = Vec::new();
+    for (y, row) in (0..).zip(pixels.chunks_exact(width as usize * 4)) {
+        let leads = |p: &&[u8]| {
+            let others = (0..3).filter(|&i| i != lead);
+            others
+                .into_iter()
+                .all(|i| p[lead] > p[i].saturating_add(60))
+        };
+        if row.chunks_exact(4).filter(leads).count() < 6 {
+            continue;
+        }
+        match bands.last_mut() {
+            Some([top, height]) if *top + *height == y => *height += 1,
+            _ => bands.push([y, 1]),
+        }
+    }
+    bands
+}
+
+/// Chrome draws the line in the same rows.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_every_label_of_a_window_moves_its_underline_by_the_offset() {
+    let shown = |source: &str, selected: bool| {
+        let (controls, ..) = decorated(source);
+        let [c] = &controls[..] else {
+            panic!("one label")
+        };
+        let mut native = Native::bind(
+            c,
+            mpsc::channel().0,
+            Rc::default(),
+            &Default::default(),
+            None,
+            #[cfg(feature = "providers")]
+            &Default::default(),
+        )
+        .unwrap();
+        native.apply(c, 0, &mut Default::default());
+        native.widget.set_size_request(c.rect.w, c.rect.h);
+        let window = Window::builder().child(&native.widget).build();
+        window.present();
+        if selected {
+            inline::label(&native.widget).unwrap().select_region(0, -1);
+        }
+        let pixels = composition::picture(&window, &native.widget);
+        let width = native.widget.width();
+        window.close();
+        let found = [1, 2].map(|lead| bands(&pixels, width, lead));
+        #[cfg(feature = "wayland-desktop")]
+        if !selected && c.kind == Kind::Text {
+            let map = pangocairo::FontMap::default();
+            let caption = crate::shaped::Caption::new(
+                &pango::prelude::FontMapExt::create_context(&map),
+                c,
+                0.,
+            );
+            let (w, h) = (c.rect.w, c.rect.h);
+            let mut image = cairo::ImageSurface::create(cairo::Format::ARgb32, w, h).unwrap();
+            {
+                let ctx = cairo::Context::new(&image).unwrap();
+                ctx.set_source_rgb(1., 0., 0.);
+                caption.draw(&ctx, 0, 0).unwrap();
+            }
+            let data = image.data().unwrap().to_vec();
+            let drawn = [1, 2].map(|lead| bands(&data, w, lead));
+            let gaps = |[under, letters]: &[Vec<[i32; 2]>; 2]| {
+                let pairs = under.iter().zip(letters);
+                pairs.map(|(u, l)| u[0] - l[0] - l[1]).collect::<Vec<_>>()
+            };
+            assert_eq!(gaps(&drawn), gaps(&found), "{source}");
+        }
+        found
+    };
+    const LINE: &str = "text-decoration=\"underline #00ff00\" text-underline-offset=\"{}\"";
+    let face = "color=\"#ff0000\" font-size=20 line-height=\"40px\" height=100";
+    for (view, lines) in [
+        (format!("      text \"HHHHH\" {face} {LINE}\n"), 1),
+        (format!("      text \"HHHHH HHHHH\" {face} width=100 {LINE}\n"), 2),
+        (format!("      text \"םםםםם םםםםם\" {face} width=80 direction=\"rtl\" {LINE}\n"), 2),
+        (format!("      text {face}:\n        text \"HHH \"\n        text \"HHHHH\" {LINE}\n"), 1),
+        (format!("      text {face} {LINE}:\n        text \"HHH \" font-weight=700\n        text \"HHH\" font-size=14\n"), 1),
+        (format!("      button appearance=\"none\" height=80:\n        text \"HHHHH\" {face} {LINE}\n"), 1),
+        (format!("      link href=\"/\" height=80:\n        text \"HHHHH\" {face} {LINE}\n"), 1),
+    ] {
+        // Here the line touches no letter.
+        let [_, letters] = shown(&view.replace("{}", "-25px"), false);
+        assert_eq!(letters.len(), lines, "{view}");
+        for (offset, points) in [("0", 0), ("4px", 4), ("10%", 2), ("-25px", -25)] {
+            for selected in [false, true] {
+                if selected && !view.trim().starts_with("text") {
+                    continue;
+                }
+                let [under, _] = shown(&view.replace("{}", offset), selected);
+                let tops: Vec<_> = under.iter().map(|band| band[0]).collect();
+                let wanted = letters.iter().map(|[top, height]| top + height + points);
+                assert_eq!(tops, wanted.collect::<Vec<_>>(), "{offset} {selected} {view}");
+            }
+        }
+    }
 }
