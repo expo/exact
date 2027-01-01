@@ -604,6 +604,7 @@ fn listener_socket(dir: &Option<tempfile::TempDir>) -> Option<PathBuf> {
 
 struct IosRunner {
     compiler: Option<Box<contract::CompileSession>>,
+    kotlin: app_code::KotlinNativeDevCompiler,
     preview: Option<String>,
     store: Option<preview::Store>,
     app: PathBuf,
@@ -622,7 +623,7 @@ struct IosRunner {
     modules: ios::Modules,
     watch: interactive::WatchApp,
     current_dir: Option<PathBuf>,
-    /// What the running app was built into.
+    /// The last launch, acknowledged socket save or approval for the HTTP poller.
     running: Option<String>,
     installed: Option<InstalledAppCode>,
     /// What `app.rs` was last compiled from. Some files can lie outside the app.
@@ -640,6 +641,7 @@ impl IosRunner {
     fn new(app: PathBuf) -> Self {
         let run_root = dev_cache(&app, "dev-ios").join(format!("run-{}", run_id()));
         Self {
+            kotlin: Default::default(),
             app,
             run_root,
             compiler: None,
@@ -793,7 +795,7 @@ impl IosRunner {
         }
         let work = self.run_root.join("app-code");
         let built = app_code::Build::for_simulator(&self.app, &installed.manifest, work);
-        let built = match built.compile_bundle() {
+        let built = match built.compile_bundle_for_edit(Some(&mut self.kotlin)) {
             Ok(built) => built,
             Err(why) => return refused(why),
         };
@@ -932,7 +934,11 @@ impl IosRunner {
             }
             return Ok(());
         }
-        let edit_key = ios::edit_key(&bundle);
+        let live = Resident::live_server(
+            self.preview.is_some(),
+            bundle.join("canvas-drawers.json").is_file(),
+        );
+        let edit_key = ios::edit_key(&bundle, live.is_some());
         let mut restart_url = None;
         if let Some(pid) = open.filter(|_| saving) {
             if let Some(listener) = &self.listener {
@@ -943,7 +949,7 @@ impl IosRunner {
                 } else if self.edit_key.is_some() || (self.current.is_some() && self.accepts_edits)
                 {
                     let result = if edit_key.is_some() {
-                        ios::publish_linked(listener.path(), &bundle)
+                        ios::publish_linked(listener.path(), &bundle, live.as_deref())
                             .map(|()| self.running = built.clone())
                     } else {
                         ios::publish(
@@ -957,7 +963,12 @@ impl IosRunner {
                     match result {
                         Ok(()) => {
                             self.follow_watch(&sim, &bundle);
-                            eprintln!("exact dev (iOS): applied the save in place [pid {pid}]");
+                            let status = if live.is_some() {
+                                "approved the save for HTTP reload"
+                            } else {
+                                "published the save in place"
+                            };
+                            eprintln!("exact dev (iOS): {status} [pid {pid}]");
                             return Ok(());
                         }
                         Err(why) if self.preview.is_some() => {
@@ -1014,21 +1025,23 @@ impl IosRunner {
         }
         let listener = make_listener(
             cfg!(unix)
-                && (publication.is_some() || setup.is_some() || edit_key.is_some())
-                && Resident::live_server(
-                    self.preview.is_some(),
-                    bundle.join("canvas-drawers.json").is_file(),
-                )
-                .is_none(),
+                && (edit_key.is_some()
+                    || setup.is_some()
+                    || publication.is_some() && live.is_none()),
         )?;
-        let socket = listener_socket(&listener);
+        let edits = if let (Some(dir), Some(origin)) = (&listener, live) {
+            ios::authorize_live(dir.path(), &bundle, &origin)?;
+            Some(dir.path().join("live.json"))
+        } else {
+            listener_socket(&listener)
+        };
         let (pid, accepts_edits) = if let Some(store) = store {
             let launch = interactive::launch_preview(
                 &sim,
                 &bundle,
                 &identifier,
                 store.folder.path(),
-                socket.as_deref(),
+                edits.as_deref(),
             )
             .and_then(|pid| {
                 if let Some(handoff) = handoff {
@@ -1045,13 +1058,8 @@ impl IosRunner {
         } else {
             let (default_url, accepts_edits) = interactive::launch_details(&self.app, &bundle)?;
             let url = restart_url.unwrap_or(default_url);
-            let pid = interactive::launch_with_edits(
-                &sim,
-                &bundle,
-                &identifier,
-                &url,
-                socket.as_deref(),
-            )?;
+            let pid =
+                interactive::launch_with_edits(&sim, &bundle, &identifier, &url, edits.as_deref())?;
             (pid, accepts_edits)
         };
         if candidate.is_some() {
@@ -1430,16 +1438,6 @@ fn launch_refusal(app: &Path, error: exact_apple_tool::Failure) -> Diagnostic {
             "Launch the app",
             &["xcrun", "simctl", "launch", "booted", &identifier],
         ))
-}
-
-fn stamped_bundle_id(app: &Path) -> Option<String> {
-    let mut value: Value = serde_json::from_slice(&fs::read(app.join("app.json")).ok()?).ok()?;
-    contract::apply_variant(&mut value).ok()?;
-    let id = value
-        .pointer("/app/id")
-        .or_else(|| value.get("id"))?
-        .as_str()?;
-    Some(format!("org.exact.skeleton.{id}.development.{DEV_SESSION}"))
 }
 
 fn open_browser(url: &str) {

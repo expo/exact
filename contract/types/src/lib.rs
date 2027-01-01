@@ -24,7 +24,9 @@ mod text_ranges;
 pub use activities::option_type as activity_option_type;
 mod bounds;
 mod calls;
-pub use calls::{optional_choice, resolve_stdlib, BUILTIN_FLAT, BUILTIN_MAP, BUILTIN_SOME};
+pub use calls::{
+    optional_choice, resolve_stdlib, BUILTIN_FLAT, BUILTIN_MAP, BUILTIN_REPLACE_ALL, BUILTIN_SOME,
+};
 mod checks;
 pub use checks::{can_unify, offset_param, style_value, surface_color};
 mod closed;
@@ -54,6 +56,7 @@ mod list_maximum;
 mod lists;
 mod literals;
 mod match_arms;
+pub use match_arms::each_arm as each_match_arm;
 mod media;
 mod mutations;
 pub mod native_view;
