@@ -440,16 +440,13 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Works | Works | Works | Refused | Works | Refused | Works | Refused |
 | Laser S (`app.lsr`) | Works | Works | Works | Refused | Works | Refused | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Refused | Refused | Refused | Works | Refused |
-| Swift (`app.swift`) | Works | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Works | Refused | Works | Refused |
-| Kotlin (`app.kt`) | Works | Works | Works | Refused | Gap (2026-12-30) | Refused | Works | Refused |
+| Swift (`app.swift`) | Works | Works | Works | Refused | Works | Refused | Works | Refused |
+| Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Refused | Works | Refused |
 
 **Gaps**
 
 - `app.ts` on macOS (2026-12-30): Origin collections on macOS cannot run app.ts yet; use app.rs or app.c.
 - `app.ts` on iOS (2026-12-30): Origin collections on iOS cannot run app.ts yet; use app.rs or app.c.
-- `app.swift` on macOS (2026-12-30): Swift lane verifies app.swift beside Contract collections on macOS.
-- `app.swift` on iOS (2026-12-30): Swift lane verifies app.swift beside Contract collections on iOS.
-- `app.kt` on Android (2026-12-30): Kotlin lane verifies app.kt beside Contract collections on Android.
 
 ### Canvas and drawings
 
@@ -462,17 +459,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Refused | Works | Works | Refused | Works | Works | Works | Works |
 | Laser S (`app.lsr`) | Refused | Works | Works | Refused | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Refused | Works | Works | Refused | Refused | Works | Works | Works |
-| Swift (`app.swift`) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Works | Works |
-| Kotlin (`app.kt`) | Refused | Works | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Works | Works |
-
-**Gaps**
-
-- `app.swift` on macOS (2026-12-30): Swift lane verifies app.swift beside canvases and worlds on macOS.
-- `app.swift` on iOS (2026-12-30): Swift lane verifies app.swift beside canvases and worlds on iOS.
-- `app.swift` on Android (2026-12-31): Swift lane verifies app.swift beside canvases and surfaces on Android.
-- `app.swift` on Web (2026-12-31): Swift lane verifies app.swift beside canvases and shaders on the web.
-- `app.kt` on Android (2026-12-30): Kotlin lane verifies app.kt beside canvases and surfaces on Android.
-- `app.kt` on Web (2026-12-30): Kotlin lane verifies app.kt beside canvases and shaders on the web.
+| Swift (`app.swift`) | Refused | Works | Works | Refused | Works | Works | Works | Works |
+| Kotlin (`app.kt`) | Refused | Works | Works | Refused | Works | Works | Works | Works |
 
 ### Signed updates
 
@@ -485,17 +473,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Refused | Works | Works | Refused | Works | Works | Works | Refused |
 | Laser S (`app.lsr`) | Refused | Works | Works | Refused | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Refused | Works | Works | Refused | Refused | Works | Works | Refused |
-| Swift (`app.swift`) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Works | Refused |
-| Kotlin (`app.kt`) | Refused | Works | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Works | Refused |
-
-**Gaps**
-
-- `app.swift` on macOS (2026-12-30): Swift lane verifies app.swift with delivery.json signed updates on macOS.
-- `app.swift` on iOS (2026-12-30): Swift lane verifies app.swift with delivery.json signed updates on iOS.
-- `app.swift` on Android (2026-12-31): Swift lane verifies app.swift with delivery.json signed updates on Android.
-- `app.swift` on Web (2026-12-31): Swift lane verifies app.swift with delivery.json signed updates on the web.
-- `app.kt` on Android (2026-12-30): Kotlin lane verifies app.kt with delivery.json signed updates on Android.
-- `app.kt` on Web (2026-12-30): Kotlin lane verifies app.kt with delivery.json signed updates on the web.
+| Swift (`app.swift`) | Refused | Works | Works | Refused | Works | Works | Works | Refused |
+| Kotlin (`app.kt`) | Refused | Works | Works | Refused | Works | Works | Works | Refused |
 
 ### Background tasks and live activities
 
@@ -508,12 +487,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Refused | Refused | Works | Refused | Refused | Refused | Refused | Refused |
 | Laser S (`app.lsr`) | Refused | Refused | Works | Refused | Refused | Refused | Refused | Refused |
 | Blood (`app.blood`) | Refused | Refused | Works | Refused | Refused | Refused | Refused | Refused |
-| Swift (`app.swift`) | Refused | Refused | Gap (2026-12-30) | Refused | Refused | Refused | Refused | Refused |
+| Swift (`app.swift`) | Refused | Refused | Works | Refused | Refused | Refused | Refused | Refused |
 | Kotlin (`app.kt`) | Refused | Works | Works | Refused | Refused | Refused | Refused | Refused |
-
-**Gaps**
-
-- `app.swift` on iOS (2026-12-30): Swift lane verifies app.swift with background_tasks and live activity press handlers on iOS.
 
 ### Modules and Rust query crates
 
@@ -526,19 +501,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
-| Swift (`app.swift`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Works | Gap (2026-12-31) | Gap (2026-12-31) | Works | Works |
-| Kotlin (`app.kt`) | Gap (2026-12-31) | Works | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) | Works | Works |
-
-**Gaps**
-
-- `app.swift` on exact test (2026-12-30): Swift lane verifies app.swift beside modules and Rust query crates.
-- `app.swift` on macOS (2026-12-30): Swift lane verifies app.swift beside modules and host.macos.store on macOS.
-- `app.swift` on iOS (2026-12-30): Swift lane verifies app.swift beside modules and Rust query crates on iOS.
-- `app.swift` on Android (2026-12-31): Swift lane verifies app.swift beside native modules and Rust query crates on Android.
-- `app.swift` on Web (2026-12-31): Swift lane verifies app.swift beside web modules app-sources.
-- `app.kt` on exact test (2026-12-31): Kotlin lane verifies app.kt beside modules and Rust query crates in hostless exact test.
-- `app.kt` on Android (2026-12-30): Kotlin lane verifies app.kt beside native modules and Rust query crates on Android.
-- `app.kt` on Web (2026-12-30): Kotlin lane verifies app.kt beside web modules app-sources.
+| Swift (`app.swift`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Kotlin (`app.kt`) | Works | Works | Works | Works | Works | Works | Works | Works |
 
 ### Data actor beside app code
 
@@ -551,17 +515,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Works | Works | Works | Refused | Refused | Works | Refused | Refused |
 | Laser S (`app.lsr`) | Works | Works | Works | Refused | Refused | Works | Refused | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Refused | Refused | Works | Refused | Refused |
-| Swift (`app.swift`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Gap (2026-12-31) | Refused | Refused |
-| Kotlin (`app.kt`) | Gap (2026-12-31) | Works | Works | Refused | Refused | Gap (2026-12-30) | Refused | Refused |
-
-**Gaps**
-
-- `app.swift` on exact test (2026-12-30): Swift lane verifies app.swift beside dataActor in app.ts.
-- `app.swift` on macOS (2026-12-30): Swift lane verifies app.swift beside dataActor in app.ts on macOS.
-- `app.swift` on iOS (2026-12-30): Swift lane verifies app.swift beside dataActor in app.ts on iOS.
-- `app.swift` on Web (2026-12-31): Swift lane verifies app.swift beside dataActor in app.ts on the web.
-- `app.kt` on exact test (2026-12-31): Kotlin lane verifies app.kt beside dataActor in app.ts in hostless exact test.
-- `app.kt` on Web (2026-12-30): Kotlin lane verifies app.kt beside dataActor in app.ts on the web.
+| Swift (`app.swift`) | Works | Works | Works | Refused | Refused | Works | Refused | Refused |
+| Kotlin (`app.kt`) | Works | Works | Works | Refused | Refused | Works | Refused | Refused |
 
 ### Build-time web rendering
 
@@ -574,13 +529,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Refused | Refused | Refused | Refused | Refused | Works | Refused | Refused |
 | Laser S (`app.lsr`) | Refused | Refused | Refused | Refused | Refused | Works | Refused | Refused |
 | Blood (`app.blood`) | Refused | Refused | Refused | Refused | Refused | Works | Refused | Refused |
-| Swift (`app.swift`) | Refused | Refused | Refused | Refused | Refused | Gap (2026-12-31) | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Works | Works | Refused | Refused | Gap (2026-12-30) | Refused | Refused |
-
-**Gaps**
-
-- `app.swift` on Web (2026-12-31): Swift lane adds native build-time evaluation for app.swift on render=build web pages.
-- `app.kt` on Web (2026-12-30): Kotlin lane adds native build-time evaluation for app.kt on render=build web pages.
+| Swift (`app.swift`) | Refused | Refused | Refused | Refused | Refused | Works | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Works | Works | Refused | Refused | Works | Refused | Refused |
 
 ### Device packages and package events
 
