@@ -528,7 +528,7 @@ component App:
 
 ### Keep a setting across launches
 
-Add `persist` to a state to keep its value across launches on [hosts that save settings](data.md#save-a-small-value). Only the root component's state can persist (`type-persist-child`). Use a number, a string, a bool, a record, or an option or list of these (`type-persist-type`). [Changing a saved record type](data.md#save-a-small-value) starts the state from its declared value. [`forget units`](data.md#save-a-small-value) in an action removes the saved value.
+Add `persist` to a state to keep its value across launches on [hosts that save settings](data.md#save-a-small-value). Only the root component's state can persist (`type-persist-child`). Use a number, a string, a bool, a record, or an option or list of these (`type-persist-type`). [Saved records read their fields by name](data.md#save-a-small-value), so reordered fields keep their values and removed fields are ignored. The whole state starts from its declared value if the saved value does not fit the new type, for example when a number field becomes a string, or when a new field has no default and is not an option or a list. [`forget units`](data.md#save-a-small-value) in an action removes the saved value.
 
 ```contract
 component App:
@@ -1508,6 +1508,8 @@ Test `current(name)` before you use the answer for more than display: before an 
 Add `when cond` (for example `resource detail = store.item(id) when id != ""`) to skip asking while the condition is false. When the condition turns false, the request in flight is cancelled and the answer goes: `detail` reads as it did before the first answer, and `match` takes `Idle`. After a sign-out with `when token != ""`, the next person never reads the last one's answer. To keep an answer that a condition no longer asks for, copy it to a `state` first. The time and other built-in readings keep their last value. A `resource` calling a declared `source` or a built-in host source (`exactTime()`, `exactAccount()`) infers its type; an external source (such as one from `app.ts`) needs `as shape Type`.
 
 To count late screen updates in a shipped app, declare [`resource frames = exactFrames() as shape Frames`](../../@main/modules/BUILTINS.md#count-late-screen-updates). Run `refresh frames` in an action to read the counts again.
+
+In a component’s `requires` and properties, `item is Ok` tests whether the request succeeded. For a string resource, `item.ok ?? "waiting"` gives the answer on success and `"waiting"` otherwise. Both forms work with or without a second source.
 
 `match` on a resource has four cases: `Ok(value)` for an answer, `Pending` while it is in flight, `Failed(e)` when it failed, and `Idle` for a resource whose `when` condition is false. A resource with no `when` is never `Idle`, so the compiler refuses that case for it (`type-match-unreachable`). Reading a resource directly without `match` (as in [The date](#the-date)) reads its current value, or the type's empty default until an answer arrives (`else empty()` sets an explicit placeholder).
 
@@ -2495,7 +2497,7 @@ On iOS, macOS, Android and Windows, `performanceNow()` also counts the time that
 
 ### Pause while a page is covered
 
-A component with a `slot` can own a timer. For example, put a dialog frame inside the screen’s `column`. Declare the frame’s `state`, `action` and `task` together and render the caller’s content with `children`. If the frame is the screen’s only top-level call and Exact reports `syntax-child-request-place`, put the task on the screen itself or call the frame inside a layout element.
+A screen can call a timed component directly as its whole view, even if the component has a `slot`. Start the component’s view with one element. Put any `with style` or `let` inside that element. In the example below, `Reader` supplies a link to `Frame`. The frame’s `column` is the page element. Going Back from the reader ends its timer.
 
 A screen in the stack keeps its state, timers and requests while another screen covers it. To pause one timer or request, write `visitVisible()` in its `when`. It works on iOS, macOS, Android, Linux, Windows and the web.
 
@@ -2519,6 +2521,13 @@ component Library:
         text("Open the book")
 
 component Reader:
+  view:
+    Frame():
+      link(href="/note"):
+        text("Open the note")
+
+component Frame:
+  slot
   state seconds = 0
   action count:
     seconds = seconds + 1
@@ -2526,10 +2535,8 @@ component Reader:
     every(1000, count)
   view:
     column(position="absolute", inset=0, padding=16):
-      row(role="timer"):
-        text(`${seconds} s`)
-      link(href="/note"):
-        text("Open the note")
+      text(`${seconds} s`)
+      children
 
 component Note:
   view:
@@ -2805,7 +2812,7 @@ component LegalPage(tag: string):
 
 The build sets the document language and direction and formats dates and numbers in that language. A listed tag such as `de-AT` tries `de-AT`, then `de`, then the base table. Only listed tags get a file. On a route with `lang=`, the table sets the document language even when the build falls back to the base and `app.json` declares another language.
 
-Links on this site open separate documents. Routes without `lang=` use the base text even when a slug matches a language. Use `render=build` on every route, including `notfound render=build` for a navigation stack. The site must have no handlers, timers or resources. Omit `lang=` on native hosts, live sites, fragments, embeds and builds with `web.snapshots`.
+Links on this site open separate documents. Routes without `lang=` use the base text even when a slug matches a language. Use `render=build` on every route, including `notfound render=build` for a navigation stack. The site must have no handlers, timers or resources. Omit `lang=` on native hosts, live sites, fragments, embeds and builds with `web.snapshots` or `web_routes.client_shell`.
 
 #### The language of a section
 
