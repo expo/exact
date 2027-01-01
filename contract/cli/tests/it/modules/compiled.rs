@@ -57,7 +57,8 @@ fn a_compiled_module_uses_the_library_source_and_keeps_its_declared_types() {
         contract::compile_path_for_build(&entry, Default::default(), Some(host)).unwrap();
     }
     let plans = contract::app_code_plans(&app.0, Some(&plan), None).unwrap();
-    let generated = exact_library_build::codegen::types_source(&app.0, &plans).unwrap();
+    let generated =
+        exact_library_build::codegen::types_source(&app.0.join("modules/cards"), &plans).unwrap();
     assert!(!generated.contains("pub id: f64"));
     assert!(generated.contains("struct LookupOptions"));
     assert!(generated.contains("struct Card"));
@@ -106,11 +107,13 @@ fn a_provider_keeps_the_declared_stream_capacity() {
     let entry = app.write("app.contract", "use ticks from \"local/counter\"\ncomponent App:\n  resource tick = ticks() as shape number\n  view:\n    text `${tick}`\n");
     let plan = contract::compile_path(&entry).unwrap();
     let plans = contract::app_code_plans(&app.0, Some(&plan), None).unwrap();
-    let generated = exact_library_build::codegen::types_source(&app.0, &plans).unwrap();
+    let generated =
+        exact_library_build::codegen::types_source(&app.0.join("modules/counter"), &plans).unwrap();
     assert!(generated.contains("open_with_capacity(3)"));
 
     app.write("modules/counter/app.rs", "exact_app::export!(Counter: ticks);\nimpl Counter { async fn ticks(&self, out: Stream<f64>) {} }");
-    let why = exact_library_build::codegen::types_source(&app.0, &plans).unwrap_err();
+    let why = exact_library_build::codegen::types_source(&app.0.join("modules/counter"), &plans)
+        .unwrap_err();
     assert!(
         why.contains("ticks") && why.contains("EveryStream"),
         "{why}"
