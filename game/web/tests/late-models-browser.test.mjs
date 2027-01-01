@@ -124,6 +124,25 @@ ${['moving', 'still', 'other', 'large'].map(name => `      button "${name}" pres
         case none:
           text "nothing" testId="answer"
 `;
+// Each row has a mutation of its own.
+const ROWS = `component App:
+  view:
+    column:
+      canvas surface=world(allowFallback=true) width=240 height=240
+      for file in ["moving", "other"] key=file:
+        Row(file=file)
+component Row(file: string):
+  mutation model as shape LoadedModel
+  action load:
+    send model = loadModel("world", "stage", \`/models/\${file}.model\`)
+  action clear:
+    send model = unloadModel("world", "stage")
+  view:
+    row:
+      button "Load" press=load testId=\`load-\${file}\`
+      button "Clear" press=clear testId=\`clear-\${file}\`
+      text match model { case some(loaded) => \`\${loaded.shown} \${loaded.clips.map(c => c.name).join(", ")}\`, case none => "" } testId=\`answer-\${file}\`
+`;
 const PICKER = `export const implementation = () => ({
   pickFiles: files => files.map(file => ({ path: URL.createObjectURL(file), name: file.name, type: file.type, size: file.size })),
 });
@@ -197,7 +216,7 @@ function png(side, colour) {
   return Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), chunk('IHDR', head), chunk('IDAT', deflateSync(Buffer.concat(Array(side).fill(row)))), chunk('IEND', Buffer.alloc(0))]);
 }
 
-let dir, browser, app, moving;
+let dir, browser, app, moving, rows;
 function run(command, env = {}) {
   const ran = Bun.spawnSync(command, { cwd: root, env: { ...process.env, ...env }, stdout: 'pipe', stderr: 'pipe' });
   expect(ran.exitCode, `${command.join(' ')}\n${ran.stdout}${ran.stderr}`).toBe(0);
@@ -233,6 +252,8 @@ beforeAll(async () => {
   run([process.execPath, 'game/web/build.mjs', '--game', 'animated-preview'], { GAME_WEB_DIST: join(dir, 'app/animated') });
   moving = publish('moving', { web_worlds: { world: { dir: 'animated' } } }, MOVING);
   expect(moving.passed, moving.text).toBe(true);
+  rows = publish('rows', { web_worlds: { world: { dir: 'animated' } } }, ROWS);
+  expect(rows.passed, rows.text).toBe(true);
   browser = await suiteBrowser('chromium', { args: SOFTWARE });
 }, 600_000);
 afterAll(async () => {
@@ -596,6 +617,19 @@ test('an app lists the animations of the model in its place and plays the one a 
     // A mutation of a bool in the same app hears only that the model is shown.
     await press('simple');
     await page.waitForFunction(() => document.querySelector('[data-testid=plain]').textContent === 'shown');
+  });
+});
+
+test('each row of a list hears the animations of the model it loads', async () => {
+  await opened(rows, async ({ page, press }) => {
+    const hears = (row, answer) => page.waitForFunction(([row, answer]) => document.querySelector(`[data-testid=answer-${row}]`).textContent === answer, [row, answer]);
+    await press('load-moving');
+    await hears('moving', 'true Left, Look up ↑, Right');
+    await press('load-other');
+    await hears('other', 'true Down');
+    await hears('moving', 'true Left, Look up ↑, Right');
+    await press('clear-moving');
+    await hears('moving', 'false ');
   });
 });
 

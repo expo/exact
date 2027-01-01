@@ -2,7 +2,7 @@ function modelStart(entry){
   const {capability,request:{model,args/*account{*/,gen/*}else{*//*}account*/}}=entry;/*account{*/
   if(gen!==accountGen)return;/*}else{*//*}account*/
   const answer=reply=>{/*account{*/if(gen===accountGen)/*}else{*//*}account*/complete(capability,reply)};
-  moveModel(model,args/*clips{*/,clipMutations.includes(entry.mutation)/*}else{*//*}clips*/).then(value=>answer({value}),why=>answer({kind:'Refused',message:String(why?.message??why).replace(/^Error: /,'')}));
+  moveModel(model,args/*clips{*/,hearsClips/*}else{*//*}clips*/).then(value=>answer({value}),why=>answer({kind:'Refused',message:String(why?.message??why).replace(/^Error: /,'')}));
 }
 function moveModel(model,[name,place,url]/*clips{*/,listed/*}else{*//*}clips*/){
   return askGame(name,async(handle,state)=>{
