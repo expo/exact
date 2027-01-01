@@ -1,7 +1,9 @@
 //! The options or tree items of a list's rows, which the keys of a listbox or a tree reach before
 //! the list mounts them (LLP 1172.011 E6).
 use super::*;
+use crate::visibility::{word, VISIBILITY_COLUMN};
 use crate::vocab::{NodeType, PropId};
+use exact_core::layout_seam::LayoutKind;
 use exact_core::scene_delta::{has_role_token, Field, StringProperty};
 use exact_core::style_ir::StylePropId as P;
 use exact_plan::EventKind;
@@ -13,6 +15,14 @@ pub struct RowItem {
     pub at: usize,
     pub label: String,
 }
+
+/// What takes an element and everything in it from the keys.
+pub const OFF: [PropId; 4] = [
+    PropId::AccessibilityElementsHidden,
+    PropId::AccessibilityDisabled,
+    PropId::Disabled,
+    PropId::Inert,
+];
 
 /// What ends a group, as the hosts have it.
 pub const BOUNDARIES: [&str; 8] = [
@@ -57,6 +67,15 @@ fn undisplayed(node: &Node<Value>) -> bool {
     })
 }
 
+fn visibility(node: &Node<Value>) -> Option<bool> {
+    let mut fields = node.fields.iter();
+    let value = fields.find_map(|(field, value)| match field {
+        Field::Column(VISIBILITY_COLUMN, _) => value.as_ref(),
+        _ => None,
+    });
+    word(value?.as_str()?)
+}
+
 fn label(node: &Node<Value>, out: &mut String) {
     if let Some(label) = string(node, Field::String(StringProperty::Label)) {
         out.push_str(label);
@@ -69,36 +88,36 @@ fn label(node: &Node<Value>, out: &mut String) {
 }
 
 impl Reader<'_> {
+    /// Fields, selects and sliders keep their own keys, so they are no items.
     fn focusable(&self, node: &Node<Value>) -> bool {
-        if string(node, Field::String(StringProperty::Href)).is_some() {
-            return true;
-        }
         let Some(row) = self.plan.nodes.get(node.declaration as usize) else {
             return false;
         };
+        if row.node_type == NodeType::Control as u8 {
+            let kind = crate::sites::form_control(self.plan, &row);
+            return matches!(kind, Some(LayoutKind::Checkbox | LayoutKind::Switch))
+                || crate::sites::button(self.plan, &row);
+        }
+        if row.node_type == NodeType::TextInput as u8 {
+            return false;
+        }
+        if string(node, Field::String(StringProperty::Href)).is_some() {
+            return true;
+        }
         let mut handlers = row.handlers.iter();
-        [NodeType::Pressable as u8, NodeType::Control as u8].contains(&row.node_type)
+        row.node_type == NodeType::Pressable as u8
             || handlers.any(|h| self.plan.handler(h).event == EventKind::Press)
     }
 
-    fn read(&mut self, node: &Node<Value>, off: bool) {
+    fn read(&mut self, node: &Node<Value>, off: bool, visible: bool) {
         let role = string(node, Field::Role).unwrap_or("");
         if BOUNDARIES.iter().any(|word| has_role_token(role, word)) {
             return;
         }
-        let off = off
-            || undisplayed(node)
-            || on(
-                node,
-                &[
-                    PropId::AccessibilityElementsHidden,
-                    PropId::AccessibilityDisabled,
-                    PropId::Disabled,
-                    PropId::Inert,
-                ],
-            );
+        let off = off || undisplayed(node) || on(node, &OFF);
+        let visible = visibility(node).unwrap_or(visible);
         if has_role_token(role, self.role) {
-            if !off && self.focusable(node) {
+            if !off && visible && self.focusable(node) {
                 let mut name = String::new();
                 label(node, &mut name);
                 self.found.push(RowItem {
@@ -109,7 +128,7 @@ impl Reader<'_> {
             self.count += 1;
         }
         for child in &node.children {
-            self.read(child, off);
+            self.read(child, off, visible);
         }
     }
 }
@@ -137,7 +156,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             count: 0,
             found: Vec::new(),
         };
-        reader.read(&self.evaluate_row(list, row)?.node, false);
+        reader.read(&self.evaluate_row(list, row)?.node, false, true);
         Some(reader.found)
     }
 }

@@ -1,6 +1,6 @@
 //! The members of a keyboard group, and where each stands (LLP 1172.011 E6).
 use exact_core_engine::recovery::{key_order, FocusCell, GroupKeys, Step};
-use exact_core_engine::{GroupRows, Reach, Stop, TerminalCompanion};
+use exact_core_engine::{GroupRows, Reach, RowPlace, Stop, TerminalCompanion};
 use exact_scene::choices::{self, Choice, Items, Keys};
 use exact_scene::{state, Authored, Kind, Role, Snapshot};
 use std::collections::HashSet;
@@ -46,8 +46,7 @@ struct Item {
     branch: Option<u32>,
     /// `aria-disabled` or `aria-hidden` takes it from the keys, here or on an element around it.
     off: bool,
-    /// The row of the virtualized list that holds it.
-    row: Option<usize>,
+    place: RowPlace,
 }
 
 /// The items of a listbox or a tree whose keys Exact supplies.
@@ -102,8 +101,10 @@ impl Choices {
         }
         let mut items = Vec::new();
         let mut reached = false;
+        // Where the items outside the virtualized list stand until the walk has passed it.
+        let mut outside = RowPlace::Before;
         let mut stack = vec![(owner, false, None)];
-        while let Some((node, around, row)) = stack.pop() {
+        while let Some((node, around, held)) = stack.pop() {
             let Some(item) = scene.item(node) else {
                 continue;
             };
@@ -114,7 +115,8 @@ impl Choices {
             let state = scene.row::<Authored>(node).map_or(0, |(row, _)| row.state);
             let off = around || state & (state::HIDDEN | state::ARIADISABLED) != 0;
             let own = rows.as_ref().and_then(|rows| rows.mounted.get(&node));
-            let row = own.copied().or(row);
+            let held = own.map(|&row| RowPlace::Row(row)).or(held);
+            let place = held.unwrap_or(outside);
             if role == member {
                 let meta = companion.node(node);
                 let kind = Kind::of(item.node.kind);
@@ -131,10 +133,13 @@ impl Choices {
                     state,
                     branch: choices::branch(scene, owner, node),
                     off,
-                    row,
+                    place,
                 });
             }
-            stack.extend(item.children.iter().rev().map(|&child| (child, off, row)));
+            stack.extend(item.children.iter().rev().map(|&child| (child, off, held)));
+            if rows.as_ref().is_some_and(|rows| rows.list == node) {
+                outside = RowPlace::After;
+            }
         }
         let keys = Keys {
             tree: role == Role::Tree,
@@ -180,14 +185,14 @@ impl Choices {
         if moves {
             *typed = Typed::default();
             let choice = choices::choose(self, self.keys, &stops, focused.0, key, false);
-            return match self.beyond(&stops, focused.0, key, &choice) {
+            return match self.beyond(focused.0, key, &choice) {
                 Some(reach) => Move::Reach(self.places(&stops, ""), reach),
                 None => choice.into(),
             };
         }
         let named = |text: &str| self.named(focused.0, text);
         let text = typed.add(focused, named, key, Instant::now());
-        if self.row_stops(&stops).is_some() && stops.contains(&focused.0) {
+        if self.rows.is_some() && stops.contains(&focused.0) {
             let reach = Reach::Typed(text.into());
             let stops = self.places(&stops, text);
             typed.at = Some(focused);
@@ -202,24 +207,20 @@ impl Choices {
     }
 
     fn places(&self, stops: &[u32], typed: &str) -> Vec<Stop> {
-        let place = |&node: &u32| Stop {
-            node,
-            row: self.item(node).and_then(|item| item.row),
-            named: self.named(node, typed),
+        let place = |&node: &u32| {
+            Some(Stop {
+                node,
+                place: self.item(node)?.place,
+                named: self.named(node, typed),
+            })
         };
-        stops.iter().map(place).collect()
-    }
-
-    /// The rows of the group, if some are not mounted and a stop is in one of the others.
-    fn row_stops(&self, stops: &[u32]) -> Option<&GroupRows> {
-        let inside = |&stop: &u32| self.item(stop).is_some_and(|item| item.row.is_some());
-        self.rows.as_ref().filter(|_| stops.iter().any(inside))
+        stops.iter().filter_map(place).collect()
     }
 
     /// Where an arrow, Home or End goes, if a row that is not mounted can be on the way to what
     /// `choice` found among the mounted ones.
-    fn beyond(&self, stops: &[u32], focused: u32, key: &str, choice: &Choice) -> Option<Reach> {
-        let rows = self.row_stops(stops)?;
+    fn beyond(&self, focused: u32, key: &str, choice: &Choice) -> Option<Reach> {
+        let rows = self.rows.as_ref()?;
         let &Choice::Focus(next) = choice else {
             return None;
         };
@@ -235,12 +236,10 @@ impl Choices {
         // Counted from 1, so that the items around the list stand before and after its rows.
         let end = rows.count + 1;
         let place = |stop: u32| {
-            let at = stops.iter().position(|&id| id == stop)?;
-            let row = |&stop: &u32| self.item(stop)?.row;
-            Some(match row(&stops[at]) {
-                Some(row) => row + 1,
-                None if stops[..at].iter().any(|stop| row(stop).is_some()) => end,
-                None => 0,
+            Some(match self.item(stop)?.place {
+                RowPlace::Before => 0,
+                RowPlace::Row(row) => row + 1,
+                RowPlace::After => end,
             })
         };
         let from = place(focused)?;

@@ -106,7 +106,12 @@ fn keys_move_in_listboxes_and_trees_on_wayland() {
 #[test]
 fn keys_reach_the_rows_that_are_not_mounted_on_wayland() {
     use crate::desktop::groups::choices;
-    let mut window = Window::open(choices::ROWS, 1);
+    // This presenter leaves `visibility` and sliders to GTK, so the last rows are disabled buttons.
+    let hidden = choices::ROWS.replace(r#"visibility="hidden""#, "disabled=true");
+    let slider = r#"input type="range" role="treeitem" aria-label="Item size" value=1 min=0 max=9"#;
+    let button = r#"button "Item size" role="treeitem" height=24 disabled=true"#;
+    let source = hidden.replace(slider, button);
+    let mut window = Window::open(&source, 1);
     window.host.window_focus(true);
     window.host.focus(window.find("Before"));
     let focused = |window: &Window| {

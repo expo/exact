@@ -28,5 +28,10 @@
   ["ArrowDown", "Note 0"],
   ["Tab", "After"],
   ["shift+Tab", "Note 0"],
-  ["shift+Tab", "Edge"]
+  ["shift+Tab", "Edge"],
+  ["Tab Tab Tab", "First"],
+  ["ArrowDown", "Item 60"],
+  ["Home", "First"],
+  ["End", "Item 197"],
+  ["i", "Item 60"]
 ]

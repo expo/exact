@@ -936,3 +936,56 @@ fn a_still_update_changes_the_desktop_transition_list_once() {
         host.frame().unwrap();
     }
 }
+
+/// A key can come from an item whose row has left, before the page shows that.
+#[cfg(feature = "desktop")]
+#[test]
+fn a_key_from_a_row_that_left_reaches_its_neighbour_in_that_row() {
+    use exact_core_engine::{Reach, RowPlace, Stop};
+    let source = include_str!("../../tests/desktop/rows.contract");
+    let plan = contract::compile(source).unwrap();
+    let links = exact_linux_api::desktop_links();
+    let mut host: Host = Host::boot_product(plan, "/", (), (), (360, 700), links).unwrap();
+    host.frame().unwrap();
+    let named = |host: &Host, name: &str| {
+        let mut nodes = host.companion.nodes.iter();
+        let node = nodes.find(|(_, meta)| meta.test_id.as_deref() == Some(name));
+        node.map(|(&node, _)| node)
+    };
+    for (from, reach, to) in [
+        ("Note 0", Reach::Previous, "Folder 0"),
+        ("Folder 0", Reach::Next, "Note 0"),
+        ("Note 0", Reach::Next, "Folder 1"),
+    ] {
+        let stop = |name| Stop {
+            node: named(&host, name).unwrap(),
+            place: RowPlace::Row(0),
+            named: false,
+        };
+        let stops = ["Folder 0", "Note 0"].map(stop);
+        let focused = named(&host, from).unwrap();
+        let parents = std::iter::successors(Some(focused), |&id| host.snapshot.parent(id));
+        let mut trees =
+            parents.filter(|&id| host.snapshot.role(id) == Some(exact_scene::Role::Tree));
+        let tree = trees.next().unwrap();
+        let quay = Reach::Typed("quay".into());
+        host.engine
+            .reach_item(tree, focused, &stops, &quay)
+            .unwrap();
+        host.settle().unwrap();
+        host.frame().unwrap();
+        assert!(named(&host, from).is_none());
+        let (reached, _) = host
+            .engine
+            .reach_item(tree, focused, &stops, &reach)
+            .unwrap();
+        host.settle().unwrap();
+        host.frame().unwrap();
+        assert_eq!(named(&host, to), Some(reached), "{from} {reach:?}");
+        host.engine
+            .reach_item(tree, focused, &stops, &Reach::First)
+            .unwrap();
+        host.settle().unwrap();
+        host.frame().unwrap();
+    }
+}

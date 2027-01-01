@@ -30,7 +30,7 @@ use list::forest::Payload;
 pub use list::{HeldRows, RowText};
 pub use list::{ListName, WindowFeedback};
 #[cfg(feature = "choice-rows")]
-pub use list::{RowItem, BOUNDARIES};
+pub use list::{RowItem, BOUNDARIES, OFF};
 pub(crate) use list::{WindowReader, Windows};
 pub use list::{PLACEMENT_PIXEL, PLACES};
 #[cfg(any(not(exact_core_product), exact_swipe_toggles))]

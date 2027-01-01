@@ -28,7 +28,7 @@ pub(crate) use forest::Windows;
 mod generations;
 mod invalidation;
 #[cfg(any(test, feature = "choice-rows"))]
-pub use choices::{RowItem, BOUNDARIES};
+pub use choices::{RowItem, BOUNDARIES, OFF};
 pub use feedback::{ListName, WindowFeedback};
 use invalidation::EnclosingChange;
 #[cfg(exact_list_text)]

@@ -1,24 +1,32 @@
 //! Listbox and tree keys that reach the rows that a virtualized list has not mounted
 //! (LLP 1172.011 E6).
 use super::*;
-use exact_core::scene_delta::ReaderProjection;
-use exact_core_plan::BOUNDARIES;
+use exact_core::{scene_delta::ReaderProjection, style_ir::Display};
+use exact_core_plan::{BOUNDARIES, OFF};
 use exact_scene::choices::starts;
 use std::collections::HashMap;
 
 /// A listbox or a tree with one virtualized list that has not mounted every row.
 pub struct GroupRows {
+    pub list: u32,
     /// The element around each mounted row, and its index.
     pub mounted: HashMap<u32, usize>,
     pub count: usize,
+}
+
+/// Where an item stands to the rows of the virtualized list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowPlace {
+    Before,
+    Row(usize),
+    After,
 }
 
 /// An item that takes the focus, as the host shows it.
 #[derive(Clone, Copy, Debug)]
 pub struct Stop {
     pub node: u32,
-    /// The row of the virtualized list that holds it.
-    pub row: Option<usize>,
+    pub place: RowPlace,
     /// Whether the typed text starts its label.
     pub named: bool,
 }
@@ -42,6 +50,8 @@ enum Spot {
     Stop(usize),
     /// A row without a mounted stop.
     Row(usize),
+    /// One of the items of such a row, if the row had the focus.
+    Item(usize, usize),
 }
 
 /// The item of a mounted row at a place that `exact_core_plan::RowItem` gives.
@@ -70,14 +80,28 @@ fn item_at(
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
-    /// The only virtualized list in an element, or the element itself.
+    /// The only virtualized list among the items of a group, or the group itself.
     fn group_list(&self, group: u32) -> Option<SlotId> {
         if const { SELECT & exact_core_plan::WINDOWS == 0 } {
             return None;
         }
         let (session, group) = self.mounted_node(group)?;
         let reader = session.reader();
-        let inside = |list: &SlotId| reader.ancestor(*list, |id| id == group).is_some();
+        let inside = |list: &SlotId| {
+            let mut off = publication::visibility::hidden(&reader, *list);
+            let around = reader.ancestor(*list, |id| {
+                let Some(row) = reader.get(id) else {
+                    return true;
+                };
+                off |= OFF
+                    .iter()
+                    .any(|&flag| row.properties.flag(flag as u16) == Some(true))
+                    || row.layout.is_some_and(|l| l.display == Display::None);
+                let boundary = |word: &&str| row.properties.has_role_token(word);
+                id == group || BOUNDARIES.iter().any(boundary)
+            });
+            around == Some(group) && !off
+        };
         let mut lists = session.virtualized_list_slots().into_iter().filter(inside);
         lists.next().filter(|_| lists.next().is_none())
     }
@@ -95,6 +119,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .into_iter()
             .filter_map(|(slot, row)| Some((reader.number(slot)?, row)));
         Some(GroupRows {
+            list: reader.number(list)?,
             mounted: mounted.collect(),
             count,
         })
@@ -116,31 +141,47 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let number = reader.number(list)?;
         let rows: HashMap<_, _> = rows.into_iter().collect();
         // The list can have moved since the host read its stops.
-        let mounted = |stop: &Stop| {
+        let mounted = |stop: &Stop, row| {
             let id = self.view.numbers.resolve(&reader, stop.node);
-            let row = id.and_then(|id| reader.ancestor(id, |id| rows.contains_key(&id)));
-            row.and_then(|row| rows.get(&row)).copied() == stop.row
+            let held = id.and_then(|id| reader.ancestor(id, |id| rows.contains_key(&id)));
+            held.is_some_and(|held| rows[&held] == row)
         };
-        let first = stops.iter().position(|stop| stop.row.is_some())?;
-        let after = stops.iter().rposition(|stop| stop.row.is_some())? + 1;
+        let (_, group) = self.mounted_node(group)?;
+        let tree = reader.get(group)?.properties.has_role_token("tree");
+        let role = if tree { "treeitem" } else { "option" };
+        let from = stops.iter().position(|stop| stop.node == focused)?;
+        let first = stops
+            .iter()
+            .take_while(|stop| stop.place == RowPlace::Before)
+            .count();
         let mut order: Vec<_> = (0..first).map(Spot::Stop).collect();
         let mut next = first;
         for row in 0..count {
             let start = next;
-            while next < after && stops[next].row.is_none_or(|at| at == row) {
+            while stops
+                .get(next)
+                .is_some_and(|stop| stop.place == RowPlace::Row(row))
+            {
                 next += 1;
             }
-            if start < next && stops[start..next].iter().all(mounted) {
+            if start < next && stops[start..next].iter().all(|stop| mounted(stop, row)) {
                 order.extend((start..next).map(Spot::Stop));
+            } else if (start..next).contains(&from) {
+                let items = session.row_items(list, row, role)?;
+                order.extend((0..items.len()).map(|item| Spot::Item(row, item)));
             } else {
                 order.push(Spot::Row(row));
             }
         }
-        order.extend((after..stops.len()).map(Spot::Stop));
-        let from = stops.iter().find(|stop| stop.node == focused)?;
+        order.extend((next..stops.len()).map(Spot::Stop));
+        let before = stops[..from].iter().rev();
+        let nth = before
+            .take_while(|stop| stop.place == stops[from].place)
+            .count();
         let at = order.iter().position(|spot| match *spot {
-            Spot::Stop(i) => stops[i].node == focused,
-            Spot::Row(row) => from.row == Some(row),
+            Spot::Stop(i) => i == from,
+            Spot::Row(_) => false,
+            Spot::Item(_, item) => item == nth,
         });
         let (backward, typed) = match reach {
             Reach::First => (false, ""),
@@ -159,9 +200,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 (false, text.as_str())
             }
         };
-        let (_, group) = self.mounted_node(group)?;
-        let tree = reader.get(group)?.properties.has_role_token("tree");
-        let role = if tree { "treeitem" } else { "option" };
         let find = |spot: Spot| match spot {
             Spot::Stop(i) => (typed.is_empty() || stops[i].named).then_some((spot, 0)),
             Spot::Row(row) => {
@@ -174,6 +212,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 };
                 Some((spot, item?.at))
             }
+            Spot::Item(row, item) => {
+                let items = session.row_items(list, row, role)?;
+                let item = items.get(item).filter(|item| starts(&item.label, typed))?;
+                Some((spot, item.at))
+            }
         };
         let (spot, mut item) = if backward {
             order.into_iter().rev().find_map(find)
@@ -182,7 +225,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }?;
         let row = match spot {
             Spot::Stop(i) => return Some((stops[i].node, number)),
-            Spot::Row(row) => row,
+            Spot::Row(row) | Spot::Item(row, _) => row,
         };
         let session = self.session.as_mut()?;
         let row = session.reveal_position(list, row).ok()??;
