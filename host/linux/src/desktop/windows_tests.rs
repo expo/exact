@@ -1,5 +1,29 @@
 use super::*;
 
+impl Port {
+    /// A window that no other can reach.
+    pub fn alone(url: &str) -> Self {
+        Self {
+            files: Arc::default(),
+            ticket: Ticket::default(),
+            reported: 0,
+            id: 1,
+            url: url.into(),
+            asks: false,
+            leaves: false,
+            asked: Arc::default(),
+            workspace: None,
+            #[cfg(feature = "facts")]
+            installed: None,
+            updates: unbounded().0,
+        }
+    }
+
+    pub fn asked(&self) -> Arc<Mutex<Option<Address>>> {
+        self.asked.clone()
+    }
+}
+
 #[test]
 fn seeded_focus_and_window_intents_never_cross_sessions_or_replay() {
     use super::super::backend::Backend;
@@ -23,16 +47,8 @@ fn seeded_focus_and_window_intents_never_cross_sessions_or_replay() {
     };
     let (updates, mut events) = unbounded();
     let mut port = Port {
-        files: Arc::default(),
-        ticket: Ticket::default(),
-        reported: 0,
-        id: 1,
-        url: "/".into(),
-        asks: false,
-        workspace: None,
-        #[cfg(feature = "facts")]
-        installed: None,
         updates,
+        ..Port::alone("/")
     };
     let mut home = open(&port);
     home.input(Action::Active(true)).unwrap();
@@ -52,16 +68,10 @@ fn seeded_focus_and_window_intents_never_cross_sessions_or_replay() {
     };
     assert_eq!(url, "/note");
     let mut note = open(&Port {
-        files: Arc::default(),
-        ticket: Ticket::default(),
-        reported: 0,
         id: 2,
         url: url.to_owned(),
-        asks: false,
-        workspace: None,
-        #[cfg(feature = "facts")]
-        installed: None,
         updates: port.updates.clone(),
+        ..Port::alone("/")
     });
     assert_eq!(note.text("focus").as_deref(), Some("Inactive"));
     assert!(!note.navigation.back);
@@ -187,16 +197,11 @@ fn seeded_guarded_windows_drop_opens_from_the_sign_out_turn() {
         let opener = group.ticket(1, 0, updates.clone());
         let unopened = group.ticket(3, 0, updates.clone());
         let mut port = Port {
-            files: Arc::default(),
             ticket: ticket.clone(),
-            reported: 0,
             id: 2,
             url: "/note".into(),
-            asks: false,
-            workspace: None,
-            #[cfg(feature = "facts")]
-            installed: None,
             updates,
+            ..Port::alone("/")
         };
         let mut host: crate::Host = crate::Host::start_measured(
             plan,
@@ -295,16 +300,11 @@ fn seeded_a_setting_saved_in_one_window_reaches_the_others() {
     let (input, woken) = mpsc::channel();
     let open = |id, url: &str| {
         let port = Port {
-            files: Arc::default(),
             ticket: group.ticket(id, 0, updates.clone()),
-            reported: 0,
             id,
             url: url.into(),
-            asks: false,
-            workspace: None,
-            #[cfg(feature = "facts")]
-            installed: None,
             updates: updates.clone(),
+            ..Port::alone("/")
         };
         let (id, url, attach) = start(Some(&port), None, "/", &input);
         let store = store.clone();

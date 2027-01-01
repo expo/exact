@@ -69,6 +69,8 @@ Linux and Windows refuse `window` on a link and a `target` other than `_blank`. 
 
 `openWindow(location, reuse=true)` and `reuse=false` override the route's line for one call.
 
+On Linux and Windows, if the window that should come back is already closing, the page opens in a new one.
+
 ## What each host does
 
 | Host | `openWindow(location)` | `close()` |
