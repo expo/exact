@@ -571,6 +571,42 @@ component App:
 }
 
 #[test]
+fn bar_space_links_only_for_a_bottom_bar_and_a_native_view_with_an_id() {
+    use crate::build::{core_product::Selected, BuildAction};
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    fs::create_dir_all(dir.join("modules/apple")).unwrap();
+    fs::write(
+        dir.join("app.json"),
+        r#"{"app":{"id":"dev.exact.panel","name":"Panel"},"modules":["sample-panel"]}"#,
+    )
+    .unwrap();
+    fs::write(dir.join("modules/apple/Panel.swift"), "class Panel {}").unwrap();
+    let links = |id: &str, bar: &str| {
+        let source = format!(
+            r#"component App:
+  state name = "rows"
+  view:
+    column position="relative" height=200:
+      sample-panel {id} flex=1
+      row position="absolute" bottom=0 height=40 {bar}
+"#
+        );
+        let plan = contract::compile_path_source(&dir.join("app.contract"), &source).unwrap();
+        let mut own = Selected::of(&BuildAction::Link);
+        own.packages = resolve(&plan, dir, Target::Ios).unwrap();
+        let mut files = Vec::new();
+        swift_link::select_opt_in_hosts(&plan, dir, false, false, false, &mut files, &own).unwrap();
+        files.iter().any(|p| p.ends_with("BarSpace.swift"))
+    };
+    let bar = r##"-exact-scroll-content-inset="bottom #rows""##;
+    assert!(links(r#"id="rows""#, bar));
+    assert!(links("id=name", bar));
+    assert!(!links(r#"id="rows""#, ""));
+    assert!(!links("", bar));
+}
+
+#[test]
 fn only_reachable_providers_supply_views_on_the_selected_host() {
     let app = tempfile::tempdir().unwrap();
     let root = app.path();

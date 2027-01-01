@@ -222,6 +222,57 @@ pub fn has_bottom_bar(plan: &Plan) -> bool {
     })
 }
 
+/// Whether a bottom bar can name a native view, even one with a computed ID.
+pub fn bar_reaches_native_view(plan: &Plan) -> bool {
+    use crate::vocab::{NodeType, PropId};
+    has_bottom_bar(plan)
+        && plan.nodes.iter().any(|node| {
+            node.node_type == NodeType::NativeView as u8
+                && node_bindings(plan, &node).any(|b| b.is_prop(PropId::Id))
+        })
+}
+
+/// A bottom bar that can name a native view under its parent, with the ID.
+/// A computed ID on the native view names nothing here.
+pub fn bar_over_native_view(plan: &Plan) -> Option<(exact_plan::NodesId, String)> {
+    use crate::vocab::{NodeType, PropId};
+    use exact_plan::NodesRow;
+    let named = |node: &NodesRow, prop, test: &mut dyn FnMut(&str)| {
+        for b in node_bindings(plan, node).filter(|b| b.is_prop(prop)) {
+            closed_words(plan, &b, &mut *test);
+        }
+    };
+    let mut views = Vec::new();
+    for node in plan.nodes.iter() {
+        if node.node_type == NodeType::NativeView as u8 {
+            named(&node, PropId::Id, &mut |id| {
+                views.push((node, String::from(id)))
+            });
+        }
+    }
+    if views.is_empty() {
+        return None;
+    }
+    let mut cache = ComponentCache::default();
+    let mounts = Mounts::new(plan, &mut cache);
+    let mut found = None;
+    mounts.visit_child_sites(|bar, parent, _| {
+        if found.is_some() {
+            return;
+        }
+        named(&plan.node(bar), PropId::ScrollContentInset, &mut |value| {
+            let Some((target, _)) = exact_schema::safe_area::bottom_bar(value) else {
+                return;
+            };
+            let under = |view: &NodesRow| mounts.ancestors(view).contains(&parent);
+            if views.iter().any(|(view, id)| id == target && under(view)) {
+                found = Some((bar, String::from(target)));
+            }
+        });
+    });
+    found
+}
+
 pub fn scroller_style(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::ScrollerStyle)
 }

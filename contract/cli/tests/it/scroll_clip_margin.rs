@@ -145,3 +145,56 @@ fn bottom_bar_names_the_scroll_and_the_hosts_that_reserve_it() {
         );
     }
 }
+
+#[test]
+fn macos_refuses_a_bottom_bar_over_a_native_view() {
+    let source = r##"use results-table from "local/results"
+component App:
+  state table = true
+  view:
+    column:
+      column position="relative" height=160:
+        row flex=1:
+          if table:
+            results-table id="results" flex=1
+          else:
+            scroll id="results" flex=1
+        row position="absolute" bottom=0:
+          -exact-scroll-content-inset="bottom #results 8px"
+          text "Review"
+      results-table id="elsewhere" height=40
+"##;
+    let app = tempfile::tempdir().unwrap();
+    let module = app.path().join("modules/results");
+    std::fs::create_dir_all(module.join("apple")).unwrap();
+    std::fs::write(
+        module.join("module.contract"),
+        "module:\n  view results-table:\n    prop kind: string?\n",
+    )
+    .unwrap();
+    std::fs::write(module.join("apple/Results.swift"), "class Results {}").unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.results","name":"Results"},"packages":["local/results"]}"#,
+    )
+    .unwrap();
+    let path = &app.path().join("app.contract");
+    let refusal = |source: &str, target, mapped: bool| {
+        let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
+        contract::check_plan_target(&plan, target, mapped.then_some(&map), path)
+            .err()
+            .map(|errors| errors[0].clone())
+    };
+    for mapped in [true, false] {
+        assert!(refusal(source, "ios", mapped).is_none());
+        let refused = refusal(source, "macos", mapped).unwrap();
+        for part in ["macos", "`#results`", "below"] {
+            assert!(refused.message.contains(part), "{refused}");
+        }
+        // The same name outside the bar's parent is no target.
+        let apart = source
+            .replace("results-table id=\"results\"", "results-table id=\"rows\"")
+            .replace("elsewhere", "results");
+        assert!(refusal(&apart, "macos", mapped).is_none());
+    }
+}
