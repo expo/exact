@@ -305,10 +305,100 @@ component Editor:
     assert_text(&mut engine, "saved", "old left|new");
 }
 
-/// The app that `web/tests/visit-inputs-browser.test.mjs` runs in a browser. Each timer beats
-/// every 50 ms and counts in its own store and in the store of the root.
-const TIMERS: &str =
-    include_str!("../../../../web/tests/fixtures/visit-inputs/timers/app.contract");
+/// Each timer beats every 50 ms and counts in its own store and in the store of the root.
+/// `web/tests/visit-inputs-browser.test.mjs` runs the same app in a browser.
+const TIMERS: &str = r#"
+routes nav:
+  home "/" Home
+  watch "/watch" Watch
+
+store Kitchen:
+  state place = "" restore
+  state beats = 0
+  action move(value: string):
+    place = value
+  action beat:
+    beats = beats + 1
+
+store Clock:
+  inject:
+    kitchen: Kitchen
+  state ticks = 0
+  action tick:
+    ticks = ticks + 1
+    kitchen.beat()
+  task clock mount:
+    every(50, tick)
+
+store Line(dish: string):
+  store clock = Clock()
+  state note = `new ${dish}`
+  derive ticks = clock.ticks
+  action write(value: string):
+    note = value
+
+component App:
+  store kitchen = Kitchen()
+  provide:
+    kitchen
+  view:
+    main:
+      text `${kitchen.beats}` testId="beats"
+      input value=kitchen.place input=kitchen.move aria-label="Place" testId="place"
+      text kitchen.place testId="kept-place"
+      outlet
+
+component Home:
+  state dishes = ["soup", "rice"]
+  state chosen = "tea"
+  action swap:
+    dishes = ["rice", "soup"]
+  action serve:
+    dishes = dishes.filter(d => d != "soup")
+  action clear:
+    dishes = []
+  action choose:
+    chosen = "juice"
+  view:
+    column:
+      link "Watch" href=path("watch") testId="watch"
+      button "Swap" press=swap testId="swap"
+      button "Serve" press=serve testId="serve"
+      button "Clear" press=clear testId="clear"
+      button "Choose" press=choose testId="choose"
+      for dish in dishes key=dish:
+        Row(dish=dish, name=dish)
+      Cup(dish=chosen, name="kept")
+      Cup(dish=chosen, name="fresh") key=chosen
+
+component Row:
+  props:
+    dish: string
+    name: string
+  store line = Line(dish)
+  view:
+    row testId=`row-${name}`:
+      input value=line.note input=line.write aria-label=dish testId=`note-${name}`
+      text line.note testId=`kept-${name}`
+      text `${line.ticks}` testId=`ticks-${name}`
+
+store Order(dish: string):
+  state note = `new ${dish}`
+  derive title = `${dish}: ${note}`
+
+component Cup:
+  props:
+    dish: string
+    name: string
+  store order = Order(dish)
+  view:
+    text order.title testId=`cup-${name}`
+
+component Watch:
+  store clock = Clock()
+  view:
+    text `${clock.ticks}` testId="seen"
+"#;
 
 fn timers() -> CoreEngine {
     let mut engine = visit_engine(TIMERS);
