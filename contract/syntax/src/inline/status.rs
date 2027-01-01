@@ -6,6 +6,12 @@ use crate::Span;
 
 const PREFIX: &str = "@status:";
 
+/// The authored input whose status the hidden input `name` carries.
+pub fn status_input(name: &str) -> Option<&str> {
+    let (_, input) = name.strip_prefix(PREFIX)?.split_once(':')?;
+    Some(input.split_once(':')?.0)
+}
+
 pub(crate) fn parameter(component: &str, input: &str, call: &str, span: Span) -> Param {
     let ty = if call == "failure" {
         TypeExpr::Option(Box::new(TypeExpr::Named("Failure".into(), span)), span)
@@ -91,11 +97,11 @@ pub(super) fn read(
         if let Some(key) = key {
             args.push(Expr::Call(
                 crate::ast::VISIT.into(),
-                vec![key.clone()],
+                vec![key.clone()].into(),
                 p.span,
             ));
         }
-        return Some(Expr::Call(call.into(), args, p.span));
+        return Some(Expr::Call(call.into(), args.into(), p.span));
     }
     let (value, at) = match request {
         Some(Request::Value(value, at)) => (value.as_str(), *at),

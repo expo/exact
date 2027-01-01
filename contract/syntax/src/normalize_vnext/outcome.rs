@@ -428,14 +428,14 @@ fn rewrite_outcome_expr(e: &mut Expr, ctx: &mut OutcomeCtx) {
             }
         }
         Expr::Call(call, args, span) if STATUS_CALLS.contains(&call.as_str()) => {
-            if let [Expr::Ident(input, _)] = args.as_slice() {
+            if let [Expr::Ident(input, at)] = args.as_slice() {
                 if ctx.inputs.contains(input)
                     && !ctx.shadowed.contains(input)
                     && matches!(call.as_str(), "pending" | "failed" | "failure" | "current")
                 {
                     let status =
                         crate::inline::status::parameter(&ctx.component, input, call, *span);
-                    *e = Expr::Ident(status.name.clone(), *span);
+                    *e = Expr::Ident(status.name.clone(), *at);
                     ctx.statuses.entry(status.name.clone()).or_insert(status);
                     return;
                 }

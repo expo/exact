@@ -319,7 +319,8 @@ component App:
   view:
     column:
       let id = 0
-      for id, i in [3, 4] key=id:
+      let base = 100
+      for id, i in [3, 4] key=(base + id):
         row:
           text i.toString()
           Group(id=id)

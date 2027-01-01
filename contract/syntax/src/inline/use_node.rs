@@ -876,13 +876,13 @@ fn prepare_use<'a>(
                 ty: None,
                 span: *span,
             },
-            row.key().clone(),
+            row.key.clone(),
             String::new(),
         ));
         for r in &data_resources {
             lifted_resources
                 .visits
-                .insert(r.name.clone(), row.key().clone());
+                .insert(r.name.clone(), row.key.clone());
             action_visits.insert(r.name.clone(), Expr::Ident(capture.clone(), r.span));
             let fallback = super::routes::zero_expr_for_type(&r.shape, None, file, r.span);
             let answer = row.answer(&owned[&r.name], &r.shape, fallback, r.span);

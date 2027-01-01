@@ -24,7 +24,10 @@ use crate::ast::{BinOp, ResourceEach};
 
 #[derive(Clone)]
 pub(super) struct Row {
+    /// For the root, whose reads stand outside the view's `let`s.
     each: ResourceEach,
+    /// For a read in the row.
+    pub(super) key: Expr,
     index: Option<String>,
 }
 
@@ -95,6 +98,7 @@ pub(super) fn inline_each(
                 key: Some(with_lets(key.clone(), &ctx.lets)),
                 span: *span,
             },
+            key: key.clone(),
             index: index.clone(),
         }));
     }
@@ -185,10 +189,6 @@ impl Ctx<'_> {
 }
 
 impl Row {
-    pub(super) fn key(&self) -> &Expr {
-        self.each.key.as_ref().expect("a keyed row")
-    }
-
     /// The key owns the request. The index only selects its answer from
     /// the family in current view order. Leave other loops unchanged.
     pub(super) fn answer(

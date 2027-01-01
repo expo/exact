@@ -224,3 +224,80 @@ component Status(value: string):
     let err = contract::compile(&missing).unwrap_err();
     assert_eq!(err.id, "syntax-missing-provide", "{err}");
 }
+
+#[test]
+fn a_parent_page_that_reads_an_injected_status_still_provides() {
+    let app = |read: &str| {
+        format!(
+            r#"source lookup(term: string) -> string:
+  url "https://notes.example/search?q={{term}}"
+
+routes nav:
+  home "/" Home
+  edit "/edit" Editor:
+    meaning "/edit/meaning" Meaning
+
+component App:
+  resource note = lookup("a") as shape string
+  provide:
+    latest = note
+  view:
+    main:
+      outlet
+
+component Home:
+  view:
+    text "Home"
+
+component Editor:
+  inject:
+    latest: string
+  state draft = "a"
+  provide:
+    draft
+  view:
+    text {read}
+
+component Meaning:
+  inject:
+    draft: string
+  view:
+    text draft
+"#
+        )
+    };
+    for read in [
+        "latest",
+        "`${pending(latest)}`",
+        "(failure(latest)?.code ?? \"\")",
+    ] {
+        contract::compile(&app(read)).unwrap_or_else(|e| panic!("{read}: {e}"));
+    }
+}
+
+#[test]
+fn tools_show_a_status_read_as_a_read_of_the_input() {
+    let source = r#"component App:
+  view:
+    text "a"
+
+component Status(value: string):
+  inject:
+    latest: string
+  view:
+    text `${pending(value)}|${failed(latest)}`
+"#;
+    let file = contract_syntax::parse(source).unwrap();
+    let why = |query| contract::why_json(&file, query)["matches"][0].clone();
+    assert_eq!(why("Status")["injects"], serde_json::json!(["latest"]));
+    for input in ["Status.value", "Status.latest"] {
+        assert_eq!(why(input)["readBy"], serde_json::json!(["view"]), "{input}");
+    }
+    let asserted = source
+        .replace("  inject:\n    latest: string\n", "")
+        .replace("failed(latest)", "failed(value)")
+        + "\nassert Status(value=\"a\"):\n  expect true\n";
+    let err = contract::compile(&asserted).unwrap_err();
+    assert_eq!(err.id, "assert-component-impure", "{err}");
+    assert!(err.message.contains("status read of `value`"), "{err}");
+}

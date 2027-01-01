@@ -47,6 +47,8 @@ pub mod routes;
 #[cfg(test)]
 mod routes_tests;
 pub(crate) mod status;
+#[cfg(test)]
+mod status_tests;
 mod subst;
 #[cfg(test)]
 mod tests;
@@ -64,6 +66,7 @@ pub(crate) use rename::map_attr_value;
 use rename::map_positional;
 pub(crate) use rename::rename_nodes;
 pub(crate) use rename::renamed_values;
+pub use status::status_input;
 pub use subst::subst_values;
 use subst::{renamed_locals, subst_expr, subst_stmts, Subst};
 pub use vnext::{guard_name, is_popover};
