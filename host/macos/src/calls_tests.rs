@@ -65,7 +65,7 @@ fn app_rs_combines_with_store_and_delivery_and_refuses_store_overlap() {
     // Disjoint storeSources beside app.rs (without app.ts) compiles and keeps uses_app_code = true.
     fs::remove_file(app.path().join("app.ts")).unwrap();
     config.store_sources = vec!["script".into()];
-    let prov = compile_mapped(&plan, app.path(), None, &config, false, false, None).unwrap();
+    let prov = compile_mapped(&plan, app.path(), None, &config, Session::App, false, None).unwrap();
     assert!(prov.uses_app_code);
     assert!(prov.ibc.is_none());
     // Signed updates (delivery.json) combine cleanly with app.rs + app.ts.
@@ -77,7 +77,7 @@ fn app_rs_combines_with_store_and_delivery_and_refuses_store_overlap() {
     )
     .unwrap();
     fs::write(app.path().join("delivery.json"), "{}").unwrap();
-    let prov = compile_mapped(&plan, app.path(), None, &config, false, false, None).unwrap();
+    let prov = compile_mapped(&plan, app.path(), None, &config, Session::App, false, None).unwrap();
     assert!(prov.uses_app_code);
     assert!(prov.ibc.is_some());
 }
@@ -121,9 +121,15 @@ fn every_worker_of_a_collection_takes_the_plan_of_its_window() {
         selected.origin = true;
         selected.archive_plan.ibex_carrier = script;
         selected.archive_plan.app_code = app_code;
+        selected.archive_plan.app_services.streams = app_code;
         let (header, swift) = crate::build::emit_links(&selected);
         assert!(header.contains("*exact_origin_calls_start(void *"));
         assert!(!header.contains("exact_mac_calls_start_in_app"));
+        assert_eq!(
+            header.contains("exact_origin_app_calls_pump_frame"),
+            app_code
+        );
+        assert!(!header.contains("bool exact_mac_calls_pump_frame("));
         assert!(swift.contains("let exact_mac_calls_start_in_app = exact_origin_calls_start\n"));
     }
 }
@@ -146,7 +152,8 @@ fn app_c_and_swift_coexist_with_app_ts_and_main_apps_are_never_refused() {
     let plan = crate::build::compile_app_plan(dir.path()).unwrap().0;
     let config = MacosAppConfig::load(dir.path()).unwrap();
     assert!(config.app_code);
-    let provider = compile_mapped(&plan, dir.path(), None, &config, false, false, None).unwrap();
+    let provider =
+        compile_mapped(&plan, dir.path(), None, &config, Session::App, false, None).unwrap();
     assert!(provider.ibc.is_some() && provider.uses_app_code);
 
     // Duplicate exported through `export *` in app.ts is refused.
@@ -207,7 +214,7 @@ fn app_c_and_swift_coexist_with_app_ts_and_main_apps_are_never_refused() {
         parity.path(),
         None,
         &ts_only_cfg,
-        false,
+        Session::App,
         false,
         None,
     )
@@ -226,7 +233,7 @@ fn app_c_and_swift_coexist_with_app_ts_and_main_apps_are_never_refused() {
         parity.path(),
         None,
         &rs_only_cfg,
-        false,
+        Session::App,
         false,
         None,
     )
@@ -241,7 +248,7 @@ fn app_c_and_swift_coexist_with_app_ts_and_main_apps_are_never_refused() {
         parity.path(),
         None,
         &rs_only_cfg,
-        false,
+        Session::App,
         false,
         None,
     )
@@ -264,7 +271,7 @@ fn app_c_and_swift_coexist_with_app_ts_and_main_apps_are_never_refused() {
         parity.path(),
         None,
         &rs_only_cfg,
-        false,
+        Session::App,
         false,
         None,
     )
@@ -306,7 +313,7 @@ component Reading:
         parity.path(),
         None,
         &rs_only_cfg,
-        false,
+        Session::App,
         false,
         widgets.as_ref(),
     )
@@ -402,7 +409,8 @@ fn direct_only_and_unused_source_app_rs_stay_used_and_non_rust_direct_is_refused
         write("app.rs", header);
         write("app.ts", "export function score(): number { return 1; }\n");
         let config = MacosAppConfig::load(dir.path()).unwrap();
-        let unused = compile_mapped(&plan, dir.path(), None, &config, false, false, None).unwrap();
+        let unused =
+            compile_mapped(&plan, dir.path(), None, &config, Session::App, false, None).unwrap();
         assert!(
             !unused.uses_app_code,
             "unused app.rs without direct import should be skipped"
@@ -412,7 +420,8 @@ fn direct_only_and_unused_source_app_rs_stay_used_and_non_rust_direct_is_refused
             "app.ts",
             "import { best } from 'exact:app';\nexport function score(): number { return best(); }\n",
         );
-        let used = compile_mapped(&plan, dir.path(), None, &config, false, false, None).unwrap();
+        let used =
+            compile_mapped(&plan, dir.path(), None, &config, Session::App, false, None).unwrap();
         assert!(
             used.uses_app_code && used.ibc.is_some(),
             "app.rs whose direct function app.ts imports must stay built and linked"
@@ -426,7 +435,8 @@ fn direct_only_and_unused_source_app_rs_stay_used_and_non_rust_direct_is_refused
         "EXACT_EXPORT_DIRECT(best);\nstatic double best(void) { return 1.0; }\n",
     );
     let config = MacosAppConfig::load(dir.path()).unwrap();
-    let used_c = compile_mapped(&plan, dir.path(), None, &config, false, false, None).unwrap();
+    let used_c =
+        compile_mapped(&plan, dir.path(), None, &config, Session::App, false, None).unwrap();
     assert!(
         used_c.uses_app_code && used_c.ibc.is_some(),
         "app.c exporting a direct function must stay built and linked"
@@ -439,7 +449,8 @@ fn direct_only_and_unused_source_app_rs_stay_used_and_non_rust_direct_is_refused
         "func best() -> Double { 1.0 }\nlet exactApp = exactExport(direct: \"best\")\n",
     );
     let config = MacosAppConfig::load(dir.path()).unwrap();
-    let used_swift = compile_mapped(&plan, dir.path(), None, &config, false, false, None).unwrap();
+    let used_swift =
+        compile_mapped(&plan, dir.path(), None, &config, Session::App, false, None).unwrap();
     assert!(
         used_swift.uses_app_code && used_swift.ibc.is_some(),
         "app.swift exporting a direct function must stay built and linked"
@@ -590,8 +601,16 @@ component App:
         fs::write(dir.path().join(file), code).unwrap();
         let plan = crate::build::compile_app_plan(dir.path()).unwrap().0;
         let config = MacosAppConfig::load(dir.path()).unwrap();
-        let compiled = compile_mapped(&plan, dir.path(), None, &config, true, false, None)
-            .unwrap_or_else(|e| panic!("{file} origin: {}", e.message));
+        let compiled = compile_mapped(
+            &plan,
+            dir.path(),
+            None,
+            &config,
+            Session::Origin,
+            false,
+            None,
+        )
+        .unwrap_or_else(|e| panic!("{file} origin: {}", e.message));
         assert!(compiled.uses_app_code && compiled.ibc.is_none(), "{file}");
 
         // 2. dataActor in app.ts + host.macos.store + compiled file.
@@ -611,8 +630,16 @@ component App:
         .unwrap();
         let plan2 = crate::build::compile_app_plan(dir2.path()).unwrap().0;
         let config2 = MacosAppConfig::load(dir2.path()).unwrap();
-        let compiled2 = compile_mapped(&plan2, dir2.path(), None, &config2, false, false, None)
-            .unwrap_or_else(|e| panic!("{file} actor: {}", e.message));
+        let compiled2 = compile_mapped(
+            &plan2,
+            dir2.path(),
+            None,
+            &config2,
+            Session::App,
+            false,
+            None,
+        )
+        .unwrap_or_else(|e| panic!("{file} actor: {}", e.message));
         assert!(compiled2.uses_app_code && compiled2.ibc.is_some(), "{file}");
     }
 
@@ -642,9 +669,17 @@ component App:
     .unwrap();
     let plan = crate::build::compile_app_plan(mixed.path()).unwrap().0;
     let config = MacosAppConfig::load(mixed.path()).unwrap();
-    let store_err = compile_mapped(&plan, mixed.path(), None, &config, false, false, None)
-        .err()
-        .expect("app.cpp overlapping store source must fail");
+    let store_err = compile_mapped(
+        &plan,
+        mixed.path(),
+        None,
+        &config,
+        Session::App,
+        false,
+        None,
+    )
+    .err()
+    .expect("app.cpp overlapping store source must fail");
     assert!(
         store_err.message.contains("app.cpp") && store_err.message.contains("fromStore"),
         "{}",
@@ -656,9 +691,17 @@ component App:
     )
     .unwrap();
     let config = MacosAppConfig::load(mixed.path()).unwrap();
-    let actor_err = compile_mapped(&plan, mixed.path(), None, &config, false, false, None)
-        .err()
-        .expect("app.cpp overlapping dataActor source must fail");
+    let actor_err = compile_mapped(
+        &plan,
+        mixed.path(),
+        None,
+        &config,
+        Session::App,
+        false,
+        None,
+    )
+    .err()
+    .expect("app.cpp overlapping dataActor source must fail");
     assert!(
         actor_err.message.contains("app.cpp") && actor_err.message.contains("fromStore"),
         "{}",

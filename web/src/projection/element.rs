@@ -240,6 +240,10 @@ pub(super) fn open(
         && !(page.disabled_fieldset && matches!(tag, "input" | "textarea" | "select" | "button"));
     page.media
         .hear(plan, (site.0 as usize, &authored), Some(node.props), census);
+    page.cold.module_controls.include(tag.as_bytes());
+    if enabled && *live {
+        page.cold.module_controls.observe(plan, &authored);
+    }
     let (kind, persisted) = early_controls(
         plan,
         page,
@@ -625,7 +629,14 @@ pub(super) fn open(
                         attrs.push_str(" data-exact-surface=\"widget\"");
                     }
                 }
-                PropId::NavigationBack if value.as_str() == Some("") => {}
+                PropId::NavigationBack => {
+                    if let Some(name) = value.as_str().filter(|s| !s.is_empty()) {
+                        // Only a route session reads the name.
+                        if split::names_back(plan) && crate::routes::stateful(plan) {
+                            attrs.push_str(&format!(" data-sheet-back=\"{}\"", escape(name)));
+                        }
+                    }
+                }
                 PropId::Href if namespace == nodes::HTML => {
                     if tag != "a" {
                         return Err(
@@ -871,6 +882,13 @@ pub(super) fn open(
         let canvas = usize::from(world);
         page.keyed += 1 + usize::from(part.wrapper.is_some()) + usize::from(form) + canvas;
     }
+    if let Some(paint) = census
+        .uniform
+        .as_ref()
+        .filter(|paint| !*live || paint.routed())
+    {
+        page.uniform_paint |= paint.mark(plan, site.0 as usize, &mut attrs);
+    }
     page.html.push_str(&format!("<{tag}{attrs}"));
     if let Some((static_css, dyn_css)) = prefix_split {
         if dyn_css.is_empty() {
@@ -1041,6 +1059,7 @@ pub(super) fn request_inputs(
             continue;
         }
         page.media.hear(plan, (site, &node), None, census);
+        page.cold.module_controls.observe(plan, &node);
         if !matches!(
             NodeType::from_wire(node.node_type),
             Some(NodeType::TextInput | NodeType::Control)
@@ -1049,7 +1068,7 @@ pub(super) fn request_inputs(
         }
         if let Ok((tag, _)) = nodes::plan_element(plan, &node) {
             let input_type = props::literal(plan, site, PropId::Type);
-            page.cold.request_fields.include(tag.as_bytes());
+            page.cold.module_controls.include(tag.as_bytes());
             early_controls(
                 plan,
                 page,

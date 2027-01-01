@@ -232,6 +232,8 @@ smooth-pictures = []
 web-links = ["exact-core-engine/web-links", "exact-linux-api?/web-links"]
 # Hand each `share` to the embedding, which has the panel. No Linux program links it.
 share = ["web-links", "exact-core-plan/share-panel"]
+# Several windows of one app, for a host with windows of its own (LLP 1271.005 D17).
+app-windows = []
 # `hideWindow()` and a bare `focus()` for an app that runs on without its window.
 kept-window = ["exact-core-engine/kept-window"]
 # `requestFullscreen()` and `exitFullscreen()` for a window that can fill its display.
@@ -240,6 +242,8 @@ full-screen = ["exact-core-engine/full-screen"]
 text-cuts = ["exact-core-engine/text-cuts"]
 # `resize` in a window that paints itself.
 box-sizes = ["text-cuts", "exact-core-engine/box-sizes"]
+# `keyup` in a window that paints itself.
+key-releases = []
 # `scrollend` and `scrollsnapchange` once a scroller of a window that paints itself comes to rest.
 scroll-rests = ["pointing", "exact-core-engine/scroll-rests"]
 # `refresh` and `refreshing` in a window that paints itself (LLP 1271.005 D16).
@@ -266,6 +270,8 @@ context-popovers = ["pointer-events", "status-item", "exact-core-engine/shortcut
 status-item = []
 # `showPopover`, `hidePopover` and `togglePopover` in an action, and `toggle` on a popover.
 popover-actions = []
+# `showPopover` at a range of a field's text, for a window with `native-fields` (LLP 1271.005 D13).
+field-ranges = ["native-fields", "popover-actions"]
 # The same in a GTK window, with `popovertargetaction="show"`.
 popover-commands = ["context-menus", "popover-actions", "exact-core-engine/popover-show", "exact-linux-api/popover-commands"]
 # A status item in the panel of the desktop (LLP 1231.000 D15). It adds no dependency, so
@@ -451,7 +457,7 @@ documents = ["script", "documents-host"]
 account = ["exact-linux-api/account", "exact-secrets/linux-service", "dep:url", "origin", "reads", "dep:exact-auth-door", "dep:exact-auth-oauth", "dep:exact-secrets"]
 origin = ["desktop", "exact-linux-api/collections", "dep:exact-store-api", "dep:exact-engine-origin", "dep:exact-origin-start", "dep:exact-origin-state", "dep:exact-partition-writer", "dep:exact-store-file-host", "dep:exact-collection-door", "dep:getrandom"]
 wayland-desktop = ["desktop", "dep:accesskit_unix", "dep:unicode-segmentation"]
-desktop = ["full-screen", "exact-scene/choice_keys", "list-seek", "exact-core-engine/placed-boxes", "exact-core-engine/motion-results", "exact-engine-origin?/motion-results", "exact-core-engine/intersections", "exact-core-engine/row-lines", "exact-core-engine/markdown-pieces", "exact-engine-origin?/intersections", "dep:accesskit", "dep:exact-origin-state", "dep:exact-plan-observe", "dep:memmap2", "dep:exact-image-api", "dep:exact-vector", "exact-core-engine/vector-roles", "exact-core-engine/shape-values", "gtk4", "gtk4/v4_14", "dep:pangocairo", "dep:exact-linux-api"]
+desktop = ["full-screen", "sized-buttons", "exact-scene/choice_keys", "list-seek", "exact-core-engine/placed-boxes", "exact-core-engine/motion-results", "exact-engine-origin?/motion-results", "exact-core-engine/intersections", "exact-core-engine/row-lines", "exact-core-engine/markdown-pieces", "exact-engine-origin?/intersections", "dep:accesskit", "dep:exact-origin-state", "dep:exact-plan-observe", "dep:memmap2", "dep:exact-image-api", "dep:exact-vector", "exact-core-engine/vector-roles", "exact-core-engine/shape-values", "gtk4", "gtk4/v4_14", "dep:pangocairo", "dep:exact-linux-api"]
 http-tls = ["dep:ureq", "ureq/rustls", "ureq/platform-verifier"]
 loopback = ["dep:ureq"]
 # The store of `pictureCache`, for a window with requests (LLP 1162.003 D3).

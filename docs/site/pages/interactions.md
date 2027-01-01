@@ -187,9 +187,9 @@ No key event comes for a key that was down before, so take the first value from 
 
 On Android, the `column` in this example hears no key. With `tabindex=0` it hears keys while it has the focus, which a tap, Tab or `focus("id")` gives it.
 
-- The web, macOS, iOS, Android and Linux send `keydown` and `keyup`.
+- All six hosts send `keydown` and `keyup`.
 - iOS sends hardware keyboard presses to the focused editor, control, `canvas` or box, or to a page listener. It runs `keycapture` from the outside in, then `keydown` from the target out. UIKit still handles native editing.
-- On iOS, macOS, Android and Linux, `keyup` runs at the element that heard the press, then at the elements around it. It comes once for each held key, also when a sheet covers that element, the focus moves or the app leaves the foreground. An action can therefore hide on `keyup` what it showed on `keydown`. If the element is gone by then, no action runs. On the web, `keyup` goes to the element that has the focus when the key comes up, and no `keyup` follows when the window loses the focus.
+- On iOS, macOS, Android and Linux, `keyup` runs at the element that heard the press, then at the elements around it. It comes once for each held key, also when a sheet covers that element, the focus moves or the app leaves the foreground. An action can therefore hide on `keyup` what it showed on `keydown`. If the element is gone by then, no action runs. On the web, `keyup` goes to the element that has the focus when the key comes up, and no `keyup` follows when the window loses the focus. Windows is described below.
 - Android sends the keys of a hardware keyboard to the focused text field, or to a focused `canvas` or `view` with `tabindex`. `keycapture` runs first, from the outside in, then `keydown` from that element out. A `canvas` or `view` needs its own `keydown` or `keyup`, and a field needs its own `keydown`, `keyup` or `keycapture` or a `keycapture` around it. A `keydown` around a field that has none does not run.
 - On Android, a focused button, link, checkbox or switch in a [toolbar, grid or tab list](controls.md#toolbars-and-grids) also sends its keys to an action on it or around it. In a grid it must be in a cell of a `role="row"`, and in a tab list it must have `role="tab"`. A control in a `radiogroup`, menu or dialog inside the group does not count. `exact check android` warns about each key handler that never runs and lists every place that uses it, and still warns for an action that only these controls reach.
 - On Android, a field’s action runs before the key edits the text, and `preventDefault()` does not keep the key from the field. The software keyboard sends no key from a field, so use `input` and `submit` there. TalkBack also sends the arrow keys to a [spinbutton](accessibility.md#build-a-stepper) that it adjusts.
@@ -197,8 +197,9 @@ On Android, the `column` in this example hears no key. With `tabindex=0` it hear
 - On Linux, `preventDefault()` in `keycapture` or `keydown` stops the key's usual work, such as typing in a field, moving the focus or pressing a button. In `keyup` it has no effect. A password field, an open menu and text that an input method is composing send no key. Neither does an Escape that hides a hint, cancels a drag or leaves a full screen that the app asked for.
 - On Linux, a held key repeats `keydown` with `e.repeat`. If the focus moves, the first repeat that reaches the new element calls `keyup` at the old one before `keydown` at the new one. A new page never receives a release for a key pressed on the previous page. `keyup` names what the key types at that moment, so an `A` comes up as `a` if Shift came up first.
 - In a Linux app with a `canvas` drawer, only a focused field sends `keydown`, for a key pressed without Control, Alt or Meta. Put the action on the field itself, because `exact check linux` refuses it on another element. It also refuses `keyup` and `keycapture` there. `preventDefault()` does not keep the key from the field. In an app with `worlds`, `exact check linux` refuses all three.
-- Windows sends `keydown` from the focused element out to the page, and to the page when nothing has the focus. A text field without a `keycapture` on it or around it keeps the keys that it uses, such as letters, Backspace, Left and Right, and Enter when it has `submit`. Its `keydown` hears the others, such as Up and Down in an `input`, and Escape. A slider and a `select` keep their keys too. After the action, the key does its usual work, unless the action calls `preventDefault()`: Tab moves the focus, Enter and Space press a button, the arrow keys scroll and Escape closes a dialog. Windows sends no key for Shift, Control or Alt alone, for F10, or for a chord with Alt other than Alt with an arrow key. `code` is always empty. Use `stopPropagation()` to keep a key from reaching the page while allowing its usual work. `exact check windows` refuses `keyup`. An action that takes only the key's name and calls neither command keeps the key from the elements around it.
+- Windows sends `keydown` from the focused element out to the page, and to the page when nothing has the focus. A text field without a `keycapture` on it or around it keeps the keys that it uses, such as letters, Backspace, Left and Right, and Enter when it has `submit`. Its `keydown` hears the others, such as Up and Down in an `input`, and Escape. A slider and a `select` keep their keys too. After the action, the key does its usual work, unless the action calls `preventDefault()`: Tab moves the focus, Enter and Space press a button, the arrow keys scroll and Escape closes a dialog. Windows sends no key for Shift, Control or Alt alone, for F10, or for a chord with Alt other than Alt with an arrow key. `code` is always empty. Use `stopPropagation()` to keep a key from reaching the page while allowing its usual work. An action that takes only the key's name and calls neither command keeps the key from the elements around it.
 - On Windows, `keycapture` runs before `keydown`, from the page or the open dialog in to the focused element. With a `keycapture` on a text field or around it, both actions hear every key before the field uses it, letters too, and `preventDefault()` in either keeps the key from the field. A password field sends neither of them such a key. Neither do a key that an input method takes, a chord that a button names in `aria-keyshortcuts`, and keys of the system such as Alt+F4 and the Windows key.
+- On Windows, each key whose `keydown` the page could hear also sends one `keyup`, to the element that heard the press and then to the elements around it, also when the focus moved or a dialog opened in between. So a letter typed in a field sends `keyup` only with a `keycapture` on the field or around it. Repeats after a move of the focus, a new page and the name of the key work as on Linux. As on the web, no `keyup` follows when the window loses the focus while the key is down. None follows either when the key comes up while a system menu is open. Do not leave something on screen that only `keyup` takes away.
 
 Use `keycapture` around a field to take keys that the field would otherwise type. Here a digit makes a choice, and the field gets the other keys. Type `b2` on Windows, Linux or the web: the field shows `b` and the page shows `Chose 2`.
 
@@ -670,7 +671,7 @@ On iOS and macOS, put one image before the label. Use a symbol such as `image "s
 
 Use a fixed path under `assets/` or choose between fixed paths, as in `image (work ? "assets/work.png" : "assets/home.png")`. A fixed path shows the same picture in light and dark appearances.
 
-Put `home.svg` and `work.svg` in `assets/`. Choosing **Work** changes the account picture. The iOS and macOS builds prepare both pictures from complete paths in an inline `data` declaration and a function. You can also pass a path directly to `pick`. On Android, use a PNG or draw an inline `svg`.
+Put `home.svg` and `work.svg` in `assets/`. Choosing **Work** changes the account picture. The Android, iOS and macOS builds prepare both pictures from complete paths in an inline `data` declaration and a function. You can also pass a path directly to `pick`.
 
 ```contract
 data home: string = "assets/home.svg"
@@ -1301,7 +1302,7 @@ The arrow follows the visible part of the rectangle when a sidebar or the window
 
 A rectangle must be finite, have positive width and height and be visible at least in part. Otherwise the panel stays closed. If a resize hides the rectangle while the panel is open, it keeps its last position until the rectangle reappears. Removing the source or making it inert closes the panel. On Windows, scrolling the whole source out of view closes it too.
 
-**Point at words in a text field.** On iOS, iPadOS and macOS, pass `selectionStart` and `selectionEnd` to `showPopover` with the ID of an `input` or `textarea` in `source`. Offsets 4 through 7 cover "tide". Pass 8 as the end, just past the last letter.
+**Point at words in a text field.** On iOS, iPadOS, macOS and Windows, pass `selectionStart` and `selectionEnd` to `showPopover` with the ID of an `input` or `textarea` in `source`. Offsets 4 through 7 cover "tide". Pass 8 as the end, just past the last letter.
 
 ```contract
 component App:
@@ -1315,11 +1316,11 @@ component App:
         text "Reading"
 ```
 
-- The offsets count UTF-16 units from zero and must be whole numbers. The start must be less than the end, and the end can be at most the length of the text. Neither offset can split a surrogate pair, such as the two units of 😀.
-- The field needs a unique constant `id` outside any `for`. On iOS it must also be outside any `if`. Password and search fields, Markdown fields and fields with `atoms` are refused.
-- The arrow follows the first visible part of the range as the text scrolls or wraps. If the range becomes invalid or scrolls entirely out of view, the panel closes. It cannot open while the range is invalid or hidden.
+- The offsets count UTF-16 units from zero and must be whole numbers. The start must be less than the end, and the end can be at most the length of the text. Neither offset can split a surrogate pair, such as the two units of 😀. On Windows the two can also be equal, which [points at the caret](platforms/windows.md#offer-names-at-the-caret).
+- On iOS and macOS the field needs a unique constant `id` outside any `for`, and on iOS it must also be outside any `if`. Password and search fields, Markdown fields and fields with `atoms` are refused.
+- The arrow follows the first visible part of the range as the text scrolls or wraps. If the range becomes invalid or scrolls entirely out of view, the panel closes. It cannot open while the range is invalid or hidden. On Windows, a call with such a range leaves an open panel where it is.
 - `togglePopover` does not take the offsets.
-- The web, Android, Linux and Windows refuse the offsets. On the web, Windows and Linux, keep `source` and leave the offsets out. On Android, open the panel from a button with `popovertarget`.
+- The web, Android and Linux refuse the offsets. On the web and Linux, keep `source` and leave the offsets out. On Android, open the panel from a button with `popovertarget`.
 
 **Appearance.** Without a `background`, `border` or `box-shadow` of its own, the panel gets the platform's look: the browser's default, a bubble with an arrow on iOS, an `NSPopover` on macOS, and a rounded panel on Android, Linux and Windows. Set your own to replace it. On iOS and iPadOS, a `manual` popover with a background stays where the layout puts it, which suits a banner. A banner cannot take `sourceRect`. Remove the background from the popover itself to give it an arrow.
 
@@ -1974,15 +1975,18 @@ component App:
   state w = 100
   action jump:
     scrollIntoView("shelf", 40, inline="start", behavior="instant")
+  action restore:
+    scrollIntoView("shelf", 40, offset=0, behavior="instant")
   action wider:
     w = 150
   view:
     column width=390:
-      button "Jump" press=jump
+      button "Jump" testId="jump" press=jump
+      button "Restore" testId="restore" press=restore
       button "Wider" press=wider
-      list id="shelf" virtualized=true display="flex" height=(w * 1.3) gap=14 scroll-padding="0 10%" estimated-item-width=(w + 6) overflow-x="scroll" overflow-y="hidden":
+      list testId="strip" id="shelf" virtualized=true display="flex" height=(w * 1.3) gap=14 scroll-padding="0 10%" estimated-item-width=(w + 6) overflow-x="scroll" overflow-y="hidden":
         for i in range(2000) key=i:
-          view width=w margin-left=6 scroll-margin-left=5 flex-shrink=0:
+          view testId=`card-${i}` width=w margin-left=6 scroll-margin-left=5 flex-shrink=0:
             text `Card ${i}`
 ```
 
@@ -1990,9 +1994,21 @@ Press **Wider** partway along the strip. The first visible card stays in place a
 
 Press **Jump** in a left-to-right strip. With `scroll-padding="0 10%"`, the list keeps 10% of its visible width clear on each side. At 390 points wide, that leaves 39 points on the left. The card asks for 5 more with `scroll-margin-left`, so card 40 starts 44 points from the left edge. The 6-point margin affects the spacing between cards but adds nothing to those 44 points.
 
-For a fixed distance, use `scroll-padding-left=20`. For a vertical list, use `block="start"` and `scroll-padding-top="10%"` to leave a tenth of the visible height above the row. A row can ask for extra space with `scroll-margin-top`.
+Press **Restore** to return to a saved position. An `offset` counts from the start of the item's space in the list, before its ordinary margin. Scroll padding and scroll margin don't change this position. With `offset=0`, card 40 starts 6 points from the left edge. With `offset=7`, the list clips 1 point off the left side of the card.
 
-In `exact test`, a jump to the start still aligns the wrapper around the item. In this example the card starts 6 points from the left edge there.
+Check the card’s position with `exact test`. Put this test in `app.test.contract` beside the example.
+
+```contract-test
+test "A keyed jump keeps the left edge clear":
+  tap "jump"
+  expect layout "card-40" left == layout "strip" left + 44
+  tap "restore"
+  expect layout "card-40" left == layout "strip" left + 6
+```
+
+For a fixed distance, replace the percentage padding with `scroll-padding-left=20`. **Jump** then leaves 25 points clear, including in `exact test`. For the same space above a row in a vertical list, use `block="start"`, `scroll-padding-top=20` on the list and `scroll-margin-top=5` on the row. You can also use a percentage like `scroll-padding-top="10%"` to reserve a tenth of the visible height.
+
+On the web, if a vertical list builds every row and scrolls with the page, a jump to a key ignores `offset`. Give the list its own scrolling area with a height such as `height=300` to restore a saved position.
 
 `scrollBy("shelf", 456, 0)` moves the strip by a distance. `reachstart`, `reachend` and `scroll-start="end"` work as in a vertical list on the same platform. On hosts that support `keep-mounted`, use it to keep a field in a card alive while it scrolls out of view.
 
@@ -3217,7 +3233,7 @@ On the web, focus a handle and press Space to lift, use the arrows to move, then
 
 ### Take files, text and links on Windows
 
-Drag pictures or tables from File Explorer, or text or a link from a browser, onto this column:
+Drag pictures or tables from File Explorer or a mail app, or a picture, text or a link from a browser, onto this column:
 
 ```contract
 component App:
@@ -3248,7 +3264,9 @@ component App:
 - Windows follows up to eight shortcuts to the file they point to. A longer chain, a folder, a symbolic link or a junction shows the no-entry sign.
 - If a file is too large or cannot be read, the element hears `dragleave`, then `error` with `"copy-failed"`, and no `drop`. Without an `error` action, the window names the file and the reason in a message. The same happens if no text or link of the drag can be read.
 - While files are copied, the element keeps its highlight, and the window takes no other drag.
-- Windows does not take a file that has no path yet, such as an attachment dragged from a mail app. Save it first.
+- An attachment dragged from a mail app or a picture dragged from a browser works like a file from File Explorer, also before anyone has saved it. Its bytes are copied while the drop is open, and the window does not respond for up to four seconds of a long copy. A name that Windows does not allow, such as `NUL.png`, shows the no-entry sign.
+- A whole message dragged from some mail apps is not a file but an OLE storage. The element hears `error`. Save the message first.
+- A browser describes a dragged link as a shortcut file too. Windows takes it as a link, so list `text/uri-list` to receive it.
 - `exact check windows` refuses `dropReject` and a type of your own app, because Windows does not drag an item from one element to another.
 
 ## Gestures and pointer events

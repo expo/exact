@@ -228,6 +228,8 @@ mod modules;
 mod library;
 #[cfg(exact_app_library)]
 mod library_exports;
+#[cfg(all(exact_app_library, any(test, exact_app_streams)))]
+mod stream_ops;
 #[cfg(exact_app_library)]
 pub use library_exports::*;
 
@@ -322,6 +324,8 @@ impl Worker {
         #[cfg(feature = "data-actor")]
         let initial = scope.clone();
         #[cfg(feature = "data-actor")]
+        let worker_sources = sources.clone();
+        #[cfg(feature = "data-actor")]
         let resume = requests.clone();
         #[cfg(exact_app_secrets)]
         let unlocks = exact_apple_keychain::Unlocks::from_grants(
@@ -356,7 +360,7 @@ impl Worker {
             .name("exact.mac.calls".into())
             .spawn(move || {
                 #[cfg(feature = "data-actor")]
-                let Ok(actor) = actor::Actor::new(sources, initial, &bytecode, resume) else {
+                let Ok(actor) = actor::Actor::new(worker_sources, initial, &bytecode, resume) else {
                     wake.post(true);
                     return;
                 };
@@ -610,8 +614,6 @@ impl Worker {
             let mut awaited = self.awaited.lock().unwrap();
             awaited.insert(ticket, call.capability.clone());
         }
-        #[cfg(feature = "data-actor")]
-        self.issued.record(&calls, self.scope.epoch);
         if !calls.is_empty() {
             self.waiting += calls.len();
             self.requests
@@ -668,6 +670,32 @@ impl Worker {
         self.waiting == live
     }
 
+    fn answers<T>(
+        &mut self,
+        state: &mut T,
+        engine: impl Fn(&mut T) -> &mut Interim,
+        settle: impl Fn(&mut T, u64),
+        answers: Answers,
+    ) -> Result<(), String> {
+        for (ticket, reply) in answers {
+            #[cfg(feature = "data-actor")]
+            self.sync_actor(state, &engine, &settle, &mut Vec::new())?;
+            let core = engine(state);
+            let before = core.next_turn_index();
+            #[cfg(feature = "data-actor")]
+            let reply = self.issued.answer(core, &ticket, reply);
+            #[cfg(not(feature = "data-actor"))]
+            let reply = Some(reply);
+            if let Some(reply) = reply {
+                core.deliver(&ticket, reply);
+            }
+            if before != core.next_turn_index() {
+                settle(state, before);
+            }
+        }
+        Ok(())
+    }
+
     fn pump(&mut self, session: &mut Session, flush_latest: bool) -> Result<(), String> {
         #[cfg(exact_app_library)]
         {
@@ -718,77 +746,17 @@ impl Worker {
             }
         }
         #[cfg(all(exact_app_library, any(test, exact_app_streams)))]
-        {
-            enum StreamOp {
-                Opened(Ticket, bool),
-                Sample(Ticket, u64, exact_library_session::StreamSampleData),
-                Ended(Ticket),
-                Failed(Ticket, CallFailure),
-            }
-            let mut ops = Vec::new();
-            self.libraries.drain_streams(flush_latest, |notice| {
-                ops.push(match notice {
-                    exact_library_session::StreamNotice::Opened { cap, lossless } => {
-                        StreamOp::Opened(cap.clone(), lossless)
-                    }
-                    exact_library_session::StreamNotice::Sample {
-                        cap,
-                        sequence,
-                        sample,
-                    } => StreamOp::Sample(cap.clone(), sequence, sample),
-                    exact_library_session::StreamNotice::Ended { cap } => StreamOp::Ended(cap),
-                    exact_library_session::StreamNotice::Failed { cap, failure } => {
-                        StreamOp::Failed(cap, failure)
-                    }
-                });
-            });
-            for op in ops {
-                let settle = session.settler();
-                let loaded = session.engine()?;
-                let before = loaded.engine.next_turn_index();
-                match op {
-                    StreamOp::Opened(cap, lossless) => {
-                        if loaded.engine.open_stream_read(&cap, lossless)
-                            == exact_engine_api::Verdict::AppRefused
-                        {
-                            let rejected = Interim::info(&cap).ticket;
-                            self.libraries
-                                .retain(|live| Interim::info(live).ticket != rejected);
-                            let _ = loaded.engine.deliver(
-                                &cap,
-                                Reply::Called(Err(CallFailure::new(
-                                    CallFailureKind::Unavailable,
-                                    "compiled source opened a stream, which this caller cannot receive",
-                                ))),
-                            );
-                        }
-                    }
-                    StreamOp::Sample(cap, seq, sample) => {
-                        use exact_library_session::StreamSampleData;
-                        match sample {
-                            StreamSampleData::Bytes(b) => {
-                                let _ = loaded.engine.publish_stream_value_bytes(&cap, seq, &b);
-                            }
-                            StreamSampleData::Table(t) => {
-                                let _ = loaded.engine.publish_stream_table(&cap, seq, &t);
-                            }
-                            StreamSampleData::RawBytes(b) => {
-                                let _ = loaded.engine.publish_stream_bytes(&cap, seq, &b);
-                            }
-                        }
-                    }
-                    StreamOp::Ended(cap) => {
-                        let _ = loaded.engine.finish_actor_read(&cap);
-                    }
-                    StreamOp::Failed(cap, failure) => {
-                        let _ = loaded.engine.deliver(&cap, Reply::Called(Err(failure)));
-                    }
-                }
-                if before != loaded.engine.next_turn_index() {
-                    settle(loaded);
-                }
+        for op in self.libraries.stream_ops(flush_latest) {
+            let settle = session.settler();
+            let loaded = session.engine()?;
+            let before = loaded.engine.next_turn_index();
+            op.deliver(&mut loaded.engine, &mut self.libraries);
+            if before != loaded.engine.next_turn_index() {
+                settle(loaded);
             }
         }
+        #[cfg(feature = "data-actor")]
+        actor::fence_session(session)?;
         #[cfg(feature = "data-actor")]
         // A pull can answer immediately. Leave that value for the next wake.
         for update in self.issued.reads.try_iter().collect::<Vec<_>>() {
@@ -806,31 +774,13 @@ impl Worker {
             }
         }
         self.exchange(|_worker, answers| {
-            for (ticket, reply) in answers {
-                // Only the engine can decide whether a reply still applies after navigation.
-                let settle = session.settler();
-                let loaded = session.engine()?;
-                let before = loaded.engine.next_turn_index();
-                #[cfg(feature = "data-actor")]
-                let retry = _worker
-                    .issued
-                    .stale(ticket.info().ticket, loaded.engine.navigation_epoch())
-                    && loaded.engine.retry_actor_read(&ticket);
-                #[cfg(feature = "data-actor")]
-                let reply = _worker.issued.settle(
-                    ticket.info().ticket,
-                    loaded.engine.navigation_epoch(),
-                    reply,
-                );
-                #[cfg(not(feature = "data-actor"))]
-                let retry = false;
-                if !retry {
-                    let _ = loaded.engine.deliver(&ticket, reply);
-                }
-                if before != loaded.engine.next_turn_index() {
-                    settle(loaded);
-                }
-            }
+            let (turns, hook) = (session.turns, session.settle);
+            _worker.answers(
+                session.engine()?,
+                |s| &mut s.engine,
+                |s, _| turns.settle(s, hook),
+                answers,
+            )?;
             #[cfg(exact_app_library)]
             {
                 let engine = &mut session.engine()?.engine;
@@ -840,21 +790,6 @@ impl Worker {
                     engine.account_seal(),
                     fenced,
                 );
-            }
-            #[cfg(feature = "data-actor")]
-            {
-                // A reply handler can itself reset navigation before issuing the next call.
-                let engine = &mut session.engine()?.engine;
-                engine.sync_auth_fence();
-                _worker.issued.cancel_left(engine, &_worker.requests)?;
-                let epoch = engine.navigation_epoch();
-                if epoch != _worker.scope.epoch {
-                    _worker.scope.advance(epoch);
-                    _worker
-                        .requests
-                        .send(Request::Reset(_worker.scope.clone()))
-                        .map_err(|_| "actor worker closed")?;
-                }
             }
             // With no query out, a source that wakes faster than it answers still gets its answers
             // shown.
@@ -889,8 +824,17 @@ impl Worker {
             if loaded.engine.take_adopted_settings() {
                 settle(loaded);
             }
+            #[cfg(not(feature = "data-actor"))]
             #[cfg_attr(not(exact_live_queries), allow(unused_mut))]
             let mut calls = session.ordinary_calls()?;
+            #[cfg(feature = "data-actor")]
+            #[cfg_attr(not(exact_live_queries), allow(unused_mut))]
+            let mut calls = _worker.actor_calls(
+                session,
+                |s| &mut s.engine.as_mut().unwrap().engine,
+                |s, _| turns.settle(s.engine.as_mut().unwrap(), hook),
+                actor::session_calls,
+            )?;
             #[cfg(exact_live_queries)]
             {
                 let engine = &session.engine()?.engine;
@@ -1085,23 +1029,56 @@ pub unsafe extern "C" fn exact_actor_socket_install(
 #[cfg(any(feature = "ibex-carrier", exact_app_library))]
 pub unsafe fn exchange_origin_calls<T>(
     raw: *mut c_void,
-    plan: &exact_plan::Plan,
     state: &mut T,
-    live: impl Fn(&T, &Ticket) -> bool,
-    next: impl FnOnce(&mut T, Answers) -> Result<Batch, String>,
+    flush_latest: bool,
+    engine: impl Fn(&mut T) -> &mut Interim,
+    settle: impl Fn(&mut T, u64),
+    next: impl FnMut(&mut T) -> Result<Batch, String>,
 ) -> Result<(), String> {
     let worker = raw.cast::<Worker>().as_mut().ok_or("missing app worker")?;
+    #[cfg(feature = "data-actor")]
+    actor::fence(state, &engine, &settle);
+    let current = &*engine(state);
     #[cfg(exact_app_library)]
     {
         if !worker.libraries.has_plan() {
-            worker.libraries.set_plan(plan);
+            worker.libraries.set_plan(current.plan());
         }
-        worker.libraries.retain(|cap| live(state, cap));
+        worker.libraries.retain(|cap| current.accepts_reply(cap));
     }
     #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
-    worker.http.retain(|cap| live(state, cap));
-    let _ = (plan, live);
-    worker.exchange(|_, answers| next(state, answers))
+    worker.http.retain(|cap| current.accepts_reply(cap));
+    let _ = (current, flush_latest);
+    #[cfg(all(exact_app_library, any(test, exact_app_streams)))]
+    for op in worker.libraries.stream_ops(flush_latest) {
+        let current = engine(state);
+        let before = current.next_turn_index();
+        op.deliver(current, &mut worker.libraries);
+        settle(state, before);
+    }
+    #[cfg(feature = "data-actor")]
+    for update in worker.issued.reads.try_iter().collect::<Vec<_>>() {
+        let before = engine(state).next_turn_index();
+        if worker
+            .issued
+            .publish(engine(state), update, &worker.requests)?
+        {
+            worker.waiting -= 1;
+        }
+        if before != engine(state).next_turn_index() {
+            settle(state, before);
+        }
+    }
+    worker.exchange(|worker, answers| {
+        worker.answers(state, &engine, &settle, answers)?;
+        #[cfg(feature = "data-actor")]
+        return worker.actor_calls(state, engine, settle, next);
+        #[cfg(not(feature = "data-actor"))]
+        {
+            let mut next = next;
+            next(state)
+        }
+    })
 }
 
 /// Exchange owned application calls. Only the engine thread can redeem the answers.
@@ -1280,7 +1257,7 @@ pub unsafe fn start_with_plan(
         library,
         wake,
         #[cfg(feature = "data-actor")]
-        actor::Sources(option_env!("EXACT_DATA_ACTOR").unwrap_or("")),
+        actor::Sources::new(option_env!("EXACT_DATA_ACTOR").unwrap_or("")),
     )
     .map_or(std::ptr::null_mut(), |worker| {
         Box::into_raw(Box::new(worker)).cast()

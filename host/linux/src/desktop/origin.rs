@@ -231,6 +231,7 @@ pub(super) fn open_collecting(
         },
     )?;
     engine.engine_mut().deliver_list_seeks();
+    engine.engine_mut().set_native_button_sizing(true);
     #[cfg(feature = "uniform")]
     uniform::measure(engine.engine_mut());
     Ok(engine)
@@ -1257,7 +1258,7 @@ impl Display {
                     .companion
                     .nodes
                     .get(&t.node)
-                    .is_some_and(|m| m.has_hover && !m.pointer_ignored) =>
+                    .is_some_and(|m| m.has_hover) =>
             {
                 return self.field(engine, t, FieldAction::Hover(bounds, mouse));
             }

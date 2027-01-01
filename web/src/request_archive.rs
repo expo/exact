@@ -227,7 +227,7 @@ impl Server {
             deferred_route_hrefs,
             // Inactive for a standalone release or refused by admission.
             agent_manifest, test_hooks, development, session_selection, web_auth, embed,
-            fragment,
+            fragment, uniform,
             // Compiler state, per-view outputs and flags set by the request renderer.
             compile_session, offline, test_plan, drawings, surfaces, press_rules,
             layout_defaults, editable_button_layout, input, shared_buttons, view_functions,
@@ -241,7 +241,7 @@ impl Server {
             selections, inspector, inspector_documents, styles, root_height, local_insets,
             sides, unreachable_destructive, mounted_shadows, literal_window, css_sheet_used,
             inline_ground, mode_css, ink_order, mode_children, edit_mode_css, edit_sheets,
-            paired_documents, edit_only, check_only, dev_previews, jobs, outer_fit,
+            paired_documents, edit_only, check_only, unpublished, dev_previews, jobs, outer_fit,
             keep_omitted_style_reader, edit_environment, shadow_edit, paint, edit_scripts,
             asset_cache, app_bundle, app_code, dev_site, scripted, expected, emitted_handlers,
             emitted, document_handlers

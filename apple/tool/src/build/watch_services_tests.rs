@@ -543,7 +543,7 @@ expect text "profile" == """#
             "private let modules = WatchModules()",
             "let modules = SuiteModules()",
         )
-        .replace("\"watch.plan\"", "Program.plan");
+        .replace("\"watch.plan\"", "Program.plan.get()");
     let suite = fs::read_to_string(root().join("apple/tool/src/build/watch_suite.swift")).unwrap();
     fs::write(&swift, format!("{model}\n{suite}")).unwrap();
     args.push(swift.display().to_string());

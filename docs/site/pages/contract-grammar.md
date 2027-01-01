@@ -262,7 +262,7 @@ source-line = ( "url" STRING
 
 | Line | Meaning |
 | --- | --- |
-| `url "https://…/{id}"` | The address. `{id}` inserts the parameter `id`. An `api` can set a shared base URL, including `url "{env:NAME}"` as the entire base URL for a declared build setting (endpoints that inherit `url` can omit their body). |
+| `url "https://…/{id}"` | The address. `{id}` inserts the parameter `id`. An `api` can set a shared base URL, including `url "{env:NAME}"` as the entire base URL for a declared build setting (endpoints that inherit `url` can omit their body). A string parameter in braces at the start, as in `url "{server}/v1"`, [names the server at run time](contract.md#let-a-person-choose-the-server). |
 | `socket book` | Sends each `send` call as a JSON message on the open WebSocket of the source `book`, which a root resource in `event_streams` must read. Add only `body json` and return `bool`. See [Subscribe to a WebSocket](../../@main/contract/reference/docs/recipes/socket-ticket.md). |
 | `origin serving` | Lets `url` be a path on the server that serves the web page. A build for another host refuses it unless only the web uses the source. |
 | `method "POST"` | The HTTP method defaults to `GET` for requests without a body. |
@@ -677,7 +677,9 @@ On iOS, put `-exact-detent-change=recordStop` on the sheet’s keyed root. The a
 
 Use `results "/results" modal sizing="form" width=640 detents="fit-content"` to fit the height to the text at the width the form gets. Compact presentations use the available width. On macOS, resizing the sheet by hand takes precedence over the preference.
 
-Write `article "/articles/:id" Reader restore=position` to hold restoration until `position` answers, such as a saved reading position. On iOS and iPadOS 27 and later, a returning window waits up to one second, except in an app with an account collection. The web, macOS, Android, Linux and Windows accept the field and do not wait. The resource must call a `read` of an app module (`local/name`) that declares no network grants, and cannot use `when`, `for`, `pages` or `keep`.
+Write `article "/articles/:id" Reader restore=position` to hold restoration until `position` answers, such as a saved reading position. On iOS and iPadOS 27 and later, a returning window waits up to one second, except in an app with a [collection](data.md#keep-records-in-a-collection), with or without an account. The web, macOS, Android, Linux and Windows accept the field and do not wait.
+
+The resource of `restore` must call a `read` of an app module (`local/name`) that declares no network grants, and cannot use `when`, `for`, `pages` or `keep`. In an app with a collection, `exact check ios` refuses that `read` unless it comes from the app module that carries [incoming calls](../../@main/modules/PACKAGES.md#exactcalls).
 
 On iOS, write `article "/articles/:id" Article handoff=true` to let a person continue an article on another device. Set `app.origin` in `app.json` to your site's HTTPS origin without a path, such as `"https://example.org"`. Handoff offers the page's address on that site.
 
@@ -746,6 +748,8 @@ section    = "props" block( param [ "=" expr ] NL )
            | "collect" block( NAME ":" "bool" "=" "any" NL )
            | "report" block( NAME "=" expr NL )
            | "inject" block( NAME ":" type-expr [ "=" expr ] NL )
+           | "collect" block( NAME ":" "bool" "=" "any" NL )
+           | "report" block( NAME "=" expr NL )
            | "fragment" NAME [ "(" [ frag-param { "," frag-param } [ "," ] ] ")" ] block( node )
            | "chrome" block( chrome-row NL )
            | "parts" block( NAME ":" NAME { NAME } NL )
@@ -796,6 +800,9 @@ component Choice(label: string, chosen: action(string)):
 - Draw each declared slot in the component’s view with a placeholder such as `@footer` (`type-undrawn-slot`).
 - Put `@footer:` directly under the use. For a conditional fill, write `@footer when shown:`. Indent content under either form, even for an optional slot. A bare `@footer` under the use goes to `children`. To forward a slot, put its placeholder inside the fill. The compiler refuses unknown names (`type-unknown-slot`) and misplaced fills (`type-misplaced-slot`).
 - `provide:` supplies a value to components below it. An `inject:` row reads the nearest binding by name. A default such as `compact: bool = true` applies only when no binding supplies that name.
+- `collect:` in the root declares a Boolean, as in `saving: bool = any`. `report:` in a component below supplies a value for it, as in `saving = pending(saved)`. Only the action bound to `beforeunload` can read `saving`. When that event runs the action, `saving` is true if any mounted component reports true. If a button runs the same action, `saving` is false. [Finish work before a window closes](windows.md#finish-work-before-a-window-closes) has an example for macOS and Linux.
+- The web refuses `collect:`. Keep the pending state in the root there.
+- A component inside a `for` row cannot report, except in a navigation's tab panels (outside any inner data loop). For other rows, report `items.some(…)` from the component around the loop.
 - In `component WordField(value: string, edit: action(string))`, declare `bind value = edit` to let the caller write `WordField(bind=draft.front)`. This passes `draft.front` as `value` and supplies an `edit` action that updates the field.
 - `params:` rows accept optional `range`, `step`, `control`, `options`, `label`, `help`, `group` and `priority` fields.
 - Data goes down as props and comes back through actions. Two-way bindings (`in-out`) and `out` members are refused (`syntax-no-two-way-binding`, `syntax-no-out-member`).
@@ -942,7 +949,7 @@ component App:
 | `keep duration [for owner]` | Keeps a root mutation's request across interruptions. Use a positive duration of at most 30d. `owner` is a string or an option of a string, and is required in an app with sign-in. It combines with `queue`, `refreshes`, `then` and `on failed`, but excludes `parallel` and `key=`. Its source is declared HTTP, without picked files or streaming. Without `queue`, a send while an operation is open does nothing. |
 | `closes source within duration` | Names a declared HTTP write with no parameters, `{operation}` in its address or a header, and an option of the mutation's shape as its reply. It requires `keep`, and `within` must be longer. Omitting `closes` is allowed. |
 | `queue`, `parallel` | Sends a mutation's requests one after another, or all at once. Without either or `keep`, a new `send` replaces the one in flight, and `saved = none` cancels it. A reply to a cancelled send is dropped. |
-| `refreshes a, b` | Asks these resources of the same component again after a reply or a failure. Another component's resource with the same request [keeps its answer](contract.md#refresh-a-page-from-its-sheet). |
+| `refreshes a, b` | Asks the named resources again after a reply or a failure. Name a local resource or one passed directly through props or injects. A single row passed to a child cannot refresh the list. Another component's resource with the same request [keeps its answer](contract.md#refresh-a-page-from-its-sheet). |
 | `then act` | Calls the action after a success. The action can take the answer, as in `action act(r: Saved)`. It gets the answer that ran it, also when `saved` has changed since. Several mutations with the same answer type can share one action. On a `parallel` mutation the action must take the answer, and `act(reply, id)` also receives the key of its send. |
 | `on failed(e):` | Runs once per accepted failure on a later turn. A retry leaves `e` unchanged. Here `saved = none` clears only that failure and leaves a newer send alone. |
 | `on failed(e, id):` | Also receives the key of the send that failed, on a `parallel` mutation whose sends have `key=`. |
@@ -1007,7 +1014,7 @@ option   = "wait" "=" ( "frame" | "update" | "scrollend" | "idle" )
          | "tolerance" "=" NUMBER ;
 ```
 
-A task holds one timer, and its action takes no parameters. A literal duration is a whole number of milliseconds from 1 to 4,294,967,295. Write `2000`, `2000ms` or `2s` for two seconds.
+A task holds one timer. It calls a local action, an action prop or an injected action with no arguments. A literal duration is a whole number of milliseconds from 1 to 4,294,967,295. Write `2000`, `2000ms` or `2s` for two seconds.
 
 ```contract
 component App:
@@ -1457,10 +1464,10 @@ A program can follow the grammar and still be refused. These rules cover names, 
 | `routes`, `app`, `collection` | Once in an app (`type-collection-count` for a second collection). |
 | A child's `resource` | At a fixed use, under `if` and view `match` arms, in a route screen or in a keyed row as described below. It can also be [in a tab panel](#a-request-or-timer-in-a-tab-panel). An option `match` arm or a use with its own `key=` cannot own it (`syntax-child-request-place`). A screen drawn by `outlet` or by a direct `for e in stack(nav) key=e.id` can own one read per visit. In an explicit loop, use a router without tabs or guards. Mount the child throughout an `if` or `elif` arm that tests only route names, such as `e.name == "search" \|\| e.name == "pick"`. Earlier arms must test other route names. Each visit sees its own answer, `pending` and `failed`. On a route screen, the arguments and `when` can read the visit’s own state and the values and status of resources declared earlier on that screen. A screen resource cannot use `pages`, `keep` or `for` (`syntax-resource-pages-for`, `type-route-resource-keep`). |
 | A child's `mutation` | At a fixed use, under `if` or any view `match` arm, in a keyed `for` row, on a component with `key=`, in a tab panel or on a route screen, drawn by `outlet` or by a `for` loop over `stack(nav)`. |
-| A child's `task` | At a fixed use or under `if` and view `match` arms. In a keyed `for` row or with `key=`, a child that keeps its own state in a component frame can own `after`, `every`, `every(frame)` or `change`, without scheduling options. A virtualized list, or a non-virtualized one with `listStyle="none"`, accepts the call directly. If the non-virtualized list also has `reorderdrop`, wrap the call in a `column`, `row` or `view` with a fixed `width` and `height`. A child can also own a task [in a tab panel](#a-request-or-timer-in-a-tab-panel). On iOS, macOS, Android, Linux, Windows and the web, a screen shown by `outlet` can run the same tasks [for each visit](contract.md#pause-while-a-page-is-covered) if it declares `state` and omits scheduling options. Outside a tab panel, a child on that screen can do the same if it has local state and no mutation or data resource. On tvOS, keep the task and its state in the root, and pass the state and actions with [`provide` and `inject`](contract.md#provide-and-inject). An option `match` arm outside a row or a page cannot hold a child with a task. |
+| A child's `task` | At a fixed use or under `if` and view `match` arms. In a keyed `for` row or with `key=`, a child that keeps its own state in a component frame can own `after`, `every`, `every(frame)` or `change`, without scheduling options. A virtualized list, or a non-virtualized one with `listStyle="none"`, accepts the call directly. If the non-virtualized list also has `reorderdrop`, wrap the call in a `column`, `row` or `view` with a fixed `width` and `height`. A child can also own a task [in a tab panel](#a-request-or-timer-in-a-tab-panel). On iOS, macOS, Android, Linux, Windows and the web, a screen shown by `outlet` can run the same tasks [for each visit](contract.md#pause-while-a-page-is-covered) if it declares `state` and omits scheduling options. The same rule applies to a child that supplies the page element. Outside a tab panel, a child inside that element needs its own state and a component frame, which cannot hold a mutation or a data resource. On tvOS, keep the task and its state in the root, and pass the state and actions with [`provide` and `inject`](contract.md#provide-and-inject). An option `match` arm outside a row or a page cannot hold a child with a task. |
 | `chrome` | A component that a route draws (`lower-chrome-non-route`). |
 
-Closing an editor leaves accepted saves running, including saves waiting in a `queue`. A successful save still triggers its declared `refreshes`. Name resources declared in the same component as the mutation. The closed editor receives no answer and runs neither `then` nor `on failed(e)`. Reopening it starts with no pending save, answer or failure. To refresh a root resource, show a toast or navigate after the editor closes, declare the mutation in the root and pass the save action to the editor.
+Closing an editor leaves accepted saves running, including saves waiting in a `queue`. A successful save still triggers its declared `refreshes`. A resource passed directly through a prop or an injection keeps its owner. A computed value cannot be refreshed. The closed editor receives no answer and runs neither `then` nor `on failed(e)`. Reopening it starts with no pending save, answer or failure. To show a toast or navigate after the editor closes, declare the mutation in the root and pass the save action to the editor.
 
 In a keyed `for` row or with `key=`, a child that owns a task cannot also own a mutation or a data resource (`syntax-child-request-place`).
 
@@ -1510,7 +1517,7 @@ Swapping two rows keeps both requests. Removing a key cancels its request and di
 
 The child must stay mounted for the whole row. Use one `for` outside other branches and loops, without virtualization. The key, request arguments and `when` condition can use the item, values available at the root and a view `let` made from them. Keep the index, row state and other row answers out of them.
 
-A row read starts with the shape's empty value. Pass all inputs in the source call. Each input identifies the answer, so a row read cannot use `with`. Keep `pages`, `keep` and custom placeholders outside the row.
+A row read starts with the shape's empty value. Add [`else second(id)`](contract.md#show-another-source-until-the-first-answer) to ask another source if the first read fails for that key. Pass all inputs in the source call. Each input identifies the answer, so a row read cannot use `with`. Keep `pages`, `keep` and field overrides in `empty(…)` outside the row.
 
 `pending(name)`, `failed(name)`, `failure(name)` and `current(name)` follow the key when rows move. A child that receives `name` sees the same status. Pass it the `reload` action too if it draws the retry button. To refresh all rows together, declare a list resource in the root.
 
@@ -2152,7 +2159,7 @@ On Windows, a text `input` and a `textarea` send the four events. The other elem
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
 | `keydown` | A field, a `main` or a focusable element | `key: string` | `KeyboardEvent` | All six |
-| `keyup` | The same | `key: string` | `KeyboardEvent` | All but Windows |
+| `keyup` | The same | `key: string` | `KeyboardEvent` | All six |
 | `keycapture` | The same | `key: string` | `KeyboardEvent` | All six |
 
 Android sends them from a focused text field, or a `canvas` or `view` with `tabindex`, and [needs an action on that element or a `keycapture` around the field](interactions.md#keyboard). It also sends them from a focused button, link, checkbox or switch in a [toolbar or a grid cell](controls.md#toolbars-and-grids), and from a focused tab in a tab list, to an action on that control or around it. Linux sends all three [between the focused element and the page or the open dialog](interactions.md#keyboard). In a Linux app with a `canvas` drawer, only a focused field sends `keydown`, and nothing sends the other two. `exact check linux` refuses all three in an app with `worlds`. On Windows, a text field without a `keycapture` on it or around it [keeps the keys that it uses](interactions.md#keyboard).
@@ -2905,7 +2912,7 @@ Three records have more fields. An app that reads none of them sends no more tha
 
 | Field | On | Meaning | Hosts |
 | --- | --- | --- | --- |
-| `target: string` | `KeyboardEvent` | The ID of the focused element, or `""` if it has no ID or nothing has focus. On macOS, iOS and Linux, `keyup` keeps the target of the press even if focus moves. | Web, macOS, iOS, Android, Linux, Windows |
+| `target: string` | `KeyboardEvent` | The ID of the focused element, or `""` if it has no ID or nothing has focus. On macOS, iOS, Linux and Windows, `keyup` keeps the target of the press even if focus moves. | Web, macOS, iOS, Android, Linux, Windows |
 | `target: string` | `MouseEvent`, `PointerEvent` | The ID of the innermost element under the pointer. If it has none, the ID of the nearest element around it that does, or `""`. For a press with a key, it starts at the pressed element, and during a hold that follows the pointer, at the element that is held. Before capture, a finger on the web and Linux keeps its press target. On Android and iOS a finger keeps the press point while a pen and a mouse follow the current point. In an open popover on Linux, a mouse released outside the element that heard the press names that element. | Web, macOS, iOS, Android, Linux, Windows |
 | `defaultPrevented: bool` | `KeyboardEvent`, `MouseEvent` | An action that heard this key before called `preventDefault()`. On Windows a parent can also see that a child prevented a press. On the web, other page code can prevent the click. | Web, macOS, iOS, Android, Linux, Windows |
 | `isTrusted: bool` | `MouseEvent` | On the web, the browser sets this to true for a user activation and false for a click sent by page script. On the other hosts every press comes from the system, so this is always true, also for a key, an assistive tool or a test driver. The host cannot tell these from each other. An empty `pointerType` says that no pointer made the press. | Web, macOS, iOS, Android, Linux, Windows |
@@ -3201,7 +3208,7 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `preventDefault()` | Prevents the event's default action where the host supports it. | All five on `press`, `keydown`, `keyup`, `keycapture`, `contextmenu` and a dialog's `cancel`. On Windows it has an effect on `press`, `keydown`, `keycapture`, `contextmenu`, `paste` and a dialog's `cancel`. On iOS it also keeps the query in the `cancel` handler of a [route's `header`](navigation.md#put-controls-beside-the-search-field) search field. Web and macOS also accept it on pointer events and `wheel`. On macOS, call it before any branch in a `wheel` handler and in the `contextmenu` handler of selectable `text`. The web also accepts it on `beforeinput`, `beforeunload`, `copy`, `cut`, `paste` and `dragenter`, and macOS and Linux on `beforeunload`. On `drop`, `dragleave`, `scroll`, `hover`, `close`, `toggle` and focus events, the web accepts it without effect. |
-| `stopPropagation()` | Keeps the event from the elements around this one. | Web, iOS, macOS, Android and Linux on `keydown`, `keyup` and `keycapture`. Windows on `keydown` and `keycapture`. Web and Windows also on `press`. Web also on `contextmenu` and pointer events, and on `focusin` and `focusout`, where it matters when an element around this one [reads `within`](#focus). On `copy`, `cut`, `paste`, `scroll`, `hover`, `close`, `toggle`, `focus` and `blur`, the web accepts it without effect. |
+| `stopPropagation()` | Keeps the event from the elements around this one. | All six on `keydown`, `keyup` and `keycapture`. Web and Windows also on `press`. Web also on `contextmenu` and pointer events, and on `focusin` and `focusout`, where it matters when an element around this one [reads `within`](#focus). On `copy`, `cut`, `paste`, `scroll`, `hover`, `close`, `toggle`, `focus` and `blur`, the web accepts it without effect. |
 
 ### Scrolling
 
@@ -3222,8 +3229,8 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 | `showPopover(id[, source=])`, `hidePopover(id)` | Opens and closes a popover. `source` is the ID of the element it opens beside. | Web, iOS, macOS, Windows, Linux |
 | `togglePopover(id[, source=])` | Opens a closed popover, or closes an open one. | Web, iOS, macOS, Windows, Linux |
 | `showPopover(id, source=, sourceRect=)`, `togglePopover(id, source=, sourceRect=)` | Points at a [rectangle in the source](interactions.md#popovers). Pass a `DOMRect` in points from the view's top left. | iOS, iPadOS, macOS, Windows |
-| `showPopover(id, source=, selectionStart=, selectionEnd=)` | Points at [words in a plain text field](interactions.md#popovers). Pass UTF-16 offsets. | iOS, iPadOS, macOS |
-| `openWindow(location[, reuse=])` | Opens a route in a window. It needs `routes`. | All five |
+| `showPopover(id, source=, selectionStart=, selectionEnd=)` | Points at [words in a plain text field](interactions.md#popovers). Pass UTF-16 offsets. | iOS, iPadOS, macOS, Windows |
+| `openWindow(location[, reuse=])` | Opens a route in a window. It needs `routes`. | All five, Windows |
 | `close()` | Closes the window [that calls it](windows.md#what-each-host-does). | iOS, macOS, Android, Linux, Windows |
 | `showPane(route)`, `hidePane(route)` | Shows and [hides the list](navigation.md#hide-the-list) of a route with `split`. `route` is the literal name of that route, as in `hidePane("library")`. With three columns, only the first can hide. | Standalone iOS, macOS |
 | `cancelClose()` | Declines a [pending quit](windows.md#finish-work-before-a-window-closes) and keeps the window open. | macOS |

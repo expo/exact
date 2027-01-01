@@ -44,11 +44,11 @@ pub use build_entry::{
 mod build_inputs;
 use build_inputs::OpenStage;
 mod build_prepare;
-pub use build_prepare::ColdEntries;
 use build_prepare::{
     finish_edit, lower_plan, prepare, prepare_checked, prepare_for, prepare_recorded, Compiled,
-    ResolveInput,
+    Prepared, ResolveInput,
 };
+pub use build_prepare::{Build, ColdEntries};
 pub mod build_record;
 pub(crate) mod census;
 pub mod chunk_api;
@@ -70,6 +70,7 @@ mod focus;
 mod font_pieces;
 mod list_hint;
 mod list_window;
+mod uniform;
 #[doc(hidden)]
 pub use exact_session_host::edit_timing;
 pub(crate) mod expr;
@@ -198,45 +199,6 @@ pub use diagnostic::{build_usage, usage};
 pub use provenance::why;
 pub use tokens::{Design, SourceEdit, TokenEdit};
 pub use web_persist::TestSettings;
-
-#[derive(Clone, Debug)]
-pub struct Build {
-    pub app: PathBuf,
-    pub out: PathBuf,
-    pub development: bool,
-    /// The id of an existing mount element. The fragment never emits that id.
-    pub fragment: Option<String>,
-}
-
-#[derive(Default)]
-pub(crate) struct Prepared {
-    server: Option<Box<request::Server>>,
-    regions: Option<serde_json::Value>,
-    head_policies: Option<serde_json::Value>,
-    previews: Option<Box<preview::Deployment>>,
-    permissions_policy: Option<String>,
-    local_workers: bool,
-    reader_policies: Option<(serde_json::Value, Option<String>, bool)>,
-    /// Authored statuses of a publication without a route table, which would carry them.
-    statuses: BTreeMap<String, u16>,
-    files: BTreeMap<String, Vec<u8>>,
-    /// The encoded plan that `files` were emitted from.
-    plan: Vec<u8>,
-    assets: assets::Cache,
-    inputs_sha256: String,
-    app_data_wasm_sha256: Option<String>,
-    app_source_maps: Option<app_data::esm::PrivateMaps>,
-    closure: serde_json::Value,
-    control_needs: BTreeMap<String, control::Needs>,
-    static_route_reasons: BTreeMap<String, native_route::Reason>,
-    route_loading: Option<route_loading::Loading>,
-    long_list_hints: BTreeMap<String, list_hint::Hint>,
-    warnings: Vec<Diagnostic>,
-    layout_warnings: Vec<String>,
-    receipt: Option<build_record::Receipt>,
-    enumerated_urls: Vec<String>,
-    lowering_witness: Option<witness::LoweringWitness>,
-}
 
 fn prepare_inner(
     options: &Build,
@@ -648,13 +610,24 @@ fn prepare_inner(
         turn_candidate || runtime.drag,
         census,
     )?;
+    let base_live = runtime.page_live(&plan, snapshot.is_some());
+    census.uniform = uniform::Paint::admit(
+        &plan,
+        manifest,
+        map,
+        app,
+        standalone && snapshot.is_none() && !runtime.drag && census.prepare_requests.is_none(),
+        !base_live && !turn_candidate,
+    )?;
+    if census.uniform.is_some() {
+        collected.head_sources.scripts();
+    }
     page_scroll::admit(&plan, census, standalone, snapshot.is_some());
     scroll_clip::admit(&plan, census);
     let preview_head =
         previews.document_head(&census.frame_sizing, options.development, &mut assets);
     let control_mode_css = std::mem::take(&mut census.mode_css);
     let control_sides = census.sides;
-    let base_live = runtime.page_live(&plan, snapshot.is_some());
     grouped::admit(&plan, map, app, census, &grouped_pointer);
     route_scroll::admit(&plan, census);
     let viewport_meta =
@@ -1002,6 +975,12 @@ fn prepare_inner(
         census.edit_only,
         census.paint.is_some(),
     );
+    let drops_documents =
+        route_documents::drops_documents(&plan, options, census, standalone, snapshot.is_some());
+    if drops_documents {
+        census.inspector = options.development.then(mutation::Inspector::unread);
+        census.activation_cache = cache.then(activation_cache::SharedActivationCache::for_check);
+    }
     let shared = route_documents::Shared {
         options,
         map,
@@ -1031,6 +1010,7 @@ fn prepare_inner(
         literal_regions,
         baked_stack,
         control_sides,
+        drops_documents,
     };
     if page_data::enabled(&plan, &shared) {
         census.own_resources();
@@ -1145,22 +1125,26 @@ fn prepare_inner(
     let document_statuses = head::apply_statuses(&mut files, statuses)
         .map_err(input_error("Restore the route table"))?;
     let mut import_map = chunk_api::ImportMap::default();
-    let split = region_tx::TxDoc::run_splits(
-        &plan,
-        literal_regions,
-        tx_split,
-        &routes,
-        &region_links,
-        &region_scripts,
-        &tx_docs,
-        &activations,
-        &plan.facts.tab_keys,
-        &mut tabs_by_document,
-        &mut document_files,
-        &mut files,
-        census,
-        &mut import_map,
-    )?;
+    let split = if drops_documents {
+        Default::default()
+    } else {
+        region_tx::TxDoc::run_splits(
+            &plan,
+            literal_regions,
+            tx_split,
+            &routes,
+            &region_links,
+            &region_scripts,
+            &tx_docs,
+            &activations,
+            &plan.facts.tab_keys,
+            &mut tabs_by_document,
+            &mut document_files,
+            &mut files,
+            census,
+            &mut import_map,
+        )?
+    };
     regions.end(|| {
         [
             ("files", files.len()),
@@ -1189,6 +1173,11 @@ fn prepare_inner(
     let reloads = native_route::reloads(&plan, &route_records, &split, &openers);
     let start = if census.offline { offline::START } else { "" };
     for file in &document_files {
+        let tabs = tabs_by_document.remove(file);
+        tab_scripted.extend(tabs.is_some().then(|| file.clone()));
+        if drops_documents {
+            continue;
+        }
         let bytes = files.get_mut(file).expect("a published document exists");
         if let Some(&retry) = mask_retries
             .get(file)
@@ -1196,8 +1185,7 @@ fn prepare_inner(
         {
             projection::props::artwork::emit_mask_retry(retry, bytes, options.fragment.as_deref());
         }
-        if let Some(script) = tabs_by_document.remove(file) {
-            tab_scripted.insert(file.clone());
+        if let Some(script) = tabs {
             let range = import_map.get_mut(file).map(|(range, _)| range);
             tab_keys::emit(bytes, options.fragment.as_deref(), script, range);
         }

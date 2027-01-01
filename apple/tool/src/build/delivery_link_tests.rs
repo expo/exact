@@ -209,3 +209,303 @@ fn an_ios_update_needs_model_calls_in_the_installed_game() {
         assert_eq!(stage(&needed, &after, needed.clone()), "staged");
     }
 }
+
+#[test]
+fn only_the_linked_release_leaves_an_expression_record_beside_the_app() {
+    use core_product::{Own, Selected};
+    let plan =
+        contract::compile("component App:\n  state n = 1\n  view:\n    text \"Count\" padding-top=\"env(safe-area-inset-top)\"\n").unwrap();
+    let mut linked = Selected::of(&BuildAction::LinkOwn(Own::Core));
+    linked
+        .register(
+            &plan,
+            None,
+            false,
+            false,
+            false,
+            false,
+            &mut String::new(),
+            &mut String::new(),
+        )
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let bundle = dir.path().join("App.app");
+    fs::create_dir(&bundle).unwrap();
+    let executable = bundle.join("App");
+    fs::write(&executable, b"release").unwrap();
+    let product = Product {
+        bundle,
+        executable,
+        identifier: "app".into(),
+        executable_bytes: 7,
+        bundle_bytes: 7,
+        ledger: BTreeMap::new(),
+    };
+    let path = dir.path().join(EXPRESSION_RECORD);
+    fs::hard_link(&product.executable, &path).unwrap();
+    let mut hooks = swift_hooks::SwiftHooks {
+        delivery: swift_hooks::DeliveryHooks::View,
+        ..Default::default()
+    };
+    for (code, script, sends) in [
+        (true, false, true),
+        (true, true, true),
+        (false, true, true),
+        (false, true, false),
+    ] {
+        hooks.app_code = code;
+        hooks.ibex_carrier = script;
+        hooks.app_http = sends;
+        let mut swift = String::new();
+        hooks.emit(&mut swift);
+        record_links(
+            &product,
+            Some(b"bootstrap"),
+            linked.delivery.as_ref(),
+            &hooks,
+        )
+        .unwrap();
+        let record: BuildRecord = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(record.reads_script, script);
+        assert_eq!(record.app_http, Some(script && sends));
+        assert_eq!(swift.contains(APP_HTTP_STUB), !(script && sends));
+    }
+    let record: BuildRecord = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert!(!record.links.bodies.is_empty());
+    assert!(!record.links.styles.is_empty());
+    record
+        .each_missing_style(&plan, |name, _| panic!("missing {name}"))
+        .unwrap();
+    assert_eq!(
+        record.executable_sha256,
+        format!("{:x}", Sha256::digest(b"release"))
+    );
+    assert_eq!(
+        record.bootstrap_sha256.unwrap(),
+        format!("{:x}", Sha256::digest(b"bootstrap"))
+    );
+    assert_eq!(fs::read(&product.executable).unwrap(), b"release");
+    assert!(!product.bundle.join(EXPRESSION_RECORD).exists());
+    record_links(&product, None, None, &hooks).unwrap();
+    assert!(!path.exists());
+}
+
+#[test]
+fn delivery_links_only_the_lookups_the_app_uses() {
+    for (script, vectors) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut swift = String::new();
+        let mut hooks = swift_hooks::SwiftHooks {
+            delivery: swift_hooks::DeliveryHooks::Account { script },
+            vectors,
+            ..Default::default()
+        };
+        hooks.emit(&mut swift);
+        assert_eq!(
+            swift.contains("exact_delivery_check_stage("),
+            script || vectors
+        );
+        let archive = |hooks: &swift_hooks::SwiftHooks| {
+            let stage = Stage::of(hooks, false);
+            let target = catalogue::target(false);
+            archive_variant(target, "delivery", None, false, stage)
+                .unwrap()
+                .1
+        };
+        let args = archive(&hooks);
+        assert!(args.iter().any(|a| a == "--no-default-features"));
+        assert_eq!(args.iter().any(|a| a == "script"), script);
+        assert_eq!(args.iter().any(|a| a == "vectors"), vectors);
+        // Only an app with a collection looks for its plan under that name.
+        assert!(args.iter().any(|a| a == "origin"));
+        hooks.delivery = swift_hooks::DeliveryHooks::View;
+        let view = archive(&hooks);
+        assert!(!view.iter().any(|a| a == "origin"));
+        // Two builds at a time must not replace each other's archive.
+        let folder = |args: &[String]| {
+            let at = args.iter().position(|a| a == "--target-dir").unwrap();
+            args[at + 1].clone()
+        };
+        assert_ne!(folder(&args), folder(&view));
+    }
+}
+
+#[test]
+fn signed_pictures_need_a_reader_and_keep_their_vectors() {
+    let (plan, mut update) = drawing(
+        r#"component App:
+  view:
+    column:
+      image "./assets/mark.png" alt=""
+      image "./assets//icon.svg" alt=""
+      image "assets/./cover" alt=""
+      svg width=24 height=24 viewBox="0 0 24 24":
+        path d="M5 12h14"
+"#,
+    );
+    let capability = "host.ios.v1.pictures";
+    let mut old = update.linked_capabilities.clone();
+    assert!(old.remove(capability));
+    assert!(stage(&old, &plan, update.linked_capabilities.clone()).contains(capability));
+    for path in [
+        "assets/mark.png",
+        "assets/cover",
+        "ExactImages/assets/icon.svg.3x.png",
+    ] {
+        update.assets.insert(path.into(), blob(b"image"));
+        check_ios_update(None, &plan, &update).unwrap();
+        update.linked_capabilities.remove(capability);
+        let error = check_ios_update(Some(&plan), &plan, &update).unwrap_err();
+        assert!(
+            error.contains(capability) && error.contains(path),
+            "{error}"
+        );
+        update.linked_capabilities.insert(capability.into());
+        update.assets.remove(path);
+    }
+    update.assets.remove("vectors.bin");
+    assert!(check_ios_update(None, &plan, &update)
+        .unwrap_err()
+        .contains("vectors.bin"));
+}
+
+#[test]
+fn signed_pictures_ignore_unrelated_files() {
+    for (source, computed) in [(r#""assets/mark.png""#, false), ("(name)", true)] {
+        let (plan, mut update) = drawing(&format!(
+            r#"component App:
+  state name = ""
+  action edit(v: string):
+    name = v
+  view:
+    column:
+      input value=name input=edit aria-label="Image"
+      image {source}
+"#
+        ));
+        assert!(update.linked_capabilities.remove(PICTURES));
+        let png = b"\x89PNG\r\n\x1a\n";
+        update.assets.insert("assets/cover".into(), blob(png));
+        let result = check_prepared_ios_update(Some(&plan), &plan, &update, &|file| {
+            assert!(computed);
+            assert_eq!(file, blob(png));
+            Ok(png.to_vec())
+        });
+        if computed {
+            assert!(result.unwrap_err().contains("assets/cover"));
+        } else {
+            result.unwrap();
+        }
+        update.assets.remove("assets/cover");
+        for path in [
+            "assets/greeting.txt",
+            "assets/theme.wav",
+            "assets/body.ttf",
+            "assets/other.png",
+        ] {
+            update.assets.insert(path.into(), blob(b"file"));
+            let result = check_ios_update(Some(&plan), &plan, &update);
+            if computed && path.ends_with(".png") {
+                assert!(result.unwrap_err().contains(PICTURES));
+            } else {
+                result.unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn signed_pictures_need_no_reader_without_a_delivered_picture() {
+    for name in [
+        "symbol:star",
+        "https://example.com/mark.png",
+        "assets/mark.png",
+    ] {
+        let (plan, mut update) =
+            drawing(&format!("component App:\n  view:\n    image \"{name}\"\n"));
+        update.linked_capabilities.remove(PICTURES);
+        check_ios_update(None, &plan, &update).unwrap();
+    }
+}
+
+#[test]
+fn signed_pictures_select_only_page_assets() {
+    for (node, needed) in [
+        (r#"image "symbol:star""#, false),
+        (r#"image "https://example.com/mark.png""#, false),
+        (r#"text "Hi""#, false),
+        (r#"image "data:image/png;base64,AA==" alt="""#, false),
+        (r#"image "assets/cover""#, true),
+        (r#"image "./assets/mark.png""#, true),
+    ] {
+        let (plan, mut update) = drawing(&format!("component App:\n  view:\n    {node}\n"));
+        let selected = update.linked_capabilities.remove(PICTURES);
+        assert_eq!(selected, needed, "{node}");
+        update
+            .assets
+            .insert("assets/other.png".into(), blob(b"icon"));
+        update
+            .assets
+            .insert("ExactImages/assets/other.svg.png".into(), blob(b"icon"));
+        check_ios_update(Some(&plan), &plan, &update).unwrap();
+        for delivery in [
+            swift_hooks::DeliveryHooks::View,
+            swift_hooks::DeliveryHooks::None,
+        ] {
+            let mut hooks = swift_hooks::SwiftHooks {
+                images: images::uses_images(&plan),
+                delivery,
+                ..Default::default()
+            };
+            hooks.select_image_readers(&plan, false);
+            let mut swift = String::new();
+            hooks.emit(&mut swift);
+            assert_eq!(
+                swift.contains("func deliveryOwner("),
+                needed && delivery == swift_hooks::DeliveryHooks::View,
+                "{node}"
+            );
+            assert_eq!(
+                swift.contains("func releasePictureReader("),
+                needed && delivery == swift_hooks::DeliveryHooks::View,
+                "{node}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_ios_update_needs_the_button_symbol_reader() {
+    let source = r#"component App:
+  view:
+    column:
+      button buttonStyle="plain":
+        text "Play"
+      image "symbol:play-fill"
+"#;
+    let (before, installed) = drawing(source);
+    for face in [r#"image "symbol:play-fill""#, "progress"] {
+        let (after, update) = drawing(&source.replace(
+            r#"      image "symbol:play-fill""#,
+            &format!("        {face}"),
+        ));
+        let needs = &update.linked_capabilities;
+        let result = check_ios_update(Some(&before), &after, &installed);
+        let refused = stage(&installed.linked_capabilities, &after, needs.clone());
+        assert!(
+            refused.contains("host.ios.v1.button_symbols"),
+            "{refused}, {result:?}"
+        );
+        let mut legacy = update.clone();
+        assert!(legacy.linked_capabilities.remove(BUTTON_SYMBOLS));
+        check_ios_update(Some(&after), &after, &legacy).unwrap();
+        let old = &legacy.linked_capabilities;
+        assert_eq!(stage(old, &after, old.clone()), "staged");
+        for refusal in [result, check_ios_update(None, &after, &installed)] {
+            let reason = refusal.unwrap_err();
+            assert!(reason.contains("button symbol"), "{reason}");
+            assert!(reason.contains("progress"), "{reason}");
+        }
+        check_ios_update(Some(&before), &after, &update).unwrap();
+        assert_eq!(stage(needs, &after, needs.clone()), "staged");
+    }
+}

@@ -804,6 +804,7 @@ dependencies = [
  "exact-plan-observe",
  "exact-route",
  "exact-scene",
+ "exact-svg-file",
  "icu_casemap",
  "icu_normalizer",
  "libc",
@@ -1739,6 +1740,7 @@ dependencies = [
  "contract",
  "core-foundation",
  "core-foundation-sys",
+ "exact-app",
  "exact-apple-auth",
  "exact-apple-session",
  "exact-auth-door",
@@ -1896,6 +1898,7 @@ dependencies = [
  "exact-engine-origin",
  "exact-image-api",
  "exact-js-ibex-compile",
+ "exact-loader",
  "exact-origin-home",
  "exact-origin-start",
  "exact-origin-state",
@@ -3607,6 +3610,7 @@ name = "exact-linux-api"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "contract-lower",
  "exact-auth-oauth",
  "exact-core-link",
  "exact-core-plan",
@@ -4522,7 +4526,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "tz-rs",
  "tzdb",
  "ureq",
 ]
@@ -4975,6 +4978,7 @@ dependencies = [
  "cssparser 0.37.0",
  "exact-kernel-style",
  "exact-num",
+ "resvg",
 ]
 
 [[package]]

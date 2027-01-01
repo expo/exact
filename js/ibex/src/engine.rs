@@ -98,6 +98,9 @@ struct CachedEntry {
 pub(crate) struct CallGate {
     pub(crate) sends: Arc<[(Option<String>, String)]>,
     pub(crate) armed: Arc<std::sync::atomic::AtomicBool>,
+    /// Whether the running source has called `fetch`, which blocks the turn until the
+    /// request ends.
+    pub(crate) waited: Arc<std::sync::atomic::AtomicBool>,
     pub(crate) secrets: Option<Arc<dyn capsec_secrets::Watch>>,
 }
 
@@ -706,8 +709,8 @@ impl IbexEngine {
             }
             (verified.grants, Some(verified.ibc))
         };
-        let fixed = self.clock.fixed();
-        let callbacks = prelude_callbacks(host_state.clone(), grants, move || fixed);
+        let system_clock = matches!(self.clock, clock::Clock::System);
+        let callbacks = prelude_callbacks(host_state.clone(), grants, move || system_clock);
         if let Some(CachedModule::Template {
             template,
             prelude_slots,

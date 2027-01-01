@@ -673,6 +673,7 @@ impl Modules {
             .values()
             .all(|api| api["streams"][media::PLAYBACK_LEVEL].is_null());
         let mut runtime = select_template(include_str!("modules.js"), "streams", has_streams);
+        runtime = select_template(&runtime, "embedded", plan.facts.route_options.embedded);
         let script_streams =
             map.imports_module_stream() && !crate::app_data::source_names(plan).is_empty();
         runtime = select_template(&runtime, "script-streams", script_streams);
@@ -709,6 +710,14 @@ impl Modules {
         runtime = select_template(&runtime, "reads", reads);
         runtime = select_template(&runtime, "pastes", pastes_pictures(plan));
         runtime = select_template(&runtime, "named", account_named);
+        // A static route can share the module host with a client route.
+        // The actor loads on its first call, even when the host primes other modules.
+        let lazy_actor = !manifest["dataActor"].is_null()
+            && plan
+                .routes
+                .iter()
+                .any(|r| r.render == exact_plan::RenderPolicy::Build);
+        runtime = select_template(&runtime, "actor", lazy_actor);
         runtime = select_template(&runtime, "login", account);
         runtime = select_template(&runtime, "waits", !waits.is_empty())
             .replace("extension === \"location\"", &waits.join(" || "));

@@ -2,7 +2,7 @@ import {expect, test} from 'bun:test';
 import {mkdirSync, readFileSync, readdirSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {publishedPage, withBrowserApp} from './support/browser.mjs';
-import {bootstrapFor, makeRoot, makeRelease, NOW} from './support/signed-release.mjs';
+import {bootstrapFor, makeRoot, makeRelease, NOW} from './delivery-harness.mjs';
 
 function prepare(app, ext, actor) {
   const fixture = join(import.meta.dir, '../../app-library/fixtures/combined');

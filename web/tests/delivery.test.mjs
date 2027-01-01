@@ -1,115 +1,42 @@
 import { expect, test } from 'bun:test';
-import { DOMAIN, CHANNEL, T0, NOW, sha256hex, signer, R1, K1, K2, S1, S2, S3, envelope, makeRoot, makeRelease, bootstrapFor } from './support/signed-release.mjs';
 import fs from 'node:fs';
-import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import {
+  modulePath,
+  delivery,
+  createDeliveryClient,
+  parseRoot,
+  parseTargets,
+  parseTimestamp,
+  storageKey,
+  memoryCaches,
+  BLOB_URL,
+  blobUrls,
+  memoryStorage,
+  DOMAIN,
+  CHANNEL,
+  T0,
+  NOW,
+  sha256hex,
+  signer,
+  R1,
+  K1,
+  K2,
+  S1,
+  S2,
+  S3,
+  envelope,
+  makeRoot,
+  makeRelease,
+  bootstrapFor,
+  tab,
+  stored,
+  edit,
+  dec,
+  bootHealthy,
+} from './delivery-harness.mjs';
 
 const vectorsPath = process.env.EXACT_WEB_DELIVERY_VECTORS;
-// A seeded run points the suite at a mutated copy of the module.
-const modulePath = process.env.EXACT_WEB_DELIVERY_MODULE ?? path.resolve(import.meta.dir, '../src/delivery.js');
-const defaultModuleUrl = pathToFileURL(modulePath).href;
-const delivery = await import(defaultModuleUrl);
-const { createDeliveryClient, parseRoot, parseTargets, parseTimestamp, storageKey } = delivery;
 
-// One origin's exclusive lock, shared by the tabs of a storage. `queued()` resolves when a
-// request arrives while the lock is held.
-function memoryLock() {
-  let tail = Promise.resolve();
-  let held = false;
-  let waiters = [];
-  const lock = (_name, fn) => {
-    if (held) waiters.splice(0).forEach((resolve) => resolve());
-    const run = tail.then(async () => {
-      held = true;
-      try {
-        return await fn();
-      } finally {
-        held = false;
-      }
-    });
-    tail = run.catch(() => {});
-    return run;
-  };
-  lock.queued = () => new Promise((resolve) => waiters.push(resolve));
-  return lock;
-}
-
-// An origin's CacheStorage: named caches of response bodies by request URL. Each hook runs
-// before its operation and may throw, as a browser's cache may refuse.
-function memoryCaches(hooks = {}) {
-  const stores = new Map();
-  const urlOf = (request) => (typeof request === 'string' ? request : request.url);
-  return {
-    async open(name) {
-      await hooks.open?.(name);
-      if (!stores.has(name)) stores.set(name, new Map());
-      const entries = stores.get(name);
-      return {
-        match: async (request) => (entries.has(urlOf(request)) ? new Response(entries.get(urlOf(request))) : undefined),
-        put: async (request, response) => {
-          await hooks.put?.(urlOf(request));
-          entries.set(urlOf(request), new Uint8Array(await response.arrayBuffer()));
-        },
-        keys: async () => {
-          await hooks.keys?.();
-          return [...entries.keys()].map((url) => new Request(url));
-        },
-        delete: async (request) => entries.delete(urlOf(request)),
-      };
-    },
-    size: () => [...stores.values()].reduce((n, entries) => n + entries.size, 0),
-    urls: () => [...stores.values()].flatMap((entries) => [...entries.keys()]).sort(),
-  };
-}
-
-const BLOB_URL = 'https://exact-delivery.invalid/blob/';
-const blobUrls = (bundle) => Object.keys(bundle.blobs).map((digest) => BLOB_URL + digest).sort();
-
-function memoryStorage() {
-  const map = new Map();
-  return {
-    lock: memoryLock(),
-    getItem(k) {
-      return map.has(k) ? map.get(k) : null;
-    },
-    setItem(k, v) {
-      map.set(k, String(v));
-    },
-  };
-}
-
-// Signing harness: deterministic Ed25519 keys and exact-trust-v1 envelopes.
-function tab(storage, tabId, extra = {}) {
-  return createDeliveryClient({
-    bootstrap: extra.bootstrap ?? bootstrapFor(),
-    storage,
-    lock: storage.lock,
-    nowSec: () => NOW,
-    tabId,
-    ...extra,
-  });
-}
-
-function stored(storage) {
-  return JSON.parse(storage.getItem(storageKey(DOMAIN, CHANNEL)));
-}
-
-function edit(storage, change) {
-  const st = stored(storage);
-  change(st);
-  storage.setItem(storageKey(DOMAIN, CHANNEL), JSON.stringify(st));
-}
-
-const dec = new TextDecoder();
-
-// Boots the active release in a fresh tab through first pixel and the stability window.
-async function bootHealthy(storage, tabId) {
-  const t = tab(storage, tabId);
-  await t.launch();
-  await t.markFirstPixel(1_000);
-  await t.markHealthy(31_000);
-  await t.unpin();
-}
 
 test('web delivery standalone unit invariants: TUF grammar, attacker bundle.now, multi-tab lease, monotonic clock, and root reconciliation', async () => {
   // Strict TUF grammar refusals (NaN / invalid freshness / unsorted keys / trailing fields / CR).

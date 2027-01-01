@@ -13,7 +13,7 @@ use std::fmt::Write;
 mod css;
 #[cfg(feature = "glass-trial")]
 mod glass;
-use css::{push_fill, push_insets};
+use css::{push_fill, push_insets, push_surface};
 pub(super) use css::{push_radii, Background};
 
 /// GTK keeps a direction for each widget, so the parts of a control do not follow it by themselves.
@@ -1051,7 +1051,7 @@ impl Native {
             #[cfg(feature = "showcase")]
             region: None,
             background: Background::default(),
-            owners: hover::Owners::default(),
+            owners: hover::Owners::new(mounts),
             drawing: raster::Drawing::default(),
             parent: c.parent,
             rest: None,
@@ -1172,15 +1172,22 @@ impl Native {
         let prominent = look == ButtonLook::Prominent && c.enabled && !c.meta.destructive;
         let tinted = prominent && c.palette.accent.is_some();
         // GTK draws the face without an accent of the app, and the face of a disabled button.
-        let themed = !tinted && (look == ButtonLook::Prominent || look == ButtonLook::Flat);
+        // A flat button has the page for its ground, so its letters are the page's in the other scheme.
+        let bare = look == ButtonLook::Flat && c.palette.apart();
+        let themed = !tinted && !bare && look != ButtonLook::Raised;
         if !themed && (c.palette.styled || (c.kind == Kind::Button && c.palette.accent.is_some())) {
             use exact_scene::ColourRole;
             let (face, label) = match c.kind {
                 _ if tinted => (Some(ColourRole::AccentColor), ColourRole::AccentColorText),
+                _ if bare && !c.enabled => (None, ColourRole::GrayText),
+                _ if bare => (None, ColourRole::CanvasText),
                 Kind::Button => (Some(ColourRole::ButtonFace), ColourRole::ButtonText),
                 Kind::Field => (Some(ColourRole::Field), ColourRole::FieldText),
                 _ => (None, ColourRole::CanvasText),
             };
+            if bare {
+                properties.push_str("background: none;");
+            }
             if let Some(fill) = face.and_then(|role| c.palette.role(role)) {
                 write!(properties, "background: #{fill:08x};").unwrap();
             }
@@ -1206,17 +1213,7 @@ impl Native {
             }
             w.update_state(&[State::Expanded(Some(false))]);
         }
-        let panel = || c.meta.popover.as_ref()?.panel.as_ref();
-        if cfg!(feature = "context-menus") && panel().is_some_and(|p| p.default_surface) {
-            properties.push_str(
-                "background-color: @theme_bg_color; border-radius: 8px; box-shadow: 0 4px 12px #0003, 0 0 0 1px #0002;",
-            );
-        }
-        if c.role == Role::Menu {
-            properties.push_str(
-                "background-color: @theme_bg_color; box-shadow: 0 4px 12px #0003, 0 0 0 1px #0002;",
-            );
-        }
+        push_surface(&mut properties, c);
         if let Some(colour) = c.material {
             properties.push_str(&format!(
                 "background: #{colour:08x}; box-shadow: inset 0 0 0 1px #18224020, inset 0 1px #ffffffaa;"
@@ -1400,7 +1397,6 @@ impl Native {
             graphic.apply(w, c.palette.dark);
         } else if let Some(field) = w.downcast_ref::<Entry>() {
             field.set_editable(field_state(field, c));
-            field.set_placeholder_text(c.meta.placeholder.as_deref());
             field.set_visibility(!c.meta.secure);
             let (purpose, hints) = field_hints(&c.meta);
             field.set_input_purpose(purpose);

@@ -169,7 +169,10 @@ pub(super) fn compile_loaded_once(
     // An untargeted test runs the actor itself for either kind of collection.
     let common = requested_host.is_none() && (checking || cx.authored_test);
     let account_actor = common || matches!(requested_host, Some("ios" | "macos"));
-    let device_actor = common || requested_host == Some("linux");
+    let device_actor = common
+        || requested_host == Some("linux")
+        || (requested_host == Some("macos")
+            && file.collections().iter().all(|c| c.served.is_none()));
     let streams = manifest.json.get("event_streams").is_some();
     let non_web = requested_host.is_some_and(|host| host != "web");
     let native = matches!(
@@ -179,11 +182,11 @@ pub(super) fn compile_loaded_once(
     if manifest.json["renderer"] == "uniform"
         && !matches!(
             host,
-            None | Some("android" | "ios" | "linux" | "macos" | "windows")
+            None | Some("android" | "ios" | "linux" | "macos" | "web" | "windows")
         )
     {
         return Err(invalid_manifest(
-            "Only the Mac, iOS, Android, Linux and Windows hosts draw with the uniform renderer yet. Remove `renderer` from app.json."
+            "This target cannot draw with the uniform renderer. Remove `renderer` from app.json."
                 .into(),
             &app_root.join("app.json"),
         ));
@@ -632,6 +635,16 @@ pub(super) fn compile_loaded_once(
             costs.as_mut(),
         ),
     };
+    if host == Some("android") {
+        let plan = compiled.as_ref().ok().map(|(lowered, _)| match lowered {
+            LoweredPlan::Ordinary(plan) => plan,
+            LoweredPlan::Collection(collection, _) => collection.plan(),
+        });
+        let errors = sources::check_android_images(&file, &app_root, plan);
+        if !errors.is_empty() {
+            return Err(errors.into_iter().map(|e| sources.resolve(e)).collect());
+        }
+    }
     // An earlier try can leave errors that are not this result's.
     if let (Err(all), Some(errors)) = (&compiled, finalization_errors) {
         if all.iter().any(|e| e.id == ACCOUNT_REFUSED) {

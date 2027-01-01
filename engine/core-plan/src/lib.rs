@@ -251,7 +251,7 @@ pub use sites::{spin_value_refusal, spin_values};
 pub mod visibility;
 
 pub use computed::math_px_sum;
-pub use links::chosen_clips;
+pub use links::{chosen_clips, Routes};
 pub use sites::clip_choice;
 
 pub use exact_scroll_placement::{
@@ -951,6 +951,11 @@ impl Links {
         let authored = host == AdmissionHost::UIKit
             && self.native.and_then(|t| t.host) == Some(AdmissionHost::UIKit);
         move |key| {
+            // Only an authored input can call a tool in either hostless model.
+            #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+            if key == "table.tools" && (authored || self.native.is_some_and(|t| t.unpainted)) {
+                return Some(Lower::Metadata);
+            }
             // A build tool can inspect a UIKit target. A running session needs the reader.
             if authored
                 && !cfg!(all(exact_native, exact_field_decorations))
@@ -1380,8 +1385,8 @@ pub use style_selection::{
     OFFSET_BASES, PARAGRAPH_MENUS, POSITIONED_VIEWPORT_GEOMETRY,
 };
 pub use translate::{
-    linked_declaration, linked_literal, marks_search_tab, names_text_style, opens_browser,
-    plan_uses_hrefs, plan_uses_link_role, rel_search,
+    linked_declaration, linked_literal, marks_search_tab, names_text_style, opens_apart,
+    opens_browser, plan_uses_hrefs, plan_uses_link_role, rel_search,
 };
 mod style_selection;
 use style_selection::{binding_name, ordinal};

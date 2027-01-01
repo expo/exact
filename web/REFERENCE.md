@@ -223,6 +223,27 @@ returns `{ destroy, navigate, url }`. It accepts these options:
   other mounts of the same app.
 - `signal` is an `AbortSignal` that ends the mount.
 
+For a mail app built with `--embed --history document`, serve the host page at
+both `/` and `/compose`. Mount it in the page's own DOM like this.
+
+```html
+<div id="mail"></div>
+<script type="module">
+  import { mount } from "/index.js";
+  mount(document.getElementById("mail"), { shadow: false });
+</script>
+```
+
+Use the ID from the view in a link, such as `link "Jump" href="/#mark"` for
+`text "End" id="mark"`. The app finds the target in the visible visit even
+when the pane repeats. Leave the mount prefix out of the address.
+
+In a split view, `compose "/compose" modal-on-compact` uses the width of the
+outlet. Below 600 CSS pixels the page underneath becomes visible and takes
+no input. For example, if Compose is a child of Inbox, narrowing the outlet
+from 1280 to 560 pixels shows the inbox list behind Compose without changing
+the address.
+
 With `--fragment` or `--embed`, Back restores the app's own scroll boxes.
 The app saves and restores the window position only with `--embed --history document`
 and [`scroll document`](../docs/site/pages/navigation.md#going-back).
@@ -279,7 +300,7 @@ font "Brand" = "assets/fonts/Brand.ttf"
 
 component App:
   view:
-    text "Our shop" font-family="Brand, system-ui"
+    text "Our shop" font-family="Brand, system-ui" font-size=32 width="100%" line-clamp=1 text-fit="shrink 50%"
 ```
 
 `mount()` puts the `@font-face` rules into the `<head>` of the document that holds
@@ -291,11 +312,24 @@ with their own `Brand`, and so does a page that has a font of that name. The pag
 itself cannot use the app's font as `Brand`. The name of an installed font, such as
 `Georgia`, stays as it is.
 
-`host` can also stand in a frame of the page that has the same origin, such as
-`frame.contentDocument.body`. The app then uses the styles, fonts, focus, window
-size and scroll offsets of that frame. With `hash` or `document` history it follows
-the address of the page, not of the frame. Mount it after the frame has loaded, and
-do not move it to another document.
+To put the shop in a same-origin frame, mount it after the frame loads.
+The heading above fits the width of the frame. It fits again when the font
+loads or the frame changes width.
+
+```html
+<script type="module">
+  import { mount } from "./embed/index.js";
+
+  const frame = document.createElement("iframe");
+  frame.title = "Shop";
+  frame.addEventListener("load", () => mount(frame.contentDocument.body), { once: true });
+  document.body.append(frame);
+</script>
+```
+
+The app uses the frame's styles, fonts, focus, window size and scroll offsets.
+With `hash` or `document` history it follows the address of the page that imported
+the module. Keep the host in the same document for the life of the mount.
 
 If the page has a `Content-Security-Policy`, it has to admit the app. For the
 `index.js` above, these directives admit its script, styles, fonts and pictures:
@@ -825,18 +859,25 @@ named by its contents. Let browsers keep it for a year with
 not download it again. Send the file as the build wrote it: the page names its
 integrity, and the browser refuses a changed file.
 
-`exact dev web` splits the same shells, and its first page leaves out the same
-views. A save that changes only views with files of their own, none of which the
-open page has loaded, leaves the page alone: state, typed text and scroll
-position stay, and the next visit draws the saved view. For example, with
-`/scores` open, you can add the marked line to the help page before it and keep
-what you are doing, if each view has a file of its own:
+`exact dev web` splits the same shells. If a save changes only view files the
+open page hasn't loaded, the page keeps its state, typed text and scroll
+position. The next visit draws the saved view.
+
+For example, suppose Help and Scores each have a file and you've opened only
+`/scores`. The route `help "/help" ?keys: string = "" render=client` shows
+keyboard shortcuts at `/help?keys=yes`. Add the marked line and save. The score
+stays on screen.
 
 ```text
+derive page = top(nav).name
+derive showKeys = searchParam(top(nav), "keys") == "yes"
+// In the view
 if page == "help":
   column:
     text "Press Bump to count"
-    text "Press Reset to start again" padding=4   # the new line
+    if showKeys:
+      text "B adds a point"
+      text "R resets the score" padding=4   // Add this line.
 if page == "scores":
   column:
     text `Score ${score}`
@@ -847,10 +888,14 @@ first script, such as state, an action, the navigation around the views, a view
 too small for a file of its own or one in the `else` of a test for a route. To
 give that view a file, name its route in an `if` or `elif`. The page also reloads
 if the edited view is the first to use something that the first script must bring,
-such as the first text field of the app. Elements are numbered through the whole
-app, and each view has free numbers for new ones. An edit that uses up the free
-numbers of a view gives it more and renumbers the views after it in the source, so
-a page that has loaded one of them reloads once. An app whose views were too small
+such as the first text field of the app.
+
+Elements are numbered through the whole app. In development each view has spare
+numbers for new elements. Edits before, inside and after `if showKeys` use the
+same numbers reserved for Help. This also works when a screen in an `outlet`
+reads the flag through `inject`. A child route keeps its own spare numbers.
+If a view outgrows its space, the views after it get new numbers and a page
+that has loaded one of them reloads once. An app whose views were too small
 to split when `exact dev` started keeps one script until you restart it.
 
 In the output of `exact --static-web build APP --out dist --json`,
@@ -963,8 +1008,34 @@ the browser resolves the path against the page's own origin.
 Run `exact check web` before starting the server. For `render=request`, it checks whether
 the request renderer can prepare the release page. You can run the check before choosing a
 deployment origin. Leave `activate` and `paint` at their defaults so the request renderer can
-send the settled page with its scripts. The browser runs commands such as
-`scrollBy` and `scrollIntoView` and delivers `resize` and `intersect` events after activation.
+send the settled page with its scripts.
+
+The server runs no action, so a button on the page can use any
+[host command that works on the web](../docs/site/pages/contract-grammar.md#host-commands), such as
+`share`, `openURL` or `scrollIntoView`. The browser also delivers `resize` and `intersect` events
+after activation. This page has two buttons beside an answer that the server fetches:
+
+```contract
+routes nav:
+  shop "/" render=build
+  product "/products/:id" render=request
+
+type Product = { name: string }
+source product(id: string) -> Product:
+  url "https://shop.example/api/product/{id}"
+
+component App:
+  resource item = product(top(nav).params.id) when top(nav).name == "product" as shape Product else empty()
+  action shareItem:
+    share(title=item.name, url=`/products/${top(nav).params.id}`)
+  action help:
+    openURL("https://shop.example/help")
+  view:
+    column:
+      text item.name role="heading" aria-level=1
+      button "Share" press=shareItem
+      button "Help" press=help
+```
 
 - The function receives a single `Get` and returns an `Upstream` with status, headers and a readable body. Send only the supplied headers. Disable redirects and cookies. Apply `Get::deadline` to connection setup and each read. Independent GETs can run concurrently. A fetch timeout gives the page a failure with code `timeout`. The server returns 504 if the whole render runs out of time.
 - For `Some(answer)`, send `answer.status`, `answer.headers()` and `answer.html`. Keep `answer.refusal` and `answer.failures` in server logs. For `None`, use the published route, including the shell for a guard that needs browser state.
@@ -1504,17 +1575,19 @@ Converting the result to text can print any of these values. Numeric equality
 in a condition follows IEEE 754.
 
 The engine refuses non-finite numbers in state writes, numeric derives, keys
-and request arguments. An action also checks the numbers inside records, lists
-and options it receives or stores. If `count` is zero, the assignment
+and the arguments of a mutation sent over HTTP. On the web, a mutation in
+`app.ts` can receive a non-finite argument, so check for one in the function. A
+non-finite argument of a resource [fails only that
+read](../docs/site/pages/contract.md#read-a-resource), and the rest of the turn
+runs. An action also checks the numbers inside records, lists and options it
+receives or stores. If `count` is zero, the assignment
 `stats = Stats(average=total / count, label="")` rolls back the whole turn.
 If the average should be zero in that case, use `count == 0 ? 0 : total / count`.
 
-On a page without routes, Exact can skip checks on state writes, numeric
-derives and numbers inside action arguments. This can happen if `sum`
-overflows and the page uses no arithmetic operator, or if the only arithmetic
-is in props or action arguments passed to a component used more than once.
-In the latter case, Exact still checks a calculation bound directly to a
-numeric action parameter.
+On a page without routes, Exact leaves these checks out if the only arithmetic
+is in the arguments of components used more than once and no action can receive
+or store its result. A numeric derive in such a component can then show a
+non-finite number.
 
 If a reply is refused, the resource keeps its old rows, clears the pending
 flag and reports failure. If a continuation is refused, delivery returns
@@ -1623,6 +1696,12 @@ base value is such a choice. The first paint then uses the matching value,
 except that choices for the `width` and `height` styles apply at activation
 when another expression reads either dimension. If every read of the two
 dimensions becomes a CSS rule, they need no resize listener.
+
+## Uniform renderer trial
+
+Set `"renderer": "uniform"` in `app.json` to try Uniform on an unrouted static document. Give an empty `box` a positive fixed `width` and `height` and an opaque hex `background-color`. The published page paints the box after the browser loads. Text and native input work through the HTML. If the browser cannot supply Canvas 2D, the box keeps its CSS fill.
+
+In an app with routes, the trial can paint a plain rounded background around a native input. Give the view an opaque fill and equal circular radii. The field and its contents stay in the document. The browser keeps its own fill at fractional display scales, in print, and in forced colors.
 
 ## Lengths and paint
 

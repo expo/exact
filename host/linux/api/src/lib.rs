@@ -38,6 +38,7 @@ mod remote;
 #[cfg(feature = "wall-clock")]
 pub mod services;
 pub mod sounds;
+pub mod spelling;
 mod streams;
 pub mod surfaces;
 pub use metadata::{check_dataset, check_dataset_for};
@@ -75,9 +76,9 @@ pub use images::{
 };
 pub use local::{Binding, Row};
 pub use remote::{
-    asks_by_post, invalid_socket_url, loopback_client, names_client, read_url, reads_with_headers,
-    request_headers, socket_url, transport, web_link, Transport, HEADERS_REPAIR,
-    LOOPBACK_CLIENT_HEADER,
+    asks_by_post, invalid_socket_url, leaves_for, loopback_client, names_client, read_url,
+    reads_with_headers, request_headers, request_origin, request_url, socket_url, transport,
+    web_link, Transport, HEADERS_REPAIR, LOOPBACK_CLIENT_HEADER,
 };
 use remote::{network, window_sources};
 use serde::{Deserialize, Serialize};
@@ -250,9 +251,9 @@ pub use presenter::{
     module_commands, opens_windows, popover_actions, reads_formats, sidebar, unsupported,
     DataWindow, MotionWindow, CLIENT, CLIENT_REPAIR, CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR,
     DECORATIONS, DECORATIONS_REPAIR, DROP_REPAIR, HIDE_REPAIR, LINKS, LINKS_REPAIR, OPEN_REPAIR,
-    ORIENTATION, ORIENTATION_REPAIR, PICTURES, PICTURES_REPAIR, POPOVERS, POPOVERS_REPAIR, READER,
-    READER_REPAIR, REFRESH, REFRESH_REPAIR, SIDEBAR, SIDEBAR_REPAIR, TRANSFERS, TRANSFERS_REPAIR,
-    TRAY, TRAY_REPAIR,
+    OPEN_REPLY_REPAIR, ORIENTATION, ORIENTATION_REPAIR, PICTURES, PICTURES_REPAIR, POPOVERS,
+    POPOVERS_REPAIR, READER, READER_REPAIR, REFRESH, REFRESH_REPAIR, SIDEBAR, SIDEBAR_REPAIR,
+    TRANSFERS, TRANSFERS_REPAIR, TRAY, TRAY_REPAIR,
 };
 use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;
@@ -1101,10 +1102,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                     return Ok(());
                 }
                 if !vocabulary::style(style) {
-                    let name = style.name().replace('_', "-");
+                    let name = spelling::style(style);
                     let why = app.uniform.then(|| drawn::refusal(style, &name)).flatten();
                     return Err(why.unwrap_or_else(|| {
-                        format!("Linux does not support the style `{name}`. Remove it from the Linux entry.")
+                        format!("Linux does not support the style {name}. Remove it from the Linux entry.")
                     }));
                 }
             }
@@ -1146,7 +1147,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                     if exact_core_plan::binding_literal_value(p, &b)
                         != Some(exact_plan::Value::Bool(false))
                     {
-                        return Err(format!("Linux supports only literal false for {prop:?}"));
+                        return Err(format!(
+                            "Linux supports only literal false for `{}`",
+                            spelling::property(prop)
+                        ));
                     }
                     return Ok(());
                 }
@@ -1183,7 +1187,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                     if let Some(why) = exact_core_plan::swipes::delete_refusal(p, &b, "Linux") {
                         return Err(why);
                     }
-                    let name = prop.name();
+                    let name = spelling::property(prop);
                     return Err(format!(
                         "Linux does not support the property `{name}`. Remove it from the Linux entry."
                     ));
@@ -1194,7 +1198,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         if prop == Href {
                             return Ok(());
                         }
-                        return Err(format!("Linux needs a literal {prop:?}"));
+                        return Err(format!(
+                            "Linux needs a literal `{}`",
+                            spelling::property(prop)
+                        ));
                     };
                     let value = p.str(exact_plan::StrId(id));
                     match prop {

@@ -109,6 +109,13 @@ import UIKit
 #if LINKED_LIVE
 import CryptoKit
 let approval = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+let status = approval.appendingPathExtension("status")
+func reported(_ applied: String, _ refused: String? = nil) -> Bool {{
+  guard let bytes = try? Data(contentsOf: status),
+    let reply = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any]
+  else {{ return false }}
+  return reply["applied"] as? String == applied && reply["refused"] as? String == refused
+}}
 func exact_session_url(_ session: UnsafeMutableRawPointer, _ output: Int) -> String {{ "/detail?q=1" }}
 func stringBytes(_ fetch: (Int) -> String) -> String {{ fetch(0) }}
 func approve(_ number: Int, mismatch: String = "") {{
@@ -135,7 +142,19 @@ final class PollDelegate: NSObject, URLSessionDelegate {{
   }}
 }}
 
+func exact_live_scroll_pairs(
+  _ old: UnsafeMutableRawPointer, _ new: UnsafeMutableRawPointer, _ context: UnsafeMutableRawPointer,
+  _ visit: (UnsafeMutableRawPointer?, UInt32, UInt32) -> Void
+) {{
+  visit(context, 7, 9)
+  visit(context, 8, 10)
+}}
+func scrollsLeft(_ host: SessionView, _ id: UInt32) -> Bool {{ id == 8 || id == 10 }}
+
 final class SessionView: UIView {{
+  var views: [UInt32: UIView] = [:]
+  var reportedOffset: CGPoint?
+  func flushReports() {{ reportedOffset = (views[9] as? UIScrollView)?.contentOffset }}
   var session = UnsafeMutableRawPointer(bitPattern: 1)
   var failure: String?
   var disposed = false
@@ -144,6 +163,16 @@ final class SessionView: UIView {{
   var transport = NSObject()
   func openInteractive(_ path: String, staging: Bool = false) {{
     if staging {{ removeFromSuperview() }}
+    for id: UInt32 in [7, 9, 10] {{
+      let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+      scroll.contentInsetAdjustmentBehavior = .never
+      scroll.contentInset = UIEdgeInsets(top: 12, left: 8, bottom: 0, right: 0)
+      scroll.contentSize = CGSize(width: 500, height: 300)
+      scroll.contentOffset = CGPoint(x: -8, y: -12)
+      views[id] = scroll
+      if id == 10 {{ scroll.frame.size.height = 300 }}
+      else {{ addSubview(scroll) }}
+    }}
     if refusesOpen {{ failure = "open refused" }}
     else {{ interactiveLocation = path }}
   }}
@@ -203,7 +232,10 @@ struct LiveReloadCheck {{
     var commits: [LiveDevRevision] = []
 
     #if LINKED_LIVE
-    defer {{ try? FileManager.default.removeItem(at: approval) }}
+    defer {{
+      try? FileManager.default.removeItem(at: approval)
+      try? FileManager.default.removeItem(at: status)
+    }}
     precondition(LiveDevReloader.serverBaseURL() == nil)
     approve(1)
     #endif
@@ -230,9 +262,15 @@ struct LiveReloadCheck {{
     precondition(reloader.currentRevision?.plan == Data("EXPL-plan-1".utf8))
     precondition(reloader.currentRevision?.ibc == Data("IBC0-code-1".utf8))
 
+    #if LINKED_LIVE
+    precondition(reported("rev-1", "rev-2"), "missing report of incomplete revision")
+    #endif
     // 3. Switch server to rev-3 (complete pair). Must recover and commit rev-3.
     _ = try! await URLSession.shared.data(from: URL(string: "http://127.0.0.1:{port}/__test/set/rev-3")!)
     let screen = ScreenController()
+    let window = UIWindow(frame: UIScreen.main.bounds)
+    window.addSubview(screen.view)
+    defer {{ screen.view.removeFromSuperview() }}
     var failures: [String] = []
     func check(_ ok: Bool, _ message: String) {{
       if !ok {{ failures.append(message) }}
@@ -244,6 +282,16 @@ struct LiveReloadCheck {{
 
     let old = SessionView(frame: CGRect(x: 0, y: 0, width: 300, height: 500))
     old.interactiveLocation = "/detail?q=1"
+    let source = UIScrollView(frame: old.bounds)
+    source.contentSize = CGSize(width: 800, height: 2400)
+    source.contentInset.top = 20
+    source.contentOffset = CGPoint(x: 90, y: 720)
+    old.views[7] = source
+    let rtl = UIScrollView(frame: old.bounds)
+    rtl.contentSize = CGSize(width: 800, height: 900)
+    rtl.contentInset.right = 20
+    rtl.contentOffset = CGPoint(x: 450, y: 180)
+    old.views[8] = rtl
     let transport = old.transport
     screen.sessions = [old]
     screen.view.addSubview(old)
@@ -265,17 +313,44 @@ struct LiveReloadCheck {{
     check(screen.candidate?.failure == "open refused", "missed the refusal after allocation")
     check(screen.candidate?.disposed == true && screen.candidate?.superview == nil, "kept refused view")
     check(screen.launchTransports.isEmpty, "kept unused transport after refusal")
+    check(source.contentOffset == CGPoint(x: 90, y: 720), "refused edit moved the old page")
     check(reloader.currentRevision?.id == "rev-1", "lost previous revision")
+    #if LINKED_LIVE
+    check(reported("rev-1", "rev-3"), "did not report the refused open")
+    try! FileManager.default.removeItem(at: status)
+    _ = await reloader.pollOnce(base: base) {{ _ in false }}
+    check(!FileManager.default.fileExists(atPath: status.path), "reported every retry")
+    #endif
     screen.refuse = false
     let ok3 = await reloader.pollOnce(base: base) {{ rev in
       commits.append(rev)
       return screen.reloadLiveDevSessions()
     }}
+    #if LINKED_LIVE
+    check(reported("rev-3"), "did not report recovery on the same revision")
+    #endif
     check(screen.launches == 0, "repeated launch work")
     check(screen.sessions.first?.interactiveLocation == "/detail?q=1", "lost current page")
     check(screen.sessions.first?.transport !== transport, "reused retired transport")
     check(old.disposed && old.superview == nil, "kept replaced session")
     check(screen.sessions.first?.superview === screen.view, "left the new session detached")
+    let views = screen.sessions[0].views
+    check((views[9] as? UIScrollView)?.contentOffset == CGPoint(x: 82, y: 200),
+          "lost the scroller or failed to clamp to the shorter page")
+    check((views[7] as? UIScrollView)?.contentOffset == CGPoint(x: -8, y: -12),
+          "a new scroller inherited a reused node number")
+    #if REPORTS
+    check(screen.sessions[0].reportedOffset == CGPoint(x: 82, y: 200),
+          "the virtual list still has its opening offset at commit")
+    #endif
+    // The sheet attaches after the replacement. Only its final height fits the saved offset.
+    let sheet = views[10] as! UIScrollView
+    sheet.frame.size.height = 100
+    sheet.contentInset.top = 20
+    screen.sessions[0].addSubview(sheet)
+    await withCheckedContinuation {{ done in DispatchQueue.main.async {{ done.resume() }} }}
+    check(sheet.contentOffset.x == 330, "lost the 70 points from the right edge")
+    check(sheet.contentOffset.y == 160, "clamped the sheet before its first layout")
     precondition(failures.isEmpty, failures.joined(separator: ", "))
     precondition(ok3, "rev-3 should recover and commit")
     precondition(commits.count == 2, "expected 2 commits total after rev-3")
@@ -316,7 +391,7 @@ struct LiveReloadCheck {{
     let mut compiler = Command::new("xcrun");
     compiler.args(["--sdk", "iphonesimulator", "swiftc"]);
     if linked {
-        compiler.args(["-D", "LINKED_LIVE"]);
+        compiler.args(["-D", "LINKED_LIVE", "-D", "REPORTS"]);
     }
     let compile = compiler
         .args([
@@ -378,9 +453,10 @@ fn stamped_resident_host_live_reloads_refuses_partial_and_recovers() {
     use std::time::Duration;
 
     fn app_contract(origin: &str, seed: &str) -> String {
+        let start = if seed == "v0" { 2400 } else { 0 };
         let color = if seed == "v1" { "#00ff00" } else { "#ff0000" };
         format!(
-            r#"type Saved = {{
+            r##"type Saved = {{
   saved: string,
 }}
 api desk:
@@ -390,7 +466,7 @@ api desk:
     body json
 routes nav:
   home "/" Home:
-    sheet "/sheet" modal Sheet
+    sheet "/sheet" modal Sheet detents="medium large"
 component App:
   resource loud = shout("{seed}") as shape string
   mutation saved as shape Saved
@@ -406,9 +482,14 @@ component Home(visitId: string):
     text "Home"
 component Sheet(visitId: string):
   view:
-    view width=200 height=200 background-color="{color}":
-      text "Sheet {seed}"
-"#
+    column navigationKey=visitId navigationBar="auto" navigationScroll="feed" position="absolute" inset=0:
+      header:
+        h1 "Sheet {seed}"
+      list id="feed" width="100%" height="100%" virtualized=true listStyle="none" estimated-item-height=48 scrollTop={start}:
+        for i in range(100) key=i:
+          view height=48 background-color=(i == 50 ? "{color}" : "#ffffff"):
+            text `Row ${{i}}`
+"##
         )
     }
 

@@ -129,7 +129,8 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
   const onEvent = typeof options.onEvent === "function" ? options.onEvent : () => {};
 
   function defineTag(tag) {
-    if (typeof customElements === "object" && typeof HTMLElement === "function" && tag.includes("-") && !customElements.get(tag)) {
+    /*embedded{*/const {customElements, HTMLElement} = mountRoot?.ownerDocument?.defaultView ?? globalThis;
+    /*}else{*//*}embedded*/if (typeof customElements === "object" && typeof HTMLElement === "function" && tag.includes("-") && !customElements.get(tag)) {
       try { customElements.define(tag, class extends HTMLElement {}); } catch {}
     }
   }
@@ -174,7 +175,8 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
   }
 
   /*}else{*//*}files*/function contextFor(extension, api) {
-    return {
+    /*embedded{*/const document = mountRoot?.ownerDocument ?? globalThis.document;
+    /*}else{*//*}embedded*/return {
       /*crop{*/...(extension === "vision" && {
         photo: id => instances.get("photos")?.impl.photo(id),
         crops,
@@ -252,7 +254,8 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
   function prime() {
     for (const extension of Object.keys(bound)) {
       /*login{*/if (extension === "app" && options.login) continue;
-      /*}else{*//*}login*/if (!extension.startsWith("local/") && !instances.has(extension) && !loading.has(extension)) void ensure(extension).catch(() => {});
+      /*}else{*//*}login*//*actor{*/if (extension === "app") continue;
+      /*}else{*//*}actor*/if (!extension.startsWith("local/") && !instances.has(extension) && !loading.has(extension)) void ensure(extension).catch(() => {});
     }
   }
   function mounted(root) {

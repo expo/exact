@@ -631,3 +631,229 @@ component Card(value: string):
         .unwrap();
     assert_eq!(twice.status.code(), Some(2), "{twice:?}");
 }
+
+/// The slot holds a second call, so counting the controls alone would miss a copied fill.
+#[test]
+fn settled_controls_expand_like_two_single_site_components() {
+    let build = |split_controls: bool| {
+        let mut source = String::from(
+            "component App:\n  state n = 0\n  action tap:\n    n = n + 1\n  view:\n    column:\n      text n.toString()\n",
+        );
+        for i in 0..200 {
+            let call = match (split_controls, i % 2) {
+                (true, 0) => "Open(act=tap)",
+                (true, _) => "Pick(act=tap)",
+                (false, 0) => "Control(kind=\"link\", act=tap)",
+                (false, _) => "Control(kind=\"button\", act=tap)",
+            };
+            source += &format!("      {call}:\n        Caption(label=\"item {i}\")\n");
+        }
+        source += r#"component Caption(label: string):
+  view:
+    row role="group" aria-label=label:
+      text label
+"#;
+        source += if split_controls {
+            r#"component Open(act: action()):
+  slot
+  view:
+    link href="/help":
+      children
+component Pick(act: action()):
+  slot
+  view:
+    button press=act:
+      children
+"#
+        } else {
+            r#"component Control(kind: enum<"link", "button">, act: action()):
+  slot
+  view:
+    if kind == "link":
+      link href="/help":
+        children
+    else:
+      button press=act:
+        children
+"#
+        };
+        let app = Folder::app(&[("app.contract", &source)]);
+        let output = contract(
+            app.parent().unwrap(),
+            &["build", "app.contract", "--target", "web"],
+        )
+        .args(["--json", "-o", "app.plan", "--progress"])
+        .output()
+        .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let (records, _) = split(&output);
+        let sites: Vec<_> = records
+            .iter()
+            .filter(|r| r["expanded"] == "App")
+            .map(|r| r["sites"].as_u64().unwrap())
+            .collect();
+        let nodes = |phase: &str| {
+            records
+                .iter()
+                .filter(|r| r["ended"] == phase)
+                .filter_map(|r| r["nodes"].as_u64())
+                .collect::<Vec<_>>()
+        };
+        (sites, nodes("check"), nodes("lower"))
+    };
+    let split = build(true);
+    assert_eq!(split, (vec![602, 402], vec![602], vec![404]));
+    assert_eq!(build(false), split);
+}
+
+#[test]
+fn progress_counts_who_decides_a_branch_that_still_copies_its_fill() {
+    let source = r#"component App:
+  state open = false
+  view:
+    column:
+      Outer(show=open):
+        Frame(wide=true):
+          text "one"
+        Frame(wide=false):
+          text "two"
+      Frame(wide=open):
+        text "three"
+component Frame(wide: bool):
+  slot
+  view:
+    if wide:
+      row:
+        text "wide"
+        children
+    else:
+      column:
+        children
+component Outer(show: bool):
+  slot
+  view:
+    if show:
+      row:
+        children
+    else:
+      column:
+        children
+"#;
+    let output = check(source, Some("progress"));
+    assert!(output.status.success(), "{output:?}");
+    let (records, _) = split(&output);
+    let first = records.iter().find(|r| r["expanded"] == "App").unwrap();
+    assert!(!first["fills"].as_array().unwrap().is_empty());
+    let branch = &first["branches"][0];
+    assert_eq!(branch["name"], "Frame");
+    assert!(first["held"].as_u64().unwrap() < first["sites"].as_u64().unwrap());
+    assert_eq!(branch["line"], 15);
+    assert_eq!(branch["callers"], 5);
+    assert_eq!(branch["settled"], 4);
+    assert_eq!(branch["kept"], 5);
+    assert!(branch["hint"].as_str().unwrap().contains("two components"));
+    assert_eq!(output.stdout, check(source, None).stdout);
+}
+
+fn web_build(source: &str) -> Vec<Value> {
+    let app = App::new();
+    app.write("app.contract", source);
+    let output = contract(
+        &app.0,
+        &["build", "app.contract", "--target", "web", "--dev"],
+    )
+    .args(["--json", "-o", "app.plan", "--progress"])
+    .output()
+    .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    split(&output).0
+}
+
+#[test]
+fn finish_skips_a_text_suffix_and_shares_equal_image_calls() {
+    let source = r#"fn suffix() -> string = ".svg"
+component App:
+  view:
+    column:
+      text suffix()
+"#;
+    let records = web_build(source);
+    assert_eq!(only(&records, "phase", "svg_images")["trace"], 0);
+    let finish = records.iter().skip_while(|r| r["phase"] != "finish");
+    assert!(finish.clone().next().is_some());
+    assert!(!finish
+        .take_while(|r| r["ended"] != "finish")
+        .any(|r| r["expand"].is_string()));
+
+    // Enough calls to share even after the first 8,192 sites.
+    let calls = "      Photo(path=\"assets/picture.svg\")\n".repeat(3_000);
+    let records = web_build(&format!(
+        "{source}{calls}component Photo(path: string):
+  view:
+    column:
+      image path alt=\"\"
+      text \"photo\"
+      text \"caption\"
+"
+    ));
+    assert_eq!(only(&records, "phase", "svg_images")["trace"], 1);
+    let mut trace = records.iter().skip_while(|r| r["phase"] != "svg_images");
+    let root = trace.find(|r| r["expanded"] == "App").unwrap();
+    assert!(
+        root["held"].as_u64().unwrap() < root["sites"].as_u64().unwrap(),
+        "{root}"
+    );
+    assert_eq!(
+        trace.find(|r| r["ended"] == "svg_images").unwrap()["paths"],
+        1
+    );
+}
+
+#[test]
+fn selecting_a_nested_status_again_keeps_the_root() {
+    let records = web_build(
+        r#"component App:
+  state shade = "red"
+  view:
+    column:
+      Card()
+      Card()
+      Outer(tint=shade)
+      Outer(tint=shade)
+      Mark(tint="red")
+      Mark(tint="blue")
+component Card:
+  view:
+    column:
+      Badge()
+component Badge:
+  view:
+    row role="status":
+      text "Loading"
+component Outer(tint: string):
+  view:
+    column:
+      Mark(tint=tint)
+component Mark(tint: string):
+  view:
+    svg width=16 height=16 viewBox="0 0 24 24" color=tint:
+      path d="M2 2h20v20H2z" fill="currentColor"
+"#,
+    );
+    let admission = records
+        .iter()
+        .skip_while(|r| r["phase"] != "admit")
+        .take_while(|r| r["ended"] != "admit");
+    // Inlining Badge changes only Card. Inlining Outer changes the page,
+    // as does selecting just the two Mark calls with literal colors.
+    let roots: Vec<_> = admission
+        .filter(|r| r["expanded"] == "App")
+        .map(|r| r["sites"].as_u64().unwrap())
+        .collect();
+    assert_eq!(roots, [1, 3, 7]);
+    assert_eq!(only(&records, "ended", "lower")["component_uses"], 4);
+}

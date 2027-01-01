@@ -257,6 +257,44 @@ fn split() -> String {
     )
 }
 
+fn forms() -> String {
+    let actions = r#"  state sent = ""
+  state draft = "initial"
+  action edit(value: string):
+    draft = value
+  action saveDraft:
+    sent = sent + draft
+  state locked = false
+  action lock:
+    locked = true
+  action sendName:
+    sent = sent + "N"
+  action signIn:
+    sent = sent + "P"
+  action copy:
+    copyText("copied")
+  action follow"#;
+    let fields = r#"        input autocomplete="username" aria-label="Name" submit=sendName
+        input type="password" autocomplete="current-password" aria-label="Password" submit=signIn
+        button "Lock" press=lock
+        input aria-label="Message" disabled=locked submit=sendName
+        input aria-label="Copy" submit=copy
+        input aria-label="Mixed" press=copy submit=sendName
+        button "Snapshot" press=saveDraft
+        input aria-label="Later" value=draft input=edit
+        text sent testId="sent"
+        link href="/""#;
+    replace(
+        &client(&split()),
+        &[
+            ("        text \"Offer 0\"", "        text device.pointer"),
+            ("component App:", "type Device = { pointer: string }\ncomponent App:\n  resource device = exactViewport() as shape Device"),
+            ("  action follow", actions),
+            (r#"        link href="/""#, fields),
+        ],
+    )
+}
+
 fn drafts(source: &str, persist: &str) -> String {
     let state = format!(
         r#"  state draft = ""{persist}
@@ -287,6 +325,9 @@ fn controls() -> String {
   action count:
     presses = presses + 1
   state always = false
+  state here = false
+  action chooseHere(value: bool):
+    here = value
   state available = false
   action toggle(value: bool):
     always = value
@@ -322,9 +363,12 @@ fn controls() -> String {
           image "/missing.png" loading="eager" alt="Missing" error=fail
           image "/picture.svg" loading="eager" alt="Picture" load=loaded
           text `${draft} ${checked} ${choice} ${failures} ${loads}` testId="result"
+        input type="checkbox" checked=here change=chooseHere aria-label="Here"
+        text `Here ${here}` testId="here"
         if item.name != "Hidden":
           input type="checkbox" checked=available change=mark aria-label="Available"
           text `Available ${available}` testId="available"
+        Child()
         SaveButton()"#;
     let tail = r#"          text "Product 7"
       button "Count" press=count
@@ -335,7 +379,21 @@ fn controls() -> String {
         FIXTURE,
         &[
             ("  action again", state),
+            ("      if open:", r#"      if top(nav).name == "product":"#),
             ("        SaveButton()", view),
+            (
+                "component SaveButton():",
+                r#"component Child():
+  state picked = false
+  action pick(value: bool):
+    picked = value
+  view:
+    column:
+      input type="checkbox" checked=picked change=pick aria-label="Child"
+      text `Child ${picked}` testId="child"
+
+component SaveButton():"#,
+            ),
             ("          text \"Product 7\"", tail),
         ],
     )
@@ -469,9 +527,23 @@ fn publish_request_adoption() {
             "scroll",
             include_str!("request-adoption/scroll.contract").to_owned(),
         ),
+        (
+            "commands",
+            include_str!("request-adoption/commands.contract").to_owned(),
+        ),
+        (
+            "stateless",
+            include_str!("request-adoption/stateless.contract").to_owned(),
+        ),
         ("root", root_state()),
         ("controls", controls()),
-        ("shared-edits", drafts(&mutation(FIXTURE), "")),
+        (
+            "shared-edits",
+            drafts(&mutation(FIXTURE), "")
+                .replace("input=edit", "input=edit submit=keep")
+                .replace("kept = draft", "kept = kept + draft")
+                .replace(r#"button press=see testId="see":"#, "column:"),
+        ),
         ("stored", drafts(FIXTURE, " persist")),
         ("guarded", guarded_list()),
         ("lazy", lazy()),
@@ -500,6 +572,7 @@ fn publish_request_adoption() {
         ("hero", hero()),
         ("shell", client(FIXTURE)),
         ("shell-split", client(&split())),
+        ("shell-forms", forms()),
         ("shell-paged", client(&paged())),
         ("shell-live", client(&live())),
         ("shell-guarded", client(&guarded_list())),
@@ -516,8 +589,24 @@ fn publish_request_adoption() {
         let mut manifest: serde_json::Value =
             serde_json::from_str(include_str!("request-adoption/app.json")).unwrap();
         manifest["host"]["web"]["csp"] = json!({"connect-src":[origin]});
+        if name == "shell-forms" {
+            manifest["grants"] = json!(["clipboard.write"]);
+        }
         if name == "markdown" {
             manifest["web_live_markdown"] = json!(true);
+        }
+        if name == "commands" {
+            manifest["web_live_markdown"] = json!(true);
+            manifest["modules"] = json!(["app-sources"]);
+            manifest["grants"] = json!(["clipboard.write"]);
+            let module = include_str!("request-adoption/commands.ts");
+            fs::write(app.join("app.ts"), module).unwrap();
+            fs::create_dir(app.join("assets")).unwrap();
+            let wav = include_bytes!("../../semantics/corpus/actions/assets/tick.wav");
+            fs::write(app.join("assets/tick.wav"), wav).unwrap();
+            fs::create_dir(app.join("strings")).unwrap();
+            fs::write(app.join("strings/en.json"), r#"{"greeting":"Hello"}"#).unwrap();
+            fs::write(app.join("strings/de.json"), r#"{"greeting":"Hallo"}"#).unwrap();
         }
         if name.starts_with("shell") {
             manifest["web_routes"] = json!({"client_shell":true});
@@ -538,6 +627,7 @@ fn publish_request_adoption() {
                 | "shared-edits"
                 | "split"
                 | "shell-split"
+                | "shell-forms"
                 | "shell-guarded-split"
         );
         let built = if files {
@@ -560,6 +650,13 @@ fn publish_request_adoption() {
             request::prepare(&app).unwrap_or_else(|errors| panic!("{errors:?}"))
         };
         assert_eq!(site.join("regions").is_dir(), files, "{name}");
+        if name == "shared-edits" {
+            let home = fs::read_to_string(site.join("index.html")).unwrap();
+            assert!(
+                !home.contains("d.held=[]"),
+                "the list has no press or submit"
+            );
+        }
         for (page, value, left_out) in [
             ("answered", "Lamp 7", 0),
             ("text", TEXT, 0),
@@ -571,7 +668,9 @@ fn publish_request_adoption() {
             ("linked", "Lamp 7", 0),
             ("bare", "Lamp 7", 0),
         ] {
-            if name == "scroll" && page != "answered" {
+            if matches!(name, "scroll" | "commands" | "stateless" | "shell-forms")
+                && page != "answered"
+            {
                 continue;
             }
             let url = match page {
@@ -615,6 +714,173 @@ fn publish_request_adoption() {
             fs::write(out.join(format!("{name}-{page}.html")), answer.html).unwrap();
         }
     }
+}
+
+fn scrolling_details(offsets: &str) -> String {
+    let source = include_str!("request-public/app.contract");
+    let (app, rest) = source.split_once(" gap=12 padding=16:\n").unwrap();
+    let (body, button) = rest.split_once("\ncomponent SaveButton").unwrap();
+    let body = body
+        .lines()
+        .map(|line| format!("  {line}\n"))
+        .collect::<String>();
+    format!("{app}:\n      scroll document height=\"100dvh\" id=\"page\" scroll-restoration=\"auto\" {offsets}:\n{body}\ncomponent SaveButton{button}")
+}
+
+#[test]
+fn request_document_offsets() {
+    let lookup = &["lookup"][..];
+    for (offset, state, public, accepted) in [
+        ("scrollTop=0", "", lookup, true),
+        ("scrollLeft=24", "", lookup, true),
+        ("scrollTop=position", "  state position = 0\n", lookup, true),
+        (
+            "scrollLeft=position",
+            "  state position = 0 persist\n",
+            lookup,
+            false,
+        ),
+        (
+            "scrollTop=(item.title == \"Seven\" ? 80 : 0)",
+            "",
+            &[],
+            false,
+        ),
+    ] {
+        let source = scrolling_details(offset)
+            .replace("component App:\n", &format!("component App:\n{state}"));
+        check_offset(&source, offset, public, accepted);
+    }
+}
+
+fn check_offset(source: &str, offset: &str, public: &[&str], accepted: bool) {
+    let temp = tempfile::tempdir().unwrap();
+    let site = request_site(&temp, source);
+    fs::write(
+        site.app.join("app.ts"),
+        include_str!("request-public/app.ts"),
+    )
+    .unwrap();
+    let built = request::build_public(&site, None, public);
+    assert_eq!(
+        built.exit_code == 0,
+        accepted,
+        "{offset} {:?}",
+        built.findings
+    );
+    if !accepted {
+        let message = &built.findings[0].message;
+        let axis = offset.split_once('=').unwrap().0;
+        let line = source
+            .lines()
+            .position(|line| line.contains(offset))
+            .unwrap()
+            + 1;
+        assert!(
+            message.contains(axis) && message.contains(&format!("app.contract:{line}")),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn document_offset_in_match() {
+    let source = scrolling_details("scrollTop=position");
+    let (main, _) = source.split_once("      scroll document").unwrap();
+    let source = format!(
+        r#"{main}      match [window.width].at(0):
+        some(value):
+          Page(position=value)
+        none:
+          text "Missing"
+
+component Page(position: number):
+  view:
+    scroll document height="100dvh" scrollTop=position:
+      text "Page"
+"#
+    );
+    check_offset(
+        &source.replace("window.width", "24"),
+        "scrollTop=position",
+        &["lookup"],
+        true,
+    );
+    check_offset(
+        &with_window(&source),
+        "scrollTop=position",
+        &["lookup"],
+        false,
+    );
+}
+
+fn with_window(source: &str) -> String {
+    source.replace("component App:", "type Window = { width: number }\ncomponent App:\n  resource window = exactViewport() as shape Window")
+}
+
+#[test]
+fn document_offset_from_viewport() {
+    let offset = "scrollLeft=window.width";
+    check_offset(
+        &with_window(&scrolling_details(offset)),
+        offset,
+        &["lookup"],
+        false,
+    );
+}
+
+#[test]
+fn document_offset_from_image() {
+    let offset = "scrollTop=cover.height";
+    let source = scrolling_details(offset).replace(
+        "component App:",
+        r#"source thumb() -> Image:
+  url "https://shop.example/cover"
+component App:
+  resource cover = thumb()"#,
+    );
+    check_offset(&source, offset, &["lookup"], false);
+}
+
+#[test]
+fn document_offset_from_fragment() {
+    for field in ["top(nav).fragment", "route.fragment", "fragment(route)"] {
+        let offset = format!(r#"scrollTop=({field} == "top" ? 0 : 15)"#);
+        check_offset(&scrolling_details(&offset), &offset, &["lookup"], false);
+    }
+}
+
+#[test]
+fn document_offset_in_stack() {
+    let app = include_str!("request-public/app.contract");
+    let (head, _) = app.split_once("    main navigationKey").unwrap();
+    let source = format!(
+        r#"{head}    column height="100%" navigationKey=`${{top(nav).id}}` navigate=follow:
+      for e in stack(nav) key=e.id:
+        if e.name == "list":
+          column navigationKey=`${{e.id}}` position="absolute" inset=0:
+            scroll document flex=1 min-height=0 scrollTop=position:
+              link "Detail" href="/details/7"
+        if e.name == "detail":
+          column navigationKey=`${{e.id}}` position="absolute" inset=0:
+            scroll document flex=1 min-height=0 scrollTop=(item.title == "Seven" ? 80 : 0):
+              text item.title
+"#
+    )
+    .replace(
+        "component App:",
+        "component App:\n  state position = 0 persist",
+    );
+    check_offset(
+        &source.replace(
+            "scrollTop=(item.title == \"Seven\" ? 80 : 0)",
+            "scrollLeft=position",
+        ),
+        "scrollLeft=position",
+        &["lookup"],
+        false,
+    );
+    check_offset(&source, "scrollTop=position", &["lookup"], true);
 }
 
 /// An app whose reads of `app.ts` the host answers (LLP 1153.004 §9). `keyed` also reads one
@@ -755,8 +1021,11 @@ fn publish_public_sources() {
         r#"{"dataActor":{"scope":"session-reset","sources":["lookup"]},"#,
         1,
     );
+    let scrolling = scrolling_details(
+        r#"min-height=2400 scrollLeft=24 scrollTop=(item.title == "Host 7" ? 120 : 0)"#,
+    );
     for (name, source, app_ts, manifest, public) in [
-        ("public", source, app, manifest, &["lookup"][..]),
+        ("public", scrolling.as_str(), app, manifest, &["lookup"][..]),
         (
             "public-mixed",
             &notifications,
@@ -847,6 +1116,27 @@ fn publish_public_sources() {
         let archive = &built.result["request_server"];
         let pin = archive["sha256"].as_str().unwrap();
         let file = archive["path"].as_str().unwrap();
+        if name == "public" {
+            let server = request::load_public(&options.out, file.as_ref(), pin, public).unwrap();
+            let answer = request::render_public::<std::io::Empty>(
+                &server,
+                "/details/7",
+                LIMITS,
+                |_| panic!(),
+                |_| Ok(json!({"title": format!("Host 7{}", "x".repeat(524288))})),
+            )
+            .unwrap();
+            assert!(answer.left_out.is_empty(), "{:?}", answer.left_out);
+            assert!(answer.html.contains("Host 7"));
+            let narrowed = request::load_public(&options.out, file.as_ref(), pin, &[]).unwrap();
+            let page = request::render_interactive::<std::io::Empty>(
+                &narrowed,
+                "/details/7",
+                LIMITS,
+                |_| panic!("expected the published shell"),
+            );
+            assert!(page.is_none());
+        }
         if name == "public-part" {
             // The same app admits both names when built as public-keyed.
             let wider =

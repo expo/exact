@@ -404,6 +404,7 @@ selection_flags! {
         app_module_views: false from local_views,
         native_measure: false,
         account_windows: false,
+        origin_requests: false,
         wakelock: false from exact_core_plan::wakelock_required(plan),
         sounds: true from exact_core_plan::sounds_required(plan),
         worker_haptics: false,
@@ -1041,6 +1042,7 @@ pub(crate) fn swift_conditions(selected: &SelectedPlan) -> impl Iterator<Item = 
         ),
         (selected.uniform && selected.grouped_rows, "UNIFORM_CARDS"),
         (selected.uniform, "TURNED_PICTURES"),
+        (selected.uniform, "UNIFORM_COLUMNS"),
         (selected.vector_dashes, "VECTOR_DASHES"),
         (selected.vector_loops, "VECTOR_LOOPS"),
     ]
