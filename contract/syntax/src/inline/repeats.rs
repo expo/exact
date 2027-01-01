@@ -65,16 +65,19 @@ pub(super) struct Drawing {
 type Path = Vec<(Owner, bool)>;
 
 /// Whether two places are in different arms of one region, with no list between it and them.
-/// What a fill declares then stands in the same rows at both.
+/// What a fill declares then stands in the same rows at both. In a list, two rows can show both
+/// places, so that region must also be the one that owns what the fill declares.
 fn exclude(a: &Path, b: &Path) -> bool {
     let common = a.iter().zip(b).take_while(|(a, b)| a.0 == b.0).count();
+    let in_list = a[..common].iter().any(|&(_, chosen)| !chosen);
     let (a, b) = (&a[common..], &b[common..]);
     let (Some((Owner::Arm { tag, .. }, _)), Some((Owner::Arm { tag: other, .. }, _))) =
         (a.first(), b.first())
     else {
         return false;
     };
-    tag == other && a.iter().chain(b).all(|&(_, chosen)| chosen)
+    let direct = a.len() == 1 && b.len() == 1;
+    tag == other && (direct || !in_list && a.iter().chain(b).all(|&(_, chosen)| chosen))
 }
 
 /// Count a draw in the draws around it. It is a copy in a repeated one, unless its own scope
