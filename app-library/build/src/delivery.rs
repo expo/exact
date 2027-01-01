@@ -952,6 +952,52 @@ mod tests {
         let linux = digest(crate::Host::Linux);
         fs::write(&data, "second").unwrap();
         assert_ne!(linux, digest(crate::Host::Linux));
+        // A build script or macro may select another file that the source
+        // scan cannot infer. Only the target whose compiler read it pins it.
+        let selected = module.join("linux/selected.dat");
+        fs::write(&selected, b"one").unwrap();
+        let entry = module.join("linux/app.rs");
+        super::record(
+            app,
+            crate::Host::Linux,
+            &entry,
+            crate::Language::Rust,
+            &[selected.clone()],
+        )
+        .unwrap();
+        let after_build = digest(crate::Host::Linux);
+        fs::write(selected, b"two").unwrap();
+        assert_ne!(after_build, digest(crate::Host::Linux));
         assert_eq!(ios, digest(crate::Host::Ios));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn moving_a_package_keeps_its_inputs_relative_to_its_declaration() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        let manifest = json!({"packages":["local/deck"]});
+        fs::create_dir_all(app.join("modules")).unwrap();
+        fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+        let plan = plan_with_source("f", exact_plan::TypeKind::String, None);
+        let digest = |folder: &str| {
+            let package = dir.path().join(folder);
+            fs::create_dir_all(&package).unwrap();
+            fs::write(package.join("app.c"), "EXACT_EXPORT(App, f);").unwrap();
+            fs::write(
+                package.join("module.contract"),
+                "module:\n  read f() -> string\n",
+            )
+            .unwrap();
+            let link = app.join("modules/deck");
+            std::os::unix::fs::symlink(package, &link).unwrap();
+            let value = delivery_digest(&app, crate::Host::Ios, &plan, &manifest).unwrap();
+            fs::remove_file(link).unwrap();
+            value.unwrap()
+        };
+        assert_eq!(
+            digest("sdk/packages/deck"),
+            digest("other/location/packages/deck")
+        );
     }
 }
