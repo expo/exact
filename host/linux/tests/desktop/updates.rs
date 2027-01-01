@@ -545,6 +545,93 @@ impl App {
     );
 }
 
+/// Delivery goes back to an earlier update, whose status item the launch could not foresee. Its
+/// failures to ask the copy that runs already are no failed starts of that update.
+#[test]
+#[cfg(all(feature = "script-actor", feature = "tray"))]
+#[ignore = "requires a GTK display and a session bus"]
+fn a_launch_that_cannot_hand_over_marks_no_failed_start() {
+    use crate::desktop::script::actor::tests::{released, with_status_item};
+    let plain = with_status_item().replace(" -exact-menu=\"status\"", "");
+    let [plain, item] = [plain, with_status_item()].map(|source| released(&source).unwrap());
+    let (f, install) = app(api::Provider::ScriptActor, plain.clone());
+    let directory = keep(&f);
+    let healthy = select(&f, &install, 1, &item);
+    finish(install.launch().unwrap(), true, true, true);
+    // This copy has the name, and its main loop does not run.
+    let _running = tray::Launches::first(&LaunchUrl::default()).unwrap();
+    select(&f, &install, 2, &plain);
+    for _ in 0..2 {
+        finish(install.launch().unwrap(), false, false, false);
+    }
+    let error = reopened(&directory).run().unwrap_err();
+    assert!(error.contains("does not answer"), "{error}");
+    // One failed start stays below the limit, and a second one would leave this update too.
+    finish(install.launch().unwrap(), false, false, false);
+    assert_eq!(install.launch().unwrap().active_release(), healthy);
+}
+
+/// Every presenter that can open an app with `dataActor` refuses it without the client.
+#[test]
+#[cfg(all(
+    feature = "documents",
+    feature = "app-code",
+    feature = "data-actor",
+    not(feature = "script-actor")
+))]
+#[ignore = "requires the feature exact-linux-api/data-actor"]
+fn a_presenter_without_the_client_refuses_data_actor() {
+    use crate::data_actor::tests::{module, TALK};
+    let root = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(root.path().join(name), text).unwrap();
+    let sources = ["live", "reply", "more", "hold"];
+    let manifest = json!({
+        "app": { "id": "test.app", "name": "Talk" },
+        "dataActor": { "scope": "session-reset", "sources": sources }
+    });
+    write("app.json", &manifest.to_string());
+    write("app.ts", "export {};");
+    write("app.contract", CLIENT);
+    let plan = contract::compile_path(&root.path().join("app.contract")).unwrap();
+    let origin = "wss://127.0.0.1:9";
+    let script = TALK.replace("ws://ADDRESS", origin);
+    let module = module(&script, &[format!("net.websocket {origin}")], &[]);
+    let app = api::script::describe(root.path(), &plan, false, module);
+    let app = app.map_err(String::from).unwrap();
+    let package = api::encode_update(&app, &plan).unwrap();
+    let install = opened(app.provider(&plan), package, None).1;
+    let entry = LaunchUrl::default;
+    let errors = [
+        install.err().unwrap(),
+        documents::open::<false>(app.clone(), plan.clone(), entry(), false).unwrap_err(),
+        documents::open_app_code::<false, false>(app, plan, entry(), false).unwrap_err(),
+    ];
+    assert_eq!(errors, [api::CLIENT_REPAIR; 3]);
+}
+
+#[cfg(all(
+    feature = "documents",
+    feature = "app-code",
+    feature = "data-actor",
+    not(feature = "script-actor")
+))]
+const CLIENT: &str = r#"component App:
+  resource line = live() as shape string else empty()
+  mutation told as shape string
+  mutation other as shape string
+  mutation more as shape string
+  mutation held as shape string
+  action ask:
+    send told = reply()
+    send other = plain()
+    send more = more()
+    send held = hold()
+  view:
+    column:
+      button "Ask" press=ask
+      text line
+"#;
+
 /// A release of an app whose app.rs answers `greeting()`, and its plan.
 #[cfg(feature = "app-code")]
 fn greeting(root: &Path, title: &str) -> exact_plan::Plan {

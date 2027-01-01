@@ -16,10 +16,8 @@ fn a_presenter_without_app_code_direct_refuses_a_client() {
     let plan = contract::compile("component App:\n  view:\n    text \"Notes\"\n").unwrap();
     let mut app = api::describe(root.path(), &plan, true).unwrap();
     app.data_actor = vec!["live".into()];
-    let (entry, library) = (LaunchUrl::default(), root.path().join("library"));
-    let code = ([0; 32], root.path().join(api::app_code::FILE));
-    let shown = present_app_code::<false, false>(app, plan, entry, true, library, code);
-    let error = shown.unwrap_err();
+    let opened = open_app_code::<false, false>(app, plan, LaunchUrl::default(), true);
+    let error = opened.unwrap_err();
     assert!(error.contains("`dataActor`"), "{error}");
 }
 
@@ -34,6 +32,17 @@ pub fn run<const MOTION: bool>() -> Result<(), String> {
         return Ok(());
     };
     let (app, plan) = bundle.decode(|data| api::script::decode_window::<MOTION>(data, provider))?;
+    open::<MOTION>(app, plan, entry, dev)
+}
+
+#[cfg(feature = "documents")]
+pub(super) fn open<const MOTION: bool>(
+    app: api::App,
+    plan: exact_plan::Plan,
+    entry: LaunchUrl,
+    dev: bool,
+) -> Result<(), String> {
+    app.check_client(cfg!(feature = "script-actor"))?;
     if std::env::args_os()
         .nth(1)
         .is_some_and(|arg| arg == "--verify")
@@ -106,6 +115,20 @@ pub fn run_app_code<const MOTION: bool, const HTTP: bool>() -> Result<(), String
     };
     let (app, plan) = bundle
         .decode(|data| api::app_code::decode_documents_window::<MOTION>(data, provider, HTTP))?;
+    open_app_code::<MOTION, HTTP>(app, plan, entry, dev)
+}
+
+#[cfg(feature = "app-code")]
+pub(super) fn open_app_code<const MOTION: bool, const HTTP: bool>(
+    app: api::App,
+    plan: exact_plan::Plan,
+    entry: LaunchUrl,
+    dev: bool,
+) -> Result<(), String> {
+    app.check_client(cfg!(feature = "script-actor"))?;
+    if app.check_client(cfg!(feature = "app-code-direct")).is_err() {
+        return Err("This Linux document presenter cannot keep the client of `dataActor` beside compiled code. Build it with the Cargo feature `app-code-direct`.".into());
+    }
     let code = app
         .app_code
         .as_ref()
@@ -153,10 +176,6 @@ pub(super) fn present_app_code<const MOTION: bool, const HTTP: bool>(
     let code_http = HTTP && app.app_code.as_ref().is_some_and(|code| code.http);
     #[cfg(all(feature = "script-actor", feature = "app-code-direct"))]
     let client = client(&mut app)?;
-    #[cfg(all(feature = "script-actor", not(feature = "app-code-direct")))]
-    if !app.data_actor.is_empty() {
-        return Err("This Linux document presenter cannot keep the client of `dataActor` beside compiled code. Build it with the Cargo feature `app-code-direct`.".into());
-    }
     #[cfg_attr(not(feature = "app-code-direct"), allow(unused_variables))]
     let Some(api::Payload::Documents(binding, module)) = app.payload.take() else {
         return Err("Missing document binding".into());

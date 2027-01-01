@@ -63,8 +63,12 @@ struct Content {
     facts: DeliveryFacts,
 }
 
+/// A release, and its package as read before the launch.
+type Selected = (ActiveRelease, Content);
+
 fn decode(bytes: &[u8], presenter: api::Provider, id: &str) -> Result<Content, String> {
     let (app, plan) = package::decode(bytes, presenter, id)?;
+    app.check_client(cfg!(feature = "script-actor"))?;
     if api::sounds::used(&plan) {
         return Err(api::sounds::UPDATES.into());
     }
@@ -311,17 +315,25 @@ impl Installation {
         &self,
         generation: &exact_delivery::Generation,
     ) -> Result<exact_plan::Plan, String> {
-        let mut bytes = Vec::new();
-        generation
-            .open_asset(ASSET)
-            .map_err(detail)?
-            .read_to_end(&mut bytes)
-            .map_err(detail)?;
+        let bytes = read_package(generation)?;
         #[cfg(all(feature = "vulkan-canvas", feature = "signed-network"))]
         if self.presenter == api::Provider::DrawingActivities {
             return Ok(self.drawing(&bytes)?.session.plan);
         }
         Ok(self.content(&bytes)?.plan)
+    }
+
+    /// The update that the next launch selects. Reading it takes no boot.
+    #[cfg(feature = "tray")]
+    fn selected(&self) -> Result<Option<Selected>, String> {
+        let mut store = self.store()?;
+        let release = store.selection().map_err(detail)?.release;
+        if release == ActiveRelease::Embedded {
+            return Ok(None);
+        }
+        let generation = store.open_generation(release).map_err(detail)?;
+        let content = self.content(&read_package(&generation)?)?;
+        Ok(Some((release, content)))
     }
 
     fn launch(&self) -> Result<HostSession, String> {
@@ -354,14 +366,17 @@ impl Installation {
         if package::live_target(&self.config.envelope.target) {
             live::verify(session)?;
         }
-        let mut content = self.mounted(
-            &session.open_asset(ASSET).map_err(detail)?,
-            session.active_release(),
-        )?;
-        content.facts.refused = refused::facts(session);
-        Ok(content)
+        let content = self.content(&session.open_asset(ASSET).map_err(detail)?)?;
+        Ok(self.launched(content, session))
     }
 
+    fn launched(&self, mut content: Content, session: &HostSession) -> Content {
+        content.facts = self.release_facts(session.active_release());
+        content.facts.refused = refused::facts(session);
+        content
+    }
+
+    #[cfg(feature = "signed-live")]
     fn mounted(&self, bytes: &[u8], release: ActiveRelease) -> Result<Content, String> {
         let mut content = self.content(bytes)?;
         content.facts = self.release_facts(release);
@@ -377,6 +392,13 @@ impl Installation {
         }
         facts
     }
+}
+
+fn read_package(generation: &exact_delivery::Generation) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    let mut asset = generation.open_asset(ASSET).map_err(detail)?;
+    asset.read_to_end(&mut bytes).map_err(detail)?;
+    Ok(bytes)
 }
 
 fn read_embedded(config: &HostConfig) -> Result<Vec<u8>, String> {

@@ -552,6 +552,8 @@ To ship changes to such an app, turn on [signed updates](platforms/linux.md#sign
 cargo install --locked --profile linux --path host/linux --bin exact-linux-updates --features signed-live,signed-network,orientation,script-actor,transfers
 ```
 
+Add the features of the other window parts that the app uses: `tray` for a status item, `popover-commands` for popovers that an action opens or closes, `custom-sidebar` for a sidebar of your own, and `reader` for an `iframe`. `exact build` names a part that the presenter lacks.
+
 - Each window has its own client. A reset, a reload in `exact dev linux` or closing the window ends it. Requests still out are cancelled, sockets close with code 1000, and late replies are dropped.
 - Each `new WebSocket` follows the [address rules of requests](#what-a-function-can-use), with `net.websocket` grants. A granted name that leads to a private address also needs a grant for that address or `net.websocket local-network`. Use `wss://`. Only `exact dev linux` opens `ws://`, and only at a granted `127.0.0.1` or `[::1]`. The `message` of the `error` event names what to change.
 - The release package names `libsecret-1-0` as a dependency. On a desktop without a running keyring, `read`, `write` and `remove` fail with the code `SecretUnavailable`. The rest of the client works.

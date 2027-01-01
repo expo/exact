@@ -251,4 +251,4 @@ pub(in crate::desktop) fn connect(app: &mut api::App) -> Option<Connect> {
 
 #[cfg(test)]
 #[path = "actor_tests.rs"]
-mod tests;
+pub(in crate::desktop) mod tests;

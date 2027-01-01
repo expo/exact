@@ -105,6 +105,17 @@ pub const CLIENT: &str = "+client";
 
 pub const CLIENT_REPAIR: &str = "This presenter was built without the client of `dataActor`. Install it again with the `script-actor` Cargo feature.";
 
+impl App {
+    /// An error if `dataActor` needs a client and the presenter has none `_linked`.
+    pub fn check_client(&self, _linked: bool) -> Result<(), String> {
+        #[cfg(feature = "data-actor")]
+        if !_linked && !self.data_actor.is_empty() {
+            return Err(CLIENT_REPAIR.into());
+        }
+        Ok(())
+    }
+}
+
 /// Ends the protocol of a presenter that drags beside live queries or the client of `dataActor`.
 pub const TRANSFERS: &str = "+transfers";
 

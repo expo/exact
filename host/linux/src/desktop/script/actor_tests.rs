@@ -150,6 +150,7 @@ async fn sessions() {
 const LOST: &str = "The server missed the end of a socket";
 
 #[test]
+#[cfg(feature = "transfers")]
 #[ignore = "requires Xvfb with xdotool and no window manager"]
 fn a_client_signs_in_and_out_beside_drag_and_drop() {
     let name = "script::actor::tests::a_client_signs_in_and_out_beside_drag_and_drop";
@@ -166,7 +167,7 @@ fn a_client_signs_in_and_out_beside_drag_and_drop() {
 
 /// The installed release says "Log in", and the update that the next launch opens "Sign in".
 #[test]
-#[cfg(feature = "signed-updates")]
+#[cfg(all(feature = "signed-updates", feature = "transfers"))]
 #[ignore = "requires Xvfb with xdotool and no window manager"]
 fn a_client_signs_in_and_out_in_a_signed_update() {
     use updates::tests::{app, renew};
@@ -356,25 +357,36 @@ fn again(name: &str, folder: &std::path::Path) -> std::process::Command {
     command
 }
 
-/// Install an app with the button "Log in", and its update for the next launch with "Sign in".
-/// The folder is there as long as the first value.
+/// Install the release of `installed`, and the update of `next` for the next launch. The folder is
+/// there as long as the first value.
 #[cfg(all(feature = "signed-updates", feature = "tray"))]
-fn updated(source: &str) -> Result<(impl Sized, PathBuf, updates::Installation), String> {
+fn updated(
+    installed: &str,
+    next: &str,
+) -> Result<(impl Sized, PathBuf, updates::Installation), String> {
     use updates::tests::{app, keep, renew};
-    let release = |source: &str| {
-        let (app, plan) = described("test.app", "Basket", source, "wss://127.0.0.1:9", false);
-        api::encode_update(&app, &plan)
-    };
-    let installed = release(&source.replace("Sign in", "Log in"))?;
-    let (files, install) = app(api::Provider::ScriptActor, installed);
-    renew(&files, &install, &release(source)?);
+    let (files, install) = app(api::Provider::ScriptActor, released(installed)?);
+    renew(&files, &install, &released(next)?);
     let folder = keep(&files);
     Ok((files, folder, install))
 }
 
+/// A release for updates, whose client has no server.
+#[cfg(all(feature = "signed-updates", feature = "tray"))]
+pub(in crate::desktop) fn released(source: &str) -> Result<Vec<u8>, String> {
+    let (app, plan) = described("test.app", "Basket", source, "wss://127.0.0.1:9", false);
+    api::encode_update(&app, &plan)
+}
+
+/// `source` as the installed release, which says "Log in".
+#[cfg(all(feature = "signed-updates", feature = "tray"))]
+fn older(source: &str) -> String {
+    source.replace("Sign in", "Log in")
+}
+
 /// `DRAGS` with a status item.
 #[cfg(all(feature = "signed-updates", feature = "tray"))]
-fn with_status_item() -> String {
+pub(in crate::desktop) fn with_status_item() -> String {
     DRAGS.replace("press=rest", "press=rest -exact-menu=\"status\"")
 }
 
@@ -397,41 +409,107 @@ fn gives_way_to_a_start(name: &str, folder: &std::path::Path) {
     assert!(ended.success());
 }
 
-#[test]
+/// Hide the window, and launch the app that is installed in `folder` again.
 #[cfg(all(feature = "signed-updates", feature = "tray"))]
-#[ignore = "requires Xvfb with xdotool, no window manager and a session bus"]
-fn a_second_launch_shows_the_window_of_an_update() {
-    use updates::tests::reopened;
-    if let Some(folder) = std::env::var_os(AGAIN) {
-        return reopened(folder.as_ref()).run().unwrap();
+async fn shows_again(hand: &Hand, name: &str, folder: &std::path::Path) {
+    hand.0.set_visible(false);
+    let mut next = again(name, folder).spawn().unwrap();
+    let mut ended = None;
+    for _ in 0..500 {
+        ended = next.try_wait().unwrap();
+        if ended.is_some() {
+            break;
+        }
+        glib::timeout_future(std::time::Duration::from_millis(20)).await;
     }
-    let name = "script::actor::tests::a_second_launch_shows_the_window_of_an_update";
+    let _ = next.kill();
+    assert!(ended.expect("the next launch goes on").success());
+    hand.eventually(|window| window.is_visible()).await;
+}
+
+/// Launch the update of `next` three times. The second launch comes before the first has a window.
+#[cfg(all(feature = "signed-updates", feature = "tray"))]
+fn launched_again(name: &'static str, installed: &str, next: &str) {
+    if let Some(folder) = std::env::var_os(AGAIN) {
+        return updates::tests::reopened(folder.as_ref()).run().unwrap();
+    }
     let folder = Rc::new(RefCell::new(PathBuf::new()));
-    let installed = folder.clone();
+    let path = folder.clone();
     let hand = async move {
         let hand = Hand::opened("Sign in").await;
-        hand.0.set_visible(false);
-        let mut third = again(name, &installed.borrow()).spawn().unwrap();
-        let mut ended = None;
-        for _ in 0..500 {
-            ended = third.try_wait().unwrap();
-            if ended.is_some() {
-                break;
-            }
-            glib::timeout_future(std::time::Duration::from_millis(20)).await;
-        }
-        let _ = third.kill();
-        assert!(ended.expect("the third launch goes on").success());
-        hand.eventually(|window| window.is_visible()).await;
+        let path = path.borrow().clone();
+        shows_again(&hand, name, &path).await;
         hand.0.close();
     };
     alone(name, hand, |_| {
-        let (_files, path, install) = updated(&with_status_item())?;
+        let (_files, path, install) = updated(installed, next)?;
         folder.replace(path.clone());
         glib::idle_add_local_full(glib::Priority::HIGH, move || {
             gives_way_to_a_start(name, &path);
             glib::ControlFlow::Break
         });
+        install.run()
+    });
+}
+
+#[test]
+#[cfg(all(feature = "signed-updates", feature = "tray"))]
+#[ignore = "requires Xvfb with xdotool, no window manager and a session bus"]
+fn a_second_launch_shows_the_window_of_an_update() {
+    let name = "script::actor::tests::a_second_launch_shows_the_window_of_an_update";
+    launched_again(name, &older(&with_status_item()), &with_status_item());
+}
+
+#[test]
+#[cfg(all(feature = "signed-updates", feature = "tray"))]
+#[ignore = "requires Xvfb with xdotool, no window manager and a session bus"]
+fn a_second_launch_shows_the_window_of_an_update_that_adds_the_status_item() {
+    let name = "script::actor::tests::a_second_launch_shows_the_window_of_an_update_that_adds_the_status_item";
+    launched_again(name, &older(DRAGS), &with_status_item());
+}
+
+/// The update arrives while the installed release runs, and has no status item.
+#[test]
+#[cfg(all(feature = "signed-updates", feature = "tray"))]
+#[ignore = "requires Xvfb with xdotool, no window manager and a session bus"]
+fn a_second_launch_shows_the_installed_release_whose_update_has_no_status_item() {
+    use updates::tests::{app, keep, renew, reopened};
+    if let Some(folder) = std::env::var_os(AGAIN) {
+        return reopened(folder.as_ref()).run().unwrap();
+    }
+    let name = "script::actor::tests::a_second_launch_shows_the_installed_release_whose_update_has_no_status_item";
+    let files = Rc::new(RefCell::new(None));
+    let kept = files.clone();
+    let hand = async move {
+        let hand = Hand::opened("Log in").await;
+        let files = kept.take().unwrap();
+        let folder = keep(&files);
+        renew(&files, &reopened(&folder), &released(DRAGS).unwrap());
+        shows_again(&hand, name, &folder).await;
+        hand.0.close();
+    };
+    alone(name, hand, |_| {
+        let installed = released(&older(&with_status_item()))?;
+        let (folder, install) = app(api::Provider::ScriptActor, installed);
+        files.replace(Some(folder));
+        install.run()
+    });
+}
+
+/// The installed app took the name, because its own release has a status item.
+#[test]
+#[cfg(all(feature = "signed-updates", feature = "tray"))]
+#[ignore = "requires Xvfb with xdotool, no window manager and a session bus"]
+fn an_update_without_a_status_item_gives_the_name_back() {
+    let name = "script::actor::tests::an_update_without_a_status_item_gives_the_name_back";
+    let hand = async {
+        let hand = Hand::opened("Sign in").await;
+        let next = tray::Launches::first(&LaunchUrl::default()).unwrap();
+        assert!(next.unwrap().is_some());
+        hand.0.close();
+    };
+    alone(name, hand, |_| {
+        let (_files, _, install) = updated(&older(&with_status_item()), DRAGS)?;
         install.run()
     });
 }
@@ -446,8 +524,8 @@ fn only_an_app_with_a_status_item_connects_to_the_session_bus() {
         return;
     }
     let name = "script::actor::tests::only_an_app_with_a_status_item_connects_to_the_session_bus";
-    let connections = |source: &str| {
-        let (_files, folder, _) = updated(source).unwrap();
+    let connections = |installed: &str, next: &str| {
+        let (_files, folder, _) = updated(&older(installed), next).unwrap();
         let socket = folder.join("bus");
         let bus = std::os::unix::net::UnixListener::bind(&socket).unwrap();
         bus.set_nonblocking(true).unwrap();
@@ -471,8 +549,10 @@ fn only_an_app_with_a_status_item_connects_to_the_session_bus() {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
     };
-    assert_eq!(connections(DRAGS), 0);
-    assert_eq!(connections(&with_status_item()), 1);
+    let item = with_status_item();
+    assert_eq!(connections(DRAGS, DRAGS), 0);
+    assert_eq!(connections(&item, &item), 1);
+    assert_eq!(connections(DRAGS, &item), 1);
 }
 
 const WATCHER: &str = r#"use exact_app::{life, sleep, Error};

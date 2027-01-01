@@ -83,10 +83,7 @@ impl LaunchUrl {
         _dev: bool,
     ) -> Result<Option<Self>, String> {
         #[cfg(feature = "tray")]
-        if _dev || !api::status_item(_plan) {
-            // An update can leave out the item of the installed app.
-            drop(self.launches());
-        } else if !self.claim()? {
+        if !_dev && api::status_item(_plan) && !self.claim()? {
             return Ok(None);
         }
         Ok(Some(self))
