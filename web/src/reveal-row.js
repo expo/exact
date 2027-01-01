@@ -24,16 +24,24 @@ function seek([id,item,block,inline,behavior,,offset],key){
     /*}else{*//*}across*/windowBand(node,state);
     const {port,rail,offsetAt}=state;
     // An offset counts from the row itself. Any other reveal keeps the scroll padding clear.
-    const edges=at=>{
+    /*results{*/// A large scroll margin can leave the item outside the band even on arrival.
+    let before=0,after=0;
+    /*}else{*//*}results*/const edges=at=>{
       if(offset!=null)return [offsetAt(at),offsetAt(at+1)-port.clientHeight];
       const outer=getComputedStyle(port),row=state.slots.get(at)?.firstElementChild;
       const px=value=>parseFloat(value)||0;
       let start=offsetAt(at),end=offsetAt(at+1);
       if(row){
         const box=row.getBoundingClientRect(),top=rail.getBoundingClientRect().top,own=getComputedStyle(row);
-        start=box.top-top-px(own.scrollMarginTop);
-        end=box.bottom-top+px(own.scrollMarginBottom);
-      }
+        const first=box.top-top-px(own.scrollMarginTop),last=box.bottom-top+px(own.scrollMarginBottom);
+        /*results{*/before=first-start;
+        after=last-end;/*}else{*//*}results*/
+        start=first;
+        end=last;
+      }/*results{*/else{
+        start+=before;
+        end+=after;
+      }/*}else{*//*}results*/
       return [start-px(outer.scrollPaddingTop),end+px(outer.scrollPaddingBottom)-port.clientHeight];
     };
 /*across{*/    const built=()=>state.across&&state.slots.get(state.keys.get(goal))?.firstElementChild;
@@ -137,7 +145,6 @@ function seek([id,item,block,inline,behavior,,offset],key){
       /*holds-end{*/if(state.hold)windowReveal(state,top);/*}else{*//*}holds-end*/
       windowBand(node,state);
     }
-    /*across{*/if(!state.across)/*}else{*//*}across*/state.goal=undefined;
     place();
     // Measure the rows that the jump mounts now, so that the next focus command finds the row in its
     // place. Rows shorter than their estimate make room for more, and each pass measures those.
@@ -154,8 +161,8 @@ function seek([id,item,block,inline,behavior,,offset],key){
       const x=port.scrollLeft;
       built()?.scrollIntoView(asked);
       if(offset)port.scrollTo({left:x,behavior:'instant'});
-      state.goal=undefined;
-      windowBand(node,state);
     }/*}else{*//*}across*/
+    state.goal=undefined;
+    windowBand(node,state);
   });
 }

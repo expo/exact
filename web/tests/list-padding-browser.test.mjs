@@ -60,6 +60,42 @@ const checkRow = async (page, id, top) => {
   expect(actual, id).toBe(top);
 };
 
+published('an instant jump measures taller rows before aligning the bottom margin', 'measured-end',
+  `component App:
+  action jump:
+    scrollIntoView("rows", 700, block="end", behavior="instant")
+  view:
+    column width=300:
+      list id="rows" testId="rows" virtualized=true listStyle="none" height=200 estimated-item-height=20:
+        for i in range(1000) key=i:
+          view testId=\`row-\${i}\` height=80 margin-bottom=6 scroll-margin-bottom=9
+      button "Jump" press=jump
+`, '/', async page => {
+    await page.getByRole('button', {name: 'Jump'}).click();
+    await checkRow(page, 'row-700', 111);
+  });
+
+published('a smooth jump can arrive with the row beyond the mounted band', 'fixed-result',
+  `component App:
+  state result = "waiting"
+  action done(status: string):
+    result = status
+  action jump:
+    scrollIntoView("rows", 700, block="start", behavior="smooth", then=done)
+  view:
+    column width=300:
+      list id="rows" testId="rows" virtualized=true listStyle="none" height=200 estimated-item-height=40:
+        for i in range(1000) key=i:
+          view testId=\`row-\${i}\` height=40 scroll-margin-top=1000
+      button "Jump" press=jump
+      text result testId="result"
+`, '/', async page => {
+    await page.getByRole('button', {name: 'Jump'}).click();
+    await page.waitForFunction(() => document.querySelector('[data-testid=result]').textContent !== 'waiting');
+    expect(await page.getByTestId('rows').evaluate(list => list.scrollTop)).toBe(27000);
+    expect(await page.getByTestId('result').textContent()).toBe('arrived');
+  });
+
 published('a smooth reveal keeps a distant measured row mounted', 'measured-goal',
   `component App:
   action jump:
