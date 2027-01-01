@@ -458,6 +458,16 @@ fn check_envelope(manifest: &BundleManifest, envelope: &BinaryEnvelope) -> Resul
     if envelope.linked_capabilities.contains(MAC_ORIGIN) {
         check_mac_files(&envelope.linked_capabilities, manifest).map_err(Error::Envelope)?;
     }
+    // A signer built without these checks must not pass an update that they would refuse.
+    #[cfg(all(
+        not(feature = "mac-collection"),
+        any(target_os = "macos", target_os = "linux", windows)
+    ))]
+    if envelope.linked_capabilities.contains(MAC_ORIGIN) {
+        return Err(Error::Envelope(
+            "build with the mac-collection feature to check a Mac collection".into(),
+        ));
+    }
     let files = feature_host(envelope).map_or(&IOS_FILES[..], |host| host.files);
     let lacks = |file: &&HostFile| {
         let kept = file.kept && envelope.linked_capabilities.contains(file.feature);

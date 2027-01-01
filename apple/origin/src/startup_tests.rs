@@ -1078,6 +1078,25 @@ fn a_mac_update_must_open_the_installed_collection_before_it_can_run() {
         assert!(reason.contains(missing), "{reason}");
     }
     assert!(check(&update.plan.plan().encode()).is_err());
+    // The installed app links the clipboard writer only if its own plan copies.
+    let copies = |source: &str| {
+        source
+            .replace(
+                "  view:",
+                "  action copy:\n    copyText(\"Copied\")\n  view:",
+            )
+            .replace(
+                "      button",
+                "      button \"Copy\" press=copy\n      button",
+            )
+    };
+    let copying = clock_fixture(&copies(&source));
+    assert!(check(&copying.envelope).is_err());
+    let next = clock_fixture(&copies(&source.replace("Sample", "New sample")));
+    let mut links = OriginRegistry::core();
+    links.select_lists();
+    let product = Product::for_plan(&copying.plan, links);
+    accepts_update(product, &copying.envelope, &next.envelope).unwrap();
     let changed = clock_fixture(&source.replace("updatedAt", "createdAt"));
     assert!(check(&changed.envelope).unwrap_err().contains("layout"));
     let reordered = clock_fixture(CLOCK_FIXTURE);

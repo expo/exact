@@ -700,9 +700,9 @@ unsafe fn check_stage_asset(
                     return Ok(());
                 }
                 store.reject_staged(id)?;
-                Err(exact_delivery::Error::Envelope(
-                    "the installed app cannot open the update plan".into(),
-                ))
+                Err(exact_delivery::Error::Envelope(format!(
+                    "the installed app cannot open {name} of the update"
+                )))
             });
             #[cfg(feature = "refusals")]
             if let Err(error) = &result {

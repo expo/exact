@@ -524,6 +524,12 @@ fn restart(expected: &str) {
             .env("HOME", dir)
             .env("CFFIXED_USER_HOME", dir)
             .arg("--exact-background")
+            .args(
+                rooms
+                    .then(|| ["--exact-origin-dir".into(), dir.join("store")])
+                    .into_iter()
+                    .flatten(),
+            )
             .spawn()
             .unwrap(),
     );

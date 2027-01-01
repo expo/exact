@@ -647,7 +647,7 @@ public func exactSwiftVerifyDelivery(
     _ = try check.fetchAndApplyUpdateSync(from: refusedURL, nowUnixSeconds: nowSec + 10)
     return -68
   } catch {
-    guard error.localizedDescription.contains("cannot open the update plan") else { return -71 }
+    guard error.localizedDescription.contains("cannot open hello.plan of") else { return -71 }
   }
   #if EXACT_UPDATE_REFUSALS
     guard check.refusal() == ("incompatible", 10) else { return -76 }
@@ -658,7 +658,7 @@ public func exactSwiftVerifyDelivery(
     try check.applyUpdate(bundleJSON: updates[7], nowUnixSeconds: nowSec + 10)
     return -69
   } catch {
-    guard error.localizedDescription.contains("cannot open the update plan") else { return -72 }
+    guard error.localizedDescription.contains("cannot open hello.plan of") else { return -72 }
   }
   #if EXACT_UPDATE_REFUSALS
     guard check.refusal() == ("incompatible", 11) else { return -73 }

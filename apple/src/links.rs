@@ -12,7 +12,8 @@ pub fn check_mac_origin_update(
 ) -> Result<(), String> {
     use exact_core_plan::{kinds, AdmissionHost, StyleColumn};
     let required = |plan: &exact_plan::Plan| {
-        let links = exact_core_link::development(plan, StyleColumn::Web, false);
+        let links = exact_core_link::development(plan, StyleColumn::Web, false)
+            .with_clipboard_writer(exact_core_plan::clipboard_writer_required(plan));
         let report = links.admit_update::<true, { u32::MAX }>(AdmissionHost::AppKit, plan)?;
         Ok::<_, String>(kinds(plan, &report.used))
     };

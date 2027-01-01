@@ -476,3 +476,28 @@ fn ordinary_hosts_skip_mac_collection_checks() {
     let caps = linked(host, &["collection#rooms"]).collect();
     assert!(missing_capabilities(&Default::default(), &caps).is_ok());
 }
+
+#[cfg(all(
+    not(feature = "mac-collection"),
+    any(target_os = "macos", target_os = "linux", windows)
+))]
+#[test]
+fn a_signer_without_the_collection_checks_refuses_a_mac_collection() {
+    let mut fixture = Fixture::new();
+    let host = &FEATURE_HOSTS[0];
+    fixture.envelope.target = host.target.into();
+    fixture
+        .envelope
+        .linked_capabilities
+        .extend(linked(host, &["origin"]));
+    let files = [("origin.plan", PLAN), (VECTORS, b"drawings")];
+    let mut release = fixture.manifest(&files);
+    release
+        .linked_capabilities
+        .extend(host.plan_files(&release.assets));
+    let error = fixture
+        .open()
+        .stage_update(fixture.signed(2, &release).input(), SCHEMA)
+        .unwrap_err();
+    assert!(error.to_string().contains("mac-collection"), "{error}");
+}
