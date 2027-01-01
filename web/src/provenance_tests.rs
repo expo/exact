@@ -770,6 +770,73 @@ mod scoped_workspace {
     }
 
     #[test]
+    fn workspace_alias_is_local_to_each_member() {
+        let (dir, request) = generated("packages/ui/.generated", "@ui/generated/word");
+        let icons = dir.path().join("packages/icons");
+        fs::create_dir_all(icons.join("node_modules/@ui")).unwrap();
+        fs::create_dir(icons.join(".generated")).unwrap();
+        fs::write(icons.join("package.json"), r#"{"name":"@me/icons"}"#).unwrap();
+        fs::write(
+            icons.join(".generated/package.json"),
+            r#"{"name":"@ui/generated"}"#,
+        )
+        .unwrap();
+        fs::write(
+            icons.join(".generated/icon.contract"),
+            "component Icon:\n  view:\n    text \"Icon\"\n",
+        )
+        .unwrap();
+        link_dir(
+            &icons.join(".generated"),
+            &icons.join("node_modules/@ui/generated"),
+        );
+        fs::write(icons.join("index.contract"), "use Icon from \"@ui/generated/icon.contract\"\ncomponent Badge:\n  view:\n    Icon()\n").unwrap();
+        link_dir(&icons, &request.app.join("node_modules/@me/icons"));
+        fs::write(
+            request.app.join("package.json"),
+            r#"{"dependencies":{"@me/ui":"workspace:*","@me/icons":"workspace:*"}}"#,
+        )
+        .unwrap();
+        fs::write(request.app.join("app.contract"), "use Label from \"@me/ui/src/label.contract\"\nuse Badge from \"@me/icons/index.contract\"\ncomponent App:\n  view:\n    column:\n      Label()\n      Badge()\n").unwrap();
+        let (record, _) = recorded(&request);
+        let keys = record["input_digests"].as_object().unwrap();
+        assert!(keys.contains_key("node_modules/@me/ui/.generated/word.contract"));
+        assert!(keys.contains_key("node_modules/@me/icons/.generated/icon.contract"));
+    }
+
+    #[test]
+    fn workspace_alias_linked_scope() {
+        let (dir, request) = generated("packages/ui/.generated", "@ui/generated/word");
+        let ui = dir.path().join("packages/ui");
+        let scope = ui.join("node_modules/@ui");
+        fs::rename(&scope, ui.join(".scope")).unwrap();
+        link_dir(&ui.join(".scope"), &scope);
+        let (record, _) = recorded(&request);
+        assert!(
+            record["input_digests"]["node_modules/@me/ui/.generated/word.contract"].is_string()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn workspace_alias_vendored() {
+        let (dir, request) = generated("packages/ui/.generated", "@ui/generated/word");
+        let ui = dir.path().join("packages/ui");
+        let alias = ui.join("node_modules/@ui/generated");
+        fs::remove_file(&alias).unwrap();
+        fs::rename(ui.join(".generated"), alias).unwrap();
+        recorded(&request);
+    }
+
+    #[test]
+    fn workspace_alias_uses_the_filesystem_case_of_the_member() {
+        let (dir, request) = generated("packages/UI/.generated", "@ui/generated/word");
+        let same_member = dir.path().join("packages/ui/.generated").is_dir();
+        let result = build(&request);
+        assert_eq!(result.exit_code == 0, same_member, "{:?}", result.findings);
+    }
+
+    #[test]
     fn workspace_alias_development_ranges() {
         let (dir, mut request) = generated("packages/ui/.generated", "@ui/generated/word");
         let ui = dir.path().join("packages/ui");

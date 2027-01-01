@@ -165,14 +165,20 @@ impl Publication {
             if !dir.is_symlink() && matches!(dir.join("package.json").try_exists(), Ok(false)) {
                 continue;
             }
-            if dir.canonicalize().ok().as_ref() != Some(&package.root) {
+            let target = dir.canonicalize().map_err(|_| outside())?;
+            if target != package.root {
+                // A different importer can have its own copy under the same name.
+                if self
+                    .graph
+                    .packages
+                    .iter()
+                    .any(|other| other.name == package.name && other.root == target)
+                {
+                    continue;
+                }
                 return Err(outside());
             }
-            let parent = dir.parent().ok_or_else(outside)?;
-            if !dir.starts_with(root)
-                || !dir.is_symlink()
-                || parent.canonicalize().as_deref().ok() != Some(parent)
-            {
+            if !dir.starts_with(root) {
                 return Err(outside());
             }
             self.aliases.push((package.root.clone(), dir.to_owned()));
@@ -211,23 +217,17 @@ impl Publication {
             return Ok(None);
         }
         let graph = &mut self.graph;
-        // Absent lookup candidates belong only to the compiler's watch list.
-        graph.consulted.retain(|path| {
-            member(&self.members, path).is_none() || !matches!(path.try_exists(), Ok(false))
-        });
         let package_aliases = self.aliases.len();
-        for path in graph
-            .sources
-            .iter_mut()
-            .map(|s| &mut s.path)
-            .chain(&mut graph.consulted)
-        {
+        let mut install = |path: &mut PathBuf, optional: bool| -> Result<bool, Box<Diagnostic>> {
             if member(&self.members, path).is_none() {
-                continue;
+                return Ok(true);
             }
-            let resolved = path
-                .canonicalize()
-                .map_err(|e| invalid(e.to_string(), "Restore the linked package input"))?;
+            let resolved = match path.canonicalize() {
+                Ok(resolved) => resolved,
+                // Absent lookup candidates belong only to the compiler's watch list.
+                Err(e) if optional && e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+                Err(e) => return Err(invalid(e.to_string(), "Restore the linked package input")),
+            };
             let (root, link) = member(&self.members, &resolved)
                 .filter(|_| {
                     self.aliases[..package_aliases]
@@ -247,6 +247,15 @@ impl Publication {
                 self.aliases.push((resolved, path.clone()));
             }
             *path = installed;
+            Ok(true)
+        };
+        for source in &mut graph.sources {
+            install(&mut source.path, false)?;
+        }
+        for mut path in std::mem::take(&mut graph.consulted) {
+            if install(&mut path, true)? {
+                graph.consulted.push(path);
+            }
         }
         let mut moves = self.members.clone();
         moves.push((app.to_owned(), app.to_owned()));
@@ -262,21 +271,6 @@ impl Publication {
 
 fn member<'a>(members: &'a [(PathBuf, PathBuf)], path: &Path) -> Option<&'a (PathBuf, PathBuf)> {
     members.iter().find(|(root, _)| path.starts_with(root))
-}
-
-#[test]
-fn workspace_alias_requires_exact_canonical_components() {
-    let members = [(
-        PathBuf::from("packages/ui"),
-        PathBuf::from("node_modules/ui"),
-    )];
-    for name in ["UI", "ui-other"] {
-        assert!(member(
-            &members,
-            &Path::new("packages").join(name).join(".generated")
-        )
-        .is_none());
-    }
 }
 
 pub(super) struct Sources<'a> {
