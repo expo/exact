@@ -885,17 +885,16 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     let ready =
       owner.viewIfLoaded?.window != nil && !owner.isBeingPresented && !owner.isBeingDismissed
       && owner.presentedViewController == nil && existing?.presentingViewController == nil
-    // Even without a UIKit transition, finish reporting the old mode before opening the new one.
-    if panel,
-      pendingPostedCloses.values.contains(where: { batch in
-        batch.contains {
-          $0.shown.target.node == id
-            && $0.shown.target.generation == presentedTarget.target.generation
-            && $0.popover == asSheet
-        }
-      })
-    {
-      return queueShow()
+    // Finish reporting the old mode even if UIKit can present the new one immediately.
+    if panel {
+      func sameMount(_ shown: NativeTarget) -> Bool {
+        shown.target.node == id && shown.target.generation == presentedTarget.target.generation
+      }
+      if pendingPostedCloses.values.contains(where: { batch in
+        batch.contains { $0.popover == asSheet && sameMount($0.shown) }
+      }) || (!asSheet && deferredRetirements.contains { sameMount($0.1) }) {
+        return queueShow()
+      }
     }
     let blockedByQueue = !fromQueue && !pendingShowOrder.isEmpty && pendingShowOrder.first != id
     guard !blockedByQueue, ready else {
@@ -999,7 +998,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       }
       dialogMenuChanged(self)
       reportStack()
-      reportPopover(self, presentedTarget, open: true)
+      if panel { reportPopover(self, presentedTarget, open: true) }
       if !fromQueue && !pendingShowOrder.isEmpty { retryPendingShows() }
     } else {
       cancelSheetLayout(host, controller)
@@ -1319,7 +1318,10 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     let cascaded = pendingCascaded == completed
     let pendingSeq = presented[id]?.seq ?? 0
     (pending, pendingCascaded) = (nil, nil)
-    defer { flushRetirements() }
+    defer {
+      flushRetirements()
+      if hasPendingShow { retryPendingShows() }
+    }
     guard host != nil else { return }
     if cascaded
       || controllers[id].map({ $0.presentingViewController == nil && !$0.isBeingDismissed }) == true

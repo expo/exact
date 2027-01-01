@@ -1209,7 +1209,9 @@ component App:
 
 Opening an open panel again or changing its size sends no event. On iOS a popover can appear as a sheet. Swiping it away still sends `open` to `closed`. Removing the panel from the page does not call its action. On iOS, a panel with `toggle` has no `role`, or one of `dialog`, `group`, `alert` and `status`. A native pull-down menu (`role="menu"`) sends none. On both iOS and Android, a native alert (`role="alertdialog"`) uses `close`.
 
-On iOS, Android and Windows, a `dialog` with `popover` also sends `toggle` when you open it with `showModal` and when the modal closes. Try both buttons. Each adds `open closed` to the log after you dismiss the panel. Only the modal runs `close`. Use Done for the modal and Hide for the popover.
+On iOS, Android and Windows, a `dialog` with `popover` sends `toggle` in both presentations. Open the modal with `showModal` or a button with `commandfor="info-popover" command="show-modal"`. On the web, browsers that support `toggle` on dialogs also report modal changes. On macOS, only the popover sends `toggle`.
+
+Try both buttons on a phone. Use Done for the modal and Hide for the popover. Each cycle adds `open closed` to the log. Only the modal runs `close`.
 
 ```contract
 component App:

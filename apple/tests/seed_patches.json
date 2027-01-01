@@ -1420,8 +1420,8 @@
       "file": "Dialogs.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "    defer { flushRetirements() }\n    guard host != nil else { return }\n    if cascaded\n",
-      "replace": "    defer { flushRetirements() }\n    guard let host else { return }\n    if cascaded\n"
+      "find": "    guard host != nil else { return }\n    if cascaded\n",
+      "replace": "    guard let host else { return }\n    if cascaded\n"
     },
     {
       "file": "Dialogs.swift",
