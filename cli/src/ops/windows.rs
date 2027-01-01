@@ -467,13 +467,37 @@ fn pack(
     let (bytes, app_code_build) = if let Some(deferred) = &package.app_code_encode {
         let (plan, art, _) = deferred.as_ref();
         let dll = dir.join(api::APP_CODE_FILE);
-        let read = stage::build_app_code(
+        let mut entries = std::collections::BTreeMap::new();
+        if package.testing
+            && plan
+                .app_sources()
+                .any(|row| plan.str(row.name) == "local/screen-capture.captureScreens")
+        {
+            let id = "local/screen-capture";
+            let schema = exact_module_schema::local::interface(root, id)?;
+            exact_module_schema::local::install::check_display_fixture(&schema)?;
+            let module = dir.join("modules/screen-capture");
+            let files = exact_module_schema::local::install::files("screen-capture")?;
+            for (name, text) in files {
+                let path = module.join(&name);
+                fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+                let contents = if name == "windows/capture.rs" {
+                    include_str!("windows/display_fixture.rs")
+                } else {
+                    &text
+                };
+                fs::write(path, contents).map_err(|e| e.to_string())?;
+            }
+            entries.insert(id.to_string(), module.join("windows/app.rs"));
+        }
+        let read = stage::build_with_entries(
             root,
             &root.join("target/exact-windows/app-code"),
             exact_library_build::Host::Windows,
             plan,
             release,
             &dll,
+            entries,
         )?;
         if release {
             image::check_file(&dll)?;

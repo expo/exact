@@ -500,6 +500,9 @@ pub(super) fn show_providers(
             crate::app_code::AppIdentity::new(&app.id, app.dev),
         )?
         .with_dev_nav(dev_nav);
+        if let Some(files) = &mut app.images.folder {
+            app_code.add_decoders(&mut files.decoders);
+        }
         #[cfg(all(feature = "script-actor", feature = "app-code-direct"))]
         if let Some(client) = client.take() {
             let keep = app_code.lending(client.keep());

@@ -174,7 +174,10 @@ impl Modules {
             check_account_providers(plan, map, app, manifest)?;
         }
         census.modules.copies = copy_text;
-        if plan.modules.is_empty()
+        let decoders = crate::image_decoder::compiled(app, plan, assets, resolve)
+            .map_err(input_error("Check decodeImage in the compiled provider"))?;
+        if decoders.is_empty()
+            && plan.modules.is_empty()
             && plan.views.is_empty()
             && plan.module_events.is_empty()
             && !plan
@@ -203,6 +206,11 @@ impl Modules {
         .map_err(|refused| refused.report(input_error(
             "Check the module declaration in app.json and its implementation in app.ts, modules/web or modules/packages",
         )))?;
+        if !decoders.is_empty() {
+            modules.workers.own = true;
+            modules.workers.verified = true;
+            modules.image_decoders.extend(decoders);
+        }
         modules.copies = copy_text;
         plan.facts.modules = modules.clone();
         census.modules = modules;

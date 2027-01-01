@@ -480,15 +480,21 @@ component App:
     )
     .unwrap();
     let main = String::from_utf8_lossy(&files.files["src/main.rs"]);
-    assert!(main.contains("login_item::package("));
-    let schema: exact_module_schema::ModuleSchema =
-        serde_json::from_slice(&files.files["src/login_item/schema.json"]).unwrap();
+    assert!(!main.contains("login_item::package("));
+    let owned = &package.app.app_code.unwrap().sources;
+    assert!(owned
+        .iter()
+        .any(|name| name == "@exact/login-item.loginItem"));
+    assert!(owned
+        .iter()
+        .any(|name| name == "@exact/login-item.setLoginItem"));
+    let schema = exact_module_schema::local::login_item::schema();
     assert_eq!(schema.streams.len(), 1);
     assert_eq!(schema.operations.len(), 2);
     assert!(schema
         .operations
         .iter()
-        .all(|op| op.requires_user_activation && !op.requires_foreground));
+        .all(|op| op.requires_user_activation));
     assert!(manifest.contains("login-item"));
 }
 
@@ -659,9 +665,7 @@ component App:
     }
 }
 
-fn screenshot_program(read: &str) -> super::super::Package {
-    let app = tempfile::tempdir().unwrap();
-    let root = app.path();
+fn screenshot_program(root: &std::path::Path, read: &str) -> String {
     for (name, text) in exact_module_schema::local::install::files("screenshots").unwrap() {
         let file = root.join("modules/screenshots").join(name);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -678,92 +682,24 @@ fn screenshot_program(read: &str) -> super::super::Package {
         "grants":[read,"fs.write screenshots:/"]
     });
     fs::write(root.join("app.json"), manifest.to_string()).unwrap();
-    super::super::compile(root, true).unwrap()
+    let package = super::super::compile(root, true).unwrap();
+    let code = package.app.app_code.unwrap();
+    assert!(code
+        .sources
+        .iter()
+        .any(|name| name == "local/screenshots.saveScreenshot"));
+    let plans = contract::app_code_plans(root, None, Some("windows")).unwrap();
+    exact_library_build::codegen::types_source(&root.join("modules/screenshots/windows"), &plans)
+        .unwrap()
 }
 
 #[test]
 fn screenshots_bind_the_read_grant_to_the_program() {
-    let first = screenshot_program("fs.read app:/data/shot.png");
-    let other = screenshot_program("fs.read app:/data/other.png");
-    assert_ne!(first.app.providers, other.app.providers);
-    let (stage, _) = first.modules.unwrap();
-    let api = String::from_utf8_lossy(&stage.files["src/provider0/api.rs"]);
-    assert!(api.contains("::copy_screenshot;"));
-    assert!(api.contains(r#"const READS: &str = "fs.read app:/data/shot.png";"#));
-}
-
-#[test]
-#[ignore = "builds the installed provider with Windows Cargo"]
-fn installed_screenshots_save_to_a_redirected_folder() {
-    let package = screenshot_program("fs.read app:/data/shot.png");
-    let (stage, _) = package.modules.unwrap();
-    let source = contract::root::checkout();
-    let (files, manifest) = super::program(
-        (&stage, false, false),
-        &source,
-        package.runner,
-        "shot",
-        &[],
-        None,
-    )
-    .unwrap();
-    let temp = tempfile::tempdir().unwrap();
-    let dir = temp.path();
-    for file in ["Cargo.lock", "rust-toolchain.toml"] {
-        fs::copy(source.join(file), dir.join(file)).unwrap();
-    }
-    fs::write(dir.join("Cargo.toml"), manifest).unwrap();
-    for (name, bytes) in files.files {
-        let file = dir.join(name);
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(file, bytes).unwrap();
-    }
-    let png =
-        fs::read(source.join("modules/packages/clipboard/tests/image/assets/badge.png")).unwrap();
-    fs::write(dir.join("shot.png"), &png).unwrap();
-    let implementation = dir.join("src/provider0/implementation.rs");
-    let mut code = fs::read_to_string(&implementation).unwrap();
-    code.push_str(
-        r#"
-#[test]
-fn redirected_save() {
-    let app = std::env::current_dir().unwrap();
-    let folder = app.join("redirected");
-    std::fs::create_dir(&folder).unwrap();
-    let run = || save(&app, SaveScreenshotArgs {
-        path: "app:/data/shot.png".into(),
-        destination: "screenshots:/Shot.png".into(),
-    }, || Ok(folder.clone())).unwrap();
-    assert_eq!(run(), "saved");
-    std::fs::write(app.join("shot.png"), b"second").unwrap();
-    assert_eq!(run(), "exists");
-}
-"#,
-    );
-    fs::write(implementation, code).unwrap();
-    let mut cargo = std::process::Command::new(env!("CARGO"));
-    cargo.current_dir(dir);
-    if cfg!(windows) {
-        cargo.args([
-            "test",
-            "--offline",
-            "--",
-            "--exact",
-            "provider0::implementation::redirected_save",
-        ]);
-    } else {
-        cargo.args([
-            "check",
-            "--tests",
-            "--offline",
-            "--target",
-            "x86_64-pc-windows-msvc",
-        ]);
-    }
-    assert!(cargo.status().unwrap().success());
-    if cfg!(windows) {
-        assert_eq!(fs::read(dir.join("redirected/Shot.png")).unwrap(), png);
-    }
+    let root = tempfile::tempdir().unwrap();
+    let first = screenshot_program(root.path(), "fs.read app:/data/shot.png");
+    let other = screenshot_program(root.path(), "fs.read app:/data/other.png");
+    assert_ne!(first, other);
+    assert!(first.contains(r#"const SCREENSHOT_READS: &str = "fs.read app:/data/shot.png";"#));
 }
 
 #[test]

@@ -72,6 +72,18 @@ pub(super) fn build_app_code(
     release: bool,
     out_lib: &Path,
 ) -> Result<BTreeSet<PathBuf>, String> {
+    build_with_entries(root, work, host, plan, release, out_lib, Default::default())
+}
+
+pub(super) fn build_with_entries(
+    root: &Path,
+    work: &Path,
+    host: exact_library_build::Host,
+    plan: &exact_plan::Plan,
+    release: bool,
+    out_lib: &Path,
+    entries: std::collections::BTreeMap<String, PathBuf>,
+) -> Result<BTreeSet<PathBuf>, String> {
     let manifest = match std::fs::read(root.join("app.json")) {
         Ok(raw) => serde_json::from_slice::<serde_json::Value>(&raw)
             .map_err(|e| format!("app.json: {e}"))?,
@@ -81,7 +93,9 @@ pub(super) fn build_app_code(
     let host_name = (host != exact_library_build::Host::Hostless).then_some(host.id());
     let langs = exact_library_build::detect_all_for(root, host)?;
     let plans = if langs.iter().any(|(l, _)| l.needs_plans()) {
-        Some(contract::app_code_plans(root, Some(plan), host_name)?)
+        let mut plans = contract::app_code_plans(root, Some(plan), host_name)?;
+        plans.provider_entries = entries;
+        Some(plans)
     } else {
         None
     };

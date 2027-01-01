@@ -13,10 +13,10 @@ pub(super) fn display_calls(
     map: &contract::SourceMap,
 ) -> std::collections::BTreeSet<String> {
     let mut calls = std::collections::BTreeSet::new();
-    if !plan.modules.iter().any(|row| {
-        plan.str(row.package) == "local/screen-capture"
-            && plan.str(row.declared) == "captureScreens"
-    }) {
+    if !plan
+        .app_sources()
+        .any(|row| plan.str(row.name) == "local/screen-capture.captureScreens")
+    {
         return calls;
     }
     calls.insert("captureScreens".into());

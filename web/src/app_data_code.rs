@@ -741,7 +741,7 @@ pub(crate) fn check_kotlin_wasm(module: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn hash12(bytes: &[u8]) -> String {
+pub(crate) fn hash12(bytes: &[u8]) -> String {
     let hex = format!("{:x}", Sha256::digest(bytes));
     hex[..12].to_owned()
 }
@@ -754,7 +754,7 @@ pub(super) fn direct_pool_js(runtime_file: &str) -> String {
     DIRECT_POOL_JS.replace("'./direct.mjs'", &quote(&format!("./{runtime_file}")))
 }
 
-pub(super) fn add_mjs_asset(
+pub(crate) fn add_mjs_asset(
     assets: &mut BTreeMap<String, Vec<u8>>,
     extra_modules: &mut Vec<String>,
     stem: &str,
@@ -767,6 +767,13 @@ pub(super) fn add_mjs_asset(
         extra_modules.push(path);
     }
     file
+}
+
+pub(crate) fn decoder_services(assets: &mut BTreeMap<String, Vec<u8>>) -> String {
+    let mut extra = vec![];
+    let abi = add_mjs_asset(assets, &mut extra, "exact-abi", ABI_JS.to_vec());
+    let services = SERVICES_JS.replace("'./abi.mjs'", &quote(&format!("./{abi}")));
+    add_mjs_asset(assets, &mut extra, "exact-services", services.into_bytes())
 }
 
 pub(super) fn add_carrier_assets(

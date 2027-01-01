@@ -241,6 +241,10 @@ pub(super) fn saving_modules(plan: &Plan) -> impl Iterator<Item = &str> {
         .map(|m| plan.str(m.package))
         .filter(|id| local::app_owned(id))
         .filter_map(|id| local::slug(id).ok())
+        .chain(plan.app_sources().filter_map(|row| {
+            let (package, _) = plan.str(row.name).split_once('.')?;
+            local::slug(package).ok()
+        }))
 }
 
 /// Whether the app has a module of its own, which can save a picture.

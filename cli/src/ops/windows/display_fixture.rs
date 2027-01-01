@@ -1,5 +1,5 @@
 // Compiled in place of the installed screen reader for authored tests.
-use super::api::{CaptureScreensArgs, Context, Operations, ReleaseScreensArgs, Snapshot, Still};
+use super::{Snapshot, Still};
 use std::{fs, path::Path};
 
 #[derive(Default)]
@@ -12,22 +12,22 @@ pub struct Provider {
 }
 
 impl Provider {
-    fn release(&mut self) -> Result<bool, String> {
+    pub fn release(&mut self) -> bool {
         let Some(still) = self.held.take() else {
-            return Ok(false);
+            return false;
         };
         #[cfg(windows)]
         drop(still);
         #[cfg(not(windows))]
         match fs::remove_file(still) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return false,
             _ => (),
         }
-        Ok(true)
+        true
     }
 
     fn take(&mut self, directory: &Path, folder: &Path) -> Result<Snapshot, String> {
-        self.release()?;
+        self.release();
         let image = fs::read(directory.join("display.png")).map_err(|_| {
             r#"captureScreens requires `answer call "captureScreens" with {"image":"display.png"}` first in the test."#.to_string()
         })?;
@@ -41,13 +41,13 @@ impl Provider {
         fs::create_dir_all(folder).map_err(|e| e.to_string())?;
         #[cfg(windows)]
         {
-            use super::api::windows_sys::Win32::{
+            use std::{io::Write, os::windows::fs::OpenOptionsExt};
+            use windows_sys::Win32::{
                 Foundation::GENERIC_WRITE,
                 Storage::FileSystem::{
                     DELETE, FILE_FLAG_DELETE_ON_CLOSE, FILE_SHARE_DELETE, FILE_SHARE_READ,
                 },
             };
-            use std::{io::Write, os::windows::fs::OpenOptionsExt};
             let mut still = fs::OpenOptions::new()
                 .create_new(true)
                 .access_mode(GENERIC_WRITE | DELETE)
@@ -83,17 +83,9 @@ impl Provider {
     }
 }
 
-impl Operations for Provider {
-    fn capture_screens(
-        &mut self,
-        context: &Context,
-        _: CaptureScreensArgs,
-    ) -> Result<Snapshot, String> {
+impl Provider {
+    pub fn capture(&mut self, folder: &Path) -> Result<Snapshot, String> {
         let directory = std::env::var_os("EXACT_TEST_DIRECTORY").ok_or("Missing test directory")?;
-        self.take(Path::new(&directory), context.data_dir()?)
-    }
-
-    fn release_screens(&mut self, _: &Context, _: ReleaseScreensArgs) -> Result<bool, String> {
-        self.release()
+        self.take(Path::new(&directory), folder)
     }
 }

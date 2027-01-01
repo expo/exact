@@ -157,7 +157,9 @@ pub fn check_desktop(
         return Err(format!("Export `{missing}` from {file} or add app.ts."));
     }
     let direct = langs.iter().any(|(l, _)| l.supports_direct()) && uses_direct(app);
-    let used = !owned.is_empty() || (!app_plan_sources.is_empty() && direct);
+    let used = !owned.is_empty()
+        || (!app_plan_sources.is_empty() && direct)
+        || !crate::direct::image_decoders(app, host)?.is_empty();
     let sends_http = sends(manifest) || crate::opens_sockets(manifest);
     let sends_plain_http = plain_http(manifest)? != exact_grants::PlainHttp::NONE;
     let services = crate::services_need(app, manifest);
@@ -188,14 +190,30 @@ pub fn build_shared(
     out_lib: &Path,
 ) -> Result<Vec<PathBuf>, String> {
     let _lock = lock_work(work)?;
-    let found = detect_all_for(app, host)?;
+    let mut found = detect_all_for(app, host)?;
+    if let Some(plans) = plans.filter(|p| !p.provider_entries.is_empty()) {
+        for (_, entry) in &mut found {
+            if let Some(path) =
+                crate::provider_package(entry).and_then(|id| plans.provider_entries.get(&id))
+            {
+                entry.clone_from(path);
+            }
+        }
+    }
     if found.is_empty() {
         return Err(format!("compiled app code is missing in {}", app.display()));
     }
     let langs: Vec<Language> = found.iter().map(|(l, _)| *l).collect();
     let label: Vec<_> = langs.iter().map(|l| l.file_name()).collect();
     let file_label = label.join(", ");
-    let expected = sources(app)?;
+    let expected = found
+        .iter()
+        .map(|(lang, path)| {
+            let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            crate::source_names(app, path, *lang, &text)
+        })
+        .collect::<Result<Vec<_>, String>>()?
+        .concat();
     let symbols = crate::entry_symbols(&langs);
     let entry = write_entry(work, manifest, &symbols, &expected)?;
     if let Some(parent) = out_lib.parent() {

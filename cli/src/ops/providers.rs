@@ -42,6 +42,7 @@ pub(super) struct Stage {
     /// A packaged picture that requires a decoder in a compiled Windows library.
     pub decoder_for: Option<String>,
     pub taskbar_badge: bool,
+    pub login_item: bool,
     pub toasts: bool,
     pub toast_identity: bool,
     pub toast_activation: bool,
