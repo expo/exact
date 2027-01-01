@@ -611,9 +611,7 @@ on(r,'submit',e=>{if(!e.target)return;e.preventDefault();e.stopPropagation();q.p
 const mk=e=>{const t=e.target;if(t?.matches?.('input,textarea,select')){/*note*/}};\
 on(r,'input',mk);on(r,'change',mk);/*escape*/";
     let modal = crate::tx_wake::opens_modal(plan, &html[..cand.script_start]);
-    let escape = optional(modal, || {
-        crate::tx_wake::hold_escape("e.preventDefault();e.stopPropagation();q.push([2,r,e]);")
-    });
+    let escape = optional(modal, || crate::tx_wake::hold_escape(""));
     let closed = crate::control::Inert::for_plan(plan).closest("t", crate::tx_wake::CLOSED_OR_LINK);
     let mut door = CAPTURE
         .replace("/*press*/", cand.boot.held(&html[cand.body.clone()]))
@@ -710,12 +708,11 @@ fn build_lazy_door_body(
     let external = crate::routes::external_guard(plan, "a");
     let warm = crate::routes::external_guard(plan, "e.target?.closest?.('a')");
     // Window capture can install the document listener before this same key reaches it.
-    let keys = "/^(Arrow|Enter$| $)/.test(e.key)";
-    let (key_target, key_test) = match (crate::events::root_capture(plan), escape) {
-        (true, _) => ("self", "e.key!=null".to_owned()),
-        (_, true) => ("r", format!("{keys}||{}", crate::tx_wake::MODAL_ESCAPE)),
-        _ => ("r", keys.to_owned()),
+    let (key_target, key_test) = match crate::events::root_capture(plan) {
+        true => ("self", "e.key!=null"),
+        false => ("r", "/^(Arrow|Enter$| $)/.test(e.key)"),
     };
+    let escape = optional(escape, || crate::tx_wake::on_escape("wake();"));
     let head = format!("{root_init}function _boot(_s,initUrl){{");
     let native = crate::routes::NATIVE_LINK;
     // Let the click finish after synchronous startup. A nested click() on the same button
@@ -741,7 +738,7 @@ api=_boot(1,iu);\
 return api;}}\
 on(r,'pointerdown',e=>{{{warm}if(e.target?.closest?.('a,'+btn+','+inp+',label'))wake();}});\
 on(r,'focusin',e=>{{if(e.target?.matches?.(inp))wake();}});\
-on({key_target},'keydown',e=>{{{warm}if({key_test})wake();}});\
+on({key_target},'keydown',e=>{{{warm}if({key_test})wake();}});{escape}\
 const mk=e=>{{const t=e.target;if(t?.matches?.(inp)){{{NOTE_EDIT}{begin}wake();{end}}}}};\
 on(r,'input',mk);on(r,'change',mk);\
 on(r,'click',e=>{{const t=e.target?.closest?.(btn);if(!t||{asleep})return;{toggle}{point}wake();\

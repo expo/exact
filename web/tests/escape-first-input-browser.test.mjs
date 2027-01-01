@@ -99,12 +99,20 @@ ${times(30, i => `          text "Paragraph ${i} of the last page, long enough t
 `;
 
 const shut = ' navigationBack="shut"';
+const named = regions.replace(' navigate=follow', shut + ' navigate=follow')
+  .replace('button "Ask"', 'button "Cancel" id="shut"')
+  .replace('(asked >= 0 ? "modal" : "")', '"modal"');
 const apps = {
   asleep: sleeping(),
   'asleep-named': sleeping({back: shut}),
   'asleep-plain': sleeping({presentation: ''}),
   'asleep-shared': sleeping({back: shut, pages: 5, count: 200}),
   regions,
+  named,
+  disabled: sleeping({back: shut}).replace('press=ask', 'press=ask disabled=true'),
+  'named-disabled': named.replace('press=ask', 'press=ask disabled=true'),
+  external: sleeping({back: shut}).replace('          text asked',
+    '          link "Outside" href="/outside" testId="outside"\n          text asked'),
   // The counter alone fits literal regions. Interpolating button labels selects the link split.
   literal: split(0),
   split: split(3),
@@ -122,7 +130,8 @@ beforeAll(async () => {
     const at = join(dir, name), id = 'com.example.escape';
     mkdirSync(at);
     writeFileSync(join(at, 'app.contract'), source);
-    writeFileSync(join(at, 'app.json'), JSON.stringify({name, id, app: {id, name}}));
+    const web_routes = name === 'external' ? {external_paths: ['/outside']} : undefined;
+    writeFileSync(join(at, 'app.json'), JSON.stringify({name, id, app: {id, name}, web_routes}));
     const build = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', at, '--out', join(at, 'site')]);
     if (build.exitCode !== 0) throw new Error(build.stdout.toString() + build.stderr.toString());
   }
@@ -137,7 +146,9 @@ afterAll(async () => {
 function watchNavigation() {
   const add = navigation.addEventListener;
   window.captures = [];
+  window.recoveries = 0;
   navigation.addEventListener = function(type, listener, options) {
+    if (type === 'navigateerror') window.recoveries++;
     if (type === 'navigate') {
       if (options?.capture) window.captures.push(options.signal);
       else window.ready = true;
@@ -150,7 +161,7 @@ function watchNavigation() {
 async function open(engine, name, {held = false, init} = {}) {
   const site = join(dir, name, 'site'), page = await browsers[engine].newPage();
   page.setDefaultTimeout(5000);
-  const watch = !init && (name === 'regions' || name === 'literal');
+  const watch = !init && ['regions', 'literal', 'named-disabled'].includes(name);
   if (watch || init) await page.addInitScript(init ?? watchNavigation);
   const waiting = [], scripts = {failed: false};
   await page.route('https://app.test/**', async route => {
@@ -231,9 +242,14 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
           addEventListener('keydown', e => e.preventDefault(), {capture: true, once: true});
         });
         await at.escape();
+        await page.locator('[id^=shut]').evaluate(button => {
+          button.focus();
+          button.addEventListener('keydown', e => e.preventDefault(), {once: true});
+        });
+        await at.escape();
         await page.evaluate(() => { document.querySelector('[data-route-modal]').inert = true; });
         await at.escape();
-        expect(await page.evaluate(() => window.keys)).toBe(2);
+        expect(await page.evaluate(() => window.keys)).toBe(3);
         // Starting the session stamps the current entry with its router.
         expect(await page.evaluate(() => navigation.currentEntry.getState()?.router)).toBeUndefined();
         await page.evaluate(() => { document.querySelector('[data-route-modal]').inert = false; });
@@ -241,6 +257,15 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
         at.release();
       }
       await page.waitForLoadState('load');
+      expect(await page.evaluate(() => navigation.currentEntry.getState()?.router)).toBeUndefined();
+      await page.evaluate(() => {
+        const form = document.createElement('form'), button = document.createElement('button');
+        form.method = 'post';
+        button.textContent = 'Sign out';
+        form.append(button);
+        document.querySelector('[data-route-modal]').append(form);
+        button.focus();
+      });
       await at.escape();
       await page.waitForFunction(() => document.querySelector('[data-testid=asked]').textContent !== '0');
       expect(await at.node('asked').textContent()).toBe('1');
@@ -260,13 +285,51 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
     await at.page.close();
   });
 
-  test.concurrent(`${engine}: an Escape before the shared script arrives presses the control`, async () => {
-    const at = await open(engine, 'asleep-shared', {held: true});
+  for (const [name, count] of [['asleep-shared', 1], ['asleep-shared', 2], ['split-asleep-named', 2]]) {
+    test.concurrent(`${engine}: ${count === 1 ? 'One Escape' : 'Repeated Escape'} while loading presses Cancel once, ${name}`, async () => {
+      const at = await open(engine, name, {held: true});
+      for (let i = 0; i < count; i++) await at.escape();
+      at.release();
+      await at.page.waitForFunction(() => document.querySelector('[data-testid=asked]').textContent !== '0');
+      expect(await at.node('asked').textContent()).toBe('1');
+      await at.page.close();
+    });
+  }
+
+  test.concurrent(`${engine}: Escape on an external link wakes the modal`, async () => {
+    const at = await open(engine, 'external');
+    await at.node('outside').focus();
     await at.escape();
-    at.release();
-    await at.page.waitForFunction(() => document.querySelector('[data-testid=asked]').textContent === '1');
+    expect(await at.node('asked').textContent()).toBe('1');
     await at.page.close();
   });
+
+  for (const legacy of [true, false]) {
+    test.concurrent(`${engine}: a scalar request presses Cancel locally, Navigation API ${!legacy}`, async () => {
+      const init = legacy ? () => Object.defineProperty(window, 'navigation', {value: undefined}) : undefined;
+      const at = await open(engine, 'named', {held: true, init});
+      try {
+        await at.page.waitForLoadState('domcontentloaded');
+        await at.escape();
+        expect(await at.node('asked').textContent()).toBe('1');
+      } finally {
+        at.release();
+        await at.page.close();
+      }
+    });
+  }
+
+  for (const name of ['disabled', 'named-disabled']) {
+    test.concurrent(`${engine}: a disabled Cancel holds Escape, ${name}`, async () => {
+      const at = await open(engine, name);
+      await at.page.evaluate(() => addEventListener('keydown', e => { window.key = e; }, true));
+      await at.escape();
+      expect(await at.page.evaluate(() => [window.key.defaultPrevented, location.pathname])).toEqual([true, '/note']);
+      expect(await at.node('asked').textContent()).toBe('0');
+      if (name === 'named-disabled') expect(await at.page.evaluate(() => window.captures.length)).toBe(0);
+      await at.page.close();
+    });
+  }
 
   test.concurrent(`${engine}: a region keeps an Escape until its routes load`, async () => {
     const at = await open(engine, 'regions', {held: true});
@@ -291,6 +354,7 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
     await failed;
     await at.page.waitForFunction(() => window.captures.some(signal => signal.aborted));
     expect(await at.node('asked').textContent()).toBe('1');
+    expect(await at.page.evaluate(() => window.recoveries)).toBe(0);
     at.scripts.failed = false;
     await at.escape();
     await at.home();

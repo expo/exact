@@ -23,8 +23,12 @@ function regionEscape(){
       }
     }});
 }
-if(window.navigation)addEventListener('keydown',e=>{
-  if(e.key!=='Escape'||e.defaultPrevented||e._keyModal||regionState.escape||r.querySelector('dialog:modal,:popover-open')||!r.querySelector('[data-route-modal]:not([inert])'))return;
+addEventListener('keydown',e=>{
+  if(e.key!=='Escape'||e.defaultPrevented||e._keyModal||regionState.escape||r.querySelector('dialog:modal,:popover-open'))return;
+  const page=r.querySelector('[data-route-modal]:not([inert])');
+  if(!page)return;
+  /*back{*/if(routeBackPress(page)){e.preventDefault();return;}
+  /*}else{*//*}back*/if(!window.navigation)return;
   e.preventDefault();
   regionEscape();
 });

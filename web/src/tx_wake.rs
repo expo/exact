@@ -102,16 +102,26 @@ return verifiedRegion(path,i);}};"
     let old = "n._k??n.dataset.k";
     let end = boot_body[..at].rfind(old).ok_or("Missing old row keys")? + old.len();
     boot_body.insert_str(end, "??n");
+    let modal = opens_modal(plan, &patched[..script_start]);
+    if modal {
+        // Escape can start the page from a form another script inserted. Match the
+        // published children by position so Cancel keeps its handler and static label.
+        let adopt = "if(k.length===live.length){coldKids=k;rows=live;}";
+        let at = boot_body[..end]
+            .rfind(adopt)
+            .ok_or("Missing cold children")?;
+        boot_body.replace_range(
+            at..at + adopt.len(),
+            "const kids=k.length>live.length?Array.from(k).filter(n=>!n.matches('form[method],form:has([formmethod])')):k;\
+             if(kids.length===live.length){coldKids=kids;rows=live;}",
+        );
+    }
     let boot_src = format!("export default function(r,verifiedRegion,initUrl){{{boot_body}}}");
     let boot_path = regions::chunk(files, boot_src);
     let boot_integrity = BTreeMap::from([(format!("/{boot_path}"), regions::sri_of(&boot_path))]);
     let door = plan.facts.wake_door.get_or_init(|| build_wake_door(plan));
-    let door = match opens_modal(plan, &patched[..script_start]) {
-        true => &door.replacen(
-            SUBMIT,
-            &format!("{SUBMIT}{}", hold_escape("hold(e,2,r)")),
-            1,
-        ),
+    let door = match modal {
+        true => &door.replacen(SUBMIT, &format!("{SUBMIT}{}", hold_escape("go();")), 1),
         false => door,
     };
     let mut out = String::with_capacity(patched.len() - (script_end - script_start) + door.len());
@@ -210,11 +220,16 @@ pub(crate) fn opens_modal(plan: &Plan, markup: &str) -> bool {
 
 const SUBMIT: &str = "on(r,'submit',e=>hold(e,1,e.target));";
 
-// Capture runs before native dismissal. Test the layer while it still owns the key.
-pub(crate) const MODAL_ESCAPE: &str = "e.key==='Escape'&&!e.defaultPrevented&&!r.querySelector('dialog:modal,:popover-open')&&r.querySelector('[data-route-modal]:not([inert])')";
+// Escape can dismiss the page even from a link or another form. Let the focused control
+// cancel it first. An inline session can still hear this same event at the window.
+pub(crate) fn on_escape(action: &str) -> String {
+    format!("document.addEventListener('keydown',e=>{{if(e.key==='Escape'&&!e.defaultPrevented&&!r.querySelector('dialog:modal,:popover-open')&&r.querySelector('[data-route-modal]:not([inert])')){{{action}}}}},{{signal:ac.signal}});")
+}
 
-pub(crate) fn hold_escape(action: &str) -> String {
-    format!("on(r,'keydown',e=>{{if({MODAL_ESCAPE}){{{action}}}}});")
+pub(crate) fn hold_escape(start: &str) -> String {
+    on_escape(&format!(
+        "e.preventDefault();if(!q.some(([k])=>k===2)){{q.push([2,r,e]);{start}}}"
+    ))
 }
 
 // Inline startup can let a click finish. Only a script that arrives later holds clicks.

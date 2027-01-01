@@ -36,25 +36,22 @@ fn region_back(choices: &[(&str, bool)]) -> String {
     crate::events::compact_script(&source)
 }
 
-/// The shared Back lookup, `routeBack`, and the Escape listener for panes outside a native dialog.
-/// A cold region has no router, and its listener stays after the route session loads. It takes
-/// only an Escape that presses the control, and leaves every other one to the session.
+const BACK_PRESS: &str = include_str!("route-back.js");
+
+/// The route session handles Escape once it replaces the cold region.
 pub(crate) fn back_script(plan: &Plan, loads: BackLoads) -> String {
+    if plan.facts.cold_region.is_some() {
+        return String::new();
+    }
     let named = names_back(plan);
     let press = if named {
-        crate::events::compact_script(include_str!("route-back.js"))
+        crate::events::compact_script(BACK_PRESS)
     } else {
         String::new()
     };
     let modal = pick(crate::events::modal_keys(plan), "||e._keyModal");
     let pane = "const page=r.querySelector('[data-route-modal]:not([inert])')";
     let layer = "r.querySelector('dialog:modal,:popover-open')";
-    if plan.facts.cold_region.is_some() {
-        return match named {
-            true => format!("{press}addEventListener('keydown',e=>{{if(e.key!=='Escape'||e.defaultPrevented{modal}||{layer})return;{pane};if(page&&routeBackPress(page))e.preventDefault();}});"),
-            false => press,
-        };
-    }
     let listens = has_route_modal(plan);
     if !listens && !declared_sheets(plan) {
         return press;
@@ -94,15 +91,17 @@ pub(crate) fn continued_back(
     Some((at, ROUTE_BACK, source))
 }
 
-/// What a cold region does with an Escape that no control takes.
+/// Both scalar and dynamic regions can press a local control before the router loads.
 pub(crate) fn cold_escape(plan: &Plan) -> String {
     let shown = plan.nodes.iter().enumerate().any(|(site, node)| {
         owns_modal_presentation(plan, site) && crate::regions::emitted_node(plan, &node)
     });
-    match shown {
-        true => crate::events::compact_script(include_str!("region-escape.js")),
-        false => String::new(),
+    if !shown {
+        return String::new();
     }
+    let named = names_back(plan);
+    let source = crate::routes::select_template(include_str!("region-escape.js"), "back", named);
+    crate::events::compact_script(pick(named, BACK_PRESS)) + &crate::events::compact_script(&source)
 }
 
 /// Whether the runtime of declared sheets can present this page. A page that computes its
