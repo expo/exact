@@ -77,7 +77,7 @@ fn use_page(page: &'static str) {
 }
 
 #[test]
-#[ignore = "requires a GTK display"]
+#[ignore = "requires a GTK display with xdotool"]
 fn seeded_a_click_goes_to_the_window_used_last() {
     if private_log().is_some() {
         return;
@@ -121,7 +121,6 @@ fn seeded_a_click_goes_to_the_window_used_last() {
             until("one window", || on_page("note", |_| ()).is_none());
             desk.rest();
             desk.click(&last);
-            heard_on("home", "<gate><gate>");
             heard_on("home", "<gate><gate>");
             on_page("home", |w| w.close());
             until("exit", || !desk.runs());

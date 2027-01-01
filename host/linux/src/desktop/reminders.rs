@@ -322,7 +322,12 @@ impl Clicks {
     /// `window` has its first frame, so it can hear a click until this is dropped.
     pub fn join(self, window: &Window, input: Sender<Action>) -> Hearing {
         let desk = &self.0;
-        desk.windows.borrow_mut().push((window.clone(), input));
+        {
+            // The desktop can open a window behind the one in use.
+            let mut windows = desk.windows.borrow_mut();
+            let at = if window.is_active() { windows.len() } else { 0 };
+            windows.insert(at, (window.clone(), input));
+        }
         let _ = desk.joined.unbounded_send(());
         if let Some((receiver, joined)) = desk.receiver.take() {
             let serve = receiver.serve(Rc::downgrade(desk), joined);

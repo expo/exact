@@ -139,7 +139,17 @@ impl Sources {
                 let portal = (file == LOGIN).then_some(PORTAL);
                 let asks = (self.permission && file == REMINDERS).then_some(PERMISSION);
                 let timed = (self.timed && file == REMINDERS).then_some(SCHEDULE);
-                let sources = [Some(source), rich, image, paste, portal, asks, timed];
+                let shared = (self.windows && file == REMINDERS).then_some(SHARED);
+                let sources = [
+                    Some(source),
+                    rich,
+                    image,
+                    paste,
+                    portal,
+                    asks,
+                    timed,
+                    shared,
+                ];
                 let sources = sources.into_iter().flatten();
                 self.bind(id, sources.map(|source| host.join(source)))?;
             }
@@ -258,6 +268,7 @@ const LOGIN: &str = "src/login.json";
 const PORTAL: &str = "src/portal.rs";
 const PERMISSION: &str = "src/providers/reminders.rs";
 const SCHEDULE: &str = "src/providers/schedule.rs";
+const SHARED: &str = "src/providers/shared.rs";
 const RICH: &str = "src/desktop/clipboard_read/rich.rs";
 const IMAGE: &str = "src/desktop/clipboard_read/image.rs";
 const PASTE: &str = "src/desktop/clipboard_read/paste.rs";
@@ -484,6 +495,11 @@ component Notes:
     let (mut sources, _) = Sources::verified(root, &plan, &app).unwrap();
     let source = "src/providers/notifications.rs";
     binds_installed_source(&mut sources, root, local::NOTIFICATIONS, source);
+    // The windows of an app share the service through one more file.
+    let host = root.join("linux-sdk/host/linux");
+    sources.windows = true;
+    let missing = sources.bind_standard(&host).unwrap_err();
+    assert!(missing.contains("src/providers/shared.rs"), "{missing}");
 }
 
 /// The release holds the digest of the source that the app links, so another SDK changes it.
