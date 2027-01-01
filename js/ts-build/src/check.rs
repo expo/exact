@@ -1,6 +1,5 @@
 use crate::{
-    cannot_start, tool_digest, BuildError, BuildRequest, Location, ToolDigest, ToolOutput,
-    CHECKER_ENV,
+    cannot_start, tools, BuildError, BuildRequest, Location, ToolDigest, ToolOutput, CHECKER_ENV,
 };
 use oxc_allocator::Allocator;
 use oxc_parser::Parser;
@@ -42,7 +41,7 @@ pub(crate) fn types(
 ) -> Result<ToolDigest, BuildError> {
     run(checker, stage, req, source, output, roots, work)?;
     let name = if is_bun(checker) { "bun" } else { "tsc" };
-    tool_digest(name, checker, output)
+    tools::digest(name, checker, req.mode, output)
 }
 
 /// Check the staged sources. This calls `output` once, after it has written its files.

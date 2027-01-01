@@ -20,6 +20,7 @@ pub use native::{
 };
 pub mod signatures;
 mod snapshot;
+mod tools;
 mod web;
 pub use admit::{admit_bundle_with_origins, BundleSource, ExportClause};
 pub use collected::check_collected_with_direct;
@@ -123,15 +124,16 @@ impl Tools {
     fn bundler_digest(
         &self,
         checker: Option<&ToolDigest>,
+        mode: BuildMode,
         output: &ToolOutput<'_>,
     ) -> Result<ToolDigest, BuildError> {
         if self.bundles_with_bun() {
             if let Some(digest) = checker.filter(|_| self.bundler == self.checker) {
                 return Ok(digest.clone());
             }
-            tool_digest("bun", &self.bundler, output)
+            tools::digest("bun", &self.bundler, mode, output)
         } else {
-            tool_digest("esbuild", &self.bundler, output)
+            tools::digest("esbuild", &self.bundler, mode, output)
         }
     }
 
@@ -1373,7 +1375,7 @@ fn bundle(
         runtime_keys: bundle_mjs.runtime_keys.clone(),
         bundle_sha256: sha256_hex(bundle_mjs.as_bytes()),
         tools: ToolDigests {
-            bundler: tools.bundler_digest(checker.as_ref(), output)?,
+            bundler: tools.bundler_digest(checker.as_ref(), req.mode, output)?,
             checker,
         },
     };
@@ -1463,30 +1465,6 @@ fn node_module_pkg(path: &str) -> Option<&str> {
 
 fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
-}
-
-fn tool_digest(
-    name: &str,
-    binary: &Path,
-    output: &ToolOutput<'_>,
-) -> Result<ToolDigest, BuildError> {
-    let out = output(Command::new(binary).arg("--version"))
-        .map_err(|error| cannot_start(binary, error))?;
-    let raw = String::from_utf8_lossy(&out.stdout);
-    let version = raw.trim().trim_start_matches("Version ");
-    if !out.status.success() || version.is_empty() {
-        return Err(missing_tools(&format!(
-            "cannot identify `{name}` at {}",
-            binary.display()
-        )));
-    }
-    let mut hash = Sha256::new();
-    std::io::copy(&mut fs::File::open(binary)?, &mut hash)?;
-    Ok(ToolDigest {
-        name: name.into(),
-        version: version.into(),
-        sha256: format!("{:x}", hash.finalize()),
-    })
 }
 
 #[cfg(test)]

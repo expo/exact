@@ -144,7 +144,16 @@ pub(super) fn product(
     let Some(cache) = Cache::local() else {
         return build();
     };
-    let Ok(key) = key(&tools, req, &snapshot, env, publication, kept, direct) else {
+    let Ok(key) = key(
+        &tools,
+        req,
+        &snapshot,
+        env,
+        publication,
+        kept,
+        direct,
+        &cache,
+    ) else {
         return build();
     };
     let data = cache.product(key, || {
@@ -184,9 +193,10 @@ fn key(
     publication: Publication,
     kept: Option<&exact_js_admit::secrets::Reservations>,
     direct: Option<&direct::DirectSurface>,
+    cache: &Cache,
 ) -> io::Result<[u8; 32]> {
     let mut h = Sha256::new();
-    h.update(b"native-typescript-v3");
+    h.update(b"native-typescript-v4");
     h.update(serde_json::to_vec(&(
         env,
         publication,
@@ -203,12 +213,9 @@ fn key(
         req.grants.timers,
         req.grants.crypto_random,
     ))?);
-    for path in [
-        env::current_exe()?,
-        tools.bundler.clone(),
-        tools.checker.clone(),
-    ] {
-        file(&mut h, &path)?;
+    let now = std::time::SystemTime::now();
+    for path in [&env::current_exe()?, &tools.bundler, &tools.checker] {
+        h.update(tools::sha256(path, Some(cache), now)?);
     }
     let library = check::library_dir(&tools.checker);
     for path in library.map(children).transpose()?.unwrap_or_default() {
