@@ -61,6 +61,8 @@ component App:
 
 You can also write `top=(open ? some("3px") : none)`. Use one kind of present value, either numbers or strings. A quoted `"none"` is a CSS keyword, as in `display="none"`. Each host's limits on computed values still apply.
 
+A choice can give a property a number in one arm and `"unset"` in another. For example, given `enum Status = Ready | Busy`, use `opacity=(match status { case Ready => "unset", case Busy => 0.5 })` to dim a busy control and restore its usual opacity when ready.
+
 A state can also show or hide a text, as in `display=(shown ? "block" : "none")`, and clip what is inside a box or a text, as in `overflow=(open ? "visible" : "hidden")`. The clip can choose between `visible`, `hidden` and `clip`. For content that scrolls, use a `scroll`. To remember the choice with `persist`, save the `bool` and not the keyword.
 
 A `scroll` or a virtualized list inside a part that `display="none"` hides keeps its place on the web, iOS, macOS and Android. A person who switches between two such parts finds each where they left it.
@@ -185,6 +187,20 @@ component App:
 
 This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. In a window that does not match, a row in `@media` changes nothing: a `column` with `flex-direction="row"` for wide windows is a column in a narrow one. An element's own attributes win over the rows in `@media`, as they win over the rest of the style. An element also takes `@media` directly, among its attributes. iOS, Android, macOS, Linux and Windows refuse a `grid-template-columns` or `grid-template-rows` in `@media` (`style-binding.computed`). Write one list that fits its columns to the width, such as `repeat(auto-fill, minmax(160px, 1fr))`, or put a grid for each width under an `if`, as below. To show other elements in a narrow window, read `width` from [`exactViewport()`](../../@main/modules/BUILTINS.md#viewport-fields) and branch on it with `if`.
 
+Use `vw` for a length that grows with the window. The card below has an 8-pixel corner radius in a 400-pixel window and a 12-pixel radius in a 600-pixel window. Its border follows the root font size (`rem`). Use `em` to follow the card’s own font size.
+
+```contract
+component App:
+  view:
+    scroll height=240 scroll-padding="max(8px, 2vw)":
+      column border-style="solid" border-width="0.125rem" border-radius="max(8px, 2vw)" padding=16 scroll-margin="calc(1vw + 2px)":
+        text "Gallery" font-size="min(6vw, 24px)" letter-spacing="0.25vw"
+```
+
+On native hosts, calculate a corner radius with pixels, percentages and viewport lengths. A radius such as `1rem` also works on its own.
+
+Use at most two decimal places for a native grid track’s percentage, as in `grid-template-columns="33.33% 1fr"`. To divide the width into three equal parts, write `grid-template-columns="repeat(3, 1fr)"`.
+
 ### Choose a style from state
 
 Use `class=(selected ? Selected : Plain)` to choose between two styles. For more choices, nest conditions in either arm. Each arm names a style or uses `none` to leave the element unstyled. An element's own attributes still apply.
@@ -199,7 +215,7 @@ Use `style=[Badge(urgent)]` to pass state to a parameterized style. iOS, Android
 
 ### Set the height of a line
 
-Omit `line-height` to let each line use the heights of its fonts, including the gap the font reserves between lines. Making the text selectable keeps the same baselines on iOS and macOS. An inline button contributes the height of its label. A [symbol](#put-a-symbol-in-front-of-a-word) beside a word leaves the line height alone on those hosts.
+Omit `line-height` to let each line use the heights of its fonts, including the gap the font reserves between lines. Making the text selectable keeps the same baselines on iOS and macOS. An inline button contributes the height of its label. A [symbol](#put-a-symbol-in-front-of-a-word) beside a word leaves the line height alone on those hosts, unless the app uses the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer).
 
 With Poppins Regular in `assets/Poppins-Regular.ttf`, the middle line here grows to 48 px. The other two stay at 25 px each.
 
@@ -1120,7 +1136,7 @@ component Status:
       text "."
 ```
 
-Write `width` and `height` in px. The symbol stands on the baseline of its line and wraps with the word behind it. A symbol taller than the letters does not make the line taller on iOS and macOS. Screen readers say its `aria-label`, and copied text leaves it out.
+Write `width` and `height` in px. The symbol stands on the baseline of its line and wraps with the word behind it. On iOS and macOS, a symbol taller than the letters makes its line taller only with the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer). Screen readers say its `aria-label`, and copied text leaves it out.
 
 On iOS, macOS and Linux, `exact check` refuses any other image there, and a margin or an action on the symbol. Android and Windows refuse every `image` inside a `text`. Put those images beside the `text`.
 
@@ -1181,7 +1197,7 @@ The text itself keeps its case, so a copy and a screen reader have "Read Later".
 
 ## Bundled fonts
 
-Declare a `font` outside any component. Exact checks every declaration. The plan includes every face of each family a style can select. A drawing surface can request any declared family by name, so its plan keeps them all.
+Declare a `font` outside any component. Exact checks every declaration and ships every face of it, also when no style selects the family: a canvas, a module or your own style sheet can ask for it by name. Remove the declaration to leave its files out.
 
 Set `font-family` in a style or on an element. Follow the family name with a fallback such as `system-ui`, `ui-sans-serif`, `sans-serif`, `ui-serif`, `serif`, `ui-monospace`, `monospace` or `ui-rounded`.
 
