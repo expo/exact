@@ -1105,24 +1105,14 @@ fn a_line_colour_token_follows_a_mode_or_a_dial_unless_it_names_a_role() {
 }
 
 #[test]
-fn an_underline_distance_is_admitted_or_refused_by_host() {
+fn an_underline_distance_is_admitted_on_every_host() {
     for offset in ["4", "\"0.2em\"", "\"-10%\"", "(on ? \"4px\" : \"auto\")"] {
         let source = format!(
             "component App:\n  state on = false\n  view:\n    text \"Sale\" text-decoration=\"underline\" text-underline-offset={offset}\n"
         );
-        for host in ["web", "android", "linux", "windows"] {
+        for host in ["web", "android", "ios", "macos", "linux", "windows"] {
             let out = run_app(&format!("exact check {host}"), &source);
             assert_eq!(out.exit_code, 0, "{host} {offset}: {:?}", out.findings);
-        }
-        for host in ["ios", "macos"] {
-            let out = run_app(&format!("exact check {host}"), &source);
-            assert_ne!(out.exit_code, 0, "{host}");
-            let repair = "where the font puts it";
-            assert!(
-                (out.findings.iter()).any(|f| format!("{f:?}").contains(repair)),
-                "{host}: {:?}",
-                out.findings
-            );
         }
     }
 }
