@@ -415,6 +415,7 @@ pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> 
         .chain(exact_core_plan::confirms_leave(plan).then(|| CONFIRM_LEAVE.into()))
         .chain(selection::glass_availability(plan).then(|| GLASS_AVAILABILITY.to_owned()))
         .chain(super::images::uses_images(plan).then(|| PICTURES.into()))
+        .chain(selection::button_symbols(plan).then(|| BUTTON_SYMBOLS.into()))
         .chain(selection::menu_pictures(plan).then(|| MENU_PICTURES.into()))
         .chain(screen)
         .chain((models != Ok(None)).then(|| WORLD_MODELS.into()))
@@ -477,6 +478,7 @@ pub fn font_table(table: &[u8]) -> String {
 }
 
 const PICTURES: &str = "host.ios.v1.pictures";
+const BUTTON_SYMBOLS: &str = "host.ios.v1.button_symbols";
 const MENU_PICTURES: &str = "host.ios.v1.menu_pictures";
 const SHARE_TEMPLATE: &str = "host.ios.v1.share_template";
 const SHARE_FILES: &str = "host.ios.v1.share_files";
@@ -763,6 +765,9 @@ pub fn check_ios_update(
     match missing.find(|name| !kept(name)) {
         Some(name) if name.starts_with(CONTROL) => Err(format!(
             "plan.kind-unlinked: {} needs a native control absent from the recovery release. Ship a new binary. {COPY}", &name[CONTROL.len()..]
+        )),
+        Some(name) if name == BUTTON_SYMBOLS => Err(format!(
+            "The update puts an image or a `progress` spinner inside a button. Ship a binary with the button symbol reader. {COPY}"
         )),
         Some(name) if name == GLASS_AVAILABILITY => Err(format!(
             "The update reads liquidGlassAvailable. Ship a binary that reads this field from exactViewport(). {COPY}"
