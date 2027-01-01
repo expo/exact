@@ -367,7 +367,7 @@ fn a_shape_is_renamed_in_the_parameters_of_a_store() {
 fn a_store_keeps_apart_its_parameter_and_the_argument_of_its_owner() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("app.contract");
-    let source = "component App:\n  state title = \"Hi\"\n  store desk = Desk(title)\n  store loud = Desk(title + \"!\")\n  view:\n    text desk.draft + loud.draft\n\nstore Desk(first: string):\n  state draft = first\n  derive long = first.length > 3\n  action reset(to: string):\n    draft = to == first ? to : first\n";
+    let source = "component App:\n  state title = \"Hi\"\n  store desk = Desk(title)\n  store loud = Desk(title + \"!\")\n  view:\n    text desk.draft + loud.draft\n\nstore Desk(first: string):\n  state draft = first\n  derive long = first.length > 3\n  action reset(to: string):\n    requires first != \"\"\n    draft = to == first ? to : first\n";
     let mut editor = Editor::start(json!({}), json!([]));
     std::fs::write(&app, source).unwrap();
     editor.edit(&uri(&app), 1, source);

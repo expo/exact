@@ -1,5 +1,6 @@
 //! What holds for a store as it does for its members by hand (LLP 1035.005.004).
 
+use crate::exact_runner::{DataError, DataSource, Event, Kernel, Runner};
 use crate::folder::Folder;
 
 const SOURCE: &str = "source fetch(n: number) -> string:\n  url \"https://a.example/{n}\"\nsource pages(n: number, after: string) -> Page:\n  url \"https://a.example/{n}?after={after}\"\ntype Page = { text: string, next: string?, size: number }\nfn half(n: number where 0..10) -> number = n / 2\n\n";
@@ -192,4 +193,97 @@ fn a_resource_of_a_store_is_not_refreshed_through_an_input() {
             "{error}"
         );
     }
+}
+
+struct Empty;
+
+impl DataSource for Empty {
+    fn query(
+        &mut self,
+        source: &str,
+        _: &[exact_plan::Value],
+    ) -> Result<exact_plan::Value, DataError> {
+        Err(DataError::UnknownSource(source.into()))
+    }
+}
+
+/// A name of the owner or of the root takes no call that a store makes to a standard function,
+/// with the store in the same file and in a file of its own.
+#[test]
+fn a_store_calls_the_standard_function_that_its_owner_hides() {
+    const STORE: &str = "store Desk(start: number = floor(1.5)):\n  state count = floor(start)\n  derive down = floor(start)\n  resource note = load(floor(start)) as shape string else empty()\n  action edit(to: number):\n    requires floor(to) > 0\n    let whole = floor(to)\n    count = whole + floor(0.5)\n";
+    const SOURCE: &str = "source load(n: number) -> string:\n  url \"https://a.example/{n}\"\n\n";
+    const SHOWN: &str = "column:\n      text `${desk.count} ${desk.down}` testId=\"line\"\n      button \"More\" testId=\"more\" press=more";
+    let files = |taken: &str, screen: bool, apart: bool| {
+        let owner = format!("{taken}  store desk = Desk()\n  action more:\n    desk.edit(2.5)\n");
+        let app = match screen {
+            false => format!("component App:\n{owner}  view:\n    {SHOWN}\n"),
+            true => format!("routes nav:\n  home \"/\" Home\n\ncomponent App:\n{taken}  view:\n    main:\n      outlet\n\ncomponent Home:\n{owner}  view:\n    {SHOWN}\n"),
+        };
+        let app = format!("{SOURCE}{app}");
+        let store = STORE.to_owned();
+        match apart {
+            true => vec![
+                (
+                    "app.contract",
+                    format!("use Desk from \"./desk.contract\"\n{app}"),
+                ),
+                ("desk.contract", store),
+            ],
+            false => vec![("app.contract", format!("{app}\n{store}"))],
+        }
+    };
+    let line = |files: &[(&str, String)]| {
+        let files: Vec<_> = files
+            .iter()
+            .map(|(name, text)| (*name, &text[..]))
+            .collect();
+        let plan = contract::compile_path(&Folder::app(&files)).map_err(|e| format!("{e:?}"))?;
+        let mut r = Runner::boot(
+            plan,
+            Empty,
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .map_err(|e| format!("{e:?}"))?;
+        let shown = |r: &Runner<Empty>| {
+            let k = r.kernel();
+            let node = k.node_by_key(k.find_by_test_id("line")[0]).unwrap();
+            node.props
+                .str(exact_kernel_style::PropId::Text)
+                .unwrap()
+                .to_string()
+        };
+        let first = shown(&r);
+        let button = r.kernel().find_by_test_id("more")[0];
+        let button = r.kernel().node_by_key(button).unwrap().id;
+        r.dispatch(button, Event::Press)
+            .map_err(|e| format!("{e:?}"))?;
+        Ok::<_, String>([first, shown(&r)])
+    };
+    let mut wrong = Vec::new();
+    for taken in [
+        "",
+        "  state n = 0\n  action floor:\n    n = n + 1\n",
+        "  state floor = 7\n",
+        "  derive floor = 7\n",
+    ] {
+        for (screen, apart) in [(false, false), (false, true), (true, false), (true, true)] {
+            let got = line(&files(taken, screen, apart));
+            if got != Ok(["1 1".to_owned(), "2 1".to_owned()]) {
+                wrong.push(format!("{taken:?} screen={screen} apart={apart}: {got:?}"));
+            }
+        }
+    }
+    // A function of another file is no function of the store's.
+    for screen in [false, true] {
+        let mut files = files("", screen, true);
+        files[0].1 += "\nfn floor(n: number) -> number = n + 40\n";
+        let got = line(&files);
+        if got != Ok(["1 1".to_owned(), "2 1".to_owned()]) {
+            wrong.push(format!("fn screen={screen}: {got:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

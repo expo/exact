@@ -74,6 +74,8 @@ pub(super) struct Subst<'m, T> {
     pub(super) value_only: &'m BTreeSet<String>,
     /// Declared constructors keep their head when called with named fields.
     records: &'m BTreeSet<String>,
+    /// Calls written in a store, which no action of the component that owns it takes.
+    kept: &'m BTreeSet<crate::Span>,
     /// What a called action's body is substituted with past its parameters'
     /// `let`s (LLP 1089 D2): nothing, when this substitution is of the
     /// caller's own names, which the callee never reads; the component's
@@ -89,6 +91,7 @@ pub(super) struct Subst<'m, T> {
 impl<'m, T: SubstitutionValue> Subst<'m, T> {
     pub(super) fn new(map: &'m BTreeMap<String, T>, records: &'m BTreeSet<String>) -> Self {
         static EMPTY: BTreeSet<String> = BTreeSet::new();
+        static NO_CALLS: BTreeSet<crate::Span> = BTreeSet::new();
         Subst {
             map,
             free: OnceCell::new(),
@@ -96,6 +99,7 @@ impl<'m, T: SubstitutionValue> Subst<'m, T> {
             calls: true,
             value_only: &EMPTY,
             records,
+            kept: &NO_CALLS,
             callee: None,
             resources: None,
         }
@@ -150,6 +154,11 @@ impl<'m, T: SubstitutionValue> Subst<'m, T> {
 
     pub(super) fn with_value_only(mut self, names: &'m BTreeSet<String>) -> Self {
         self.value_only = names;
+        self
+    }
+
+    pub(super) fn with_kept(mut self, calls: &'m BTreeSet<crate::Span>) -> Self {
+        self.kept = calls;
         self
     }
 
@@ -515,6 +524,7 @@ pub(super) fn subst_expr<T: SubstitutionValue>(e: &Expr, s: &mut Subst<'_, T>) -
                 || matches!(args.first(), Some(Expr::NamedArg(..)))
                 || s.value_only.contains(n)
                 || s.binds_call(n)
+                || s.kept.contains(span)
                 || (s.records.contains(n)
                     && crate::scope::record_call(&args, false, || s.map.contains_key(n)))
             {

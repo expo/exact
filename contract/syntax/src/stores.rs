@@ -201,6 +201,24 @@ impl File {
         stores.filter(move |(_, store)| !owned.contains(store.name.as_str()))
     }
 
+    /// Each call in a store to something that is not an action of its own. No action of the
+    /// component that owns the store takes it, although it stands among that one's members.
+    pub fn store_function_calls(&self) -> impl Iterator<Item = (&str, Span)> {
+        self.stores().iter().flat_map(|store| {
+            let defaults =
+                (store.props.iter()).filter_map(|p| self.prop_default(&store.name, &p.name));
+            let exprs = crate::inline::store::exprs(store)
+                .into_iter()
+                .chain(defaults);
+            exprs.flat_map(Expr::walk).filter_map(|e| match e {
+                Expr::Call(name, _, span) if store.actions.iter().all(|a| a.name != *name) => {
+                    Some((name.as_str(), *span))
+                }
+                _ => None,
+            })
+        })
+    }
+
     /// Run `pass`, which rewrites the members of components, with the stores as the last of them.
     pub fn with_stores<T>(&mut self, pass: impl FnOnce(&mut File) -> T) -> T {
         if self.stores().is_empty() {
