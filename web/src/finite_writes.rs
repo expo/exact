@@ -191,7 +191,10 @@ pub(crate) fn component_checks(plan: &Plan) -> bool {
             crate::active::component_args(plan).collect(),
             crate::derive::arithmetic,
         )
-        && sites(plan).is_none_or(|sites| !sites.is_empty())
+        && sites(plan).is_none_or(|sites| {
+            // A derive carries its value on to any action that reads it.
+            sites.iter().any(|site| !matches!(site, Site::Derive(_)))
+        })
 }
 
 /// Read the plan for [`arrives`] now if this page can ask.

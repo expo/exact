@@ -192,26 +192,50 @@ component Press(value: number, hit: action(number)):
 }
 
 #[test]
-fn a_quotient_used_only_for_display_adds_no_number_check() {
-    let (_dir, mut request) = crate::regressions_tests::fixture(
-        r#"component App:
+fn arithmetic_in_a_component_argument_adds_a_check_only_where_an_action_receives_it() {
+    for (label, derive, shown, sent, checked) in [
+        ("1 / count", "", "label", "3", false),
+        ("1 / count", "", "label", "label", true),
+        ("sum(marks)", "", "label", "3", false),
+        ("sum(marks)", "", "label", "label", true),
+        ("1 / count", "label > 0 ? label : 0", "shown", "3", false),
+        ("1 / count", "label > 0 ? label : 0", "shown", "shown", true),
+        ("1 / count", "[label]", "shown.length", "3", false),
+        (
+            "1 / count",
+            "[label]",
+            "shown.length",
+            "shown.at(0) ?? 0",
+            true,
+        ),
+    ] {
+        let derive = match derive {
+            "" => String::new(),
+            body => format!("  derive shown = {body}\n"),
+        };
+        let (_dir, mut request) = crate::regressions_tests::fixture(&format!(
+            r#"component App:
   state count = 2
+  state marks = [1, 2]
   action set(value: number):
     count = value
   view:
     column:
-      Press(label=1 / count, hit=set)
+      Press(label={label}, hit=set)
       Press(label=7, hit=set)
+      text marks.length.toString()
 
 component Press(label: number, hit: action(number)):
-  view:
-    button label.toString() press=hit(3)
-"#,
-    );
-    request.development = false;
-    let site = crate::prepare(&request).unwrap();
-    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
-    assert!(!html.contains("function finite("));
+{derive}  view:
+    button ({shown}).toString() press=hit({sent})
+"#
+        ));
+        request.development = false;
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        let found = html.contains("function finite(");
+        assert_eq!(found, checked, "{label} {derive} {sent}");
+    }
 }
 
 #[test]
