@@ -489,7 +489,13 @@ pub(crate) fn prepare_native_cinterop_and_klibs(
         }
         let def_text = fs::read_to_string(&def_path).unwrap_or_default();
         let ci_stamp = fingerprint(
-            &["kn-cinterop-v1", kn_target, &ci.name, &def_text],
+            &[
+                "kn-cinterop-v1",
+                kn_target,
+                &ci.name,
+                &def_text,
+                &ci.compiler_opts.join("\0"),
+            ],
             &[&tools.cinterop, &tools.compiler_jar],
             &watch_for_hash,
         )?;
@@ -535,6 +541,7 @@ pub(crate) fn prepare_native_cinterop_and_klibs(
             let obj_stamp = fingerprint(
                 &[
                     "kn-cinterop-c-v1",
+                    &ci_stamp,
                     target,
                     if release { "rel" } else { "dbg" },
                 ],
