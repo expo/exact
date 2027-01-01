@@ -534,7 +534,13 @@ fn isolate_archive(
         )
     } else {
         let mut link = Command::new(find_unix_cc(target, &[]));
-        link.args(["-nostdlib", "-no-pie", "-Wl,--gc-sections"]);
+        // Dissolve COMDAT groups before localizing. Otherwise the final
+        // link may discard one provider's private inline definitions.
+        link.args([
+            "-nostdlib",
+            "-no-pie",
+            "-Wl,--gc-sections,--force-group-allocation",
+        ]);
         let copy = Command::new(std::env::var_os("OBJCOPY").unwrap_or_else(|| "objcopy".into()));
         (link, copy)
     };
