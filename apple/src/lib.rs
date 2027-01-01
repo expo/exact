@@ -48,11 +48,7 @@ mod drive;
 #[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
 pub mod identifiers;
-#[cfg(all(
-    target_vendor = "apple",
-    not(exact_core_no_std),
-    any(not(exact_core_product), exact_kept_mutations)
-))]
+#[cfg(all(target_vendor = "apple", exact_kept_mutations, not(exact_core_no_std)))]
 pub mod kept_folder;
 #[cfg(any(
     exact_text_language,
@@ -103,6 +99,8 @@ mod list_rotors;
 mod meter;
 #[cfg(exact_motion_transaction)]
 mod motion_transaction;
+#[cfg(exact_picture_cache)]
+pub mod picture_cache;
 #[cfg(all(exact_native, exact_route_motion))]
 mod route_motion;
 #[cfg(exact_scroll_clip)]
