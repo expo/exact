@@ -2,7 +2,7 @@
 
 An app's `app.swift` holds Swift `async` methods and synchronous direct functions that Contract calls by name, as it calls [`app.ts`](typescript.md) and [`app.rs`](rust.md). Exact compiles `app.swift` to machine code on macOS 14.0+, iOS 16.0+, watchOS 26.0+, and Apple widgets (iPhone, Apple Watch, and Mac), and runs it natively in `exact test` on a Mac. An app with `app.swift` and no `app.ts` contains no JavaScript engine.
 
-Use it when you want Swift's concurrency, Swift packages, or Apple system frameworks such as `CryptoKit`, `Accelerate`, `CoreML`, `HealthKit`, or `UIKit`. An app can combine `app.swift` with `app.ts` and other compiled languages such as [`app.rs`](rust.md), [`app.c`](c.md), [`app.cpp`](cpp.md), [`app.zig`](zig.md), [`app.lsr`](laser-s.md), [`app.blood`](blood.md), and [`app.kt`](kotlin.md); each source or direct function lives in one file.
+Use it when you want Swift's concurrency, Swift packages, or Apple system frameworks such as `CryptoKit`, `Accelerate`, `CoreML`, `HealthKit`, or `UIKit`. An app can combine `app.swift` with `app.ts` and other [compiled languages](compiled-app-code.md) such as [`app.rs`](rust.md), [`app.c`](c.md), [`app.cpp`](cpp.md), [`app.zig`](zig.md), [`app.lsr`](laser-s.md), [`app.blood`](blood.md), [`app.kt`](kotlin.md), and [`app.aln`](alien.md); each source or direct function lives in one file.
 
 `app.swift` changes only with a new release of the app. If a function has to change in an [update over the air](../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates), write that function in `app.ts`.
 

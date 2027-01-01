@@ -2,7 +2,7 @@
 
 An app's `app.kt` holds Kotlin `suspend` methods and synchronous direct functions that Contract calls by name, as it calls [`app.ts`](typescript.md) and [`app.rs`](rust.md). Exact compiles `app.kt` to Android DEX running directly on Android's runtime (ART) with full access to `android.*`, `kotlinx.coroutines`, and Maven packages, to WebAssembly on the web, and to JVM bytecode in hostless `exact test`. An app with `app.kt` and no `app.ts` contains no JavaScript engine.
 
-Use it when you want Kotlin's coroutines, Android SDK APIs, or JVM/Android Maven libraries. An app can combine `app.kt` with `app.ts` and other compiled languages such as [`app.rs`](rust.md), [`app.c`](c.md), [`app.cpp`](cpp.md), [`app.zig`](zig.md), [`app.lsr`](laser-s.md), [`app.blood`](blood.md), and [`app.swift`](swift.md); each source or direct function lives in one file.
+Use it when you want Kotlin's coroutines, Android SDK APIs, or JVM/Android Maven libraries. An app can combine `app.kt` with `app.ts` and small-runtime [compiled languages](compiled-app-code.md) such as [`app.rs`](rust.md), [`app.c`](c.md), [`app.cpp`](cpp.md), [`app.zig`](zig.md), [`app.lsr`](laser-s.md), [`app.blood`](blood.md), and [`app.swift`](swift.md); each source or direct function lives in one file. Because Kotlin carries a large runtime, an app cannot combine `app.kt` with [`app.aln`](alien.md).
 
 `app.kt` changes only with a new release of the app. If a function has to change in an [update over the air](../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates), write that function in `app.ts`.
 
@@ -107,7 +107,7 @@ class App {
 val exactApp = exactExport(::App, "trips", "summarize", "addTrip")
 ```
 
-You need a JDK (`EXACT_JAVA_HOME` or `JAVA_HOME`), Kotlin (`EXACT_KOTLIN_HOME` or `kotlinc` on `PATH`), and the Android SDK for Android builds. After [building the CLI](start.md), run:
+You need a JDK 17+ pointed to by `EXACT_JAVA_HOME`, Kotlin pointed to by `EXACT_KOTLIN_HOME` (Kotlin 2.5+ with `kotlinc-js` and `kotlin-stdlib-wasm-js.klib` for web builds), and the Android SDK for Android builds. After [building the CLI](start.md), run:
 
 ```sh
 target/debug/exact dev android ../trips
