@@ -6,6 +6,8 @@ pub mod activity;
 #[cfg(feature = "app-code")]
 pub mod app_code;
 mod artwork;
+#[cfg(feature = "app-code")]
+pub mod bg_names;
 #[cfg(feature = "facts")]
 pub mod delivery;
 #[cfg(feature = "documents")]
@@ -33,6 +35,7 @@ pub use picture_cache::PictureCache;
 mod remote;
 #[cfg(feature = "wall-clock")]
 pub mod services;
+pub mod sounds;
 mod streams;
 pub mod surfaces;
 pub use metadata::{check_dataset, check_dataset_for};
@@ -250,10 +253,8 @@ pub use presenter::{
 use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;
 
-/// The folder for an installed app or development session below the Exact data root.
-pub fn app_dir(root: &Path, id: &str, dev: bool) -> std::path::PathBuf {
-    root.join(if dev { "dev" } else { "apps" }).join(id)
-}
+mod folders;
+pub use folders::{app_dir, desktop_app_dir, xdg_root};
 
 pub fn describe(root: &Path, plan: &Plan, dev: bool) -> Result<App, Refusals> {
     describe_inner(root, plan, dev, None)
@@ -654,6 +655,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         return Err("a Linux local binding cannot open a network image".into());
     }
     surfaces::admit(app, p)?;
+    sounds::admit(app, p)?;
     let window = |links| window::opened(p, links, opens, app.uniform);
     let links = match &app.payload {
         #[cfg(feature = "signed-live")]
@@ -685,11 +687,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     }
     if !p.tools.is_empty()
         || (app.world.is_none() && app.surfaces.is_none() && !drawing && !p.surfaces.is_empty())
-        || !p.sounds.is_empty()
     {
         return Err(
-            "Linux alpha supports static controls without tools, embedded surfaces or sounds"
-                .into(),
+            "Linux alpha supports static controls without tools or embedded surfaces".into(),
         );
     }
     if MOTION {

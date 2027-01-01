@@ -209,6 +209,9 @@ pub fn run_providers(
     packages: Vec<crate::providers::Package>,
     factories: &[views::Bindings],
 ) -> Result<(), String> {
+    if super::try_headless_background()? {
+        return Ok(());
+    }
     let linked = Linked {
         release,
         packages,
@@ -494,6 +497,7 @@ pub(super) fn show_providers(
             Some(digest),
             &plan,
             cfg!(feature = "app-code-http") && code_http,
+            crate::app_code::AppIdentity::new(&app.id, app.dev),
         )?
         .with_dev_nav(dev_nav);
         #[cfg(all(feature = "script-actor", feature = "app-code-direct"))]
@@ -622,11 +626,12 @@ pub(super) fn show_providers(
         }
         #[cfg(feature = "reads")]
         Transport::Reads => {
+            let name = app.name.clone();
             let start = worker::work::<LINKED_MOTION, _, _>(plan, reorder, catalogue, move |_| {
                 let reads = reads(&app)?;
                 Ok((app.images, calls, reads))
             });
-            window(app.name, options, start)
+            window(name, options, start)
         }
         #[cfg(feature = "sends")]
         Transport::Sends => with_sends(app, plan, calls, catalogue, options),

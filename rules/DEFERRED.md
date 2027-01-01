@@ -443,8 +443,10 @@ than the beta still needs that reason answered.
   iOS and macOS providers that borrow a read-only URL for one async
   operation and release a picked file passed to the call. This includes
   Finder drops on macOS. A macOS provider can also read a finished voice
-  note again until the session ends. General temporary writes stay
-  unavailable on macOS.
+  note again until the session ends. Under the same waiver the owner
+  released macOS providers that write their own files with the app’s
+  unscoped `fs.write` grant. Removing session files with `removeFile`
+  stays unavailable on macOS.
 
 - **Video recording on Android, iOS, macOS and the web** (LLP 1172.008.000 §3.5). The owner waiver of
   2026-12-23 covers `startVideoRecording` and `stopVideoRecording` in an
@@ -746,7 +748,7 @@ than the beta still needs that reason answered.
   The owner waiver of 2026-12-23 covers `-exact-video-start="best"` for HLS recordings in those apps, on Android, on Linux and on Windows.
   In Linux and Windows apps it also covers a start by recent throughput and the limit of the rendition to the box.
   It also covers `poster`, `playbackRate` and addresses from data for a `video` in Linux apps.
-  The owner released `-exact-video-cuts` for local video on the web, in standalone iOS and macOS apps and in Android and Linux apps under the same waiver.
+  The owner released `-exact-video-cuts` for local video on the web, in standalone iOS and macOS apps and in Android, Linux and Windows apps under the same waiver.
   The owner released Windows video feeds with posters and MP4 and HLS addresses from data under the same waiver.
   The owner released automatic picture in picture for inline video on the web, in standalone iOS apps and on Android under the same waiver.
 - **Cross-platform background tasks (`@exact/background`, `background_tasks` manifest, and host adapters)**

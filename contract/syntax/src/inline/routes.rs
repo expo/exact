@@ -16,8 +16,8 @@ pub(crate) use stacks::normalize_stack_splits;
 mod visits;
 use super::{Component, Owner, SyntaxError};
 pub(super) use visits::{
-    restoration_errors, route_resource_lookup_expr, route_visits_expr, visit_inputs,
-    zero_expr_for_type,
+    optional_row_answer, restoration_errors, route_resource_lookup_expr, route_visits_expr,
+    visit_inputs, zero_expr_for_type,
 };
 
 /// Internal route entry loop variable synthesized by declarative `outlet` expansion.
@@ -1012,6 +1012,19 @@ fn build_route_arms(
     }
     arms.reverse();
     (arms, index)
+}
+
+/// How many arms the outlet has for the screens of `file`.
+pub fn screen_arms(file: &File) -> usize {
+    let Some(routes) = &file.routes else {
+        return 0;
+    };
+    let rows = routes.rows.iter();
+    let parents: Vec<_> = rows
+        .map(|row| providing_parent(file, routes, row))
+        .collect();
+    let drawn = drawn_rows(file, routes, &parents);
+    drawn.iter().filter(|rows| !rows.is_empty()).count()
 }
 
 /// The routes that the arm of each row draws, in table order. Rows that open the same screen in the
