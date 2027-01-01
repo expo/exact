@@ -190,6 +190,66 @@ fn accessory_window(worker: bool, automatic: bool) {
 }
 
 #[test]
+#[ignore = "checks the same bundled picture in native AppKit menus offscreen"]
+fn pictures_in_native_menus() {
+    let app = tempfile::tempdir().unwrap();
+    let ws = workspace_root();
+    let assets = app.path().join("assets");
+    std::fs::create_dir(&assets).unwrap();
+    std::fs::copy(
+        ws.join("apps/apple-images/assets/sample.png"),
+        assets.join("mark.png"),
+    )
+    .unwrap();
+    std::fs::copy(assets.join("mark.png"), assets.join("missing.png")).unwrap();
+    std::fs::write(
+        assets.join("mark.svg"),
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="20"><rect width="10" height="20" fill="blue"/></svg>"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        r#"component App:
+  state source = "assets/mark.png"
+  action choose(value: string):
+    source = value
+  view:
+    column:
+      button "Symbol" press=choose("symbol:star") testId="symbol"
+      button "PNG" press=choose("assets/mark.png") testId="png"
+      button "SVG" press=choose("svg") testId="svg"
+      button "Missing" press=choose("assets/missing.png") testId="missing"
+      button "Network" press=choose("https://example.invalid/mark.png") testId="network"
+      button "Choices" -exact-menu="status" popovertarget="marks" testId="choices"
+      button "Pick" -exact-menu="menu(Message)" popovertarget="marks" testId="pick"
+      button "Open" popovertarget="marks" testId="open"
+      button "Hold" contextPopover="marks"
+      column id="marks" role="menu" popover="auto" testId="marks":
+        button press=choose("assets/mark.png") popovertarget="marks" popovertargetaction="hide":
+          image (source == "svg" ? "assets/mark.svg" : source) alt="Mark"
+          text "Choose"
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Marks","id":"org.example.marks"}}"#,
+    )
+    .unwrap();
+    let home = build_window_fixture(
+        app.path(),
+        &ws.join("target/macos-menu-pictures"),
+        "Marks",
+        include_str!("MenuPictures.swift"),
+        WindowMode::Offscreen,
+    );
+    let resources = home.path().join("Marks.app/Contents/Resources/assets");
+    std::fs::remove_file(resources.join("missing.png")).unwrap();
+    std::fs::remove_file(resources.join("mark.svg")).unwrap();
+    run_window(&home, "Marks", ["--exact-background"]);
+}
+
+#[test]
 #[ignore = "loads a bundled image and a vector into native status items without a dialog"]
 fn status_icons_follow_the_source_image() {
     let app = tempfile::tempdir().unwrap();
@@ -730,6 +790,7 @@ fn only_a_japanese_app_or_the_shared_host_links_menu_titles() {
         assert_eq!(links.contains("ExactMenuTitles"), linked, "{lang}");
         let plist = render_info_plist(&config).unwrap();
         assert_eq!(plist.contains("<string>編集</string>"), linked, "{lang}");
+        assert_eq!(plist.contains("<string>戻る</string>"), linked, "{lang}");
         assert!(plist.contains(&format!("<string>{lang}</string>")));
     }
     // Several strings tables bring the titles of each, whatever the first one is.
@@ -860,6 +921,7 @@ fn hidden_title_survives_reopening_and_toolbar_changes() {
             "app": {"name": "Hidden", "id": "org.example.hidden"},
             "host": {"macos": {"workerEngine": false, "window": {
                 "hiddenTitle": true,
+                "named": {"compose": {"idealWidth": 50000, "idealHeight": 480}},
                 "background": {"light": "#f8fafc", "dark": "#0f172a"}
             }}}
         })
@@ -1361,6 +1423,77 @@ fn directional_shortcuts_follow_the_page() {
   }
 }
 "#,
+        false,
+    );
+}
+
+#[test]
+#[ignore = "zooms a resizable AppKit window offscreen"]
+fn zoom_uses_the_ideal_content_size() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        "component App:\n  view:\n    text \"Document\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Zoom","id":"org.example.zoom"},"host":{"macos":{"window":{
+            "width":600,"height":500,"idealWidth":900,"idealHeight":700
+        }}}}"#,
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-ideal-window"),
+        "Zoom",
+        include_str!("IdealWindow.swift"),
+        false,
+    );
+}
+
+#[test]
+#[ignore = "zooms pages below and behind a sidebar toolbar in offscreen AppKit windows"]
+fn zoom_accounts_for_the_sidebar_toolbar() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        r#"routes nav:
+  library "/" split Library minWidth=600 default=all:
+    all "/all" Document
+
+component App:
+  state cover = false
+  action toggle:
+    cover = !cover
+  view:
+    main viewport-fit=(cover ? "cover" : "auto") width="100%" height="100%":
+      outlet
+      button "Cover" testId="cover" press=toggle
+
+component Library:
+  view:
+    link "Draft" href="/all" target="draft"
+
+component Document:
+  view:
+    link "New" href="/all" target="_blank"
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"SidebarZoom","id":"org.example.sidebarzoom"},
+        "host":{"macos":{"workerEngine":false,"window":{
+            "width":800,"height":500,"idealWidth":900,"idealHeight":700
+        }}}}"#,
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-sidebar-zoom"),
+        "SidebarZoom",
+        include_str!("SidebarZoom.swift"),
         false,
     );
 }

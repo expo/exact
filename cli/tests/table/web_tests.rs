@@ -212,6 +212,25 @@ test "blocks"
 }
 
 #[test]
+fn convex_socket_answers_run_in_the_engine_and_browser() {
+    let suite = br#"test "send":
+  answer socket "wss://a/" with convex {"mutations":{"todos:add":{}}}
+"#;
+    let files: super::Files = &[("app.test.contract", suite)];
+    for host in ["ios", "windows", "macos", "web"] {
+        let (out, _) = run(&format!("exact check {host} app.test.contract"), files);
+        if host == "web" {
+            assert!(out.findings.is_empty(), "{out:?}");
+        } else {
+            let refusal = &out.findings[0];
+            assert!(refusal.message.contains("with convex"), "{refusal:?}");
+            assert!(refusal.message.contains("exact test"), "{refusal:?}");
+            assert_eq!(refusal.range.as_ref().unwrap().line, 2);
+        }
+    }
+}
+
+#[test]
 fn burst_needs_the_hostless_reply_schedule() {
     let suite = br#"test "edit"
   burst
@@ -985,8 +1004,6 @@ answer capture "ink" "app:/tmp/a.png" with 64x32
 fail capture "ink" "app:/tmp/a.png" with "UnknownError"
 emit "id" done with 1
 release emit first
-answer socket "wss://a.test/" with [at 0 "a"]
-expect sent "wss://a.test/" times == 1
 request POST "/a" {}
 fresh
 seed 1
@@ -1030,6 +1047,7 @@ tap "id" mediasession "play" expect refusal
         "Stored",
         "BeforeData",
         "AnswerEvents",
+        "AnswerSocket",
         "AnswerFetch",
         "FailFetch",
         "PassFetch",
@@ -1042,6 +1060,7 @@ tap "id" mediasession "play" expect refusal
         "DeferCall",
         "ReleaseCall",
         "ExpectFetch",
+        "ExpectSocket",
         "ExpectRequest",
         "ExpectNoRequests",
         "Back",
@@ -1088,17 +1107,11 @@ tap "id" mediasession "play" expect refusal
         let hostless = [
             "emit \"id\" done with 1",
             "release emit first",
-            "answer socket \"wss://a.test/\"",
-            "expect sent \"wss://a.test/\"",
             "expect sound",
         ];
         if matches!(
             case.steps[0],
-            Step::Emit { .. }
-                | Step::ReleaseEmit { .. }
-                | Step::AnswerSocket { .. }
-                | Step::ExpectSocket { .. }
-                | Step::ExpectSound { .. }
+            Step::Emit { .. } | Step::ReleaseEmit { .. } | Step::ExpectSound { .. }
         ) {
             assert!(hostless.iter().any(|words| finding.message.contains(words)));
             assert!(finding.message.contains("`exact test` without a host"));
@@ -1185,7 +1198,7 @@ component App:
 fn screenshots_are_local_to_a_case_and_need_a_presenter() {
     let save = r#"remember screenshot "stage" at 96 88 size 120 40 as typed"#;
     let check = r#"expect screenshot "stage" at 96 88 size 120 40 matches typed"#;
-    let case = format!("test \"put\"\n  {save}\n  {check} within 2\n");
+    let case = format!("test \"put\"\n  {save}\n  {check} within 2 except 12.5%\n");
     let (out, _) = run(
         "exact test",
         &[
@@ -1203,16 +1216,23 @@ fn screenshots_are_local_to_a_case_and_need_a_presenter() {
         steps[0]["steps"],
         serde_json::json!([
             {"op":"remember-screenshot","target":"stage","rect":[96,88,120,40],"name":"typed","line":2},
-            {"op":"expect-screenshot","target":"stage","rect":[96,88,120,40],"name":"typed","within":2,"line":3}
+            {"op":"expect-screenshot","target":"stage","rect":[96,88,120,40],"name":"typed","within":2,"except":12.5,"line":3}
         ])
     );
     for bad in [
         format!("{case}test \"next\"\n  {check}\n"),
-        case.replace(check, save).replace(" within 2", ""),
+        case.replace(check, save)
+            .replace(" within 2 except 12.5%", ""),
         case.replace("96 88", "-1 88"),
         case.replace("120 40", "120 0"),
         case.replace("within 2", "within 256"),
         case.replace("within 2", "within 1.5"),
+        case.replace("12.5%", "100%"),
+        case.replace("12.5%", "-1%"),
+        case.replace("12.5%", "0.125%"),
+        case.replace("12.5%", "12"),
+        case.replace("12.5%", "12 %"),
+        case.replace("as typed", "as typed except 5%"),
         case.replacen("120 40", "40 120", 1),
     ] {
         assert!(contract::tests(&bad).is_err(), "{bad}");

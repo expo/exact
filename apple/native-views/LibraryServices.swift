@@ -5,8 +5,10 @@ import Foundation
 import LocalAuthentication
 import UniformTypeIdentifiers
 
-#if canImport(UIKit)
+#if os(iOS)
   import UIKit
+#elseif os(watchOS)
+  import WatchKit
 #elseif canImport(AppKit)
   import AppKit
 #endif
@@ -67,7 +69,7 @@ final class PickContinuation: @unchecked Sendable {
   private let lock = NSLock()
   private var ctx: UnsafeMutableRawPointer?
   private let done: Done
-  #if canImport(UIKit)
+  #if os(iOS)
     var controller: UIDocumentPickerViewController?
     var delegate: AnyObject?
   #elseif canImport(AppKit)
@@ -92,7 +94,7 @@ final class PickContinuation: @unchecked Sendable {
   deinit { fail("E_CANCELLED:picker released") }
 }
 
-#if canImport(UIKit)
+#if os(iOS)
   @MainActor
   private final class IosPickerDelegate: NSObject, UIDocumentPickerDelegate,
     UIAdaptivePresentationControllerDelegate
@@ -107,9 +109,247 @@ final class PickContinuation: @unchecked Sendable {
   }
 #endif
 
+#if os(watchOS)
+  /// Implemented by the watch host's `WKApplicationDelegate` adaptor so lifecycle callbacks
+  /// flow into the per-session `ExactLibraryServicesHost` without global mutable state (P12).
+  public protocol ExactWatchServicesDelegate: AnyObject {
+    func attachServicesHost(_ host: ExactLibraryServicesHost)
+  }
+
+  private final class WatchBgTaskState: @unchecked Sendable {
+    let cond = NSCondition()
+    var started = false
+    var ended = false
+    var expired = false
+  }
+#endif
+
 private final class MainResultBox<T>: @unchecked Sendable {
   var done = false
   var value: T?
+}
+
+/// Drop-once, reply-once owner for a `exact_app::platform::main_thread` closure queued on the
+/// Apple main thread (LLP 1279 step 5c, P12).
+final class MainClosureBox: @unchecked Sendable {
+  typealias Invoke =
+    @convention(c) (
+      UnsafeMutableRawPointer?, UInt8, UnsafeRawPointer?, UnsafeRawPointer?, UnsafeRawPointer?,
+      UnsafeRawPointer?
+    ) -> Void
+  typealias DropFn = @convention(c) (UnsafeMutableRawPointer?) -> Void
+  typealias Done =
+    @convention(c) (UnsafeMutableRawPointer?, Bool, UnsafePointer<UInt8>?, Int) -> Void
+
+  private let lock = NSLock()
+  private var closureCtx: UnsafeMutableRawPointer?
+  private var replyCtx: UnsafeMutableRawPointer?
+  private let invoke: Invoke
+  private let dropFn: DropFn
+  private let done: Done
+
+  init(
+    closureCtx: UnsafeMutableRawPointer?,
+    invoke: @escaping Invoke,
+    dropFn: @escaping DropFn,
+    replyCtx: UnsafeMutableRawPointer?,
+    done: @escaping Done
+  ) {
+    self.closureCtx = closureCtx
+    self.invoke = invoke
+    self.dropFn = dropFn
+    self.replyCtx = replyCtx
+    self.done = done
+  }
+
+  private func take() -> (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?)? {
+    lock.withLock {
+      guard closureCtx != nil || replyCtx != nil else { return nil }
+      defer {
+        closureCtx = nil
+        replyCtx = nil
+      }
+      return (closureCtx, replyCtx)
+    }
+  }
+
+  func run(
+    kind: UInt8,
+    _ h0: UnsafeRawPointer?,
+    _ h1: UnsafeRawPointer?,
+    _ h2: UnsafeRawPointer?,
+    _ h3: UnsafeRawPointer?
+  ) {
+    guard let (c, r) = take() else { return }
+    invoke(c, kind, h0, h1, h2, h3)
+    done(r, true, nil, 0)
+  }
+
+  func cancel(_ reason: String) {
+    guard let (c, r) = take() else { return }
+    dropFn(c)
+    let bytes = Array(reason.utf8)
+    bytes.withUnsafeBufferPointer { done(r, false, $0.baseAddress, $0.count) }
+  }
+
+  deinit {
+    cancel("E_CANCELLED:session closed")
+  }
+}
+
+#if os(iOS)
+  @MainActor
+  private func nearestViewController(from view: UIView) -> UIViewController? {
+    var responder: UIResponder? = view
+    while let current = responder {
+      if let vc = current as? UIViewController { return vc }
+      responder = current.next
+    }
+    return view.window?.rootViewController
+  }
+
+  @MainActor
+  private func resolveIosHandles(presenter: AnyObject?) -> (
+    UIWindowScene?, UIWindow?, UIViewController?
+  ) {
+    var window: UIWindow?
+    var vc: UIViewController?
+    if let view = presenter as? UIView {
+      window = view.window
+      vc = nearestViewController(from: view)
+    } else if let controller = presenter as? UIViewController {
+      vc = controller
+      window = controller.viewIfLoaded?.window
+    }
+    var scene = window?.windowScene
+    if scene == nil {
+      scene =
+        UIApplication.shared.connectedScenes
+        .compactMap { $0 as? UIWindowScene }
+        .first { $0.activationState == .foregroundActive }
+        ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+    }
+    if window == nil {
+      window = scene?.windows.first(where: \.isKeyWindow) ?? scene?.windows.first
+    }
+    if vc == nil {
+      vc = window?.rootViewController
+    }
+    return (scene, window, vc)
+  }
+#elseif canImport(AppKit)
+  @MainActor
+  private func resolveMacWindow(presenter: AnyObject?) -> NSWindow? {
+    if let view = presenter as? NSView, let win = view.window { return win }
+    if let win = presenter as? NSWindow { return win }
+    return NSApp?.keyWindow ?? NSApp?.mainWindow
+  }
+#endif
+
+/// Persisted schedule state for one watchOS background task (B.7).
+struct WatchBgTaskEntry: Codable, Equatable {
+  let source: String
+  let intervalSec: Double
+  var nextRepeatingEpoch: Double?
+  var nextOneShotEpoch: Double?
+
+  var earliestEpoch: Double? {
+    [nextRepeatingEpoch, nextOneShotEpoch].compactMap { $0 }.min()
+  }
+}
+
+/// Pure watchOS background refresh scheduler managing watchOS's single pending
+/// `WKApplicationRefreshBackgroundTask` slot across repeating, one-shot, and unregistered tasks.
+struct WatchBackgroundPlanner {
+  var tasks: [String: WatchBgTaskEntry] = [:]
+
+  mutating func register(taskId: String, source: String, intervalSec: Double, now: Double) -> (
+    taskId: String, fireEpoch: Double
+  )? {
+    let sec = max(1.0, intervalSec)
+    tasks[taskId] = WatchBgTaskEntry(
+      source: source, intervalSec: sec, nextRepeatingEpoch: now + sec,
+      nextOneShotEpoch: tasks[taskId]?.nextOneShotEpoch)
+    return earliestPending()
+  }
+
+  mutating func request(taskId: String, sourceOverride: String, delaySec: Double, now: Double) -> (
+    error: String?, next: (taskId: String, fireEpoch: Double)?
+  ) {
+    let existing = tasks[taskId]
+    let resolved = sourceOverride.isEmpty ? (existing?.source ?? "") : sourceOverride
+    guard !resolved.isEmpty else {
+      return ("background task `\(taskId)` is not registered", nil)
+    }
+    let sec = max(1.0, delaySec)
+    tasks[taskId] = WatchBgTaskEntry(
+      source: resolved, intervalSec: existing?.intervalSec ?? sec,
+      nextRepeatingEpoch: existing?.nextRepeatingEpoch, nextOneShotEpoch: now + sec)
+    return (nil, earliestPending())
+  }
+
+  mutating func unregister(taskId: String) -> (taskId: String, fireEpoch: Double)? {
+    tasks.removeValue(forKey: taskId)
+    return earliestPending()
+  }
+
+  func earliestPending() -> (taskId: String, fireEpoch: Double)? {
+    var best: (String, Double)?
+    for id in tasks.keys.sorted() {
+      guard let due = tasks[id]?.earliestEpoch else { continue }
+      if best == nil || due < best!.1 { best = (id, due) }
+    }
+    return best
+  }
+
+  /// Resolves a watchOS background refresh wake at `now`, returning `(dueSources, nextToSchedule)`.
+  /// Unregistered tasks are ignored and never fall back to taskId or another task's source.
+  mutating func handleWake(wokenTaskId: String?, now: Double) -> (
+    sources: [String], next: (taskId: String, fireEpoch: Double)?
+  ) {
+    let skew = 1.0
+    var sources: [String] = []
+    for id in tasks.keys.sorted() {
+      guard var entry = tasks[id] else { continue }
+      let oneShotDue = entry.nextOneShotEpoch.map { $0 <= now + skew } ?? false
+      let repDue = entry.nextRepeatingEpoch.map { $0 <= now + skew } ?? false
+      guard oneShotDue || repDue || wokenTaskId == id else { continue }
+      sources.append(entry.source)
+      if oneShotDue || repDue {
+        if oneShotDue { entry.nextOneShotEpoch = nil }
+        if repDue { entry.nextRepeatingEpoch = now + entry.intervalSec }
+      } else if let r = entry.nextRepeatingEpoch, let o = entry.nextOneShotEpoch {
+        if o <= r {
+          entry.nextOneShotEpoch = nil
+        } else {
+          entry.nextRepeatingEpoch = now + entry.intervalSec
+        }
+      } else if entry.nextOneShotEpoch != nil {
+        entry.nextOneShotEpoch = nil
+      } else if entry.nextRepeatingEpoch != nil {
+        entry.nextRepeatingEpoch = now + entry.intervalSec
+      }
+      if entry.earliestEpoch == nil {
+        tasks.removeValue(forKey: id)
+      } else {
+        tasks[id] = entry
+      }
+    }
+    return (sources, earliestPending())
+  }
+}
+
+/// Deduplicates consecutive foreground (`1`) / background (`2`) callbacks on watchOS
+/// (`applicationWillEnterForeground` followed immediately by `applicationDidBecomeActive`, B.8).
+struct WatchLifeFilter {
+  private var lastVisibility: UInt8?
+
+  mutating func shouldDeliver(_ kind: UInt8) -> Bool {
+    guard kind == 1 || kind == 2 else { return true }
+    if lastVisibility == kind { return false }
+    lastVisibility = kind
+    return true
+  }
 }
 
 /// Per-session Apple services owner for compiled app code (P12).
@@ -133,7 +373,14 @@ public final class ExactLibraryServicesHost: @unchecked Sendable {
     private var activities: [UInt64: NSObjectProtocol] = [:]
     private var macBgTasks: [String: NSBackgroundActivityScheduler] = [:]
     private var macBgSources: [String: String] = [:]
+    private var macBgCancels: [String: [ObjectIdentifier: ExactBgCancel]] = [:]
     private var memorySource: DispatchSourceMemoryPressure?
+  #elseif os(watchOS)
+    private var watchTasks: [UInt64: WatchBgTaskState] = [:]
+    private var watchLifeDeliver: (@Sendable (UInt8, UInt64) -> Void)?
+    private var watchLifeFilter = WatchLifeFilter()
+    private var watchMemorySource: DispatchSourceMemoryPressure?
+    private var watchBgCancels: [String: [ObjectIdentifier: ExactBgCancel]] = [:]
   #endif
 
   public init(presenter: AnyObject? = nil) { self.presenter = presenter }
@@ -164,7 +411,7 @@ public final class ExactLibraryServicesHost: @unchecked Sendable {
 
   public func startLifeObserver(deliver: @escaping @Sendable (UInt8, UInt64) -> Void) {
     let nc = NotificationCenter.default
-    #if canImport(UIKit)
+    #if os(iOS)
       let pairs: [(Notification.Name, UInt8)] = [
         (UIApplication.willEnterForegroundNotification, 1),
         (UIApplication.didEnterBackgroundNotification, 2),
@@ -192,9 +439,34 @@ public final class ExactLibraryServicesHost: @unchecked Sendable {
           memorySource = src
           src.resume()
         }
+      #elseif os(watchOS)
+        watchLifeDeliver = deliver
+        if watchMemorySource == nil {
+          let src = DispatchSource.makeMemoryPressureSource(
+            eventMask: [.warning, .critical], queue: .global(qos: .utility))
+          src.setEventHandler { deliver(3, 0) }
+          watchMemorySource = src
+          src.resume()
+        }
       #endif
     }
+    #if os(watchOS)
+      (presenter as? ExactWatchServicesDelegate)?.attachServicesHost(self)
+    #endif
   }
+
+  #if os(watchOS)
+    /// Forwards a `WKApplicationDelegate` lifecycle callback (`1` foreground, `2` background,
+    /// `3` memory warning) to the attached compiled library session, suppressing duplicate
+    /// consecutive foreground/background transitions.
+    public func deliverLifeEvent(_ kind: UInt8, taskId: UInt64 = 0) {
+      let cb: (@Sendable (UInt8, UInt64) -> Void)? = lock.withLock {
+        guard !closed, watchLifeFilter.shouldDeliver(kind) else { return nil }
+        return watchLifeDeliver
+      }
+      cb?(kind, taskId)
+    }
+  #endif
 
   func runOnMainAbortable<T>(_ body: @escaping @MainActor () -> T) -> T? {
     if Thread.isMainThread {
@@ -223,6 +495,41 @@ public final class ExactLibraryServicesHost: @unchecked Sendable {
     let out = box.done ? box.value : nil
     mainCond.unlock()
     return out
+  }
+
+  /// Dispatches a compiled-code closure onto the Apple main thread, lending borrowed platform
+  /// handles valid strictly for the duration of the closure (`withExtendedLifetime`). Never
+  /// blocks the caller thread; guarantees drop-once and reply-once even if `stop()` races.
+  func runPlatformMain(_ box: MainClosureBox) {
+    guard lock.withLock({ !closed }) else {
+      box.cancel("E_CANCELLED:session closed")
+      return
+    }
+    DispatchQueue.main.async { [weak self] in
+      guard let self, self.lock.withLock({ !self.closed }) else {
+        box.cancel("E_CANCELLED:session closed")
+        return
+      }
+      MainActor.assumeIsolated {
+        #if os(iOS)
+          let (scene, window, vc) = resolveIosHandles(presenter: self.presenter)
+          withExtendedLifetime((scene, window, vc)) {
+            let h0 = scene.map { UnsafeRawPointer(Unmanaged.passUnretained($0).toOpaque()) }
+            let h1 = window.map { UnsafeRawPointer(Unmanaged.passUnretained($0).toOpaque()) }
+            let h2 = vc.map { UnsafeRawPointer(Unmanaged.passUnretained($0).toOpaque()) }
+            box.run(kind: 1, h0, h1, h2, nil)
+          }
+        #elseif canImport(AppKit)
+          let window = resolveMacWindow(presenter: self.presenter)
+          withExtendedLifetime(window) {
+            let h0 = window.map { UnsafeRawPointer(Unmanaged.passUnretained($0).toOpaque()) }
+            box.run(kind: 2, h0, nil, nil, nil)
+          }
+        #else
+          box.run(kind: 0, nil, nil, nil, nil)
+        #endif
+      }
+    }
   }
 
   /// Longest safe wait inside UIKit's background-task expiration handler.
@@ -340,7 +647,7 @@ public final class ExactLibraryServicesHost: @unchecked Sendable {
   public func beginBackgroundTask(
     name: String, onExpiring: @escaping @Sendable (UInt64) -> Void
   ) -> (taskId: UInt64, remainingMs: UInt64?)? {
-    #if canImport(UIKit)
+    #if os(iOS)
       final class AppBox: @unchecked Sendable {
         var app: UIApplication?
       }
@@ -370,6 +677,57 @@ public final class ExactLibraryServicesHost: @unchecked Sendable {
         }
       )
       return beginIosBackgroundTask(name: name, onExpiring: onExpiring, driver: driver)
+    #elseif os(watchOS)
+      let state = WatchBgTaskState()
+      let id: UInt64? = lock.withLock {
+        guard !closed else { return nil }
+        nextTaskId += 1
+        let assigned = nextTaskId
+        watchTasks[assigned] = state
+        return assigned
+      }
+      guard let id else { return nil }
+      ProcessInfo.processInfo.performExpiringActivity(withReason: name) { [weak self] expired in
+        if expired {
+          state.cond.lock()
+          let alreadyEnded = state.ended
+          state.expired = true
+          state.cond.broadcast()
+          state.cond.unlock()
+          if !alreadyEnded {
+            onExpiring(id)
+            let deadline = Date(timeIntervalSinceNow: 2.0)
+            state.cond.lock()
+            while !state.ended {
+              if !state.cond.wait(until: deadline) { break }
+            }
+            state.ended = true
+            state.cond.unlock()
+          }
+          _ = self?.lock.withLock { self?.watchTasks.removeValue(forKey: id) }
+          return
+        }
+        state.cond.lock()
+        state.started = true
+        state.cond.broadcast()
+        while !state.ended && !state.expired {
+          state.cond.wait()
+        }
+        state.cond.unlock()
+        _ = self?.lock.withLock { self?.watchTasks.removeValue(forKey: id) }
+      }
+      let startDeadline = Date(timeIntervalSinceNow: 1.0)
+      state.cond.lock()
+      while !state.started && !state.ended && !state.expired {
+        if !state.cond.wait(until: startDeadline) { break }
+      }
+      let accepted = state.started && !state.expired
+      state.cond.unlock()
+      if !accepted {
+        endBackgroundTask(id)
+        return nil
+      }
+      return (id, nil)
     #elseif canImport(AppKit)
       let id: UInt64? = lock.withLock {
         guard !closed else { return nil }
@@ -409,12 +767,21 @@ public final class ExactLibraryServicesHost: @unchecked Sendable {
       if let token = lock.withLock({ activities.removeValue(forKey: id) }) {
         ProcessInfo.processInfo.endActivity(token)
       }
+    #elseif os(watchOS)
+      if let state = lock.withLock({ watchTasks.removeValue(forKey: id) }) {
+        state.cond.lock()
+        state.ended = true
+        state.cond.broadcast()
+        state.cond.unlock()
+      }
     #endif
   }
 
   public static func makeAuthContext(prompt: String?) -> LAContext {
     let context = LAContext()
-    if let prompt, !prompt.isEmpty { context.localizedReason = prompt }
+    #if !os(watchOS)
+      if let prompt, !prompt.isEmpty { context.localizedReason = prompt }
+    #endif
     return context
   }
 
@@ -540,7 +907,7 @@ public final class ExactLibraryServicesHost: @unchecked Sendable {
     guard lock.withLock({ !closed && activePickers[key] === continuation }) else {
       return continuation.fail("E_CANCELLED:picker cancelled")
     }
-    #if canImport(UIKit)
+    #if os(iOS)
       guard let vc = resolvePresentingViewController() else {
         _ = lock.withLock { activePickers.removeValue(forKey: key) }
         return continuation.fail("E_UNAVAILABLE:no active view controller")
@@ -572,12 +939,12 @@ public final class ExactLibraryServicesHost: @unchecked Sendable {
       }
     #else
       _ = lock.withLock { activePickers.removeValue(forKey: key) }
-      continuation.fail("E_UNSUPPORTED:document picker unavailable")
+      continuation.fail("E_UNSUPPORTED:document picker unavailable on watchOS")
     #endif
   }
 
   private func finishPick(key: PickKey, continuation: PickContinuation, urls: [URL]?) {
-    #if canImport(UIKit)
+    #if os(iOS)
       continuation.controller = nil
       continuation.delegate = nil
     #elseif canImport(AppKit)
@@ -623,7 +990,7 @@ public final class ExactLibraryServicesHost: @unchecked Sendable {
     for cont in pickers { cont.fail(reason) }
     DispatchQueue.main.async {
       for cont in pickers {
-        #if canImport(UIKit)
+        #if os(iOS)
           cont.controller?.dismiss(animated: false)
           cont.controller = nil
           cont.delegate = nil
@@ -641,46 +1008,59 @@ public final class ExactLibraryServicesHost: @unchecked Sendable {
     }
   }
 
-  #if canImport(UIKit)
+  #if os(iOS)
     @MainActor
     private func resolvePresentingViewController() -> UIViewController? {
-      var base: UIViewController?
-      if let view = presenter as? UIView {
-        var r: UIResponder? = view
-        while let cur = r {
-          if let vc = cur as? UIViewController {
-            base = vc
-            break
-          }
-          r = cur.next
-        }
-        base = base ?? view.window?.rootViewController
-      }
-      if base == nil {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        base =
-          scenes.first(where: { $0.activationState == .foregroundActive })?.keyWindow?
-          .rootViewController ?? scenes.first?.keyWindow?.rootViewController
-      }
+      var base = resolveIosHandles(presenter: presenter).2
       while let next = base?.presentedViewController { base = next }
       return base
     }
   #elseif canImport(AppKit)
+    func runTrackedMacBackground(
+      taskId: String, source: String, invoke: @Sendable (String, ExactBgCancel) -> Void
+    ) -> Bool {
+      let cancel = ExactBgCancel()
+      let key = ObjectIdentifier(cancel)
+      let admitted: Bool = lock.withLock {
+        guard !closed else { return false }
+        macBgCancels[taskId, default: [:]][key] = cancel
+        return true
+      }
+      guard admitted else {
+        cancel.close()
+        return false
+      }
+      defer {
+        lock.withLock {
+          macBgCancels[taskId]?.removeValue(forKey: key)
+          if macBgCancels[taskId]?.isEmpty == true {
+            macBgCancels.removeValue(forKey: taskId)
+          }
+        }
+        cancel.close()
+      }
+      invoke(source, cancel)
+      return true
+    }
+
     func macBackgroundOp(
       action: UInt8, taskId: String, source: String, earliestMs: Int64,
-      invoke: @escaping @Sendable (String) -> Void
+      invoke: @escaping @Sendable (String, ExactBgCancel) -> Void
     ) -> String? {
       let recurringKey = "r:\(taskId)"
       let oneShotKey = "o:\(taskId)"
       if action == 3 {
-        let removed: [NSBackgroundActivityScheduler] = lock.withLock {
+        let (removed, cancels): ([NSBackgroundActivityScheduler], [ExactBgCancel]) = lock.withLock {
           macBgSources.removeValue(forKey: taskId)
-          return [
+          let active = macBgCancels.removeValue(forKey: taskId).map { Array($0.values) } ?? []
+          let scheds = [
             macBgTasks.removeValue(forKey: recurringKey),
             macBgTasks.removeValue(forKey: oneShotKey),
           ].compactMap { $0 }
+          return (scheds, active)
         }
         for s in removed { s.invalidate() }
+        for c in cancels { c.trigger() }
         return nil
       }
 
@@ -720,10 +1100,134 @@ public final class ExactLibraryServicesHost: @unchecked Sendable {
           return completion(.finished)
         }
         if sched.shouldDefer { return completion(.deferred) }
-        invoke(resolvedSource)
+        _ = self.runTrackedMacBackground(taskId: taskId, source: resolvedSource, invoke: invoke)
         completion(.finished)
       }
       return nil
+    }
+  #elseif os(watchOS)
+    private static func watchBgDefaultsKey() -> String {
+      "exact.watch.bg.tasks.\(Bundle.main.bundleIdentifier ?? "dev.exact.watch")"
+    }
+
+    static func loadWatchPlanner() -> WatchBackgroundPlanner {
+      guard let data = UserDefaults.standard.data(forKey: watchBgDefaultsKey()),
+        let tasks = try? JSONDecoder().decode([String: WatchBgTaskEntry].self, from: data)
+      else {
+        return WatchBackgroundPlanner()
+      }
+      return WatchBackgroundPlanner(tasks: tasks)
+    }
+
+    private static func saveWatchPlanner(_ planner: WatchBackgroundPlanner) {
+      if let data = try? JSONEncoder().encode(planner.tasks) {
+        UserDefaults.standard.set(data, forKey: watchBgDefaultsKey())
+      }
+    }
+
+    private static func scheduleWatchRefreshSync(_ target: (taskId: String, fireEpoch: Double))
+      -> String?
+    {
+      let fireDate = Date(timeIntervalSince1970: target.fireEpoch)
+      let sem = DispatchSemaphore(value: 0)
+      final class ErrBox: @unchecked Sendable { var error: Error? }
+      let box = ErrBox()
+      DispatchQueue.main.async {
+        let app = WKApplication.shared()
+        if let del = app.delegate, del.responds(to: Selector(("handleBackgroundTasks:"))) {
+          app.scheduleBackgroundRefresh(
+            withPreferredDate: fireDate, userInfo: target.taskId as NSString
+          ) { err in
+            box.error = err
+            sem.signal()
+          }
+        } else {
+          sem.signal()
+        }
+      }
+      _ = sem.wait(timeout: .now() + .seconds(5))
+      return box.error?.localizedDescription
+    }
+
+    func watchBackgroundOp(
+      action: UInt8, taskId: String, source: String, earliestMs: Int64
+    ) -> String? {
+      let now = Date().timeIntervalSince1970
+      let delaySec = max(1.0, Double(earliestMs > 0 ? earliestMs : 900_000) / 1000.0)
+      if action == 3 {
+        let (cancels, next) = lock.withLock {
+          var planner = Self.loadWatchPlanner()
+          let next = planner.unregister(taskId: taskId)
+          Self.saveWatchPlanner(planner)
+          let active = watchBgCancels.removeValue(forKey: taskId).map { Array($0.values) } ?? []
+          return (active, next)
+        }
+        for c in cancels { c.trigger() }
+        if let next { _ = Self.scheduleWatchRefreshSync(next) }
+        return nil
+      }
+      let (err, next): (String?, (taskId: String, fireEpoch: Double)?) = lock.withLock {
+        guard !closed else { return ("session closed", nil) }
+        var planner = Self.loadWatchPlanner()
+        let res: (String?, (taskId: String, fireEpoch: Double)?)
+        if action == 1 {
+          guard !source.isEmpty else { return ("background task requires a source name", nil) }
+          res = (
+            nil, planner.register(taskId: taskId, source: source, intervalSec: delaySec, now: now)
+          )
+        } else {
+          res = planner.request(
+            taskId: taskId, sourceOverride: source, delaySec: delaySec, now: now)
+        }
+        if res.0 == nil { Self.saveWatchPlanner(planner) }
+        return res
+      }
+      if let err { return err }
+      return next.flatMap { Self.scheduleWatchRefreshSync($0) }
+    }
+
+    static func handleWatchBackgroundTasks(
+      _ tasks: Set<WKRefreshBackgroundTask>,
+      invoke: @escaping @Sendable (String, ExactBgCancel) -> Bool
+    ) {
+      let now = Date().timeIntervalSince1970
+      for task in tasks {
+        guard let refreshTask = task as? WKApplicationRefreshBackgroundTask else {
+          task.setTaskCompletedWithSnapshot(false)
+          continue
+        }
+        var planner = loadWatchPlanner()
+        let (sources, next) = planner.handleWake(
+          wokenTaskId: refreshTask.userInfo as? String, now: now)
+        saveWatchPlanner(planner)
+        // Schedule the next earliest refresh BEFORE running any due task so repeating/queued
+        // tasks survive expiration or crash during execution.
+        if let next {
+          let fireDate = Date(timeIntervalSince1970: next.fireEpoch)
+          WKApplication.shared().scheduleBackgroundRefresh(
+            withPreferredDate: fireDate, userInfo: next.taskId as NSString
+          ) { _ in }
+        }
+        guard !sources.isEmpty else {
+          refreshTask.setTaskCompletedWithSnapshot(false)
+          continue
+        }
+        let cancel = ExactBgCancel()
+        let expired = NSLock()
+        var isExpired = false
+        refreshTask.expirationHandler = {
+          expired.withLock { isExpired = true }
+          cancel.trigger()
+        }
+        DispatchQueue.global(qos: .utility).async {
+          for source in sources {
+            if expired.withLock({ isExpired }) { break }
+            _ = invoke(source, cancel)
+          }
+          cancel.close()
+          refreshTask.setTaskCompletedWithSnapshot(false)
+        }
+      }
     }
   #endif
 
@@ -733,10 +1237,10 @@ public final class ExactLibraryServicesHost: @unchecked Sendable {
       defer { lifePusher = nil }
       return lifePusher
     }
-    let (obs, auth, pickers, leases, pendingIos, tasks):
+    let (obs, auth, pickers, leases, pendingIos, tasks, bgCancels):
       (
         [NSObjectProtocol], [LAContext], [PickContinuation], [(url: URL, accessed: Bool)],
-        [IosBgTaskState], [Any]
+        [IosBgTaskState], [Any], [ExactBgCancel]
       ) = lock.withLock {
         closed = true
         defer {
@@ -752,19 +1256,31 @@ public final class ExactLibraryServicesHost: @unchecked Sendable {
           for sched in macBgTasks.values { sched.invalidate() }
           macBgTasks.removeAll()
           macBgSources.removeAll()
+          let cancels = macBgCancels.values.flatMap { $0.values }
+          macBgCancels.removeAll()
           defer { activities.removeAll() }
           let t: [Any] = Array(activities.values)
+        #elseif os(watchOS)
+          watchLifeDeliver = nil
+          watchMemorySource?.cancel()
+          watchMemorySource = nil
+          let cancels = watchBgCancels.values.flatMap { $0.values }
+          watchBgCancels.removeAll()
+          let t: [Any] = Array(watchTasks.values)
+          watchTasks.removeAll()
         #else
           let t: [Any] = []
+          let cancels: [ExactBgCancel] = []
         #endif
         return (
           observers, activeAuth.compactMap(\.context), Array(activePickers.values),
-          Array(activeLeases.values), Array(iosTasks.values), t
+          Array(activeLeases.values), Array(iosTasks.values), t, cancels
         )
       }
     mainCond.lock()
     mainCond.broadcast()
     mainCond.unlock()
+    for c in bgCancels { c.trigger() }
     for o in obs { NotificationCenter.default.removeObserver(o) }
     if let pusher { exact_library_life_free(pusher) }
     for ctx in auth { ctx.invalidate() }
@@ -774,6 +1290,13 @@ public final class ExactLibraryServicesHost: @unchecked Sendable {
     #if canImport(AppKit)
       for case let token as NSObjectProtocol in tasks {
         ProcessInfo.processInfo.endActivity(token)
+      }
+    #elseif os(watchOS)
+      for case let state as WatchBgTaskState in tasks {
+        state.cond.lock()
+        state.ended = true
+        state.cond.broadcast()
+        state.cond.unlock()
       }
     #endif
   }
@@ -911,6 +1434,16 @@ func installLibraryServices(_ worker: UnsafeMutableRawPointer, _ presenter: AnyO
       }
       done?(ctx, true, nil, 0)
       return true
+    },
+    platform_main: { ptr, closureCtx, invoke, dropFn, replyCtx, done in
+      guard let invoke, let dropFn, let done else { return }
+      let box = MainClosureBox(
+        closureCtx: closureCtx, invoke: invoke, dropFn: dropFn, replyCtx: replyCtx, done: done)
+      guard let host = hostFrom(ptr) else {
+        box.cancel("E_CANCELLED:missing host")
+        return
+      }
+      host.runPlatformMain(box)
     }
   )
   let pusher: UnsafeMutableRawPointer? = exactWithAppleFolders(appGroupId: exactLibraryAppGroupId())

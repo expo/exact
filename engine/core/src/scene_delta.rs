@@ -67,7 +67,9 @@ impl fmt::Debug for Text {
 pub mod columns;
 #[path = "scene_delta_properties.rs"]
 mod properties;
-pub use properties::{DisplayFields, Field, Operand, Properties, StringProperty, Typography};
+pub use properties::{
+    has_role_token, DisplayFields, Field, Operand, Properties, StringProperty, Typography,
+};
 pub(crate) use properties::{PropertyStorage, PropertyWrite, RecentProperties};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -489,6 +491,8 @@ pub struct ReaderProjection {
     #[cfg(exact_positions)]
     positions: Option<Positions>,
     pub(crate) epoch: u64,
+    /// How often the test identifiers changed.
+    names: u64,
     nodes: Tree<TextNode>,
     sets: Option<NodeSets>,
     orders: crate::directory::Directory<ChildOrder>,

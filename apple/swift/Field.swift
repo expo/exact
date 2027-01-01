@@ -1,5 +1,138 @@
 import UIKit
 
+/// UITextField clips stacked marks to the backing surface of its line, even when the field
+/// has padding. Give TextKit a taller line and move its top up to keep the same baseline.
+struct FieldLine {
+  fileprivate enum ParagraphUpdate { case idle, deferred, writing }
+  fileprivate var update = ParagraphUpdate.idle
+  fileprivate var rise: CGFloat = 0
+  fileprivate var normalHeight: CGFloat = 0
+  fileprivate var overhang: CGFloat = 0
+
+  func intrinsic(_ original: CGSize) -> CGSize {
+    var size = original
+    if rise > 0 { size.height = normalHeight }
+    return size
+  }
+
+  func textBounds(_ bounds: CGRect) -> CGRect {
+    // UIKit centers the taller line and adds its extra ascent above it.
+    bounds.insetBy(dx: 0, dy: -rise / 2).offsetBy(dx: 0, dy: -rise)
+  }
+
+  func editingBounds(_ bounds: CGRect) -> CGRect {
+    // Leave room for UIKit to scroll the caret into view on both sides.
+    let room = max(rise, overhang)
+    return bounds.insetBy(dx: 0, dy: -room).offsetBy(dx: 0, dy: -rise / 2)
+  }
+
+  func placeholder(_ rect: CGRect) -> CGRect {
+    rect.insetBy(dx: 0, dy: -overhang)
+  }
+}
+
+@MainActor protocol FittedField: UITextField {
+  var line: FieldLine { get set }
+}
+
+@inline(__always) private func fitHintChoices<T>(_ field: T) {}
+@inline(__always) private func sizedHint<T>(_ field: T) -> UIFont? { nil }
+
+extension FittedField {
+  func resetLine() {
+    // UIKit can set the font again while installing the paragraph style.
+    guard line.update != .writing else { return }
+    if line.rise > 0, markedTextRange != nil {
+      line.update = .deferred
+      return
+    }
+    line.update = .idle
+    line.overhang = 0
+    guard line.rise > 0 else { return }
+    line.rise = 0
+    setLineHeight(0)
+  }
+
+  func fitLine() {
+    fitHintChoices(self as UITextField)
+    // Writing the paragraph style during composition would commit the marked text.
+    guard markedTextRange == nil, let font else { return }
+    if line.update == .deferred { resetLine() }
+    let empty = !hasText
+    let shown = empty ? placeholder : (isSecureTextEntry ? nil : text)
+    var height: CGFloat = 0
+    line.overhang = 0
+    let hint = empty ? sizedHint(self as UITextField) : nil
+    if let shown, hint != nil || !shown.utf8.allSatisfy({ $0 < 128 }) {
+      // Measure the hint at its own baseline, before UIKit shifts it to the editor's.
+      let attributes = hint.map { [NSAttributedString.Key.font: $0] } ?? defaultTextAttributes
+      let words = NSAttributedString(string: shown, attributes: attributes)
+      let ink = CTLineGetImageBounds(CTLineCreateWithAttributedString(words), nil)
+      if !ink.isEmpty {
+        line.overhang = max(0, ceil(ink.maxY - font.ascender), ceil(font.descender - ink.minY))
+        if !empty && ink.maxY > font.ascender {
+          height = ceil(ink.maxY) - font.descender
+        }
+      }
+    }
+    guard height > 0 || line.rise > 0 else { return }
+    if line.rise == 0 { line.normalHeight = intrinsicContentSize.height }
+    let scale = max(1, traitCollection.displayScale)
+    line.rise = max(0, floor(height * scale) - floor(font.lineHeight * scale)) / scale
+    setLineHeight(line.rise > 0 ? height : 0)
+  }
+
+  private func setLineHeight(_ height: CGFloat) {
+    let base = defaultTextAttributes[.paragraphStyle] as? NSParagraphStyle ?? .default
+    guard base.minimumLineHeight != height else { return }
+    let style = base.mutableCopy() as! NSMutableParagraphStyle
+    style.minimumLineHeight = height
+    line.update = .writing
+    // Changing the paragraph can reset the font of an empty field's placeholder.
+    let hint = sizedHint(self as UITextField) != nil ? attributedPlaceholder : nil
+    setFieldParagraph(self as UITextField, style)
+    if let hint, attributedPlaceholder != hint { attributedPlaceholder = hint }
+    line.update = .idle
+  }
+}
+
+class LineTextField: UITextField, FittedField {
+  var line = FieldLine()
+
+  override var intrinsicContentSize: CGSize { line.intrinsic(super.intrinsicContentSize) }
+
+  override var font: UIFont? {
+    willSet { if font != newValue { resetLine() } }
+  }
+
+  override func layoutSubviews() {
+    fitLine()
+    super.layoutSubviews()
+  }
+
+  override func textRect(forBounds bounds: CGRect) -> CGRect {
+    super.textRect(forBounds: line.textBounds(bounds))
+  }
+
+  override func editingRect(forBounds bounds: CGRect) -> CGRect {
+    super.editingRect(forBounds: line.editingBounds(bounds))
+  }
+
+  override func placeholderRect(forBounds bounds: CGRect) -> CGRect {
+    line.placeholder(super.placeholderRect(forBounds: bounds))
+  }
+}
+
+@MainActor private func setFieldParagraph<T: UITextField>(_ field: T, _ style: NSParagraphStyle) {
+  field.defaultTextAttributes[.paragraphStyle] = style
+}
+
+extension UITextField {
+  func textInputResetRecycled() {
+    (self as? FittedField)?.resetLine()
+  }
+}
+
 /// Fields and text areas share composition, controlled writes and events (LLP 1245.000 S2).
 @MainActor
 protocol TextInputView: UIView, UITextInput {
@@ -79,7 +212,6 @@ extension UITextField: TextInputView {
   var textInputHost: SessionView? { delegate as? SessionView ?? searchFieldOwner(self) }
   var textInputIsSecure: Bool { isSecureTextEntry }
   func textInputRetireDelegate() { delegate = nil }
-  func textInputResetRecycled() {}
   func textInputApplyStyle(
     font: UIFont, adjustsFont: Bool, color: UIColor, alignment: NSTextAlignment?
   ) {
@@ -196,6 +328,7 @@ extension SessionView: UITextFieldDelegate {
   func installField(_ field: UITextField, inPrompt: Bool = false) {
     field.delegate = self
     watchSuggestions(self, field)
+    watchCombobox(self, field)
     if !inPrompt {
       field.addTarget(self, action: #selector(finishPlainField(_:)), for: .editingDidEndOnExit)
     }
@@ -502,7 +635,11 @@ extension SessionView: UITextFieldDelegate {
         font: platformFont(id), adjustsFont: snapshot.font(id) == nil, color: color,
         alignment: alignment)
     }
-    if let field { applyFieldSpacing(field, id) }
+    applyHintSize(input, id, snapshot)
+    if let field {
+      applyFieldSpacing(field, id)
+      installHintChoices(field, id, snapshot)
+    }
     applyTextInputDirection(id, input)
   }
   func fieldFace(_ id: UInt32) {
@@ -625,8 +762,12 @@ extension SessionView: UITextFieldDelegate {
 }
 
 @inline(__always) private func watchSuggestions<T>(_: T, _: UITextField) {}
+@inline(__always) private func watchCombobox(_: some UIView, _: UITextField) {}
 @inline(__always) private func settleFocusLoss<T>(_: T) {}
 
 @inline(__always) private func recycleSearch(_: some UIView, _: TextInputView) {}
 @inline(__always) private func retireSearchTokens<T>(_: T) {}
 @inline(__always) private func retireSuggestions<T>(_: T, _: UITextField) {}
+
+@inline(__always) private func installHintChoices<T>(_: T, _: UInt32, _: Snapshot) {}
+@inline(__always) private func applyHintSize<T>(_: T, _: UInt32, _: Snapshot) {}

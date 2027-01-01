@@ -1,0 +1,10 @@
+--- a/plan/observe/src/persist.rs
++++ b/plan/observe/src/persist.rs
+@@ -190,6 +190,7 @@
+     match plan.type_(plan.field(id).ty).kind {
+         TypeKind::Option => Some(Value::Option(None)),
+         TypeKind::List => Some(Value::list(Vec::new())),
++        TypeKind::Number => Some(Value::Number(0.0)),
+         _ => None,
+     }
+ }

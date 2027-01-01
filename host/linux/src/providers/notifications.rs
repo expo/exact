@@ -22,7 +22,8 @@ pub(crate) enum Tap {
 struct Reminders {
     prefix: glib::GString,
     bus: Option<gio::DBusConnection>,
-    posted: BTreeMap<String, Option<PathBuf>>,
+    /// Oldest first.
+    posted: Vec<(String, Option<PathBuf>)>,
     installed: bool,
     closed: Sender<Result<(), String>>,
 }
@@ -39,7 +40,7 @@ impl Package {
             Box::new(Reminders {
                 prefix: glib::uuid_string_random(),
                 bus: None,
-                posted: BTreeMap::new(),
+                posted: Vec::new(),
                 installed: false,
                 closed,
             })
@@ -90,18 +91,67 @@ fn dock(ctx: &Context, count: u32) -> Result<(), String> {
         .map_err(failure)
 }
 
+/// The desktop file that starts this program.
+fn desktop_file(dir: &Path) -> Option<gio::DesktopAppInfo> {
+    let id = dir.file_name()?.to_str()?;
+    let app = gio::DesktopAppInfo::new(&format!("{id}.desktop"))?;
+    let exe = std::env::current_exe().and_then(fs::canonicalize).ok()?;
+    (fs::canonicalize(app.executable()).ok()? == exe).then_some(app)
+}
+
 pub(crate) fn installed(dir: &Path) -> bool {
-    let Some(id) = dir.file_name().and_then(|id| id.to_str()) else {
-        return false;
+    desktop_file(dir).is_some_and(|app| app.boolean("DBusActivatable"))
+}
+
+/// Whether this desktop shows the app's reminders. `None` without a portal or a server.
+/// The portal keeps a permission only for sandboxed apps, so it has none to read here.
+pub fn allowed(ctx: &Context) -> Option<bool> {
+    let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).ok()?;
+    // The first call can start the service, which takes longer than a post to a running one.
+    let ask = |name, path, interface, method, args: Option<&glib::Variant>| {
+        let flags = gio::DBusCallFlags::NONE;
+        let stop = gio::Cancellable::NONE;
+        bus.call_sync(
+            Some(name),
+            path,
+            interface,
+            method,
+            args,
+            None,
+            flags,
+            10_000,
+            stop,
+        )
+        .ok()
     };
-    gio::DesktopAppInfo::new(&format!("{id}.desktop")).is_some_and(|app| {
-        app.boolean("DBusActivatable")
-            && std::env::current_exe()
-                .and_then(fs::canonicalize)
-                .is_ok_and(|exe| {
-                    fs::canonicalize(app.executable()).is_ok_and(|launcher| launcher == exe)
-                })
-    })
+    let version = (INTERFACE, "version").to_variant();
+    let properties = "org.freedesktop.DBus.Properties";
+    ask(DESKTOP, PATH, properties, "Get", Some(&version))?;
+    let name = "org.freedesktop.Notifications";
+    let path = "/org/freedesktop/Notifications";
+    let server = ask(name, path, name, "GetServerInformation", None)?;
+    let gnome = server.try_child_value(0)?.str() == Some("gnome-shell");
+    Some(!gnome || !gnome_silences(ctx))
+}
+
+/// GNOME drops the posts of an app that the person switched off in Settings, without an error.
+/// It lists an app under its id with single dashes in place of the dots.
+/// <https://gitlab.gnome.org/GNOME/gnome-shell/-/blob/main/js/ui/messageTray.js>
+fn gnome_silences(ctx: &Context) -> bool {
+    let read = || {
+        let dir = ctx.data_dir().ok()?;
+        desktop_file(dir)?;
+        let mut key = dir.file_name()?.to_str()?.replace('.', "-");
+        while key.contains("--") {
+            key = key.replace("--", "-");
+        }
+        let list = "org.gnome.desktop.notifications.application";
+        let schema = gio::SettingsSchemaSource::default()?.lookup(list, true)?;
+        let app = format!("/{}/{}/", list.replace('.', "/"), key);
+        let settings = gio::Settings::new_full(&schema, gio::SettingsBackend::NONE, Some(&app));
+        schema.has_key("enable").then(|| settings.boolean("enable"))
+    };
+    read() == Some(false)
 }
 
 pub(crate) fn tickets(dir: &Path) -> PathBuf {
@@ -154,8 +204,13 @@ pub(crate) fn prune(folder: &Path, installed: bool) {
 }
 
 // Only a ticket minted for this application can open a page or run an action. Unlink
-// before delivery so two receivers racing on the same token have one winner.
-pub(crate) fn consume(dir: &Path, token: &str, expected: Option<&str>) -> Option<Tap> {
+// before delivery so two receivers racing on the same token have one winner. A button's
+// target is the token and the place of the button, so any click uses up the reminder.
+pub(crate) fn consume(dir: &Path, target: &str, expected: Option<&str>) -> Option<Tap> {
+    let (token, button) = match target.split_once('/') {
+        Some((token, button)) => (token, Some(button.parse::<usize>().ok()?)),
+        None => (target, None),
+    };
     if token.contains('\0') || !glib::uuid_string_is_valid(token) {
         return None;
     }
@@ -164,13 +219,23 @@ pub(crate) fn consume(dir: &Path, token: &str, expected: Option<&str>) -> Option
         discard(Some(path));
         return None;
     }
-    let (id, tap): (String, Json) = serde_json::from_slice(&fs::read(&path).ok()?).ok()?;
-    let tap = match tap {
-        Json::String(url) if exact_linux_api::origin::reminder_path(&url) => Tap::Open(url),
-        event @ Json::Object(_) => Tap::Run(event),
+    let ticket: Vec<Json> = serde_json::from_slice(&fs::read(&path).ok()?).ok()?;
+    let [Json::String(id), tap, buttons @ ..] = &ticket[..] else {
+        return None;
+    };
+    let tap = match (tap, button) {
+        (Json::String(url), None) if exact_linux_api::origin::reminder_path(url) => {
+            Tap::Open(url.clone())
+        }
+        (event @ Json::Object(_), None) => Tap::Run(event.clone()),
+        (event @ Json::Object(_), Some(button)) => {
+            let mut event = event.clone();
+            event["action"] = buttons.first()?.get(button)?.clone();
+            Tap::Run(event)
+        }
         _ => return None,
     };
-    if expected.is_some_and(|s| s != id) {
+    if expected.is_some_and(|s| s != id.as_str()) {
         return None;
     }
     fs::remove_file(path).ok()?;
@@ -222,6 +287,36 @@ impl Reminders {
         self.installed = true;
         Ok(bus)
     }
+
+    /// Forget a post, and what its click does.
+    fn unlist(&mut self, id: &str) {
+        if let Some(at) = self.posted.iter().position(|(own, _)| own == id) {
+            discard(self.posted.remove(at).1);
+        }
+    }
+
+    fn withdraw(&mut self, id: &str) -> Result<(), String> {
+        if !self.posted.iter().any(|(own, _)| own == id) {
+            return Ok(());
+        }
+        self.bus
+            .as_ref()
+            .ok_or("Missing reminder connection")?
+            .call_sync(
+                Some(DESKTOP),
+                PATH,
+                INTERFACE,
+                "RemoveNotification",
+                Some(&(id,).to_variant()),
+                Some(glib::VariantTy::UNIT),
+                gio::DBusCallFlags::NO_AUTO_START,
+                2000,
+                gio::Cancellable::NONE,
+            )
+            .map_err(failure)?;
+        self.unlist(id);
+        Ok(())
+    }
 }
 
 impl Service for Reminders {
@@ -235,34 +330,19 @@ impl Service for Reminders {
             .ok_or("Missing reminder id")?;
         let id = format!("{}.{own}", self.prefix);
         if operation == "cancelLocal" {
-            if !self.posted.contains_key(&id) {
-                return Ok(Json::Null);
-            }
-            self.bus
-                .as_ref()
-                .ok_or("Missing reminder connection")?
-                .call_sync(
-                    Some(DESKTOP),
-                    PATH,
-                    INTERFACE,
-                    "RemoveNotification",
-                    Some(&(id.as_str(),).to_variant()),
-                    Some(glib::VariantTy::UNIT),
-                    gio::DBusCallFlags::NO_AUTO_START,
-                    2000,
-                    gio::Cancellable::NONE,
-                )
-                .map_err(failure)?;
-            discard(self.posted.remove(&id).flatten());
-            return Ok(Json::Null);
+            return self.withdraw(&id).map(|()| Json::Null);
         }
         let title = args
             .get("title")
             .and_then(Json::as_str)
             .ok_or("Missing reminder title")?;
         let body = args.get("body").and_then(Json::as_str);
-        if self.posted.len() >= MAX_REMINDERS && !self.posted.contains_key(&id) {
-            return Err("Unavailable: Reuse an existing reminder id in this session.".into());
+        if self.posted.len() >= MAX_REMINDERS && !self.posted.iter().any(|(own, _)| *own == id) {
+            if !ctx.on_time() {
+                return Err("Unavailable: Reuse an existing reminder id in this session.".into());
+            }
+            let oldest = self.posted[0].0.clone();
+            self.withdraw(&oldest)?;
         }
         let mut fields = BTreeMap::from([("title", title.to_variant())]);
         if let Some(text) = body {
@@ -282,7 +362,13 @@ impl Service for Reminders {
             let folder = tickets(ctx.data_dir()?);
             let token = glib::uuid_string_random().to_string();
             let file = ticket_path(&folder, &token, self.installed);
-            let payload = serde_json::to_vec(&(&id, tap)).map_err(|e| e.to_string())?;
+            let buttons = args.get("actions").and_then(Json::as_array);
+            let buttons = buttons.map_or(&[][..], Vec::as_slice);
+            let mut payload = vec![Json::from(&*id), tap];
+            if !buttons.is_empty() {
+                payload.push(buttons.iter().map(|b| b["action"].clone()).collect());
+            }
+            let payload = serde_json::to_vec(&payload).map_err(|e| e.to_string())?;
             fs::create_dir_all(folder)
                 .and_then(|_| fs::write(&file, payload))
                 .map_err(|e| format!("Cannot save the Linux reminder click: {e}"))?;
@@ -294,6 +380,20 @@ impl Service for Reminders {
             };
             fields.insert("default-action", action.to_variant());
             fields.insert("default-action-target", token.to_variant());
+            if !buttons.is_empty() {
+                let button = |(i, button): (usize, &Json)| {
+                    BTreeMap::from([
+                        (
+                            "label",
+                            button["title"].as_str().unwrap_or_default().to_variant(),
+                        ),
+                        ("action", action.to_variant()),
+                        ("target", format!("{token}/{i}").to_variant()),
+                    ])
+                };
+                let buttons: Vec<_> = buttons.iter().enumerate().map(button).collect();
+                fields.insert("buttons", buttons.to_variant());
+            }
         }
         let reply = bus.call_sync(
             Some(DESKTOP),
@@ -312,7 +412,8 @@ impl Service for Reminders {
                 .as_ref()
                 .is_err_and(|e| e.matches(gio::IOErrorEnum::TimedOut))
         {
-            discard(self.posted.insert(id, ticket).flatten());
+            self.unlist(&id);
+            self.posted.push((id, ticket));
         } else {
             discard(ticket);
         }
@@ -324,7 +425,7 @@ impl Drop for Reminders {
     fn drop(&mut self) {
         let result = self.bus.as_ref().map_or(Ok(()), |bus| {
             if self.installed {
-                if let Some(ticket) = self.posted.values().flatten().next() {
+                if let Some(ticket) = self.posted.iter().find_map(|(_, ticket)| ticket.as_ref()) {
                     prune(ticket.parent().unwrap(), true);
                 }
             }

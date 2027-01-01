@@ -68,6 +68,8 @@ impl Live {
         let (sent, frames) = unbounded();
         let (named, names) = mpsc::channel();
         let channels = Channels {
+            #[cfg(feature = "sounds")]
+            speaker: Default::default(),
             whole: false,
             opening: None,
             open_web: Box::new(|_| panic!("unexpected web link")),
@@ -83,6 +85,8 @@ impl Live {
             commands: false,
             #[cfg(feature = "commands")]
             port: None,
+            #[cfg(feature = "app-code")]
+            platform_main: None,
             input: input.clone(),
             events,
             frames: sent,
@@ -105,7 +109,11 @@ impl Live {
             )
         });
         let mut state = super::super::semantics::button_window(input.clone());
-        let player = player(&state.window, Some(input.clone()));
+        let player = player(
+            &state.window,
+            state.groups.groups.clone(),
+            Some(input.clone()),
+        );
         player.held.set(true);
         state.motion = Some(Box::new(player.clone()));
         let mut live = Self {

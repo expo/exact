@@ -69,7 +69,8 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
 
     let caret = include_str!("navigation/KeyboardCaret.swift");
     let drags = include_str!("keyboard/DragChecks.swift");
-    let harness = format!("{KEYBOARD_RESIZE_HARNESS_SWIFT}{caret}{drags}");
+    let interrupted = include_str!("keyboard/Interrupted.swift");
+    let harness = format!("{KEYBOARD_RESIZE_HARNESS_SWIFT}{caret}{drags}{interrupted}");
     let compile_full = |dir: &Path, kb: &str, name: &str| -> PathBuf {
         let app_path = dir.join("App.swift");
         let kb_path = dir.join("KeyboardHost.swift");
@@ -421,6 +422,12 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
             "resize.stopAnimation(true)",
             "_ = resize",
             "interrupted resize overshot the screen",
+        ),
+        (
+            "unfinished_views",
+            "session.joining(true) { ids.forEach { session.mount($0, ordering: false) } }",
+            "_ = (session, ids)",
+            "an interrupted keyboard left a view",
         ),
         (
             "guide_withdrawal",
@@ -893,6 +900,9 @@ fn search_suggestions_keep_the_draft_until_one_completion() {
         .arg(hooks)
         .arg(root().join("apple/search/FieldSuggestions.swift"))
         .arg(root().join("apple/scene/Suggestions.swift"))
+        .arg(root().join("apple/search/SearchTokens.swift"))
+        .arg(root().join("apple/scene/SearchFilters.swift"))
+        .arg(root().join("apple/scene/TokenSuggestions.swift"))
         .arg(root().join("apple/tool/tests/keyboard/Choices.swift"))
         .arg("-o")
         .arg(&probe)

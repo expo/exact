@@ -390,3 +390,57 @@ fn editor_queries_restore_every_live_overlay_before_formatting() {
         .feature("textDocument/formatting", &json!({}), &app, &cwd)
         .is_none());
 }
+
+#[test]
+fn kept_mutation_navigation_uses_authored_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().canonicalize().unwrap();
+    let app = cwd.join("app.contract");
+    let text = "source close() -> string?:\n  url \"https://shop.example/{operation}\"\n  method \"POST\"\ncomponent App:\n  state accountId = \"account\"\n  mutation bought as shape string keep 5m for accountId closes close within 30d\n  derive reference = operation(bought)?.id ?? \"\"\n  view:\n    text reference\n";
+    let api = text.replace("source close() -> string?:\n  url \"https://shop.example/{operation}\"\n  method \"POST\"", "api shop:\n  url \"https://shop.example\"\n  source close() -> string?:\n    post \"/{operation}\"").replace("closes close", "closes shop.close");
+    for (text, offset, close_at) in [(text, 0, (0, 8)), (api.as_str(), 1, (2, 10))] {
+        let mut server = Server::default();
+        let open = message("didOpen", &app, 1, text);
+        server.edit(&open).unwrap();
+        let mut params = open["params"].clone();
+        params["position"] = json!({"line":5 + offset,"character":12});
+        let hover = server
+            .feature("textDocument/hover", &params, &app, &cwd)
+            .unwrap();
+        assert!(
+            hover["contents"]["value"]
+                .as_str()
+                .unwrap()
+                .starts_with("mutation bought"),
+            "{hover}"
+        );
+        let outline = server
+            .feature("textDocument/documentSymbol", &params, &app, &cwd)
+            .unwrap();
+        assert!(!outline
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["name"].as_str().unwrap().starts_with("@operation:")));
+        for (line, character, name) in [
+            (5 + offset, 12, "paid"),
+            (4 + offset, 9, "owner"),
+            (close_at.0, close_at.1, "finish"),
+        ] {
+            params["position"] = json!({"line":line,"character":character});
+            params["newName"] = json!(name);
+            let rename = server
+                .feature("textDocument/rename", &params, &app, &cwd)
+                .unwrap_or_else(|| panic!("rename {name}"));
+            let edits = rename["changes"]
+                .as_object()
+                .unwrap()
+                .values()
+                .next()
+                .unwrap()
+                .as_array()
+                .unwrap();
+            assert_eq!(edits.len(), 2, "{name}: {rename}");
+        }
+    }
+}

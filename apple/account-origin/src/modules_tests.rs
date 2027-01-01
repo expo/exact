@@ -1,0 +1,356 @@
+//! The setting that opens an app at login belongs to the Mac, so an account does not own it.
+use super::*;
+use crate::modules::{Modules, Operation};
+use exact_apple_session::app_modules::Notice;
+use exact_plan::Value;
+
+const NOTES: &str = include_str!("../../../modules/packages/login-item/tests/notes/app.contract");
+
+fn part(from: &str, to: &str) -> &'static str {
+    let rest = &NOTES[NOTES.find(from).unwrap()..];
+    &rest[..rest.find(to).unwrap()]
+}
+
+/// The release editor with the setting above its sign-in.
+fn world() -> World {
+    world_with_control(false)
+}
+
+fn world_with_control(switch: bool) -> World {
+    let mut world = World::local();
+    let mut calls = part("  resource login", "  action add:").replace("saved", "setting");
+    calls.push_str(
+        r#"  state later = false
+  mutation settings as shape bool
+  action schedule:
+    later = true
+  task timer when later:
+    after(60000, review)
+  action review:
+    later = false
+    send settings = openLoginItemSettings()
+"#,
+    );
+    if switch {
+        calls.push_str(
+            "  action set(enabled: bool):\n    send setting = setLoginItem(enabled=enabled)\n",
+        );
+    }
+    let mut shown = part("      if current(login):", "      button \"Add a note\"")
+        .replace("press=toggle", "press=toggle testId=\"toggle\"");
+    if switch {
+        shown.push_str(r#"        input type="checkbox" switch checked=login.enabled input=set aria-label="Open at login" testId="switch"
+"#);
+    }
+    let shown = shown + "      button \"Later\" press=schedule testId=\"later\"\n";
+    let mut source = support::source(world.port, true);
+    for (at, added) in [
+        ("  action typeDraft(v: string):", calls),
+        ("      if failed(account):", shown),
+    ] {
+        assert_eq!(source.matches(at).count(), 1, "{at}");
+        source = source.replacen(at, &format!("{added}{at}"), 1);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("app.contract");
+    std::fs::write(
+        &entry,
+        part("use loginItem", "type Note").replace("use ", "use openLoginItemSettings, ") + &source,
+    )
+    .unwrap();
+    let manifest = support::root().join("apps/notes/release/app.json");
+    let manifest = std::fs::read_to_string(manifest)
+        .unwrap()
+        .replace(":8787", &format!(":{}", world.port));
+    let mut manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    manifest["packages"] = serde_json::json!([exact_module_schema::local::login_item::PACKAGE_ID]);
+    std::fs::write(dir.path().join("app.json"), manifest.to_string()).unwrap();
+    let contract::PortCompiled::Collection(app) =
+        contract::compile_path_ported_for_target(&entry, "macos").unwrap()
+    else {
+        panic!("the notes are a collection")
+    };
+    world.app = app;
+    world
+}
+
+/// A call that a window starts: its ticket, its operation, and whether a press made it.
+type Started = (u64, String, bool);
+
+impl App {
+    fn show_login_setting(&mut self) -> u64 {
+        let stream = self.begun(A, "loginItem", false);
+        assert!(self
+            .origin
+            .perform(stream, Operation::Sample(&setting("notRegistered"))));
+        self.settle();
+        stream
+    }
+
+    fn started(&mut self, id: u64, activated: bool) -> Vec<Started> {
+        let mut tickets = exact_apple_session::app_modules::InputTickets::default();
+        tickets.record(self.engine(id).engine());
+        let taken = self
+            .origin
+            .take(self.views[&id], &tickets.take(activated, false));
+        taken
+            .into_iter()
+            .filter_map(|notice| match notice {
+                Notice::Start {
+                    id,
+                    target,
+                    gesture,
+                    ..
+                } => Some((id, target.rsplit('.').next().unwrap().into(), gesture)),
+                Notice::Cancel(_) => None,
+            })
+            .collect()
+    }
+
+    /// The one call that window `id` starts, which its provider begins at once.
+    fn begun(&mut self, id: u64, operation: &str, gesture: bool) -> u64 {
+        let started = self.started(id, false);
+        let [(ticket, name, pressed)] = started.as_slice() else {
+            panic!("window {id} starts {started:?}, not {operation}")
+        };
+        assert_eq!((name.as_str(), *pressed), (operation, gesture));
+        assert!(self.origin.perform(*ticket, Operation::Live));
+        *ticket
+    }
+
+    /// Empty until the first sample.
+    fn status(&mut self, id: u64) -> Option<String> {
+        let Some(Value::Record(fields)) = self.engine(id).resource("login") else {
+            return None;
+        };
+        fields.iter().find_map(|v| v.as_str().map(str::to_owned))
+    }
+}
+
+fn setting(status: &str) -> Vec<u8> {
+    let enabled = status == "enabled";
+    serde_json::to_vec(&serde_json::json!({
+        "enabled": enabled, "status": status, "launchedAtLogin": true,
+    }))
+    .unwrap()
+}
+
+#[test]
+fn each_window_has_the_login_setting_before_during_and_after_an_account() {
+    let world = world();
+    let mut app = App::launch(&world);
+    app.carrier.pick("acct-a");
+    let mut before = Vec::new();
+    for (login, states) in [
+        (None, "signed-out"),
+        (Some("sign-in"), "signed-in"),
+        (Some("sign-out"), "signed-out"),
+    ] {
+        if let Some(button) = login {
+            app.press(A, button);
+            // A change of login takes the page of every window out, with its provider.
+            for ticket in std::mem::take(&mut before) {
+                assert!(!app.origin.perform(ticket, Operation::Live), "{button}");
+            }
+        }
+        assert_eq!(app.states(), [states; 2]);
+        let streams = [A, B].map(|id| app.begun(id, "loginItem", false));
+        assert!(app
+            .origin
+            .perform(streams[0], Operation::Sample(&setting("notRegistered"))));
+        app.settle();
+        assert_eq!(app.status(A).as_deref(), Some("notRegistered"));
+        assert_eq!(app.status(B).as_deref(), Some(""), "B has the value of A");
+        assert!(app
+            .origin
+            .perform(streams[1], Operation::Sample(&setting("notRegistered"))));
+        app.settle();
+        before.extend(streams);
+
+        // The host reports the press before the door hands its call out.
+        post(app.engine(A), "toggle", None);
+        assert_eq!(app.started(A, true), []);
+        // No person pressed in the other window.
+        post(app.engine(B), "toggle", None);
+        app.settle();
+        let call = app.begun(A, "setLoginItem", true);
+        app.begun(B, "setLoginItem", false);
+        assert!(app
+            .origin
+            .perform(call, Operation::Reply(true, &setting("enabled"))));
+        assert!(app
+            .origin
+            .perform(streams[0], Operation::Sample(&setting("enabled"))));
+        app.settle();
+        assert_eq!(app.status(A).as_deref(), Some("enabled"), "{states}");
+    }
+}
+
+#[test]
+fn a_press_keeps_its_call_while_another_process_holds_the_login() {
+    let world = world();
+    let mut app = App::launch(&world);
+    app.show_login_setting();
+    let backend = world.backend();
+    let lease = exact_secrets::LeasedBackend::lease(&backend).unwrap();
+    post(app.engine(A), "toggle", None);
+    app.started(A, true);
+    app.origin.pump();
+    assert_eq!(app.started(A, false), []);
+    drop(lease);
+    app.settle();
+    app.begun(A, "setLoginItem", true);
+}
+
+#[test]
+fn a_press_does_not_authorize_an_earlier_timer_in_the_same_window() {
+    let world = world();
+    let mut app = App::launch(&world);
+    app.show_login_setting();
+    app.press(A, "later");
+    let at = app.engine(A).timer_deadline().unwrap().0;
+    app.engine(A).clock_to(at);
+    post(app.engine(A), "toggle", None);
+    assert!(app.started(A, true).is_empty());
+    app.settle();
+    let calls = app.started(A, false);
+    let calls: Vec<_> = calls
+        .into_iter()
+        .map(|(_, name, active)| (name, active))
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            ("openLoginItemSettings".into(), false),
+            ("setLoginItem".into(), true)
+        ]
+    );
+}
+
+#[test]
+fn closing_a_window_drops_its_module_notices() {
+    let world = world();
+    let mut app = App::launch(&world);
+    let stream = app.show_login_setting();
+    post(app.engine(A), "toggle", None);
+    app.started(A, true);
+    app.settle();
+    app.close(A);
+    app.begun(B, "loginItem", false);
+    assert!(!app.origin.perform(stream, Operation::Live));
+    assert!(app.origin.providers.no_pending_notices());
+}
+
+#[test]
+fn only_appkit_passes_the_press_through_the_account_view() {
+    check_view_control("toggle", |view, target| unsafe {
+        assert!(crate::exact_account_view_press(view, target));
+        assert!(exact_account_view_run(view));
+    });
+}
+
+#[cfg(all(exact_native, exact_host_appkit))]
+#[test]
+fn a_switch_input_keeps_its_login_call_through_change() {
+    use exact_scene::NativeEvent;
+    check_view_control("switch", |view, target| unsafe {
+        let value = b"true";
+        for kind in [NativeEvent::ControlInput, NativeEvent::ControlChange] {
+            assert!(crate::exact_account_view_native(
+                view,
+                target,
+                kind as u32,
+                0,
+                value.as_ptr(),
+                value.len()
+            ));
+            assert!(exact_account_view_run(view));
+        }
+    });
+}
+
+fn check_view_control(test_id: &str, send: impl FnOnce(*mut c_void, &exact_scene::Target)) {
+    use crate::view::modules::{
+        exact_origin_modules_live, exact_origin_modules_reply, exact_origin_modules_take,
+    };
+    use exact_engine_api::{Answered, Question, Verdict};
+    use exact_scene::{Acknowledgement, Target};
+    use std::ptr::NonNull;
+
+    unsafe extern "C" fn receive(
+        context: *mut c_void,
+        id: u64,
+        _: u64,
+        _: u64,
+        _: u64,
+        gesture: bool,
+        _: u32,
+        _: u32,
+        name: *const u8,
+        len: usize,
+        _: *const u8,
+        _: usize,
+    ) {
+        let name = std::str::from_utf8(std::slice::from_raw_parts(name, len)).unwrap();
+        (*context.cast::<Vec<Started>>()).push((
+            id,
+            name.rsplit('.').next().unwrap().into(),
+            gesture,
+        ));
+    }
+    extern "C" fn cancel(_: *mut c_void, _: u64) {}
+
+    let world = world_with_control(test_id == "switch");
+    let mut host = world.launch(Startup::Active);
+    let mount = host.origin.mount();
+    let notices = host.origin.take(mount, &[]);
+    let [Notice::Start { id, .. }] = notices.as_slice() else {
+        panic!("expected the login setting");
+    };
+    assert!(host.origin.perform(*id, Operation::Live));
+    // Keep the frame for the host press even when the sample waits for the store.
+    host.presents = |_| false;
+    assert!(host
+        .origin
+        .perform(*id, Operation::Sample(&setting("notRegistered"))));
+    host.settle();
+    let engine = host.engine();
+    let shown = engine.take_revision().unwrap().unwrap().header;
+    let ack = Acknowledgement::new(shown.session, shown.revision, shown.generation);
+    assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+    let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find {
+        test_id: test_id.into(),
+    }) else {
+        panic!("the setting is missing");
+    };
+    let target = Target {
+        node,
+        revision: shown.revision,
+        generation: engine.engine().node_generation(node).unwrap(),
+    };
+    let mut started = Vec::<Started>::new();
+    let context = std::ptr::from_mut(&mut started).cast();
+    // Each view borrows the origin only until the host frees it.
+    unsafe {
+        let view = AccountOrigin::view(NonNull::from(&mut host.origin));
+        send(view, &target);
+        exact_origin_modules_take(view, context, true, receive, cancel);
+        exact_account_view_free(view);
+        host.settle();
+        let view = AccountOrigin::view(NonNull::from(&mut host.origin));
+        exact_origin_modules_take(view, context, false, receive, cancel);
+        let [(id, name, gesture)] = started.as_slice() else {
+            panic!("expected one call, got {started:?}");
+        };
+        assert_eq!(name, "setLoginItem");
+        assert_eq!(*gesture, cfg!(exact_host_appkit));
+        assert!(exact_origin_modules_live(view, *id));
+        let reply = setting("enabled");
+        let answer = || exact_origin_modules_reply(view, *id, true, reply.as_ptr(), reply.len());
+        assert!(answer());
+        assert!(!answer());
+        exact_origin_modules_take(view, context, false, receive, cancel);
+        exact_account_view_free(view);
+    }
+    assert_eq!(started.len(), 1);
+}

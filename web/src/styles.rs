@@ -833,7 +833,7 @@ pub(crate) fn own_declaration(
         return Ok(format!("display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;-webkit-line-clamp:{text};"));
     }
     let mut css = format!("{}:{text};", css_name(id));
-    crate::motion::drags::declare(&plan.facts.motion.drags, style, id, &mut css);
+    crate::motion::drags::declare(plan, style, id, &mut css);
     if id == StyleId::PositionArea && crate::css_sheet::named_positions(plan) {
         css.push_str(&format!("--exact-area:{text};"));
     }
@@ -952,8 +952,8 @@ pub(crate) fn value(
         (Printer::Text, RowValue::PositionTryFallbacks(v)) => v.css(),
         (Printer::Text, RowValue::BackdropFilter(v)) => v.css(),
         (Printer::Text, RowValue::ClipPath(clip)) => {
-            if clip.url().is_some() {
-                return Err("clip-path requires a resolved SVG definition for url(#id)".into());
+            if let Some(name) = clip.url() {
+                return crate::svg_refs::clip(plan, name);
             }
             clip.css()
         }
@@ -980,7 +980,7 @@ pub(crate) fn value(
             }
             v.css()
         }
-        (Printer::Text, RowValue::Animations(v)) => v.css(),
+        (Printer::Text, RowValue::Animations(v)) => crate::keyframes::shorthand(plan, v),
         (Printer::Text, RowValue::Transitions(v)) => crate::height_drag::transition_css(v, plan)?,
         (Printer::Text, RowValue::BackgroundImage(image) | RowValue::MaskImage(image)) => {
             image.css()
@@ -1054,14 +1054,25 @@ fn quoted_css(value: &str) -> String {
     )
 }
 
+/// The name of a family in CSS. The page around an embedded app can have another family of that
+/// name, so one with files of the app has a mark. A family without files is one of the system.
+fn family_css(plan: &crate::plan::Plan, family: &exact_plan::FamiliesRow) -> String {
+    let name = plan.str(family.name);
+    match &plan.facts.embedded_faces {
+        Some(faces) if family.faces.len > 0 => quoted_css(&format!("{name} {}", faces.mark)),
+        _ => quoted_css(name),
+    }
+}
+
 pub(crate) fn font_faces(
     plan: &crate::plan::Plan,
     assets: &crate::assets::Cache,
 ) -> Result<String, String> {
     use std::fmt::Write as _;
+    let root = crate::embed_build::root(plan);
     let mut css = String::new();
     for family in &plan.families {
-        let name = quoted_css(plan.str(family.name));
+        let name = family_css(plan, family);
         for face in family.faces.iter().map(|id| plan.face(id)) {
             let authored = plan.str(face.source);
             let (asset, suffix) = crate::assets::local_asset(authored)
@@ -1085,7 +1096,7 @@ pub(crate) fn font_faces(
             // A browser tries the last rule first, and a mark is in every piece. The first piece
             // goes last, so that a mark on a common letter does not load another.
             for file in asset.files.iter().rev() {
-                let source = quoted_css(&format!("/{}{suffix}", file.path));
+                let source = quoted_css(&format!("{root}{}{suffix}", file.path));
                 let range = match file.range.as_str() {
                     "" => String::new(),
                     range => format!(";unicode-range:{range}"),
@@ -1104,10 +1115,7 @@ fn stack(plan: &crate::plan::Plan, handle: usize) -> Option<String> {
     let members = row.members.iter().map(|id| {
         let member = plan.stack_member(id);
         match (member.kind, member.family) {
-            (K::Family, Some(family)) => {
-                let family = &plan.families[family.0 as usize];
-                Some(quoted_css(plan.str(family.name)))
-            }
+            (K::Family, Some(family)) => Some(family_css(plan, &plan.families[family.0 as usize])),
             (K::Family, None) => None,
             (kind, _) => Some(kind.name().to_string()),
         }

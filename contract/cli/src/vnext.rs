@@ -345,6 +345,7 @@ pub fn why_path_json(path: &Path, query: &str, stdin_src: Option<&str>) -> serde
     };
 
     let mut cx = crate::cx::CompileCx::empty();
+    cx.as_written = true;
     for (p, t) in overlays {
         cx.contract_overlays
             .insert(p, std::sync::Arc::<str>::from(t));
@@ -352,7 +353,7 @@ pub fn why_path_json(path: &Path, query: &str, stdin_src: Option<&str>) -> serde
     let mut refused = crate::sources::Refused::default();
     match crate::sources::load_partial_in(&mut cx, path, &src, &app_root, &mut refused) {
         Ok((mut file, srcs)) => {
-            let _ = contract_syntax::normalize_merged(&mut file);
+            let _ = contract_syntax::normalize_authored(&mut file);
             let mut errors: Vec<serde_json::Value> = refused
                 .errors
                 .iter()
@@ -403,12 +404,13 @@ pub fn why_path_json(path: &Path, query: &str, stdin_src: Option<&str>) -> serde
             };
             let mut matches = Vec::new();
             for (unit_idx, text) in srcs.texts.iter().enumerate() {
-                let parsed = match contract_syntax::parse_source_partial(text, unit_idx as u32) {
+                let parsed = match contract_syntax::parse_source_partial_raw(text, unit_idx as u32)
+                {
                     Ok(f) => Some(f),
                     Err(p) => p.file.map(|b| *b),
                 };
                 if let Some(mut f) = parsed {
-                    let _ = contract_syntax::normalize_merged(&mut f);
+                    let _ = contract_syntax::normalize_authored(&mut f);
                     matches.extend(collect_why_matches(&f, None, Some(&prov), query));
                 }
             }
@@ -680,7 +682,7 @@ fn collect_why_matches(
                 "props": file.prop_names(c).collect::<Vec<_>>(),
                 "injects": c.injects.iter().map(|p| &p.name).filter(|n| !dial_word(n)).collect::<Vec<_>>(),
                 "provides": c.provides.iter().map(|b| &b.name).filter(|n| !dial_word(n)).collect::<Vec<_>>(),
-                "states": c.states.iter().map(|b| &b.name).filter(|n| !dial_word(n)).collect::<Vec<_>>(),
+                "states": c.states.iter().map(|b| &b.name).filter(|n| !dial_word(n) && !n.starts_with("@operation:")).collect::<Vec<_>>(),
                 "derives": c.derives.iter().map(|b| &b.name).filter(|n| !dial_word(n)).collect::<Vec<_>>(),
                 "resources": c.resources.iter().map(|r| r.name.clone()).collect::<Vec<_>>(),
                 "mutations": c.mutations.iter().map(|m| m.name.clone()).collect::<Vec<_>>(),
@@ -763,7 +765,12 @@ fn collect_why_matches(
                 matches.push(item);
             }
         }
-        for (si, st) in c.states.iter().enumerate() {
+        for (si, st) in c
+            .states
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| !b.name.starts_with("@operation:"))
+        {
             if st.name == query || format!("{}.{}", c.name, st.name) == query {
                 let writers: Vec<String> = c
                     .actions

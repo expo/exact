@@ -29,12 +29,17 @@ enum Request {
         body: Vec<u8>,
         client: Option<String>,
     },
+    #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
+    Picture,
 }
 
 enum Answer {
     Data(HttpAnswer),
     #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
-    Picture(Box<dyn FnOnce(Option<Vec<u8>>) + Send>),
+    Picture {
+        retry: bool,
+        done: Box<dyn FnOnce(Option<Vec<u8>>) + Send>,
+    },
 }
 
 #[derive(Clone)]
@@ -52,21 +57,35 @@ impl Reads {
         Self::workers(&agent(), 4, 16, response)
     }
 
-    /// Fetch a still for `answer`, which runs on the worker. False means the URL is refused
-    /// or the queue is full.
+    /// The same workers for one more window, which can have an account of its own.
     #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
-    pub fn picture(&self, url: String, answer: Box<dyn FnOnce(Option<Vec<u8>>) + Send>) -> bool {
+    pub(crate) fn window(&self) -> Self {
+        Self {
+            queue: self.queue.clone(),
+            pictures: self.pictures.window(),
+        }
+    }
+
+    /// Fetch a still for `answer`, which runs on the worker. False means the URL is refused
+    /// or the queue is full. A retry skips the diagnostic for a failure already reported.
+    #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
+    pub fn picture(
+        &self,
+        url: String,
+        retry: bool,
+        answer: Box<dyn FnOnce(Option<Vec<u8>>) + Send>,
+    ) -> bool {
         exact_linux_api::read_url(&url)
             && self
                 .queue
                 .try_send(Read {
                     url,
-                    request: Request::Get {
-                        accept: "image/png, image/jpeg, image/webp".into(),
-                        headers: Vec::new(),
-                    },
+                    request: Request::Picture,
                     limit: None,
-                    answer: Answer::Picture(answer),
+                    answer: Answer::Picture {
+                        retry,
+                        done: answer,
+                    },
                 })
                 .is_ok()
     }
@@ -106,6 +125,11 @@ impl Reads {
                             body,
                             client.as_deref(),
                         ),
+                        #[cfg(any(
+                            feature = "web-reads",
+                            all(target_os = "linux", feature = "reads")
+                        ))]
+                        Request::Picture => still(&agent, &job.url),
                     };
                     let read = || request().and_then(decode).unwrap_or_else(failure);
                     match job.answer {
@@ -115,7 +139,16 @@ impl Reads {
                             feature = "web-reads",
                             all(target_os = "linux", feature = "reads")
                         ))]
-                        Answer::Picture(done) => done(request().and_then(picture).ok()),
+                        Answer::Picture { retry, done } => {
+                            let bytes = request().and_then(picture);
+                            let reason = bytes.as_ref().err().and_then(redirect_refused);
+                            if let (false, Some(reason)) = (retry, reason) {
+                                // What follows the address can be a secret.
+                                let address = job.url.split('?').next().unwrap_or_default();
+                                eprintln!("Cannot show {address}: redirect-admission: {reason}");
+                            }
+                            done(bytes.ok());
+                        }
                     }
                 })
                 .map_err(|e| e.to_string())?;
@@ -132,11 +165,16 @@ impl Reads {
 impl Http for Reads {
     #[cfg(all(target_os = "linux", feature = "reads"))]
     fn image(&self, url: String, answer: Box<dyn FnOnce(Option<Vec<u8>>) + Send>) -> bool {
-        self.picture(url, answer)
+        self.picture(url, false, answer)
     }
 
     fn pictures(&self) -> Option<&Arc<SourcePictures>> {
         Some(&self.pictures)
+    }
+
+    #[cfg(feature = "picture-cache")]
+    fn submit_picture(&mut self, work: &Work<Capability>, answer: HttpAnswer, source: &str) {
+        self.pictures.submit_source(work, answer, source);
     }
 
     fn submit(&mut self, work: &Work<Capability>, answer: HttpAnswer) {
@@ -165,7 +203,10 @@ impl Http for Reads {
                 && work.body.is_empty()
                 && exact_linux_api::read_url(&work.url)
         }) else {
-            return answer.give(refused("request outside the declared read provider"));
+            return answer.give(not_started(
+                work,
+                "request outside the declared read provider",
+            ));
         };
         let job = Read {
             url: work.url.clone(),
@@ -181,16 +222,29 @@ impl Http for Reads {
 }
 
 /// A session whose plan declares no reads keeps no workers.
-#[cfg(feature = "web-reads")]
+#[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "account")))]
 impl Http for Option<Reads> {
+    #[cfg(all(target_os = "linux", feature = "reads"))]
+    fn image(&self, url: String, answer: Box<dyn FnOnce(Option<Vec<u8>>) + Send>) -> bool {
+        self.as_ref().is_some_and(|reads| reads.image(url, answer))
+    }
+
     fn pictures(&self) -> Option<&Arc<SourcePictures>> {
         self.as_ref()?.pictures()
+    }
+
+    #[cfg(feature = "picture-cache")]
+    fn submit_picture(&mut self, work: &Work<Capability>, answer: HttpAnswer, source: &str) {
+        match self {
+            Some(reads) => reads.submit_picture(work, answer, source),
+            None => answer.give(refused("this session has no read provider")),
+        }
     }
 
     fn submit(&mut self, work: &Work<Capability>, answer: HttpAnswer) {
         match self {
             Some(reads) => reads.submit(work, answer),
-            None => answer.give(refused("this session has no read provider")),
+            None => answer.give(not_started(work, "this session has no read provider")),
         }
     }
 }
@@ -202,10 +256,18 @@ impl Http for Option<Box<dyn Http>> {
         self.as_ref()?.pictures()
     }
 
+    #[cfg(feature = "picture-cache")]
+    fn submit_picture(&mut self, work: &Work<Capability>, answer: HttpAnswer, source: &str) {
+        match self {
+            Some(http) => http.submit_picture(work, answer, source),
+            None => answer.give(refused("this session has no HTTP provider")),
+        }
+    }
+
     fn submit(&mut self, work: &Work<Capability>, answer: HttpAnswer) {
         match self {
             Some(http) => http.submit(work, answer),
-            None => answer.give(refused("this session has no HTTP provider")),
+            None => answer.give(not_started(work, "this session has no HTTP provider")),
         }
     }
 
@@ -250,7 +312,7 @@ impl Reads {
             match job.answer {
                 Answer::Data(data) => data.give(refused("HTTP read queue unavailable")),
                 #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
-                Answer::Picture(_) => (),
+                Answer::Picture { .. } => (),
             }
         }
     }
@@ -356,14 +418,14 @@ impl Loopback {
         owner: Option<exact_core_engine::HttpOwner<'_>>,
     ) {
         let Some(exact_core_engine::HttpOwner::Mutation(name)) = owner else {
-            return answer.give(refused("use a fresh press for this request"));
+            return answer.give(not_started(work, "use a fresh press for this request"));
         };
         if self.active.is_some()
             || !self.plan.fetch_named(name).is_some_and(|row| {
                 self.plan.str(row.method) == work.method && self.plan.str(row.url) == work.url
             })
         {
-            return answer.give(refused("expected one declared loopback request"));
+            return answer.give(not_started(work, "expected one declared loopback request"));
         }
         let accept =
             |(k, v): &(String, String)| k.eq_ignore_ascii_case("accept") && v == "application/json";
@@ -382,7 +444,7 @@ impl Loopback {
                         stream.start(work, answer);
                         return;
                     }
-                    Err(reason) => return answer.give(refused(reason)),
+                    Err(reason) => return answer.give(not_started(work, reason)),
                     Ok(false) => (),
                 }
             }
@@ -395,7 +457,10 @@ impl Loopback {
             || !work.body.is_empty()
             || !matches!(work.headers.as_slice(), [a] if accept(a))
         {
-            return answer.give(refused("use a JSON GET or a JSON POST of at most 64 KiB"));
+            return answer.give(not_started(
+                work,
+                "use a JSON GET or a JSON POST of at most 64 KiB",
+            ));
         }
         self.active = Some((id, false));
         self.reads.queue(Read {
@@ -439,6 +504,37 @@ pub(crate) fn send(work: &Work<Capability>, limit: Option<u32>) -> Result<Reply,
         _ => return Ok(refused("unsupported submission")),
     };
     submit(allow(request, limit), &work.body, client(work)).and_then(response)
+}
+
+#[cfg(any(feature = "web-writes", all(target_os = "linux", feature = "sends")))]
+pub(crate) fn send_saved(
+    work: &Work<Capability>,
+    limit: Option<u32>,
+) -> Result<Reply, ureq::Error> {
+    if work
+        .headers
+        .iter()
+        .any(|(_, value)| value.contains('\u{1}'))
+    {
+        return Ok(unsent("a saved header requires its credential provider"));
+    }
+    let agent = agent();
+    let mut request = ureq::http::Request::builder()
+        .method(work.method.as_str())
+        .uri(&work.url);
+    for (name, value) in &work.headers {
+        request = request.header(name, value);
+    }
+    let request = match request.body(work.body.as_slice()) {
+        Ok(request) => request,
+        Err(_) => return Ok(unsent("the saved request cannot be sent")),
+    };
+    let limit = std::time::Duration::from_millis(u64::from(limit.unwrap_or(60_000)));
+    let request = agent
+        .configure_request(request)
+        .timeout_global(Some(limit))
+        .build();
+    agent.run(request).and_then(response)
 }
 
 #[cfg(any(feature = "web-writes", all(target_os = "linux", feature = "sends")))]
@@ -496,6 +592,65 @@ fn room(response: &Response, most: u64) -> Vec<u8> {
     Vec::with_capacity(length.min(most) as usize)
 }
 
+/// Asks for a picture and follows at most five redirects, each to an `https` address
+/// (LLP 1240.003 D1).
+#[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
+fn still(agent: &ureq::Agent, url: &str) -> Result<Response, ureq::Error> {
+    use std::borrow::Cow;
+    use url::Url;
+
+    let start = std::time::Instant::now();
+    let mut address = Cow::Borrowed(url);
+    let mut redirects = 0;
+    loop {
+        // Each hop spends the time left from the first request.
+        let timeout = agent
+            .config()
+            .timeouts()
+            .global
+            .map(|t| t.saturating_sub(start.elapsed()));
+        let request = agent
+            .get(address.as_ref())
+            .config()
+            .timeout_global(timeout)
+            .build();
+        let reply = request
+            .header("Accept", "image/png, image/jpeg, image/webp")
+            .call()?;
+        if !matches!(reply.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+            return Ok(reply);
+        }
+        let Some(location) = reply.headers().get(ureq::http::header::LOCATION) else {
+            return Ok(reply);
+        };
+        if redirects == 5 {
+            return Err(ureq::Error::TooManyRedirects);
+        }
+        let location = location.to_str().map_err(|_| ureq::Error::RedirectFailed)?;
+        let mut next = Url::parse(&address)
+            .and_then(|base| base.join(location))
+            .map_err(|_| ureq::Error::RedirectFailed)?;
+        next.set_fragment(None);
+        if location.is_empty()
+            || next.scheme() != "https"
+            || !exact_linux_api::read_url(next.as_str())
+        {
+            return Err(ureq::Error::RedirectFailed);
+        }
+        address = Cow::Owned(next.into());
+        redirects += 1;
+    }
+}
+
+#[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
+fn redirect_refused(error: &ureq::Error) -> Option<&'static str> {
+    match error {
+        ureq::Error::RedirectFailed => Some("a redirect must lead to an HTTPS address"),
+        ureq::Error::TooManyRedirects => Some("more than five redirects"),
+        _ => None,
+    }
+}
+
 /// A picture's bytes, with one more than the decoder takes when the reply is too large.
 #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
 fn picture(mut response: Response) -> Result<Vec<u8>, ureq::Error> {
@@ -505,6 +660,23 @@ fn picture(mut response: Response) -> Result<Vec<u8>, ureq::Error> {
     let body = response.body_mut().with_config().limit(most + 1).reader();
     body.take(most).read_to_end(&mut bytes)?;
     Ok(bytes)
+}
+
+/// The host starts no request for `work`. A kept mutation hears that no server has it, and is sent
+/// again within its time (LLP 1283.000 D4).
+pub(crate) fn not_started(work: &Work<Capability>, message: &str) -> Reply {
+    if work.capability.is_kept_mutation() {
+        unsent(message)
+    } else {
+        refused(message)
+    }
+}
+
+pub(crate) fn unsent(message: &str) -> Reply {
+    Reply::Failed {
+        kind: FailureKind::Unsent,
+        message: message.into(),
+    }
 }
 
 pub(crate) fn refused(message: &str) -> Reply {
@@ -517,6 +689,8 @@ pub(crate) fn refused(message: &str) -> Reply {
 pub(crate) fn failure(error: ureq::Error) -> Reply {
     let kind = match error {
         ureq::Error::Timeout(_) => FailureKind::Timeout,
+        ureq::Error::Io(ref e) if e.kind() == std::io::ErrorKind::TimedOut => FailureKind::Timeout,
+        ref e if crate::http_agent::unsent(e) => FailureKind::Unsent,
         ureq::Error::BodyExceedsLimit(_) | ureq::Error::LargeResponseHeader(..) => {
             return refused("HTTP response exceeded its limit")
         }
@@ -530,3 +704,9 @@ pub(crate) fn failure(error: ureq::Error) -> Reply {
 
 #[cfg(all(test, feature = "web-reads"))]
 mod tests;
+
+#[cfg(all(test, feature = "web-reads"))]
+mod redirects;
+
+#[cfg(all(test, feature = "web-writes"))]
+mod failures;

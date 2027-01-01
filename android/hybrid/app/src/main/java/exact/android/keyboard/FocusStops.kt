@@ -30,7 +30,14 @@ abstract class StopCanvas(context: Context) : PointerCanvas(context) {
     /** Adds a view without a layout pass of the window. */
     internal fun holdStop(stop: View) = addViewInLayout(stop, -1, LayoutParams(0, 0), true)
 
-    override fun focusSearch(direction: Int): View? = parent?.focusSearch(stops.current() ?: this, direction)
+    override fun focusSearch(direction: Int): View? {
+        val current = stops.current()
+        parent?.focusSearch(current ?: this, direction)?.let { return it }
+        // Android has nowhere to move with one candidate. The canvas can still
+        // hold focus without a stop, including after the previous stop hid.
+        if (!isFocused || current != null || direction != FOCUS_FORWARD && direction != FOCUS_BACKWARD) return null
+        return getFocusables(direction).singleOrNull()
+    }
 
     override fun dispatchKeyEvent(event: KeyEvent) =
         FOCUS_GROUPS && (this as ExactCanvasView).groupKey(event) ||
@@ -51,6 +58,9 @@ abstract class StopCanvas(context: Context) : PointerCanvas(context) {
         stops.draw(canvas)
     }
 }
+
+/** Whether an element has a ring, as the keyboard brought the focus to it. */
+internal val StopCanvas.showsRing get() = stops.showsRing
 
 /** Puts the stops of the canvas and the views beside it in the order in which a screen reader goes. */
 internal abstract class StopLayout(context: Context) : ControlLayout(context) {
@@ -78,6 +88,7 @@ internal class FocusStops(private val view: StopCanvas) : FocusGroups() {
     private var pressed: SceneNode? = null
     /** Whether the keyboard brought the focus here. A touch shows no ring. */
     private var shown = false
+    val showsRing get() = shown && focused() != null
 
     private inner class Stop(private val id: Int) : View(view.context) {
         init {

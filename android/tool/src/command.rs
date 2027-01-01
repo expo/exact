@@ -1,14 +1,13 @@
 //! The commands of `exact-android-tool`, which the Android build script runs.
 use crate::{
-    self as host, build, build_game, build_rust_modules, generate_world_table,
-    parse_verify_hybrid_args, preflight, read_plan, stage_assets, stage_delivery, surfaces,
-    verify_hybrid_apk, Baker, Product, Result,
+    self as host, build, build_game, build_rust_modules, parse_verify_hybrid_args, preflight,
+    read_plan, stage_assets, stage_delivery, surfaces, verify_hybrid_apk, Baker, Product, Result,
 };
 use std::ffi::OsString;
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "use exact-android-tool preflight, exact-android-tool hybrid-manifest <app-dir> <apk|play>, exact-android-tool stage-icon <app-dir> <res-dir>, exact-android-tool record-icons <app-dir> <apk|play>, exact-android-tool package-hybrid <stage> <app-dir> (Windows), exact-android-tool build <hello|reference> <build-directory>, exact-android-tool game <build-directory>, exact-android-tool gen-world-table <app-dir> <plan-file> <out-dir>, exact-android-tool app-code-info <app-dir> <plan-file> <has-collection> <has-pack>, exact-android-tool build-app-code <app-dir> <work-dir> <target> <api-level> <dev|release> <out-so>, exact-android-tool ibex-links <bytecode>, exact-android-tool ibex-features <bytecode> [app-dir], exact-android-tool bake-surfaces <app-dir> <plan-file> <table-dir> <target-dir>, exact-android-tool event-streams <plan-file> <app-dir>, exact-android-tool gen-launch-exls <plan-file> <out-file> [<event-streams>], exact-android-tool bake-vectors <plan-file> <out-file>, exact-android-tool stage-native-views <plan-file> <app-dir> <out-dir> [<bytecode>] [--offline] [--allow-cleartext], exact-android-tool build-queries <app-dir> <stage> <target-dir> <profile> [--features name]..., exact-android-tool build-rust-modules <plan-file> <app-dir> <cache-dir> <out-dir>, exact-android-tool stage-assets <app-dir> <assets-dir>, exact-android-tool stage-widgets <app-dir> <plan-file> <out-dir> <reason to leave them out, or \"\">, exact-android-tool stage-delivery <app-dir> <stage> <facts-file> <module-sources-dir>, exact-android-tool check-hybrid-entries <apk> | --play-input <stage>, or exact-android-tool verify-hybrid <apk> [--host-dev] [--app-dir <dir>] [--package <pkg>] [--expect-world <name> | --no-world] [--expect-native-views | --no-native-views] [--unstripped-android <so>] [--unstripped-surface <so>] [--allow-cleartext] [--expect-dynamic-colours] [--expect-delivery] [--expect-app-code-dev]";
+const USAGE: &str = "use exact-android-tool preflight, exact-android-tool hybrid-manifest <app-dir> <apk|play>, exact-android-tool stage-icon <app-dir> <res-dir> [play], exact-android-tool record-icons <app-dir> <apk|play>, exact-android-tool package-hybrid <stage> <app-dir> (Windows), exact-android-tool build <hello|reference> <build-directory>, exact-android-tool game <build-directory>, exact-android-tool gen-world-table <app-dir> <plan-file> <out-dir>, exact-android-tool app-code-info <app-dir> <plan-file> <has-collection> <has-pack>, exact-android-tool build-app-code <app-dir> <work-dir> <target> <api-level> <dev|release> <out-so>, exact-android-tool merge-kotlin-aars <kotlin-work> <nv-src> <stage> <base-manifest> <package> <api-level> <abis> <lib-secrets> <lib-bg> <kotlin-stdlib> [<app-dir>], exact-android-tool ibex-links <bytecode>, exact-android-tool ibex-features <bytecode> [app-dir], exact-android-tool bake-surfaces <app-dir> <plan-file> <table-dir> <target-dir>, exact-android-tool event-streams <plan-file> <app-dir>, exact-android-tool gen-launch-exls <plan-file> <out-file> [<event-streams>], exact-android-tool bake-vectors <plan-file> <out-file>, exact-android-tool stage-native-views <plan-file> <app-dir> <out-dir> [<bytecode>] [--offline] [--allow-cleartext], exact-android-tool build-queries <app-dir> <stage> <target-dir> <profile> [--features name]..., exact-android-tool build-rust-modules <plan-file> <app-dir> <cache-dir> <out-dir>, exact-android-tool stage-assets <app-dir> <assets-dir>, exact-android-tool stage-widgets <app-dir> <plan-file> <out-dir> <reason to leave them out, or \"\">, exact-android-tool stage-delivery <app-dir> <stage> <facts-file> <module-sources-dir>, exact-android-tool check-hybrid-entries <apk> | --play-input <stage>, or exact-android-tool verify-hybrid <apk> [--host-dev] [--app-dir <dir>] [--package <pkg>] [--expect-world <name> | --no-world] [--expect-native-views | --no-native-views] [--unstripped-android <so>] [--unstripped-surface <so>] [--allow-cleartext] [--expect-dynamic-colours] [--expect-delivery] [--expect-app-code-dev]";
 
 pub(crate) fn shares_streams(plan: &exact_plan::Plan) -> bool {
     use exact_module_schema::local::{device, provider_interface};
@@ -52,6 +51,9 @@ fn command(args: Vec<OsString>) -> Result<()> {
         [command, app, res] if command == "stage-icon" => {
             host::stage_icon(Path::new(app), Path::new(res))?;
         }
+        [command, app, res, mode] if command == "stage-icon" && mode == "play" => {
+            host::hybrid_verify::stage_play_icons(Path::new(app), Path::new(res))?;
+        }
         [command, app, mode] if command == "record-icons" && (mode == "apk" || mode == "play") => {
             host::record_icons(Path::new(app), mode == "play")?;
         }
@@ -60,14 +62,16 @@ fn command(args: Vec<OsString>) -> Result<()> {
             let workspace = contract::root::checkout();
             let [app_dir, plan, out_dir] = [app_dir, plan, out_dir].map(Path::new);
             println!("uniform={}", u8::from(host::draws_uniformly(app_dir)?));
-            if surfaces::generate(&workspace, app_dir, plan, out_dir)? {
+            let plan = read_plan(plan)?;
+            if surfaces::generate_from_plan(&workspace, app_dir, &plan, out_dir)? {
                 println!("surfaces=1");
                 if surfaces::only_shaders(app_dir)? {
                     println!("vulkan_optional=1");
                 }
                 return Ok(());
             }
-            match generate_world_table(&workspace, app_dir, out_dir)? {
+            let models = crate::world_table::sends_models(&plan)?;
+            match crate::world_table::generate(&workspace, app_dir, out_dir, models)? {
                 Some(gen) => {
                     let mode = match gen.baker {
                         Baker::Shaders => "shaders",
@@ -77,6 +81,7 @@ fn command(args: Vec<OsString>) -> Result<()> {
                     if gen.spec.gles_fallback {
                         println!("vulkan_optional=1");
                     }
+                    println!("world_models={}", u8::from(models));
                     println!("world_baker={mode}");
                     println!(
                         "world_manifest={}",
@@ -114,10 +119,21 @@ fn command(args: Vec<OsString>) -> Result<()> {
             println!("keeps_secrets={}", u8::from(info.services.secrets));
             println!("uses_files={}", u8::from(info.services.files));
             println!("has_background={}", u8::from(info.services.background));
+            println!("uses_packages={}", u8::from(info.services.packages));
+            println!("uses_platform={}", u8::from(info.services.platform));
+            println!("uses_streams={}", u8::from(info.services.streams));
+            println!("uses_refresh={}", u8::from(info.services.refresh));
+            println!("uses_sockets={}", u8::from(info.services.sockets));
+            println!("uses_transfers={}", u8::from(info.services.transfers));
         }
-        [command, app_dir, work_dir, target, api_level, mode, out_so]
+        [command, app_dir, work_dir, target, api_level, mode, out_so, rest @ ..]
             if command == "build-app-code" =>
         {
+            let unstripped = match rest {
+                [] => None,
+                [flag, path] if flag == "--unstripped" => Some(Path::new(path)),
+                _ => return Err(USAGE.into()),
+            };
             let target = target.to_str().ok_or(USAGE)?;
             let api_level: u32 = api_level
                 .to_str()
@@ -129,14 +145,39 @@ fn command(args: Vec<OsString>) -> Result<()> {
                 Some("release") => true,
                 _ => return Err(USAGE.into()),
             };
-            host::app_code::build(
+            host::app_code::build_unstripped(
                 Path::new(app_dir),
                 Path::new(work_dir),
                 target,
                 api_level,
                 release,
                 Path::new(out_so),
+                unstripped,
             )?;
+        }
+        [command, kotlin_work, nv_src, stage, base_manifest, package, api_level, abis, lib_secrets, lib_bg, kotlin_stdlib, rest @ ..]
+            if command == "merge-kotlin-aars" && rest.len() <= 1 =>
+        {
+            let package = package.to_str().ok_or(USAGE)?;
+            let api_level: u32 = api_level
+                .to_str()
+                .ok_or(USAGE)?
+                .parse()
+                .map_err(|_| USAGE)?;
+            let abis = abis.to_str().ok_or(USAGE)?;
+            host::app_code_aars::merge_kotlin_aars(&host::app_code_aars::MergeArgs {
+                app_dir: rest.first().map(Path::new),
+                kotlin_work: Path::new(kotlin_work),
+                nv_src: Path::new(nv_src),
+                stage: Path::new(stage),
+                base_manifest: Path::new(base_manifest),
+                package,
+                api_level,
+                abis,
+                lib_secrets: lib_secrets == "1",
+                lib_bg: lib_bg == "1",
+                kotlin_stdlib: Path::new(kotlin_stdlib),
+            })?;
         }
         [command, file] if command == "ibex-links" => {
             let ibc = std::fs::read(file)
@@ -172,6 +213,8 @@ fn command(args: Vec<OsString>) -> Result<()> {
             println!("app_secrets={}", u8::from(!kept.is_empty()));
             let has_direct = exact_js_ibex::has_direct_trailer(&ibc).map_err(|e| e.to_string())?;
             println!("app_direct={}", u8::from(has_direct));
+            let streams = exact_js_ibex::IbexAppCarrier::reads_local_streams(&ibc);
+            println!("module_streams={}", u8::from(streams));
         }
         [command, plan_file, app] if command == "event-streams" => {
             let plan = read_plan(Path::new(plan_file))?;
@@ -275,6 +318,12 @@ fn command(args: Vec<OsString>) -> Result<()> {
             );
             flag("lossless_changes", exact_core_plan::lossless_changes(&plan));
             flag("shared_streams", shares_streams(&plan));
+            let manifest = host::hybrid_verify::app_manifest(Path::new(app_dir))?;
+            let sources = manifest.data_actor();
+            flag("has_data_actor", !sources.is_empty());
+            if !sources.is_empty() {
+                println!("actor_sources={}", sources.join(","));
+            }
         }
         [command, app, stage, target, profile, features @ ..] if command == "build-queries" => {
             host::queries::build(

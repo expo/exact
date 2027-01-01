@@ -13,7 +13,7 @@ use alloc::{
     rc::Rc,
 };
 use core::cell::{Cell, RefCell};
-use exact_core::layout_seam::driver::{ViewRegions, ViewReport};
+use exact_core::layout_seam::driver::{PlacedRuns, ViewRegions, ViewReport};
 use exact_core::{
     layout_seam::{
         font_size, Constraints, DriverStats, LayoutDelta, LayoutDriver, LayoutFlush,
@@ -55,7 +55,7 @@ mod versions;
 pub use drivers::*;
 pub use inline::{
     attach_shaper, attach_shaper_with_label_breaks, driver_all_with_inline,
-    driver_block_with_inline,
+    driver_block_with_inline, with_run_fragments, Divide, LabelBreaks, DIVIDES_WORDS,
 };
 use job::DriverJob;
 #[cfg(test)]
@@ -405,6 +405,7 @@ impl CoreLayoutDriver {
             DriverUndo::InlineLines(slot, old) => {
                 restore(&mut self.inline.as_mut().unwrap().lines, slot, old);
             }
+            DriverUndo::Letters(old) => self.inline.as_mut().unwrap().letters = old,
             DriverUndo::RunChildren(slot, old) => {
                 restore(&mut self.inline.as_mut().unwrap().run_children, slot, old);
             }
@@ -524,8 +525,8 @@ impl CoreLayoutDriver {
         let host = if modal { viewport } else { parent.or(viewport) };
         let key = self.job.txn_insert_shared(host, box_style.clone());
         if self.uses_measured_leaf(kind, style) {
-            let leaf = self.make_leaf(id, kind, style, text, markdown);
-            self.job.txn_set_leaf(key, Some(leaf));
+            let leaf = self.leaf_of(id, kind, style, text, markdown);
+            self.job.txn_set_leaf(key, leaf);
         } else if kind == LayoutKind::Canvas {
             self.set_canvas_leaf(key);
         } else {
@@ -879,7 +880,9 @@ impl LayoutDriver for CoreLayoutDriver {
         let was_baseline = meta.style.align == exact_core::style_ir::Align::Baseline;
         let turned = meta.style.scrolls_left() != style.scrolls_left();
         let switched = self.is_tier2_text(kind, &meta.style) != self.is_tier2_text(kind, style);
-        let recased = meta.style.text_transform() != style.text_transform();
+        let recased = meta.style.text_transform() != style.text_transform()
+            || self.dividing(&meta.style).map(|(_, language)| language)
+                != self.dividing(style).map(|(_, language)| language);
         let remeasure = self.uses_measured_leaf(kind, style)
             && (meta.leaf_stale
                 || exact_core::style_ir::ANDROID_IMAGE_SIZES
@@ -914,6 +917,8 @@ impl LayoutDriver for CoreLayoutDriver {
                         && meta.style.text_transform() != style.text_transform()
                 });
         self.save_meta(id);
+        #[cfg(exact_view_that_fits)]
+        self.forget_width(id);
         // Once for the column that the old style made, and once for the new one's.
         system_spacing! { self.mark_spacing(id); }
         let restyled = self.restyle_reader(id, kind, style);
@@ -937,7 +942,8 @@ impl LayoutDriver for CoreLayoutDriver {
         } else if remeasure {
             self.refresh_leaf(id, key);
         } else if recased {
-            // The solver of lines holds the text in its shown case.
+            // The solver of lines holds the text in its shown case, with the places where words
+            // may be divided.
             self.sync_slot_inline_text(id)?;
         } else {
             self.sync_inline_style(id, key, kind, style);
@@ -1055,8 +1061,8 @@ impl LayoutDriver for CoreLayoutDriver {
         self.set_solver_style(key, box_style);
         self.clear_inline_on_kind(id, key, kind, &style);
         if self.uses_measured_leaf(kind, &style) {
-            let leaf = self.make_leaf(id, kind, &style, &text, markdown);
-            self.job.txn_set_leaf(key, Some(leaf));
+            let leaf = self.leaf_of(id, kind, &style, &text, markdown);
+            self.job.txn_set_leaf(key, leaf);
         } else if kind == LayoutKind::Canvas {
             self.set_canvas_leaf(key);
         } else {
@@ -1274,6 +1280,20 @@ impl LayoutDriver for CoreLayoutDriver {
         (self.inline.as_ref()?.glyph_lines)(self, id, default_decorations)
     }
 
+    fn run_fragments(
+        &self,
+        paragraph: SlotId,
+        runs: &[(SlotId, core::ops::Range<usize>)],
+    ) -> Result<PlacedRuns, CoreFault> {
+        let Some(inline) = self.inline.as_ref() else {
+            return Ok(PlacedRuns::new());
+        };
+        let fragments = inline.run_fragments;
+        debug_assert!(fragments.is_some(), "needs `with_run_fragments`");
+        let fragments = fragments.ok_or(CoreFault::InvalidPhase)?;
+        Ok(fragments(self, paragraph, runs).unwrap_or_default())
+    }
+
     #[cfg(any(not(exact_core_product), exact_geometry_observers))]
     fn cuts_text(&self, id: SlotId) -> bool {
         self.text_is_cut(id)
@@ -1293,6 +1313,8 @@ impl LayoutDriver for CoreLayoutDriver {
 
     fn set_env_revision(&mut self, rev: u64) {
         self.set_inline_env_revision(rev);
+        #[cfg(exact_view_that_fits)]
+        self.forget_widths();
         self.restyle_lines();
     }
 

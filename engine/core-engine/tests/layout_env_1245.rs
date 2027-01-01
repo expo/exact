@@ -1199,6 +1199,8 @@ mod floating;
 mod owners;
 #[path = "layout_env_1245/scroll_padding.rs"]
 mod scroll_padding;
+#[path = "layout_env_1245/settling.rs"]
+mod settling;
 
 #[path = "layout_env_1245/keyboard_geometry.rs"]
 mod keyboard_geometry;
@@ -1316,6 +1318,8 @@ component App
 #[path = "layout_env_1245/root_lengths.rs"]
 mod root_lengths;
 
+#[path = "layout_env_1245/before_first_edit.rs"]
+mod before_first_edit;
 #[path = "layout_env_1245/scroll_resize.rs"]
 mod scroll_resize;
 

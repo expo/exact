@@ -1,4 +1,5 @@
 //! Static and live attribute rows share their element scope and value printer.
+use super::nodes;
 pub(crate) use super::nodes::Target;
 use crate::control_emission::{choose, pick};
 use crate::events::Template;
@@ -52,7 +53,8 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
     let named = |name, tags| Attribute(name, Printer::String, Target::Svg(tags));
     let svg = |tags| named(id.name(), tags);
     let cell = Target::Html(&["th", "td"]);
-    let media = Target::Html(&["video", "audio"]);
+    let media = Target::Html(&["video", "audio", nodes::CUTS]);
+    let video = Target::Html(&["video", nodes::CUTS]);
     match id {
         P::Id => Attribute("id", Printer::String, Target::Any),
         P::TestId => Attribute("data-testid", Printer::String, Target::Any),
@@ -142,19 +144,22 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
             Inert("the page shows the authored control"),
         P::SearchResultsPlacement =>
             Inert("the browser lays out the results in the authored tree and exposes aria-controls"),
+        P::PreventsAppTermination => NotYet("Remove `-exact-prevents-app-termination` outside macOS."),
         P::AcceptsFirstClick => NotYet("Remove `-exact-accepts-first-click` outside macOS."),
         P::AccessibilityAction => NotYet("Remove `-exact-accessibility-action` and keep the visible button."),
         P::ConfirmLeave => NotYet("Replace `-exact-confirm-leave` with a pending move in root state and apply it on Discard."),
         P::NavigationBackDisplay => NotYet("Remove `navigationBackDisplay` outside iOS."),
+        P::GlassUnion => NotYet("Remove `-exact-glass-union` outside iOS and macOS, and give the row around the buttons the background."),
         P::ListRotor => NotYet("Remove `-exact-rotor` outside iOS."),
         P::TabPlacement => NotYet("Remove `tabPlacement` outside iOS."),
         P::VideoStart => NotYet("Remove `-exact-video-start` on the web. The browser chooses the rendition of a stream."),
         P::VisibilityPriority => NotYet("Remove `-exact-visibility-priority` outside iOS and macOS."),
         P::BarAxis => NotYet("Remove `-exact-bar-axis` outside iOS."),
+        P::NavigationBarStyle => NotYet("Remove `-exact-navigation-bar-style` outside Android."),
         P::DeferredGestureEdges => NotYet("Remove `-exact-defer-system-gestures` outside iOS."),
         P::SelectWheel => NotYet("Remove `appearance=\"-exact-wheel\"` to show the menu."),
         P::ListOnly => NotYet("Remove `-exact-list-only` and check the chosen date in the change action. The browser offers listed days as suggestions."),
-        P::KeyboardContext => NotYet("Only iOS remembers keyboards by role. Omit `-exact-keyboard-context` on this host."),
+        P::KeyboardContext => Inert("the browser controls keyboard choice for each editor"),
         P::WritingTools => NotYet("Only iOS and macOS support Writing Tools. Remove `-exact-writing-tools` on this host."),
         P::KeyboardAccessory => NotYet("Only iOS presents `-exact-keyboard-accessory`. Omit it and put a Done button beside the editor."),
         P::TextAxis =>
@@ -257,23 +262,24 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::TimeFormat => Attribute("data-exact-time", Printer::String, Target::Html(&["time"])),
         P::Dataset => Elsewhere("declared data words project to individual HTML attributes"),
         P::NativeId | P::Sandbox => NotYet("this element or compound value needs its browser cases"),
-        P::Src => Attribute("src", Printer::Media, Target::Html(&["video", "audio", "source"])),
-        P::Poster => Attribute("poster", Printer::Image, Target::Html(&["video"])),
+        P::Src => Attribute("src", Printer::Media, Target::Html(&["video", "audio", "source", nodes::CUTS])),
+        P::Poster => Attribute("poster", Printer::Image, video),
         P::Autoplay => Attribute("autoplay", Printer::Presence, media),
         P::Controls => Attribute("controls", Printer::Presence, media),
         P::Loop => Attribute("loop", Printer::Presence, media),
         P::Muted => Attribute("muted", Printer::Presence, media),
-        P::Playsinline => Attribute("playsinline", Printer::Presence, Target::Html(&["video"])),
+        P::Playsinline => Attribute("playsinline", Printer::Presence, video),
         P::Disablepictureinpicture => Attribute("disablepictureinpicture", Printer::Presence, media),
         P::Disableremoteplayback => Attribute("disableremoteplayback", Printer::Presence, media),
         P::Preload => Attribute("preload", Printer::String, media),
         P::Crossorigin => Attribute("crossorigin", Printer::String, media),
         P::Controlslist => Attribute("controlslist", Printer::String, media),
-        P::Volume | P::PlaybackRate | P::CurrentTime | P::StartTime | P::EndTime | P::Paused | P::PreservesPitch
-        | P::PlaybackVisibilityThreshold | P::AudiovisualBackgroundPlaybackPolicy => {
+        P::Volume | P::PlaybackRate | P::CurrentTime | P::StartTime | P::EndTime | P::VideoCuts | P::Paused | P::PreservesPitch
+        | P::PlaybackVisibilityThreshold | P::AudiovisualBackgroundPlaybackPolicy
+        | P::CanStartPictureInPictureAutomaticallyFromInline => {
             Elsewhere("the media controller synchronizes live playback properties")
         }
-        P::AllowsPictureInPicturePlayback | P::CanStartPictureInPictureAutomaticallyFromInline
+        P::AllowsPictureInPicturePlayback
         | P::EntersFullScreenWhenPlaybackBegins | P::ExitsFullScreenWhenPlaybackEnds
         | P::ShowsTimecodes | P::AllowsVideoFrameAnalysis | P::RequiresLinearPlayback
         | P::PreferredPeakBitRate | P::PreferredForwardBufferDuration
@@ -328,6 +334,8 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::NavigationSource => Inert("a browser opens the page without growing it out of its source"),
         P::KeyboardDismissMode => Inert("the browser controls software keyboard dismissal during scroll"),
         P::Refreshing => Attribute("data-exact-refreshing", Printer::Boolean, Target::Any),
+        P::Wakelock => Attribute(crate::wakelock::ATTRIBUTE, Printer::String, Target::Any),
+        P::ReturnPresses => Inert("Return already activates the focused control"),
         P::Orientationlock => Attribute(crate::orientation_lock::ATTRIBUTE, Printer::String, Target::Any),
         P::ImagePlaceholder => Attribute(crate::image_fade::STAND_IN, Printer::Image, Target::Image),
         P::FadeDuration => Attribute(crate::image_fade::FADE, Printer::Number, Target::Image),
@@ -347,11 +355,11 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::BitmapWidth | P::BitmapHeight | P::SymbolEffectValue |
         P::SeekbackwardOffset |
         P::SeekforwardOffset | P::ColorSpace | P::ColorType | P::StatusBarStyle | P::StatusBarAnimation |
-        P::Wakelock | P::MidiInputs | P::NavigationInitialDetent |
+        P::MidiInputs | P::NavigationInitialDetent |
         P::Start | P::End |
-        P::Partition | P::MessageOrigins | P::AppleAllowsBackForwardNavigationGestures | P::AppleAllowsMagnification | P::AppleInactiveSchedulingPolicy |
-        P::ParagraphDirs | P::NavigationHistory | P::ReturnPresses | P::SystemBarsHidden |
-        P::AccessibilityDefaultFocus | P::AccessibilityInputLabels | P::AccessibilityActivationPoint | P::AccessibilityValue | P::ButtonRole | P::NeutralValue | P::EnabledMin | P::EnabledMax | P::SliderThumbless | P::Severity | P::Alpha |
+        P::Partition | P::FrameNavigation | P::MessageOrigins | P::AppleAllowsBackForwardNavigationGestures | P::AppleAllowsMagnification | P::AppleInactiveSchedulingPolicy |
+        P::ParagraphDirs | P::NavigationHistory | P::SystemBarsHidden |
+        P::AccessibilityDefaultFocus | P::AccessibilityInputLabels | P::AccessibilityActivationPoint | P::AccessibilityDropPoints | P::AccessibilityDragPoints | P::AccessibilityValue | P::ButtonRole | P::NeutralValue | P::EnabledMin | P::EnabledMax | P::SliderThumbless | P::Severity | P::Alpha |
         P::SvgRelativeFontWeight | P::GlassInteractive | P::Tip | P::TipMessage |
         P::TipImage | P::TipDone => Behaviour("this property needs host behaviour beyond an HTML attribute"),
     }
@@ -375,10 +383,12 @@ pub(crate) fn inert_binding(binding: &exact_plan::BindingsRow) -> bool {
     hatch(binding)
         || (binding.kind == exact_plan::BindingKind::Prop
             && (binding.id == PropId::FocusGuide as u16
+                || binding.id == PropId::ReturnPresses as u16
                 || binding.id == PropId::GlassGroup as u16
                 || binding.id == PropId::ListRows as u16
                 || binding.id == PropId::ToolbarPlacement as u16
                 || binding.id == PropId::HidesNavigationBar as u16
+                || binding.id == PropId::KeyboardContext as u16
                 || binding.id == PropId::KeyboardDismissMode as u16
                 || binding.id == PropId::ScrollRestoration as u16
                 || binding.id == PropId::ScrollStart as u16
@@ -414,6 +424,10 @@ pub(crate) fn omitted(plan: &Plan, site: usize, id: PropId, value: &str) -> bool
         _ => false,
     }
 }
+
+pub(crate) const SKIP_OFFSETS: &str = "if(name==='scrollLeft'||name==='scrollTop')continue;";
+pub(crate) const PLACE_OFFSETS: &str = "if(row.offsets)scrollOffsets(node,row.attrs);";
+
 /// Compare with the last request, since user scrolling changes the DOM value. The browser places
 /// a page that it reloads or opens at a part, also when the first patch meets the printed box
 /// without an adoption, and a covered page moves no window.
@@ -428,10 +442,18 @@ pub(crate) fn scroll_offsets(plan: &Plan) -> String {
     crate::page_scroll::select(plan, "page", source)
 }
 
-pub(crate) fn offsets(plan: &Plan) -> bool {
+fn bound_offset(binding: &exact_plan::BindingsRow) -> bool {
     use crate::grouped::is_prop;
-    plan.view_bindings()
-        .any(|b| is_prop(&b, PropId::ScrollTop) || is_prop(&b, PropId::ScrollLeft))
+    is_prop(binding, PropId::ScrollTop) || is_prop(binding, PropId::ScrollLeft)
+}
+
+pub(crate) fn offsets(plan: &Plan) -> bool {
+    plan.view_bindings().any(|b| bound_offset(&b))
+}
+
+/// Whether this box has a bound offset.
+pub(crate) fn moves(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    crate::plan::bindings(plan, node).any(|b| bound_offset(&b))
 }
 
 fn state_attribute(node: &exact_plan::NodesRow, binding: &exact_plan::BindingsRow) -> bool {
@@ -541,11 +563,6 @@ fn unprinted(id: PropId, tag: &str) -> bool {
     inert(id) || id == PropId::Rows && tag == "option"
 }
 
-/// HTML has no `rel` on a button. The compiler accepts one there only with `role="tab"`.
-fn search_tab(id: PropId, tag: &str, rel: &str) -> bool {
-    id == PropId::Rel && tag == "button" && exact_core_plan::rel_search(rel)
-}
-
 pub(crate) fn attribute(
     plan: Option<&Plan>,
     id: PropId,
@@ -562,9 +579,12 @@ pub(crate) fn attribute(
     if id == PropId::Dataset {
         return crate::expr::dataset::attributes(plan, value, &mut String::new());
     }
+    if id == PropId::Rel && tag == "button" {
+        return crate::tab_keys::relation(value.as_str());
+    }
     if unprinted(id, tag)
+        || id == PropId::Wakelock && value.as_str() == Some("none")
         || id == PropId::ScrollDocument && value.as_bool() == Some(false)
-        || value.as_str().is_some_and(|rel| search_tab(id, tag, rel))
     {
         return Ok(String::new());
     }
@@ -673,10 +693,7 @@ fn expression(
     tag: &str,
     namespace: &str,
 ) -> Result<String, String> {
-    if unprinted(id, tag)
-        || id == PropId::ScrollDocument && value == "false"
-        || serde_json::from_str::<String>(value).is_ok_and(|rel| search_tab(id, tag, &rel))
-    {
+    if unprinted(id, tag) || id == PropId::ScrollDocument && value == "false" {
         return Ok(String::new());
     }
     if id == PropId::Href && namespace == super::nodes::HTML && crate::routes::enabled(plan) {
@@ -706,6 +723,17 @@ fn expression(
         return Ok(routes::link(plan, code, value).0);
     }
     let (name, printer) = row(id, tag, namespace)?;
+    if id == PropId::ImageSource
+        && tag == "img"
+        && !plan.facts.asset_urls.is_empty()
+        && !exact_plan::bytecode::is_literal(plan, plan.code(code))
+        && serde_json::from_str::<String>(value).is_err()
+    {
+        // Keep the authored spelling beside the published URL. Only a change of spelling
+        // can retry the same file. Repainting a row after an error must not retry it again.
+        let url = plan.facts.live_rows.borrow_mut().image("$source");
+        return Ok(format!("...($source=>({{$source,src:{url}}}))({value})"));
+    }
     let value = if matches!(printer, Printer::Presence | Printer::InversePresence) {
         let (yes, no) = if printer == Printer::Presence {
             ("\"\"", "null")
@@ -842,8 +870,8 @@ pub(crate) fn password_type(plan: &Plan, site: usize) -> Result<bool, String> {
     let Some(binding) = binding(plan, site, PropId::Type) else {
         return Ok(false);
     };
-    if let Some(value) = literal(plan, site, PropId::Type) {
-        return Ok(value.eq_ignore_ascii_case("password"));
+    if let Some(types) = crate::control::fixed_input_types(plan, site) {
+        return Ok(types.password);
     }
     let probe = plan.unselected();
     let mut scope = Scope::at_arm(&probe, plan.node(exact_plan::NodesId(site as u32)).arm);
@@ -904,6 +932,9 @@ pub(crate) fn expression_scoped(
     census: &mut crate::census::Census,
     keep: impl FnOnce(&mut crate::census::Census, String) -> Result<String, String>,
 ) -> Result<String, String> {
+    if id == PropId::Rel && tag == "button" {
+        return crate::tab_keys::live_relation(plan, code, scope, value);
+    }
     let retained = || keep(census, value.to_owned());
     if matches!(id, PropId::ScrollTop | PropId::ScrollLeft) {
         if value.is_empty() {
@@ -993,6 +1024,9 @@ pub(crate) fn expression_scoped(
         if let Some(name) = idref::repeated_id(plan, site) {
             return Ok(format!("id:{}", instance_id(plan, site, site, &name)));
         }
+        if let Some(copy) = crate::svg_refs::own_id(plan, site) {
+            return Ok(script_attribute("id", &crate::resource::quote(&copy)));
+        }
     }
     if id == PropId::AlertPart {
         let part: String =
@@ -1008,7 +1042,12 @@ pub(crate) fn expression_scoped(
     {
         return Ok(String::new());
     }
-    let mut value = if inert(id) {
+    let copy = (id == PropId::Href && ns == super::nodes::SVG)
+        .then(|| crate::svg_refs::live_href(plan, site, code, scope))
+        .flatten();
+    let mut value = if let Some(href) = copy {
+        href
+    } else if inert(id) {
         value.to_owned()
     } else {
         retained()?
@@ -1017,17 +1056,32 @@ pub(crate) fn expression_scoped(
         value = idref::field::live(plan, site, value);
     }
     let value = value.as_str();
+    if id == PropId::Wakelock {
+        return Ok(crate::wakelock::live(plan, site, value));
+    }
     if id == PropId::AccessibilityKeyShortcuts {
         if let Some(keys) = crate::shortcuts::live(plan, code, scope, value) {
             return Ok(script_attribute("aria-keyshortcuts", &keys));
         }
     }
     if id == PropId::AccessibilityRole {
+        // An anchor acquires its link role only while it has a destination.
+        if tag == "a" && value == "\"link\"" && has_prop(plan, site, PropId::Href) {
+            return Ok(String::new());
+        }
         if let Some(role) = crate::press_keys::role_props(plan, site, code, value) {
             return Ok(role);
         }
     }
     let mut out = expression(plan, code, id, value, tag, ns)?;
+    if id == PropId::Href
+        && crate::routes::may_refuse_href(plan, code, value)
+        && serde_json::from_str::<String>(value).is_err()
+    {
+        let routed = ns == super::nodes::HTML && crate::routes::enabled(plan);
+        plan.facts.live_rows.borrow_mut().clears_href = true;
+        out = crate::routes::guard_href(plan, site, code, routed, out);
+    }
     if id == PropId::Destructive && tag == "button" && destructive::has_local_color(plan, site) {
         out.push_str(",'data-exact-own-ink':''");
     }
@@ -1228,22 +1282,10 @@ pub(crate) fn attribute_at(
         return Err(RASTER_TINT.into());
     }
     let target_id = |target: usize, name: &str| -> Result<String, String> {
-        if idref::repeated_id(plan, target).is_none() || idref::linked_part(plan, target) {
+        if idref::repeated_id(plan, target).is_none() || idref::plain_part(plan, target) {
             return Ok(name.into());
         }
-        let by_site = ids.by_site.get_or_init(|| {
-            let mut index = std::collections::BTreeMap::<_, Vec<_>>::new();
-            for (view, site, path) in runner.view_sites_all() {
-                index.entry(site.0 as usize).or_default().push((view, path));
-            }
-            index
-        });
-        let found: Vec<_> = by_site
-            .get(&target)
-            .into_iter()
-            .flatten()
-            .filter_map(|(view, scope)| path.starts_with(scope).then_some(*view))
-            .collect();
+        let found = ids.views.around(runner, &path, target);
         if found.len() != 1 {
             return Err(format!("id reference {name:?} from site {site} matches {} instances of target site {target}; keep exactly one in this row",found.len()));
         }
@@ -1278,6 +1320,17 @@ pub(crate) fn attribute_at(
             .collect::<Result<Vec<_>, _>>()?;
         return Ok(html_attribute(name, &resolved.join(" ")));
     }
+    if id == PropId::Href && ns == super::nodes::SVG {
+        let copy = crate::svg_refs::published_href(
+            plan,
+            site,
+            value.as_str().unwrap_or_default(),
+            |targets, name| ids.views.row_copy(plan, runner, node.id, targets, name),
+        );
+        if let Some(href) = copy {
+            return Ok(html_attribute("href", &href));
+        }
+    }
     // Keep the first copy's fragment target. Both the dialog and its direct
     // child know the dialog's view ID, so later copies need no row search.
     let mut alert_id = |part, dialog| -> Result<String, String> {
@@ -1302,10 +1355,10 @@ pub(crate) fn attribute_at(
         } else {
             let name = value.as_str().ok_or("id needs text")?;
             // A browser looks for the plain name. The opening document shows one visit.
-            if idref::repeated_id(plan, site).is_some() && !idref::linked_part(plan, site) {
+            if idref::repeated_id(plan, site).is_some() && !idref::plain_part(plan, site) {
                 format!("{name}@{:?}", node.id)
             } else {
-                name.to_owned()
+                crate::svg_refs::own_id(plan, site).unwrap_or_else(|| name.to_owned())
             }
         };
         let attr = html_attribute("id", &idref::field::published(plan, site, &name));
@@ -1337,6 +1390,36 @@ pub(crate) fn attribute_at(
         out = out.replacen(" aria-label=", " alt=", 1);
     }
     Ok(out)
+}
+
+// A deferred image can report complete before the browser selects a source. WebKit
+// needs the failed source removed before it will fetch the same URL again.
+pub(crate) fn image_writer(direct: bool) -> String {
+    // A direct binding starts with its slot value. A cold patch keeps the published
+    // row without visiting its attributes. Other patches learn the spelling on first use.
+    let (url, previous) = if direct {
+        ("=$image(v)", "n._source")
+    } else {
+        ("", "n._source??n._row?.attrs?.$source")
+    };
+    format!(
+        "function image(n,v,u{url}){{const s=n.getAttribute('src'),p={previous};n._source=v;\
+         if(s!==u||p!=null&&p!==v&&n.complete&&!n.naturalWidth&&n.currentSrc){{\
+         if(s===u)n.removeAttribute('src');n.setAttribute('src',u)}}}}"
+    )
+}
+
+pub(crate) fn image_aliases(plan: &Plan) -> bool {
+    // An opening page also writes the images of the routes it can mount.
+    !plan.facts.asset_urls.is_empty()
+        && plan.view_nodes().any(|(site, node)| {
+            node.node_type == NodeType::Image as u8
+                && crate::plan::first_prop(plan, &node, PropId::ImageSource).is_some_and(|b| {
+                    !exact_plan::bytecode::is_literal(plan, plan.code(b.expr))
+                        && !artwork::dynamic(plan, &node)
+                        && artwork::address(plan, site, b.expr)
+                })
+        })
 }
 
 pub(crate) fn image_runtime(plan: &Plan) -> String {
@@ -1375,10 +1458,11 @@ fn asset_runtime(plan: &Plan, guard: fn(&[&str]) -> String, name: &str, blob: bo
     }
     let urls = serde_json::to_string(&*plan.facts.asset_urls).unwrap();
     let table = crate::sanitize::escape_inline_script(&urls);
+    let root = crate::embed_build::root(plan);
     let guard = base.replacen(
         "return s;}",
         &format!(
-            "const p=s.replace(/^\\/?(\\.\\/)*/,''),i=p.search(/[?#]/),k=i<0?p:p.slice(0,i);return Object.hasOwn({name},k)?'/'+{name}[k]+(i<0?'':p.slice(i)):s;}}"
+            "const p=s.replace(/^\\/?(\\.\\/)*/,''),i=p.search(/[?#]/),k=i<0?p:p.slice(0,i);return Object.hasOwn({name},k)?'{root}'+{name}[k]+(i<0?'':p.slice(i)):s;}}"
         ),
         1,
     );

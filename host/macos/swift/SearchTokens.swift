@@ -60,7 +60,7 @@ final class MacTokenSearch: MacHeaderSearch, MacBorderSurface, MacDropLine {
   }
 
   var edgeLayers: MacBorderLayers?
-  private typealias Binding = (id: UInt32, generation: UInt32)
+  fileprivate typealias Binding = (id: UInt32, generation: UInt32)
   private var binding: Binding?
   private var shown = [SearchFilter]()
   private final class Edit {
@@ -90,6 +90,7 @@ final class MacTokenSearch: MacHeaderSearch, MacBorderSurface, MacDropLine {
   override func becomeFirstResponder() -> Bool {
     guard super.becomeFirstResponder() else { return false }
     spaceMacEditor(self)
+    _ = alignSearchHint(self as NSTextField)
     return true
   }
 
@@ -107,7 +108,9 @@ final class MacTokenSearch: MacHeaderSearch, MacBorderSurface, MacDropLine {
     let resized = strip.frame.width != width
     strip.frame = NSRect(x: x, y: bounds.midY - 10, width: width, height: 20)
     if rtl && resized { scrollToStart() }
-    if let clip = currentEditor()?.superview as? NSClipView, clip.superview === self {
+    if !alignSearchHint(self as NSTextField),
+      let clip = currentEditor()?.superview as? NSClipView, clip.superview === self
+    {
       let rect = cell.searchTextRect(forBounds: bounds)
       if clip.frame != rect { clip.frame = rect }
     }
@@ -206,7 +209,7 @@ final class MacTokenSearch: MacHeaderSearch, MacBorderSurface, MacDropLine {
   }
 
   @discardableResult
-  private func change(_ key: [UInt8], selected: Bool, binding: Binding) -> Bool {
+  fileprivate func change(_ key: [UInt8], selected: Bool, binding: Binding) -> Bool {
     guard let host, let current = self.binding, current == binding, isEditable, isEnabled,
       let window, window === macInputWindow(host), let scene = host.snapshot,
       scene.acceptsTarget(nodeId, generation: generation),
@@ -258,4 +261,10 @@ final class MacTokenSearch: MacHeaderSearch, MacBorderSurface, MacDropLine {
       }
     }
   }
+}
+
+@MainActor func addMacSearchToken(
+  _ field: any MacSingleLine, _ id: UInt32, _ generation: UInt32, _ key: [UInt8]
+) -> Bool {
+  (field as? MacTokenSearch)?.change(key, selected: true, binding: (id, generation)) == true
 }

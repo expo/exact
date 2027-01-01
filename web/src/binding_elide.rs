@@ -12,8 +12,54 @@ use exact_plan::{bytecode::Instruction, Code, Opcode, Stdlib, TypeKind};
 /// Maximum bytecode instruction count for a proven O(1) scalar leaf binding.
 const MAX_LEAF_OPS: usize = 32;
 
+// A nested label can read its item through several local declarations.
+// Crossing a bound arm changes what depth zero means in the next body.
+fn item_label(plan: &Plan, site: exact_plan::NodesId, scope: &Scope, deps: &[String]) -> bool {
+    use exact_kernel_style::{NodeType, PropId};
+    let node = plan.node(site);
+    if node.node_type != NodeType::Text as u8
+        || !scope.flat
+        || scope.root_text
+        || !scope.uses_route_frames(plan)
+        || scope.shift() != 0
+        // Only an outer loop supplies another row whose edits can be skipped.
+        || (0..2).any(|depth| {
+            scope
+                .frame_region(depth)
+                .is_none_or(|id| plan.region(id).kind != exact_plan::RegionKind::Each)
+        })
+        || plan.facts.test_hooks
+        || node.handlers.len != 0
+        || crate::plan::first_prop(plan, &node, PropId::NavigationKey).is_some()
+        || !matches!(plan.sole_children(Some(site), node.arm), Some(([], [])))
+    {
+        return false;
+    }
+    let mut item = false;
+    let codes = crate::bindings::node_inputs(plan, site).collect();
+    let other = plan.any_instruction(codes, |op| match op.op {
+        Opcode::LoadItem => {
+            item = true;
+            op.args[0] != 0
+        }
+        Opcode::LoadIndex | Opcode::LoadBound => true,
+        Opcode::LoadDerive => {
+            let owner = plan.derives[op.args[0] as usize].owner;
+            owner.is_some()
+                && !scope
+                    .owner_offset(plan, owner)
+                    .is_ok_and(|depth| scope.frame_offset(plan, depth.into()) == 0)
+        }
+        // A guarded or paged resource does not give us its whole value here.
+        Opcode::LoadResource => !deps.contains(&format!("resources[{}].value", op.args[0])),
+        op => crate::active::reads_request_state(op),
+    });
+    item && !other
+}
+
 pub(crate) enum RowPlan {
     Shared(std::rc::Rc<str>),
+    Label(String),
     Local(String, Vec<usize>),
 }
 
@@ -112,6 +158,20 @@ fn scalar_leaf(plan: &Plan, code: Code, mut allow_derive: bool) -> Option<()> {
     if allow_derive && ops[0].op == Opcode::LoadDerive {
         use Opcode as Op;
         let (end, body) = ops[1..].split_last()?;
+        // A potentially refusing read leaves its transitive inputs in the
+        // binding key. The derive already checks them at this same read.
+        if body.is_empty() && end.op == Op::Return && !plan.facts.test_hooks {
+            let id = ops[0].args[0] as u32;
+            let derive = &plan.derives[id as usize];
+            if matches!(
+                plan.type_(derive.ty).kind,
+                TypeKind::String | TypeKind::Bool
+            ) && !crate::expr::capture_thunk(plan, derive)
+                && crate::derive::read_may_refuse(plan, id)
+            {
+                return Some(());
+            }
+        }
         // A label can read a scalar field from the row's cached item.
         // A computed record may do work of its own, so keep its label cache.
         if body.first().is_some_and(|field| field.op == Op::Field) {
@@ -394,7 +454,8 @@ pub(crate) fn enter_row(
     let crate::bindings::RowInputs { mut deps, fast } = crate::bindings::row_plan(plan, id, scope)?;
     // A keyed control can check the slots its arm just initialized. Enclosing
     // lists and panels still need the declaration version across all rows.
-    let node = plan.node(exact_plan::NodesId(id as u32));
+    let site = exact_plan::NodesId(id as u32);
+    let node = plan.node(site);
     if let Some(arm) = node.arm.filter(|_| {
         !development
             && fast.is_empty()
@@ -408,6 +469,11 @@ pub(crate) fn enter_row(
     let keyed = (plan.facts.tx_split || plan.facts.release_single_session)
         && !development
         && fast.is_empty();
+    let label = (keyed && item_label(plan, site, scope, &deps)).then(|| {
+        let mut inputs = deps.clone();
+        inputs.push("items[0]".into());
+        format!("[{}]", inputs.join(","))
+    });
     let constant = deps.is_empty() && fast.is_empty();
     // The same script compares a child with its parent and guards the row at runtime.
     let inputs = crate::shapes::inputs(plan, scope, deps);
@@ -418,13 +484,12 @@ pub(crate) fn enter_row(
         let inputs: std::rc::Rc<str> = inputs.into();
         let mut inner = scope.clone();
         inner.enclosing_kept = Some(inputs.clone());
-        return Ok((Some(RowPlan::Shared(inputs)), Some(inner)));
+        let row = label.map_or(RowPlan::Shared(inputs), RowPlan::Label);
+        return Ok((Some(row), Some(inner)));
     }
     let rp = RowPlan::Local(inputs, fast);
     // Without a key, a button with no changing inputs can still own its literal caption.
     if !development && constant {
-        let site = exact_plan::NodesId(id as u32);
-        let node = plan.node(site);
         if node.node_type == exact_kernel_style::NodeType::Control as u8
             && crate::resource::range_rows::sole_text(plan, site, &node)
                 .and_then(|(_, text)| crate::plan::literal_string(plan, plan.binding(text).expr))
@@ -447,6 +512,11 @@ pub(crate) fn row_with(
     census: &mut crate::census::Census,
 ) -> Result<String, String> {
     let (inputs, fast): (&str, &[usize]) = match &rp {
+        RowPlan::Label(inputs) => {
+            // On a miss the callback still receives its full frame.
+            let compute = census.view_functions.read(plan, scope, &row);
+            return Ok(format!("kept('n{id}',k,{inputs},{compute},items)"));
+        }
         RowPlan::Shared(inputs) => (inputs, &[]),
         RowPlan::Local(inputs, fast) => (inputs, fast),
     };

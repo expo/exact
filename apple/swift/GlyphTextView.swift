@@ -37,11 +37,14 @@ class GlyphTextView: UIView, UIEditMenuInteractionDelegate, UIGestureRecognizerD
     isAccessibilityElement = true
     accessibilityTraits = .staticText
 
-    let longPress = UILongPressGestureRecognizer(
-      target: self, action: #selector(handleLongPress(_:)))
-    longPress.minimumPressDuration = 0.28
-    longPress.delegate = self
-    addGestureRecognizer(longPress)
+    // With this renderer a text that a person may select is a paragraph of UIKit's.
+    #if !UNIFORM
+      let longPress = UILongPressGestureRecognizer(
+        target: self, action: #selector(handleLongPress(_:)))
+      longPress.minimumPressDuration = 0.28
+      longPress.delegate = self
+      addGestureRecognizer(longPress)
+    #endif
   }
 
   /// Adds what only selected text needs. A long page has hundreds of texts, and few are ever selected.
@@ -90,18 +93,20 @@ class GlyphTextView: UIView, UIEditMenuInteractionDelegate, UIGestureRecognizerD
     var highlights: [ExglWire.Ink] = []
     var inks: [ExglWire.Ink] = []
     #if APPEARANCE
-      snapshot.visitGlyphTexts(id) { child, bytes in
-        if let paint: ExactScenePaint = snapshot.row(child, .paint),
+      inks = snapshot.glyphInks(host, id) { child, bytes in
+        if let pair = platformWordBackground(host, snapshot, child, in: id) {
+          if (pair.0 | pair.1) & 255 != 0 {
+            highlights.append(.init(bytes: bytes, light: pair.0, dark: pair.1))
+          }
+        } else if let paint: ExactScenePaint = snapshot.row(child, .paint),
           (paint.background_light | paint.background_dark) & 255 != 0
         {
           let pair = systemPair(host, paint.background_light, paint.background_dark)
-          highlights.append(
-            .init(bytes: bytes, light: pair.0, dark: pair.1))
+          highlights.append(.init(bytes: bytes, light: pair.0, dark: pair.1))
         }
-        if let ink: ExactSceneTextColour = snapshot.row(child, .textcolour) {
-          let pair = systemPair(host, ink.light, ink.dark)
-          inks.add(bytes, pair.0, pair.1)
-        }
+        let ink: ExactSceneTextColour? = snapshot.row(child, .textcolour)
+        return platformPair(host, snapshot, child, true)
+          ?? ink.map { ink in systemPair(host, ink.light, ink.dark) }
       }
     #endif
     return (highlights, inks)
@@ -351,6 +356,10 @@ extension SessionView {
     bringTier2OverlayToFront()
   }
 }
+
+@inline(__always) private func platformWordBackground<T>(
+  _: T, _: Snapshot, _: UInt32, in _: UInt32
+) -> (UInt32, UInt32)? { nil }
 
 private func systemPair(_: some UIView, _ light: UInt32, _ dark: UInt32) -> (UInt32, UInt32) {
   (light, dark)

@@ -38,6 +38,22 @@ impl Scope {
 /// reason the source's error named.
 pub(super) fn declare(shapes: &mut Shapes) {
     shapes.map.insert(
+        contract_syntax::OPERATION_SHAPE.into(),
+        vec![
+            ("id".into(), Ty::String),
+            ("since".into(), Ty::Number),
+            ("attempts".into(), Ty::Number),
+            (
+                "state".into(),
+                Ty::Enum(
+                    ["waiting", "sending", "checking", "closing", "lost"]
+                        .map(str::to_owned)
+                        .into(),
+                ),
+            ),
+        ],
+    );
+    shapes.map.insert(
         "Failure".into(),
         vec![
             ("code".into(), Ty::String),
@@ -84,6 +100,13 @@ pub(super) fn check(
             });
         }
     }
+    // A route's screen reads the request of its own visit.
+    let args = match args {
+        [target @ Expr::Ident(..), visit] if contract_syntax::ast::visit_id(visit).is_some() => {
+            std::slice::from_ref(target)
+        }
+        args => args,
+    };
     let [Expr::Ident(target, tspan)] = args else {
         return Some(err(id, format!("`{name}(x)` names one {what}"), span));
     };

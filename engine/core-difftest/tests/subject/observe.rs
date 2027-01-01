@@ -76,6 +76,9 @@ fn refusal(
         ActionError::Trap(Trap::NonFiniteSourceArgument { .. }) => {
             "# refused: a source argument contains a non-finite number".into()
         }
+        ActionError::Trap(Trap::PathParameter { .. }) => {
+            format!("# refused: {}", exact_core_eval::PATH_PARAMETER_ERROR)
+        }
         ActionError::Trap(Trap::NonFiniteKey { .. }) => {
             "# refused: a row key that is not finite".into()
         }

@@ -82,6 +82,7 @@ extension SessionView {
 
   // Only sequential traversal rebuilds the key loop. Ordinary keys never walk it.
   func rebuildKeyViewLoopIfNeeded() {
+    mountMacStops(self)
     guard let snapshot, let owner = macInputWindow(self) else { return }
     func target(_ id: UInt32) -> NSView? { keyView(id, in: snapshot, owner: owner) }
     guard keyViewLoopDirty || nativeKeyViews.changed(target) || keyGroups.moved(self, snapshot)
@@ -165,9 +166,12 @@ extension SessionView {
     in pane: NSView? = nil
   ) {
     if pane == nil { clearAppPointedPopover(self) }
-    let hit = contentHit(at: windowPoint, in: pane)
+    var hit = contentHit(at: windowPoint, in: pane)
     // A list moving under a resting pointer hands hover to its row once it settles.
     if resting, appDefersRestingPointer(hit) { return }
+    if hit != nil, mountMacLinks(self, at: windowPoint, in: (pane ?? pointerRoot).window) {
+      hit = contentHit(at: windowPoint, in: pane)
+    }
     if let motion { pointerInput.moved(self, motion, hit) }
     interest.update(self, hit, keyboard: false)
     updateHover(hit, windowPoint, motion ?? entry)
@@ -178,7 +182,7 @@ extension SessionView {
       // Leave the cursor of a toolbar or another window alone.
       currentCursor = .arrow
       return
-    } else if hit is NSTextField || hit is NSTextView {
+    } else if hit is NSTextField || hit is NSTextView || macShowsBeam(hit) {
       currentCursor = .iBeam
     } else if let box = hit as? SceneBoxView,
       sequence(first: box, next: \.enclosingBox).first(where: \.isPressable)?.isDisabled == false
@@ -357,7 +361,9 @@ extension SessionView {
     guard let session, let snapshot else { return false }
     if event.keyCode == 53, interest.dismiss(self) { return true }
     let modalOpen = macosHasDialogs && appOpenDialogsCount(self) > 0
-    if modalOpen && (event.keyCode == 53 || event.charactersIgnoringModifiers == "\u{1B}") {
+    if modalOpen && (event.keyCode == 53 || event.charactersIgnoringModifiers == "\u{1B}"),
+      !macComboEscape(self, snapshot)
+    {
       requestCloseTopmostAppDialog(self)
       return true
     }
@@ -468,7 +474,7 @@ extension SessionView {
       let p = pointerRoot.convert(mouse.locationInWindow, from: nil)
       guard let view = views[id] else { return false }
       let (owner, box) = (view as? SceneLinkTextView)?.inlineBox ?? (view, view.bounds)
-      let local = owner.convert(mouse.locationInWindow, from: nil)
+      guard let local = listWindowPoint(owner, mouse.locationInWindow) else { return false }
       mouseValue =
         "\(p.x),\(p.y),\(macPointerModifiers(mouse, device: macPressPointer)),\(mouse.clickCount),\(local.x - box.minX),\(local.y - box.minY)"
     }

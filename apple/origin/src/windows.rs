@@ -73,6 +73,8 @@ pub(super) fn opener(
     let writer = wake.clone();
     let open = move |launched: Launched, selection: SelectedCollection| {
         let app = ExactApp::new(selection.plan().plan().clone());
+        #[cfg(exact_kept_mutations)]
+        exact_apple_session::kept_folder::install(&app);
         let mut home = Home::new(app.clone(), selection.plan(), launched.epoch)?;
         let peers = Rc::new(Factory {
             app,
@@ -123,6 +125,12 @@ impl Certified {
 
     pub(super) fn post_released(&mut self) {
         self.engine.owner().post_released();
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn waiting_for_read(&mut self) -> bool {
+        let id = self.engine.id;
+        !self.engine.owner().engine.read_landed(id)
     }
 
     pub(super) fn epoch(&self) -> u64 {

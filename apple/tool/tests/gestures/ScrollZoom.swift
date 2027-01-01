@@ -62,7 +62,7 @@ MainActor.assumeIsolated {
   precondition(scroll.accessibilityZoomIn(at: point))
   precondition(scroll.zoomScale == 2 && scroll.contentOffset == point)
   if !zoomOwnsExtent(scroll) { scroll.contentSize = scene.size }
-  settleLinkedHosts(host, Revision(), scene, [], [1])
+  settleLinkedHosts(host, Revision(), scene, [], [1], false)
   precondition(scroll.contentOffset == point)
   let before = scroll.bounds.midX - photo.center.x
   for mode in [UIView.ContentMode.scaleAspectFit, .center] {
@@ -74,7 +74,7 @@ MainActor.assumeIsolated {
     photo.center = CGPoint(x: scene.size.width / 2, y: scene.size.height / 2)
     scroll.contentSize = scene.size
     scroll.contentOffset = .zero
-    settleLinkedHosts(host, Revision(), scene, [], [2])
+    settleLinkedHosts(host, Revision(), scene, [], [2], false)
     precondition(scroll.contentSize.width == 2 * scene.size.width)
     precondition(scroll.bounds.midX - photo.center.x == before && tap.focus == nil)
   }

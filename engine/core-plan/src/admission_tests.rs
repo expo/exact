@@ -129,7 +129,7 @@ fn android_open_url_share_and_show_file_need_the_command_drain() {
 fn hosts_that_scroll_a_box_and_read_scrollers_and_ranges() {
     let missing = |host, line: &str| {
         let plan = contract::compile(&format!(
-            "component App:\n  state read = false\n  action go:\n    {line}\n  view:\n    scroll id=\"feed\" height=200:\n      button \"Go\" press=go\n      input id=\"docs\" type=\"file\" display=\"none\" aria-label=\"Documents\"\n"
+            "component App:\n  state read = false\n  action go:\n    {line}\n  view:\n    scroll id=\"feed\" height=200 scroll-snap-type=\"y\":\n      button \"Stop\" scroll-snap-align=\"start\" scroll-snap-stop=\"always\"\n      button \"Go\" press=go\n      input id=\"docs\" type=\"file\" display=\"none\" aria-label=\"Documents\"\n"
         ))
         .unwrap();
         let mut links = DYNAMIC;
@@ -196,10 +196,10 @@ fn a_windows_display_moves_and_reads_a_scroller() {
 }
 
 #[test]
-fn a_windows_display_says_that_a_text_is_cut() {
+fn a_windows_display_says_that_a_text_is_cut_and_where_a_scroll_rests() {
     use native_tables::NativeTables;
     let plan = contract::compile(
-        "component App:\n  state cut = false\n  action check(truncated: bool):\n    cut = truncated\n  view:\n    text \"Meaning\" line-clamp=2 truncationchange=check\n",
+        "component App:\n  state cut = false\n  action check(truncated: bool):\n    cut = truncated\n  action settled:\n    cut = false\n  view:\n    scroll height=80 scroll-snap-type=\"y\" scrollsnapchange=settled:\n      text \"Meaning\" line-clamp=2 truncationchange=check\n",
     )
     .unwrap();
     for (native, tells) in [
@@ -220,8 +220,12 @@ fn a_windows_display_says_that_a_text_is_cut() {
         let admission = links
             .admit_on(AdmissionHost::Portable, &plan, |_, _| {})
             .unwrap();
-        let key = "handlers.event.truncationchange";
-        assert_eq!(!admission.missing.contains_key(key), tells);
+        for key in [
+            "handlers.event.truncationchange",
+            "handlers.event.scrollsnapchange",
+        ] {
+            assert_eq!(!admission.missing.contains_key(key), tells, "{key}");
+        }
     }
 }
 
@@ -364,6 +368,10 @@ fn seeded_desktop_audio_requires_its_own_presenter() {
     };
     let bounded = format!("{video} startTime=1 endTime=2 loop=true");
     assert!(admits(parts, &bounded));
+    assert!(!admits(
+        parts,
+        &format!(r#"{video} -exact-video-cuts="1:5,7:10""#)
+    ));
     assert!(!admits(movies, &bounded));
     assert!(!admits(parts, &format!("{audio} startTime=1 endTime=2")));
     assert!(!admits(parts, &format!("{video} controls=true")));

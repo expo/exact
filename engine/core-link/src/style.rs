@@ -318,7 +318,7 @@ impl Roles {
 
 fn has_accent_scope(plan: &Plan) -> bool {
     plan.bindings
-        .iter()
+        .unique_iter()
         .any(|b| b.is_style(StyleId::AccentColor))
 }
 
@@ -380,6 +380,16 @@ fn set(
     };
     use exact_kernel_style::{style::relative::Unit, RowValue, StyleId as K};
     let id = K::from_bit(u32::from(binding.id))?;
+    if matches!(
+        id,
+        K::TextColor | K::BackgroundColor | K::TextDecorationColor
+    ) {
+        if let Some(css) = value.as_str().and_then(|name| {
+            theme_batch::platform(plan, name).filter(|_| !allow_roles.keeps_name(plan, name))
+        }) {
+            return accents::platform_paint(plan, binding, css, allow_roles);
+        }
+    }
     if id == K::RotateAxis {
         return None;
     }
@@ -479,7 +489,7 @@ fn set(
         let mut patch = StyleProps::default();
         set_binding_style(&mut patch, binding, value, plan).ok()?;
         if id == K::BackgroundImage {
-            return paint_values::gradient(&patch.background_image, || {
+            return paint_values::gradient(&patch.background_image, allow_roles, || {
                 value
                     .as_str()
                     .and_then(|text| plan.strings.iter().position(|s| s == text))
@@ -542,24 +552,38 @@ fn set(
         return Some(Declaration::Shadows(ShadowList::new(layers)));
     }
     if matches!(id, K::Animation | K::ExitAnimation) {
+        if exact_core_plan::visibility::fade(plan, binding).is_some() {
+            return exact_core_plan::paint::parse_tracks(plan, false, value, true);
+        }
         return paint_values::parse_keyframe_anim(plan, id, value);
     }
     #[cfg(any(not(exact_core_product), exact_box_transforms))]
     if id == K::Transform {
-        use exact_kernel_style::svg::TransformList;
+        use exact_core_plan::paint::BoxMatrix;
+        use exact_kernel_style::style::space::Transform;
         // An `svg` part has its own grammar, and the vector catalogue reads it.
         let text = value.as_str().unwrap_or("none");
-        return Some(
-            TransformList::parse(text).map_or(Declaration::Clear, |list| {
-                Declaration::TransformList(
-                    exact_core_plan::paint::BoxList {
-                        text: text.to_owned().into(),
-                        matrix: list.matrix().map(f32::to_bits),
-                    }
-                    .into(),
-                )
-            }),
-        );
+        return Some(Transform::parse(text).map_or(Declaration::Clear, |list| {
+            let matrix = match list {
+                Transform::Affine(list) => BoxMatrix::Affine(list.matrix().map(f32::to_bits)),
+                Transform::Tilt {
+                    about_x,
+                    degrees,
+                    perspective,
+                } => BoxMatrix::Tilt {
+                    about_x,
+                    degrees: degrees.to_bits(),
+                    inverse: perspective.map_or(0., |px| 1. / px.max(1.)).to_bits(),
+                },
+            };
+            Declaration::TransformList(
+                exact_core_plan::paint::BoxList {
+                    text: text.to_owned().into(),
+                    matrix,
+                }
+                .into(),
+            )
+        }));
     }
     if let Some(field) = super::paint::field(id.name()) {
         if matches!(value, Value::Option(None)) || unsets(binding.id, value) {
@@ -838,6 +862,7 @@ fn set(
                 K::LineHeight => StyleValue::Em(n.to_bits()),
                 _ => StyleValue::Factor(n.to_bits()),
             },
+            Some((Unit::FontLeading(i), _)) => StyleValue::Keyword(u16::from(i)),
             Some((Unit::LineGap, px)) => exact_core::style_ir::literal::line_gap(px)?,
             _ if id == K::LineHeight => match patch.line_height {
                 exact_kernel_style::LineHeight::Normal => StyleValue::Auto,
@@ -1166,8 +1191,9 @@ pub(super) fn set_binding_style(
     });
     let _profiles = (has_profile_fn || (!plan.theme.is_empty() && !plan.profiles.is_empty()))
         .then(|| bind_profiles(plan));
-    let _theme = (!plan.theme.is_empty() && value.is_str()).then(|| theme_batch::bind(plan));
     let style = StyleId::from_bit(u32::from(binding.id)).ok_or(())?;
+    let _theme = (!plan.theme.is_empty() && value.is_str())
+        .then(|| theme_batch::bind_paint(plan, style == StyleId::BackgroundImage));
     let input = match value {
         Value::Number(n) => {
             if style == StyleId::FontFamily

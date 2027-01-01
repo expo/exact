@@ -43,7 +43,7 @@ fn a_check_without_a_host_names_the_hosts_that_it_left_out() {
         panic!("one line names the hosts")
     };
     assert_eq!(left.argv, ["exact", "check", "web"]);
-    let all = "Not checked: ios, macos, android, web, linux, windows.";
+    let all = "Not checked: ios, macos, android, web, linux, windows, tvos.";
     assert!(left.why.starts_with(all), "{}", left.why);
     let [left] = &next(r#""web":{},"android":{}"#, &["check"])[..] else {
         panic!("one line names the hosts")
@@ -51,7 +51,7 @@ fn a_check_without_a_host_names_the_hosts_that_it_left_out() {
     assert_eq!(left.argv, ["exact", "check", "ios"]);
     assert!(
         left.why
-            .starts_with("Not checked: ios, macos, linux, windows."),
+            .starts_with("Not checked: ios, macos, linux, windows, tvos."),
         "{}",
         left.why
     );
@@ -1230,7 +1230,9 @@ component App:
 "#,
     )
     .unwrap();
-    for host in crate::operation("check").unwrap().hosts {
+    // A tvOS app shows a game, and the check refuses this page before its action.
+    let hosts = crate::operation("check").unwrap().hosts;
+    for host in hosts.iter().filter(|h| **h != "tvos") {
         let out = crate::run(&["check".into(), host.to_string()], app.path());
         if matches!(*host, "ios" | "macos") {
             assert!(out.findings.is_empty(), "{host}: {:?}", out.findings);
@@ -1300,9 +1302,10 @@ component App:
         assert_eq!(counts.lock().unwrap().as_slice(), expected);
     };
     // The small release retries without splitting and reuses its encoded faces.
+    // The development pages follow.
     let encode = ("encode", 2);
     let project = ("project", 2);
-    check(&source, &[encode, project, project, encode]);
+    check(&source, &[encode, project, project, encode, project]);
 
     // With an omitted arm each pass checks the unpruned page too.
     source += r#"      Notice(shown=false)
@@ -1313,7 +1316,7 @@ component Notice(shown: bool):
       if shown:
         text "Shown"
 "#;
-    check(&source, &[encode; 4]);
+    check(&source, &[encode, encode, encode, project, encode, project]);
 }
 
 #[test]

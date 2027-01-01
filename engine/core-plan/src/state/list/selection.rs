@@ -24,7 +24,8 @@ impl List {
         if !cfg!(exact_list_primary) {
             return None;
         }
-        let parent = plan.regions[self.site.region as usize].parent?;
+        let region = &plan.regions[self.site.region as usize];
+        let parent = crate::lists::loop_list(plan, region)?;
         plan.node(parent)
             .handlers
             .iter()
@@ -111,7 +112,7 @@ impl List {
 
 impl Binding {
     fn at(p: &Plan, region: u32) -> Option<Self> {
-        let parent = p.regions[region as usize].parent?;
+        let parent = crate::lists::loop_list(p, &p.regions[region as usize])?;
         let action = crate::lists::selection(p, &p.node(parent))?;
         let mut writes = p.action(action).writes.iter().map(|i| p.write(i).slot);
         Some(Binding {
@@ -363,7 +364,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     // Publish the selection and action together, even if the action removes a row.
                     return Some(self.settle(
                         &context,
-                        |plan, state| {
+                        |plan, state, _| {
                             let snapshot = BTreeMap::new();
                             let mut scope = Image::<DATA, SELECT>::new(state, &snapshot);
                             scope.context = context.clone();
@@ -407,47 +408,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// A range leaves out a disabled row, also one that is not built. AppKit's table does the
     /// same with each row that its delegate refuses.
     fn refuses_selection(&self, list: &List, row: usize) -> bool {
-        let render = || {
-            let state = self.state.as_ref()?;
-            let region = state.region.as_ref()?;
-            let refused_style = crate::field::RefusedStyle::default();
-            let publish = crate::field::repeated::<SELECT>(
-                &self.plan,
-                state.columns::<SELECT>(),
-                self.styles.as_deref(),
-                state.theme.as_ref(),
-                region.descriptions,
-                state.no_grid,
-                &refused_style,
-            );
-            let program = rows::Program::new::<SELECT>(
-                state,
-                region.kept_links?,
-                region.program::<SELECT>(),
-                region.positions,
-                &publish,
-            );
-            let changes = BTreeMap::new();
-            let mut image = Image::<DATA>::new(state, &changes);
-            let child = Child::Row(row);
-            let (writes, mut live) = (LocalWrites::new(), Instances::default());
-            within(&list.site.frames, &mut image, |scope| {
-                list.render(
-                    child,
-                    &program,
-                    &self.plan,
-                    scope,
-                    &region.live,
-                    &writes,
-                    &mut live,
-                    MAX_STRING,
-                    None,
-                )
-            })
-            .ok()
-        };
         // A row that cannot be read stays out of a batch.
-        let Some(rendered) = render() else {
+        let Some(rendered) = self.evaluate_row(list, row) else {
             return true;
         };
         let refusal = [crate::vocab::PropId::Disabled, crate::vocab::PropId::Inert];

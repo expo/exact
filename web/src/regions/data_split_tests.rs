@@ -17,6 +17,8 @@ const STACK_ROUTES: &str = "web/tests/route-loading/stack-routes";
 
 #[path = "data_split_tests/client_shell_tests.rs"]
 mod client_shell;
+#[path = "data_split_tests/derive_table_tests.rs"]
+mod derive_tables;
 #[path = "data_split_tests/drawn_routes_tests.rs"]
 mod drawn_routes;
 #[path = "data_split_tests/fixture_tests.rs"]
@@ -41,14 +43,26 @@ fn only_a_moved_view_needs_the_arrival_guard() {
     let label = format!("const label={hook:?};");
     let source = format!("{label}{hook}()=>0;");
     for moved in [false, true] {
-        let read = super::select_parts(&source, moved, &[]).unwrap();
+        let read = super::select_parts(&source, moved, &[], None).unwrap();
         let prefix = if moved { "turn.receive=" } else { "" };
         assert_eq!(read, format!("{label}{prefix}()=>0;"));
     }
     let broken = source.replace("/*}split-blur*/", "");
     assert_eq!(
-        super::select_parts(&broken, false, &[]).unwrap_err(),
+        super::select_parts(&broken, false, &[], None).unwrap_err(),
         "Missing end of split-blur"
+    );
+}
+
+#[test]
+fn only_the_app_import_in_a_split_script_uses_the_map() {
+    let text = r#"const label='import("/assets/app.123.mjs")';import("/other.mjs");"#;
+    let source = format!(r#"{text}import("/assets/app.123.mjs")"#);
+    let select = |entry| super::select_parts(&source, false, &[], entry).unwrap();
+    assert_eq!(select(None), source);
+    assert_eq!(
+        select(Some("assets/app.123.mjs")),
+        format!(r#"{text}import("regions/app")"#)
     );
 }
 
@@ -58,10 +72,10 @@ fn field_retries_survive_only_in_the_shared_runtime_of_a_moved_view() {
     let body = format!("function turn(){{{entry}}}");
     let plain = crate::routes::split_hooks(&body, false);
     let deferred = crate::routes::split_hooks(&body, true);
-    let inline = super::select_parts(&deferred, false, &[]).unwrap();
+    let inline = super::select_parts(&deferred, false, &[], None).unwrap();
     assert_eq!(inline, plain);
     assert!(!inline.contains("routeBlur.pending"));
-    let moved = super::select_parts(&deferred, true, &[]).unwrap();
+    let moved = super::select_parts(&deferred, true, &[], None).unwrap();
     assert!(moved.contains("routeBlur.pending"));
     assert!(moved.contains("routeBlur.steps.push"));
     for source in [inline, moved] {
@@ -358,6 +372,7 @@ fn boot_samples_only_opening_field_types() {
             Default::default(),
             markup,
             false,
+            None,
         )
     };
     assert!(!boot(b"<p>text</p>").contains("querySelectorAll"));
@@ -691,7 +706,7 @@ fn local_state_routes_leave_other_screens_out_of_the_cold_load() {
 fn shared_calls_keep_their_receiver_and_live_writes() {
     let start = "export default function(r){let n=0;function read(){return [this,n,r]}n++;return {read,value:read()}}";
     let modules = BTreeMap::from([("home", start.into()), ("item", start.into())]);
-    let (library, routes) = super::super::data_library::share(&modules, &[])
+    let (library, routes) = super::super::data_library::share(&modules, &[], true)
         .unwrap()
         .unwrap();
     assert!(library.contains("set n($v){n=$v}"));
@@ -700,13 +715,15 @@ fn shared_calls_keep_their_receiver_and_live_writes() {
 
 #[test]
 fn a_table_moves_after_the_constants_it_names() {
-    let start = "export default function(r){const read=v=>v;const rows=[{decode:read,at:[read]}];return rows}";
+    let start = "export default function(r){const read=v=>v;const key=Symbol(),rows=[{decode:read,at:[read]}];return rows}";
     let modules = BTreeMap::from([("home", start.into()), ("item", start.into())]);
-    let (library, routes) = super::super::data_library::share(&modules, &[])
+    let (library, routes) = super::super::data_library::share(&modules, &[], true)
         .unwrap()
         .unwrap();
     assert!(
-        library.contains("const read=v=>v;const rows=[{decode:read,at:[read]}];return{rows}"),
+        library.contains(
+            "const read=v=>v;const key=Symbol(),rows=[{decode:read,at:[read]}];return{rows}"
+        ),
         "{library}"
     );
     assert!(routes["home"].ends_with("return $.rows}"));
@@ -717,13 +734,15 @@ fn a_table_moves_after_the_constants_it_names() {
         "let read=v=>v;read=r;const rows=[{decode:read}];",
         "const read=[r];const rows=[{decode:read}];",
         "const read=v=>v;const rows=[{decode:read()}];",
+        "const Symbol=()=>0;const rows=[Symbol()];",
+        "const rows=[Symbol(r)];",
         "const read=v=>v;const rows=[-read];",
         "const read=v=>v;const rows=read;",
     ] {
         let start =
             format!("export default function(r){{const shared=1;{stays}return [rows,shared]}}");
         let modules = BTreeMap::from([("home", start.clone()), ("item", start)]);
-        let (library, _) = super::super::data_library::share(&modules, &[])
+        let (library, _) = super::super::data_library::share(&modules, &[], true)
             .unwrap()
             .unwrap();
         assert!(!library.contains("rows="), "{stays} {library}");
@@ -734,7 +753,7 @@ fn a_table_moves_after_the_constants_it_names() {
 fn moved_functions_leave_no_empty_lines() {
     let start = "export default function(r){const n=one(r)\n\n\nfunction one(v){return v}\n\nfunction two(v){return v}\n// Kept.\nreturn two(n)}";
     let modules = BTreeMap::from([("home", start.into()), ("item", start.into())]);
-    let (_, routes) = super::super::data_library::share(&modules, &[])
+    let (_, routes) = super::super::data_library::share(&modules, &[], true)
         .unwrap()
         .unwrap();
     let kept = "const n=(0,$.one)(r)\n// Kept.\nreturn (0,$.two)(n)}";

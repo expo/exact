@@ -7,6 +7,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 
+/** Tells ExactActivity that a launcher icon started it, so Back keeps the task as for any launcher entry. */
+private const val FROM_ICON = "exact.android.fromIcon"
+
 /** The launcher alias that shows the app's own icon. That of another icon ends with its name. */
 private const val OWN = "exact.android.AppIcon"
 
@@ -46,7 +49,7 @@ class LauncherActivity : Activity() {
         // Firebase starts the launcher entry with the data of a message, so the extras stay.
         startActivity(
             Intent(intent).setPackage(null).setClassName(this, "exact.android.ExactActivity")
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(FROM_ICON, true)
         )
         finish()
         if (RETIRED.any { enabled(this, it) }) showIcon(this, chosenIcon(this))

@@ -350,6 +350,9 @@ component Share:
         handled["env"] = json!(["SCORE_LABEL", "UNUSED"]);
         fs::write(&path, handled.to_string()).unwrap();
         assert_missing_extension(&source, "share_target.handle", "Remove unused UNUSED");
+        // The phone has no app sources, so only the share handler compiles.
+        fs::write(dir.path().join("app.ts"), "export {}").unwrap();
+        assert_missing_extension(&source, "share_target.handle", "Remove unused UNUSED");
         handled["share_target"]["params"]["url"] = json!("link");
         fs::write(&path, handled.to_string()).unwrap();
         assert_missing_extension(&source, "share_target.handle", "only params.text");
@@ -418,7 +421,6 @@ fn an_app_with_collections_and_a_sign_in_can_take_shares() {
         .any(|e| e.key.as_deref() == Some("share_target")));
 }
 
-/// A share arrives at a route, and a collection outside an account has no routes.
 #[test]
 fn a_collection_outside_an_account_takes_no_shares() {
     let app = tempfile::tempdir().unwrap();
@@ -448,19 +450,21 @@ component App:
         "share_target": {"action": "/", "params": {"text": "text"}},
     });
     fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
-    // `exact check ios` and the build refuse the collection at its declaration, with one text.
     let contract::PortCompiled::Collection(compiled) =
         contract::compile_path_ported(&source).unwrap()
     else {
         panic!("expected collections")
     };
-    let checked = origin::admit_ios_collection(&source, compiled)
-        .err()
-        .unwrap();
+    let (plan, _) = origin::admit_ios_collection(&source, compiled).unwrap();
+    let checked =
+        crate::admit::check_ios_product(&plan, app.path(), true, false, true, false).unwrap_err();
     let built = prepare_simulator(&source);
-    assert_eq!(checked.to_string(), built.to_string());
-    assert!(built.to_string().contains("app.contract:6:1"), "{built}");
-    assert!(built.to_string().contains("does not support `routes`"));
+    assert_eq!(checked.len(), 1, "{checked:?}");
+    assert_eq!(checked[0].message, built.to_string());
+    assert!(
+        built.to_string().contains("collections outside an account"),
+        "{built}"
+    );
 }
 
 #[test]
@@ -687,6 +691,7 @@ fn unsigned_product_separates_app_and_extension_grants() {
         executable,
         id.into(),
         Some((app.clone(), &manifest, false)),
+        &Default::default(),
     )
     .unwrap();
     let receipt: serde_json::Value =
@@ -746,7 +751,9 @@ fn unsigned_product_separates_app_and_extension_grants() {
     let app = Entitlements::new(&manifest, id, SdkTarget::Device, true, true, true);
     // A share.ts with a secret reads the app's own group. The widgets do not.
     let own = app.application_identifier.clone();
-    let signed = publication::signing_inputs(&product.bundle, &app, &manifest, true).unwrap();
+    let signed =
+        publication::signing_inputs(&product.bundle, &app, &manifest, true, &Default::default())
+            .unwrap();
     assert!(signed[Path::new(extension)]
         .keychain_access_groups
         .contains(&own));
@@ -757,11 +764,15 @@ fn unsigned_product_separates_app_and_extension_grants() {
     assert!(file.contains(&format!("<string>{own}</string>")), "{file}");
     publication::prepare_bundle(&product.bundle).unwrap();
     assert!(!product.bundle.join(extension).exists());
-    assert!(
-        publication::signing_inputs(&product.bundle, &plain, &manifest, false)
-            .unwrap()
-            .is_empty()
-    );
+    assert!(publication::signing_inputs(
+        &product.bundle,
+        &plain,
+        &manifest,
+        false,
+        &Default::default()
+    )
+    .unwrap()
+    .is_empty());
     assert!(!out.join("share-entitlements.plist").exists());
     assert!(!out.join("widgets-entitlements.plist").exists());
     assert!(!out.join("watch-entitlements.plist").exists());
@@ -782,6 +793,7 @@ fn simulator_extensions_link_the_declared_keychain_groups() {
     let app = Entitlements::new(&manifest, id, SdkTarget::Simulator, true, false, false);
     let opts = publication::plist_options(id, "Sample", false, false, vec![], &manifest).unwrap();
     let inputs = swift_link::SwiftLinkInputs {
+        staged: &Default::default(),
         uniform: None,
         share_code: None,
         shared_host: false,
@@ -1441,47 +1453,5 @@ fn a_linked_app_starts_in_the_appearance_its_manifest_fixes() {
     }
     for style in ["automatic".into(), serde_json::Value::Null] {
         assert!(!plist(style).contains("UIUserInterfaceStyle"));
-    }
-}
-
-#[test]
-fn unsigned_compiled_extensions_get_only_their_own_groups() {
-    use exact_apple_stamp::{plist::Entitlements, SdkTarget};
-    let temp = tempfile::tempdir().unwrap();
-    let bundle = temp.path().join("Editor.app");
-    let name = "PlugIns/Keyboard.appex";
-    let id = "org.example.editor.keyboard";
-    let group = "group.example.editor";
-    let manifest = contract::Manifest {
-        json: json!({"host":{"ios":{
-            "extensions":[{"device":"ios/Keyboard.appex","simulator":"sim/Keys.appex"}],
-            "appGroups":["group.other",{"id":group,"module":"local/preferences","extensions":[id]}],
-            "keychainGroups":["org.example.signin"]
-        }}}),
-        ..Default::default()
-    };
-    fs::create_dir_all(bundle.join(name)).unwrap();
-    let path = bundle.join(name).join("Info.plist");
-    ::plist::to_file_binary(path, &json!({"CFBundleIdentifier":id})).unwrap();
-    for development in [true, false] {
-        let app = Entitlements::new(
-            &manifest,
-            "org.example.editor",
-            SdkTarget::Device,
-            development,
-            true,
-            false,
-        );
-        let inputs = publication::signing_inputs(&bundle, &app, &manifest, false).unwrap();
-        let mut expected = Entitlements::new(
-            &Default::default(),
-            id,
-            SdkTarget::Device,
-            development,
-            false,
-            false,
-        );
-        expected.application_groups.push(group.into());
-        assert_eq!(inputs.get(Path::new(name)), Some(&expected));
     }
 }

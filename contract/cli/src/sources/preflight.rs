@@ -29,6 +29,7 @@ pub(crate) fn load_admitted(
 ) -> Result<Loaded, Vec<PreflightDiagnostic>> {
     #[cfg(test)]
     super::LOADS.with(|loads| loads.set(loads.get() + 1));
+    let _phase = contract_syntax::progress::phase("load", || []);
     let EntrySource { key, text } = source;
     if let Some(target) = target {
         cx.page_target = Some(target.to_owned());
@@ -186,10 +187,24 @@ impl Loader<'_, '_> {
                 ),
             );
         }
-        if let Err(reason) =
-            manifest.admit_data_actor(matches!(target, None | Some("ios" | "macos" | "web")), true)
-        {
+        if let Err(reason) = manifest.admit_data_actor(
+            matches!(
+                target,
+                None | Some("android" | "ios" | "linux" | "macos" | "web")
+            ),
+            true,
+        ) {
             issues.add("contract-module-target-unsupported", "/dataActor", reason);
+        }
+        if matches!(target, Some("android" | "ios" | "macos"))
+            && !manifest.data_actor().is_empty()
+            && crate::delivery_file(app_root).exists()
+        {
+            issues.add(
+                "contract-module-target-unsupported",
+                "/dataActor",
+                "Remove delivery.json or dataActor. Updates cannot change the shared sources or WebSocket transport linked into the app.",
+            );
         }
         if let Some(host) =
             target.filter(|h| *h != "ios" && manifest.json.get("controls").is_some())
@@ -673,6 +688,11 @@ impl Loader<'_, '_> {
                 self.edge_errors.extend(errors);
             }
         }
+        if primary {
+            if let Err(errors) = self.load_compiled_packages(target) {
+                self.edge_errors.extend(errors);
+            }
+        }
         let mut imports = self.admission_scopes();
         let selected = target.and_then(|target| {
             // Widgets and live activities keep both arms. The watch has its own target.
@@ -943,14 +963,22 @@ impl Loader<'_, '_> {
                 continue;
             }
             let component = &self.units[unit].file.components[index];
-            pending.extend(Node::walk(&component.view).filter_map(|node| {
-                let Node::Use { name, .. } = node else {
-                    return None;
-                };
-                components
-                    .get(scoped(imports, unit, super::Kind::Component, name))
-                    .copied()
-            }));
+            let named = |unit, name: &str| {
+                let key = scoped(imports, unit, super::Kind::Component, name);
+                components.get(key).copied()
+            };
+            for node in Node::walk(&component.view) {
+                match node {
+                    Node::Use { name, .. } => pending.extend(named(unit, name)),
+                    // An outlet draws the pages of the entry's routes.
+                    Node::Element { tag, .. } if tag == "outlet" => pending.extend(
+                        (self.units[0].file.routes.iter())
+                            .flat_map(|routes| routes.components())
+                            .filter_map(|(name, _)| named(0, name)),
+                    ),
+                    _ => {}
+                }
+            }
         }
         (roots, reached)
     }
@@ -1187,14 +1215,7 @@ impl Loader<'_, '_> {
                     || !reader.operations.contains_key(name)
                     || refused
                     || linked
-                        && (host == "linux"
-                            || host == "ios"
-                                && reader.name == local::calls::PACKAGE_ID
-                                && self
-                                    .units
-                                    .iter()
-                                    .flat_map(|u| u.file.collections())
-                                    .all(|c| c.partition.is_none()))
+                        && (host == "linux" || local::runs_beside_collection(reader.name, host))
                     || crate::module_targets::call_refusal(reader.name, name, host).is_some()
                     // The other hosts hear a click only in an app without a collection.
                     || (host, reader.name, name)
@@ -1203,8 +1224,6 @@ impl Loader<'_, '_> {
                     continue;
                 }
                 let message = match (host, reader.name, name) {
-                    ("ios", local::calls::PACKAGE_ID, _) =>
-                        "An iOS account collection needs an active scene to restore the login before it can verify a call's recipient. Remove callEvents or use it with a local collection.".to_owned(),
                     ("ios", local::NOTIFICATIONS, local::PUSH_MESSAGE) =>
                         "An iOS collection cannot track HTTP requests from pushmessage before a window opens. Remove pushmessage or use a standalone iOS app with one window.".to_owned(),
                     _ if linked => {

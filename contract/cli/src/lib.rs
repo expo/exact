@@ -173,11 +173,10 @@ pub use image_sources::{needs_network_source, uses_image_data};
 pub use manifest::delivery_bootstrap;
 pub use manifest::{
     admit_external_paths, apply_variant, delivery_file, external_paths, for_variant, macos_name,
-    separate_routes, shared_urls_refusal, variant, web_auth, Activity, AlternateIcon, AuthManifest,
-    CapturedManifest, CarAppService, Configuration, EntityKind, EventStream, LauncherIcons,
-    LiveUpdate, Manifest, Parameter, ResolvedStream, StreamRefusal, TooltipPlacement,
-    TooltipSettings, WatchEntry, WebAuth, Widget, RELEASED_ICONS, VARIANT, WEB_FIX,
-    WEB_OUTPUT_DIRECTORIES, WEB_PATHS,
+    separate_routes, variant, web_auth, Activity, AlternateIcon, AuthManifest, CapturedManifest,
+    CarAppService, Configuration, EntityKind, EventStream, LauncherIcons, LiveUpdate, Manifest,
+    Parameter, ResolvedStream, StreamRefusal, TooltipPlacement, TooltipSettings, WatchEntry,
+    WebAuth, Widget, RELEASED_ICONS, VARIANT, WEB_FIX, WEB_OUTPUT_DIRECTORIES, WEB_PATHS,
 };
 pub use map::{
     binding_declarations, by_message, cache_only_image, compile_path_mapped_inline,
@@ -292,6 +291,11 @@ pub struct CompileError {
     /// Other authored declarations or bindings involved in this rejection.
     pub related: Box<[RelatedLocation]>,
 }
+impl contract_syntax::inline::Refusal for CompileError {
+    fn names(&self, id: &str) -> bool {
+        self.id == id
+    }
+}
 impl CompileError {
     /// A warning (LLP 1116 D6): lowering's non-fatal diagnostic, which fails
     /// no build and no test and is reported after the refusals.
@@ -397,7 +401,7 @@ macro_rules! from_pass {
                 CompileError {
                     pass: $pass,
                     id: e.id.to_string(),
-                    message: e.message,
+                    message: contract_syntax::authored_message(e.message),
                     span: e.span,
                     file: None,
                     related: Box::new([]),
@@ -413,7 +417,7 @@ impl From<contract_analyze::AnalyzeError> for CompileError {
         Self {
             pass: "analyze",
             id: error.id.into(),
-            message: error.message,
+            message: contract_syntax::authored_message(error.message),
             span: error.span,
             file: None,
             related: error
@@ -958,8 +962,12 @@ pub fn compile_path_terminal(path: &Path) -> Result<Plan, Vec<CompileError>> {
             .map(|e| sources.resolve(e))
             .collect::<Vec<_>>()
     })?;
-    compile_path_checked(path, &src, false, true, contract_lower::Profile::Terminal)
-        .map(|(plan, _)| plan)
+    let (plan, map) =
+        compile_path_checked(path, &src, false, true, contract_lower::Profile::Terminal)?;
+    if let Some(error) = module_targets::kept_mutation_refusal(&plan, "terminal", map.as_ref()) {
+        return Err(vec![sources.resolve(error)]);
+    }
+    Ok(plan)
 }
 
 /// [`compile_path_all`] without the surface-argument check, which the
@@ -1198,8 +1206,8 @@ pub(crate) use bake_lint::lint_at;
 mod module_targets;
 pub use module_targets::{
     admit_saved_web_plan, binds_dialog, closes_bound_dialog, module_plan_map,
-    package_admission_path, reached_module_slices, saved_package_admission, saved_surface_calls,
-    uses_view_prop, web_package_bindings, MODULE_TARGETS,
+    package_admission_path, presenting_sources, reached_module_slices, saved_package_admission,
+    saved_surface_calls, uses_view_prop, web_package_bindings, MODULE_TARGETS,
 };
 
 /// Check the reached package declarations for the build's target; the web

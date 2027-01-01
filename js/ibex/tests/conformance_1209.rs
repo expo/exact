@@ -1006,6 +1006,8 @@ fn the_realms_have_the_expected_normalize() {
         assert_eq!(call("check").unwrap(), Value::str(&expected));
     });
     if std::env::var_os("EXACT_EXPECTED_NORMALIZE").is_some() {
+        #[cfg(target_os = "macos")]
+        locale::check_fixed_product(expected == "function");
         // Both fixed products use raw bytecode.
         assert!(matches!(
             exact_js_ibex::verify_ibc_bytes(&module.confined_stateless().bytes),
@@ -1021,8 +1023,20 @@ fn a_fixed_build_holds_normalize_only_for_a_program_that_names_it() {
     let target = root.join("target/ibex-links");
     std::fs::create_dir_all(&target).unwrap();
     let path = target.join("links.rs");
-    for (call, expected) in [("trim", "undefined"), ("normalize", "function")] {
-        let source = format!("export function check(text) {{ return text.{call}(); }}");
+    for (call, expected, names) in [
+        ("text.trim()", "undefined", "no"),
+        (
+            "new Intl.Locale(text.normalize()).language",
+            "function",
+            "no",
+        ),
+        (
+            "new Intl.DisplayNames('en', {type:'region'}).of(text)",
+            "undefined",
+            "yes",
+        ),
+    ] {
+        let source = format!("export function check(text) {{ return {call}; }}");
         let module = compile_module("use.js", &source).unwrap();
         let selected = exact_js_ibex::links::for_module(&module.bytes);
         // The other tests in this binary need URL and digest bindings.
@@ -1037,6 +1051,7 @@ fn a_fixed_build_holds_normalize_only_for_a_program_that_names_it() {
             .current_dir(&root)
             .env("EXACT_CORE_LINKS", &path)
             .env("EXACT_EXPECTED_NORMALIZE", expected)
+            .env("EXACT_EXPECTED_NAMES", names)
             .output()
             .unwrap();
         let text = String::from_utf8_lossy(&output.stdout);
@@ -1051,7 +1066,12 @@ fn a_fixed_build_holds_normalize_only_for_a_program_that_names_it() {
 #[test]
 fn seeded_digest_links_require_a_granted_call() {
     use exact_plan::code_links::{NO_DIGEST, NO_NORMALIZE, NO_URL};
-    let links = |body: &str, grants| fixed_links(body, grants).replace(NO_NORMALIZE, "");
+    let links = |body: &str, grants| {
+        fixed_links(body, grants)
+            .replace(NO_NORMALIZE, "")
+            .replace(exact_plan::code_links::NO_LOCALE, "")
+            .replace(exact_plan::code_links::NO_DISPLAY_NAMES, "")
+    };
     let crypto = StatelessGrants::CRYPTO_RANDOM;
     let digest = "return crypto.subtle.digest(key, new Uint8Array(1))";
     assert!(links(digest, StatelessGrants::CLOCK).contains(NO_DIGEST));
@@ -1384,4 +1404,35 @@ fn seeded_view_name_reads_and_crypto_probe() {
         Value::str("true,false,false,true,vcn,function")
     );
     assert_eq!(out.entropy_draws, 0);
+}
+
+#[path = "conformance_1209/locale.rs"]
+mod locale;
+
+#[test]
+fn seeded_confined_app_uses_its_table_without_reading_the_browser() {
+    use exact_js_admit::{Bundle, ModuleOrigin};
+    let src = r#"
+        const labels = {fr: "Bonjour"};
+        function label(code) {
+            if (typeof window === "undefined") return labels[code] ?? code;
+            return window.open(code, "_blank", "noopener");
+        }
+        export function read() { return ["fr", "de"].map(label).join(" "); }
+        export function browser() { return globalThis.document.cookie.split(";"); }
+    "#;
+    let bundle = Bundle::confined_native(src, true).unwrap();
+    let (text, report) = bundle
+        .admit_segment(0..src.len(), ModuleOrigin::AppAuthored, Default::default())
+        .unwrap();
+    assert_eq!(report.runtime_keys.len(), 1);
+    let module = compile_module("labels.js", &text).unwrap().confined_actor();
+    each_native_realm(&module, |call| {
+        assert_eq!(call("read").unwrap(), Value::str("Bonjour de"));
+        let fault = call("browser").unwrap_err().to_string();
+        assert!(
+            fault.contains("ReferenceError: Native code may not read `globalThis.document`"),
+            "{fault}"
+        );
+    });
 }

@@ -55,14 +55,6 @@ pub(super) fn app_store(options: &MacosBuildOptions) -> bool {
     options.profile == Some(exact_toolchain_api::DistributionProfile::AppStore)
 }
 
-pub(super) fn app_http(
-    config: &MacosAppConfig,
-    manifest: &contract::Manifest,
-    ibc: Option<&[u8]>,
-) -> bool {
-    exact_apple_tool::build::app_http(ibc) || (config.app_code && app_code::sends(&manifest.json))
-}
-
 /// Selected providers already contribute device permissions, including camera and microphone.
 pub(super) fn sandbox(
     packages: &mut local::Packages,
@@ -227,7 +219,7 @@ pub fn record_signing_plan(
     .map_err(|refusals| presentation(whole.clone(), sites.clone(), refusals))?;
     let standalone = !use_pack && !origin;
     config
-        .admit_document(&plan, standalone)
+        .admit_document(&plan, origin, use_pack)
         .map_err(|r| presentation(plan.clone(), map.clone(), vec![r]))?;
     let (manifest, streams) = admit_manifest(
         mapped_manifest(app_dir, Some(&map)).map_err(BuildError::Admission)?,

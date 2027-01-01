@@ -2,12 +2,15 @@
 #![cfg(feature = "web")]
 mod support;
 use exact_linux::{
-    host::pages::{Ask, At, Told},
+    host::pages::{Ask, At, Forms, Told},
     Rect,
 };
 use exact_plan::EventKind::*;
 use exact_windows::{
-    frames::{Content, Heard, Measured, Shown},
+    frames::{
+        holds::{Holds, Paused, Step, Turn},
+        Content, Heard, Measured, Shown, Start,
+    },
     Display, Held, Input,
 };
 use exact_windows_api::describe;
@@ -474,6 +477,67 @@ fn pressed(destination: &str) -> Told {
 }
 
 #[test]
+fn only_an_opted_in_document_reports_automatic_navigation() {
+    let source = r#"component App
+  state count = 0
+  state last = ""
+  action went(e: FrameNavigation)
+    preventDefault()
+    count = count + 1
+    last = `${e.navigationType} ${e.destination}`
+  action again
+    reload("mail")
+  view
+    column
+      text `Heard ${count} ${last}`
+      button "Again" press=again testId="again"
+      iframe id="mail" "data:text/html,<script>onload=()=>setTimeout(()=>location='https://pages.test/script')</script><form action='https://pages.test/send'><button name='q' value='secret'>Send</button></form><a href='https://pages.test/link'>Go</a>" sandbox="allow-scripts" navigate=went -exact-navigation="all" height=140 testId="script"
+      iframe "data:text/html,<meta http-equiv='refresh' content='0;url=https://pages.test/refresh'>" sandbox="" navigate=went -exact-navigation="all" height=50 testId="refresh"
+      iframe "data:text/html,Mail" sandbox="allow-scripts" navigate=went height=50 testId="plain"
+"#;
+    let mut app = support::open(source);
+    let script = shown(&mut app, "script");
+    let refresh = shown(&mut app, "refresh");
+    let plain = shown(&mut app, "plain");
+    assert!(script.asks && refresh.asks && !plain.asks);
+    assert!(html(&script).contains("HTMLFormElement.prototype.submit"));
+    assert!(!html(&plain).contains("HTMLFormElement.prototype.submit"));
+    let forms = Forms::new();
+    assert_eq!(
+        forms.navigation("https://pages.test/quiet".into(), false, plain.asks),
+        None
+    );
+    for (index, (frame, kind, path)) in [
+        (&script, "automatic", "script"),
+        (&refresh, "automatic", "refresh"),
+        (&script, "form", "send"),
+        (&script, "push", "link"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let url = format!("https://pages.test/{path}");
+        let to = if kind == "form" {
+            format!("form\n{url}")
+        } else {
+            forms
+                .navigation(url.clone(), kind == "push", frame.asks)
+                .unwrap()
+        };
+        let told = pressed(&to);
+        assert_eq!(told.pressed(), kind != "automatic");
+        let message = app.targets().told(frame.document, None, told).unwrap();
+        app.deliver(message, |frame, _| Ok(frame)).unwrap();
+        assert!(says(&mut app, &format!("Heard {} {kind} {url}", index + 1)));
+    }
+    assert_eq!(shown(&mut app, "script").document, script.document);
+    click(&mut app, "again");
+    assert!(app.asks().is_empty());
+    let next = shown(&mut app, "script");
+    assert!(next.document != script.document && next.asks);
+}
+
+#[test]
 fn seeded_the_app_takes_the_links_of_a_document() {
     let mut app = open("mail");
     let opened = Rc::new(RefCell::new(Vec::new()));
@@ -524,6 +588,278 @@ fn seeded_the_app_takes_the_links_of_a_document() {
         &mut app,
         "Link 4 push https://pages.test/open from about:blank"
     ));
+}
+
+#[test]
+fn seeded_an_app_decides_about_each_step_that_a_page_starts() {
+    let link = Start {
+        to: "https://pages.test/two",
+        app: None,
+        stays: false,
+        redirected: false,
+        pressed: true,
+    };
+    assert_eq!(link.asks(), Some("push"));
+    let script = Start {
+        pressed: false,
+        ..link
+    };
+    assert_eq!(script.asks(), Some("automatic"));
+    // WebView2 says of a page that the app asks for that the person started it.
+    for (to, app) in [
+        ("https://pages.test/two", "https://pages.test/two"),
+        ("https://pages.test/", "https://PAGES.test"),
+        ("about:blank", "about:blank"),
+    ] {
+        let app = Some(app);
+        let start = Start { to, app, ..link };
+        assert!(start.ours() && start.asks().is_none(), "{to}");
+    }
+    // The page can start one of its own before that of the app starts.
+    let app = Some("https://pages.test/one");
+    assert_eq!(Start { app, ..script }.asks(), Some("automatic"));
+    let sent = Start {
+        app: Some(link.to),
+        redirected: true,
+        ..link
+    };
+    assert_eq!(sent.asks(), Some("redirect"));
+    // The app has allowed what the history holds.
+    let stays = Start {
+        stays: true,
+        ..link
+    };
+    assert_eq!(stays.asks(), None);
+    // The page loads again before the page of the app starts, which still needs no answer.
+    let app = Some("https://pages.test/one");
+    let again = Start { app, ..stays };
+    assert!(again.asks().is_none() && !again.ours());
+    let to = "https://pages.test/one";
+    assert_eq!(Start { to, app, ..link }.asks(), None);
+    // An address that no server has is not that of the app.
+    let to = "https://person@pages.test/one";
+    assert_eq!(
+        Start {
+            to,
+            app: Some(to),
+            ..link
+        }
+        .asks(),
+        Some("push")
+    );
+}
+
+#[test]
+fn seeded_the_app_answers_each_step_of_a_web_page_once() {
+    let mut app = open("decide");
+    let opened = Rc::new(RefCell::new(Vec::new()));
+    let browser = opened.clone();
+    (app.host).on_browse(move |url| browser.borrow_mut().push(url.to_owned()));
+    let page = shown(&mut app, "page");
+    assert!(page.listens && page.asks);
+    let tell = |app: &mut Display<Standard>, step: &str| {
+        let told = Told {
+            url: "https://pages.test/ways".into(),
+            ..pressed(step)
+        };
+        if let Some(message) = app.targets().told(page.document, Some(7), told) {
+            app.deliver(message, |frame, _| Ok(frame)).unwrap();
+        }
+    };
+    let steps = [
+        "push\nhttps://pages.test/two",
+        "automatic\nhttps://pages.test/two",
+        "redirect\nhttps://pages.test/two",
+    ];
+    for (count, step) in (1..).zip(steps) {
+        tell(&mut app, step);
+        let step = step.replace('\n', " ");
+        assert!(says(
+            &mut app,
+            &format!("Asked {count} {step} from https://pages.test/ways")
+        ));
+        assert!(app.asks().is_empty());
+    }
+    tell(&mut app, "push\nhttps://pages.test/two?allow");
+    let goes = Ask::Navigate("https://pages.test/two?allow".into());
+    assert_eq!(app.asks(), [(page.document, goes)]);
+    assert!(app.asks().is_empty());
+    assert_eq!(shown(&mut app, "page").document, page.document);
+
+    // Only a press lets the action open the browser.
+    for step in ["automatic", "redirect", "push"] {
+        assert!(opened.borrow().is_empty(), "{step}");
+        tell(&mut app, &format!("{step}\nhttps://pages.test/open"));
+    }
+    assert_eq!(opened.take(), ["https://pages.test/open"]);
+
+    // Of the steps that a page starts by itself, the app gets the last one that it has not read.
+    let (targets, script) = (app.targets(), |step: &str| Told {
+        url: "https://pages.test/ways".into(),
+        ..pressed(step)
+    });
+    let first = targets.told(
+        page.document,
+        None,
+        script("automatic\nhttps://pages.test/a"),
+    );
+    let next = targets.told(
+        page.document,
+        None,
+        script("automatic\nhttps://pages.test/b"),
+    );
+    assert!(next.is_none());
+    app.deliver(first.unwrap(), |frame, _| Ok(frame)).unwrap();
+    let last = "Asked 8 automatic https://pages.test/b from https://pages.test/ways";
+    assert!(says(&mut app, last));
+
+    // The action removes the page, so its answer goes nowhere, and a late report says nothing.
+    tell(&mut app, "push\nhttps://pages.test/two?leave");
+    assert!(app.frames().is_empty() && app.asks().is_empty());
+    tell(&mut app, "push\nhttps://pages.test/two?allow");
+    assert!(app.asks().is_empty());
+}
+
+#[test]
+fn seeded_a_step_waits_with_its_request_until_the_action_has_run() {
+    let paused = |request: &str, frame: &str| {
+        let event = format!(r#"{{"requestId":"{request}","frameId":"{frame}","request":{{}}}}"#);
+        Paused::read(&event).unwrap()
+    };
+    let step = |to: &str| Step {
+        kind: "push",
+        to: format!("https://pages.test/{to}"),
+        navigation: 7,
+    };
+    let mut holds = Holds::default();
+    // Without its frame nothing tells the page from a frame in it, so no page loads.
+    assert!(!holds.knows("") && Paused::read("{}").is_none());
+    let tree = r#"{"frameTree":{"frame":{"id":"page"},"childFrames":[{"frame":{"id":"inner"}}]}}"#;
+    assert!(holds.knows(tree));
+    let asks = |holds: &mut Holds, to: &str, request: &str| {
+        assert!(holds.starts(Some(step(to)), false));
+        assert_eq!(holds.paused(&paused("0", "inner")), Turn::Goes);
+        assert_eq!(holds.paused(&paused(request, "page")), Turn::Asks(step(to)));
+        holds.hold(step(to), Some(request.into()))
+    };
+    let first = asks(&mut holds, "one", "a");
+    // An answer counts once, for its own step.
+    assert_eq!(holds.answered(first + 1, true), None);
+    assert_eq!(holds.answered(first, true).unwrap().request.unwrap(), "a");
+    assert_eq!(holds.answered(first, true), None);
+    // The browser can start an allowed request over, but no refused one.
+    assert_eq!(holds.paused(&paused("b", "page")), Turn::Goes);
+    let second = asks(&mut holds, "two", "c");
+    assert!(holds.answered(second, false).is_some());
+    assert_eq!(holds.paused(&paused("d", "page")), Turn::Stops);
+    // A command of the app takes the place of the step, whose request can still be on its way.
+    let third = asks(&mut holds, "two", "e");
+    assert_eq!(holds.drops().as_deref(), Some("e"));
+    assert_eq!(holds.answered(third, true), None);
+    assert!(holds.starts(Some(step("two")), false));
+    assert_eq!(holds.drops(), None);
+    assert_eq!(holds.paused(&paused("f", "page")), Turn::Stops);
+    // The page of the app loads without asking, also when another command follows.
+    assert!(holds.starts(None, false));
+    assert_eq!(holds.drops(), None);
+    assert_eq!(holds.paused(&paused("g", "page")), Turn::Goes);
+
+    // A page that is loaded ahead opens without a request, so only a form can wait beside one.
+    holds.preloads();
+    assert!(!holds.starts(Some(step("ahead")), false));
+    assert_eq!(holds.paused(&paused("h", "page")), Turn::Stops);
+    assert!(holds.starts(Some(step("send")), true));
+    assert_eq!(holds.paused(&paused("i", "page")), Turn::Asks(step("send")));
+    assert!(holds.starts(None, false));
+    holds.arrives();
+    assert!(holds.starts(Some(step("one")), false));
+}
+
+#[test]
+fn seeded_the_last_request_of_a_page_belongs_to_its_last_step() {
+    let paused = |request: &str| {
+        let event = format!(r#"{{"requestId":"{request}","frameId":"page"}}"#);
+        Paused::read(&event).unwrap()
+    };
+    let step = |to: &str| Step {
+        kind: "push",
+        to: format!("https://pages.test/{to}"),
+        navigation: 7,
+    };
+    let mut holds = Holds::default();
+    assert!(holds.knows(r#"{"frameTree":{"frame":{"id":"page"}}}"#));
+    // The page starts another step before the request of the first one pauses.
+    assert!(holds.starts(Some(step("one")), false));
+    assert!(holds.starts(Some(step("two")), false));
+    assert_eq!(holds.paused(&paused("first")), Turn::Asks(step("two")));
+    let number = holds.hold(step("two"), Some("first".into()));
+    holds.starts_here();
+    // The app is asked once, and its yes lets the request go that the browser still has.
+    assert_eq!(holds.paused(&paused("second")), Turn::Waits);
+    let held = holds.answered(number, true).unwrap();
+    assert_eq!(
+        (held.step, held.request.as_deref()),
+        (step("two"), Some("second"))
+    );
+    // A refusal is for the later request too.
+    assert!(holds.starts(Some(step("three")), false));
+    assert_eq!(holds.paused(&paused("third")), Turn::Asks(step("three")));
+    let number = holds.hold(step("three"), Some("third".into()));
+    assert!(holds.answered(number, false).is_some());
+    assert_eq!(holds.paused(&paused("fourth")), Turn::Stops);
+    // To go to a place in the page does not free the step before it. A reload there needs no answer.
+    assert!(holds.starts(Some(step("four")), false));
+    holds.starts_here();
+    assert_eq!(holds.paused(&paused("a")), Turn::Asks(step("four")));
+    holds.starts_here();
+    assert_eq!(holds.paused(&paused("b")), Turn::Goes);
+    assert!(holds.starts(Some(step("window")), false));
+    assert_eq!(holds.paused(&paused("c")), Turn::Asks(step("window")));
+    // A step that was refused as it came gets no request.
+    let number = holds.hold(step("window"), None);
+    assert_eq!(holds.paused(&paused("fifth")), Turn::Stops);
+    assert_eq!(holds.answered(number, true).unwrap().request, None);
+    // A step that starts takes the place of one that waits, also before its own request pauses.
+    assert!(holds.starts(Some(step("five")), false));
+    assert_eq!(holds.paused(&paused("d")), Turn::Asks(step("five")));
+    let number = holds.hold(step("five"), Some("d".into()));
+    assert!(holds.starts(Some(step("six")), false));
+    assert_eq!(holds.answered(number, true), None);
+    assert_eq!(holds.paused(&paused("e")), Turn::Asks(step("six")));
+}
+
+#[test]
+fn seeded_the_action_answers_the_step_that_waits() {
+    let mut app = open("wait");
+    let page = shown(&mut app, "page");
+    assert!(page.listens && page.asks && page.waits);
+    let ask = |app: &mut Display<Standard>, step: &str, number: u64| {
+        let told = pressed(&format!("push\nhttps://pages.test/{step}"));
+        let message = app.targets().asked(page.document, None, told, Some(number));
+        app.deliver(message.unwrap(), |frame, _| Ok(frame)).unwrap();
+    };
+    let answer = |number, goes| (page.document, Ask::Answer(number, goes));
+    ask(&mut app, "two", 1);
+    assert_eq!(app.asks(), [answer(1, false)]);
+    let allow = app.host.find("allow").unwrap();
+    app.host.press(allow).unwrap();
+    ask(&mut app, "two", 2);
+    assert_eq!(app.asks(), [answer(2, true)]);
+    assert!(app.asks().is_empty());
+    // The action loads another page in place of the step.
+    ask(&mut app, "two?again", 3);
+    let again = Ask::Reload { whole: false };
+    assert_eq!(app.asks(), [answer(3, false), (page.document, again)]);
+
+    // Of the steps that the app has not read, only the last one can go on.
+    let targets = app.targets();
+    let told = || pressed("push\nhttps://pages.test/two");
+    let first = targets.asked(page.document, None, told(), Some(4)).unwrap();
+    assert!(targets
+        .asked(page.document, None, told(), Some(5))
+        .is_none());
+    app.deliver(first, |frame, _| Ok(frame)).unwrap();
+    assert_eq!(app.asks(), [answer(5, true)]);
 }
 
 #[test]

@@ -1,6 +1,7 @@
 //! The lines between the rows of a grouped list (LLP 1263.004).
-use exact_painted::is_symbol;
-use exact_scene::{Item, Kind, Snapshot, exgl::ExglDocument, flag};
+use crate::{Look, Other};
+use exact_painted::{Drawing, is_symbol};
+use exact_scene::{Item, Kind, Paint, Snapshot, exgl::ExglDocument, flag};
 
 /// The bits of a row in a grouped list, as the scene's table of sites names them.
 const ROW: u32 = 1;
@@ -50,6 +51,65 @@ impl RowLine {
         out.sort_unstable_by_key(|line| line.row);
         out
     }
+}
+
+/// A display list with an edge of one point on each card of a grouped list, over what is in the card. This is
+/// for a person who asks for visible borders. A card without a background has none, and neither has one whose
+/// background a state changes.
+pub fn outlined(
+    list: &[Drawing],
+    scene: &Snapshot,
+    looks: &[Look],
+    [light, dark]: [u32; 2],
+    bits: impl Fn(u32) -> u32,
+) -> Vec<Drawing> {
+    let mut out = list.to_vec();
+    let cards = (0..scene.node_count()).filter_map(|at| scene.item_at(at));
+    for card in cards.filter(|card| card.children.iter().any(|row| bits(*row) & ROW != 0)) {
+        let id = card.node.node;
+        let drawing = list.iter().find(|drawing| drawing.node == id);
+        let paint = drawing.and_then(|drawing| Some((drawing, drawing.paint?)));
+        let changes = |look: &Look| look.node == id && matches!(look.other, Other::Background(_));
+        let Some((drawing, paint)) = paint.filter(|(drawing, paint)| {
+            let filled = paint.background_light | paint.background_dark != 0;
+            let shows = drawing.unread.is_none() && (filled || drawing.roles.background != 0);
+            shows && !looks.iter().any(changes)
+        }) else {
+            continue;
+        };
+        let is_inside = |node| {
+            std::iter::successors(Some(node), |node| scene.parent(*node)).any(|node| node == id)
+        };
+        let last = out.iter().rposition(|drawing| is_inside(drawing.node));
+        let edge = Drawing {
+            paint: Some(Paint {
+                background_light: 0,
+                background_dark: 0,
+                top: 1.,
+                top_light: light,
+                top_dark: dark,
+                right: 1.,
+                right_light: light,
+                right_dark: dark,
+                bottom: 1.,
+                bottom_light: light,
+                bottom_dark: dark,
+                left: 1.,
+                left_light: light,
+                left_dark: dark,
+                ..paint
+            }),
+            patterns: 0,
+            decor: None,
+            text: None,
+            glyphs: None,
+            roles: Default::default(),
+            figure: None,
+            ..drawing.clone()
+        };
+        out.insert(last.map_or(0, |last| last + 1), edge);
+    }
+    out
 }
 
 /// [`RowLine::ends`] of a row that is a text as wide as this.

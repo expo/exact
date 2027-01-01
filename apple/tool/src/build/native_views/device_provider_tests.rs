@@ -1224,13 +1224,13 @@ fn documents_open_text_in_place_on_both_apple_hosts() {
     .unwrap();
     compile_app(app);
     let source = include_str!(
-        "../../../../../modules/schema/src/local/install/documents/TextDocuments.swift"
+        "../../../../../modules/schema/src/local/install/documents/AppleDocuments.swift"
     );
     let provider = source
         .replace("import ExactAppModules", "")
         .replace("import ExactModules", "");
     run_provider(
-        include_str!("../../../tests/TextDocumentsTest.swift"),
+        include_str!("../../../tests/AppleDocumentsTest.swift"),
         &provider,
     );
 }
@@ -1311,17 +1311,21 @@ fn fit_actions_builds_for_both_apple_hosts() {
 }
 
 #[cfg(target_os = "macos")]
+fn with_avatar_renderer(source: &str) -> String {
+    source.replace(
+        "latest = values.map { (time, $0) }",
+        r#"latest = values.map { (time, $0) }
+    guard let values else { return renderer.reset() }
+    renderer.update(values, at: time)"#,
+    )
+}
+
+#[cfg(target_os = "macos")]
 #[test]
 fn face_tracking_delivers_native_frames() {
     let fixture = include_str!("../../../tests/FaceTracking.swift");
-    let provider = provider_source("face-tracking")
-        .replace("import ARKit", "")
-        .replace(
-            "latest = values.map { (time, $0) }",
-            r#"latest = values.map { (time, $0) }
-    guard let values else { return renderer.reset() }
-    renderer.update(values, at: time)"#,
-        );
+    let provider =
+        with_avatar_renderer(&provider_source("face-tracking").replace("import ARKit", ""));
     run_provider(fixture, &provider);
     for (from, to) in [
         (
@@ -1338,7 +1342,56 @@ fn face_tracking_delivers_native_frames() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn face_tracking_builds_for_ios() {
+fn face_tracking_replays_mac_landmarks() {
+    let (context, _) = include_str!("../../../tests/FaceTracking.swift")
+        .split_once("final class ARFaceTrackingConfiguration")
+        .unwrap();
+    let replay = include_str!("../../../tests/MacFaceTracking.swift");
+    let (_, source) = local::install::files("face-tracking")
+        .unwrap()
+        .into_iter()
+        .find(|(path, _)| path == "macos/Provider.swift")
+        .unwrap();
+    let provider = source
+        .replace("import ExactAppModules", "")
+        .replace("import ExactModules", "");
+    let fixture = format!("{context}\n{replay}");
+    let provider = with_avatar_renderer(&provider)
+        .replace("NotificationCenter.default.removeObserver", "session.removeObserver")
+        .replace("await capture.start()", "await openCamera(capture)")
+        .replace(
+            "private var closed",
+            "fileprivate var openCamera: (FaceReader) async -> Bool = { _ in preconditionFailure() }\n  private var closed",
+        );
+    let faces = root().join("modules/packages/vision/tests/faces.jpg");
+    let (_dir, mut program) = build_provider(&fixture, &provider);
+    let result = program.arg(&faces).output().unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let seeds = [
+        ("try Task.checkCancellation()", "", 2),
+        ("limit(down), limit(right)", "-limit(down), limit(right)", 1),
+        ("(step, channel) = (1, 0)", "return nil", 1),
+        ("peak - mean >= 12", "peak > mean", 1),
+    ];
+    std::thread::scope(|scope| {
+        for (from, to, count) in seeds {
+            assert_eq!(provider.matches(from).count(), count, "{from}");
+            let changed = provider.replace(from, to);
+            let (fixture, faces) = (&fixture, &faces);
+            scope.spawn(move || {
+                let (_dir, mut program) = build_provider(fixture, &changed);
+                assert!(
+                    !program.arg(faces).output().unwrap().status.success(),
+                    "{from}"
+                );
+            });
+        }
+    });
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn face_tracking_builds_for_apple() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     for (name, content) in local::install::files("face-tracking").unwrap() {
@@ -1376,6 +1429,9 @@ component App:
         manifest["apple"]["permissions"][key]
     );
     compile("ios", &selected);
+    let mac = packages_for(app, "macos");
+    assert_eq!(mac.purposes[key], selected.purposes[key]);
+    compile("macos", &mac);
     let grant = manifest["grants"][0].as_str().unwrap();
     let privacy = exact_apple_stamp::plist::render_privacy_manifest(&[grant], &[]);
     let compact = privacy.split_whitespace().collect::<String>();

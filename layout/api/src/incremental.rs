@@ -109,6 +109,11 @@ pub(crate) enum TxnUndo {
         parent_epoch: Epoch,
         parent_run: u64,
     },
+    /// The mark of a box whose record the turn had not saved when it changed the mark.
+    Held {
+        key: NodeKey,
+        old: observe::Held,
+    },
     AcceptedRoot {
         key: NodeKey,
         old: Option<Box<(SpaceId, Solver, FragmentId)>>,
@@ -209,6 +214,9 @@ impl<T> Chunked<T> {
             true => self.full.last_mut()?.last_mut(),
             false => self.top.last_mut(),
         }
+    }
+    fn iter(&self) -> impl Iterator<Item = &T> {
+        self.full.iter().flatten().chain(&self.top)
     }
     pub(crate) fn len(&self) -> usize {
         self.full.len() * CHUNK + self.top.len()
@@ -375,8 +383,31 @@ impl TxnState {
     fn saves_observed(&mut self, key: NodeKey) -> bool {
         self.active && !self.inserted(key) && self.observed_saved.insert(key)
     }
+    /// Whether a rollback needs one field of the record of `key` that changes alone. A record saved
+    /// later in the turn has the new value, and is put back before the old one.
+    fn saves_observed_field(&self, key: NodeKey) -> bool {
+        self.active && !self.inserted(key) && !self.observed_saved.contains(&key)
+    }
     fn inserted(&self, key: NodeKey) -> bool {
         key.index as usize >= self.initial_slots || self.recycled.contains(&key)
+    }
+    /// Whether the turn has edited nothing but one text that breaks its own lines, and that once.
+    #[cfg(debug_assertions)]
+    fn edits_one_text(&self) -> bool {
+        use TxnUndo::{Fields, Insert, Leaf, Remove, Reparent, TextField};
+        let undo = self.undo.full.iter().flatten().chain(&self.undo.top);
+        let mut edits = undo.filter(|undo| {
+            matches!(
+                undo,
+                Fields { .. }
+                    | Insert { .. }
+                    | Leaf { .. }
+                    | Remove(_)
+                    | Reparent(_)
+                    | TextField { .. }
+            )
+        });
+        matches!(edits.next(), Some(TextField { .. })) && edits.next().is_none()
     }
     /// The cache of `key` gets an answer that the turn may not record. A rollback has to empty the
     /// cache: an edit that leaves a text's size changes no epoch above the text, so the answer
@@ -686,8 +717,20 @@ impl LayoutJob {
         }
     }
 
+    /// Before an edit: the records of a root that waits to settle tell it where to stop. Once the
+    /// turn has resized a root it is too late for them, and the turn lays the root out whole.
+    fn settle_before_edit(&mut self) {
+        let txn = &mut self.state.txn;
+        if txn.active && !txn.turn_begun && !self.state.deferred.roots.is_empty() {
+            txn.active = false;
+            self.settle();
+            self.open_txn();
+        }
+    }
+
     /// Before the turn's edit of a box below a root.
     fn begin_edit(&mut self) {
+        self.settle_before_edit();
         self.state.placed.get_mut().clear();
         self.asking().apply_waiting();
         self.ensure_txn_turn();
@@ -695,6 +738,7 @@ impl LayoutJob {
 
     /// The same, where the edit changes what `node` holds and no other box.
     fn begin_edit_in(&mut self, node: NodeKey) {
+        self.settle_before_edit();
         self.state.placed.get_mut().clear();
         self.asking().write_around(node);
         self.ensure_txn_turn();
@@ -705,7 +749,14 @@ impl LayoutJob {
     pub fn begin_txn(&mut self) {
         finished!(self, "begin_txn", "layout");
         self.cancel();
-        self.settle();
+        // The caches hold answers of the undone turn or of the other environment.
+        if self.state.deferred.disturbed() {
+            self.settle();
+        }
+        self.open_txn();
+    }
+
+    fn open_txn(&mut self) {
         #[cfg(debug_assertions)]
         {
             self.assert_no_undone_layout();
@@ -910,9 +961,11 @@ impl LayoutJob {
         self.state.placed.get_mut().clear();
         // The next layout of the box replaces what waits to be recorded in it, but not for a text
         // that the edit marks.
-        if self.state.deferred.waiting.iter().all(|r| r.root != key)
+        let deferred = &self.state.deferred;
+        if !deferred.roots.contains(&key) && deferred.waiting.iter().all(|r| r.root != key)
             || self.tree.reads_otherwise(key, &style)
         {
+            self.settle_before_edit();
             self.asking().apply_waiting();
         }
         let observed = self.state.caches.observation(&key);
@@ -946,6 +999,10 @@ impl LayoutJob {
             self.leaves_containing_blocks(key);
         }
         let shown = self.tree.style(key).display == Display::None && style.display != Display::None;
+        let holds = |s: &BoxStyle| (s.display.child_solver(), s.display == Display::Contents);
+        if holds(self.tree.style(key)) != holds(&style) {
+            self.forget_spans(self.tree.children(key).to_vec());
+        }
         self.save_fields(key, true);
         let txn = &mut self.state.txn;
         let change = self.tree.set_shared_style_inner(
@@ -957,6 +1014,11 @@ impl LayoutJob {
         self.lay_out_read_anew();
         if change != crate::style::StyleChangeKind::SelfOnly {
             self.child_changed(key);
+        }
+        // Nothing asks a span again, but its parent or its old containing block can go on under the
+        // number of the run in its record.
+        if children::is_in_lines(&self.tree, key) {
+            self.forget_parent_run(key);
         }
         if change != crate::style::StyleChangeKind::PlacementOnly {
             self.state.txn.mark_dirty(key);
@@ -1102,22 +1164,26 @@ impl LayoutJob {
         }
         // Words in place of others, in a box of nothing else, are what another source is for a
         // text that a host measures. Beside other boxes they can become an item or stop being one.
-        let words = |text: &str| !text.trim().is_empty();
-        let replaced = self.state.txn.active
+        let had_words = self.state.txn.active
             && !self.state.txn.inserted(key)
             && self.tree.children(key).is_empty()
             && self.tree.style(key).display.child_solver() == Solver::Block
-            && words(&text)
-            && words(self.tree.text(key));
+            && self.tree.has_non_collapsible_text(key);
         let txn = &mut self.state.txn;
         self.tree
             .set_text_inner(key, text, Some(&mut |anc| txn.mark_dirty(anc)));
-        if replaced {
+        if had_words && self.tree.has_non_collapsible_text(key) {
             txn.new_lines = true;
             txn.queue(key);
         } else {
             txn.mark_dirty(key);
         }
+    }
+
+    /// The boxes that the turn has edited since the last layout and that are still in the tree.
+    pub fn txn_edited(&self) -> impl Iterator<Item = NodeKey> + '_ {
+        let edited = self.state.txn.dirty.iter().copied();
+        edited.filter(|&key| self.tree.contains(key))
     }
 
     pub fn txn_reparent(&mut self, key: NodeKey, parent: NodeKey, index: usize) {
@@ -1141,9 +1207,10 @@ impl LayoutJob {
             self.state.txn.moved = true;
             // Another root may record its layouts, and it would reuse these answers.
             if !self.state.deferred.roots.is_empty() {
-                self.drop_answers_below(key);
+                self.drop_answers_below(key, true);
             }
-            self.forget_parent_run(key, old_parent);
+            self.forget_parent_run(key);
+            self.forget_spans(alloc::vec![key]);
             self.leaves_containing_blocks(key);
             if let Some(mark) = self.state.bookmarks.get_mut(&parent) {
                 mark.changed(index, usize::MAX);
@@ -1208,6 +1275,10 @@ impl LayoutJob {
     }
 
     fn detach_for_removal(&mut self, key: NodeKey) -> Box<RemoveUndo> {
+        // A box inside can go on elsewhere.
+        if !self.tree.children(key).is_empty() {
+            self.leaves_containing_blocks(key);
+        }
         self.use_calculations(|tree, count| {
             count(Use::Detached, Lengths::Box(tree.style(key)));
             count(Use::Detached, Lengths::Text(tree.text_style(key)));
@@ -1299,6 +1370,7 @@ impl LayoutJob {
 
     pub fn mark_dirty(&mut self, key: NodeKey) {
         finished!(self, "mark_dirty", "turn");
+        self.settle_before_edit();
         self.mark_dirty_unchecked(key);
     }
 

@@ -27,6 +27,8 @@ bool exact_watch_time(void *, double unix_ms, double utc_offset);
 bool exact_watch_wake(void *);
 double exact_watch_wait(void *);
 uint32_t exact_widget_time(void *, uint32_t node, double *unix_ms);
+bool exact_widget_interval(void *, uint32_t node, double *start_ms, double *end_ms, bool *countdown);
+bool exact_widget_accent(void *, uint32_t node, uint32_t *light, uint32_t *dark);
 void exact_session_take_haptics(void *, void *, void (*)(void *, uint8_t));
 bool exact_session_resize(void *, float, float, float);
 float exact_session_measure(void *, float width);
@@ -143,6 +145,11 @@ typedef void (*ExactIdentifierReceive)(void *, uint32_t, uint32_t, const uint8_t
 ExactIdentifierCursor *exact_session_identifiers(void *, ExactIdentifierCursor *, void *, ExactIdentifierReceive);
 void exact_identifier_cursor_free(ExactIdentifierCursor *);
 void exact_snapshot_visit_shared_labels(const void *, void *, void (*)(void *, uint32_t, const uint8_t *, size_t));
+const uint8_t *exact_snapshot_backdrop_colour(const void *, uint32_t, size_t *);
+const uint8_t *exact_snapshot_platform_paint(const void *, uint32_t, bool, size_t *);
+const uint8_t *exact_snapshot_detail_platform_paint(const void *, uint32_t, bool, size_t *);
+void exact_apple_mix_gradient(void *, const char *);
+void exact_revision_platform_paint(const void *, void *, void (*)(void *, uint32_t));
 const uint8_t *exact_snapshot_side_text(const void *, uint32_t, uint64_t, size_t *);
 
 typedef struct {

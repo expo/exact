@@ -52,8 +52,30 @@ fn build_at(
     transport: bool,
     unused: bool,
     resident: Option<(&str, &Path, &prebuilt::Recipe)>,
+    action: BuildAction<'_>,
+    selected_canvas: Option<&canvas::CanvasProduct>,
+) -> Result<Option<Product>> {
+    build_with_products(
+        options,
+        (app, source),
+        transport,
+        unused,
+        resident,
+        action,
+        selected_canvas,
+        &[],
+    )
+}
+
+fn build_with_products(
+    options: Options,
+    (app, source): (&str, &Path),
+    transport: bool,
+    unused: bool,
+    resident: Option<(&str, &Path, &prebuilt::Recipe)>,
     mut action: BuildAction<'_>,
     selected_canvas: Option<&canvas::CanvasProduct>,
+    supplied: &[String],
 ) -> Result<Option<Product>> {
     let compile_only = matches!(action, BuildAction::Compile);
     let mut own = core_product::Selected::for_build(&action, options.development);
@@ -83,10 +105,27 @@ fn build_at(
                     "host.ios.extensions needs a standalone iOS build with an explicit app.id.",
                 )
             })?;
-        extensions::check(app_dir, &manifest, id, options.simulator)?
+        extensions::check(app_dir, &manifest, id, options.simulator, Some(supplied))?
+    } else if !supplied.is_empty() {
+        return Err(Failure::check(
+            "Declare host.ios.extensions or remove --extension-product.",
+        ));
     } else {
         Vec::new()
     };
+    match &action {
+        BuildAction::LinkPath { out: Some(out), .. }
+        | BuildAction::LinkPathWithDsym { out, .. }
+        | BuildAction::SignPath { out, .. } => extensions::check_output(out, &products)?,
+        _ => {}
+    }
+    if let BuildAction::LinkPathWithDsym { out, .. }
+    | BuildAction::SignPath {
+        out, dsym: true, ..
+    } = &action
+    {
+        let _ = fs::remove_dir_all(out.join("App.app.dSYM"));
+    }
     own.select_companions(&action, &manifest)?;
     if own.watch.is_some() {
         watch::require_target(options.simulator)?;
@@ -154,11 +193,17 @@ fn build_at(
         || app_code_present && app_code::sends(&manifest.json);
     let app_upload = live || app_http && app_upload(app_bytecode.as_deref());
     let app_download = live || app_http && app_download(app_bytecode.as_deref());
-    let app_services = if app_code_present {
+    let mut app_services = if app_code_present {
         exact_library_build::services_need(app_dir, &manifest.json)
     } else {
         Default::default()
     };
+    if app_code_present && exact_library_build::opens_sockets(&manifest.json) {
+        app_services.sockets = true;
+    }
+    if app_code_present && app_code::has_compiled_press(app_dir, &manifest) {
+        app_services.background = true;
+    }
     own.config.app_code = app_code;
     own.config.app_services = app_services;
     own.config.app_direct = app_direct;
@@ -173,6 +218,10 @@ fn build_at(
         ibex_carrier,
         options.development.then_some(app_dir),
     );
+    // A stock catalogue has no delivery entry point. Select the same session with inspection.
+    if !dedicated && contract::delivery_file(app_dir).is_file() {
+        session_archive.get_or_insert_default().delivery_check = true;
+    }
     if let Some(archive) = &mut session_archive {
         archive.activities &= declares_activities;
         archive.app_services = app_services;
@@ -183,6 +232,7 @@ fn build_at(
         archive.app_secrets = own.config.app_secrets;
     }
     let inputs = BuildInputs {
+        products,
         options,
         app,
         source,
@@ -209,14 +259,15 @@ fn build_at(
         session_archive,
     };
     match action {
-        BuildAction::SignPath { out, prepare } => {
-            actor::signed_product(inputs, out, prepare, products).map(Some)
+        BuildAction::SignPath { out, dsym, prepare } => {
+            actor::signed_product(inputs, out, dsym, prepare).map(Some)
         }
         _ => product_build::link(inputs, action),
     }
 }
 
 struct BuildInputs<'a> {
+    products: Vec<extensions::Compiled>,
     options: Options,
     app: &'a str,
     source: &'a Path,

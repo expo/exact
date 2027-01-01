@@ -941,7 +941,7 @@ fn scene_record_follows_the_session_that_opens_the_plan() {
     let notes = include_str!("../../tests/origin/default-order/app.contract");
     let marked = notes.replace("state opened = \"\"", "state opened = \"\" restore");
     assert_ne!(marked, notes);
-    check(BuildAction::Link, &marked, None, false, false);
+    check(BuildAction::Link, &marked, None, true, false);
 }
 
 #[test]
@@ -1026,5 +1026,38 @@ fn concentric_list_keeps_its_worker() {
         assert!(!linked
             .names
             .contains("apple/display-corner/WindowCorners.swift"));
+    }
+}
+
+#[test]
+fn the_uniform_renderer_refuses_a_caption_stroke_at_check_and_build() {
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    let caption =
+        "component App:\n  view:\n    text \"Outline\" -webkit-text-stroke=\"2px black\"\n";
+    fs::write(&source, caption).unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"name":"Caption", "renderer":"uniform",
+            "app":{"id":"dev.exact.caption","name":"Caption"}}"#,
+    )
+    .unwrap();
+    let plan = contract::compile(caption).unwrap();
+    let errors =
+        crate::admit::check_ios_product(&plan, app.path(), false, false, true, true).unwrap_err();
+    assert!(errors
+        .iter()
+        .any(|r| r.key.as_deref() == Some("style.text_stroke")));
+    let build = BuildAction::LinkOwn(Own::Core);
+    let linked = Linked::select(build, Options::release(false), &source, None);
+    let resident = resident::Resident::preflight("caption", app.path());
+    for (path, error) in [("standalone", linked.err()), ("resident", resident.err())] {
+        let Some(error) = error else {
+            panic!("{path} admitted the stroke")
+        };
+        assert!(
+            error.to_string().contains("-webkit-text-stroke"),
+            "{path}: {error}"
+        );
     }
 }

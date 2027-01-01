@@ -1,0 +1,18 @@
+[package]
+name = "exact-kept"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+autotests = false
+
+[lib]
+test = true
+bench = false
+
+[[test]]
+name = "network"
+path = "tests/network.rs"
+[[test]]
+name = "web"
+path = "tests/web.rs"

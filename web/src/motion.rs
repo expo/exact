@@ -46,7 +46,9 @@ pub(crate) fn check(
         }
     };
     // Check choices on a separate plan so probing them selects no page helpers.
-    let plan = &Plan::new(raw);
+    let mut plan = Plan::new(raw);
+    plan.facts.route_options.embedded = census.embed.is_some();
+    let plan = &plan;
     let frames = exact_plan_kernel_helpers::bridge::keyframes(plan);
 
     for (site, node) in plan.nodes.iter().enumerate() {
@@ -78,7 +80,7 @@ pub(crate) fn check(
                     let exit = &style.rare.exit_animation;
                     choices.insert(value.text().to_owned(), crate::keyframes::effect(exit));
                     if let Some(closing) = &mut closing {
-                        closing.add(value.text(), exit);
+                        closing.add(plan, value.text(), exit);
                     }
                 }
                 if style_id == StyleId::LayoutTransition {
@@ -189,6 +191,8 @@ pub(crate) struct Motion {
     reorder: bool,
     tap_position: bool,
     pinch: bool,
+    /// More than one element has a gesture, so one can be inside another.
+    nested: bool,
     photo_geometry: bool,
     photo_release: bool,
     percent_knee: bool,
@@ -448,6 +452,7 @@ impl Motion {
         let mut motion = std::mem::take(&mut census.motion);
         for node in plan.nodes.iter().filter(|n| regions::emitted_node(plan, n)) {
             let gesture = has_gesture(plan, &node);
+            motion.nested |= gesture && motion.surface;
             motion.surface |= gesture;
             motion.wasm |= gesture
                 || bindings(plan, &node)
@@ -557,6 +562,7 @@ impl Motion {
                 ),
                 ("tap", motion.tap_position),
                 ("pinch", motion.pinch),
+                ("nested", motion.pinch || motion.nested),
                 // Inside a choice of `tiles`.
                 ("exits", motion.leaves_copies()),
                 ("tiles", tiles),
@@ -666,7 +672,7 @@ impl Closing {
         })
     }
 
-    fn add(&mut self, text: &str, exit: &Animations) {
+    fn add(&mut self, plan: &Plan, text: &str, exit: &Animations) {
         let css = exit.css();
         let at = self.exits.iter().position(|e| e.css == css);
         let at = at.unwrap_or_else(|| {
@@ -682,7 +688,7 @@ impl Closing {
             }
             self.exits.push(ClosingExit {
                 css,
-                held: held.css(),
+                held: crate::keyframes::shorthand(plan, &held),
                 seconds,
             });
             self.exits.len() - 1
@@ -879,9 +885,11 @@ pub(crate) const DYNAMIC_STYLE_HELPER_JS: &str = "function $mcss(p,v,u){if(v==nu
 /// The gesture module and the engine it fetches as it starts.
 pub(crate) fn addresses(plan: &Plan) -> Option<(String, String)> {
     let motion = &plan.facts.motion;
+    let root = crate::embed_build::root(plan);
+    let address = |file| format!("{root}{file}");
     motion
         .wasm
-        .then(|| (format!("/{}", motion.module), format!("/{}", motion.engine)))
+        .then(|| (address(&motion.module), address(&motion.engine)))
 }
 
 /// Load the program engine only for documents that run a gesture program.
@@ -908,7 +916,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     // Keep the session script off the import stack, as for the module host.
     format!("let $motion,$motionClosed=false;function retireMotion(){{$motionClosed=true;$motion?.close();$motion=null;r.removeEventListener('exact-retire',retireMotion);removeEventListener('pagehide',motionHide);}}function motionHide(e){{if(!e.persisted)retireMotion();}}\
     r.addEventListener('exact-retire',retireMotion);addEventListener('pagehide',motionHide);\
-    Promise.resolve().then(()=>import('/{}')).then(m=>m.mountMotion(r{own})).then(h=>{{if($motionClosed||hidden||!r.isConnected)h.close();else $motion=h;}}).catch(e=>{{if(!$motionClosed)console.error('Exact motion startup failed',e);}});", plan.facts.motion.module)
+    Promise.resolve().then(()=>import('{}{}')).then(m=>m.mountMotion(r{own})).then(h=>{{if($motionClosed||hidden||!r.isConnected)h.close();else $motion=h;}}).catch(e=>{{if(!$motionClosed)console.error('Exact motion startup failed',e);}});", crate::embed_build::root(plan), plan.facts.motion.module)
 }
 
 pub(crate) fn dynamic_style(

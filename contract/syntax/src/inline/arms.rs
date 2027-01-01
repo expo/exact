@@ -6,19 +6,31 @@ use super::*;
 #[derive(Clone, Copy)]
 pub(super) enum Expansion {
     Full,
-    /// [`Self::Full`] with one body of each component it retains ([`Expanded::unexpanded`]).
-    Checked,
+    /// What the checks read: [`Self::Full`] with one body of each component it retains
+    /// ([`Expanded::unexpanded`]) and one expansion of a repeated fill ([`Expanded::repeats`]).
+    Checked {
+        bodies: bool,
+        repeats: bool,
+    },
     Typed,
     /// Without an arm that a call's argument excludes. Unless `owning`, a taken arm can also
     /// replace its condition ([`Ctx::folds`]).
     Pruned {
         owning: bool,
+        repeats: bool,
     },
 }
 
 impl Expansion {
     pub(super) fn owning(self) -> bool {
-        !matches!(self, Self::Pruned { owning: false })
+        !matches!(self, Self::Pruned { owning: false, .. })
+    }
+
+    pub(super) fn repeats(self) -> bool {
+        matches!(
+            self,
+            Self::Checked { repeats: true, .. } | Self::Pruned { repeats: true, .. }
+        )
     }
 
     pub(super) fn prunes(self) -> bool {
@@ -187,9 +199,9 @@ fn open_when<'a>(
         }
         ctx.folded_arms |= !prunes;
     }
-    let prev_route = routes::route_arm_match(written).map(|(route, entry)| {
+    let prev_route = routes::route_arm_match(written).map(|(routes, entry)| {
         ctx.route_entry.replace(RouteVisit {
-            route,
+            routes,
             entry,
             parent_instance: ctx.instance,
             depth: ctx.gates.len() + 1 + usize::from(routes::asks_guards(then)),
@@ -261,8 +273,8 @@ fn push_when(
     out.push(Node::When {
         tag,
         cond,
-        then,
-        otherwise,
+        then: then.into(),
+        otherwise: otherwise.into(),
         span,
     });
 }

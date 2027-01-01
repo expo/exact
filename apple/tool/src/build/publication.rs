@@ -158,11 +158,22 @@ impl<'a> Output<'a> {
     pub(super) fn claim(path: &'a Path) -> Result<Self> {
         fs::create_dir_all(path)?;
         let lock = fs::File::open(path)?;
-        lock.try_lock().map_err(|e| {
-            format!("resident output {} is unavailable: {e}; wait for its owning session or use another output directory", path.display())
+        lock.try_lock().map_err(|e| match e {
+            fs::TryLockError::WouldBlock => format!("another build or development session of this app{} holds {}. Wait until it ends, or stop it, and run this again", holder(path).unwrap_or_default(), path.display()),
+            fs::TryLockError::Error(e) => format!("cannot lock {}: {e}", path.display()),
         })?;
         Ok(Self { path, lock })
     }
+}
+
+/// The other process that keeps `folder` open, as ` (process 42)`. A shell whose directory it is
+/// does not count.
+fn holder(folder: &Path) -> Option<String> {
+    let mut lsof = std::process::Command::new("/usr/sbin/lsof");
+    let own = format!("^{}", std::process::id());
+    lsof.args(["-ta", "-d", "^cwd", "-p", &own]).arg(folder);
+    let found = String::from_utf8(lsof.output().ok()?.stdout).ok()?;
+    Some(format!(" (process {})", found.lines().next()?))
 }
 
 impl std::ops::Deref for Publication {
@@ -457,7 +468,7 @@ pub(super) fn declared_extensions(
     app: &Entitlements,
     manifest: &contract::Manifest,
     share_reads_secrets: bool,
-    compiled: Vec<super::extensions::Compiled>,
+    compiled: &[super::extensions::Compiled],
     sdk: exact_apple_stamp::SdkTarget,
 ) -> crate::sign::Extensions {
     use crate::sign::Extension;
@@ -489,9 +500,9 @@ pub(super) fn declared_extensions(
     for product in compiled {
         let entitlements = app.compiled_extension(manifest, &product.id, sdk);
         extensions.insert(
-            product.path,
+            product.path.clone(),
             Extension {
-                executable: product.executable,
+                executable: product.executable.clone(),
                 entitlements,
             },
         );
@@ -504,23 +515,13 @@ pub(super) fn signing_inputs(
     app: &Entitlements,
     manifest: &contract::Manifest,
     share_reads_secrets: bool,
+    staged: &extensions::Staged,
 ) -> Result<BTreeMap<PathBuf, Entitlements>> {
     let mut inputs = BTreeMap::new();
-    for name in extensions::paths(manifest, false) {
-        let file = Path::new(name)
-            .file_name()
-            .ok_or("Missing extension name")?;
-        let path = Path::new("PlugIns").join(file);
-        let info = ::plist::Value::from_file(bundle.join(&path).join("Info.plist"))
-            .map_err(|error| format!("{}: {error}", path.display()))?;
-        let id = info
-            .as_dictionary()
-            .and_then(|dict| dict.get("CFBundleIdentifier"))
-            .and_then(::plist::Value::as_string)
-            .ok_or_else(|| format!("Set CFBundleIdentifier in {name}/Info.plist."))?;
+    for (path, product) in staged {
         inputs.insert(
-            path,
-            app.compiled_extension(manifest, id, exact_apple_stamp::SdkTarget::Device),
+            path.clone(),
+            app.compiled_extension(manifest, &product.id, exact_apple_stamp::SdkTarget::Device),
         );
     }
     for (path, name, derive) in extensions(bundle) {
@@ -679,6 +680,7 @@ pub(super) fn record_product(
     executable: PathBuf,
     identifier: String,
     device: Option<DeviceSigning<'_>>,
+    staged: &extensions::Staged,
 ) -> Result<Product> {
     let record = bundle.with_file_name("product.json");
     let mut product = measure_product(out, bundle, executable, identifier)?;
@@ -695,6 +697,9 @@ pub(super) fn record_product(
         product.bundle_bytes);
     let mut receipt = serde_json::to_value(&product).unwrap();
     receipt["signed"] = device.is_none().into();
+    if !staged.is_empty() {
+        receipt["extension_products"] = serde_json::to_value(staged)?;
+    }
     if let Some((entitlements, manifest, share_reads_secrets)) = device {
         let nested_code =
             exact_apple_stamp::stamp::nested_code(&product.bundle).map_err(|e| e.message)?;
@@ -704,6 +709,7 @@ pub(super) fn record_product(
             &entitlements,
             manifest,
             share_reads_secrets,
+            staged,
         )?;
         receipt["signing_inputs"] = serde_json::to_value(exact_apple_stamp::stamp::SigningInputs {
             extensions,
@@ -859,6 +865,7 @@ pub(super) fn finalize_bundle(
     identifier: String,
     plist: &str,
     signing: Signing<'_>,
+    staged: &extensions::Staged,
     exported_hooks: &[String],
     app_code: Option<&app_code::Build<'_>>,
 ) -> Result<Product> {
@@ -891,7 +898,7 @@ pub(super) fn finalize_bundle(
             None
         }
     };
-    record_product(out, bundle, executable, identifier, device)
+    record_product(out, bundle, executable, identifier, device, staged)
 }
 
 /// Confirm every exported provider C hook remains dynamically exported in the stripped

@@ -48,7 +48,7 @@ impl Offered {
             };
             let widget = native::spoken(&native.widget).downgrade();
             let button = |(target, name)| {
-                let button = widgets.get(&target)?.widget.downcast_ref::<Button>()?;
+                let button = native::button(&widgets.get(&target)?.widget)?;
                 Some((button.downgrade(), name))
             };
             let buttons: Vec<Named> = buttons.into_iter().filter_map(&button).collect();

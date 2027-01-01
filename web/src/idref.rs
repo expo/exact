@@ -2,8 +2,9 @@
 use super::super::property_owner;
 use super::{binding, literal, Printer};
 use crate::{expr::Scope, plan::Plan, resource::quote};
+use exact_core_engine::SsrInstanceStep;
 use exact_kernel_style::PropId;
-use exact_plan::{ArmsId, Code, NodesId, Opcode, RegionKind, Value};
+use exact_plan::{bytecode::Instruction, ArmsId, Code, NodesId, Opcode, RegionKind, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "field_ids.rs"]
@@ -59,17 +60,63 @@ pub(crate) fn reserved_alert_id(plan: &Plan, ids: &Scope, arm: Option<ArmsId>, c
     reserved
 }
 
-type MountedView = (
-    exact_core_engine::SsrViewId,
-    Vec<exact_core_engine::SsrInstanceStep>,
-);
+type MountedView = (exact_core_engine::SsrViewId, Vec<SsrInstanceStep>);
 
 #[derive(Default)]
 pub(crate) struct MountedIds {
     pub(super) references: Vec<(String, NodesId, PropId)>,
     pub(super) names: BTreeMap<String, (usize, NodesId, PropId)>,
     pub(super) first_alert: BTreeMap<usize, exact_core_engine::SsrViewId>,
-    pub(super) by_site: std::cell::OnceCell<std::collections::BTreeMap<usize, Vec<MountedView>>>,
+    pub(crate) views: MountedViews,
+}
+
+#[derive(Default)]
+pub(crate) struct MountedViews(std::cell::OnceCell<BTreeMap<usize, Vec<MountedView>>>);
+
+impl MountedViews {
+    /// The views of `target` in the rows of `path`. A branch in a row can hold the target alone.
+    pub(crate) fn around(
+        &self,
+        runner: &exact_core_engine::DevStyleSnapshot,
+        path: &[SsrInstanceStep],
+        target: usize,
+    ) -> Vec<exact_core_engine::SsrViewId> {
+        let by_site = self.0.get_or_init(|| {
+            let mut index = BTreeMap::<_, Vec<_>>::new();
+            for (view, site, path) in runner.view_sites_all() {
+                index.entry(site.0 as usize).or_default().push((view, path));
+            }
+            index
+        });
+        let views = by_site.get(&target).into_iter().flatten();
+        views
+            .filter_map(|(view, scope)| {
+                let is_row = |step: &_| matches!(step, SsrInstanceStep::Row { .. });
+                let rows = scope.iter().rposition(is_row).map_or(0, |last| last + 1);
+                path.starts_with(&scope[..rows]).then_some(*view)
+            })
+            .collect()
+    }
+
+    /// The published id of the one of `targets`, elements of a drawing, in the row of `from`.
+    pub(crate) fn row_copy(
+        &self,
+        plan: &Plan,
+        runner: &exact_core_engine::DevStyleSnapshot,
+        from: exact_core_engine::SsrViewId,
+        targets: &[usize],
+        name: &str,
+    ) -> Option<String> {
+        if targets.iter().any(|&target| plain_part(plan, target)) {
+            return None;
+        }
+        let (_, path) = runner.view_site_path(from)?;
+        let views = |&target: &usize| self.around(runner, &path, target);
+        match targets.iter().flat_map(views).collect::<Vec<_>>()[..] {
+            [view] => Some(format!("{name}@{view:?}")),
+            _ => None,
+        }
+    }
 }
 
 impl MountedIds {
@@ -97,7 +144,9 @@ impl MountedIds {
     // A shared declaration can print once per call. Generated alert IDs
     // have no declaration in the plan, even on a page without shared calls.
     pub(super) fn declare(&mut self, plan: &Plan, name: String, site: NodesId, id: PropId) {
-        if !plan.facts.mounted_refs
+        // An empty id names no target, even when many calls use the same default.
+        if !name.is_empty()
+            && !plan.facts.mounted_refs
             && (!plan.component_defs.is_empty() || name.starts_with(ALERT_PREFIX))
         {
             self.names.entry(name).or_insert((0, site, id)).0 += 1;
@@ -139,6 +188,11 @@ pub(crate) fn linked_part(plan: &Plan, site: usize) -> bool {
     })
 }
 
+/// Whether the opening document gives a linked part its authored id.
+pub(crate) fn plain_part(plan: &Plan, site: usize) -> bool {
+    linked_part(plan, site) && !crate::svg_refs::one_of_several(plan, site)
+}
+
 // Each call replaces 28 bytes. The shared encoder and stack cost about five calls.
 pub(crate) fn shared_suffix(plan: &Plan) -> bool {
     declarations(plan).row_ids >= 5
@@ -154,17 +208,29 @@ pub(crate) fn instance_id(plan: &Plan, from: usize, site: usize, name: &str) -> 
             name.to_owned()
         });
     }
+    let (prefix, key) = row_id(plan, from, site, name);
+    format!("{}+{key}", quote(&prefix))
+}
+
+/// The id of `site` in the row of `from`: its text, and JavaScript for the key after it.
+pub(crate) fn row_id(plan: &Plan, from: usize, site: usize, name: &str) -> (String, String) {
+    let arm = plan.node(NodesId(site as u32)).arm;
     let keys = if arm == plan.node(NodesId(from as u32)).arm {
         "$ids".to_owned()
     } else {
         format!("$ids.slice(0,{})", plan.repeat_regions(arm).count())
     };
-    let prefix = quote(&format!("{name}@{site}:"));
-    if shared_suffix(plan) {
-        format!("{prefix}+$rowId({keys})")
+    let mut key = if shared_suffix(plan) {
+        format!("$rowId({keys})")
     } else {
-        format!("{prefix}+encodeURIComponent(JSON.stringify({keys}))")
+        format!("encodeURIComponent(JSON.stringify({keys}))")
+    };
+    // A browser decodes `%` in the fragment of a URL but not in an id.
+    if crate::svg_refs::referred(plan, site) {
+        key.push_str(".replaceAll('%',':')");
     }
+    let site = crate::svg_refs::leader(plan, site);
+    (format!("{name}@{site}:"), key)
 }
 fn route_owner(plan: &crate::plan::Plan, site: usize) -> Option<usize> {
     crate::mode::ancestry(plan, Some(NodesId(site as u32)))
@@ -175,51 +241,99 @@ fn id_scope(plan: &crate::plan::Plan, site: usize) -> crate::expr::Scope {
     let n = plan.node(exact_plan::NodesId(site as u32));
     Scope::at_arm(plan, n.arm)
 }
-// An injective template of the list key names one possible row. Other data
-// expressions cannot prove a unique target and retain the named refusal.
-fn keyed_template(plan: &Plan, site: usize, id: PropId) -> Option<(String, String)> {
-    let binding = binding(plan, site, id)?;
-    let context = arms(plan, site);
-    let region = plan.region(plan.arm(*context.last()?).region);
-    if region.kind != exact_plan::RegionKind::Each {
-        return None;
-    }
-    let scope = id_scope(plan, site);
-    let value = crate::expr::lower(plan, binding.expr, &scope).ok()?;
-    let key = crate::expr::lower(plan, region.key, &scope).ok()?;
-    let literals: Vec<_> = exact_plan::bytecode::instructions(plan.code(binding.expr))
-        .filter_map(|i| i.ok())
-        .filter(|i| i.op == exact_plan::Opcode::Str)
-        .map(|i| plan.str(exact_plan::StrId(i.args[0] as u32)).to_string())
-        .chain(std::iter::once(String::new()))
-        .collect();
-    for key_value in [&key, &format!("String({key})")] {
-        for prefix in &literals {
-            for suffix in &literals {
-                let mut expected = key_value.to_string();
-                if !prefix.is_empty() {
-                    expected = format!("({}+{expected})", crate::resource::quote(prefix));
-                }
-                if !suffix.is_empty() {
-                    expected = format!("({expected}+{})", crate::resource::quote(suffix));
-                }
-                if value == expected {
-                    return Some((prefix.clone(), suffix.clone()));
-                }
+
+type Template = (String, String);
+
+// A key can be a whole expression, including a choice. Count jumps in
+// instructions from their source so a prefix or an alias cannot move a target.
+fn id_ops(plan: &Plan, arm: ArmsId, code: Code, limit: usize) -> Option<Vec<Instruction>> {
+    let frame = |code| {
+        let ops = exact_plan::bytecode::instructions_of(plan.code_at(code));
+        (ops, BTreeMap::<usize, Vec<usize>>::new(), 0)
+    };
+    let mut stack = vec![frame(code)];
+    let mut out = Vec::<Instruction>::new();
+    while let Some((ops, jumps, callback_end)) = stack.last_mut() {
+        let mut op = ops.next()?.ok()?;
+        if let Some(sources) = jumps.remove(&op.pc) {
+            for source in sources {
+                out[source].args[0] = (out.len() - source) as u64;
             }
         }
+        if op.op == Opcode::Return {
+            if !jumps.is_empty() || ops.next().is_some() {
+                return None;
+            }
+            stack.pop();
+            continue;
+        }
+        // A callback and an outer row each have their own item at depth zero.
+        if op.op == Opcode::LoadDerive && op.pc >= *callback_end {
+            let alias = plan.derives.get(op.args[0] as usize)?;
+            if alias.owner == Some(arm) {
+                if stack.len() > plan.derives.len() {
+                    return None;
+                }
+                stack.push(frame(alias.body));
+                continue;
+            }
+        }
+        if out.len() == limit {
+            return None;
+        }
+        if crate::expr::fns::target(op.op) {
+            let target = op.args[0] as usize;
+            jumps.entry(target).or_default().push(out.len());
+            if matches!(op.op, Opcode::Map | Opcode::Filter) {
+                *callback_end = (*callback_end).max(target);
+            }
+        }
+        op.pc = 0;
+        out.push(op);
     }
-    None
-}
-enum RowIds {
-    Keyed(String, String),
-    Choices(BTreeSet<String>),
+    Some(out)
 }
 
-fn row_ids(plan: &Plan, site: usize) -> RowIds {
-    if let Some((prefix, suffix)) = keyed_template(plan, site, PropId::Id) {
-        return RowIds::Keyed(prefix, suffix);
+fn keyed_template(plan: &Plan, site: usize, code: Code) -> Option<Template> {
+    use exact_plan::{Stdlib, StrId};
+    let arm = plan.node(NodesId(site as u32)).arm?;
+    let row = plan.region(plan.arm(arm).region);
+    if row.kind != RegionKind::Each {
+        return None;
     }
+    // The key precedes the row's aliases. A template adds at most two
+    // literal concatenations and a conversion to text. Stop there even
+    // when each alias reads the previous one twice.
+    let key = id_ops(plan, arm, row.key, row.key.len as usize)?;
+    let value = id_ops(plan, arm, code, key.len() + 5)?;
+    let matches_key = |ops: &[Instruction]| {
+        ops == key
+            || ops.split_last().is_some_and(|(call, inner)| {
+                call.op == Opcode::Call && call.args[0] == Stdlib::ToString as u64 && inner == key
+            })
+    };
+    let prefix = |ops: &[Instruction]| match ops {
+        _ if matches_key(ops) => Some(String::new()),
+        [text, inner @ .., end]
+            if text.op == Opcode::Str && end.op == Opcode::Concat && matches_key(inner) =>
+        {
+            Some(plan.str(StrId(text.args[0] as u32)).to_owned())
+        }
+        _ => None,
+    };
+    if let Some(start) = prefix(&value) {
+        return Some((start, String::new()));
+    }
+    match value.as_slice() {
+        [inner @ .., text, end] if text.op == Opcode::Str && end.op == Opcode::Concat => Some((
+            prefix(inner)?,
+            plan.str(StrId(text.args[0] as u32)).to_owned(),
+        )),
+        _ => None,
+    }
+}
+
+fn row_choices(plan: &Plan, site: usize) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
     if let Some(binding) = binding(plan, site, PropId::Id) {
         let result = crate::expr::finite(plan, binding.expr, &id_scope(plan, site), &mut |v| {
@@ -230,24 +344,28 @@ fn row_ids(plan: &Plan, site: usize) -> RowIds {
             names.clear();
         }
     }
-    RowIds::Choices(names)
+    names
+}
+
+fn matches_edges(name: &str, prefix: &str, suffix: &str) -> bool {
+    name.strip_prefix(prefix)
+        .is_some_and(|rest| rest.ends_with(suffix))
 }
 
 fn possible_id(plan: &Plan, site: usize, name: &str) -> bool {
     if literal(plan, site, PropId::Id).as_deref() == Some(name) {
         return true;
     }
-    // Other references can ask about the same computed ID under different names.
-    let mut rows = declarations(plan).rows.borrow_mut();
-    // A cached derive prints a read where an inline derive printed its body.
-    let key = (site, plan.facts.derive_cache.get());
-    match rows.entry(key).or_insert_with(|| row_ids(plan, site)) {
-        RowIds::Keyed(prefix, suffix) => name
-            .strip_prefix(prefix.as_str())
-            .and_then(|s| s.strip_suffix(suffix.as_str()))
-            .is_some(),
-        RowIds::Choices(names) => names.contains(name),
+    let ids = declarations(plan);
+    if let Some((prefix, suffix)) = ids.template(site) {
+        return matches_edges(name, prefix, suffix);
     }
+    let key = (site, plan.facts.derive_cache.get());
+    ids.choices
+        .borrow_mut()
+        .entry(key)
+        .or_insert_with(|| row_choices(plan, site))
+        .contains(name)
 }
 
 fn existing_target(
@@ -260,7 +378,13 @@ fn existing_target(
     let mut cache = ids.candidates.borrow_mut();
     let candidates = cache.entry(name.to_owned()).or_insert_with(|| {
         let mut sites = ids.constants.get(name).cloned().unwrap_or_default();
-        sites.extend(&ids.dynamic);
+        // A row key used as its own ID looks unconstrained after lowering.
+        // Check the template's literal ends while we still have them.
+        sites.extend(
+            ids.open
+                .iter()
+                .filter_map(|(site, text)| text.could_be(name).then_some(*site)),
+        );
         sites.sort_unstable();
         sites.dedup();
         sites.retain(|&site| possible_id(plan, site, name));
@@ -273,7 +397,7 @@ fn existing_target(
         .filter(|&i| {
             let target = arms(plan, i);
             (target.is_empty()
-                || keyed_template(plan, i, PropId::Id).is_some()
+                || ids.template(i).is_some()
                 || (from.is_some() && context.starts_with(&target)))
                 && from.is_none_or(|source| {
                     route_owner(plan, i).is_none()
@@ -316,7 +440,7 @@ impl IdText {
     fn could_be(&self, name: &str) -> bool {
         match self {
             Self::Constant(value) => value == name,
-            Self::Edges { prefix, suffix } => name.starts_with(prefix) && name.ends_with(suffix),
+            Self::Edges { prefix, suffix } => matches_edges(name, prefix, suffix),
         }
     }
 
@@ -347,7 +471,7 @@ fn mount_prefix(name: &str) -> bool {
 
 // The IDs of an unconditional fixed row. A light DOM mount keeps them apart
 // from a label only if every one takes the mount prefix.
-fn fixed_row(plan: &Plan, site: usize) -> Option<BTreeSet<String>> {
+fn fixed_row(plan: &Plan, site: usize, template: &Template) -> Option<BTreeSet<String>> {
     let row = plan.region(plan.arm(plan.node(NodesId(site as u32)).arm?).region);
     if row.arm.is_some()
         || row.kind != RegionKind::Each
@@ -355,7 +479,7 @@ fn fixed_row(plan: &Plan, site: usize) -> Option<BTreeSet<String>> {
     {
         return None;
     }
-    let (prefix, suffix) = keyed_template(plan, site, PropId::Id)?;
+    let (prefix, suffix) = template;
     let Some(Value::List(keys)) = crate::expr::constant(plan, row.subject, &Scope::default())
     else {
         return None;
@@ -370,11 +494,16 @@ fn fixed_row(plan: &Plan, site: usize) -> Option<BTreeSet<String>> {
     ids.collect()
 }
 
+struct KeyedId {
+    template: Template,
+    fixed: std::cell::OnceCell<Option<BTreeSet<String>>>,
+}
+
 #[derive(Default)]
 pub(crate) struct Declarations {
-    rows: std::cell::RefCell<BTreeMap<(usize, bool), RowIds>>,
+    choices: std::cell::RefCell<BTreeMap<(usize, bool), BTreeSet<String>>>,
     candidates: std::cell::RefCell<BTreeMap<String, Vec<usize>>>,
-    fixed_rows: std::cell::RefCell<BTreeMap<usize, Option<BTreeSet<String>>>>,
+    keyed: BTreeMap<usize, KeyedId>,
     dynamic: Vec<usize>,
     row_ids: usize,
     constants: BTreeMap<String, Vec<usize>>,
@@ -386,6 +515,22 @@ pub(crate) struct Declarations {
 type CallIds = BTreeMap<String, usize>;
 
 impl Declarations {
+    fn template(&self, site: usize) -> Option<&Template> {
+        Some(&self.keyed.get(&site)?.template)
+    }
+
+    fn row_target(&self, plan: &Plan, site: usize, template: &Template) -> Result<usize, String> {
+        let arm = plan.node(NodesId(site as u32)).arm;
+        let mut targets = self.keyed.iter().filter_map(|(&target, row)| {
+            (&row.template == template && plan.node(NodesId(target as u32)).arm == arm)
+                .then_some(target)
+        });
+        match (targets.next(), targets.next()) {
+            (Some(target), None) => Ok(target),
+            _ => Err(nonconstant()),
+        }
+    }
+
     // Only the same expression in the same body reads the same arguments on
     // every call. Leave the declaration open for all other lookups.
     fn label_ids(&self, plan: &Plan, site: usize, id: PropId) -> Option<(usize, &CallIds)> {
@@ -462,10 +607,10 @@ impl Declarations {
                     return Err(duplicate(plan, name, &[target, *other]));
                 }
                 None if text.could_be(name) || text.could_be_prefixed(name) => {
-                    let mut rows = self.fixed_rows.borrow_mut();
-                    let ids = rows
-                        .entry(*other)
-                        .or_insert_with(|| fixed_row(&plan.unselected(), *other));
+                    let row = self.keyed.get(other).ok_or_else(|| ambiguous(name))?;
+                    let ids = row
+                        .fixed
+                        .get_or_init(|| fixed_row(&plan.unselected(), *other, &row.template));
                     let Some(ids) = ids else {
                         return Err(ambiguous(name));
                     };
@@ -509,7 +654,6 @@ fn declarations<'a>(plan: &'a Plan) -> &'a Declarations {
             let Some(id) = binding(plan, site, PropId::Id) else {
                 continue;
             };
-            // Computed IDs and row keys still need the current scope's proof.
             let repeated = repeated_site(plan, site);
             let literal = crate::plan::literal_string(plan, id.expr).is_some();
             if repeated && literal && plan.baked_site(&node) {
@@ -517,6 +661,15 @@ fn declarations<'a>(plan: &'a Plan) -> &'a Declarations {
             }
             if repeated || !literal {
                 declarations.dynamic.push(site);
+                if let Some(template) = keyed_template(plan, site, id.expr) {
+                    declarations.keyed.insert(
+                        site,
+                        KeyedId {
+                            template,
+                            fixed: Default::default(),
+                        },
+                    );
+                }
             }
             let scope = ids.clone().in_arms(&proof, node.arm);
             match crate::expr::id_text(&proof, id.expr, &scope) {
@@ -538,7 +691,7 @@ fn declarations<'a>(plan: &'a Plan) -> &'a Declarations {
 
 // Two unconditional walks of the router's tabs have the same unique names.
 // Check the actual IDs against every other declaration, including open templates.
-fn tab_panel_reference(plan: &Plan, site: usize) -> bool {
+fn tab_panel_reference(plan: &Plan, site: usize, template: &Template) -> bool {
     let tab_row = |site| match arms(plan, site).as_slice() {
         [arm] => crate::route_scroll::router_tabs(plan, plan.arm(*arm).region),
         _ => false,
@@ -546,14 +699,11 @@ fn tab_panel_reference(plan: &Plan, site: usize) -> bool {
     if !tab_row(site) || literal(plan, site, PropId::AccessibilityRole).as_deref() != Some("tab") {
         return false;
     }
-    let Some(template) = keyed_template(plan, site, PropId::AccessibilityControls) else {
-        return false;
-    };
     let ids = declarations(plan);
     let Some((target, _)) = ids.open.iter().find(|(target, _)| {
         tab_row(*target)
             && crate::output::is_tabpanel(plan, *target)
-            && keyed_template(plan, *target, PropId::Id).as_ref() == Some(&template)
+            && ids.template(*target) == Some(template)
     }) else {
         return false;
     };
@@ -1119,36 +1269,22 @@ pub(super) fn expression(
             }
             field::live(plan, target, retained()?)
         } else {
-            let reference = crate::expr::lower(plan, binding.expr, scope)?;
             match crate::expr::finite(plan, binding.expr, scope, &mut |v| resolve(v.text())) {
                 Ok((value, _)) => value,
                 Err(why) if why.starts_with("id reference ") || why.starts_with("property ") => {
                     return Err(why);
                 }
-                Err(_)
-                    if id == PropId::AccessibilityControls && tab_panel_reference(plan, site) =>
-                {
-                    retained()?
-                }
                 Err(_) => {
-                    let context = arms(plan, site);
-                    let targets: Vec<_> = declarations(plan)
-                        .dynamic
-                        .iter()
-                        .copied()
-                        .filter(|&target| {
-                            arms(plan, target) == context
-                                && keyed_template(plan, target, PropId::Id).is_some()
-                                && super::binding(plan, target, PropId::Id).is_some_and(|b| {
-                                    crate::expr::lower(plan, b.expr, scope).as_deref()
-                                        == Ok(reference.as_str())
-                                })
-                        })
-                        .collect();
-                    let &[target] = targets.as_slice() else {
-                        return Err(nonconstant());
-                    };
-                    field::live(plan, target, retained()?)
+                    let template =
+                        keyed_template(plan, site, binding.expr).ok_or_else(nonconstant)?;
+                    if id == PropId::AccessibilityControls
+                        && tab_panel_reference(plan, site, &template)
+                    {
+                        retained()?
+                    } else {
+                        let target = declarations(plan).row_target(plan, site, &template)?;
+                        field::live(plan, target, retained()?)
+                    }
                 }
             }
         }
@@ -1184,6 +1320,91 @@ fn computed_ids_keep_all_choices_or_none_for_each_derive_mode() {
         assert!(!possible_id(&plan, open, "partial"));
         assert!(possible_id(&plan, row, "row-0-label"));
         assert!(!possible_id(&plan, row, "row-0"));
-        assert_eq!(ids.rows.borrow().len(), if cached { 6 } else { 3 });
+        assert_eq!(ids.choices.borrow().len(), if cached { 4 } else { 2 });
+    }
+}
+
+#[test]
+fn row_key_templates_follow_the_owner_of_each_alias() {
+    let compiled = contract::compile(
+        r#"type Row = { n: string }
+component App:
+  view:
+    column:
+      for item in ["a", "b"] key=item:
+        let local = item
+        let copy = local
+        let label = "panel-" + copy
+        text item id=("panel-" + local)
+        text item id=label
+        for child in ["x","y"] key=child:
+          text child id=("parent-" + copy)
+      for i in range(2) key=i:
+        text "Row" id=`row-${i}-label`
+      for row in [Row(n="a"),Row(n="b")] key=row.n:
+        let field = row.n
+        let record = row
+        text "Name" id=`field-${field}`
+        text "Record" id=`record-${record.n}`
+        text "Other" id=`repeat-${field}-${field}`
+      for name in ["a", "b"] key=(name == "a" ? "a" : "b"):
+        let alias = name
+        text name id=("choice-" + (alias == "a" ? "a" : "b"))
+      for letter in ["a", "b"] key=letter.toLowerCase():
+        let alias = letter
+        text letter id=("lower-" + alias.toLowerCase())
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let ids = declarations(&plan);
+    let templates = ids
+        .dynamic
+        .iter()
+        .map(|&site| ids.template(site).map(|(p, s)| (p.as_str(), s.as_str())))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        templates,
+        [
+            Some(("panel-", "")),
+            Some(("panel-", "")),
+            None,
+            Some(("row-", "-label")),
+            Some(("field-", "")),
+            Some(("record-", "")),
+            None,
+            Some(("choice-", "")),
+            Some(("lower-", "")),
+        ]
+    );
+}
+
+#[test]
+fn a_row_reference_can_use_an_alias_but_still_needs_one_target() {
+    let manifest = r#"{"app":{"id":"dev.exact.rows","name":"Rows"}}"#;
+    let source = r#"component App:
+  state items = ["a", "b"]
+  action flip:
+    items = ["b", "a"]
+  view:
+    column:
+      for item in items key=item:
+        let local = item
+        button item aria-controls=("panel-" + local) press=flip
+        text item id=("panel-" + item)
+"#;
+    for development in [false, true] {
+        let (_, result) = crate::tests::build_app(manifest, source, development);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let duplicate = format!("{source}        text item id=(\"panel-\" + local)\n");
+        let (_, result) = crate::tests::build_app(manifest, &duplicate, development);
+        assert!(
+            result
+                .findings
+                .iter()
+                .any(|d| d.message.contains("id reference")),
+            "{:?}",
+            result.findings
+        );
     }
 }

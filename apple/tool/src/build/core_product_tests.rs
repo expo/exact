@@ -5,7 +5,9 @@ mod admission;
 #[path = "core_product_button_tests.rs"]
 mod buttons;
 #[path = "core_product_recipe_tests.rs"]
-mod recipes;
+pub(super) mod recipes;
+#[path = "visible_visits_tests.rs"]
+mod visible_visits;
 use recipes::{recipe, recipe_with_options};
 
 impl Selected {
@@ -122,6 +124,11 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         }
     }
     let mut host = Selected::of(&BuildAction::LinkOwn(Own::DynamicCore));
+    for delivery in [true, false] {
+        host.config.uikit.delivery_check = delivery;
+        let flags = ios_dynamic_recipe("out", "aarch64-apple-ios", ("rust", "session"), &host);
+        assert_eq!(flags.join(" ").contains("exact_delivery_check"), delivery);
+    }
     let dev = ios_dynamic_recipe(
         "out",
         "aarch64-apple-ios",
@@ -922,6 +929,7 @@ fn bar_menu_reader_only_enters_selected_products() {
         own.config.bar_placement = enabled;
         own.config.back_display = enabled;
         own.config.uikit.leading_titles = !enabled;
+        own.config.uikit.bar_customization = enabled;
         own.config.uikit.title_editor = enabled;
         own.config.title_segments = enabled;
         own.config.uikit.title_group = enabled;
@@ -938,6 +946,7 @@ fn bar_menu_reader_only_enters_selected_products() {
         assert_eq!(selected("exact_back_display"), enabled);
         assert_eq!(selected("exact_bar_menus"), enabled);
         assert_eq!(selected("exact_leading_titles"), !enabled);
+        assert_eq!(selected("exact_bar_customization"), enabled);
         assert_eq!(selected("exact_title_editor"), enabled);
         assert_eq!(selected("exact_title_segments"), enabled);
         assert_eq!(selected("exact_title_group"), enabled);
@@ -1195,6 +1204,24 @@ fn an_app_with_a_library_needs_the_standard_library() {
     assert!(archive.uses_no_std());
     archive.app_code = true;
     assert!(!archive.uses_no_std());
+}
+
+#[test]
+fn an_action_that_reads_an_optional_event_field_needs_the_standard_library() {
+    for (read, optional) in [("e.offsetX > 1", false), ("e.isTrusted", true)] {
+        let source = format!(
+            "component App:\n  state seen = false\n  action go(e: MouseEvent):\n    seen = {read}\n  view:\n    column:\n      button \"Go\" press=go\n      text seen ? \"yes\" : \"no\"\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut own = registered_product(&plan, Own::Core, false, false);
+        own.config.event_facts = plan.reads_event_facts();
+        let archive = own.ios_plan(false, ("rust", "aarch64-apple-ios", "session"), false);
+        let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+        let has = |flag: &str| args.iter().any(|a| a.contains(flag));
+        assert_eq!(has("exact_event_facts"), optional, "{read}");
+        // Without it, the record of a pointer press ends before the optional fields.
+        assert_eq!(has(NO_STD), !optional, "{read}");
+    }
 }
 
 #[test]

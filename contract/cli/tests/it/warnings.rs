@@ -437,6 +437,7 @@ fn the_accent_pair_roles_and_artwork_are_not_named() {
         // Artwork: an `svg`'s paint, and a shadow, which darkens in both.
         "svg viewBox=\"0 0 10 10\" width=10 height=10\n  circle cx=5 cy=5 r=4 fill=\"#ff0000\" stroke=\"#000000\"",
         "text \"a\" box-shadow=\"0 1px 2px rgba(0, 0, 0, 0.2)\"",
+        r##"text "Outline" -webkit-text-stroke="2px #000000""##,
         // What the compiler cannot see: a state, an item, a field.
         "column\n  for c in [\"#ffffff\"] key=c\n    text c color=c",
     ] {
@@ -1315,6 +1316,12 @@ fn a_header_a_box_below_its_route_is_named_with_the_repair() {
         "      row\n        header\n          text \"Home\" role=\"heading\" aria-level=1\n",
     );
     assert_eq!(warned(&deeper), [(NESTED.to_string(), 13)]);
+    // So is a stack that chooses each screen's component inside one route column.
+    let chosen = nested.replace(
+        "          Home()\n",
+        "          if e.name == \"away\"\n            text \"Away\"\n          if e.name == \"home\"\n            Home()\n",
+    );
+    assert_eq!(warned(&chosen), [(NESTED.to_string(), 15)]);
     // A route that draws its own chrome, a section (a grouped list's own
     // header), a scroller, and a header hidden or not first: no bar is
     // missed, so nothing is warned.

@@ -130,14 +130,35 @@ fn trigger_lldb_bg_refresh(pid: u32) -> Result<String, String> {
     Ok(combined)
 }
 
+fn copy_dir_without_exact(src: &Path, dst: &Path) {
+    fs::create_dir_all(dst).expect("create phone-check temp dir");
+    for entry in fs::read_dir(src).expect("read phone-check dir") {
+        let entry = entry.expect("dir entry");
+        let name = entry.file_name();
+        if name == ".exact" || name == "target" {
+            continue;
+        }
+        let from = entry.path();
+        let to = dst.join(name);
+        if from.is_dir() {
+            copy_dir_without_exact(&from, &to);
+        } else {
+            fs::copy(&from, &to).expect("copy phone-check file");
+        }
+    }
+}
+
 #[test]
 #[ignore = "creates and deletes an iOS Simulator to drive app-library/phone-check through its UI"]
 fn phone_check_runs_every_service_on_ios_simulator() {
-    let product = build::build_simulator_app(
-        "phone-check",
-        &root().join("app-library/phone-check/app.contract"),
-    )
-    .expect("build phone-check for iOS Simulator");
+    let phone_check_copy = tempfile::tempdir().expect("create temp copy for phone-check");
+    copy_dir_without_exact(
+        &root().join("app-library/phone-check"),
+        phone_check_copy.path(),
+    );
+    let product =
+        build::build_simulator_app("phone-check", &phone_check_copy.path().join("app.contract"))
+            .expect("build phone-check for iOS Simulator");
 
     // Expose the test app's Documents folder under "On My iPhone" so UIDocumentPickerViewController
     // lists `hello-pick.txt` on a fresh Simulator without touching any host files.

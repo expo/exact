@@ -270,6 +270,58 @@ pub unsafe extern "C" fn exact_delivery_open_bootstrap(
     boxed_handle(result)
 }
 
+/// Reads and verifies `name` from the active delivery release without recording a UI boot attempt
+/// or arming a crash marker (`LLP 1266.003` D2). Writes the verified asset bytes to `write`.
+///
+/// # Safety
+/// All byte buffers must be readable for their declared lengths when non-zero; `write` borrows
+/// the asset bytes only during the call.
+#[no_mangle]
+pub unsafe extern "C" fn exact_delivery_read_active_asset(
+    bootstrap: *const u8,
+    bootstrap_len: usize,
+    store_root: *const u8,
+    store_root_len: usize,
+    embedded_dir: *const u8,
+    embedded_dir_len: usize,
+    embedded_assets: *const u8,
+    embedded_assets_len: usize,
+    name: *const u8,
+    name_len: usize,
+    write_ctx: *mut c_void,
+    write: Option<unsafe extern "C" fn(*mut c_void, *const u8, usize)>,
+) -> bool {
+    let Some(write) = write else {
+        return false;
+    };
+    let result = (|| -> Result<Vec<u8>, String> {
+        let bs = borrowed_slice(bootstrap, bootstrap_len)?;
+        if bs.is_empty() {
+            return Err("delivery.json must be non-empty".into());
+        }
+        let store = borrowed_str(store_root, store_root_len)?;
+        let emb = borrowed_str(embedded_dir, embedded_dir_len)?;
+        let asset_name = borrowed_str(name, name_len)?;
+        if store.is_empty() || emb.is_empty() || asset_name.is_empty() {
+            return Err("store_root, embedded_dir, and name must be non-empty".into());
+        }
+        let assets = borrowed_slice(embedded_assets, embedded_assets_len)?;
+        HostSession::read_active_bootstrap_asset_json(
+            bs,
+            PathBuf::from(store),
+            PathBuf::from(emb),
+            if assets.is_empty() { b"{}" } else { assets },
+            asset_name,
+        )
+        .map_err(|e| e.to_string())
+    })();
+    let Ok(bytes) = result else {
+        return false;
+    };
+    write(write_ctx, bytes.as_ptr(), bytes.len());
+    true
+}
+
 /// # Safety
 /// `raw` is live and exclusive (or null); `out_ptr` and `out_len` are writable when non-null.
 #[no_mangle]
@@ -582,9 +634,8 @@ fn host_clock() -> Option<u64> {
 /// # Safety
 /// The handle is exclusive, the digest is readable and the callback may
 /// borrow the plan only for the call. It must not reenter the host.
-#[cfg(target_os = "macos")]
 #[no_mangle]
-pub unsafe extern "C" fn exact_delivery_check_mac_plan(
+pub unsafe extern "C" fn exact_delivery_check_plan(
     raw: *mut c_void,
     sequence: u64,
     manifest_hex: *const u8,
@@ -602,14 +653,19 @@ pub unsafe extern "C" fn exact_delivery_check_mac_plan(
     holder
         .perform(|session, _refusals| {
             let store = session.store();
-            let result = store.staged_asset(id, "plan.bin").and_then(|plan| {
+            let name = if cfg!(target_os = "macos") {
+                "plan.bin"
+            } else {
+                "hello.plan"
+            };
+            let result = store.staged_asset(id, name).and_then(|plan| {
                 let bytes = plan.as_ref();
                 if accepts(bytes.as_ptr(), bytes.len()) {
                     return Ok(());
                 }
                 store.reject_staged(id)?;
                 Err(exact_delivery::Error::Envelope(
-                    "the installed Mac app cannot open the update plan".into(),
+                    "the installed app cannot open the update plan".into(),
                 ))
             });
             #[cfg(feature = "refusals")]

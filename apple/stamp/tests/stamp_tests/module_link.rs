@@ -158,6 +158,22 @@ component Card:
 }
 
 #[test]
+fn age_range_links_with_the_service_entitlement() {
+    let app =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/packages/age-range/tests/search");
+    for sdk in [SdkTarget::Simulator, SdkTarget::Device] {
+        let plan = classify_template(&app, sdk, &HostPackManifest::default_for(sdk));
+        assert!(plan.module_link, "{:?}", plan.native_reasons);
+        let entry = "<key>com.apple.developer.declared-age-range</key><true/>";
+        assert!(
+            plan.entitlements.contains(entry),
+            "{sdk:?} {}",
+            plan.entitlements
+        );
+    }
+}
+
+#[test]
 fn a_passkey_app_links_with_its_domain() {
     let app =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/packages/passkeys/tests/account");
@@ -241,6 +257,27 @@ fn a_reminder_that_opens_a_page_needs_a_standalone_build() {
             let named = (plan.native_reasons.iter())
                 .any(|r| r.kind == "reminder_path_unsupported" && r.detail.contains("`tapUrl`"));
             assert_eq!(named, opens, "{:?}", plan.native_reasons);
+        }
+    }
+}
+
+#[test]
+fn an_app_that_names_the_platforms_renderer_is_stamped() {
+    let app = TempDir::new().unwrap();
+    for (renderer, stamps) in [("platform", true), ("uniform", false)] {
+        let id = serde_json::json!({"id":"org.example.drawn","name":"Drawn"});
+        write_hello_app(
+            app.path(),
+            serde_json::json!({"app": id, "renderer": renderer}),
+        );
+        for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+            let plan = classify_template(app.path(), sdk, &HostPackManifest::default_for(sdk));
+            assert_eq!(plan.stampable, stamps, "{:?}", plan.native_reasons);
+            let named = plan
+                .native_reasons
+                .iter()
+                .any(|r| r.detail.contains("renderer"));
+            assert_eq!(named, !stamps, "{:?}", plan.native_reasons);
         }
     }
 }

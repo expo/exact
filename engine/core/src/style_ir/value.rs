@@ -73,6 +73,9 @@ pub enum StyleValue {
     Color(u32),
     /// One plus the generated host colour-role ordinal.
     ColorRole(u8),
+    /// The plan string that names the platform colour, beside its fallback.
+    #[cfg(any(not(exact_core_product), exact_platform_paint))]
+    PlatformColor(u16, [u32; 2]),
     ColorPair([u32; 2]),
     Display(Display),
     FlexDirection(FlexDirection),

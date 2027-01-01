@@ -32,7 +32,7 @@ mod inline;
 mod native;
 mod palette;
 pub use inline::{fill_inline, Run};
-pub use palette::{Contrast, Palette, Tone};
+pub use palette::{Contrast, Desktop, Palette, Tone};
 mod offsets;
 #[cfg(feature = "pages")]
 mod pages;
@@ -69,7 +69,9 @@ pub use posed::Pose;
 pub(crate) use slider::slider_track;
 #[cfg(feature = "slider")]
 pub use slider::Suggestions;
-use solid::{corners, solid};
+#[cfg(feature = "drawn-elsewhere")]
+use solid::hide;
+use solid::{boxed, corners, has_own_box, solid};
 pub(crate) use words::field_value;
 #[cfg(test)]
 use words::wrapped_for_paint;
@@ -92,9 +94,11 @@ const CONTROL_RADII: Radii = [(3, 3); 4];
 const FIELD_PAD: i32 = 3;
 
 pub(crate) fn text_action(kind: Kind, meta: Option<&TerminalNodeMeta>) -> bool {
-    cfg!(feature = "text-links")
-        && matches!(kind, Kind::Text | Kind::Box)
-        && meta.is_some_and(|m| m.has_press || m.href.is_some())
+    let presses = || meta.is_some_and(|m| m.has_press);
+    kind == Kind::Box && presses()
+        || cfg!(feature = "text-links")
+            && matches!(kind, Kind::Text | Kind::Box)
+            && (presses() || meta.is_some_and(|m| m.href.is_some()))
 }
 
 #[cfg(feature = "app-surfaces")]
@@ -403,6 +407,8 @@ pub(crate) fn paint_static<const HARDWARE: bool>(
         &mut |_, _, _| false,
         quads,
         &|_| Effect::default(),
+        #[cfg(feature = "motion-ends")]
+        &[],
         reuse,
         None,
     );
@@ -479,10 +485,16 @@ pub struct View<'a> {
     /// Reads the marks of a slider.
     #[cfg(feature = "slider")]
     pub suggestions: Option<&'a dyn Suggestions>,
+    /// The scrollers that show the sign of a refresh.
+    #[cfg(feature = "pull-refresh")]
+    pub pulls: Option<&'a crate::host::pull::Pulls>,
     /// The picture the app last gave for each image source.
     pub pictures: &'a HashMap<String, Picture>,
     #[cfg(feature = "artwork")]
-    pub artwork: Option<&'a crate::host::artwork::Artwork>,
+    pub artwork: Option<(
+        &'a crate::host::artwork::Artwork,
+        &'a crate::host::artwork::Drawings,
+    )>,
     /// The box that holds the topmost alert's buttons.
     #[cfg(feature = "dialogs")]
     pub actions: Option<u32>,
@@ -543,29 +555,6 @@ pub struct Surface {
 /// Paint the current view into a CPU frame with the platform's label painter.
 pub fn paint_native(view: &View<'_>, surface: Surface, native: &mut impl Native) -> Painted {
     paint_surface(view, Some(surface), native)
-}
-
-fn paint_surface(view: &View<'_>, surface: Option<Surface>, native: &mut impl Native) -> Painted {
-    let palette = Palette {
-        dark: surface.is_some_and(|s| s.dark),
-        ..Palette::default()
-    };
-    paint_with::<false>(
-        view,
-        #[cfg(feature = "smooth-view-pictures")]
-        crate::frame::Sampling::Smooth,
-        #[cfg(not(feature = "smooth-view-pictures"))]
-        Default::default(),
-        &Navigation::read(view.snapshot, view.companion, palette),
-        palette,
-        None,
-        Vec::new(),
-        native,
-        None,
-        &|_| Effect::default(),
-        None,
-        surface,
-    )
 }
 
 /// The whole pixels in which layout measured the lines of a label `width` pixels wide. Its
@@ -720,6 +709,7 @@ fn node<'scene, const HARDWARE: bool>(
     batch: &mut Option<&mut Vec<Quad>>,
     index: &std::cell::OnceCell<paint_scene::Index<'scene>>,
     sample: &mut impl FnMut(u32) -> (Effect, Option<&'scene Paint>),
+    #[cfg(feature = "motion-ends")] exits: &[crate::host::motion::exits::Leaving],
     previous: Option<&Painted>,
 ) {
     let snapshot = view.snapshot;
@@ -752,6 +742,13 @@ fn node<'scene, const HARDWARE: bool>(
     #[cfg(feature = "poses")]
     let layer = (change.pose).map(|pose| {
         finish::<HARDWARE>(&mut out.frame, batch, native);
+        #[cfg(feature = "drawn-elsewhere")]
+        if !from.posed && native.composes() {
+            let seen = posed::seen(pose, &record, &from);
+            if native.shows_posed(id, seen, solid::paints(snapshot, id)) {
+                native.turn(&mut out.frame);
+            }
+        }
         posed::open(pose, &record, &mut from, out, native)
     });
     #[cfg(feature = "motion")]
@@ -767,7 +764,14 @@ fn node<'scene, const HARDWARE: bool>(
     // A sticky box rests at the top of its port while its parent is still there.
     #[cfg(feature = "pointing")]
     let y = match from.edges {
-        (Some(top), bottom) if meta.is_some_and(|m| m.sticky) => top.min(bottom - h).max(y),
+        (Some(top), bottom) if meta.is_some_and(|m| m.sticky) => {
+            let at = top.min(bottom - h).max(y);
+            #[cfg(feature = "drawn-elsewhere")]
+            if at != y {
+                native.sticks(id, y, at);
+            }
+            at
+        }
         _ => y,
     };
     let rect = Rect::snap(x, y, w, h);
@@ -859,16 +863,40 @@ fn node<'scene, const HARDWARE: bool>(
     // A box that is drawn elsewhere still clips what is in it. That of a control is drawn here.
     let clips = cfg!(feature = "drawn-elsewhere") && native.composes();
     let own = fill.filter(|_| !navigation.transparent(id) && (!moving || clips));
-    if let Some(p) = own {
+    #[cfg(feature = "drawn-elsewhere")]
+    let (mut box_shows, mut hides) = (false, false);
+    let own = own.map(|p| {
         let mut paint = palette.resolve(snapshot, id, *p);
         radii = corners(&paint);
         paint.background_light = change.background.unwrap_or(paint.background_light);
         widths = [paint.top, paint.right, paint.bottom, paint.left].map(pixel);
+        #[cfg(feature = "drawn-elsewhere")]
+        {
+            box_shows = paint.background_light & 255 != 0 || widths != [0; 4];
+            hides = alpha == 255 && paint.background_light & 255 == 255;
+        }
+        paint
+    });
+    #[cfg(feature = "drawn-elsewhere")]
+    if clips && alpha != 0 {
+        #[cfg(feature = "poses")]
+        let upright = !from.posed;
+        #[cfg(not(feature = "poses"))]
+        let upright = true;
+        // A plain box shows nothing itself.
+        let shows = box_shows || !matches!(kind, Kind::Box | Kind::Pressable | Kind::Scroll);
+        let seen = rect.intersect(from.clip.rect);
+        if upright && shows && native.shows(id, kind, seen, hides) {
+            finish::<HARDWARE>(&mut out.frame, batch, native);
+            native.turn(&mut out.frame);
+        }
+    }
+    if let Some(paint) = own {
         if cfg!(feature = "smooth-pictures") && picture.is_some() && widths == [0; 4] {
             background = paint.background_light;
-        } else if moving && !(clips && kind.drawn_by_role()) {
+        } else if moving && !(clips && has_own_box(kind)) {
             #[cfg(feature = "drawn-elsewhere")]
-            if alpha == 255 && paint.background_light & 255 == 255 {
+            if hides {
                 hide::<HARDWARE>(&mut out.frame, (rect, radii), from.clip, batch, native);
             }
         } else {
@@ -910,7 +938,7 @@ fn node<'scene, const HARDWARE: bool>(
         let (mut iw, mut ih) = (picture.width.into(), picture.height.into());
         // The file gives the size, which can have more pixels than the picture.
         #[cfg(feature = "artwork")]
-        if let Some((artwork, source)) = view.artwork.zip(source) {
+        if let Some(((artwork, _), source)) = view.artwork.zip(source) {
             if let Some(Ok((w, h))) = artwork.artist.borrow_mut().outcome(source) {
                 (iw, ih) = (w.into(), h.into());
             }
@@ -1183,9 +1211,13 @@ fn node<'scene, const HARDWARE: bool>(
             }
         }
     }
+    #[cfg(feature = "motion-ends")]
+    let leaving = exits.iter().any(|l| l.parent == id);
+    #[cfg(not(feature = "motion-ends"))]
+    let leaving = false;
     if !kind.drawn_by_role()
         && !composed
-        && (!item.children.is_empty() || record.flags & flag::SCROLLS != 0)
+        && (leaving || !item.children.is_empty() || record.flags & flag::SCROLLS != 0)
     {
         let mut below = Inherited {
             palette,
@@ -1267,6 +1299,8 @@ fn node<'scene, const HARDWARE: bool>(
                     .any(Option::is_some);
                 #[cfg(not(feature = "pointing"))]
                 let barred = false;
+                #[cfg(feature = "pull-refresh")]
+                let barred = barred || view.pulls.is_some();
                 if batch.is_none()
                     && !barred
                     && rect == out.frame.bounds()
@@ -1310,8 +1344,26 @@ fn node<'scene, const HARDWARE: bool>(
                 continue;
             };
             node::<HARDWARE>(
-                view, out, child, from, false, navigation, native, batch, index, sample, None,
+                view,
+                out,
+                child,
+                from,
+                false,
+                navigation,
+                native,
+                batch,
+                index,
+                sample,
+                #[cfg(feature = "motion-ends")]
+                exits,
+                None,
             );
+        }
+        #[cfg(feature = "motion-ends")]
+        if leaving {
+            for l in exits.iter().filter(|l| l.parent == id) {
+                draw_exit::<HARDWARE>(view, out, l, below, native, batch);
+            }
         }
         #[cfg(feature = "poses")]
         if let Some(targets) = rounded {
@@ -1332,6 +1384,24 @@ fn node<'scene, const HARDWARE: bool>(
                 if let Some(video) = &mut out.video {
                     video.cover(bar.ink());
                 }
+            }
+            #[cfg(feature = "pull-refresh")]
+            if let Some(part) = view.pulls.and_then(|pulls| pulls.sign(id)) {
+                finish::<HARDWARE>(&mut out.frame, batch, native);
+                let disc = toggles::refresh_disc(rect, part);
+                let clip = from.clip.within(rect);
+                #[cfg(feature = "drawn-elsewhere")]
+                {
+                    #[cfg(feature = "poses")]
+                    let upright = !from.posed;
+                    #[cfg(not(feature = "poses"))]
+                    let upright = true;
+                    let seen = disc.intersect(clip.rect);
+                    if upright && native.shows(id, Kind::Progress, seen, false) {
+                        native.turn(&mut out.frame);
+                    }
+                }
+                toggles::refresh(out, grid, disc, clip, part, (palette, alpha, flags));
             }
         }
     }
@@ -1416,71 +1486,6 @@ fn caption<const HARDWARE: bool>(
         flush::<HARDWARE>(frame, batch);
     }
     frame.text(line, x, y, scale, clip, rgba);
-}
-
-/// Takes away what is under a box that is drawn elsewhere, below the frame.
-#[cfg(feature = "drawn-elsewhere")]
-fn hide<const HARDWARE: bool>(
-    frame: &mut Frame,
-    (rect, radii): (Rect, Radii),
-    clip: Clip,
-    batch: &mut Option<&mut Vec<Quad>>,
-    native: &mut impl Native,
-) {
-    let grid = native.grid();
-    let (area, clip) = (grid.rect(rect), grid.clip(clip));
-    let seen = area.intersect(clip.rect).intersect(frame.bounds());
-    if seen.is_empty() {
-        return;
-    }
-    let mut quads = batch.iter().flat_map(|quads| quads.iter());
-    let waits = quads.any(|quad| !quad.rect.intersect(quad.clip).intersect(seen).is_empty());
-    if waits || native.waits(seen) {
-        finish::<HARDWARE>(frame, batch, native);
-    }
-    if frame.drawn.has(seen) {
-        frame.clear(area, grid.radii(radii), clip);
-    }
-}
-
-fn boxed<const HARDWARE: bool>(
-    frame: &mut Frame,
-    paint: &Paint,
-    (rect, radii, widths): (Rect, Radii, [i32; 4]),
-    clip: Clip,
-    alpha: u32,
-    batch: &mut Option<&mut Vec<Quad>>,
-    native: &mut impl Native,
-) {
-    let grid = native.grid();
-    let area = grid.rect(rect);
-    let corners = grid.radii(radii);
-    let clip = grid.clip(clip);
-    let rgba = faded(paint.background_light, alpha);
-    if let Some(quads) = batch {
-        let handled = if widths == [0; 4] {
-            rgba & 255 == 0 || solid(quads, area, corners, clip, rgba)
-        } else {
-            area.intersect(clip.rect).is_empty()
-        };
-        if handled {
-            return;
-        }
-        finish::<HARDWARE>(frame, batch, native);
-    }
-    if widths == [0; 4] {
-        frame.fill(area, corners, clip, rgba);
-    } else {
-        let colours = [
-            paint.top_light,
-            paint.right_light,
-            paint.bottom_light,
-            paint.left_light,
-        ]
-        .map(|colour| faded(colour, alpha));
-        let widths = grid.widths(rect, widths);
-        frame.bordered(area, corners, rgba, widths, colours, clip);
-    }
 }
 
 #[cfg(test)]

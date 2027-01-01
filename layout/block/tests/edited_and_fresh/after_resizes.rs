@@ -698,11 +698,12 @@ fn an_edit_reaches_a_layout_that_measured_a_box_before_the_one_that_placed_it() 
     assert_fresh(node(root(300., 200.), vec![page]), &edits);
 }
 
-/// In the last turn but one, a run of the clipped column joins one from before that turn. It takes the
-/// place of what a run between the two asked of the table, whose record is then incomplete. When a
-/// later run asks more, it still is: a debug build asserts that.
+/// In the last turn but one, a run of the clipped column takes the number of one from before that
+/// turn. The column has asked its table in between, and what it measured then still stands. The
+/// table's next run has to share the number of that one (`joins_standing`), or its record names a
+/// layout that the column did not place: a debug build asserts that.
 #[test]
-fn a_record_that_lost_a_question_to_an_older_run_stays_incomplete() {
+fn a_table_measured_by_a_run_in_between_is_placed_as_its_record_says() {
     let auto = LengthValue::Auto;
     let percent = LengthValue::Percent;
     let least = BoxStyle {
@@ -767,6 +768,40 @@ fn a_box_that_a_resize_measured_can_be_removed() {
             assert_fresh(tree.clone(), &edits);
         }
     }
+}
+
+/// 0 block > 1 grid > 2 block > { 3 box, 4 lanes, 5 block > { 6 block > 7 text, 8 text } }
+/// The text at index 7 was last asked by the root, before 6 was hidden and 5 contained it. The
+/// second resize forgets what 2 had asked of 5, and an edit of that text passes the boxes between.
+#[test]
+fn an_edit_in_a_hidden_box_leaves_the_layouts_from_before_a_resize() {
+    let with = |display, position| BoxStyle {
+        position,
+        ..style(display)
+    };
+    let shown = || style(Display::Block);
+    let inside = node(shown(), vec![text(shown(), 3)]);
+    let tree = block(vec![node(
+        grid(Display::Grid, 2),
+        vec![block(vec![
+            node(sized(px(127.), LengthValue::Auto), vec![]),
+            node(grid(Display::GridLanes, 3), vec![]),
+            block(vec![inside, text(shown(), 4)]),
+        ])],
+    )]);
+    let edits = [
+        Edit::Style(7, with(Display::Block, Position::Absolute)),
+        Edit::Style(6, with(Display::None, Position::Static)),
+        Edit::Style(5, with(Display::Block, Position::Sticky)),
+        Edit::Window(300),
+        Edit::Text(8, 5),
+        Edit::Window(250),
+        Edit::Text(7, 2),
+        Edit::Window(300),
+        Edit::Style(6, shown()),
+        Edit::Text(8, 2),
+    ];
+    assert_fresh(tree, &edits);
 }
 
 /// A grid keeps the widths that resizes gave it on record. An edit in one of its cards goes on to

@@ -18,6 +18,13 @@ fn findings(dir: &Path, args: &[&str]) -> Vec<String> {
         .collect()
 }
 
+/// The findings of `check android`, without what this machine lacks for the build.
+fn android(dir: &Path) -> Vec<String> {
+    let mut found = findings(dir, &["check", "android"]);
+    found.retain(|m| !m.starts_with("An Android build of this app will stop."));
+    found
+}
+
 fn refused(dir: &Path, host: &str, reason: &str) {
     let check = findings(dir, &["check", host]);
     let build = findings(dir, &["build", host, "--plan"]);
@@ -237,8 +244,49 @@ fn seeded_data_actor_admission() {
     manifest(json!({"scope":"session-reset","sources":["count","count"]}));
     refused(dir, "ios", "duplicate");
     manifest(actor.clone());
-    for host in ["android", "linux"] {
-        refused(dir, host, "standalone");
+    write(
+        "app.ts",
+        r#"import { fetch } from "exact:http";
+export const grants = "net.fetch https://api.example.test";
+export async function count() {
+  return (await fetch("https://api.example.test/", { method: "GET" })).status;
+}"#,
+    );
+    if cfg!(windows) {
+        refused(dir, "android", "source checkout");
+    } else {
+        assert_eq!(android(dir), [""; 0]);
+        write(
+            "app.ts",
+            r#"import { fetch } from "exact:fetch";
+export const grants = "net.fetch https://api.example.test";
+export async function count() {
+  const reply = await fetch("https://api.example.test/");
+  await reply.body.cancel();
+  return reply.status;
+}"#,
+        );
+        assert_eq!(android(dir), [""; 0]);
+    }
+    write(
+        "app.ts",
+        r#"export const grants = "secret.keep token"
+export function count() { return 1 }"#,
+    );
+    refused(dir, "android", "secret.keep");
+    write(
+        "app.ts",
+        r#"export const grants = "net.websocket wss://api.example.test";
+export function count() { return 1 }"#,
+    );
+    assert!(findings(dir, &["check", "android"])
+        .iter()
+        .any(|s| s.contains("net.websocket")));
+    write("app.ts", "export function count() { return 1 }");
+    assert_eq!(findings(dir, &["check", "linux"]), [""; 0]);
+    // Another system refuses a release build before it reads the app.
+    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        assert_eq!(findings(dir, &["check", "linux", "--release"]), [""; 0]);
     }
     let web = findings(dir, &["check", "web"]);
     assert!(!web.iter().any(|s| s.contains("dataActor")), "{web:?}");
@@ -273,8 +321,14 @@ fn seeded_data_actor_admission() {
         &format!("use count from \"local/localdata\"\n{APP}"),
     );
     refused(dir, "ios", "app source");
-    manifest(actor.clone());
+    write(
+        "modules/localdata/module.contract",
+        "module:\n  async read() -> number\n",
+    );
     write("app.contract", APP);
+    write("app.ts", "import {read} from 'local/localdata'; export async function count() { return await read() }");
+    refused(dir, "android", "remove dataActor");
+    manifest(actor.clone());
     fs::remove_file(dir.join("app.ts")).unwrap();
     write("app.ibc", "stale");
     refused(dir, "ios", "app.ts");
@@ -354,9 +408,12 @@ fn seeded_data_actor_admission() {
     assert_eq!(findings(dir, &["check"]), Vec::<String>::new());
     for host in ["ios", "macos"] {
         assert_eq!(findings(dir, &["check", host]), Vec::<String>::new());
-        assert!(findings(dir, &["check", host, "--release"])
-            .iter()
-            .any(|s| s.contains("dataActor")));
+        let errors = findings(dir, &["check", host, "--release"]);
+        if host == "macos" {
+            assert!(errors.is_empty(), "{errors:?}");
+        } else {
+            assert!(errors.iter().any(|s| s.contains("dataActor")), "{errors:?}");
+        }
     }
     exact_js_ts_build::Tools::resolve().expect("install the TypeScript build tools");
     manifest(actor.clone());
@@ -372,10 +429,14 @@ fn seeded_data_actor_admission() {
         ] {
             let check = findings(dir, &[&["check", host][..], mode].concat());
             let build = findings(dir, &[&["build", host, "--plan"][..], mode].concat());
+            if host == "macos" && mode[0] == "--release" {
+                assert!(check.is_empty() && build.is_empty(), "{check:?} {build:?}");
+                continue;
+            }
             assert!(
                 check
                     .iter()
-                    .any(|s| s.contains("Release builds for iOS and macOS refuse it")
+                    .any(|s| s.contains("exact build ios --sdk device --unsigned")
                         && s.contains("exact build ios --sdk simulator")
                         && build.contains(s)),
                 "{check:?} {build:?}"
@@ -514,7 +575,10 @@ component App:
     let said = String::from_utf8_lossy(&verify.stdout);
     let refusal =
         "app.json/dataActor cannot run in `exact open` or `exact verify`. Run `exact test`";
-    assert!(said.contains(refusal), "{said}");
+    assert!(
+        said.contains(refusal) && said.contains("exact build android"),
+        "{said}"
+    );
 }
 
 #[test]
@@ -574,7 +638,7 @@ fn seeded_data_actor_product_admission() {
             ..Default::default()
         };
         let why = exact_macos::build_app(dir, &options).unwrap_err();
-        assert!(why.contains("dataActor"), "{why}");
+        assert!(why.contains("app.ts"), "{why}");
     }
     fs::write(dir.join("app.ts"), "export function count() { return 1 }").unwrap();
     manifest["worlds"] = json!({"world":"exact-game-vector-swarm"});
@@ -611,4 +675,186 @@ fn seeded_data_actor_product_admission() {
     .unwrap();
     fs::write(dir.join("app.ts"), "export function other() { return 1 }").unwrap();
     refused(dir, "macos", "native provider");
+}
+
+#[test]
+fn android_actor_requires_a_source_apk() {
+    let root = actor_socket_app("wss://a.example.test", false);
+    let dir = root.path();
+    fs::write(dir.join("app.ts"), "export function count() { return 1 }").unwrap();
+    for args in [
+        &["check", "android", "--profile", "play"][..],
+        &["check", "android", "--host-pack", "pack"],
+        &[
+            "build",
+            "android",
+            "--profile",
+            "play",
+            "--release",
+            "--plan",
+        ],
+    ] {
+        let issues = findings(dir, args);
+        assert!(
+            issues
+                .iter()
+                .any(|s| s.contains("Android dataActor") && s.contains("standalone APK")),
+            "{args:?} {issues:?}"
+        );
+    }
+    let installed = Command::new(exact_bin())
+        .current_dir(dir)
+        .env("EXACT_TOOLCHAIN_ROOT", dir)
+        .args(["check", "android", "--json"])
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&installed.stdout);
+    assert!(said.contains("source checkout"), "{said}");
+}
+
+#[test]
+fn seeded_data_actor_delivery() {
+    let root = actor_socket_app("wss://a.example.test", true);
+    fs::write(root.path().join("delivery.json"), "{}").unwrap();
+    for host in ["ios", "macos", "android"] {
+        refused(root.path(), host, "delivery.json or dataActor");
+    }
+}
+
+fn actor_socket_app(grant: &str, active: bool) -> TempDir {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    fs::write(dir.join("app.contract"), APP).unwrap();
+    fs::write(
+        dir.join("app.json"),
+        json!({
+            "app":{"id":"com.example.counter","name":"Counter"},
+            "dataActor":{"scope":"session-reset","sources":["count"]}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let value = match (active, grant) {
+        (false, _) => "1",
+        (_, "wss://a.example.test") => r#"new WebSocket("wss://a.example.test").readyState"#,
+        _ => r#"new WebSocket("ws://a.example.test").readyState"#,
+    };
+    fs::write(
+        dir.join("app.ts"),
+        format!(
+            r#"export const grants = "net.websocket {grant}"
+export function count() {{ return {value} }}"#
+        ),
+    )
+    .unwrap();
+    root
+}
+
+#[test]
+fn seeded_data_actor_socket() {
+    for (grant, active) in [
+        ("ws://a.example.test", true),
+        ("ws://*.example.test", true),
+        ("ws:", true),
+        ("local-network", true),
+        ("wss://a.example.test", true),
+        ("ws://a.example.test", false),
+    ] {
+        let secure = grant.starts_with("wss:");
+        let root = actor_socket_app(grant, active);
+        let dir = root.path();
+        let origin = active && grant.ends_with("://a.example.test");
+        if origin {
+            assert!(findings(dir, &["check", "macos"]).is_empty(), "{grant}");
+        }
+        let commands = [
+            &["check", "macos", "--release"][..],
+            &["build", "macos", "--release", "--plan"],
+            &[
+                "build",
+                "macos",
+                "--release",
+                "--plan",
+                "--profile",
+                "app-store",
+            ],
+        ];
+        for args in &commands[..if origin { commands.len() } else { 1 }] {
+            let out = exact_cli::run(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>(), dir);
+            if !secure {
+                assert!(
+                    out.findings.iter().any(
+                        |d| d.message.contains("net.websocket") && d.message.contains("wss://")
+                    ),
+                    "{args:?} {grant} active={active}: {:?}",
+                    out.findings
+                );
+            } else {
+                assert!(out.findings.is_empty(), "{:?}", out.findings);
+                if args.contains(&"app-store") {
+                    let plan = &out.result;
+                    assert!(
+                        plan["entitlements"]
+                            .as_str()
+                            .unwrap()
+                            .contains("com.apple.security.network.client"),
+                        "{plan}"
+                    );
+                    let blockers = plan["blockers"].to_string();
+                    assert!(
+                        blockers.contains("categories")
+                            && blockers.contains("--installer-identity"),
+                        "{blockers}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+#[test]
+fn android_actor_refuses_direct_imports() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    let write = |name: &str, text: &str| fs::write(dir.join(name), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"name":"Counter","id":"dev.exact.counter"},"dataActor":{"scope":"session-reset","sources":["count"]}}"#,
+    );
+    write(
+        "app.contract",
+        &APP.replace(
+            "component App:",
+            "component App:\n  resource b = banner() as shape string else empty()",
+        ),
+    );
+    write(
+        "app.rs",
+        r#"#[derive(Default)]
+struct Mixed;
+exact_app::export!(Mixed: banner; scale);
+impl Mixed {
+    async fn banner(&self) -> Result<String, exact_app::Error> { Ok("hello".into()) }
+}
+fn scale(x: f64) -> f64 { x * 10.0 }
+"#,
+    );
+    for (module, name, value) in [
+        ("exact:app", "scale", "scale(1)"),
+        ("exact:table", "table", "table ? 1 : 0"),
+    ] {
+        write(
+            "app.ts",
+            &format!(
+                r#"import {{ {name} }} from "{module}";
+export function count() {{ return {value} }}"#
+            ),
+        );
+        refused(
+            dir,
+            "android",
+            &format!("Android dataActor cannot import {module}"),
+        );
+    }
 }

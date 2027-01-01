@@ -168,7 +168,7 @@ fn writing_tools_belong_to_apple_editors() {
 }
 
 #[test]
-fn markdown_commands_need_a_host_with_an_editor() {
+fn every_host_takes_markdown_commands_for_its_editor() {
     let source = br#"component App:
   state body = "top\n\nbottom"
   action up:
@@ -184,12 +184,7 @@ fn markdown_commands_need_a_host_with_an_editor() {
     let files = [("app.contract", &source[..])];
     for host in ["ios", "macos", "linux", "android", "windows"] {
         let (out, _) = run(&format!("exact check {host}"), &files);
-        if host == "windows" {
-            let named = |f: &exact_diag::Diagnostic| f.message.contains("command `format`");
-            assert!(out.findings.iter().any(named), "{:?}", out.findings);
-        } else {
-            assert!(out.findings.is_empty(), "{host} {:?}", out.findings);
-        }
+        assert!(out.findings.is_empty(), "{host} {:?}", out.findings);
     }
     // Android links the editor of a Markdown field only for an app that has one.
     let plain = String::from_utf8_lossy(source).replace(r#" markup="markdown""#, "");
@@ -322,7 +317,7 @@ fn a_pan_with_a_condition_on_web_and_apple() {
         run(&format!("exact check {host}"), &files).0.findings
     };
     let choice = "(drawing ? none : drag)";
-    for host in ["web", "ios", "macos"] {
+    for host in ["web", "ios", "macos", "windows"] {
         let findings = check(host, choice);
         assert!(findings.is_empty(), "{host} {findings:?}");
     }
@@ -336,14 +331,12 @@ fn a_pan_with_a_condition_on_web_and_apple() {
         ),
         "{message}"
     );
-    for host in ["linux", "windows"] {
-        let findings = check(host, choice);
-        assert!(!findings.is_empty(), "{host}");
-        assert!(
-            findings.iter().all(|f| !f.message.contains("condition")),
-            "{host} {findings:?}"
-        );
-    }
+    let findings = check("linux", choice);
+    assert!(!findings.is_empty());
+    assert!(
+        findings.iter().all(|f| !f.message.contains("condition")),
+        "{findings:?}"
+    );
 }
 
 #[test]
@@ -404,7 +397,81 @@ fn a_pan_that_starts_at_one_side() {
 }
 
 #[test]
-fn keyboard_context_and_accessory_need_uikit() {
+fn an_element_that_stops_the_pan_around_it() {
+    let check = |host: &str, part: &str| {
+        let source = format!(
+            r#"component App:
+  state x = 0
+  action drag(dx: number, dy: number):
+    x = x + dx
+  action reset:
+    x = 0
+  view:
+    column pan=drag:
+      {part}
+"#
+        );
+        let manifest = br#"{"app":{"id":"dev.exact.panel","name":"Panel"}}"#;
+        let files = [
+            ("app.contract", source.as_bytes()),
+            ("app.json", &manifest[..]),
+        ];
+        run(&format!("exact check {host}"), &files).0.findings
+    };
+    for host in ["web", "ios", "macos", "android"] {
+        for part in [
+            r#"button "Reset" press=reset -exact-pan-start="none""#,
+            r#"link "Help" href="https://example.org/help" -exact-pan-start="none""#,
+            r#"row -exact-pan-start="none" height=20"#,
+            r#"column -exact-pan-start="none" height=20"#,
+            r#"box -exact-pan-start=(x > 0 ? "none" : "auto") height=20"#,
+        ] {
+            let findings = check(host, part);
+            assert!(findings.is_empty(), "{host} {part} {findings:?}");
+        }
+    }
+    for (host, part, remedy) in [
+        (
+            "web",
+            r#"scroll -exact-pan-start="none" height=40"#,
+            "button or link",
+        ),
+        (
+            "web",
+            r#"text "A" -exact-pan-start="none""#,
+            "Put this element in a `box`",
+        ),
+        (
+            "web",
+            r#"box gesture="tap(taps=2)" dblclick=reset -exact-pan-start="none""#,
+            "Put this element in a `box`",
+        ),
+        (
+            "web",
+            r#"box pan=drag -exact-pan-start="none""#,
+            "write `pan=(off ? none : action)`",
+        ),
+        (
+            "web",
+            r#"box -exact-pan-start=(x > 0 ? "none" : "left 9px")"#,
+            "needs a layout `pan` handler",
+        ),
+        (
+            "linux",
+            r#"box -exact-pan-start="none""#,
+            "Remove `-exact-pan-start`, or target web",
+        ),
+    ] {
+        let findings = check(host, part);
+        assert!(
+            findings.iter().any(|f| f.message.contains(remedy)),
+            "{host} {part} {findings:?}"
+        );
+    }
+}
+
+#[test]
+fn web_accepts_keyboard_context_but_only_ios_provides_the_accessory() {
     for (attribute, role) in [
         ("-exact-keyboard-context", "definition"),
         ("-exact-keyboard-accessory", "done"),
@@ -427,12 +494,10 @@ fn keyboard_context_and_accessory_need_uikit() {
                     ),
                 ],
             );
-            assert_eq!(
-                report.exit_code,
-                i32::from(host != "ios"),
-                "{host} {report:?}"
-            );
-            if host != "ios" {
+            let accepted =
+                host == "ios" || (host == "web" && attribute == "-exact-keyboard-context");
+            assert_eq!(report.exit_code, i32::from(!accepted), "{host} {report:?}");
+            if !accepted {
                 assert!(
                     report
                         .findings

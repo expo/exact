@@ -88,6 +88,7 @@ pub struct Packages {
     pub slots: bool,
     pub views: bool,
     pub calls: bool,
+    pub(crate) script_streams: bool,
     pub background_calls: bool,
     /// A notification tap can open a page.
     pub reminder_paths: bool,
@@ -139,6 +140,14 @@ pub(crate) fn views(plan: &Plan) -> impl Iterator<Item = &exact_plan::ViewsRow> 
 
 pub fn has_calls(plan: &Plan) -> bool {
     calls(plan).next().is_some()
+}
+
+/// Whether a Mac app with a collection can answer every call.
+pub fn runs_beside_collection(plan: &Plan) -> bool {
+    calls(plan).all(|row| {
+        let package = local::provider_interface(plan.str(row.package));
+        local::runs_beside_collection(package, "macos")
+    })
 }
 
 pub fn has_view_commands(plan: &Plan) -> bool {
@@ -335,6 +344,7 @@ pub(crate) fn check_with_requests(
     }
     let mut result = Packages {
         calls: has_calls(plan),
+        script_streams: map.is_some_and(contract::SourceMap::imports_module_stream),
         slots: exact_core_link::plan_uses_native_slots(plan),
         routes: protocol_routes(app).map_err(general)?,
         lock: app.join("modules/Package.resolved"),
@@ -385,7 +395,7 @@ pub(crate) fn check_with_requests(
     Ok(result)
 }
 
-// Collection plans keep the public package ID because they have no Swift call provider.
+// A collection plan keeps the public package ID of a call without a provider there.
 pub(in crate::build) fn check_unbound_calls(plan: &Plan) -> Result<(), String> {
     if let Some((call, id)) =
         local::standalone_apple_calls(plan).find(|(_, id)| !id.starts_with("local/"))
@@ -1176,6 +1186,7 @@ impl Packages {
                 &self.commands,
                 &self.start,
                 separate,
+                self.script_streams,
                 registry,
             );
         }
@@ -1442,11 +1453,14 @@ impl Packages {
             registry =
                 "@_exported import ExactAppModules\n@_exported import ExactRegistration\n".into();
             if self.calls {
-                registry.push_str(super::calls::HOST);
+                registry.push_str(&super::calls::host(self.script_streams));
             }
             if self.installed_abi {
                 registry.push_str(LAUNCH_HOST);
             }
+        }
+        if self.script_streams {
+            sources.push(root().join("apple/native-views/ScriptStreams.swift"));
         }
         if self.preview_database.is_some()
             || self.installed_abi && ctx.sdk_name == "iphonesimulator"

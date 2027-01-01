@@ -86,6 +86,7 @@ pub(crate) fn parse_zig_export_header(text: &str) -> Result<ExportDecl, String> 
         app_type: (!sources.is_empty()).then(|| "App".to_owned()),
         sources,
         direct,
+        ..Default::default()
     })
 }
 
@@ -314,6 +315,12 @@ fn parse_zig_return(
     } else {
         (compact.as_str(), false)
     };
+    if inner == "void" {
+        return Ok((DirectReturn::Unit, fallible));
+    }
+    if matches!(inner, "[]constu8" | "[]u8" | "[:0]constu8" | "[:0]u8") {
+        return Ok((DirectReturn::String, fallible));
+    }
     if inner == "f64" {
         return Ok((DirectReturn::Number, fallible));
     }
@@ -381,12 +388,12 @@ fn find_zig_fn_signature(clean: &str, fn_name: &str) -> Option<(String, String)>
                 brace_depth = brace_depth.saturating_sub(1);
                 i += 1;
             }
-            _ if brace_depth == 0 && clean[i..].starts_with("pub fn ") => {
+            _ if brace_depth == 0 && bytes[i..].starts_with(b"pub fn ") => {
                 let mut j = i + "pub fn ".len();
                 while j < bytes.len() && bytes[j].is_ascii_whitespace() {
                     j += 1;
                 }
-                if clean[j..].starts_with(fn_name) {
+                if bytes[j..].starts_with(fn_name.as_bytes()) {
                     let after = j + fn_name.len();
                     if after < bytes.len()
                         && !(bytes[after].is_ascii_alphanumeric() || bytes[after] == b'_')

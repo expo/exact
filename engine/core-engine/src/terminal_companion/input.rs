@@ -57,6 +57,30 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
+    /// Run the `pan` of an element with a distance, or its `panrelease` with a velocity. A
+    /// `pancancel` without an action is a `panrelease` at rest.
+    #[cfg(feature = "pointer-events")]
+    pub fn terminal_pan(
+        &mut self,
+        node: u32,
+        event: EventKind,
+        values: [f32; 2],
+    ) -> Result<(), String> {
+        let Some((session, slot)) = self.mounted_node(node) else {
+            return Ok(());
+        };
+        let (event, values) = match event {
+            EventKind::Pancancel if session.handler(slot, event).is_some() => {
+                return self.companion_dispatch(node, event, None, &[]);
+            }
+            EventKind::Pancancel => (EventKind::Panrelease, [0.; 2]),
+            EventKind::Pan | EventKind::Panrelease => (event, values),
+            _ => return Err("invalid companion pan".into()),
+        };
+        let values = values.map(|v| Value::Number(v.into()));
+        self.companion_dispatch(node, event, None, &values)
+    }
+
     // Text delivery already falls back to change when there is no input
     // handler. Only a field with both handlers needs a separate commit.
     pub fn terminal_needs_commit(&self, node: u32) -> bool {
@@ -80,6 +104,35 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             None,
             &[Value::str(text), Value::record(vec![Value::str("")])],
         )
+    }
+
+    /// Whether the field hears `paste`, and then whether its action reads the HTML.
+    pub fn terminal_pastes(&self, node: u32) -> Option<bool> {
+        let (session, slot) = self.mounted_node(node)?;
+        session.handler(slot, EventKind::Paste)?;
+        Some(exact_core_plan::paste_html_required(&self.plan))
+    }
+
+    /// `html` counts only where an action reads it. No file comes with the text.
+    pub fn terminal_paste(
+        &mut self,
+        node: u32,
+        text: &str,
+        html: Option<&str>,
+    ) -> Result<(), String> {
+        let Some(reads_html) = self.terminal_pastes(node) else {
+            return Ok(());
+        };
+        let (_, slot) = self.mounted_node(node).expect("a field that hears `paste`");
+        if self.locked_field(slot) {
+            return Ok(());
+        }
+        let mut fields = vec![Value::str(text), Value::list(vec![])];
+        if reads_html {
+            fields.push(html.map_or(Value::NONE, |html| Value::some(Value::str(html))));
+        }
+        let event = Value::record(fields);
+        self.companion_dispatch_at(slot, EventKind::Paste, Some(event), &[])
     }
 
     pub fn terminal_marked(&mut self, node: u32, text: &str) -> Result<(), String> {
@@ -145,6 +198,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     pub fn terminal_context_menu(&mut self, node: u32) -> Result<(), String> {
         self.companion_event(node, EventKind::Contextmenu, None)
+    }
+
+    /// Run a `contextmenu` action, which can take the record of the request.
+    #[cfg(feature = "pointer-events")]
+    pub fn terminal_menu_request(
+        &mut self,
+        node: u32,
+        request: &exact_engine_api::MenuRequest,
+    ) -> Result<(), String> {
+        let Some(record) = self.menu_record(node, request) else {
+            return Ok(());
+        };
+        self.companion_dispatch(node, EventKind::Contextmenu, None, &[record])
     }
 
     pub fn terminal_hover(

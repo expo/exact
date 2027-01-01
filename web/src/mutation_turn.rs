@@ -74,7 +74,7 @@ pub(super) fn wire(
         crate::viewport_list::undo_early(&mut runtime)?;
     }
     let window_pins = census.mode_children && crate::window_mode::managed_pins(plan);
-    let runtime = crate::window_mode::turn(plan, runtime, window_pins)?;
+    let runtime = crate::window_mode::turn(plan, runtime, window_pins, census)?;
     let runtime = crate::leaf_updates::turn(plan, runtime)?;
     let runtime = events::replace_once(&runtime, "/*turn.validate*/", derive_validation)?;
     let mut runtime = if development {
@@ -116,6 +116,9 @@ pub(super) fn wire(
     runtime = crate::number_rows::wire(plan, runtime, true)?;
     if delivery {
         runtime = sources::wire(plan, runtime, instance_slots, late, development)?;
+        if crate::request_answers::enabled(plan, census) {
+            sources::any_number(plan, &mut runtime)?;
+        }
         runtime = crate::live_reads::wire(plan, runtime)?;
         if has_kept {
             runtime = crate::web_keep::template(plan, runtime)?;

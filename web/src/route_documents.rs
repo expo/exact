@@ -1,4 +1,4 @@
-//! Projects each route of a publication to its document. A release build of
+//! Projects each route of a publication to its document. A build of
 //! many routes splits them across threads. Each thread owns a plan and census.
 //! Results merge in route order.
 
@@ -63,6 +63,8 @@ pub(crate) struct Out {
     pub(crate) local_sites: Vec<bool>,
     /// The documents that can keep early presses or choices (`project_early`).
     pub(crate) early: BTreeSet<String>,
+    /// Equal scripts can come from different workers. Group them before choosing shared files.
+    pub(crate) development_scripts: BTreeMap<Arc<String>, Vec<String>>,
 }
 
 /// What only the sequential projection reads.
@@ -99,6 +101,7 @@ pub(crate) fn sheets(
     pointer_local_insets: u32,
     control_sides: projection::styles::Sides,
     file: Option<&str>,
+    icons: &BTreeSet<String>,
 ) -> Result<Sheets, Box<Diagnostic>> {
     let root_css = if page.root_height {
         projection::styles::ROOT_CHAIN
@@ -144,7 +147,7 @@ pub(crate) fn sheets(
         !census.sites.is_empty(),
         census.paint.is_some(),
     );
-    plan.facts.replies.style(&mut layout_css);
+    plan.facts.replies.style(plan, icons, &mut layout_css);
     active::events::refresh_style(plan, &mut layout_css);
     // A script can show any other control later: in another arm, or on the next route.
     let scripted = !page.activation.is_empty();
@@ -238,7 +241,6 @@ pub(crate) fn project(
         without_drawing,
         readers,
     } = alone;
-    let mut development_scripts = BTreeMap::<Arc<String>, Vec<&str>>::new();
     let mut tab_cache = BTreeMap::new();
     let mut list_hint_cache = list_hint::Cache::default();
     let can_share_url_reader =
@@ -298,13 +300,30 @@ pub(crate) fn project(
             || shared.tx_split && (pattern_shell || url_inputs::needed(plan))
             || live && resource::adopts_by_key(plan, options.development)
             || control::submit::repeated(plan);
-        let runner = whole.boot_document(url, ordinals);
+        let language = route.and_then(|index| {
+            let row = &whole.routes[index];
+            if !map.language_route(whole.str(row.name)) {
+                return None;
+            }
+            let at = whole
+                .str(row.pattern)
+                .split('/')
+                .position(|s| s.starts_with(':'))?;
+            let tag = exact_location::decode_url(url.split('/').nth(at)?, false);
+            let id = whole.resolve_languages(&[tag])?;
+            whole.locales.iter().find(|table| table.name == id)
+        });
+        let runner = match language {
+            Some(table) => whole.boot_in(url, table, ordinals),
+            None => whole.boot_document(url, ordinals),
+        };
         crate::finish_edit(
             starting,
             "boot route",
             || json!({"route":url,"nodes":plan.nodes.len()}),
         );
         let projecting = timed();
+        let mut page_icons = None;
         let mut share_url_reader = false;
         let mut undrawn = BTreeSet::new();
         let (mut page, route_proof, route_draws, own_selection, tx_doc) = runner
@@ -329,17 +348,24 @@ pub(crate) fn project(
                     census.route_targets.observe(plan, &runner);
                 }
                 let route_draws = drawing::route_draws(plan, &runner);
+                let documents = map.language_documents();
                 let proof = (!shared.client_shell
-                    && shared.routed
+                    && (shared.routed || documents)
                     && options.fragment.is_none()
                     && census.embed.is_none()
-                    && !options.development
+                    && (!options.development || documents)
                     && snapshot.is_none()
                     && !window_mode::repaints(plan)
                     && !crate::page_scroll::offset(plan)
                     && !route_draws)
                     .then(|| native_route::prove(plan, map, app, url, Some(&runner)));
                 census.native = proof.as_ref().is_some_and(native_route::Proof::is_static);
+                if documents && !census.native {
+                    return Err(diagnostic::unsupported(
+                        format!("The page at {url} needs a live session and cannot use `lang=`"),
+                        "Remove `lang=` or make the page static",
+                    ));
+                }
                 census.mixed |= census.native;
                 let independent = census.native || !shared.routed && !options.development;
                 let drawless_page = own.map(|own| plan::Plan::new(&own.plan));
@@ -369,6 +395,11 @@ pub(crate) fn project(
                                 || regions::continues(plan, &runner)
                                     .map_err(projection::unsupported)?));
                 let route_arms = std::cell::LazyCell::new(|| regions::selection(plan, &runner));
+                if independent && plan.router.is_some() && !plan.facts.replies.icons.is_empty() {
+                    let mut view = plan.selection();
+                    view.facts.route_arms = Some(route_arms.clone()).into();
+                    page_icons = Some(assets::atom_icons(&view));
+                }
                 let tabs = if all_tabs.script.is_some()
                     && plan.router.is_some()
                     && (!can_change_route || shared.tx_split)
@@ -399,7 +430,8 @@ pub(crate) fn project(
                         .as_ref()
                         .is_some_and(|e| e.history != route_embed::HistoryMode::Document),
                 );
-                let live_page = shared.development_view || activates && base_live;
+                let development_view = shared.development_view && !census.native;
+                let live_page = development_view || activates && base_live;
                 if live_page && !scrollers.is_empty() {
                     projection_plan.facts.scroll_keys =
                         crate::route_scroll::mounted_path_keys(plan, &runner, &scrollers);
@@ -499,8 +531,7 @@ pub(crate) fn project(
                     census,
                     (
                         live_page && !local_actions,
-                        turn_candidate
-                            && (shared.development_view || activates && snapshot.is_none()),
+                        turn_candidate && (development_view || activates && snapshot.is_none()),
                     ),
                 )?;
                 census.css_sheet.enabled = classes;
@@ -595,7 +626,7 @@ pub(crate) fn project(
             String::new()
         };
         page.host_head.push_str(shared.preview_head);
-        let reader = crate::live_replies::preload(plan, &page.activation);
+        let reader = crate::live_replies::preload(plan, &page);
         page.host_head.push_str(&reader.unwrap_or_default());
         if page.turns {
             census.scripted.extend(route);
@@ -631,6 +662,7 @@ pub(crate) fn project(
             shared.pointer_local_insets,
             shared.control_sides,
             Some(file),
+            page_icons.as_ref().unwrap_or(&plan.facts.replies.icons),
         )?;
         let (_, sizes) = census.pointer.sheets();
         let editable_sheet = census.edit_scripts.is_some() && options.fragment.is_none();
@@ -651,13 +683,16 @@ pub(crate) fn project(
         // A live picker paints the base table while the saved choice loads.
         // A scriptless sibling keeps the language declared for its static text.
         let picker = !page.activation.is_empty() && commands::selected(plan).locale;
-        let lang = texts::document(plan, census.lang.as_deref().filter(|_| !picker));
+        let lang = match language {
+            Some(table) => (whole.str(table.name), table.rtl),
+            None => texts::document(plan, census.lang.as_deref().filter(|_| !picker)),
+        };
         // Group the finished scripts. Control hooks and launch code can differ by route.
-        if census.defer_activation() {
-            development_scripts
+        if !page.activation.is_empty() && census.defer_activation() {
+            out.development_scripts
                 .entry(std::mem::take(&mut page.activation))
                 .or_default()
-                .push(file);
+                .push(file.clone());
         }
         if !viewport.is_empty() {
             page.html.insert_str(0, &viewport);
@@ -683,10 +718,10 @@ pub(crate) fn project(
         let html = if let Some(embed) = &census.embed {
             embed_build::bundle_module(plan, &page, &root_css, embed, census.app_id.as_deref())
                 .map_err(projection::unsupported)?
-        } else if let Some(root) = &options.fragment {
+        } else if options.fragment.is_some() {
             let mut frag_html = std::mem::take(&mut page.html);
             frag_html.push_str(&page.activation);
-            embed_build::fragment_document(root, scheme, &layout_css, &frag_html)
+            embed_build::fragment_document(scheme, &layout_css, &frag_html)
         } else {
             if page.boot.split.is_some() || page.boot.cold {
                 page.boot.cold &= viewport.is_empty();
@@ -800,13 +835,6 @@ pub(crate) fn project(
         }
         out.files.insert(file.clone(), html.into_bytes());
     }
-    if let Some(inspector) = census.inspector.take() {
-        inspector.publish(
-            &mut out.files,
-            development_scripts,
-            plan.facts.replies.enabled(),
-        );
-    }
     Ok(())
 }
 
@@ -821,6 +849,13 @@ pub(crate) fn project_early(
     without_drawing: Option<&plan::Plan<'_>>,
     out: &mut Out,
 ) -> Result<(), Box<Diagnostic>> {
+    if let Some(inspector) = census.inspector.take() {
+        inspector.publish(
+            &mut out.files,
+            std::mem::take(&mut out.development_scripts),
+            plan.facts.replies.enabled(),
+        );
+    }
     out.finish_styles(census);
     let mut early = std::mem::take(&mut out.early);
     let reported = |needs: &control::Needs| needs.early_presses.is_some();
@@ -941,7 +976,7 @@ pub(crate) fn project_again(
     Ok(())
 }
 
-/// Only independent release documents can run on different threads.
+/// Only independent documents can run on different threads.
 pub(crate) fn threads(
     plan: &plan::Plan<'_>,
     census: &census::Census,
@@ -962,7 +997,7 @@ pub(crate) fn threads(
     }
     let sequential = shared.routes.len() < 16
         || shared.edit_measure
-        || shared.options.development
+        || shared.options.development && !census.shares_view()
         || shared.options.fragment.is_some()
         || census.embed.is_some()
         || snapshot
@@ -1004,7 +1039,25 @@ pub(crate) fn project_parallel(
     threads: usize,
     out: &mut Out,
 ) -> Result<(), Box<Diagnostic>> {
+    // The first development document supplies the sites and inspector for every script.
+    let first = usize::from(shared.options.development);
+    if first != 0 {
+        let mut project_run = |docs, census: &mut census::Census| {
+            let alone = Alone {
+                snapshot: None,
+                without_drawing: None,
+                readers: &mut Default::default(),
+            };
+            project(shared, plan, census, docs, alone, out)
+        };
+        project_run(&routes[..first], census)?;
+        if census.inspector.is_none() {
+            return project_run(&routes[first..], census);
+        }
+    }
+    let routes = &routes[first..];
     let facts = plan.facts.worker();
+    let (inspector, sites) = (&census.inspector, &census.sites);
     let worker_census = census.worker();
     let raw: &exact_plan::Plan = plan;
     let (expansions, moved) = (plan.expansions, plan.moved);
@@ -1041,6 +1094,11 @@ pub(crate) fn project_parallel(
                     let locations = routes::CheckedLocations::checked(checked_locations.clone());
                     plan.locations = Some(&locations);
                     let mut census = worker_census();
+                    census.inspector.clone_from(inspector);
+                    // Each script includes only the host code that the sites need.
+                    census.sites.clone_from(sites);
+                    // The route workers already use the available jobs.
+                    census.jobs.limit = Some(std::num::NonZeroUsize::MIN);
                     #[cfg(test)]
                     {
                         census.publication_work = plan.facts.publication_work.clone();
@@ -1068,7 +1126,7 @@ pub(crate) fn project_parallel(
     census.jobs.record("project", results.len());
     for (index, result) in results.into_iter().enumerate() {
         let (part, delta) = result?;
-        census.merge_worker(delta, index * chunk);
+        census.merge_worker(delta, first + index * chunk);
         out.merge(part);
     }
     Ok(())
@@ -1106,5 +1164,11 @@ impl Out {
             *seen |= selected;
         }
         self.early.extend(part.early);
+        for (script, documents) in part.development_scripts {
+            self.development_scripts
+                .entry(script)
+                .or_default()
+                .extend(documents);
+        }
     }
 }

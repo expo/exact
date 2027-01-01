@@ -15,10 +15,10 @@ type ActionSite = (exact_plan::ActionsId, Option<usize>);
 
 #[derive(Default)]
 pub(crate) struct Census {
-    pub(crate) prepare_requests: bool,
+    /// The public sources of the request server to prepare, if any is.
+    pub(crate) prepare_requests: Option<std::collections::BTreeSet<String>>,
     /// Optional session-owned compiler context (for overlays & Layer 1 incremental cache, `LLP 1243.003`).
     pub(crate) compile_session: Option<contract::CompileSession>,
-    pub(crate) additional_refusals: Vec<exact_diag::Diagnostic>,
     pub(crate) agent_manifest: bool,
     /// A build to publish, not one of `exact dev`, installs the worker that the app declares.
     pub(crate) offline: bool,
@@ -50,8 +50,10 @@ pub(crate) struct Census {
     pub input: bool,
     pub(crate) shared_buttons: BTreeSet<usize>,
     pub(crate) view_functions: crate::shapes::ViewFunctions,
+    pub(crate) view_outlet: Option<std::sync::Arc<str>>,
     pub(crate) emitted_component_defs: BTreeSet<u32>,
-    pub(crate) preemitted_arms: std::collections::HashMap<exact_plan::ArmsId, String>,
+    pub(crate) preemitted_arms:
+        std::collections::HashMap<exact_plan::ArmsId, crate::shapes::ViewPart>,
     pub(crate) member_tables: Option<String>,
     pub(crate) literal_regions: bool,
     pub(crate) region_view_code: String,
@@ -73,6 +75,8 @@ pub(crate) struct Census {
     /// Every document's activation runs as a route module its inline boot opens
     /// (LLP 1191 D2.3, the data split).
     pub(crate) data_regions: bool,
+    /// `exact dev` splits the views of a client shell as the release does (LLP 1243.001 D6).
+    pub(crate) dev_split: bool,
     /// A split client shell shares the opening URL reader with its activation.
     pub(crate) shell_codec: Option<String>,
     /// A release shell names this entry on the script tag so editing a module
@@ -105,6 +109,8 @@ pub(crate) struct Census {
     pub defer_cover: bool,
     /// A request takes its scripts from the published page (`request_document.rs`).
     pub(crate) markup_only: bool,
+    /// The published shell places scroll boxes within the markup it replaces.
+    pub(crate) request_placement: bool,
     /// The view shows the answers of a request, not the first values that a build starts from.
     pub(crate) answered: bool,
     pub pattern_cover: bool,
@@ -156,6 +162,8 @@ pub(crate) struct Census {
     pub edit_only: bool,
     /// The build only checks the app, so the release decides which routes load separately.
     pub check_only: bool,
+    /// `exact dev` serves the preview origin, or a check leaves the need for one to the build.
+    pub dev_previews: bool,
     pub jobs: crate::CheckJobs,
     /// The page around an embedded module owns the fit, also while the excluded arms are checked.
     pub outer_fit: bool,
@@ -167,6 +175,7 @@ pub(crate) struct Census {
     pub asset_cache: Option<std::sync::Arc<crate::assets::Cache>>,
     pub app_bundle: Option<exact_js_ts_build::AppBundleCache>,
     pub app_code: Option<crate::app_data::code::Cache>,
+    pub(crate) dev_site: Option<crate::module_edit::Cache>,
     #[cfg(test)]
     pub asset_work: (usize, usize),
     /// Some documents of this publication are static and others live, so an item may be markup in one and script in another.
@@ -256,7 +265,7 @@ impl Census {
     }
 
     pub(crate) fn defer_activation(&self) -> bool {
-        self.inspector_documents > 1 && self.inspector.is_some()
+        self.inspector_documents > 1 && self.inspector.is_some() && !self.data_regions
     }
 
     pub(crate) fn read_settings(
@@ -332,13 +341,21 @@ impl Census {
 
     pub(crate) fn worker(&self) -> impl Fn() -> Self + Send + Sync + '_ {
         let inputs = self.inputs();
+        let sites = self.sites.len();
+        let selections = self
+            .selections
+            .as_ref()
+            .map(crate::provenance::Selections::worker);
+        let documents = self.inspector_documents;
         let sheet = &self.css_sheet;
         let shared_cache = self.activation_cache.as_ref();
-        move || {
-            let mut local = inputs();
-            local.css_sheet = sheet.for_thread();
-            local.activation_cache = shared_cache.cloned();
-            local
+        move || Self {
+            css_sheet: sheet.for_thread(),
+            activation_cache: shared_cache.cloned(),
+            sites: vec![serde_json::Value::Null; sites],
+            selections: selections.as_ref().map(|selections| selections()),
+            inspector_documents: documents,
+            ..inputs()
         }
     }
 
@@ -360,16 +377,12 @@ impl Census {
     /// [`Self::worker`] for a part of the view of this page.
     pub(crate) fn view_worker(&self) -> impl Fn() -> Self + Send + Sync + '_ {
         let worker = self.worker();
-        let sites = self.sites.len();
-        let selections = self
-            .selections
-            .as_ref()
-            .map(crate::provenance::Selections::worker);
         let (mounted_shadows, inline_ground) = (&self.mounted_shadows, self.inline_ground);
         let unreachable_destructive = &self.unreachable_destructive;
+        let (view_outlet, route_targets) = (&self.view_outlet, &self.route_targets);
         move || Self {
-            sites: vec![serde_json::Value::Null; sites],
-            selections: selections.as_ref().map(|selections| selections()),
+            view_outlet: view_outlet.clone(),
+            route_targets: route_targets.clone(),
             mounted_shadows: mounted_shadows.clone(),
             unreachable_destructive: unreachable_destructive.clone(),
             inline_ground,

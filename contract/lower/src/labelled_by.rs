@@ -320,6 +320,8 @@ fn id_of(e: &Expr) -> String {
 struct Found<'a> {
     /// The elements with each ID.
     titles: BTreeMap<String, Vec<Title>>,
+    /// Bind each arm once all enclosing titles are known, including those after the `if`.
+    arms: Vec<(&'a mut [Node], u32, Place)>,
     /// The ids that an interest invoker can name in its own component.
     by_instance: BTreeMap<(u32, String), Vec<Title>>,
     /// A title can read a view binding outside the control's scope.
@@ -329,8 +331,12 @@ struct Found<'a> {
     controls: Vec<(&'a mut Vec<Attr>, bool, bool, Place, Span, u32)>,
 }
 
-// A branch or repeated row has its own locals and copies of the IDs. Collect
-// before binding so forward references work and a chain never follows a second ID.
+struct Scope<'a> {
+    titles: BTreeMap<String, Vec<Title>>,
+    outer: Option<&'a Scope<'a>>,
+}
+
+// Collect before binding so forward references work and a chain never follows a second ID.
 // With `calls`, the nodes are those of the expanded page, and `place` and `inside` say where
 // they stand. Each reference is added to `links`.
 fn bind(
@@ -340,6 +346,18 @@ fn bind(
     describes: bool,
     calls: Option<&mut Calls>,
     links: &mut Vec<Link>,
+) {
+    bind_scope(nodes, inside, place, describes, calls, links, None);
+}
+
+fn bind_scope(
+    nodes: &mut [Node],
+    inside: u32,
+    place: &Place,
+    describes: bool,
+    mut calls: Option<&mut Calls>,
+    links: &mut Vec<Link>,
+    outer: Option<&Scope>,
 ) {
     fn collect<'a>(
         nodes: &'a mut [Node],
@@ -404,6 +422,12 @@ fn bind(
                         Some(known),
                         links,
                     );
+                    continue;
+                }
+                Node::When { .. } => {
+                    for arm in node.child_lists_mut() {
+                        found.arms.push((arm, inside, place.clone()));
+                    }
                     continue;
                 }
                 _ => {
@@ -495,11 +519,33 @@ fn bind(
         }
     }
     collect(
-        nodes, &mut found, false, inside, place, describes, calls, links,
+        nodes,
+        &mut found,
+        false,
+        inside,
+        place,
+        describes,
+        calls.as_deref_mut(),
+        links,
     );
+    let scope = Scope {
+        titles: found.titles,
+        outer,
+    };
+    for (arm, inside, place) in found.arms {
+        bind_scope(
+            arm,
+            inside,
+            &place,
+            describes,
+            calls.as_deref_mut(),
+            links,
+            Some(&scope),
+        );
+    }
     for (attrs, named, in_label, place, span, instance) in found.controls {
         let mut refer = |from, to, in_label| {
-            let ids = references(attrs, from, &found.titles, &found.by_instance, instance)?;
+            let ids = references(attrs, from, &scope, &found.by_instance, instance)?;
             let link = Link {
                 control: (span, to),
                 place: place.clone(),
@@ -547,7 +593,7 @@ fn own_name(
 fn references(
     attrs: &[Attr],
     from: &str,
-    titles: &BTreeMap<String, Vec<Title>>,
+    scope: &Scope,
     by_instance: &BTreeMap<(u32, String), Vec<Title>>,
     instance: u32,
 ) -> Option<Vec<Vec<Title>>> {
@@ -565,7 +611,12 @@ fn references(
                 _ => choices.to_vec(),
             };
         }
-        let mut found = titles.get(id).cloned().unwrap_or_default();
+        // An arm and its enclosing view appear together. Keep every match for the warning.
+        let mut found: Vec<_> = std::iter::successors(Some(scope), |s| s.outer)
+            .filter_map(|s| s.titles.get(id))
+            .flatten()
+            .cloned()
+            .collect();
         if let [title] = found.as_mut_slice() {
             if title.control && (from != "aria-labelledby" || own.as_deref() != Some(id)) {
                 title.text = None;
@@ -675,8 +726,7 @@ fn words(mut text: Expr, span: Span) -> Expr {
     Expr::Call("join".into(), vec![filtered, string(" ")], span)
 }
 
-/// `lower-repeated-id`: elements with one ID that a name or a description refers to. They stand
-/// on the page together: another arm, or a row or a screen of a `for`, has IDs of its own.
+/// `lower-repeated-id` warns once at each declaration of an ambiguous name or description ID.
 pub(crate) fn repeated(expanded: &Expanded, out: &mut Vec<crate::LowerError>) {
     if !has_reference(&expanded.root.view, true) {
         return;

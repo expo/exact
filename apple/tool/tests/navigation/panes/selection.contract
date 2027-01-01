@@ -1,0 +1,47 @@
+routes nav:
+  library "/" split Library width=240 minWidth=600 empty=NoDeck:
+    deck "/deck/:name" Deck
+    cards "/deck/:name/cards" ?q: string = "" Cards
+    compose "/compose" modal Compose
+
+component App:
+  action follow(url: string):
+    nav = (top(nav).name == "deck" || top(nav).name == "cards") && url.startsWith("/deck/") ? replace(nav, url) : go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%":
+      outlet
+
+component Library:
+  action compose:
+    nav = push(nav, "/compose")
+  view:
+    column navigationScroll="decks" height="100%":
+      list id="decks" listStyle="sidebar" flex=1 min-height=0:
+        section:
+          header:
+            text "Decks"
+          link "Birds" id="deck-birds" href="/deck/birds"
+          link "Trees" id="deck-trees" href="/deck/trees"
+        section:
+          button "New Deck" press=compose
+
+component NoDeck:
+  view:
+    text "Choose a deck"
+
+component Deck(name: string):
+  view:
+    column:
+      text name
+      link "Cards" href=path("cards", name, q="owl")
+
+component Cards(name: string, q: string):
+  view:
+    column navigationSource=`deck-${name}`:
+      text `Cards in ${name} matching ${q}`
+
+component Compose:
+  action done:
+    nav = back(nav)
+  view:
+    button "Done" press=done

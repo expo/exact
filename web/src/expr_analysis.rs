@@ -190,6 +190,8 @@ type Proof = (Option<Value>, Option<Box<super::IdText>>);
 pub(super) struct ProofCache {
     derives: RefCell<BTreeMap<(u32, ProofKind), Proof>>,
     subjects: RefCell<BTreeMap<RegionsId, Option<Value>>>,
+    // The number of known answers and the work spent on entry to an exhausted derive.
+    exhausted: Option<RefCell<BTreeMap<u32, (usize, usize)>>>,
 }
 
 pub(super) fn proof_read(
@@ -201,10 +203,34 @@ pub(super) fn proof_read(
 ) -> super::Checked<Entry> {
     let d = &plan.derives[id as usize];
     let owner = scope.owner(plan, d.owner)?;
-    let cache = &scope.proofs.as_ref().expect("proof scope").derives;
+    let scan = scope.proofs.as_ref().expect("proof scope");
+    let cache = &scan.derives;
     let key = (id, kind);
     if !cache.borrow().contains_key(&key) {
-        let entry = lower_checked(plan, d.body, &owner, None, &mut false, None)?;
+        let lower = || lower_checked(plan, d.body, &owner, None, &mut false, None);
+        let entry = if let (Some(limits), Some(spent)) = (&scan.exhausted, &scope.budget) {
+            // A fresh guard may have more work left or know more derives or rows.
+            // Both tables only grow. Retry if either changed during or since the attempt.
+            let known = || cache.borrow().len() + scan.subjects.borrow().len();
+            let before = known();
+            let start = spent.get();
+            if limits
+                .borrow()
+                .get(&id)
+                .is_some_and(|&(n, used)| n == before && start >= used)
+            {
+                // The caller can treat an unknown row as dynamic. Charge it for
+                // exhausting this guard even when it ignores the failed proof.
+                scope.spend(usize::MAX)?;
+            }
+            lower().inspect_err(|_| {
+                if spent.get() > super::alternatives::BUDGET && before == known() {
+                    limits.borrow_mut().insert(id, (before, start));
+                }
+            })?
+        } else {
+            lower()?
+        };
         cache.borrow_mut().insert(key, (entry.value, entry.id_text));
     }
     let proofs = cache.borrow();
@@ -240,6 +266,8 @@ pub(super) fn region_subject(plan: &Plan, scope: &Scope, depth: u64) -> Option<V
     if let Some(value) = cache.borrow().get(&id) {
         return value.clone();
     }
+    #[cfg(test)]
+    crate::census::record_visit(&plan.facts.publication_work.row_subject_proofs);
     let mut outer = scope.clone();
     outer.shift += depth as u32 + 1;
     // Cache dynamic subjects too, but let a later guard retry an exhausted probe.
@@ -266,7 +294,7 @@ pub(crate) fn constant_guards<'a>(plan: &'a Plan) -> &'a [(u32, usize)] {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         let plan = &plan.unselected();
-        let guards = Scope::proof_scan();
+        let guards = Scope::guard_scan();
         plan.regions
             .iter()
             .enumerate()
@@ -291,12 +319,23 @@ impl Scope {
         }
     }
 
+    pub(super) fn guard_scan() -> Self {
+        Self::scan(ProofCache {
+            exhausted: Some(Default::default()),
+            ..Default::default()
+        })
+    }
+
     pub(crate) fn proof_scan() -> Self {
+        Self::scan(ProofCache::default())
+    }
+
+    fn scan(proofs: ProofCache) -> Self {
         Self {
             // The proof discards the script. Naming rows locally avoids
             // deciding whether the page joins routes just to name a row.
             named_frames: true,
-            proofs: Some(Default::default()),
+            proofs: Some(proofs.into()),
             ..Self::default()
         }
     }

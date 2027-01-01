@@ -4,14 +4,11 @@ use exact_plan::Value;
 #[cfg(all(exact_native, exact_android_frames))]
 use exact_scene::NativeEvent;
 
-/// The `navigationType` and `destination` of what a person followed. The host puts `form` on a line
-/// before the address of a form. A link starts with its scheme.
+/// The `navigationType` and `destination` of a step. The host puts its type on a line before the
+/// address, unless it is a link that a person followed.
 #[cfg(any(exact_reader_links, exact_reader_lost, feature = "document-reader"))]
-pub(crate) fn followed(to: &str) -> (&'static str, &str) {
-    match to.strip_prefix("form\n") {
-        Some(action) => ("form", action),
-        None => ("push", to),
-    }
+pub(crate) fn followed(to: &str) -> (&str, &str) {
+    to.split_once('\n').unwrap_or(("push", to))
 }
 
 /// A `FrameNavigation`. `state` says whether the page can go back, can go forward and is loading.
@@ -79,7 +76,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Some(Verdict::Dropped);
         }
         if event == EventKind::Navigate {
-            return Some(self.deliver_reader_action(slot, event, record, writes));
+            return Some(self.deliver_reader_action(slot, event, record, writes).0);
         }
         Some(self.deliver_action(slot, event, Some(record), writes))
     }
@@ -118,17 +115,22 @@ fn report(value: &str) -> Option<(EventKind, &str, Value)> {
         return Some((EventKind::Newwindow, source, Value::record(record)));
     }
     let event = *exact_core_plan::FRAME_EVENTS.get(row)?;
-    let kind = if cfg!(exact_android_frame_forms)
-        && event == EventKind::Navigate
+    let kind = if event != EventKind::Navigate {
+        ""
+    } else if state & 16 != 0 {
+        "automatic"
+    } else if state & 32 != 0 {
+        "redirect"
+    } else if state & 64 != 0 {
+        "push"
+    } else if state & 8 != 0 {
+        "form"
+    } else if cfg!(exact_android_frame_forms)
         && source
             .get(.."data:text/html".len())
             .is_some_and(|prefix| prefix.eq_ignore_ascii_case("data:text/html"))
     {
-        if state & 8 != 0 {
-            "form"
-        } else {
-            "push"
-        }
+        "push"
     } else {
         ""
     };

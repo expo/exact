@@ -14,7 +14,7 @@
 
 use crate::{tags, LowerError};
 use contract_syntax::{Attr, Component, Expr, File, Node, Span};
-use exact_kernel_style::style::relative;
+use exact_kernel_style::style::{relative, space::Transform};
 
 /// The rows of a chain node the deny-list reads, as authored.
 const ROWS: [&str; 10] = [
@@ -204,19 +204,24 @@ pub fn denied(row: &str, value: &str) -> Option<String> {
             None if relative::text_style(v).is_some() => None,
             None => unread(),
         },
-        "transform" => match exact_kernel_style::svg::transform::TransformList::parse(v) {
-            Some(t) => {
-                let [a, b, c, d, ..] = t.matrix().map(f64::from);
-                let det = a * d - b * c;
-                match det.is_finite() {
-                    true => {
-                        (det.abs() < 1e-12).then(|| format!("`transform: {v}` collapses its area"))
-                    }
-                    false => unread(),
+        "transform" => {
+            match Transform::parse(v).or_else(|| crate::box_transform::area_transform(v)) {
+                Some(Transform::Tilt { degrees, .. }) => {
+                    (f64::from(degrees).to_radians().cos().abs() < 1e-6)
+                        .then(|| format!("`transform: {v}` collapses its area"))
                 }
+                Some(Transform::Affine(t)) => {
+                    let [a, b, c, d, ..] = t.matrix().map(f64::from);
+                    let det = a * d - b * c;
+                    match det.is_finite() {
+                        true => (det.abs() < 1e-12)
+                            .then(|| format!("`transform: {v}` collapses its area")),
+                        false => unread(),
+                    }
+                }
+                None => unread(),
             }
-            None => unread(),
-        },
+        }
         "popover" => Some("`popover` takes it out of the page until shown".into()),
         "hidden" | "inert" | "aria-hidden" => match v {
             "false" => None,
@@ -323,25 +328,33 @@ fn placement<'c>(c: &'c Component, out: &mut Vec<LowerError>) -> Option<Vec<&'c 
     (found.len() == 1 && found[0].why.is_none()).then(|| found.swap_remove(0).chain)
 }
 
-/// Whether a tag draws SVG, where `transform` is the element's own (a
-/// box's is refused already, `lower-attr-tag`).
+/// A prop can supply a transform only after the library component has been inlined.
+pub(crate) fn on_library_chain(file: &File, node: Span) -> bool {
+    file.components.iter().any(|c| {
+        c.unnamed_slot
+            && c.params
+                .identity
+                .as_ref()
+                .is_some_and(|id| file.library.contains(id))
+            && placement(c, &mut Vec::new()).is_some_and(|chain| {
+                chain
+                    .iter()
+                    .any(|n| matches!(n, Node::Element { span, .. } if *span == node))
+            })
+    })
+}
+
+/// Whether the element draws SVG.
 fn is_svg(tag: &str) -> bool {
     tags::tag(tag).is_some_and(|t| t.node_type.name().starts_with("Svg"))
 }
 
 /// The chain rows an attribute stands for: a deny-list row (a shorthand's
-/// longhands among them), `font`, an SVG element's `transform`, or one of
-/// the attributes.
-fn deny_rows(tag: &str, svg: bool, a: &Attr) -> Vec<String> {
+/// longhands among them), `font`, a transform or one of the attributes.
+fn deny_rows(a: &Attr) -> Vec<String> {
     let row = contract_syntax::state::state_of(&a.name).map_or(a.name.as_str(), |(_, row)| row);
-    if ATTRS.contains(&row) || row == "font" || ROWS.contains(&row) {
+    if ATTRS.contains(&row) || matches!(row, "font" | "transform") || ROWS.contains(&row) {
         return vec![row.to_string()];
-    }
-    if row == "transform" {
-        return match svg || is_svg(tag) {
-            true => vec![row.to_string()],
-            false => Vec::new(),
-        };
     }
     let ids = tags::rows(&Attr {
         name: row.to_string(),
@@ -406,13 +419,21 @@ fn chain_rows(
                 for a in classes.chain(attrs.iter()) {
                     let mut leaves = Vec::new();
                     crate::theme::leaves(&a.value, &mut Vec::new(), &mut leaves);
-                    for r in deny_rows(tag, svg, a) {
+                    for r in deny_rows(a) {
                         for leaf in &leaves {
                             let value = match leaf {
                                 Expr::Str(s, _) => s.clone(),
                                 Expr::Number(n, _) => exact_num::Shortest(*n).to_string(),
                                 Expr::Bool(b, _) => b.to_string(),
                                 Expr::None(_) => continue,
+                                // Inlining supplies each box transform prop, even beside a literal arm.
+                                Expr::Ident(name, _)
+                                    if !svg
+                                        && r == "transform"
+                                        && c.props.iter().any(|prop| prop.name == *name) =>
+                                {
+                                    continue
+                                }
                                 _ => UNFOLDED.to_string(),
                             };
                             rows.push(Row {

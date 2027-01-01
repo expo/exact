@@ -97,10 +97,13 @@ fn scroller_style_is_a_macos_scroll_preference() {
 #[test]
 fn bottom_bar_names_the_scroll_and_the_hosts_that_reserve_it() {
     let source = r##"component App:
+  state compact = true
+  state computed = "bottom #books"
   view:
     column position="relative" height=160:
-      scroll id="books" flex=1
-      row position="absolute" bottom=0 -exact-scroll-content-inset="bottom #books 8px":
+      scroll id=(compact ? "books" : "detail-books") flex=1
+      row position="absolute" bottom=0:
+        -exact-scroll-content-inset=(compact ? "bottom #books 8px" : "bottom #detail-books 8px")
         text "Review"
 "##;
     let path = std::path::Path::new("app.contract");
@@ -117,7 +120,7 @@ fn bottom_bar_names_the_scroll_and_the_hosts_that_reserve_it() {
             checked.unwrap();
         } else {
             let refusal = &checked.err().unwrap()[0];
-            assert_eq!(refusal.span.line, 5);
+            assert_eq!(refusal.span.line, 8);
             for part in [host, "-exact-scroll-content-inset", "below"] {
                 assert!(refusal.message.contains(part), "{refusal}");
             }
@@ -133,5 +136,12 @@ fn bottom_bar_names_the_scroll_and_the_hosts_that_reserve_it() {
         "bottom #books 3px 4px",
     ] {
         assert!(contract::compile(&source.replace("bottom #books 8px", invalid)).is_err());
+    }
+    for invalid in [r#""bottom #detail-books -1px""#, "computed"] {
+        let bad = source.replace(r#""bottom #detail-books 8px""#, invalid);
+        assert_eq!(
+            contract::compile(&bad).err().unwrap().id,
+            "lower-attr-value"
+        );
     }
 }

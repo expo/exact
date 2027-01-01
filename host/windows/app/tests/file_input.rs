@@ -6,7 +6,7 @@ use exact_windows::{files::Files, tree::Kind, Display, Held, Input};
 use exact_windows_api::App;
 use exact_windows_app::Standard;
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     path::{Path, PathBuf},
     rc::Rc,
     sync::mpsc,
@@ -485,4 +485,150 @@ fn a_menu_choice_opens_the_dialog() {
     page.host.close_menu(menu.serial, picked).unwrap();
     show(&mut page);
     answer(&mut Files::default(), &mut page, |_, _, _| Ok(vec![]));
+}
+
+const KEYS: &str = r##"component App:
+  action hear(k: string):
+    showPicker(k == "c" ? "tint" : k == "k" ? "kind" : "docs")
+  view:
+    column keydown=hear:
+      input id="docs" type="file" display="none" aria-label="Document"
+      input id="tint" type="color" value="#336699" aria-label="Tint"
+      select id="kind" value="tea" aria-label="Kind" testId="kind":
+        option "Tea" value="tea"
+        option "Rice" value="rice"
+"##;
+
+#[test]
+fn a_key_opens_a_file_a_colour_or_a_list() {
+    let mut page = open(KEYS);
+    show(&mut page);
+    let mut files = Files::default();
+    send(&mut page, Input::Stroke("Escape", Held::NONE, false));
+    assert_eq!(page.host.take_opened(), None);
+    for repeats in [false, true] {
+        send(&mut page, Input::Typed('o', Held::NONE, repeats));
+        answer(&mut files, &mut page, |title, _, _| {
+            assert_eq!(title, "Document");
+            Ok(vec![])
+        });
+    }
+    send(&mut page, Input::Typed('c', Held::NONE, false));
+    let (_, colour) = page.host.take_colour().expect("the colour dialog");
+    assert_eq!(colour, "#336699");
+    send(&mut page, Input::Typed('k', Held::NONE, false));
+    let kind = page.host.find("kind");
+    assert_eq!(page.host.take_opened(), kind);
+}
+
+/// `visibility` keeps the place of the input, and its dialog needs none.
+#[test]
+fn a_button_opens_a_file_input_that_its_visibility_hides() {
+    for (around, own) in [("hidden", ""), ("visible", "visibility=\"hidden\"")] {
+        let mut page = open(&format!(
+            r#"component App:
+  state names = ""
+  action choose:
+    showPicker("docs")
+  action received(files: Picked[]):
+    names = files.map(f => f.name).join("+")
+  view:
+    column:
+      button "Import" press=choose testId="import"
+      column visibility="{around}":
+        input id="docs" type="file" change=received {own} aria-label="Document"
+      text names testId="names"
+"#
+        ));
+        click(&mut page, "import");
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        answer(&mut Files::default(), &mut page, |_, _, _| Ok(vec![path]));
+        assert_eq!(page.host.text("names").unwrap(), "Cargo.toml", "{own}");
+    }
+}
+
+/// The window obeys the last of these commands, wherever `showPicker` stands among them.
+#[test]
+fn the_commands_beside_a_picker_keep_their_order() {
+    let commands = ["focus()", "hideWindow()"];
+    for (last, shows) in [(1, false), (0, true)] {
+        for at in 0..3 {
+            let mut lines = vec![commands[1 - last], commands[last]];
+            lines.insert(at, "showPicker(\"docs\")");
+            let mut page = open(&format!(
+                r#"component App:
+  action choose:
+    {}
+  view:
+    column:
+      button -exact-menu="status" aria-label="Icon" press=choose:
+        image "symbol:star"
+      button "Import" testId="import" press=choose
+      input id="docs" type="file" display="none" aria-label="Document"
+"#,
+                lines.join("\n    ")
+            ));
+            page.host.take_window();
+            click(&mut page, "import");
+            assert_eq!(page.host.take_window(), Some(shows), "{lines:?}");
+            assert!(page.host.take_file().is_some(), "{lines:?}");
+        }
+    }
+}
+
+#[test]
+fn an_action_that_changes_the_page_opens_a_picker_too() {
+    let mut page = open(
+        r#"component App:
+  state asked = 0
+  action ask(from: string):
+    asked = asked + 1
+    showPicker("docs")
+  view:
+    column keydown=ask:
+      button "Import" press=ask("press") testId="import"
+      text `${asked}`
+      input id="docs" type="file" display="none" aria-label="Document"
+"#,
+    );
+    click(&mut page, "import");
+    assert!(page.host.take_file().is_some());
+    send(&mut page, Input::Typed('o', Held::NONE, false));
+    assert!(page.host.take_file().is_some());
+}
+
+/// A key lets a later command open files. Another picker needs the key's own action.
+#[test]
+fn a_timer_after_a_key_opens_a_file_alone() {
+    for (id, opens) in [("docs", true), ("tint", false)] {
+        let mut page = open(&format!(
+            r##"component App:
+  state step = "idle"
+  task wait when step == "asked":
+    after(20, late)
+  action ask(k: string):
+    step = "asked"
+  action late:
+    step = "late"
+    showPicker("{id}")
+  view:
+    column keydown=ask:
+      input id="docs" type="file" display="none" aria-label="Document" testId="docs"
+      input id="tint" type="color" value="#336699" aria-label="Tint" testId="tint"
+      if step == "late":
+        text "Late" testId="late"
+"##
+        ));
+        let clock = Rc::new(Cell::new(0.));
+        let lent = clock.clone();
+        page.host.lend_clock(Box::new(move || lent.get())).unwrap();
+        show(&mut page);
+        send(&mut page, Input::Typed('o', Held::NONE, false));
+        clock.set(100.);
+        page.host.wake(100.).unwrap();
+        show(&mut page);
+        assert!(page.host.find("late").is_some(), "the timer ran");
+        let node = page.host.find(id).filter(|_| opens);
+        assert_eq!(page.host.take_opened(), node, "{id}");
+    }
 }

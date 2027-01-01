@@ -532,10 +532,10 @@ const CHROME_BAR_ITEMS_HARNESS: &str = concat!(
     include_str!("../../accessibility/BarActions.swift"),
     include_str!("navigation/BarItemScene.swift"),
     include_str!("navigation/BarTitles.swift"),
+    include_str!("navigation/BottomBarTitles.swift"),
 );
 
-#[test]
-fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
+fn chrome_bar_sources() -> (String, String, Vec<PathBuf>) {
     let swift = repo_root().join("apple/swift");
     let navigation = fs::read_to_string(swift.join("Navigation.swift")).unwrap();
     let start = navigation.find("  func layoutEntries(").unwrap();
@@ -555,7 +555,7 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
             "MenuWindow.didBecomeKey",
         );
     let chrome_src = format!(
-        "{}\n{}\n{}\nextension SessionView {{\n{}\n}}\n{join}\n{commands}\n{}\n{}\n{}\n{}\n{}\n",
+        "{}\n{}\n{}\nextension SessionView {{\n{}\n}}\n{join}\n{commands}\n{}\n{}\n{}\n{}\n{}\n{}\n",
         fs::read_to_string(swift.join("Chrome.swift")).unwrap(),
         &search[start_place..end_place],
         include_str!("../../swift/ChromeProminence.swift"),
@@ -565,18 +565,11 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
         include_str!("../../swift/SheetBar.swift"),
         include_str!("../../system-bars/BarScheme.swift"),
         include_str!("../../swift/BarInk.swift"),
+        include_str!("../../toolbar/BottomAction.swift"),
     );
-    let tmp = tempfile::tempdir().unwrap();
-    let chrome_path = tmp.path().join("Chrome.swift");
-    fs::write(&chrome_path, &chrome_src).unwrap();
-    let harness_path = tmp.path().join("Harness.swift");
-    let bin = tmp.path().join("chrome_bar_items");
-
     let style = exact_core_plan::measured_button_style("bordered-prominent").unwrap();
     let harness =
         format!("let borderedProminentStyle: UInt32 = {style}\n{CHROME_BAR_ITEMS_HARNESS}");
-    fs::write(&harness_path, &harness).unwrap();
-    let badge_path = swift.join("ChromeBadge.swift");
     let support = [
         "../panes/BarCommands.swift",
         "../panes/BarGroups.swift",
@@ -594,6 +587,7 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
         "../controls/RepeatTap.swift",
         "../controls/BarSelect.swift",
         "../title/TitleEditor.swift",
+        "../title/TitleMenu.swift",
         "../title/TitleSegments.swift",
         "../keyboard/CommandTarget.swift",
         "../title/BackTitle.swift",
@@ -601,6 +595,20 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
         "NoTestIdentifiers.swift",
     ]
     .map(|file| swift.join(file));
+    (chrome_src, harness, support.into())
+}
+
+#[test]
+fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
+    let (chrome_src, harness, support) = chrome_bar_sources();
+    let tmp = tempfile::tempdir().unwrap();
+    let chrome_path = tmp.path().join("Chrome.swift");
+    fs::write(&chrome_path, &chrome_src).unwrap();
+    let harness_path = tmp.path().join("Harness.swift");
+    let bin = tmp.path().join("chrome_bar_items");
+
+    fs::write(&harness_path, &harness).unwrap();
+    let badge_path = repo_root().join("apple/swift/ChromeBadge.swift");
     let compile_chrome = |a: &Path, b: &Path, out: &Path| {
         let mut files = vec![a, b];
         files.extend(support.iter().map(PathBuf::as_path));
@@ -1089,9 +1097,36 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
         + &fs::read_to_string(repo_root().join("apple/panes/SidebarList.swift")).unwrap()
         + guide;
     let file = tmp.path().join("Lines.swift");
-    let sim = acquire_simulator();
+    let sim = own_simulator::create(Path::new("xcrun"), "iPad");
     for (name, before, after) in [
         ("positive", "", ""),
+        (
+            "rotor-start",
+            "item?.targetElement === (forward ? row : control)",
+            "true",
+        ),
+        ("rotor-target", "forward ? control : row", "row"),
+        (
+            "rotor-edit",
+            "area.isEditable && area.isUserInteractionEnabled",
+            "true",
+        ),
+        ("rotor-picker", "return table.visibleCells", "return []"),
+        (
+            "rotor-hidden",
+            "$0.isHidden || $0.accessibilityElementsHidden",
+            "false",
+        ),
+        (
+            "rotor-detach",
+            "detail?.viewIfLoaded?.accessibilityCustomRotorsBlock = nil",
+            "",
+        ),
+        (
+            "rotor-modal",
+            "primary.presentedViewController == nil, detail.presentedViewController == nil",
+            "true",
+        ),
         (
             "sheet",
             "return GroupedLines.pageColour",

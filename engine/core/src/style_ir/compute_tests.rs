@@ -545,3 +545,140 @@ fn report_axis_ignores_visible_travel_beside_clip() {
         assert!(!style.report_across(travel));
     }
 }
+
+#[cfg(all(exact_theme_modes, any(not(exact_core_product), exact_platform_paint)))]
+#[test]
+fn inherited_platform_ink_resolves_in_the_childs_mode() {
+    use crate::layout_seam::{LayoutKind, Modes};
+    let pair = [0xff00ffff; 2];
+    let named = StyleValue::PlatformColor(1, pair);
+    let fixed = StyleValue::ColorPair(pair);
+    let mut session = CoreSession::new(1);
+    session.set_layout_driver(Some(alloc::boxed::Box::new(
+        crate::layout_seam::tests::MockDriver::default(),
+    )));
+    let (root, label, pinned) = session
+        .turn(|turn| {
+            turn.set_modes(Modes::new(0, 1, alloc::vec![named, fixed]))?;
+            let root = turn.layout_node(
+                "",
+                None,
+                LayoutKind::Container,
+                Constraints::default(),
+                StyleSite::default(),
+            )?;
+            turn.set_style_value(
+                root,
+                StylePropId::COLOR,
+                Some(StyleOperand::Value(StyleValue::ModeColor(1, false))),
+            )?;
+            let mut text = || {
+                turn.layout_node(
+                    "Dot",
+                    Some(root),
+                    LayoutKind::Text,
+                    Constraints::default(),
+                    StyleSite::default(),
+                )
+            };
+            let (label, pinned) = (text()?, text()?);
+            turn.set_style_value(
+                pinned,
+                StylePropId::MODE,
+                Some(StyleOperand::Value(Modes::pin(1, 1))),
+            )?;
+            Ok((root, label, pinned))
+        })
+        .unwrap();
+    let ink = |id| {
+        session
+            .computed_style(id)
+            .unwrap()
+            .extension(StylePropId::COLOR)
+    };
+    assert_eq!(ink(label), Some(named));
+    assert_eq!(ink(pinned), None);
+    let changed = StyleValue::PlatformColor(2, pair);
+    #[cfg(any(exact_native, exact_platform_paint))]
+    let before = session.reader_extended(label);
+    session
+        .turn(|turn| {
+            turn.set_style_value(root, StylePropId::COLOR, Some(StyleOperand::Value(changed)))
+        })
+        .unwrap();
+    assert_eq!(
+        session
+            .computed_style(label)
+            .unwrap()
+            .extension(StylePropId::COLOR),
+        Some(changed)
+    );
+    #[cfg(any(exact_native, exact_platform_paint))]
+    assert_ne!(before, session.reader_extended(label));
+}
+
+#[cfg(all(
+    exact_decoration_ink,
+    any(not(exact_core_product), exact_platform_paint)
+))]
+#[test]
+fn a_line_repaints_when_only_its_platform_name_changes() {
+    use crate::layout_seam::LayoutKind;
+    let mut session = CoreSession::new(1);
+    session.set_layout_driver(Some(alloc::boxed::Box::new(
+        crate::layout_seam::tests::MockDriver::default(),
+    )));
+    let named = |key| StyleValue::PlatformColor(key, [0xff00ffff; 2]);
+    let colour = |key| Some(StyleOperand::Value(named(key)));
+    let label = session
+        .turn(|turn| {
+            let label = turn.layout_node(
+                "Grid",
+                None,
+                LayoutKind::Text,
+                Constraints::default(),
+                StyleSite::default(),
+            )?;
+            turn.set_style_value(
+                label,
+                StylePropId::TEXT_DECORATION,
+                Some(StyleOperand::Value(StyleValue::Keyword(1))),
+            )?;
+            turn.set_style_value(label, StylePropId::TEXT_DECORATION_COLOR, colour(1))?;
+            Ok(label)
+        })
+        .unwrap();
+    let before = session.reader_extended(label);
+    session
+        .turn(|turn| turn.set_style_value(label, StylePropId::TEXT_DECORATION_COLOR, colour(2)))
+        .unwrap();
+    assert_ne!(before, session.reader_extended(label));
+
+    #[cfg(exact_theme_modes)]
+    {
+        use crate::layout_seam::Modes;
+        let modes = |window| Modes::new(window, 1, alloc::vec![named(1), named(2)]);
+        session
+            .turn(|turn| {
+                turn.set_modes(modes(0))?;
+                turn.set_style_value(
+                    label,
+                    StylePropId::TEXT_DECORATION_COLOR,
+                    Some(StyleOperand::Value(StyleValue::ModeColor(1, false))),
+                )
+            })
+            .unwrap();
+        let line = super::super::typography::LINE_INKS[0];
+        assert_eq!(
+            session.computed_style(label).unwrap().extension(line),
+            Some(named(1))
+        );
+        let before = session.reader_extended(label);
+        session.turn(|turn| turn.set_modes(modes(1))).unwrap();
+        assert_eq!(
+            session.computed_style(label).unwrap().extension(line),
+            Some(named(2))
+        );
+        assert_ne!(before, session.reader_extended(label));
+    }
+}

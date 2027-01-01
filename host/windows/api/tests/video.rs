@@ -1,4 +1,4 @@
-//! The CLI and the installed program agree on the movie inside app.exact.
+//! The CLI and the installed program agree on the movies inside app.exact.
 #![cfg(feature = "video")]
 use exact_windows_api::{admit, decode, encode, App, Art};
 
@@ -29,7 +29,7 @@ fn seeded_a_local_video_travels_with_the_plan() {
     std::fs::remove_file(file).unwrap();
     let (_, _, copy) = decode(&package, runner).unwrap();
     assert_eq!(art, copy);
-    assert_eq!(copy.video, MOVIE);
+    assert_eq!(copy.videos["assets/clip.mp4"], MOVIE);
 }
 
 #[test]
@@ -43,10 +43,62 @@ fn seeded_a_clip_needs_a_granted_address_or_the_packaged_mp4() {
         r#"video "assets/clip.mp4" poster="symbol:star""#,
         r#"video "assets/clip.mp4" -exact-video-start="best""#,
         r#"audio "assets/clip.mp4" endTime=3"#,
-        "video \"assets/a.mp4\"\n      video \"assets/b.mp4\"",
     ] {
         assert!(admit(&page(leaf), &App::default()).is_err(), "{leaf}");
     }
+}
+
+#[test]
+fn each_branch_and_component_brings_its_own_movie() {
+    let plan = contract::compile(
+        r#"component App:
+  state first = true
+  action next:
+    first = !first
+  view:
+    column:
+      button "Next" press=next
+      if first:
+        video "assets/b.mp4"
+      else:
+        video (first ? "assets/a.mp4" : "assets/c.mp4")
+      Clip(name="assets/b.mp4")
+      Clip(name="assets/d.mp4")
+
+component Clip(name: string):
+  view:
+    video name
+"#,
+    )
+    .unwrap();
+    let (app, root) = (App::default(), tempfile::tempdir().unwrap());
+    let runner = admit(&plan, &app).unwrap();
+    std::fs::create_dir(root.path().join("assets")).unwrap();
+    let names = ["a", "b", "c", "d"].map(|name| format!("assets/{name}.mp4"));
+    for name in &names {
+        let bytes = [MOVIE, name.as_bytes()].concat();
+        std::fs::write(root.path().join(name), bytes).unwrap();
+    }
+    let art = Art::collect(root.path(), &plan).unwrap();
+    assert!(art.videos.keys().eq(&names));
+    let package = encode(&app, &plan, &art).unwrap();
+    assert_eq!(decode(&package, runner).unwrap().2, art);
+
+    let mut short = art.clone();
+    short.videos.remove(&names[3]);
+    assert!(encode(&app, &plan, &short).is_err());
+
+    // Together the files may hold 64 MiB. A sparse file has a length and no contents.
+    let size = |name: &str, bytes: u64| {
+        let file = std::fs::File::create(root.path().join(name)).unwrap();
+        file.set_len(bytes).unwrap();
+    };
+    size(&names[0], 40 << 20);
+    size(&names[1], 30 << 20);
+    let errors = Art::collect(root.path(), &plan).unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].message.starts_with("`assets/b.mp4`"));
+    assert!(errors[0].message.contains("64 MiB"), "{errors:?}");
 }
 
 #[test]
@@ -79,11 +131,12 @@ fn seeded_a_video_stays_out_of_what_the_player_cannot_follow() {
     let turned = page("row rotate=5:\n        video \"assets/a.mp4\"");
     assert!(refused(&turned, &App::default()).contains("a `video`"));
 
-    let clip = page("video \"assets/a.mp4\"");
+    let clip = page("video \"assets/a.mp4\" poster=\"assets/a.png\" ended=next");
     let mut app = App::default();
-    assert!(admit(&clip, &app).is_ok());
-    app.uniform = true;
-    assert!(refused(&clip, &app).contains("Remove `renderer`"));
+    for uniform in [false, true] {
+        app.uniform = uniform;
+        assert_eq!(admit(&clip, &app).unwrap().name(), "video");
+    }
 }
 
 #[test]
@@ -153,7 +206,7 @@ component App:
     let root = tempfile::tempdir().unwrap();
     let art = Art::collect(root.path(), &plan).unwrap();
     let package = encode(&app, &plan, &art).unwrap();
-    assert!(decode(&package, runner).unwrap().2.video.is_empty());
+    assert!(decode(&package, runner).unwrap().2.videos.is_empty());
 }
 
 #[test]
@@ -167,23 +220,42 @@ fn a_literal_remote_movie_needs_no_bundled_bytes() {
     };
     let runner = admit(&plan, &app).unwrap();
     let package = encode(&app, &plan, &Art::default()).unwrap();
-    assert!(decode(&package, runner).unwrap().2.video.is_empty());
+    assert!(decode(&package, runner).unwrap().2.videos.is_empty());
 }
 
 #[test]
-fn best_uses_screen_pixels_and_the_fit_of_the_picture() {
-    use exact_linux_api::videos::{best, Room};
-    let small =
+fn a_clip_starts_at_what_the_last_ones_measured() {
+    use exact_linux_api::videos::rendition::{best, most, renditions, Rates, Room};
+    use std::time::{Duration, Instant};
+    let low =
         "#EXT-X-STREAM-INF:CODECS=\"avc1,mp4a\",BANDWIDTH=900000,RESOLUTION=640x360\nlow.m3u8\n";
-    let large = "#EXT-X-STREAM-INF:RESOLUTION=1920x1080,AVERAGE-BANDWIDTH=5500000,BANDWIDTH=6000000\nhigh.m3u8\n";
-    for entries in [[small, large], [large, small]] {
-        let master = format!("#EXTM3U\n{}", entries.concat());
-        let start = |size, cover| best(&master, Room { size, cover });
-        assert_eq!(start((1920, 1080), false), Some(6_000_000));
-        assert_eq!(start((1080, 1920), false), Some(900_000));
-        assert_eq!(start((1080, 1920), true), Some(6_000_000));
-        assert_eq!(start((200, 100), false), Some(900_000));
-        assert_eq!(start((0, 0), false), None);
+    let high = "#EXT-X-STREAM-INF:RESOLUTION=1920x1080,AVERAGE-BANDWIDTH=5500000,BANDWIDTH=6000000\nhigh.m3u8\n";
+    for entries in [[low, high], [high, low]] {
+        let all = renditions(&format!("#EXTM3U\n{}", entries.concat()));
+        let (rates, start) = (Rates::default(), Instant::now());
+        let after = |seconds| start + Duration::from_secs(seconds);
+        // `AdaptiveMediaSource` knows each rendition by its `BANDWIDTH`.
+        let first = |size, fit, second| {
+            best(&all, Room { size, fit }, rates.budget(after(second))).map(|r| r.peak)
+        };
+        let large = (1920, 1080);
+        assert_eq!(first(large, 2, 0), Some(6_000_000));
+        assert_eq!(first((1080, 1920), 2, 0), Some(900_000));
+        assert_eq!(first((1080, 1920), 3, 0), Some(6_000_000));
+        assert_eq!(first((0, 0), 2, 0), None);
+        // A segment of 500 kB takes two seconds, and a later one half a second.
+        rates.transfer(after(1), 500_000, Duration::from_secs(2));
+        assert_eq!(first(large, 2, 2), Some(900_000));
+        rates.transfer(after(3), 500_000, Duration::from_millis(500));
+        assert_eq!(first(large, 2, 4), Some(6_000_000));
+        rates.transfer(after(20), 500_000, Duration::from_secs(2));
+        assert_eq!(first(large, 2, 34), Some(900_000));
+        assert_eq!(first(large, 2, 51), Some(6_000_000));
+
+        let limit = |size| most(&all, Room { size, fit: 2 }, |r| r.peak);
+        assert_eq!(limit((640, 360)), Some(900_000));
+        assert_eq!(limit((641, 361)), Some(6_000_000));
+        assert_eq!(limit((0, 0)), None);
     }
 }
 
@@ -200,7 +272,7 @@ fn an_empty_source_leaves_the_other_choices_intact() {
         let plan = page(leaf);
         let runner = admit(&plan, &app).unwrap();
         let package = encode(&app, &plan, &Art::default()).unwrap();
-        assert!(decode(&package, runner).unwrap().2.video.is_empty());
+        assert!(decode(&package, runner).unwrap().2.videos.is_empty());
     }
     let app = App::default();
     let local = page(r#"video (a == 1 ? "" : "assets/a.mp4")"#);
@@ -208,10 +280,10 @@ fn an_empty_source_leaves_the_other_choices_intact() {
     std::fs::create_dir(root.path().join("assets")).unwrap();
     std::fs::write(root.path().join("assets/a.mp4"), MOVIE).unwrap();
     let art = Art::collect(root.path(), &local).unwrap();
-    assert_eq!(art.video.len(), MOVIE.len());
+    assert_eq!(art.videos["assets/a.mp4"], MOVIE);
     let runner = admit(&local, &app).unwrap();
     let package = encode(&app, &local, &art).unwrap();
-    assert_eq!(decode(&package, runner).unwrap().2.video, MOVIE);
+    assert_eq!(decode(&package, runner).unwrap().2, art);
     let denied = page(r#"video (a == 1 ? "" : "https://elsewhere.example.com/a.mp4")"#);
     assert!(admit(&denied, &app).is_err());
 }
@@ -258,5 +330,32 @@ component App:
         };
         assert_eq!(admit(&plan, &app).unwrap().name(), "video");
         assert!(admit(&plan, &App::default()).is_err(), "{method}");
+    }
+}
+
+#[test]
+fn cuts_need_a_bundled_movie_even_with_a_network_grant() {
+    let app = App {
+        grants: vec!["net.fetch https://example.com".into()],
+        ..App::default()
+    };
+    let preview = |src: &str| {
+        page(&format!(
+            r#"video {src} -exact-video-cuts="1:5,7:10" autoplay=true timeupdate=sample ended=next"#
+        ))
+    };
+    let local = preview(r#"(a == 1 ? "assets/a.mp4" : "assets/b.mp4")"#);
+    assert_eq!(admit(&local, &app).unwrap().name(), "video");
+    for src in [
+        r#"(a == 1 ? "assets/a.mp4" : "https://example.com/a.mp4")"#,
+        r#"`assets/${a}.mp4`"#,
+    ] {
+        let errors = admit(&preview(src), &app).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("-exact-video-cuts") && e.message.contains("assets/")),
+            "{errors:?}"
+        );
     }
 }

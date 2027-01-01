@@ -514,7 +514,7 @@ fn app_sources_bundle_app_ts_without_unused_exports() {
     fs::write(&entry, &source).unwrap();
     fs::write(
         app.join("app.json"),
-        r#"{"app":{"id":"org.exact.fixture.data","name":"Letter count"},"modules":["app-sources"],"env":["TEST_COUNT_LETTER","TEST_API_BASE"]}"#,
+        r#"{"app":{"id":"org.exact.fixture.data","name":"Letter count"},"modules":["app-sources"],"env":["TEST_COUNT_LETTER","TEST_API_BASE","SHARE_BASE"]}"#,
     )
     .unwrap();
     fs::write(
@@ -543,6 +543,10 @@ export const unused = () => 'UNUSED_EXPORT_MARKER'"#,
         "export const letter = () => import.meta.env.TEST_COUNT_LETTER ?? 'LAZY_CHUNK_MARKER'",
     )
     .unwrap();
+    fs::write(app.join("share.ts"), "export * from './shared'").unwrap();
+    let reader = app.join("shared.ts");
+    let read = "export const base = import.meta.env.SHARE_BASE";
+    fs::write(&reader, read).unwrap();
     let options = |name: &str| Build {
         app: app.clone(),
         out: temp.path().join(name),
@@ -612,6 +616,26 @@ export const unused = () => 'UNUSED_EXPORT_MARKER'"#,
     fs::write(app.join(".env.local"), "TEST_COUNT_LETTER=b").unwrap();
     let (_, configured) = rebuild("configured", 3);
     assert_ne!(configured, changed, "the lazy chunk must change");
+
+    // A change outside the browser bundle can leave a public setting unused.
+    fs::write(&reader, "export const base = ''").unwrap();
+    let (result, watched) = session.build_observed(&options("unused"));
+    assert_ne!(result.exit_code, 0);
+    assert!(
+        result
+            .findings
+            .iter()
+            .any(|d| d.message.contains("Remove unused SHARE_BASE")),
+        "{:?}",
+        result.findings
+    );
+    for input in ["share.ts", "shared.ts"] {
+        assert!(
+            paths.contains(&root.join(input)) && watched.contains(&root.join(input)),
+            "{input}"
+        );
+    }
+    fs::write(reader, read).unwrap();
 
     fs::write(&entry, replace_one(&source, "shape number", "shape string")).unwrap();
     let (result, _) = session.build_observed(&options("invalid"));
@@ -709,6 +733,41 @@ fn rust_sources_watch_a_workspace_above_the_app() {
     for file in ["Cargo.toml", "Cargo.lock"] {
         assert!(paths.contains(&root.join(file)), "missing watch for {file}");
     }
+}
+
+#[test]
+fn a_preload_needs_an_app_ts_that_the_page_bundles() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    copy_fixture(&app, RESOURCE);
+    let out = temp.path().join("out");
+    let publish_with = |modules: &str| {
+        let manifest = format!(
+            r#"{{"app":{{"id":"org.exact.fixture.data","name":"Letter count"}},{modules}"web_module_preload":["./letter"]}}"#
+        );
+        fs::write(app.join("app.json"), manifest).unwrap();
+        publish(&app, &out, false)
+    };
+    let refused = |modules: &str| {
+        let result = publish_with(modules);
+        let message = &result.findings[0].message;
+        let names = message.contains("web_module_preload") && message.contains("app-sources");
+        assert!(result.exit_code != 0 && names, "{message}");
+        assert!(!out.exists());
+    };
+    let trusted = r#""modules":["app-sources"],"#;
+    refused("");
+    let entry = app.join("modules/web/index.mjs");
+    fs::create_dir_all(entry.parent().unwrap()).unwrap();
+    fs::write(&entry, "export const countLetters = () => 3").unwrap();
+    refused(trusted);
+
+    fs::remove_dir_all(app.join("modules")).unwrap();
+    fs::write(app.join("letter.ts"), "export const letter = 'a'").unwrap();
+    let source = "export async function countLetters(text: string) { return text.split((await import('./letter')).letter).length }";
+    fs::write(app.join("app.ts"), source).unwrap();
+    let result = publish_with(trusted);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
 }
 
 #[test]

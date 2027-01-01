@@ -146,6 +146,7 @@ static inline bool exact_val_w_bool(exact_buf *w, bool v) {
     return exact_buf_append(w, pair, 2u);
 }
 static inline bool exact_val_w_str(exact_buf *w, exact_str s) {
+    if (s.len > (size_t)UINT32_MAX) return false;
     uint32_t n = (uint32_t)s.len;
     return exact_val_w_u8(w, EXACT_TEXT) && exact_val_w_u32(w, n)
         && exact_buf_append(w, s.data, s.len);
@@ -522,6 +523,26 @@ static inline int64_t exact_ref_dec_(volatile int64_t *p) {
 #endif
 }
 
+static inline void exact_flag_set_(volatile int32_t *p, int32_t v) {
+#if defined(__wasm__)
+    *p = v;
+#elif defined(_MSC_VER) && !defined(__clang__)
+    _InterlockedExchange((volatile long *)p, (long)v);
+#else
+    __atomic_store_n(p, v, __ATOMIC_RELEASE);
+#endif
+}
+
+static inline int32_t exact_flag_get_(const volatile int32_t *p) {
+#if defined(__wasm__)
+    return *p;
+#elif defined(_MSC_VER) && !defined(__clang__)
+    return (int32_t)_InterlockedCompareExchange((volatile long *)p, 0L, 0L);
+#else
+    return __atomic_load_n(p, __ATOMIC_ACQUIRE);
+#endif
+}
+
 typedef struct exact_slab_buf_ {
     volatile int64_t refs;
     size_t length;
@@ -608,6 +629,22 @@ static inline exact_view exact_slab_buf_into_direct_view_(exact_slab_buf_ *b) {
     v.bytes.data = b ? b->bytes : NULL;
     v.bytes.length = b ? b->length : 0u;
     return v;
+}
+
+static inline bool exact_str_into_direct_view_(exact_str s, exact_view *out) {
+    if (!out) return false;
+    if (s.len == 0) {
+        out->handle = 0;
+        out->bytes.data = NULL;
+        out->bytes.length = 0;
+        return true;
+    }
+    if (!s.data || !exact_utf8_valid_((const uint8_t *)s.data, s.len)) return false;
+    exact_slab_buf_ *buf = exact_slab_buf_alloc_(s.len);
+    if (!buf) return false;
+    memcpy(buf->bytes, s.data, s.len);
+    *out = exact_slab_buf_into_direct_view_(buf);
+    return true;
 }
 
 static inline void exact_drop_view_impl_(uint64_t handle) {
@@ -699,8 +736,9 @@ static inline void exact_http_json_bytes(exact_http_req *req, const uint8_t *dat
     exact_http_ensure_json_ct_(req);
 }
 static inline void exact_http_timeout_ms(exact_http_req *req, uint64_t ms) {
+    const uint64_t max_ms = 8999999999999999ULL;
     req->has_timeout = true;
-    req->timeout_ms = ms ? ms : 1u;
+    req->timeout_ms = ms == 0u ? 1u : (ms > max_ms ? max_ms : ms);
 }
 static inline void exact_http_no_timeout(exact_http_req *req) {
     req->has_timeout = true;

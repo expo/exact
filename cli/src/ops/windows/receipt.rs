@@ -8,6 +8,72 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(super) fn display_calls(
+    plan: &exact_plan::Plan,
+    map: &contract::SourceMap,
+) -> std::collections::BTreeSet<String> {
+    let mut calls = std::collections::BTreeSet::new();
+    if !plan.modules.iter().any(|row| {
+        plan.str(row.package) == "local/screen-capture"
+            && plan.str(row.declared) == "captureScreens"
+    }) {
+        return calls;
+    }
+    calls.insert("captureScreens".into());
+    // The plan keeps the declared name. Each source can import it under a different alias.
+    for (_, text) in map
+        .compiled_sources()
+        .filter(|(_, text)| text.contains("captureScreens"))
+    {
+        let Ok(file) = contract_syntax::parse(text) else {
+            continue;
+        };
+        for import in file
+            .uses
+            .iter()
+            .filter(|u| u.path == "local/screen-capture")
+        {
+            for name in &import.names {
+                if name.name == "captureScreens" {
+                    calls.extend(name.alias.iter().cloned());
+                }
+            }
+        }
+    }
+    calls
+}
+
+pub(super) fn prepare_display(path: &Path, directory: &Path) -> io::Result<()> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    const LIMIT: u64 = 32 * 1024 * 1024;
+    fs::File::open(path)?
+        .take(LIMIT + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > LIMIT {
+        return Err(io::Error::other("Use a display PNG up to 32 MiB."));
+    }
+    let invalid = |e: png::DecodingError| {
+        io::Error::other(format!("Use a display PNG for {} ({e}).", path.display()))
+    };
+    let mut reader = png::Decoder::new(io::Cursor::new(&bytes))
+        .read_info()
+        .map_err(invalid)?;
+    // Match the Windows picture loader and its WIC decoder.
+    let (width, height) = reader.info().size();
+    if width > 8192 || height > 8192 || width * height > 1 << 24 {
+        return Err(io::Error::other(
+            "Use a display PNG up to 8192 pixels per side and 16,777,216 pixels in total.",
+        ));
+    }
+    let size = reader
+        .output_buffer_size()
+        .filter(|n| *n <= 128 * 1024 * 1024)
+        .ok_or_else(|| io::Error::other("Use a smaller display PNG."))?;
+    reader.next_frame(&mut vec![0; size]).map_err(invalid)?;
+    fs::write(directory.join("display.png"), bytes)
+}
+
 /// Left, top, right and bottom, in logical pixels.
 type Edges = [i32; 4];
 
@@ -38,7 +104,9 @@ enum Cover {
 pub(super) struct Frame {
     pub window: usize,
     /// Number of input transitions presented, or None if the window discarded one.
-    pub delivered: Option<usize>,
+    delivered: Option<usize>,
+    pub state: Option<State>,
+    refusal: Option<Refusal>,
     /// The message that asks for a still window, and the request that the window now answers.
     pub hold: u32,
     pub keyboard: u32,
@@ -51,24 +119,155 @@ pub(super) struct Frame {
     /// Physical pixels in a logical one.
     scale: (f32, f32),
     pub targets: Vec<Target>,
+    unpainted: std::collections::BTreeMap<String, String>,
+    last_error: Option<String>,
     /// The testIds of the password fields, which are no targets.
     passwords: Vec<String>,
     covers: Vec<(Cover, Edges)>,
+    page: Option<Page>,
+    #[serde(skip)]
+    pub since: usize,
 }
 
-pub(super) fn target<'a>(targets: &'a [Target], id: &str) -> Result<&'a Target, String> {
-    let mut found = targets.iter().filter(|t| t.id == id);
-    let first = found
-        .next()
-        .ok_or_else(|| format!("No painted element has testId {id:?}."))?;
+#[derive(Clone, Deserialize)]
+struct Page {
+    logical: [u32; 2],
+    physical: [u32; 2],
+    visible: bool,
+    minimized: bool,
+    route: String,
+    painted: bool,
+    mounted: usize,
+    texts: Vec<String>,
+    changes: Vec<[u32; 3]>,
+}
+
+#[derive(Clone, Deserialize)]
+pub(super) struct State {
+    focus: String,
+    revision: u64,
+    active: Option<bool>,
+}
+
+#[derive(Clone, Deserialize)]
+struct Refusal {
+    reason: String,
+    state: State,
+}
+
+impl Frame {
+    pub fn delivery(&self, seen: Option<&State>) -> Result<usize, Problem> {
+        if let Some(count) = self.delivered {
+            return Ok(count);
+        }
+        let Some(Refusal { reason, state }) = &self.refusal else {
+            return Err(Problem::Failed(
+                "Windows refused the input without a reason. Rebuild with matching Windows host source.".into(),
+            ));
+        };
+        let activation = |active| match active {
+            Some(true) => "active",
+            Some(false) => "inactive",
+            None => "unknown",
+        };
+        let mut why = format!("Windows refused the input. {reason}");
+        if let Some(last) = seen {
+            why.push_str(&format!(
+                " From the last frame read to input arrival, page focus {} → {}, page revision {} → {}, window {} → {}.",
+                last.focus, state.focus, last.revision, state.revision, activation(last.active), activation(state.active)
+            ));
+        } else {
+            why.push_str(&format!(
+                " Page focus {}, page revision {}, window {}.",
+                state.focus,
+                state.revision,
+                activation(state.active)
+            ));
+        }
+        Err(Problem::Failed(why))
+    }
+
+    pub fn change_count(&self) -> usize {
+        self.page.as_ref().map_or(0, |page| page.changes.len())
+    }
+}
+
+fn missing(frame: &Frame, id: &str) -> String {
+    let mut why = format!("No painted element has testId {id:?}.");
+    if let Some(reason) = frame.unpainted.get(id) {
+        why.push_str(&format!(" Mounted but {reason}."));
+    } else if frame.passwords.iter().any(|name| name == id) {
+        why.push_str(" Mounted but private.");
+    } else {
+        why.push_str(" The page has no element with this testId.");
+    }
+    const LIMIT: usize = 12;
+    let ids: std::collections::BTreeSet<_> = frame.targets.iter().map(|t| &t.id).collect();
+    if ids.is_empty() {
+        why.push_str(" No testIds are painted.");
+    } else {
+        let names = ids
+            .iter()
+            .take(LIMIT)
+            .map(|name| format!("{:?}", format!("{name:.80}")))
+            .collect::<Vec<_>>();
+        why.push_str(&format!(" Painted testIds include {}", names.join(", ")));
+        if ids.len() > LIMIT {
+            why.push_str(&format!(" and {} more", ids.len() - LIMIT));
+        }
+        why.push('.');
+    }
+    if let Some(page) = &frame.page {
+        let [w, h] = page.logical;
+        let [pw, ph] = page.physical;
+        let visibility = if page.visible { "visible" } else { "hidden" };
+        let state = if page.minimized {
+            "minimized"
+        } else {
+            "not minimized"
+        };
+        why.push_str(&format!(" At the last presentation on {:?}, the window was {visibility} and {state}. Content measured {w}×{h} logical pixels ({pw}×{ph} physical pixels).", page.route));
+        if !page.painted {
+            why.push_str(&format!(
+                " The page is empty ({} mounted elements).",
+                page.mounted
+            ));
+        } else if !page.texts.is_empty() {
+            let texts = page
+                .texts
+                .iter()
+                .map(|s| format!("{s:?}"))
+                .collect::<Vec<_>>();
+            why.push_str(&format!(" Painted text includes {}.", texts.join(", ")));
+        }
+        let mut changes = page.changes.iter().skip(frame.since).peekable();
+        if changes.peek().is_some() {
+            why.push_str(" Client changes since the previous step (physical pixels)");
+            for [w, h, dpi] in changes {
+                why.push_str(&format!(" → {w}×{h} at {dpi} DPI"));
+            }
+            why.push('.');
+        } else {
+            why.push_str(" No resize or DPI change since the previous step.");
+        }
+    }
+    if let Some(error) = &frame.last_error {
+        why.push_str(&format!(" Last error was {error:?}."));
+    }
+    why
+}
+
+pub(super) fn target<'a>(frame: &'a Frame, id: &str) -> Result<&'a Target, String> {
+    let mut found = frame.targets.iter().filter(|t| t.id == id);
+    let first = found.next().ok_or_else(|| missing(frame, id))?;
     if found.next().is_some() {
         return Err(format!("Multiple painted targets have testId {id:?}."));
     }
     Ok(first)
 }
 
-pub(super) fn point(targets: &[Target], id: &str) -> Result<(i32, i32), String> {
-    let (x, y) = target(targets, id)?.point;
+fn point(frame: &Frame, id: &str) -> Result<(i32, i32), String> {
+    let (x, y) = target(frame, id)?.point;
     if !(0..=32767).contains(&x) || !(0..=32767).contains(&y) {
         return Err(format!("{id:?} is outside the pointer range."));
     }
@@ -82,7 +281,7 @@ pub(super) fn ready(
     input: &WindowsInput<'_>,
     tapped: bool,
 ) -> Result<bool, String> {
-    let t = target(&frame.targets, id)?;
+    let t = target(frame, id)?;
     if let WindowsInput::Drag(Step::Drag { from, to, .. }) = input {
         place(frame, id, *from)?;
         if let Some((name, offset)) = to {
@@ -128,10 +327,10 @@ type Point = (f64, f64);
 
 fn place(frame: &Frame, id: &str, at: Option<Point>) -> Result<Point, String> {
     let Some((x, y)) = at else {
-        let (x, y) = point(&frame.targets, id)?;
+        let (x, y) = point(frame, id)?;
         return Ok((x.into(), y.into()));
     };
-    let target = target(&frame.targets, id)?;
+    let target = target(frame, id)?;
     let Some(&([left, top, ..], [l, t, r, b])) = target.boxes.first() else {
         return Err(format!("No visible box for {id:?}."));
     };
@@ -158,7 +357,7 @@ pub(super) fn drive<'a>(
     input: WindowsInput<'a>,
     mut send: impl FnMut(Event<'a>) -> Result<(), Problem>,
 ) -> Result<(), Problem> {
-    let t = target(&frame.targets, id).map_err(Problem::Failed)?;
+    let t = target(frame, id).map_err(Problem::Failed)?;
     let pause = |ms: Option<f64>| {
         if let Some(ms) = ms {
             std::thread::sleep(Duration::from_secs_f64(ms / 1000.));
@@ -166,7 +365,7 @@ pub(super) fn drive<'a>(
     };
     match input {
         WindowsInput::Tap => {
-            let (x, y) = point(&frame.targets, id).map_err(Problem::Failed)?;
+            let (x, y) = point(frame, id).map_err(Problem::Failed)?;
             send(Event::Down(packed(x, y)))?;
             send(Event::Up(packed(x, y)))
         }
@@ -260,7 +459,7 @@ pub(super) fn region(
     if frame.passwords.iter().any(|password| password == id) {
         return unknown(PASSWORD);
     }
-    let boxes = &target(&frame.targets, id).map_err(missed)?.boxes;
+    let boxes = &target(frame, id).map_err(missed)?.boxes;
     let join = |all: &mut dyn Iterator<Item = Edges>| {
         all.reduce(|a, b| {
             [
@@ -406,7 +605,7 @@ mod tests {
                 "id": "meter", "node": 42, "focused": true, "disabled": false, "editable": true, "canvas": true, "point": [184, 64], "text": "",
                 "boxes": [[[24, 40, 344, 88], [24, 40, 344, 88]]],
             }],
-            "passwords": [],
+            "passwords": [], "unpainted": {},
             "covers": [],
         });
         change(&mut frame);
@@ -414,25 +613,171 @@ mod tests {
     }
 
     #[test]
-    fn only_one_painted_target_in_pointer_range_can_receive_a_tap() {
-        let row = |x, y| Target {
-            id: "meter".into(),
-            node: 42,
-            focused: false,
-            disabled: false,
-            editable: false,
-            canvas: false,
-            point: (x, y),
-            text: String::new(),
-            boxes: Vec::new(),
+    fn refused_after_focus_check() {
+        let seen = frame(|f| {
+            f["state"] = serde_json::json!({"focus":"words", "revision":7, "active":true});
+        });
+        let refused = frame(|f| {
+            f["delivered"] = serde_json::Value::Null;
+            f["refusal"] = serde_json::json!({
+                "reason":"The native editor lost keyboard focus.",
+                "state":{"focus":"stage", "revision":8, "active":false}
+            });
+        });
+        let Err(Problem::Failed(why)) = refused.delivery(seen.state.as_ref()) else {
+            panic!("a refusal must fail the step");
         };
-        let rows = [row(0, 32767), row(1, 2)];
-        assert_eq!(point(&rows[..1], "meter"), Ok((0, 32767)));
-        assert!(point(&rows, "meter").unwrap_err().contains("Multiple"));
-        assert!(point(&rows, "other").unwrap_err().contains("No painted"));
-        for bad in [row(-1, 0), row(0, 32768)] {
-            assert!(point(&[bad], "meter").unwrap_err().contains("range"));
+        for fact in [
+            "lost keyboard focus",
+            "words",
+            "stage",
+            "7 → 8",
+            "active → inactive",
+        ] {
+            assert!(why.contains(fact), "{why}");
         }
+    }
+
+    #[test]
+    fn refusal_keeps_the_state_at_arrival_across_repaints() {
+        let refused = frame(|f| {
+            f["delivered"] = serde_json::Value::Null;
+            f["state"] = serde_json::json!({"focus":"later", "revision":9, "active":true});
+            f["refusal"] = serde_json::json!({
+                "reason":"The edit exceeds the limit of 2 UTF-16 units.",
+                "state":{"focus":"words", "revision":8, "active":null}
+            });
+        });
+        let Err(Problem::Failed(why)) = refused.delivery(None) else {
+            panic!("a refusal must fail the step");
+        };
+        assert!(
+            why.contains("2 UTF-16 units")
+                && why.contains("words")
+                && why.contains("revision 8")
+                && !why.contains("later"),
+            "{why}"
+        );
+        assert!(matches!(frame(|_| {}).delivery(None), Ok(0)));
+    }
+
+    #[test]
+    fn display_file_is_decoded_before_launch() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fixture.png");
+        fs::write(&path, [0; 24]).unwrap();
+        assert!(prepare_display(&path, dir.path()).is_err());
+        let display = dir.path().join("display.png");
+        assert!(!display.exists());
+        let mut bytes = Vec::new();
+        png::Encoder::new(&mut bytes, 2, 1)
+            .write_header()
+            .unwrap()
+            .write_image_data(&[17, 94])
+            .unwrap();
+        fs::write(&path, &bytes).unwrap();
+        prepare_display(&path, dir.path()).unwrap();
+        assert_eq!(fs::read(display).unwrap(), bytes);
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(33 << 20)
+            .unwrap();
+        assert!(prepare_display(&path, dir.path()).is_err());
+    }
+
+    #[test]
+    fn display_fits_the_windows_picture_decoder() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wide.png");
+        png::Encoder::new(fs::File::create(&path).unwrap(), 8193, 1)
+            .write_header()
+            .unwrap()
+            .write_image_data(&[0; 8193])
+            .unwrap();
+        assert!(prepare_display(&path, dir.path()).is_err());
+    }
+
+    #[test]
+    fn missing_words_after_resize() {
+        let f = frame(|f| {
+            f["targets"] = serde_json::json!([]);
+            f["page"] = serde_json::json!({
+                "logical":[800,600],"physical":[1000,750],"route":"/edit",
+                "visible":false,"minimized":true,"painted":false,"mounted":4,
+                "texts":[],"changes":[[900,700,96],[1000,750,120]]
+            });
+        });
+        let why = missing(&f, "words");
+        for fact in [
+            "The page has no element with this testId.",
+            "empty",
+            "4 mounted",
+            "800×600 logical",
+            "1000×750 physical",
+            "hidden and minimized",
+            "/edit",
+            "900×700 at 96 DPI",
+            "1000×750 at 120 DPI",
+        ] {
+            assert!(why.contains(fact), "{why}");
+        }
+    }
+
+    #[test]
+    fn missing_on_an_unnamed_page_shows_only_recent_changes() {
+        let mut f = frame(|f| {
+            f["targets"] = serde_json::json!([]);
+            f["page"] = serde_json::json!({
+                "logical":[800,600],"physical":[1000,750],"route":"/",
+                "visible":true,"minimized":false,"painted":true,"mounted":4,
+                "texts":["Editor closed"],"changes":[[900,700,96],[1000,750,120]]
+            });
+        });
+        f.since = 1;
+        let why = missing(&f, "words");
+        assert!(why.contains("Editor closed") && why.contains("visible and not minimized"));
+        assert!(!why.contains("empty") && !why.contains("96 DPI"));
+        assert!(why.contains("120 DPI"));
+        f.since = f.change_count();
+        assert!(missing(&f, "words").contains("No resize or DPI change"));
+    }
+
+    #[test]
+    fn missing_target_describes_the_presented_frame() {
+        let mut f = frame(|f| {
+            f["unpainted"] = serde_json::json!({"stage":"clipped"});
+            f["last_error"] = "captureScreens failed".into();
+        });
+        let why = |f: &Frame, id| ready(f, id, &WindowsInput::Tap, false).unwrap_err();
+        assert_eq!(
+            why(&f, "stage"),
+            r#"No painted element has testId "stage". Mounted but clipped. Painted testIds include "meter". Last error was "captureScreens failed"."#
+        );
+        for i in (0..14).rev() {
+            let mut row = f.targets[0].clone();
+            row.id = format!("id{i:02}");
+            f.targets.push(row);
+        }
+        let message = why(&f, "absent");
+        assert!(message.contains(r#""id00", "id01""#) && message.contains("3 more"));
+        assert!(!message.contains("Mounted") && !message.contains("id12"));
+        f.targets.clear();
+        assert!(why(&f, "absent").contains("No testIds are painted"));
+    }
+
+    #[test]
+    fn only_one_painted_target_in_pointer_range_can_receive_a_tap() {
+        let mut f = frame(|_| ());
+        f.targets[0].point = (0, 32767);
+        assert_eq!(point(&f, "meter"), Ok((0, 32767)));
+        for bad in [(-1, 0), (0, 32768)] {
+            f.targets[0].point = bad;
+            assert!(point(&f, "meter").unwrap_err().contains("range"));
+        }
+        f.targets.push(f.targets[0].clone());
+        assert!(point(&f, "meter").unwrap_err().contains("Multiple"));
     }
 
     #[test]
@@ -600,7 +945,7 @@ mod tests {
             f["targets"] = serde_json::json!([]);
         });
         assert!(read(&password, CROP).starts_with("unknown: Keep password"));
-        assert!(point(&password.targets, "meter").is_err());
+        assert!(point(&password, "meter").is_err());
     }
 
     #[test]

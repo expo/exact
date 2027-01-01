@@ -185,7 +185,7 @@ pub(super) fn attach(graph: &mut Graph, plan: &Plan) -> Result<(), String> {
                         }
                     }
                 }
-                Carried::Scroll => scroll_key(graph, plan, site, &node, &handler)?,
+                Carried::Scroll => scroll_key(graph, plan, site, &handler)?,
                 Carried::Fixed(_)
                 | Carried::Focus
                 | Carried::None
@@ -232,21 +232,17 @@ fn scroll_key(
     graph: &mut Graph,
     plan: &Plan,
     site: NodesId,
-    node: &NodesRow,
     handler: &HandlersRow,
 ) -> Result<(), String> {
     let Some((action, parameter)) = parameter(plan, handler, 2) else {
         return Ok(());
     };
     if crate::list_window::pitch(plan, site).is_some_and(|window| window.scroll) {
-        // Window admission selects a single keyed repetition owned by this list.
-        let (_, region) = plan
-            .regions_at(Some(site), node.arm)
-            .next()
-            .ok_or("a windowed scroll record needs its keyed list")?;
-        let scope = graph.scope(region.arms.iter().next());
-        let key = graph.code(plan, region.key, 0, scope, None)?;
-        graph.edge(key, graph.actions[action].params + parameter);
+        for region in crate::list_window::loops(plan, site) {
+            let scope = graph.scope(region.arms.iter().next());
+            let key = graph.code(plan, region.key, 0, scope, None)?;
+            graph.edge(key, graph.actions[action].params + parameter);
+        }
     }
     Ok(())
 }

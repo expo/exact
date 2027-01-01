@@ -145,6 +145,29 @@ private final class TestSurfacePan: SurfacePan {
         precondition(pan.refused == (p != point))
       }
     }
+    // `-exact-pan-start="none"` on a box keeps a contact inside it from the pan around it.
+    let (panel, box, button) = (UIView(), UIView(), UIView())
+    panel.addSubview(box)
+    box.addSubview(button)
+    let stop = ScrollPolicyPan(target: nil, action: nil)
+    box.addGestureRecognizer(stop)
+    for (policy, target, starts) in [
+      (UInt32(64), button, false), (64 | 257, box, false), (64, panel, true), (0, button, true),
+    ] {
+      stop.policy = policy
+      for axis in [UInt32(0), 3] {
+        let pan = TestPan { _ in fatalError("a stopped pan sent a sample") }
+        panel.addGestureRecognizer(pan)
+        pan.policy = axis | 4 | 8
+        pan.touch.target = target
+        pan.touchesBegan([pan.touch], with: event)
+        // With `touch-action`, a stopped pan still keeps its scroll policy.
+        precondition(pan.refused == (!starts && axis == 0), "pan from \(policy), axis \(axis)")
+        precondition(pan.cancelsTouchesInView == (starts || axis == 0))
+        if !starts, axis != 0 { pan.track(.began, translation: .zero, velocity: .zero) }
+        panel.removeGestureRecognizer(pan)
+      }
+    }
     let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
     scroll.contentSize = CGSize(width: 100, height: 500)
     let window = UIWindow(frame: scroll.bounds)

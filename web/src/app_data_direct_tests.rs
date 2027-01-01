@@ -506,7 +506,7 @@ component App:
     );
     // 2.5: private source map for bundled direct output prepends ';' for the injected import line.
     let root5 = t5.path().join("app").canonicalize().unwrap();
-    let plan5 = contract::compile_path(&root5.join("app.contract")).unwrap();
+    let (plan5, sources) = contract::compile_path_mapped(&root5.join("app.contract")).unwrap();
     let direct5 = exact_library_build::direct::inspect(&root5).unwrap();
     let surface5 = exact_js_ts_build::direct::DirectSurface {
         tables: direct5.tables,
@@ -520,6 +520,7 @@ component App:
         &["score".into()],
         None,
         &plan5,
+        &sources,
         &mut |p| p.canonicalize(),
         Some(&mut private_maps),
         Some(crate::app_data::esm::DirectLink {

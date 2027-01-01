@@ -34,7 +34,28 @@ impl Services for Server {
     fn clock(&mut self) -> Option<exact_library_carrier::ClockSample> {
         None
     }
-    fn service(&mut self, _: exact_library_carrier::ServiceOp) {}
+    fn service(&mut self, op: exact_library_carrier::ServiceOp) {
+        match op {
+            exact_library_carrier::ServiceOp::HttpOpen { token, req } => {
+                let body = match req.body {
+                    exact_library_carrier::HttpBodySpec::Bytes(table) => Some(table),
+                    _ => None,
+                };
+                let _ = self.0.send(Heard::Sent(
+                    token,
+                    Request {
+                        method: req.method,
+                        url: req.url,
+                        headers: req.headers,
+                        body,
+                        timeout: req.timeout,
+                    },
+                ));
+            }
+            exact_library_carrier::ServiceOp::HttpCancel { .. } => {}
+            _ => {}
+        }
+    }
 }
 
 struct Session {
@@ -131,11 +152,11 @@ fn waits(answered: &Receiver<Answer>) -> bool {
     )
 }
 
-fn ok(status: u16, body: &str) -> Result<Reply, String> {
+fn ok(status: u16, body: &str) -> Result<Reply, exact_library_carrier::ReplyFailure> {
     ok_with(status, &[], body)
 }
 
-fn ok_with(status: u16, headers: &[(&str, &str)], body: &str) -> Result<Reply, String> {
+fn ok_with(status: u16, headers: &[(&str, &str)], body: &str) -> Result<Reply, exact_library_carrier::ReplyFailure> {
     Ok(Reply {
         status,
         headers: headers

@@ -19,6 +19,14 @@ pub(crate) fn declared(app: &serde_json::Value) -> Result<Rows> {
 
 /// The surfaces that `app.json` declares, and a row for each shader canvas of the plan.
 fn drawn(app: &serde_json::Value, plan: Option<&Plan>) -> Result<Rows> {
+    if let Some(plan) = plan {
+        let has_game = super::parse_worlds_value(app)?.is_some();
+        if let Some(call) = super::model_call(plan, has_game.then_some(app))? {
+            let call = &call[1..];
+            reject_if!(!has_game =>
+                "Android {call} needs a game. Declare worlds.world in app.json or remove the call.");
+        }
+    }
     let mut rows = Rows::new();
     shared::declared(app, &mut rows)?;
     let only = rows.is_empty();
@@ -171,12 +179,20 @@ fn read_plan(path: &Path) -> Result<Plan> {
 
 /// Writes the crate of the app's surface library, and answers whether the app has any surface.
 pub fn generate(workspace: &Path, app: &Path, plan: &Path, out: &Path) -> Result<bool> {
-    let plan = read_plan(plan)?;
-    let rows = rows(app, &plan)?;
+    generate_from_plan(workspace, app, &read_plan(plan)?, out)
+}
+
+pub(crate) fn generate_from_plan(
+    workspace: &Path,
+    app: &Path,
+    plan: &Plan,
+    out: &Path,
+) -> Result<bool> {
+    let rows = rows(app, plan)?;
     if rows.is_empty() {
         return Ok(false);
     }
-    if let Some((_, why)) = shader_refusals(&plan, app).into_iter().next() {
+    if let Some((_, why)) = shader_refusals(plan, app).into_iter().next() {
         return Err(why);
     }
     let root = valid_workspace(workspace)?;
@@ -204,9 +220,9 @@ pub fn generate(workspace: &Path, app: &Path, plan: &Path, out: &Path) -> Result
     for (package, dir) in &resolved.packages {
         dependencies.insert(package.clone(), shared::path_dependency(dir));
     }
-    let shaders = shaders(&plan);
+    let shaders = shaders(plan);
     if !shaders.is_empty() {
-        Shaders::read(&plan, &resolved.app, |_, _| Ok(()))?.write(&engine, &out.join(SHADERS))?;
+        Shaders::read(plan, &resolved.app, |_, _| Ok(()))?.write(&engine, &out.join(SHADERS))?;
         let dependency = shared::path_dependency(Path::new(SHADERS));
         dependencies.insert(SHADERS_PACKAGE.into(), dependency);
     }

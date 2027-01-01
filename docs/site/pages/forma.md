@@ -48,7 +48,7 @@ component App:
         text "Always dark"
 ```
 
-With an `app.json` that sets `app.id` and `app.name`, this app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. [Windows](platforms/windows.md#what-windows-shows) takes the same colours, lengths and [bundled fonts](styles.md#bundled-fonts), and refuses shadows and motion.
+With an `app.json` that sets `app.id` and `app.name`, this app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. [Windows](platforms/windows.md#what-windows-shows) takes the same colours, lengths and [bundled fonts](styles.md#bundled-fonts). It draws a `box-shadow` on a box, written out or from a token, only in an app with the [uniform renderer](platforms/windows.md#before-you-ship). With either renderer, [transitions and keyframes](platforms/windows.md#move-an-awning) on a box can animate `opacity`, `translate`, `scale`, `rotate`, `transform`, `visibility` and `background-color`. Neither renderer plays them on a text field.
 
 To keep an SF Symbol on Apple devices and choose portable artwork for other hosts, add an `icons` block to the design.
 
@@ -72,7 +72,7 @@ A token's line is its name, `=`, and its value. A name is words joined by dots, 
 | Length | `12px`, `1rem` | All |
 | Length that names one base length | `corner.card: length = radius.lg`, `card.inset: length = space.xs` | Web and iOS |
 | Number | `0.6`, or a ratio of two `px` lengths with its kind written out: `scale: number = calc(space.row / 4px)` | All, in `opacity`, `flex-grow`, `font-weight` and `line-height` |
-| Box shadow | `box-shadow` | All but Linux and Windows |
+| Box shadow | `box-shadow` | All; on Linux and Windows, only with the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer) |
 | Text shadow | `text-shadow` | Web |
 | Duration and easing | `150ms`, `ease-out`, `cubic-bezier(0.2, 0, 0, 1)` | All (in transitions the host accepts) |
 | Type | A `font` shorthand, such as `-exact-body/1.35 system-ui` | Web |
@@ -80,13 +80,57 @@ A token's line is its name, `=`, and its value. A name is words joined by dots, 
 
 "Web" means that `exact check` refuses the token on iOS, Android, macOS, Linux and Windows.
 
+To use a system colour for a label and a swatch, name the colour on each platform and put a fallback last. For example, add this token under `theme` in `app.forma`.
+
+```text
+  board.dot = -exact-platform-color(ios systemTealColor, macos systemTealColor, light-dark(#30b0c7, #40c8e0))
+```
+
+```text
+column color="board.dot":
+  text "Grid colour"
+  box width=48 height=24 background-color="board.dot"
+```
+
+The label inherits the column's colour. UIKit and AppKit draw the label and swatch in system teal for the current appearance and contrast. Other hosts use the light or dark fallback. You can also write the whole `-exact-platform-color(…)` value directly in a text's `color` or a box's `background-color`. On iOS, use `ios tintColor` to follow the nearest `accent-color`.
+
+Use the same token for an underline or a gradient stop. Add a second token to the theme for the letters and the far end of the gradient.
+
+```text
+  board.edge = -exact-platform-color(ios systemOrangeColor, macos systemOrangeColor, light-dark(#ff9500, #ff9f0a))
+```
+
+```text
+component Board:
+  view:
+    column gap=12:
+      text "Grid colour" color="board.edge" text-decoration-line="underline" text-decoration-color="board.dot"
+      box height=48 background-image="linear-gradient(to right, board.dot, board.edge)"
+      box height=80 background-image="radial-gradient(circle, board.dot, transparent)"
+```
+
+UIKit and AppKit draw the underline in system teal and the letters in system orange. Each stop takes its colour before the gradient is mixed, so the radial gradient fades from teal to transparent. Android and the uniform renderer use the light or dark fallback for the line and the gradient.
+
+You can use the same token for a native button's title and for the background of a word, including a word in selectable text.
+
+```text
+button buttonStyle="plain" color="board.dot" press=showGrid:
+  image "symbol:star-fill"
+  text "Show grid"
+text user-select="text":
+  text "Show the "
+  text "grid" background-color="board.dot"
+```
+
+Set `color` on the button or its title. A subtitle can have its own colour. UIKit and AppKit resolve each name again when the appearance or contrast changes. If a named asset is missing, the light or dark fallback applies.
+
 In an SVG, the web, iOS and macOS draw a system colour written as a literal `fill`, `stroke` or `color`, except that iOS refuses `SelectedItem` and `SelectedItemText`. Android, Linux and Windows refuse a system colour written that way, also through a token. For those hosts, write a hex colour or a pair such as `light-dark(#ffffff, #1c1c1e)`.
 
 iOS refuses a `text-shadow` token but draws a `text-shadow` that you write on a label. To share the colour between labels, define a token with a fixed colour for each scheme, such as `ink.shadow = light-dark(#00000066, #000000cc)`, and write `text-shadow="0 1px 3px ink.shadow"` on each label. iOS refuses the colour token if it has `when` lines. See [Cast a shadow from text or artwork](styles.md#cast-a-shadow-from-text-or-artwork).
 
 For a native release, the compiler clips each fixed colour to 8-bit sRGB after folding the expression. The web keeps its CSS colour space. Duration and easing tokens go in a `transition` or `animation`, as in `transition="opacity duration.fast easing.out"`: their names must contain a dot (`forma-motion-name`), and they cannot have `when` lines (`forma-motion-axis`).
 
-A number token can also set the `opacity` and `scale` of an `:active` block on the web, iOS, macOS, Android and Linux, and `-exact-press-opacity` on those four native hosts. The `scale` of a child that the block names takes a number only.
+A number token can also set the `opacity` and `scale` of an `:active` block on the web, iOS, macOS, Android, Linux and Windows with the [uniform renderer](platforms/windows.md#before-you-ship), and `-exact-press-opacity` on those five native hosts. The `scale` of a child that the block names takes a number only.
 
 On iOS, `border-radius="corner.card"` uses the same scale as `border-radius="radius.lg"` when `corner.card` names `radius.lg`. If the app defines `radius.lg`, both use that definition. Keep the alias free of axes, `when` lines and role overrides. A token such as `card.inset: length = calc(space.xs * 2)` still fails `exact check ios`.
 

@@ -12,6 +12,9 @@ pub(crate) enum Mail {
     /// The answer to the call as an IBSL v1 table shared without a copy (LLP 1279 D4).
     #[cfg(feature = "app-code")]
     CalledTable(u64, exact_engine_api::SharedBytes),
+    /// A compiled-code stream update or resource refresh (LLP 1279 step 5c).
+    #[cfg(feature = "app-code")]
+    Compiled(crate::app_code::CompiledMail),
     Fetched(Capability, Reply),
     #[cfg(feature = "loopback-stream")]
     Records(crate::ndjson::Batch),
@@ -47,6 +50,13 @@ pub(crate) struct Read {
 }
 
 impl Mail {
+    #[cfg(feature = "reminder-clicks")]
+    pub(crate) fn launch_clicks(mail: &[Self]) -> usize {
+        mail.iter()
+            .filter(|m| matches!(m, Self::Reminder(_) | Self::ReminderClick(_)))
+            .count()
+    }
+
     fn streamed(&self) -> bool {
         #[cfg(feature = "event-streams")]
         if let Self::Streamed(..) = self {
@@ -55,6 +65,10 @@ impl Mail {
         #[cfg(any(test, feature = "services"))]
         if let Self::Sent(..) = self {
             return true;
+        }
+        #[cfg(feature = "app-code")]
+        if let Self::Compiled(mail) = self {
+            return mail.streamed();
         }
         #[cfg(all(any(test, feature = "services"), feature = "script-worker"))]
         if let Self::Read(..) = self {
@@ -68,6 +82,8 @@ impl Mail {
 #[derive(Default)]
 pub(crate) struct Mailbox {
     mail: Mutex<Vec<Mail>>,
+    #[cfg(feature = "test-receipts")]
+    last_error: Mutex<Option<String>>,
     wake: Mutex<Option<Box<dyn Fn() + Send>>>,
 }
 
@@ -93,6 +109,13 @@ impl Mailbox {
             Some(before) => before,
             None => end,
         };
+        #[cfg(feature = "test-receipts")]
+        if let Some(error) = mail[..end].iter().rev().find_map(|m| match m {
+            Mail::Called(_, Err(e)) => Some(&e.message),
+            _ => None,
+        }) {
+            *held(&self.last_error) = Some(format!("{error:.256}"));
+        }
         mail.drain(..end).collect()
     }
 
@@ -112,7 +135,7 @@ impl Mailbox {
         held(&self.mail).push(mail);
     }
 
-    #[cfg(feature = "app-code")]
+    #[cfg(any(feature = "app-code", feature = "data-actor", feature = "services"))]
     pub(crate) fn wake(&self) {
         if let Some(wake) = held(&self.wake).as_ref() {
             wake();
@@ -334,9 +357,38 @@ const _: fn() = || {
 fn a_reminder_click_alone_has_the_press() {
     let mail = Mailbox::default();
     mail.put(Mail::Typed(None));
+    mail.put(Mail::Reminder(None));
     mail.put(Mail::ReminderClick(Box::new(serde_json::Value::Null)));
     mail.put(Mail::Typed(None));
+    let first = mail.take(true);
+    assert!(matches!(
+        &first[..],
+        [Mail::Typed(None), Mail::Reminder(None)]
+    ));
+    assert_eq!(Mail::launch_clicks(&first), 1);
+    let next = mail.take(true);
+    assert!(matches!(&next[..], [Mail::ReminderClick(_)]));
+    assert_eq!(Mail::launch_clicks(&next), 1);
     assert!(matches!(&mail.take(true)[..], [Mail::Typed(None)]));
-    assert!(matches!(&mail.take(true)[..], [Mail::ReminderClick(_)]));
-    assert!(matches!(&mail.take(true)[..], [Mail::Typed(None)]));
+}
+
+#[cfg(feature = "test-receipts")]
+impl<C: crate::Calls, H: crate::Http> crate::Host<C, H> {
+    pub fn last_call_error(&self) -> Option<String> {
+        held(&self.mailbox.last_error).clone()
+    }
+}
+
+#[cfg(feature = "test-receipts")]
+#[test]
+fn only_a_delivered_batch_changes_the_reported_failure() {
+    let mail = Arc::new(Mailbox::default());
+    for (key, why) in [(1, "first"), (2, "capture refused")] {
+        Answer::to(key, mail.clone()).give(Err(why.into()));
+    }
+    assert!(held(&mail.last_error).is_none());
+    mail.take(true);
+    assert_eq!(held(&mail.last_error).as_deref(), Some("capture refused"));
+    mail.take(true);
+    assert_eq!(held(&mail.last_error).as_deref(), Some("capture refused"));
 }

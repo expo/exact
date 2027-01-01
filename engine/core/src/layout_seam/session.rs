@@ -269,6 +269,8 @@ enum HostText {
 /// Host measurements shared by the session's layout leaves.
 #[derive(Default, Clone)]
 pub struct TextSource {
+    #[cfg(exact_native_measure)]
+    pub native_measure: Option<NativeMeasure>,
     host: Option<Rc<HostText>>,
     #[cfg(exact_button_metrics)]
     buttons: Option<Rc<ButtonMetrics>>,
@@ -282,6 +284,14 @@ pub struct TextSource {
 }
 
 impl TextSource {
+    /// The answers of a measurer that is not the host's.
+    pub fn custom(measurer: Box<dyn TextMeasurer>) -> Self {
+        Self {
+            host: Some(Rc::new(HostText::Custom(measurer))),
+            ..Self::default()
+        }
+    }
+
     #[cfg(exact_button_metrics)]
     pub fn buttons(&self) -> Option<&Rc<ButtonMetrics>> {
         self.buttons.as_ref()
@@ -367,6 +377,8 @@ pub type ShaperAttachHook =
 
 /// Inputs consumed when booting a fresh layout session.
 pub struct SessionInputs {
+    #[cfg(exact_native_measure)]
+    pub native_measure: Option<NativeMeasure>,
     #[cfg(exact_markdown_runs)]
     pub markdown_runs: Option<MarkdownRuns>,
     /// Host dimensions before rounding the layout constraints.
@@ -409,6 +421,8 @@ impl From<u64> for SessionInputs {
             layout_env: None,
             viewport_preferences: 0,
             measure: None,
+            #[cfg(exact_native_measure)]
+            native_measure: None,
             #[cfg(exact_button_metrics)]
             buttons: None,
             #[cfg(all(target_os = "ios", exact_button_subtitles))]
@@ -462,6 +476,8 @@ impl SessionInputs {
         };
         result.layout_links.text = TextSource {
             host: self.measure.map(platform),
+            #[cfg(exact_native_measure)]
+            native_measure: self.native_measure,
             #[cfg(exact_button_metrics)]
             buttons: self.buttons,
             #[cfg(all(target_os = "ios", exact_button_subtitles))]
@@ -566,7 +582,7 @@ impl CoreSession {
     }
     pub fn with_text_measurer(session_id: u64, measurer: Box<dyn TextMeasurer>) -> Self {
         let mut s = Self::new(session_id);
-        s.layout_links.text.host = Some(Rc::new(HostText::Custom(measurer)));
+        s.layout_links.text = TextSource::custom(measurer);
         s
     }
     /// The layout driver reported scrollport bounds on flush. A scroll reads only the settled row.

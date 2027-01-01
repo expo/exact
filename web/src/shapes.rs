@@ -5,6 +5,7 @@ use crate::{census::Census, plan::Plan};
 use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::{ArmsId, BindingKind, EventKind, NodesId, Opcode, Stdlib};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{
     cell::RefCell,
     collections::{hash_map::Entry, BTreeMap, HashMap},
@@ -31,19 +32,114 @@ pub(crate) struct Shapes {
 /// the values they had when the view prepared the record.
 #[derive(Default)]
 pub(crate) struct ViewFunctions {
-    prefix: String,
+    pending: Option<Vec<Declaration>>,
     bodies: Vec<String>,
     interned: HashMap<(String, String), String>,
     action_uses: Option<HashMap<exact_plan::Code, usize>>,
     retained: bool,
     literals: bool,
+    /// Name each function by its content, so that an edit in one view renames nothing in the code
+    /// it shares with the others.
+    pub by_content: bool,
+    views: usize,
+}
+
+// Workers leave references to earlier declarations in their part. A quoted
+// string escapes this control character, so it cannot supply a reference.
+const REFERENCE: char = '\u{1e}';
+
+enum Declaration {
+    Function(String, String),
+    /// Draws the arm of a conditional that selects a route.
+    View(String, String),
+    /// The test and the arm of a conditional that selects a route, and its region.
+    Selector(String, String, usize),
+    Named(String),
+    Constant(String),
+    Retained,
+    Component(u32, ArmsId),
+}
+
+pub(crate) struct ViewPart {
+    declarations: Vec<Declaration>,
+    body: String,
+}
+
+fn view_function(name: &str, params: &str, body: &str) -> String {
+    format!("function {name}({params}){{{body}}}")
+}
+
+fn resolve(source: String, names: &[String]) -> String {
+    if !source.contains(REFERENCE) {
+        return source;
+    }
+    let mut out = String::with_capacity(source.len());
+    for (i, part) in source.split(REFERENCE).enumerate() {
+        if i % 2 == 0 {
+            out.push_str(part);
+        } else {
+            out.push_str(&names[part.parse::<usize>().unwrap()]);
+        }
+    }
+    out
+}
+
+impl Census {
+    /// Record the arm that a route's conditional draws. A worker does not know its name yet.
+    pub(crate) fn select_route(&mut self, test: &str, arm: &str, id: usize) {
+        let (test, arm) = (test.to_owned(), arm.to_owned());
+        if let Some(pending) = &mut self.view_functions.pending {
+            pending.push(Declaration::Selector(test, arm, id));
+        } else {
+            self.route_selectors.insert((test, arm), id);
+        }
+    }
+
+    // Intern helpers when the walk reaches their first use, including uses
+    // inside a component that a different worker prepared.
+    pub(crate) fn take_view_part(&mut self, arm: ArmsId) -> Option<String> {
+        let part = self.preemitted_arms.remove(&arm)?;
+        let mut names = Vec::with_capacity(part.declarations.len());
+        for declaration in part.declarations {
+            let name = match declaration {
+                Declaration::Function(params, body) => {
+                    self.view_functions
+                        .intern(params, resolve(body, &names), false)
+                }
+                Declaration::View(params, body) => {
+                    self.view_functions
+                        .intern(params, resolve(body, &names), true)
+                }
+                Declaration::Selector(test, arm, id) => {
+                    let pair = (resolve(test, &names), resolve(arm, &names));
+                    self.route_selectors.insert(pair, id);
+                    String::new()
+                }
+                Declaration::Named(source) => {
+                    self.view_functions.bodies.push(resolve(source, &names));
+                    String::new()
+                }
+                Declaration::Constant(value) => {
+                    self.view_functions.constant(&resolve(value, &names), None)
+                }
+                Declaration::Retained => self.view_functions.retained().into(),
+                Declaration::Component(id, arm) => {
+                    if self.emitted_component_defs.insert(id) {
+                        self.take_view_part(arm).expect("missing component body");
+                    }
+                    String::new()
+                }
+            };
+            names.push(name);
+        }
+        Some(resolve(part.body, &names))
+    }
 }
 
 /// Share a literal or callback only when its uses pay for the declaration.
 pub(crate) fn shared_constants<'a>(
     values: impl Iterator<Item = &'a str>,
-    prefix: &str,
-    offset: usize,
+    name: impl Fn(usize, &str) -> String,
 ) -> (Vec<String>, HashMap<String, String>) {
     let mut counts = BTreeMap::new();
     for value in values {
@@ -55,7 +151,7 @@ pub(crate) fn shared_constants<'a>(
         if count < 2 {
             continue;
         }
-        let name = format!("{prefix}{}", offset + declarations.len());
+        let name = name(declarations.len(), value);
         if (count - 1) * value.len() > (count + 1) * name.len() + "const =;".len() {
             declarations.push(format!("const {name}={value};"));
             names.insert(value.to_owned(), name);
@@ -63,6 +159,18 @@ pub(crate) fn shared_constants<'a>(
     }
     (declarations, names)
 }
+
+fn function_name(by_content: bool, at: usize, content: &[&str]) -> String {
+    if !by_content {
+        return format!("j{at}");
+    }
+    let digest = format!("{:x}", Sha256::digest(content.join("\0")));
+    format!("j{}", &digest[..12])
+}
+
+const FLAG_FACTORY: &str = "(k,$slot)=>";
+/// With fewer uses, a page with the shared handler is larger once compressed.
+const FLAG_USES: usize = 16;
 
 impl ViewFunctions {
     // Quoted JS strings escape NUL, so only a marked argument can delimit a literal.
@@ -76,22 +184,51 @@ impl ViewFunctions {
         if !std::mem::take(&mut self.literals) {
             return;
         }
-        let literals = self
-            .bodies
-            .iter()
-            .chain([&*view])
-            .flat_map(|body| body.split('\0').skip(1).step_by(2));
-        let (declarations, names) = shared_constants(literals, "j", self.bodies.len());
+        // A flag factory has a slot at each use. Count the factory alone so
+        // a handler with few uses stays inline with its original slot.
+        fn flag(part: &str) -> Option<(&str, &str)> {
+            part.strip_prefix('@')?.split_once(':')
+        }
+        let parts = || {
+            self.bodies
+                .iter()
+                .chain([&*view])
+                .flat_map(|body| body.split('\0').skip(1).step_by(2))
+        };
+        let mut uses = BTreeMap::new();
+        for (_, factory) in parts().filter_map(flag) {
+            *uses.entry(factory).or_insert(0) += 1;
+        }
+        let literals = parts().filter_map(|part| match flag(part) {
+            Some((_, factory)) => (uses[factory] >= FLAG_USES).then_some(factory),
+            None => Some(part),
+        });
+        let (declarations, names) = shared_constants(literals, |at, value| {
+            self.name(self.bodies.len() + at, &["const", value])
+        });
         for body in self.bodies.iter_mut().chain([view]) {
             if body.contains('\0') {
                 let mut text = String::with_capacity(body.len());
                 for (i, part) in body.split('\0').enumerate() {
-                    let name = names.get(part).filter(|_| i % 2 == 1);
+                    if i % 2 == 0 {
+                        text.push_str(part);
+                        continue;
+                    }
+                    if let Some((slot, factory)) = flag(part) {
+                        if let Some(name) = names.get(factory) {
+                            text.push_str(&format!("{name}(k,{slot})"));
+                        } else {
+                            let press = factory.strip_prefix(FLAG_FACTORY).unwrap();
+                            text.push_str(&press.replace("$slot", slot));
+                        }
+                        continue;
+                    }
+                    let name = names.get(part);
                     let fields = part.strip_prefix('{').and_then(|p| p.strip_suffix('}'));
                     match (name, fields) {
                         (Some(name), _) => text.push_str(name),
                         // An unshared record needs no object of its own to spread.
-                        (None, Some(fields)) if i % 2 == 1 && text.ends_with("...") => {
+                        (None, Some(fields)) if text.ends_with("...") => {
                             text.truncate(text.len() - "...".len());
                             text.push_str(fields);
                         }
@@ -104,33 +241,42 @@ impl ViewFunctions {
         self.bodies.extend(declarations);
     }
 
-    pub fn with_prefix(prefix: String) -> Self {
-        Self {
-            prefix,
-            ..Self::default()
+    pub fn begin_part(&mut self) {
+        self.pending = Some(Vec::new());
+    }
+
+    pub fn finish_part(&mut self, body: String) -> ViewPart {
+        ViewPart {
+            declarations: self.pending.take().unwrap(),
+            body,
         }
     }
 
-    pub fn merge_from(&mut self, other: Self) {
-        if other.retained && !self.retained {
-            self.retained = true;
-            self.bodies.extend(other.bodies);
-        } else if other.retained && self.retained {
-            let retained_decl = crate::tokens::retained(true);
-            for b in other.bodies {
-                if b != retained_decl {
-                    self.bodies.push(b);
-                }
-            }
-        } else {
-            self.bodies.extend(other.bodies);
+    pub fn defer_component(&mut self, id: u32, arm: ArmsId) -> bool {
+        if let Some(pending) = &mut self.pending {
+            pending.push(Declaration::Component(id, arm));
+            return true;
         }
-        self.literals |= other.literals;
+        false
     }
 
     pub fn constant(&mut self, value: &str, template: Option<&mut String>) -> String {
-        let prefix = template.as_ref().map_or("j", |_| "routeMemberTable");
-        let name = format!("{prefix}{}{}", self.prefix, self.bodies.len());
+        if let Some(pending) = &mut self.pending {
+            debug_assert!(template.is_none());
+            pending.push(Declaration::Constant(value.to_owned()));
+            return format!("{REFERENCE}{}{REFERENCE}", pending.len() - 1);
+        }
+        let at = self.bodies.len();
+        let name = match template {
+            Some(_) => format!("routeMemberTable{at}"),
+            None => self.name(at, &["const", value]),
+        };
+        if self.by_content && template.is_none() {
+            let key = (String::new(), value.to_owned());
+            if self.interned.insert(key, name.clone()).is_some() {
+                return name;
+            }
+        }
         let declaration = format!("const {name}={value};");
         if let Some(template) = template {
             template.push_str(&declaration);
@@ -140,20 +286,52 @@ impl ViewFunctions {
     }
 
     pub fn declare(&mut self, params: &str, body: &str) -> String {
-        let key = (params.to_owned(), body.to_owned());
-        let name = match self.interned.entry(key) {
-            Entry::Occupied(entry) => return entry.get().clone(),
-            Entry::Vacant(entry) => entry
-                .insert(format!("j{}{}", self.prefix, self.bodies.len()))
-                .clone(),
-        };
-        self.declare_named(&name, params, body);
-        name
+        if let Some(pending) = &mut self.pending {
+            pending.push(Declaration::Function(params.to_owned(), body.to_owned()));
+            return format!("{REFERENCE}{}{REFERENCE}", pending.len() - 1);
+        }
+        self.intern(params.to_owned(), body.to_owned(), false)
+    }
+
+    /// Declare what draws a route's view. The code around the view names it by its place among the
+    /// views, so an edit in the view leaves that code alone.
+    pub fn declare_view(&mut self, params: &str, body: &str) -> String {
+        if let Some(pending) = &mut self.pending {
+            pending.push(Declaration::View(params.to_owned(), body.to_owned()));
+            return format!("{REFERENCE}{}{REFERENCE}", pending.len() - 1);
+        }
+        self.intern(params.to_owned(), body.to_owned(), true)
+    }
+
+    fn name(&self, at: usize, content: &[&str]) -> String {
+        function_name(self.by_content, at, content)
+    }
+
+    fn intern(&mut self, params: String, body: String, view: bool) -> String {
+        match self.interned.entry((params, body)) {
+            Entry::Occupied(entry) => entry.get().clone(),
+            Entry::Vacant(entry) => {
+                let (params, body) = entry.key();
+                let name = if view && self.by_content {
+                    format!("jView{}", self.views)
+                } else {
+                    function_name(self.by_content, self.bodies.len(), &[params, body])
+                };
+                self.views += usize::from(view);
+                self.bodies.push(view_function(&name, params, body));
+                entry.insert(name.clone());
+                name
+            }
+        }
     }
 
     pub fn declare_named(&mut self, name: &str, params: &str, body: &str) {
-        self.bodies
-            .push(format!("function {name}({params}){{{body}}}"));
+        let source = view_function(name, params, body);
+        if let Some(pending) = &mut self.pending {
+            pending.push(Declaration::Named(source));
+        } else {
+            self.bodies.push(source);
+        }
     }
 
     /// Keep site arguments in the event handler or component callback. Only the
@@ -227,15 +405,15 @@ impl ViewFunctions {
     }
 
     pub fn read(&mut self, plan: &Plan, scope: &crate::expr::Scope, expr: &str) -> String {
-        self.read_with(plan, scope, "", expr)
+        self.read_body(plan, scope, "", &format!("return {expr}"))
     }
 
-    pub fn read_with(
+    pub fn read_body(
         &mut self,
         plan: &Plan,
         scope: &crate::expr::Scope,
         flag: &str,
-        expr: &str,
+        body: &str,
     ) -> String {
         let env = environment(plan, scope);
         let params = match env.as_slice() {
@@ -243,20 +421,110 @@ impl ViewFunctions {
             [one] => format!("{one},k"),
             _ => format!("[{}],k", env.join(",")),
         };
-        self.declare(&format!("{params}{flag}"), &format!("return {expr}"))
+        self.declare(&format!("{params}{flag}"), body)
     }
 
     pub fn retained(&mut self) -> &'static str {
-        if !self.retained {
+        if let Some(pending) = &mut self.pending {
+            pending.push(Declaration::Retained);
+        } else if !self.retained {
             self.bodies.push(crate::tokens::retained(true));
             self.retained = true;
         }
         "retainedRegion"
     }
 
+    /// Share large view readers even when the derives they call differ.
+    pub fn share_reads(&mut self) {
+        let mut groups = BTreeMap::<String, Vec<(usize, String)>>::new();
+        for (index, source) in self.bodies.iter().enumerate() {
+            // Small readers rarely repay a second call. Cached record builders
+            // carry unique site keys and do not share a body.
+            if source.len() < 384 || !source.starts_with("function j") || source.contains("kept(") {
+                continue;
+            }
+            let Some((head, _)) = source.split_once("){") else {
+                continue;
+            };
+            let Some((_, params)) = head.split_once('(') else {
+                continue;
+            };
+            if !matches!(params, "_,k" | "_,k,env" | "items,k") || source.contains("arguments") {
+                continue;
+            }
+            if let Some((args, values, body)) = crate::chunk_api::reader_call(source, params) {
+                let template = format!("({args}{}", &body[head.len()..]);
+                groups.entry(template).or_default().push((index, values));
+            }
+        }
+        for (template, sites) in groups {
+            if sites.len() < 2 {
+                continue;
+            }
+            let name = format!("j{}", self.bodies.len());
+            for (index, args) in sites {
+                let head = self.bodies[index].split_once("){").unwrap().0;
+                self.bodies[index] = format!("{head}){{return {name}({args})}}");
+            }
+            self.bodies.push(format!("function {name}{template}"));
+        }
+    }
+
+    pub fn event(&mut self, plan: &Plan, shares: bool, event: String) -> String {
+        if shares && shares_literals(plan) {
+            return self.literal(&event);
+        }
+        event
+    }
+
+    pub fn flag_handler(&mut self, slot: Option<u32>, press: String) -> String {
+        let Some(slot) = slot else { return press };
+        self.literal(&format!("@{slot}:{FLAG_FACTORY}{press}"))
+    }
+
     pub fn take(&mut self) -> String {
         std::mem::take(self).bodies.concat()
     }
+}
+
+/// A local flag follows the pointer or a fixed focus value. Only the instance key
+/// and the slot vary across copies of the same handler.
+pub(crate) fn local_setter(
+    plan: &Plan,
+    scope: &crate::expr::Scope,
+    handler: &exact_plan::HandlersRow,
+    shaped: bool,
+    body: &mut String,
+) -> Option<u32> {
+    if shaped
+        || !scope.flat
+        || scope.shared_press
+        || plan.facts.development
+        || plan.facts.tx_split
+        || plan.action(handler.action).params.len != 1
+    {
+        return None;
+    }
+    match handler.event {
+        EventKind::Hover if handler.args.len == 0 => {}
+        EventKind::Focus | EventKind::Blur if handler.args.len == 1 => {
+            let arg = plan.arg(handler.args.iter().next()?);
+            if !matches!(
+                crate::plan::scalar_literal(plan, arg.expr),
+                Some(exact_plan::Value::Bool(_))
+            ) {
+                return None;
+            }
+        }
+        _ => return None,
+    }
+    let slot = body
+        .strip_prefix("routeWrite(")?
+        .strip_suffix(",k,p0);")?
+        .parse()
+        .ok()?;
+    *body = "routeWrite($slot,k,p0);".into();
+    Some(slot)
 }
 
 /// Whether a release page can keep repeated literals beside its view functions.

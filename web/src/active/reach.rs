@@ -143,6 +143,8 @@ fn reach(plan: &Plan, unread: Vec<Code>) -> Reached {
         );
     }
     slots.extend(plan.mutations.iter().map(|m| m.slot.0));
+    // The store follows the account, which the view need not show.
+    slots.extend(plan.facts.kept_pictures.iter().map(|kept| kept.account.0));
     // Route selection itself can depend on reachability. Only inspect literal
     // guards here, without evaluating expressions or asking for route frames.
     let shown = plan.router.map(|_| {
@@ -163,6 +165,7 @@ fn reach(plan: &Plan, unread: Vec<Code>) -> Reached {
         _ => true,
     };
     let mut codes = Vec::new();
+    codes.extend(plan.kept_mutations.iter().map(|row| row.owner));
     let mut hidden = Vec::new();
     for (_, node) in plan.view_nodes() {
         let shown = visible(node.arm);
@@ -234,6 +237,8 @@ fn reach(plan: &Plan, unread: Vec<Code>) -> Reached {
             let live = live_operations(plan, ops);
             result.router_reads(plan, router, &live);
             if live.len() != ops.len() {
+                // Lowering a skipped arm can still inline a row's `let`.
+                hidden.extend_from_slice(inputs);
                 // Resource inputs are already roots of this walk.
                 pending.extend(live.iter().filter_map(|i| match i.op {
                     Opcode::LoadDerive => Some(plan.derives[i.args[0] as usize].body),
@@ -264,9 +269,12 @@ fn reach(plan: &Plan, unread: Vec<Code>) -> Reached {
         pending.extend_from_slice(inputs);
     });
     result.stack |= result.alias_top;
-    result.slots = slots
-        .into_iter()
-        .filter(|id| plan.router != Some(exact_plan::SlotsId(*id)))
-        .collect();
+    // The script takes the visit that asks again from the store itself.
+    let visits = plan.visit_status();
+    let visits = visits.filter(|row| row.2 == exact_plan::VisitStatus::Asks);
+    for slot in plan.router.into_iter().chain(visits.map(|row| row.0)) {
+        slots.remove(&slot.0);
+    }
+    result.slots = slots.into_iter().collect();
     result
 }

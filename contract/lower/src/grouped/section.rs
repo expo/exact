@@ -1,4 +1,5 @@
 use super::*;
+use contract_syntax::Nodes;
 
 /// Whether a section's `display` only shows or hides it: `"block"` or
 /// `"none"`, written or chosen between, or unset (the side of a class choice
@@ -84,7 +85,7 @@ pub(super) fn section(
             tag: "view".into(),
             positional: Vec::new(),
             attrs: vec![m("margin-bottom", metric, span)],
-            children: Vec::new(),
+            children: Nodes::new(),
             span,
             instance: *instance,
         })
@@ -228,10 +229,31 @@ pub(super) fn section(
         }
     }
     if cardless {
-        if let Some(c) = own.iter().find(|a| a.name == "class") {
+        // The section's own `background-color` goes, so it hides none of its class's.
+        let rest = own.iter().filter(|a| a.name != "background-color");
+        let rest: Vec<_> = rest.cloned().collect();
+        let paints = |a: &Attr| {
+            let rows = crate::anatomy::rows_of(a);
+            let background = a.name == "backgroundMaterial"
+                || rows.contains(&StyleId::BackgroundColor)
+                || rows.contains(&StyleId::BackgroundImage);
+            let mut values = Vec::new();
+            crate::theme::leaves(&a.value, &mut Vec::new(), &mut values);
+            background
+                && !values.iter().all(|v| match v {
+                    Expr::None(_) => true,
+                    Expr::Str(v, _) => v == "transparent" || v == "none",
+                    _ => false,
+                })
+        };
+        let painted = class.classed(&rest).into_iter().find(paints);
+        if let (Some(a), Some(c)) = (painted, own.iter().find(|a| a.name == "class")) {
             return err(
                 "lower-grouped-list",
-                "a section without its card takes no `class`: a class's background would show through",
+                format!(
+                    "a section without its card takes no `{}` from its `class`: the background would show through",
+                    a.name
+                ),
                 c.span,
             );
         }
@@ -282,6 +304,27 @@ pub(super) fn section(
             }),
     );
     sheet.push(shadow::mark(false, span));
+    // An inset list's card stands in from the list's edges. A grouped
+    // list's runs edge to edge where the platform has that shape (UIKit's);
+    // where it has one shape for both (the Mac's form), its inset and its
+    // corners are the inset list's, and are no row elsewhere.
+    let (edge, corner) = match style {
+        "inset-grouped" => (
+            Some("card-inset"),
+            Some(("card-radius", "card-corner-shape")),
+        ),
+        "grouped" => (
+            Some("edge-inset"),
+            Some(("edge-radius", "edge-corner-shape")),
+        ),
+        _ => (None, None),
+    };
+    let margins = |edge, at| {
+        [
+            list.margin("margin-left", edge, at),
+            list.margin("margin-right", edge, at),
+        ]
+    };
     let mut label = |node: &Node| {
         let Node::Element {
             tag,
@@ -327,11 +370,25 @@ pub(super) fn section(
         } else {
             ("header-font", "header-color", "header-weight")
         };
-        let mut rows = vec![
-            s("box-sizing", "border-box", span),
-            list.padding("padding-left", span),
-            list.padding("padding-right", span),
-        ];
+        let mut rows = vec![s("box-sizing", "border-box", span)];
+        let card = |a: &Attr| {
+            a.name == "margin-inline" && matches!(&a.value, Expr::Str(v, _) if v == "-exact-card")
+        };
+        if let Some(a) = attrs.iter().find(|a| card(a)) {
+            let Some(edge) = edge.filter(|_| !list.look.sidebar) else {
+                return err(
+                    "lower-grouped-list",
+                    r#"`margin-inline="-exact-card"` needs a section in an `inset-grouped` or `grouped` list. Remove the margin or change the list style."#,
+                    a.span,
+                );
+            };
+            rows.extend(margins(edge, a.span));
+        } else {
+            rows.extend([
+                list.padding("padding-left", span),
+                list.padding("padding-right", span),
+            ]);
+        }
         if disclosure {
             rows.push(s("display", "flex", span));
             rows.push(s("flex-direction", "column", span));
@@ -354,7 +411,7 @@ pub(super) fn section(
         if !footer {
             rows.push(m("font-weight", weight, span));
         }
-        rows.extend(attrs.iter().cloned());
+        rows.extend(attrs.iter().filter(|a| !card(a)).cloned());
         Ok(Node::Element {
             tag: tag.clone(),
             positional: positional.clone(),
@@ -391,26 +448,8 @@ pub(super) fn section(
             m("border-color", "separator", span),
         ]);
     }
-    // An inset list's card stands in from the list's edges. A grouped
-    // list's runs edge to edge where the platform has that shape (UIKit's);
-    // where it has one shape for both (the Mac's form), its inset and its
-    // corners are the inset list's, and are no row elsewhere.
-    let (edge, corner) = match style {
-        "inset-grouped" => (
-            Some("card-inset"),
-            Some(("card-radius", "card-corner-shape")),
-        ),
-        "grouped" => (
-            Some("edge-inset"),
-            Some(("edge-radius", "edge-corner-shape")),
-        ),
-        _ => (None, None),
-    };
     if let Some(edge) = edge {
-        group.extend([
-            list.margin("margin-left", edge, span),
-            list.margin("margin-right", edge, span),
-        ]);
+        group.extend(margins(edge, span));
     }
     // No card, no card corners to clip a header image to; their curve is the platform's.
     if let Some((radius, shape)) = corner.filter(|_| !cardless) {
@@ -426,6 +465,9 @@ pub(super) fn section(
     if !cardless {
         group.push(m("row-gap", "separator-gap", span));
     }
+    if cardless {
+        group.push(crate::system_spacing::wrapper(span));
+    }
     group.push(s("overflow", "hidden", span));
     // The card casts the shadow; the section also contains its header and footer.
     if !shadows.is_empty() {
@@ -440,7 +482,12 @@ pub(super) fn section(
         },
         ..class
     };
-    let mut styled = |n: &Node| Ok(swipe_rows::grouped(n, &|n| row(n, !cardless, class)));
+    let classed = |attrs: &[Attr]| class.classed(attrs);
+    let mut styled = |n: &Node| {
+        Ok(swipe_rows::grouped(n, &classed, &|n| {
+            row(n, !cardless, class)
+        }))
+    };
     let body = rows
         .iter()
         .map(|r| over(r, &mut styled))
@@ -453,7 +500,7 @@ pub(super) fn section(
         tag: "column".into(),
         positional: Vec::new(),
         attrs: group,
-        children: body,
+        children: body.into(),
         span,
         instance: *instance,
     });
@@ -464,7 +511,7 @@ pub(super) fn section(
         tag: tag.clone(),
         positional: positional.clone(),
         attrs: sheet,
-        children: out,
+        children: out.into(),
         span,
         instance: *instance,
     })

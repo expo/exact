@@ -131,6 +131,9 @@ abstract class SurfaceCanvas(context: android.content.Context) : SurfaceKeyboard
 
     internal fun hasSurface(node: SceneNode) = surfaceOf(node) != null
 
+    /** Whether there is one, also out of sight. Each takes its next frame only as the window is drawn. */
+    internal fun hasCanvas() = surfaces.isNotEmpty()
+
     internal fun describeSurface(node: SceneNode, info: AccessibilityNodeInfo) {
         val value = surfaceOf(node)?.description ?: return
         info.liveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
@@ -299,7 +302,6 @@ internal class ExactWorldHost {
         activity.owner.execute { activity.sessionHandle.takeIf { it != 0L }?.let(::turned) }
     }
 
-    fun latestRecord(): String? = null
 
     // Before Android 13 a change is read when the activity starts or resumes.
     private val motion by lazy { ValueAnimator.DurationScaleChangeListener { followMotion() } }

@@ -56,9 +56,12 @@ Building most apps copies one of these programs and compiles nothing in C++ or R
 - An app that [answers resources and mutations in Rust](../rust-data.md#live-queries). Use the same checkout for the CLI and both Exact dependencies.
 - An app that uses a native module, such as one that [calls Win32](#call-win32) or pastes a picture with [`readImage`](../../../@main/modules/PACKAGES.md#paste-a-picture).
 - An app with a [GPU canvas](../../../@main/contract/reference/docs/recipes/gpu-module.md), which also needs the `spirv-val` tool that its recipe names.
+- An app that [keeps pictures between launches](#keep-pictures-that-need-a-token) with `pictureCache` and also has code of its own, a declared stream, an `iframe` or a video.
+- An app that declares [`refresh` or `refreshing`](../interactions.md#pull-to-refresh) on a `scroll` or `list`.
+- An app that [plays short sounds](#play-short-sounds) and also has code of its own, a declared stream, an `iframe` or a video.
 - An app that sets `"renderer": "uniform"` in `app.json` to [draw with Exact's renderer](../../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer).
 
-They need Rust and the C++ build tools from the list above. An app that has an `app.ts`, an `iframe`, a declared stream, a WebSocket or a `video` also needs the `clang-cl` setting above. The build reads the source of the Windows host, so keep the clone that you installed `exact` from.
+They need Rust and the C++ build tools from the list above. An app that has an `app.ts` or a `video` also needs the `clang-cl` setting above. The build reads the source of the Windows host, so keep the clone that you installed `exact` from.
 
 ## Run the app
 
@@ -78,7 +81,7 @@ The build writes a folder, `target/exact-windows/build/<app.name>/`, with the ap
 
 Add `--release` to also write a zip of the folder. The build checks the program and its native libraries for Visual C++ runtime DLLs that the app would need on another computer. If it names an installed `exact-windows-*` program, [reinstall that program](#install-the-tools) with the static runtime flag. The program is not signed, so Windows can warn people who download it. There is no installer or automatic update yet.
 
-For an app with a Rust surface, live Rust queries, a native module or the uniform renderer, give `--out` an unused file name ending in `.exe` to share just the program. For example, from the meter app’s folder run
+For an app with a Rust surface, live Rust queries, a native module, declared sounds, pull to refresh or the uniform renderer, give `--out` an unused file name ending in `.exe` to share just the program. For example, from the meter app’s folder run
 
 ```powershell
 exact build windows --release --out Meter.exe
@@ -242,6 +245,36 @@ With `popover="auto"`, Escape or a press outside the panel closes it. With `popo
 
 With several panels open, Escape closes the most recent automatic panel. That also closes any panels opened from inside it. A separate manual panel stays open while its anchor remains in view.
 
+**Open a panel from an action.** Call `showPopover` with the ID of the panel. `source` is the ID of the element to open it beside, which can be a button, a text or a box. On iOS, that `id` must be constant and outside any `for` or `if`. Here **Details** opens one panel beside either file.
+
+```contract
+component App:
+  state file = ""
+  state open = false
+  action inspect(name: string):
+    file = name
+    showPopover("info", source=name)
+  action done:
+    hidePopover("info")
+  action changed(e: ToggleEvent):
+    open = e.newState == "open"
+  view:
+    column gap=12:
+      row gap=12:
+        for name in ["report", "budget"] key=name:
+          column id=name gap=8:
+            text name
+            button "Details" press=inspect(name) testId=`details-${name}`
+      column id="info" popover="auto" toggle=changed width="15rem" gap=8 padding=12:
+        text `About ${file}` testId="about"
+        button "Done" press=done testId="done"
+      text (open ? "Details are open" : "Details are closed") testId="state"
+```
+
+A second call with another `source` moves the open panel there. Without a `source` or a `position-anchor`, the panel opens in the middle of the window. `togglePopover` opens a closed panel and closes an open one. These commands also open a menu with `role="menu"`, but not the menu of an icon in the notification area.
+
+`toggle` runs when the panel opens and when it closes, also after Escape or a press outside. It does not run when the panel moves. iOS and Android refuse `toggle` on a popover, and Windows refuses it on a `dialog`. If focus is inside the panel when it closes, it returns to what had it before the panel opened.
+
 ## Add a menu bar
 
 Write `-exact-menu` on a button to repeat it in the window's menu bar:
@@ -330,8 +363,7 @@ before moving the executable. Windows can also block a registered app in
 {
   "app": { "id": "com.example.notes", "name": "Notes" },
   "packages": ["@exact/notifications"],
-  "grants": ["notifications.deliver"],
-  "host": { "windows": { "window": { "keepRunning": true } } }
+  "grants": ["notifications.deliver"]
 }
 ```
 
@@ -366,15 +398,108 @@ The toast appears when the call runs. A second call with the same `id` replaces 
 
 **Ask for edits** posts a toast with a text field. Type `Shorten the title` and press **Send** to see `note-42 edit Shorten the title` in the app. Clicking the toast body leaves `e.action` and `e.reply` empty. For a button without a field, set both `placeholder` and `textInputButtonTitle` to `none`. Write up to four buttons in Contract and omit `tapUrl` when using them.
 
-Windows keeps a toast in the notification center after the app ends. A click on it does nothing then. The next run can still remove it with `cancelLocal`. The check refuses `at` and `daily`, so choose the moment with a timer while the app runs.
+To try a click after exit, run `exact build windows` and open the built `Notes.exe`. Press **Ask for edits**, close the app, then press **Win+N** and send the reply from Notification Center. Windows starts Notes and the first frame shows the reply. Try **Remind me** the same way to open Note 42. Replacing or cancelling a reminder retires the old click.
 
-The app needs no installer for this. Its first reminder writes `app.name` and the largest square PNG in `icons` under `HKEY_CURRENT_USER\Software\Classes\AppUserModelId\<app.id>`, where Windows looks up the sender of a toast. `exact dev windows` uses `<app.id>-dev`. Deleting the app's folder leaves the key, so an uninstaller should delete it.
+### Remind at a set time
 
-Windows asks for no permission. If the person turns the app's notifications off in **Settings → System → Notifications**, no toast appears and the app is not told. You can also call `scheduleLocal` with `id`, `title` and optional `body`, and `cancelLocal` with `id`, from `app.ts`. `exact test --target windows` shows no toast.
+Pass `at` for one time or `daily` for every day. This app reminds in an hour, and every morning until the person stops it:
+
+```contract
+use scheduleLocal, cancelLocal from "@exact/notifications"
+component App:
+  resource time = exactTime()
+  action soon:
+    scheduleLocal(id="tea", title="Drink some tea", at=time.epochAtZero + performanceNow() + 3600000)
+  action everyMorning:
+    scheduleLocal(id="walk", title="Go for a walk", daily="08:30")
+  action stop:
+    cancelLocal(id="walk")
+  view:
+    column gap=8:
+      button "In an hour" press=soon
+      button "Every morning" press=everyMorning
+      button "Stop" press=stop
+```
+
+- While the app runs, it shows the toast itself, and a click works as above.
+- After the app has closed, [Windows shows the toast](https://learn.microsoft.com/en-us/windows/apps/develop/notifications/app-notifications/app-notifications-scheduled) five seconds after its time. A click starts the built app. It opens the page in `tapUrl` or runs the root’s `notificationclick` handler, just like an immediate reminder.
+- Windows drops a toast if the computer was off for more than five minutes after its time. The app shows it at its next start, one with `daily` once.
+- If the computer slept through the time while the app was closed, the app cannot tell whether Windows showed the toast. It does not show it again unless the person has signed in since.
+- `daily` follows the clock of the computer through daylight saving time and a new time zone. While the app is closed, Windows keeps the instants it was given, so a new time zone counts from the next start.
+- Windows gets the next 30 days of a `daily` reminder at each start and after each day that the app runs. After 30 days without a start, the toasts stop.
+- Deleting the app's folder does not stop the toasts that Windows holds. Offer a button that cancels them, as above.
+
+[Remind at a set time](../../../@main/modules/PACKAGES.md#remind-at-a-set-time) lists the rules of every host.
+
+### Registration and permission
+
+**Portable apps.** The first post registers the sender's name, icon and click handler under `HKEY_CURRENT_USER\Software\Classes\AppUserModelId\<app.id>`. Windows finds the program through the corresponding `CLSID` key. If you move the folder or single executable, post again from the new location.
+
+Before deleting this example, cancel any scheduled reminders, close the app and run `Start-Process .\Notes.exe -ArgumentList '--unregister-toasts' -Wait` in PowerShell to remove both registrations, the saved clicks and the toast icon. If the command names another copy that you already deleted, post a reminder from the remaining copy, close it and run the command again.
+
+Development uses `<app.id>-dev` and hears clicks only while the app runs.
+
+**MSIX packages.** If you package the build yourself, put the executable at the package root. Run `.\Notes.exe --toast-manifest | Out-String` in PowerShell and add the resulting `Extensions` element to the app's `Application` in `AppxManifest.xml`. If it already has an `Extensions` element, merge the two children and their namespace declarations. Windows registers the [toast activator and COM server](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/migrate-to-windows-app-sdk/guides/toast-notifications) on install and removes them on uninstall.
+
+Windows asks for no permission. If the person turns the app's notifications off in **Settings → System → Notifications**, no toast appears. To tell them, read the choice and read it again when they come back to the window:
+
+```contract
+use scheduleLocal, notificationStatus, NotificationStatus from "@exact/notifications"
+type Page = { hasFocus: bool }
+component App:
+  resource page = exactPage() as shape Page
+  resource permission = notificationStatus() as shape NotificationStatus
+  action checkAgain:
+    refresh permission
+  action remind:
+    scheduleLocal(id="note-42", title="Review the draft")
+  task returned when page.hasFocus key=page.hasFocus:
+    change(checkAgain)
+  view:
+    column gap=8:
+      if permission.state == "denied":
+        text "Turn on notifications for this app in Settings to get reminders."
+      button "Remind me" press=remind
+```
+
+`permission.state` is `"granted"` or `"denied"`, never `"prompt"`. The same code runs on [the other hosts](../../../@main/modules/PACKAGES.md#exactnotifications), where the answer can also be `"prompt"`.
+
+You can also call `scheduleLocal` with `id`, `title` and optional `body`, and `cancelLocal` with `id`, from `app.ts`. `exact test --target windows` shows no toast.
 
 The build compiles the program on your computer, so it needs the tools that [an app's own module](#call-win32) needs.
 
 For a count of unread notes, import `setAppBadge` and `clearAppBadge` from the same package in Contract. Call `setAppBadge(count=12)` to [show the number on the taskbar button](../../../@main/modules/PACKAGES.md#show-a-number-on-the-apps-icon). A count of zero or `clearAppBadge()` removes it. These calls use the same grant and need no toast or sender registration.
+
+## Share text, a link or a file
+
+`share` opens the share panel of Windows over the app's window, so a person can send a page to a nearby computer, a mail program or another app. `send outcome = share(…)` tells the page how it ended:
+
+```contract
+component App:
+  mutation outcome as shape string
+  action send:
+    send outcome = share(title="Trip plan", text="Two days on foot", url="https://example.com/trip")
+  view:
+    column gap=8 padding=16:
+      button "Share" press=send disabled=pending(outcome)
+      if failed(outcome):
+        text "The plan was not shared. Try again."
+      elif outcome == some("completed"):
+        text "Shared."
+      elif outcome == some("handoff"):
+        text "Passed to the other app."
+```
+
+- `"completed"`: the other app says that it has finished.
+- `"cancelled"`: the person closed the panel.
+- `"handoff"`: the person chose an app, came back to the window, and Windows did not say how it ended.
+- `failed(outcome)`: nothing was shared. The panel is already open, the window is behind another one, a file is missing, or this Windows has no panel. The app's log says which.
+
+Windows shows a title above what you share. Without `title=` it is the title of the window. An address that is no web page, such as `mailto:`, reaches the other app as text.
+
+To share a file, save it under `app:/data/`, set an `app.id` and add `"grants": ["fs.read app:/data"]` to `app.json`. Then pass its path, as in `share(files=["app:/data/trip.csv"])`. [Open a link and share](../../../@main/modules/BUILTINS.md#open-a-link-and-share) has the limits and the `canShareFiles` field. Windows shares no picture of an element (`files=["#card"]`) and takes no `preview=`.
+
+An app that calls `share` gets a program of its own, so the build needs the tools that [an app's own module](#call-win32) needs. `exact test --target windows` opens no panel.
 
 ## Hear a shortcut in any program
 
@@ -485,6 +610,8 @@ component App:
       button "Done" aria-keyshortcuts="Escape" press=leave
 ```
 
+In [a Windows test](../testing.md), give `captureScreens()` a PNG with `answer call "captureScreens" with {"image":"display.png"}` as the first step. Without a picture the call fails. The test program never captures your desktop.
+
 `captureScreens()` answers after it has saved a PNG for each display, and the overlay opens then. `left`, `top`, `width` and `height` are pixels of the display, also in the snapshot around all of them. A display to the left of or above the primary one has negative values. `scale` is the display's scale in Windows, such as 1.5, and the primary display comes first.
 
 To read the pixels in a Windows Rust canvas, add `"fs.read app:/data/modules/screen-capture"` to the grants in `app.json`. Pass the address with `canvas surface=editor(source=d.image)` and declare `Arg::string("source")` in the drawer’s `ARGS`. In `Surface::args`, open the PNG while the snapshot is live.
@@ -591,20 +718,20 @@ $to.Dispose(); $copy.Dispose()
 | Area | Runs | Refused by the check |
 | --- | --- | --- |
 | Text | Headings, paragraphs with mixed styles, inline links, `press` and `hover`, lists, `sans-serif`, `serif` and `monospace`, [bundled fonts](../styles.md#bundled-fonts), spacing, underline, line limits, [`truncationchange`](../styles.md#offer-the-full-text-when-a-label-is-cut) and `text-transform` | A `font-family` that starts with a font the app does not bundle |
-| Layout | Columns, rows, grids, `scroll`, long lists with `reachstart` and `reachend`, sticky headers and scroll snapping | A scrolling `overflow` that changes with state, and `scroll-snap-stop` |
-| Fields | Text, search, email, telephone, URL, number and password fields and `textarea` with optional `rows`, [`markup="markdown"` and a formatting toolbar](../controls.md#show-a-long-value-on-several-lines) | `field-sizing="content"` in a `textarea`, `markup` on `text`, and date and time inputs |
-| Files | `input type="file"` with `accept`, `multiple` and `webkitdirectory`, and [`showPicker`](../controls.md#which-control-each-host-draws) with the `id` of a file input | `showPicker` with the `id` of another control |
+| Layout | Columns, rows, grids, `scroll`, long lists with `reachstart` and `reachend`, sticky headers, scroll snapping with [`scroll-snap-stop`](../interactions.md#rest-on-a-card-or-a-page), and the events [`scroll`, `scrollend`](../interactions.md#scrolling), [`scrollsnapchange`](../interactions.md#know-which-card-a-scroll-rests-on) and [`refresh`](../interactions.md#pull-to-refresh), which F5 sends too | A scrolling `overflow` that changes with state |
+| Fields | Text, search, email, telephone, URL, number and password fields and `textarea` with optional `rows`, [a hint with its own colour and size](../styles.md#parts), [`markup="markdown"` and a formatting toolbar](../controls.md#show-a-long-value-on-several-lines), and [`paste`](../contract-grammar.md#clipboard) with plain and formatted text | `field-sizing="content"` in a `textarea`, `markup` on `text`, and date and time inputs |
+| Files | `input type="file"` with `accept`, `multiple` and `webkitdirectory`, and [`showPicker`](../controls.md#which-control-each-host-draws) with the `id` of a file input, a `color` input or a `select` | `showPicker` with the `id` of a `color` input or a `select` with a literal `display="none"` |
 | Controls | Buttons, checkboxes, radio buttons, switches, sliders, `select`, `input type="color"`, progress bars, and `details` with a `summary`, `open` and `toggle` | `details` missing `open` or `toggle` |
-| Pointer | `press` (use `stopPropagation()` to keep a press or key from reaching an enclosing control), [`hover` with a boolean and an optional `PointerEvent` or `HoverEvent`](../interactions.md#place-a-card-beside-the-hovered-element), and [`pointerdown`, `pointermove`, `pointerup` and `pointercancel`](../interactions.md#track-one-hold) from the mouse | `wheel`, `pan`, `dblclick`, `longpress` and the swipes |
+| Pointer | `press` (use `stopPropagation()` to keep a press or key from reaching an enclosing control), [`hover` with a boolean and an optional `PointerEvent` or `HoverEvent`](../interactions.md#place-a-card-beside-the-hovered-element), and [`pointerdown`, `pointermove`, `pointerup` and `pointercancel`](../interactions.md#track-one-hold) from the mouse, [`contextmenu`](../interactions.md#open-a-menu-at-the-pointer), and [`pan`, `panrelease` and `pancancel`](../interactions.md#drag-a-divider) with a literal `touch-action` | `wheel`, `gesture`, `-exact-pan-start`, `dblclick`, `longpress` and the swipes |
 | Pictures | Packaged PNG, JPEG and static WebP, other packaged formats with a Rust decoder, pictures over HTTP, [JPEG photos up to 64 megapixels](#show-large-photos), [HEIC and AVIF photos](#show-heic-and-avif-photos), `symbol:` icons, and SVG whose [shapes follow data](../motion.md#animate-a-drawing) | Animated vectors |
-| Video | [MP4 and HLS](#play-part-of-a-video), posters, playback of a part, loops, `fastSeek`, and the events `play`, `playing`, `pause`, `seeked`, `ended`, `error`, `timeupdate`, `durationchange` and `ratechange` | Built-in controls and a separate `audio` element |
+| Video | [MP4 and HLS](#play-part-of-a-video), posters, playback of a part or a list of cuts, loops, `fastSeek`, and the events `play`, `playing`, `pause`, `seeked`, `ended`, `error`, `timeupdate`, `durationchange` and `ratechange` | Built-in controls and a separate `audio` element |
 | Documents | [`iframe`](#show-an-html-document) with an HTML file of the app, a `data:text/html` source or a [web page](#show-a-web-page), `reload`, `navigate`, `traverseHistory`, `stopLoading`, the [events of a web page](../contract-grammar.md#frames-and-canvases), and [messages](#exchange-messages-with-a-document) between a document's scripts and the app | The events of a web page on a document of the app, except `navigate` with `sandbox=""` |
-| Motion | `translate`, `rotate`, [`scale`](../motion.md#animate-a-change-with-transition), a 2D `transform` list and `transform-origin`. [`transition` and `keyframes`](#move-an-awning) play these, `opacity` and `background-color`. | Transitions and `keyframes` of other properties, `-exact-exit-animation`, 3D transforms, and `box-shadow`, `text-shadow` and `filter` without the [uniform renderer](#before-you-ship) |
-| Dialogs | `dialog`, alerts, `showModal(id)`, `close(id)`, [hints](#show-a-hint), [panels, menus and submenus](#open-a-menu-from-a-button), and menus of [icons](#put-an-icon-in-the-notification-area) | Submenus of an icon, and fields, pictures and links inside a system menu |
-| Commands | `copyText`, `openURL`, `saveFile` with text, `setScheme`, [`setLocale`](../contract.md#translated-text), `focus`, `blur`, `scrollIntoView` with an `id` or with [the key of a row](../pitfalls.md#scrolling-to-a-row-does-nothing), `scrollBy`, `close()`, `hideWindow()`, `exitFullscreen()` and [`requestFullscreen()`](../windows.md#show-the-window-full-screen) for the window | `then=` in `scrollIntoView`, `openWindow` and other host commands |
+| Motion | `translate`, `rotate`, [`scale`](../motion.md#animate-a-change-with-transition), a 2D `transform` list and `transform-origin`. [`transition` and `keyframes`](#move-an-awning) play these transforms, `visibility`, `opacity` and `background-color`, also on exit. | Transitions and `keyframes` of other properties, `-exact-layout-transition`, `sharedElement`, 3D transforms, and `box-shadow`, `text-shadow` and `filter` without the [uniform renderer](#before-you-ship) |
+| Dialogs | `dialog`, alerts, `showModal(id)`, `close(id)`, [hints](#show-a-hint), [panels, menus and submenus](#open-a-menu-from-a-button) from a button or with `showPopover`, `togglePopover` and `hidePopover`, their `toggle`, and menus of [icons](#put-an-icon-in-the-notification-area) | Submenus of an icon, fields, pictures and links inside a system menu, and `sourceRect`, `selectionStart` and `selectionEnd` in `showPopover` |
+| Commands | `copyText`, `openURL`, `saveFile` with text, [`showFile`](../../../@main/modules/BUILTINS.md#show-a-file) from a press, `setScheme`, [`setMode`](../forma.md#app-modes), [`setDial`](../forma.md#let-a-person-change-a-dial), [`setLocale`](../contract.md#translated-text), [`setSelectionRange` and `setRangeText`](../contract-grammar.md#focus-and-selection), `motion(id, then=action)`, `motion(transition="none")`, `focus`, `blur`, `scrollIntoView` with an `id` or with [the key of a row](../pitfalls.md#scrolling-to-a-row-does-nothing), `scrollBy`, `close()`, `hideWindow()`, `exitFullscreen()` and [`requestFullscreen()`](../windows.md#show-the-window-full-screen) for the window | `then=` in `scrollIntoView`, `setSelectionRange` with `then=` and `openWindow` |
 | Facts | `exactTime()`, `exactViewport()`, `exactPage()` (whose `platform` is `"windows"`), `exactFrames()` (`updates` and `late` are both `0`), `exactGeometry()` for `scroll.visibleKeys` alone, and `exactSurface()` in an app with a Rust `canvas` | `exactDelivery()`, `exactCanvasPerformance()`, `exactSurface()` without a Rust `canvas`, other `exactGeometry()` fields, and `prefersReducedResourceUsage` in `exactViewport()` |
 | Keys | [`keydown`](../interactions.md#keyboard), `aria-keyshortcuts`, [`tabindex`](../accessibility.md#focus), and the arrows in [toolbars and grids](../controls.md#toolbars-and-grids) | `keyup`, `keycapture` |
-| Canvas | A `canvas` whose Rust drawer is listed under [`surfaces`](../../../@main/contract/reference/APP-JSON.md#packages-and-modules) in `app.json`, with `color(…)` arguments, `postMessage`, `message`, `error`, `exactSurface()`, literal `touch-action` (`auto`, `none`, `pan-x` or `pan-y`), `inputmode` (`"text"` or `"none"`), and [saving a PNG](../contract-grammar.md#save-a-picture-of-a-canvas) with `captureScreenshot` and `capture` | A bare `canvas`, a game under `worlds`, `@exact/shader`, a `canvas` in a transformed box or in an app with `"renderer": "uniform"` or `host.windows.pictureCache`, and `captureScreenshot` or `capture` without a Rust surface |
+| Canvas | A `canvas` whose Rust drawer is listed under [`surfaces`](../../../@main/contract/reference/APP-JSON.md#packages-and-modules) in `app.json`, with `color(…)` arguments, `postMessage`, `message`, `error`, `exactSurface()`, literal `touch-action` (`auto`, `none`, `pan-x` or `pan-y`), `inputmode` (`"text"` or `"none"`), and [saving a PNG](../contract-grammar.md#save-a-picture-of-a-canvas) with `captureScreenshot` and `capture` | A bare `canvas`, a game under `worlds`, `@exact/shader`, a `canvas` in a transformed box, and `captureScreenshot` or `capture` without a Rust surface |
 | Logic | Actions, routes, [TypeScript functions](../typescript.md), which can [send a request](../typescript.md#what-a-function-can-use) in a mutation, and the app's [own Rust](#call-win32), including [GPU canvases](../../../@main/contract/reference/docs/recipes/gpu-module.md). From standard packages, a Contract action can [copy text, HTML or a link](../../../@main/modules/PACKAGES.md#copy-html-or-an-address), [paste text at the selection](../../../@main/modules/PACKAGES.md#exactclipboard) with `readText` and `setRangeText`, follow `clipboardKinds` or call [`writeImage`](../../../@main/modules/PACKAGES.md#copy-a-picture-by-its-address), a button press can call [`readImage`](../../../@main/modules/PACKAGES.md#paste-a-picture), [`scheduleLocal` and `cancelLocal`](#show-a-reminder) show and remove a reminder, and Contract actions can set and clear the taskbar count with `setAppBadge` and `clearAppBadge`. Apps can use [`@exact/login-item`](../../../@main/modules/PACKAGES.md#exactlogin-item) and [`@exact/app-icon`](../../../@main/modules/PACKAGES.md#exactapp-icon), whose `setAppIcon` passes the check but always fails. | Native views and other `@exact/` package operations |
 
 ### Move an awning
@@ -631,7 +758,24 @@ component App:
 
 A change in the middle of a transition turns around from what the window shows. Write `transition` and `animation` as a literal or a choice of literals. With Animation effects off in the system's settings, the window shows the end at once. A window at rest draws no frames.
 
-The transform moves text, pictures, vectors, children and clips together. Presses and hover follow the drawn shape. For `translate` and `transform-origin`, use a literal or a choice of literals such as `translate=(open ? "12px 0" : "0 0")`. For a conditional rotation, test a boolean or compare a number in state, as in `rotate=(open ? 45 : 0)`. To turn inline text, transform the box around the paragraph. Keep text fields, sliders, `iframe`, `canvas`, `video`, scroll views, lists and sticky or fixed boxes outside the transformed box. For a dialog, transform a box inside it. A `dialog` itself can play `opacity` and `background-color` when it has a literal `background-color` that is not transparent.
+Give a message `-exact-exit-animation` to fade it out. Its picture, including icons and images, stays over its siblings. The message leaves the layout and the accessibility tree at once and takes no more input. Press Toggle again during the fade and the message [fades back in from there](../motion.md#bring-an-element-back-during-its-exit). Hiding the container or closing its dialog ends the fade. In a popover, put the exit on a message inside it. Windows draws the popover itself in a separate layer and refuses an exit on it.
+
+```contract
+keyframes leave:
+  to opacity=0 translate="0px -12px"
+
+component App:
+  state shown = true
+  action toggle:
+    shown = !shown
+  view:
+    column padding=16 gap=8:
+      button "Toggle" press=toggle
+      if shown:
+        text "Update ready" -exact-exit-animation="leave 200ms ease-in both"
+```
+
+The transform moves text, pictures, vectors, children and clips together. Presses and hover follow the drawn shape. For `translate` and `transform-origin`, use a literal or a choice of literals such as `translate=(open ? "12px 0" : "0 0")`. For a conditional rotation, test a boolean or compare a number in state, as in `rotate=(open ? 45 : 0)`. To turn inline text, transform the box around the paragraph. Keep text fields, sliders, `iframe`, `canvas`, `video`, scroll views, lists and sticky or fixed boxes outside a box that transforms or plays an exit. For a dialog, transform a box inside it. A `dialog` itself can play `opacity` and `background-color` when it has a literal `background-color` that is not transparent.
 
 A field's Enter key, input method and undo work as in other Windows programs. Links to web addresses open in the person's browser. The window follows the system's light or dark setting until the app calls `setScheme`. The system's text size enlarges the whole page, and a contrast theme replaces the app's colors with the person's. A [run-time dial](../forma.md#let-a-person-change-a-dial) recolors text, fills, borders, drawings, tinted pictures, text fields and buttons. Screen readers can read the page and use its controls through UI Automation.
 
@@ -657,7 +801,7 @@ component Import:
       text problem
 ```
 
-To open the dialog from your own button or menu, give the input an `id` and [call `showPicker`](../controls.md#which-control-each-host-draws). The dialog opens only while the window is in front. The menu of a [notification area icon](#put-an-icon-in-the-notification-area) takes the front from the window, so a choice there opens no dialog.
+To open the dialog from your own button or menu, give the input an `id` and [call `showPicker`](../controls.md#which-control-each-host-draws). A `keydown` action can call it too. The dialog opens only while the window is in front. A choice in the menu of a [notification area icon](#put-an-icon-in-the-notification-area) brings the window back first, also when it was hidden or minimized.
 
 Choosing files counts as a press, so `input` and `change` can call `copyText` or `openURL`. If the copy fails, `error` can use the same press. Cancelling or failing to open the dialog gives no press. You can move to a text field during the copy. Switching to another window ends the press, even if you switch back.
 
@@ -665,12 +809,75 @@ Cancel keeps the previous selection. If any copy fails, only `error` runs. Choos
 
 A `progress` bar reports its percentage to screen readers. Without a value, it shows a still ring and reports no percentage.
 
-If a picture needs a token, [declare a source that answers `Image`](../contract.md#show-a-picture-that-needs-a-header). The resource holds the picture in memory. To reuse a thumbnail across launches and token changes, set `host.windows.pictureCache` as in that example and install its program from the clone. `exact setup` does not ask for it.
+### Keep pictures that need a token
+
+If a picture needs a token, [declare a source that answers `Image`](../contract.md#show-a-picture-that-needs-a-header). The resource holds the picture in memory. To reuse a thumbnail across launches and token changes, set `host.windows.pictureCache` as in that example. The app can also write to its server, follow a stream and answer resources from its own code. For example, this library shows a name from `app.rs`, keeps its thumbnails and sends a like.
+
+```contract
+source thumb(id: string, token: string) -> Image:
+  url "https://photos.example.com/api/{id}/thumb"
+  header "Authorization" "Bearer {token}"
+
+source like(id: string) -> number:
+  url "https://photos.example.com/api/likes"
+  method "POST"
+  body json
+
+component App:
+  state userId = "one"
+  state token = "demo"
+  state shown = ["a1", "a2", "a3"]
+  resource title = library() as shape string else empty()
+  resource pictures = thumb(id, token) for id in shown
+  mutation liked as shape number
+  action love(id: string):
+    send liked = like(id)
+  action leave:
+    userId = ""
+    token = ""
+    shown = []
+  view:
+    column:
+      text title
+      for id, i in shown key=id:
+        button aria-label=`Like ${id}` press=love(id):
+          image (pictures.at(i)?.src ?? "") alt=id width=120 height=120
+      button "Sign out" press=leave
+```
+
+```rust
+// app.rs
+use exact_app::Error;
+
+#[derive(Default)]
+struct App;
+
+exact_app::export!(App: library);
+
+impl App {
+    async fn library(&self) -> Result<String, Error> {
+        Ok("Photos".into())
+    }
+}
+```
+
+```json
+{
+  "app": { "id": "org.example.photos", "name": "Photos" },
+  "host": {
+    "windows": { "pictureCache": { "account": "userId", "sources": ["thumb"] } }
+  }
+}
+```
+
+An app with code of its own, a native module, a declared stream, an `iframe` or a video compiles a program with the store, as [Install the tools](#install-the-tools) describes. For any other app, install the ready-made one from the clone. `exact setup` does not ask for it.
 
 ```powershell
 $env:CARGO_ENCODED_RUSTFLAGS = "-Ctarget-feature=+crt-static"
 cargo install --locked --path host/windows/app --bin exact-windows-picture-cache --features picture-cache
 ```
+
+The store keeps only what the sources in `pictureCache` download. A picture that your Rust or TypeScript fetches is yours to save. `exact check windows` refuses `pictureCache` beside `local` under `host.windows`, because sample rows answer every source and nothing is downloaded.
 
 For a file you manage yourself, [save the reply to an app file](../typescript.md#save-a-reply-to-an-app-file) from a mutation in `app.ts`. Set a unique `app.id` in `app.json` so the files belong to this app. Give the function a grant for the server and one for the folder.
 
@@ -692,9 +899,44 @@ export function cover(token: string): string {
 
 Show the returned path in an `image`. Here `7` identifies the account. Give each account and picture version its own path, since changing a file under the same name does not update a visible picture. When the token changes, keep showing the same path. Each call downloads the file again. Remove the picture from the page on sign-out. The file stays on disk.
 
+## Play short sounds
+
+An app plays its [declared sounds](../contract-grammar.md#theme-font-sound-and-other-resources) in its window. With `at=`, two sounds keep their distance to the sample:
+
+```contract
+sound "assets/kick.wav"
+sound "assets/snare.wav"
+
+component App:
+  action hit:
+    playSound("assets/kick.wav", group="drums")
+  action bar:
+    playSound("assets/kick.wav", at=performanceNow() + 100)
+    playSound("assets/snare.wav", at=performanceNow() + 600)
+  view:
+    column padding=16 gap=12:
+      button "Kick" press=hit
+      button "One bar" press=bar
+```
+
+Install the ready-made program with the player from the clone. `exact setup` does not ask for it. An app without a sound gets a program without the player.
+
+```powershell
+$env:CARGO_ENCODED_RUSTFLAGS = "-Ctarget-feature=+crt-static"
+cargo install --locked --path host/windows/app --bin exact-windows-sounds --features sounds
+```
+
+An app with code of its own, a native module, a declared stream, an `iframe` or a video compiles a program with the player, as [Install the tools](#install-the-tools) describes.
+
+- `exact build windows` puts the WAV files into `app.exact`, or into the program itself when `--out` names an `.exe`. Together they can have at most 64 MiB.
+- The output holds about 40 ms of sound, so a press is heard a little more than 40 ms after it. To play on a beat, set `at` further ahead than that.
+- Sounds play on the default output of Windows, at the volume that the person set for the app. When the default changes or is unplugged, they go on at the new one.
+- The first sound opens the output, which closes 5 seconds after the last one. Without an output the sound is lost, and the next press looks for one again.
+- A minimized or hidden window goes on playing. Closing the window ends its sounds.
+
 ## Play part of a video
 
-You can bundle one MP4 file of at most 64 MiB in `assets/`. Windows needs a decoder for the file. For example, use H.264. Write the path on the `video`. Give it a width and height. You can show a bundled `image` or an `svg` beside the video. Leave `readImage` and `writeImage` out of this app. A box with a transform cannot hold the video, and an app with `"renderer": "uniform"` or `pictureCache` cannot play one.
+You can bundle MP4 files in `assets/`, together at most 64 MiB. Windows needs a decoder for them. For example, use H.264. Write the path on the `video`. Give it a width and height. The app can also show an `image` or an `svg`, and copy and paste pictures with [`writeImage` and `readImage`](../../../@main/modules/PACKAGES.md#paste-a-picture). A box with a transform cannot hold the video.
 
 ```contract
 component App:
@@ -720,6 +962,29 @@ Put a PNG named `badge.png` beside the movie. The player sends `play` when it st
 
 The first 2.5 seconds repeat until you press Wave. The current pass finishes, then the next part plays from 2.5 seconds up to, but excluding, 4 seconds. It repeats until you choose another part. The app receives `ended` when a part finishes without repeating. To change parts immediately, give the video an `id` and call `fastSeek` with that id and a time inside the new part.
 
+To play several parts of one bundled MP4, give `-exact-video-cuts` a list of start and end times in seconds. Windows prepares the picture and sound together. Use a path under `assets/` or a choice of such paths. Leave out `startTime`, `endTime` and `loop`.
+
+Try this with [the four-second numbered video](../../../@main/web/tests/fixtures/video-part/assets/numbers.mp4) saved as `assets/numbers.mp4`.
+
+```contract
+component App:
+  state second = 0
+  state ends = 0
+  action tick(at: number):
+    second = at
+  action count:
+    ends = ends + 1
+  action jump:
+    fastSeek("clip", 2.5)
+  view:
+    column:
+      video "assets/numbers.mp4" id="clip" -exact-video-cuts="1:2,3:3.5" autoplay=true timeupdate=tick ended=count width=256 height=64
+      text `Second ${second}, cuts played ${ends}`
+      button "Skip to the second cut" press=jump
+```
+
+The player shows frames 30–59 and 90–104. Each cut sends its exclusive end through `timeupdate`, then sends `ended`. Positions stay in seconds of the file. The jump to 2.5 lands at 3, and `durationchange` reports 4. A seek to 3.5 or later holds frame 104. To edit the preview, [bind the list to a string](linux.md#preview-a-list-of-cuts). A new list starts at `currentTime` or at its first cut.
+
 For a feed, give each video an HTTPS address for an MP4 or an HLS playlist ending in `.m3u8`. Write it directly, keep it in state or read it from data. Here the feed, videos and covers share a server. Replace the feed address with one that returns an array of clips.
 
 ```contract
@@ -738,9 +1003,33 @@ component App:
 
 If the videos come from another server, put a grant such as `"net.fetch https://cdn.example.com"` in the `grants` array in `app.json`. The check applies to the address you give the player. Windows follows redirects and resolves the entries in a playlist. A video address from data that lacks permission sends `error`, as does a movie the player cannot open.
 
-Up to four visible videos have players at once. The others show their `poster` until a player is available. If the page has several videos, one that scrolls out of view or becomes fully transparent stops, and it starts from the beginning when it returns. A video that is alone on the page plays on out of view. Changing `src` cancels the old load. While `src` is empty, nothing plays and no `error` runs. Use `durationchange` for the length in seconds and `timeupdate` for the current position.
+A `video` can stand in an `if`, a `for`, a route or a component. This page shows a preview only after a press:
+
+```contract
+component App:
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column:
+      button (open ? "Close preview" : "Open preview") press=toggle
+      if open:
+        Preview(name="assets/preview.mp4")
+
+component Preview(name: string):
+  view:
+    video name autoplay=true muted=true loop=true width=320 height=180
+```
+
+When a video leaves the page, its player and its last picture go with it. When it comes back, it starts from the beginning.
+
+Up to four visible videos have players at once, the first four on the page. The others show their `poster` until a player is available. If the page has several videos, one that scrolls out of view or becomes fully transparent stops, and it starts from the beginning when it returns. A video that is alone on the page plays on out of view. Changing `src` cancels the old load. While `src` is empty, nothing plays and no `error` runs. Use `durationchange` for the length in seconds and `timeupdate` for the current position.
 
 On an unmetered connection, `-exact-video-start="best"` asks Windows to start with the largest HLS rendition that fits the box in screen pixels. With `object-fit="cover"`, one dimension can extend beyond the box. If none fits, the player starts with the smallest. Give each rendition a `RESOLUTION` and `BANDWIDTH`. For a master larger than 128 KiB or a metered connection, Windows chooses the start. It can change quality during playback.
+
+The next video with `-exact-video-start="best"` in the same window starts at the largest rendition that both fits its box and needs at most 80% of the best rate of the last four segments, if they came in the last 30 seconds. In the feed above, after a segment that came at 2 Mbit/s, a clip with 360p at 0.9 Mbit/s and 1080p at 6 Mbit/s starts at 360p, also in a large box. If no rendition that fits needs so little, it starts at the cheapest of them. The app compares `AVERAGE-BANDWIDTH` if the playlist has it, and `BANDWIDTH` otherwise. A clip that is already loading keeps its start.
+
+With or without the attribute, and on a metered connection too, the app asks Windows to go no higher than the smallest rendition that fills the box in screen pixels, because a larger one looks no sharper there. The limit follows the box when it changes. With `object-fit="none"` there is no limit, because each rendition shows at its own size. A master larger than 128 KiB has no limit either.
 
 ## Choose a folder
 
@@ -782,6 +1071,17 @@ A network picture downloads when the page mounts it. Its `load` action runs once
 
 The files of an app's package share 16 MiB. A picture above 4 megapixels uses at most 8 megapixels in the window, so a larger box stretches it. A picture that [a module saved](#call-win32) has limits of its own.
 
+Give the address that the picture's server documents, also when it redirects, as many image services do:
+
+```contract
+component App:
+  view:
+    main:
+      image "https://picsum.photos/id/237/600/400" alt="A black puppy" width=300 height=200
+```
+
+Windows follows up to five redirects, to any server but only over HTTPS. With one more, or one that does not lead to HTTPS, the picture fails and `exact dev windows` prints `redirect-admission` with the reason. A [source that answers `Image`](../contract.md#show-a-picture-that-needs-a-header) follows no redirect, so its header reaches no other server.
+
 When a picture cannot be shown, its place stays empty and its `error` action runs once. If the picture exceeds a limit in the table, the action's `string` parameter names that limit, and `exact dev windows` prints the same reason. If the reply could not be read, the parameter is `error`.
 
 ```contract
@@ -800,7 +1100,7 @@ component App:
 
 An `image` can show a HEIC or AVIF still from the web, or one that the app's [own Rust](#call-win32) saved. Windows decodes it with extensions from the Microsoft Store: the HEIF Image Extensions, and the HEVC Video Extensions for HEIC or the AV1 Video Extension for AVIF.
 
-An app with a [Rust decoder](#use-a-rust-crate) can also show these photos without the extensions and open photos from the package or a file input. If neither decoder can read the file, the image's place stays empty and its `error` action runs, so the page can show another picture or a text there. Screen readers still read the `alt`. The rest of the app goes on, and `exact dev windows` prints one line with the reason and the extensions.
+An app with a [Rust decoder](#use-a-rust-crate) can also show these photos without the extensions and open photos from the package, a file input or a [`source` that returns an `Image`](../contract.md#show-a-picture-that-needs-a-header). If neither decoder can read the file, the image's place stays empty and its `error` action runs, so the page can show another picture or a text there. Screen readers still read the `alt`. The rest of the app goes on, and `exact dev windows` prints one line with the reason and the extensions.
 
 A photo from the web or the package can have 8 MiB and 16 megapixels. The Windows codec reduces its longer side to 1024 pixels. For packaged formats other than JPEG, PNG and WebP, `exact check windows` looks for a Rust provider and checks the header of a HEIC or AVIF. Only `exact build windows` can verify that a compiled provider exports `IMAGE_DECODER`. Your decoder decides which formats it accepts at run time. The clipboard still requires PNG, JPEG or WebP for `writeImage`.
 
@@ -894,7 +1194,7 @@ component App:
 - The address starts with `https://`. The app names it, or each one that it can choose from. An address that the app gets from elsewhere, such as from a server, shows as unavailable.
 - `sandbox="allow-scripts"` runs the scripts of the page and `sandbox=""` keeps them off. A web page exchanges no messages with the app.
 - Give the `iframe` a `width` and a `height`. The page scrolls inside it.
-- A person can follow links to other pages in the same place. `load` runs for each page that has loaded. A new window, a download, an `alert`, another program and a permission such as the camera are refused. So is a server's question for a password or a certificate that the browser itself would ask.
+- A person can follow links to other pages in the same place, unless [the app decides](../contract-grammar.md#decide-where-a-web-page-goes). `load` runs for each page that has loaded. A new window, a download, an `alert`, another program and a permission such as the camera are refused. So is a server's question for a password or a certificate that the browser itself would ask.
 - If a page fails, the browser's own error page says why and `load` does not run. `reload(id)` loads the page again that is there now. With `ignoreCache=true` it also asks the server again for what the browser has kept.
 - `navigate("status", address)` goes to any `http://` or `https://` address, such as one that the person typed, or to `about:blank`. The page stays as it is when the address is of another kind. `traverseHistory("status", -1)` goes back a page and `1` goes forward, if there is one. `stopLoading("status")` stops a page that is on its way. A new `src` starts with an empty history.
 - `currententrychange`, `navigatesuccess`, `navigateerror` and `navigate` tell the app where the page is, its title, whether it can go back or forward, why it failed and which link the person follows. [Frames and canvases](../contract-grammar.md#frames-and-canvases) shows the page of a browser tab with them. The page cannot tell that the app listens. The app gets each address whole, with what its query carries.
@@ -972,7 +1272,7 @@ module:
   read picture(path: string) -> string
 ```
 
-Write it in `modules/photo/rust/lib.rs`. The guard lets the same file compile on other native hosts. Only Windows and Linux call the decoder. The web has no `data_dir()`, and there [a script of the module](../../../@main/modules/AUTHORING.md#decode-pictures-on-the-web) decodes pictures.
+Write it in `modules/photo/rust/lib.rs`. The guard lets the same file compile on the other hosts. Windows and Linux call the decoder. On the web, [one line in the module's `web` folder](../../../@main/modules/AUTHORING.md#use-the-rust-decoder-on-the-web) uses it, and a script there answers `picture`.
 
 ```rust
 use super::api::{Context, Operations, PictureArgs};
@@ -993,7 +1293,7 @@ impl Operations for Provider {
         Ok(format!("app:/data/modules/photo/{name}"))
     }
 
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    #[cfg(any(target_os = "linux", target_os = "windows", target_family = "wasm"))]
     const IMAGE_DECODER: Option<super::api::picture::ImageDecoder> = Some(|file, _target| {
         use super::api::picture::Srgb;
         use heic_rs::{DecodeOptions, PixelLayout, decode};
@@ -1073,6 +1373,8 @@ The same provider can open a photo directly from the server, the package or a fi
 
 Use the path in the same window. A worker asks the decoders in module name order, up to 8 MiB per file. The first answer wins. If all return `None`, Windows tries its codec. PNG, JPEG and WebP stay with the built-in readers. A chosen baseline JPEG can be up to 32 MiB. See [large photo limits](#show-large-photos). [Linux](linux.md#show-heic-and-avif-photos) tries the installed codec first. For a provider without this callback, save a PNG and return its address instead.
 
+The decoders also read what a [`source` that returns an `Image`](../contract.md#show-a-picture-that-needs-a-header) answers, for example a photo behind a token. The worker calls the decoder twice: first with a target of 1 by 1, for the `width` and `height` of the resource, and then with the size of the box. If it answers an error, the resource fails with the code `error` and `exact dev windows` prints the reason.
+
 The [`heic-rs`](https://crates.io/crates/heic-rs) crate is written in Rust and has the MIT or the Apache-2.0 license. Exact does not include it. Read the license of every crate that you ship.
 
 `exact build windows` puts the provider in a DLL beside the app's program. Share the whole folder or the zip file that `--release` writes. With `--release --out App.exe`, share just `App.exe`. With `--release`, File Explorer shows `app.version` and the largest square PNG in `icons` of `app.json` on the program.
@@ -1129,13 +1431,13 @@ The [Windows notes](https://github.com/expo/exact/blob/main/host/windows/README.
 
 Try the app on the oldest computer you support. By default, Windows draws the page with the CPU, so a very large window full of text costs more there.
 
-An app that sets `"renderer": "uniform"` in `app.json` draws its page with Direct3D 11 instead, on the GPU or, when no suitable GPU driver is available, on the CPU. The host still paints text fields and other form controls with the CPU, and `exact check windows` refuses [a canvas](../../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer) in such an app.
+An app that sets `"renderer": "uniform"` in `app.json` draws its page with Direct3D 11 instead, on the GPU or, when no suitable GPU driver is available, on the CPU. The host still paints text fields and other form controls with the CPU.
 
 On the boxes, buttons and text that it draws, the uniform renderer shows these [state styles](../styles.md#states). A `transition` eases the `background-color`, the `opacity` and the `scale` that they set, and any other change shows at once:
 
 - `:hover` and `:focus-visible` draw `background-color`, `color`, `border-color`, `opacity` and `scale`, on the element or a named child (`#name:`). `exact check windows` accepts `box-shadow` and `outline`, but they draw nothing.
 - `:active` draws `background-color`, `opacity` and `scale`. `exact check windows` refuses `color`, `cursor` and `#name:` there.
-- In a Windows contrast theme, the system's colours replace the colours that these states set. Their `opacity` still applies.
+- In a Windows contrast theme, the system's colours replace the page's, and those that these states set. Their `opacity` still applies. Gradients, `box-shadow` and `text-shadow` are not drawn, and a button with a background gets an edge.
 
 It also draws what `exact check windows` refuses in other apps: gradients in the [`background-image`](../styles.md#layer-gradients-behind-a-container) of a box, `box-shadow`, [`text-shadow` and `drop-shadow()`](../styles.md#cast-a-shadow-from-text-or-artwork), `blur()`, and `dashed` and `dotted` borders. The host paints the box of a text field, a checkbox and each other control except a button. Put these styles on a box around such a control.
 

@@ -290,6 +290,15 @@ impl<C> Carried<C> {
         false
     }
 
+    /// When an open stream of compiled app code stops holding up `settle`.
+    pub fn next_quiet(&self) -> Option<Instant> {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if let Some(Running::Libraries(libraries)) = &self.running {
+            return libraries.next_quiet();
+        }
+        None
+    }
+
     /// `awaits` says whether the session still waits for the call that asks its host for something.
     fn heard(&mut self, heard: Heard, awaits: impl FnOnce(&C) -> bool) -> Vec<Delivery<C>> {
         if self.running.is_none() {
@@ -783,7 +792,8 @@ fn compile_ts_module(
     } else {
         " with public settings".into()
     };
-    // This entry is refused already, for its first reason. The tools can find the others.
+    // The full build can bundle a lazy import, trap a browser read or bind
+    // the runtime key checks. Keep the standalone error if the tools are absent.
     if build.is_none() {
         if let Some(why) = alone {
             return Err(why);
@@ -795,7 +805,7 @@ fn compile_ts_module(
     let mut declarations = map
         .publication_declarations_excluding(plan, true, false, exclude_sources)?
         .ok_or("missing TypeScript declarations for app.ts")?;
-    if matches!(map.tested(), None | Some("linux" | "windows")) {
+    if matches!(map.tested(), None | Some("android" | "linux" | "windows")) {
         map.declare_stream_reads(plan, &mut declarations.text);
     }
     let mut sources =
@@ -824,7 +834,6 @@ fn compile_ts_module(
     .map_err(|e| format!("compile app.ts{reason}: {e}"));
     match (bytes, alone) {
         (Err(why), Some(first)) if why.contains(TOOLS_MISSING) => Err(first),
-        (Ok(_), Some(first)) => Err(first),
         (bytes, _) => bytes,
     }
 }
@@ -1206,6 +1215,12 @@ pub(crate) fn ask<E: crate::Carries + crate::Resolved + crate::Provenance>(
                         return vec![];
                     }
                     let mut table = faults.lock();
+                    if table.presents.contains(&asked.source) && !state.pressed(asked.ticket) {
+                        // The message of an Android, Linux or browser host.
+                        let why = "Presentation needs a foreground user action";
+                        let refused = CallFailure::new(CallFailureKind::Unavailable, why);
+                        return vec![(capability, Reply::Called(Err(refused)))];
+                    }
                     if table.deliver(Release::Call(&asked.source), asked.ticket, |reply, fixture| {
                         state.test_delivery(asked.ticket, reply, fixture)
                     }) {

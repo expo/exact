@@ -70,6 +70,9 @@ pub struct PlanBuilder {
     mutation_refreshes_by: runs::Runs,
     /// The functions expanded in each code body that has any.
     pub expansions: std::collections::BTreeMap<Vec<u8>, Vec<Expansion>>,
+    /// Whether the plan that this one continues shares shapes. An edit undoes it.
+    #[cfg(exact_code_shapes)]
+    shares_shapes: bool,
 }
 
 /// A `types` row's structure: what makes two rows equal.
@@ -198,6 +201,8 @@ impl PlanBuilder {
             .map(|(i, s)| (s.to_owned(), StrId(i as u32)))
             .collect();
         PlanBuilder {
+            #[cfg(exact_code_shapes)]
+            shares_shapes: plan.shares_code_shapes(),
             plan,
             interned,
             ..PlanBuilder::default()
@@ -733,6 +738,15 @@ impl PlanBuilder {
         self.plan.send_keys.push(SendKeysRow { mutation, ty });
     }
 
+    /// The list of this field, or this source's whole answer, leaves out the items that do not
+    /// match (LLP 1016.005). [`Self::finish`] puts the rows in order.
+    #[cfg(exact_skipped_lists)]
+    pub fn skip_invalid(&mut self, field: Option<FieldsId>, source: Option<SourcesId>) {
+        self.plan
+            .skipped_lists
+            .push(SkippedListsRow { field, source });
+    }
+
     /// `mutation … queue` (LLP 1092 D1), whose sends wait their turn, or
     /// `mutation … parallel` (LLP 1161.000 D1), whose sends run together.
     pub fn set_mutation_mode(&mut self, mutation: MutationsId, mode: MutationMode) {
@@ -1140,6 +1154,12 @@ impl PlanBuilder {
         self.plan.slots[id.0 as usize].late = true;
     }
 
+    /// Declare a root mutation whose request survives interruption.
+    #[cfg(exact_kept_mutations)]
+    pub fn kept_mutation(&mut self, row: KeptMutationsRow) {
+        self.plan.kept_mutations.push(row);
+    }
+
     /// Keep a root slot in the window restoration record.
     #[cfg(exact_restoration_state)]
     pub fn restore_slot(&mut self, slot: SlotsId) {
@@ -1328,6 +1348,18 @@ impl PlanBuilder {
                 ValueAt::Theme(i) => self.plan.theme[i].value = id,
                 ValueAt::Slice(i) => self.plan.theme_slices[i].value = id,
             }
+        }
+        #[cfg(exact_skipped_lists)]
+        self.plan.skipped_lists.sort_by_key(|row| {
+            (
+                row.field.is_none(),
+                row.field.map(|f| f.0),
+                row.source.map(|s| s.0),
+            )
+        });
+        #[cfg(exact_code_shapes)]
+        if self.shares_shapes {
+            self.plan.share_code_shapes();
         }
         self.plan.validate()?;
         Ok(self.plan)

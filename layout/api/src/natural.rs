@@ -2,6 +2,7 @@
 #[cfg(exact_core_no_std)]
 use crate::no_std_prelude::*;
 use crate::*;
+use core::cell::Cell;
 
 /// The natural-height probe has no row basis. Stretch sizes and limits
 /// depend on that basis in the same way as percentages.
@@ -249,8 +250,11 @@ fn reads_percent_within(
         }
         // A box whose width follows from a height can have another one once the row around it is
         // given its height. A block gives that only to percentages, and the lines of a wrapping row
-        // stay as high as their items.
-        if ends && (info.hints.intrinsic_depends_on_block == 0 || !gives_items_height(node_s)) {
+        // stay as high as their items. A percentage in a span is of the block that the span is in.
+        if ends
+            && cs.display != Display::Inline
+            && (info.hints.intrinsic_depends_on_block == 0 || !gives_items_height(node_s))
+        {
             continue;
         }
         // A flex basis replaces the height of a column's item.
@@ -931,12 +935,14 @@ pub fn widens_at_height(
 
 /// Whether a box of these styles is of a kind whose layout is known to stay at a height that is
 /// given once it is laid out, but for what [`stretches_a_ratio`] and [`breaks_at_content_height`]
-/// look for and for lengths that read that height. Every other
-/// kind counts as one that can change.
-fn stays_at_its_height(s: &BoxStyle) -> bool {
+/// look for and for lengths that read that height. [`stretches_a_ratio`] does not look into a
+/// span, so one stays only if nothing in it reads a height. Every other kind counts as one that
+/// can change.
+fn stays_at_its_height(s: &BoxStyle, deps: &SubtreeDeps) -> bool {
     use Display::*;
     let kind = match s.display {
         None | Block | InlineBlock | Flex | InlineFlex => true,
+        Inline => row_basis_independent(deps),
         Grid | InlineGrid | GridLanes | InlineGridLanes => {
             s.grid_container.auto_repeat[1].is_none()
         }
@@ -961,7 +967,7 @@ pub(crate) fn may_change_at_content_height(
     node: NodeKey,
 ) -> bool {
     let find = || {
-        !stays_at_its_height(tree.style(node))
+        !stays_at_its_height(tree.style(node), tree.deps(node))
             || tree.text_style(node).properties.is_some()
             || (tree.children(node).iter())
                 .any(|&child| may_change_at_content_height(tree, arena, child))
@@ -969,25 +975,40 @@ pub(crate) fn may_change_at_content_height(
     tree.hints(node).unproven_natural_height != 0 && arena.known(tree, node, MAY_CHANGE_SLOT, find)
 }
 
+/// The order in which [`keep_that_none_changes`] is asked. A box that is laid out again is asked
+/// before those in it, most others after.
+#[derive(Default)]
+pub(crate) struct Asked {
+    last: Cell<Option<NodeKey>>,
+    /// The last answer was the parent's.
+    inward: Cell<bool>,
+}
+
 /// Looks once for what [`breaks_at_content_height`] and [`may_change_at_content_height`] would
-/// each look for in `node`, and if there is none of it keeps that as the answer of both. The
-/// search passes over a box of which it is kept, so boxes asked from the inside out are each
-/// looked into once. In a first layout, keeping the answers of every box costs more than it saves.
-/// Returns whether there is none.
+/// each look for in `node`, which is in the flow of its parent, and if there is none of it keeps
+/// that as the answer of both. The search passes over a box of which it is kept, so boxes asked
+/// from the inside out are each looked into once. So are those asked from the outside in: what is
+/// kept of the parent answers for them. In a first layout, keeping the answers of every box costs
+/// more than it saves. Returns whether there is none.
 pub(crate) fn keep_that_none_changes(
     tree: &dyn LayoutTree,
     arena: &FragmentArena,
+    asked: &Asked,
     node: NodeKey,
 ) -> bool {
     const NONE: u32 =
         1 << (2 * WRAPPING_COLUMN_SLOT) | 1 << (2 * BREAKS_SLOT) | 1 << (2 * MAY_CHANGE_SLOT);
+    #[inline]
+    fn is_kept(arena: &FragmentArena, gen: u64, node: NodeKey) -> bool {
+        arena.natural_bits(node, gen) & (NONE | NONE << 1) == NONE
+    }
     fn none(tree: &dyn LayoutTree, arena: &FragmentArena, gen: u64, node: NodeKey) -> bool {
         let info = tree.node_info(node);
         // The hints include all that is looked for.
         if info.hints.unproven_natural_height == 0 && info.hints.intrinsic_depends_on_block == 0 {
             return true;
         }
-        if !info.children.is_empty() && arena.natural_bits(node, gen) & (NONE | NONE << 1) == NONE {
+        if !info.children.is_empty() && is_kept(arena, gen, node) {
             // Each compares what is kept with a new search.
             debug_assert!(
                 !holds_wrapping_column(tree, arena, node)
@@ -997,16 +1018,28 @@ pub(crate) fn keep_that_none_changes(
             return true;
         }
         !wraps_as_column(info.style)
-            && stays_at_its_height(info.style)
+            && stays_at_its_height(info.style, info.deps)
             && tree.text_style(node).properties.is_none()
             && (info.children.iter()).all(|&child| none(tree, arena, gen, child))
     }
-    let gen = (tree.natural_gen()).filter(|&gen| none(tree, arena, gen, node));
+    debug_assert!(in_flow(tree.style(node)));
+    let gen = tree.natural_gen().filter(|&gen| {
+        let parent = tree.parent(node);
+        let follows = parent == asked.last.replace(Some(node));
+        let inward = follows || asked.inward.get();
+        let covered = inward && parent.is_some_and(|parent| is_kept(arena, gen, parent));
+        asked.inward.set(covered);
+        covered || none(tree, arena, gen, node)
+    });
     if let Some(gen) = gen {
         arena.set_natural_bits(node, gen, NONE, false);
     }
     gen.is_some()
 }
+
+#[cfg(test)]
+#[path = "natural_tests.rs"]
+mod tests;
 
 /// Whether the content of `node`, laid out at its content height, is the same once that height
 /// is definite. A box that keeps an item's layout at a height it then gives the item goes by

@@ -14,9 +14,12 @@ pub(super) mod lines;
 mod project;
 pub(super) mod sizes;
 pub(super) use crate::host::motion_ends::Ended;
+#[cfg(feature = "app-code")]
+pub(super) use frame::schedule_stream_frame;
 pub(super) use frame::Frame;
-pub(super) use input::{watch_parent, Action, Interactions, Jump, Port, Receipt, Target};
-use input::{End, Visits};
+pub(super) use input::End;
+use input::Visits;
+pub(super) use input::{watch_parent, Action, Around, Interactions, Jump, Port, Receipt, Target};
 #[cfg(test)]
 use project::reserve_list;
 use project::{project, stops, Pictures};
@@ -28,41 +31,6 @@ impl Control {
             .as_deref()
             .and_then(|data| data.split_once('\0'))
             .ok_or_else(|| "invalid Linux view payload".into())
-    }
-}
-
-impl Control {
-    /// Where the content of a box at `left` starts. Leftward content starts at its right end.
-    pub fn content_left(&self, left: i32) -> i32 {
-        match &self.port {
-            Some(port) if port.leftward => left - (port.extent.0 - self.rect.w).max(0),
-            _ => left,
-        }
-    }
-}
-
-/// The elements that a fixed box is written in and that hear of the pointer over it. GTK tells only
-/// those whose widgets hold the box.
-pub(super) struct Around {
-    #[cfg(feature = "commands")]
-    pub pointer: Option<(Target, exact_core_engine::PointerHandlers)>,
-    #[cfg(feature = "context-menus")]
-    pub context: Option<Target>,
-    /// From the innermost outward, each with whether its `hover` action takes a `PointerEvent`.
-    pub hovers: Vec<(Target, bool)>,
-}
-
-impl Around {
-    fn hears(&self) -> bool {
-        #[cfg(feature = "commands")]
-        if self.pointer.is_some() {
-            return true;
-        }
-        #[cfg(feature = "context-menus")]
-        if self.context.is_some() {
-            return true;
-        }
-        !self.hovers.is_empty()
     }
 }
 
@@ -138,6 +106,8 @@ pub(super) struct Control {
     pub photo: Option<raster::Photo>,
     pub multiline: bool,
     pub hidden: bool,
+    /// A button with `aria-actions`.
+    pub acts: bool,
     pub parent: Option<Target>,
     pub group: bool,
     pub passive: bool,
@@ -155,7 +125,7 @@ pub(super) struct Control {
 #[derive(Clone, PartialEq, Default)]
 pub(super) struct Inner {
     pub parts: inline::Parts,
-    /// Set when the box clips what it contains.
+    /// The border of a box that clips what it contains, or of a field that clips its hint.
     pub clip: Option<[i32; 4]>,
     /// The padding and border around the box's own text.
     pub text: [f32; 4],
@@ -186,58 +156,14 @@ pub(super) enum Background {
 mod live;
 use live::{limit_fills, next_ground, LiveRegions, ShownGround, MAX_MOVING};
 
-pub(super) const PIXEL_LIMIT: i32 = 16_777_216;
-
-pub(super) fn dimensions(w: i32, h: i32) -> Result<(u32, u32), String> {
-    match w.checked_mul(h) {
-        Some(1..=PIXEL_LIMIT) if w > 0 => Ok((w as u32, h as u32)),
-        _ => Err("Linux window exceeds the 16 megapixel limit".into()),
-    }
-}
-
 #[cfg(test)]
 #[path = "../../tests/desktop/projection.rs"]
 pub(super) mod tests;
 
-pub(super) struct Channels {
-    pub open_web: Box<dyn Fn(String) + Send>,
-    pub opening: Option<exact_core_plan::lists::program::Handoff>,
-    pub scale: i32,
-    /// The presenter draws every box, so the ground stays one colour.
-    pub whole: bool,
-    pub drain_on_close: bool,
-    #[cfg(feature = "event-streams")]
-    pub streams: String,
-    pub settings: Option<settings::Store>,
-    pub seen: appearance::Seen,
-    /// Where to ask how the display is turned. A window without GTK takes no app that reads it.
-    pub turns: Option<turn::Door>,
-    pub entry: LaunchUrl,
-    #[cfg(feature = "commands")]
-    pub commands: bool,
-    #[cfg(feature = "commands")]
-    pub port: Option<windows::Port>,
-    pub input: Sender<Action>,
-    pub events: Receiver<Action>,
-    pub frames: UnboundedSender<Result<Frame, String>>,
-}
-
-impl Channels {
-    /// Follow the turns of the display for an app whose plan reads them, and only then connect to
-    /// its server. Call this before the first page opens, so that its first requests know the turn.
-    pub fn follow_turns(&mut self, plan: &exact_plan::Plan) {
-        if exact_core_plan::plan_reads_orientation(plan) {
-            if let Some(door) = self.turns.take() {
-                self.seen.turn = door.follow();
-            }
-        }
-    }
-}
-
 mod start;
-pub(super) use start::work;
 #[cfg(feature = "facts")]
 pub(super) use start::work_session;
+pub(super) use start::{dimensions, work, Channels, PIXEL_LIMIT};
 
 #[cfg(feature = "signed-live")]
 use updates::live::{Control as DeliveryControl, Event as Update, Step};
@@ -276,12 +202,16 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         commands,
         #[cfg(feature = "commands")]
         mut port,
+        #[cfg(feature = "app-code")]
+            platform_main: _,
+        #[cfg(feature = "sounds")]
+        speaker,
     }: Channels,
     #[cfg(feature = "signed-live")] mut update: Option<&mut DeliveryControl<'_, B>>,
 ) -> Result<(), String> {
     #[cfg(feature = "commands")]
     let ticket = windows::Ticket::for_port(port.as_ref());
-    let drain_on_close = drain_on_close || settings.is_some();
+    let drain_on_close = drain_on_close || settings.as_ref().is_some_and(|s| s.has_settings());
     let read_only = settings.is_some_and(|s| !s.writable());
     let mut live = LiveRegions::default();
     #[cfg_attr(not(feature = "reader"), allow(unused_mut))]
@@ -299,9 +229,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
     let ends = input.clone();
     let mut cache = raster::Cache::new(images, input);
     #[cfg(feature = "uniform")]
-    let mut painter = uniform::Painter::new(&catalogue, scale);
+    let mut painter = uniform::Painter::new(&catalogue, &symbols, scale);
     let clock = move || origin.elapsed().as_secs_f64() * 1000.;
-    // The app opened with this choice.
+    let zero = if MOTION { motion::zero(origin) } else { 0 };
     let mut hours = seen.system.hours;
     #[cfg(feature = "tray")]
     let mut icons = tray::Reader::default();
@@ -330,6 +260,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut pending = None;
         let mut shown: ShownGround = None;
         let mut displayed = paint::Palette::default();
+        let mut design = None;
         let mut last_positions = None;
         let nests =
             MOTION && exact_core_plan::visibility::outlasts_hidden(host.surface().engine.plan());
@@ -337,11 +268,15 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut sizes = sizes::Sizes::default();
         let mut around_exits = std::collections::HashSet::new();
         let mut drawn_lines = None;
+        #[cfg(feature = "gtk-refresh")]
+        let mut pulls = refresh::Pulls::default();
         let mut resume_input = false;
         let mut queued = std::collections::VecDeque::new();
         let mut downs = keydown::Downs::default();
         #[cfg(feature = "reader")]
         let mut asks = Vec::new();
+        #[cfg(feature = "sounds")]
+        let mut player = sound::player(speaker.clone(), origin);
         #[cfg(feature = "videos")]
         let mut seeks = Vec::new();
         #[cfg(feature = "videos")]
@@ -365,6 +300,12 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut epoch = ticket.epoch();
         let mut draining = false;
         let mut flushing = false;
+        #[cfg(feature = "app-code")]
+        let mut stream_frame_requested = false;
+        // A sender that keeps up with the display has its next value ready for the next frame, and
+        // asking for that frame when the value comes can miss it.
+        #[cfg(feature = "app-code")]
+        let mut stream_showed = false;
         #[cfg(feature = "account")]
         let mut screen = account::Screen::Fixed;
         loop {
@@ -427,7 +368,6 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         ..Default::default()
                     }));
                 } else {
-                    // Nothing plays in this window.
                     let revision = host.surface().view.snapshot.header.revision;
                     for (ticket, _) in motions {
                         let _ = ends.send(Action::Moved(Ended {
@@ -454,6 +394,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 if screen.expired() {
                     #[cfg(feature = "tray")]
                     icons.retire();
+                    // Ends what plays. The next screen numbers its voices from one again.
+                    #[cfg(feature = "sounds")]
+                    {
+                        player = sound::player(speaker.clone(), origin);
+                    }
                     // A retired screen may never paint. Its receipts and input cannot
                     // advance another engine, even if the scene starts at the same ids.
                     pending = None;
@@ -461,9 +406,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     watch = Default::default();
                     sizes = Default::default();
                     displayed = paint::Palette::default();
+                    design = None;
+                    cache.revoke(host);
                     #[cfg(feature = "commands")]
                     {
-                        cache.revoke(host);
                         pickers = input::Pickers::default();
                     }
                     // The window keeps its size, so the next screen needs the last one.
@@ -530,7 +476,6 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 moved.look(&mut cache, &surface, images, seen.page, false);
                 cache.load(host.provider(), surface.view.snapshot, images);
             }
-            // Those that wait for a frame's receipt scroll once more.
             scrolled = !queued.is_empty();
             // A busy clock can dirty every frame before its receipt arrives.
             // Give a waiting input one turn before staging the next frame.
@@ -554,6 +499,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     _ => {}
                 }
                 if step == Step::Replace {
+                    design = None;
                     // An update can bring the first read of the orientation.
                     let now = host.surface().engine.viewport_sample().preferences;
                     seen.turn = now & exact_plan::orientation::SCREEN;
@@ -565,6 +511,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     shown = None;
                     watch = Default::default();
                     sizes = Default::default();
+                    #[cfg(feature = "gtk-refresh")]
+                    {
+                        pulls = Default::default();
+                    }
                     previous = None;
                     live = LiveRegions::default();
                     hold = None;
@@ -580,14 +530,14 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             }
             let engine = host.surface().engine;
             let mut palette = appearance::resolve(engine.app_scheme(), seen.system);
-            palette.follows_system = !exact_core_plan::designs_accent(engine.plan());
+            palette.use_design(engine.plan(), &mut design);
             let due = |at| !cache.loads() || clock() >= at;
             if can_stage && pictures.0.is_some_and(due) {
                 changed = true;
             }
             let ground = if can_stage {
                 changed |= palette != displayed;
-                host.appearance(palette.dark, palette.system_accent)?;
+                host.appearance(palette.dark, seen.system.accent)?;
                 host.picture(clock())?
             } else {
                 None
@@ -606,6 +556,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             {
                 asks.extend(host.take_asks());
                 changed |= !asks.is_empty();
+            }
+            #[cfg(feature = "sounds")]
+            if let Some(turn) = host.sounds().take() {
+                let (known, lost) = (host.sounds().known, host.sounds().lost.clone());
+                player.play(turn, known, host.surface().engine.plan(), &lost);
             }
             #[cfg(feature = "videos")]
             {
@@ -646,6 +601,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 hold = None;
                 receipt.hold = None;
             }
+            #[cfg(feature = "gtk-refresh")]
+            pulls.look(&surface, &mut changed);
             #[cfg(feature = "transfers")]
             if can_stage && !changed && ground.is_none() && !host.stale() {
                 changed = transfers.lifts_changed(surface.engine);
@@ -752,10 +709,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     _ => Some(checked.unwrap_or_else(read_lines)),
                 };
                 let observed = watch.hears(surface.engine);
-                let (has_details, has_actions) = *detailed.get_or_insert_with(|| {
+                let (has_details, has_actions, has_active) = *detailed.get_or_insert_with(|| {
                     let plan = surface.engine.plan();
-                    use exact_core_plan::{access_actions, access_details};
-                    (access_details(plan), access_actions(plan))
+                    use exact_core_plan::{access_actions, access_details, active_descendants};
+                    let active = active_descendants(plan);
+                    (access_details(plan), access_actions(plan), active)
                 });
                 let mut fills = Vec::new();
                 let (staged, controls, mut dialog) = project::<MOTION>(
@@ -766,6 +724,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     interactions.routed,
                     &parts,
                     Pictures {
+                        previous: receipt.revision,
+                        zero,
                         palette,
                         whole,
                         #[cfg(feature = "commands")]
@@ -805,7 +765,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 #[cfg(feature = "uniform")]
                 let sheets = {
-                    let page = (scene, surface.view.companion);
+                    let page = (scene, surface.view.companion, surface.nav);
                     let edges = |node: u32| surface.engine.grouped_edges(node);
                     let bits = lines.is_some().then_some(edges);
                     let boxes = (&controls[..], &parts, dialog.as_ref());
@@ -824,6 +784,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 };
                 let actions = match has_actions {
                     true => actions::read(&surface, &controls, dialog.is_some()),
+                    false => Default::default(),
+                };
+                let deferred = match has_active {
+                    true => active::read(&surface, &controls, dialog.is_some()),
                     false => Default::default(),
                 };
                 #[cfg(feature = "transfers")]
@@ -878,6 +842,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     asked: None,
                     motions: Vec::new(),
                     closes: false,
+                    #[cfg(feature = "app-code")]
+                    stream_frame: false,
                     fill: None,
                     #[cfg(feature = "account")]
                     screen: screen.clone(),
@@ -893,15 +859,13 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     seeks: std::mem::take(&mut seeks),
                     #[cfg(feature = "surfaces")]
                     drawn: Vec::new(),
-                    order: match parts.is_empty() {
-                        true => Vec::new(),
-                        false => reorder::reading(scene),
-                    },
+                    order: places::reading(scene, &layers::panels(&surface)),
                     parts,
                     folded: disclosure::folded(scene),
                     lost,
                     details,
                     actions,
+                    active: deferred,
                     url: surface.engine.url(),
                     visits: [visits.page, active],
                     title: if read_only {
@@ -951,6 +915,19 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             #[cfg(feature = "surfaces")]
             if let Some(frame) = drawn.turn(host, palette, !can_stage && pending.is_some()) {
                 if frames.unbounded_send(Ok(frame)).is_err() {
+                    return Ok(());
+                }
+            }
+            #[cfg(feature = "app-code")]
+            if (stream_showed || host.has_pending_latest_streams()) && !stream_frame_requested {
+                stream_frame_requested = true;
+                if frames
+                    .unbounded_send(Ok(Frame {
+                        stream_frame: true,
+                        ..Default::default()
+                    }))
+                    .is_err()
+                {
                     return Ok(());
                 }
             }
@@ -1070,8 +1047,13 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 #[cfg(feature = "commands")]
                 Action::Open(issuing, _) if issuing != epoch => continue,
+                #[cfg(any(feature = "commands", feature = "app-code-life"))]
+                Action::Active(_) => {
+                    host.input(action)?;
+                    continue;
+                }
                 #[cfg(feature = "commands")]
-                Action::Active(_) | Action::Open(..) => {
+                Action::Open(..) => {
                     host.input(action)?;
                     continue;
                 }
@@ -1100,6 +1082,13 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     {
                         changed |= host.provider().regions().is_some();
                     }
+                    continue;
+                }
+                #[cfg(feature = "app-code")]
+                Action::StreamFrame => {
+                    stream_frame_requested = false;
+                    stream_showed = host.has_pending_latest_streams();
+                    host.flush_latest_streams()?;
                     continue;
                 }
                 action @ (Action::Appearance(_)
@@ -1243,15 +1232,16 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 continue;
             }
+            let enabled = |t: Target| {
+                let node = surface.view.snapshot.item(t.node)?.node;
+                (live(t) && node.flags & flag::DISABLED == 0).then_some(node)
+            };
             let shown = |t: Target| {
-                let n = surface.view.snapshot.item(t.node)?.node;
-                if !live(t)
-                    || n.flags & flag::DISABLED != 0
-                    || !surface.presented?.controls.iter().any(|c| c.node == t.node)
-                {
+                let node = enabled(t)?;
+                if !surface.presented?.controls.iter().any(|c| c.node == t.node) {
                     return None;
                 }
-                Kind::of(n.kind)
+                Kind::of(node.kind)
             };
             #[cfg(feature = "commands")]
             if let Action::Files(job) = action {
@@ -1383,11 +1373,15 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     continue;
                 }
                 Action::Press(t) | Action::Click(t, ..)
-                    if matches!(shown(*t), Some(Kind::Button | Kind::Pressable)) =>
+                    if input::takes_press(&surface, *t, shown(*t)) =>
                 {
                     if input::intercept_press(&surface, *t, host, &open_web) {
                         continue;
                     }
+                }
+                Action::Spin(t, to) if live(*t) => {
+                    input::spin(host, *t, *to)?;
+                    continue;
                 }
                 #[cfg(feature = "commands")]
                 Action::Check(t, _) if shown(*t) == Some(Kind::Checkbox) => {
@@ -1438,6 +1432,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
                 Action::FieldKey(t, ..) if shown(*t) == Some(Kind::Field) => {}
+                #[cfg(feature = "gtk-refresh")]
+                Action::Refresh(t) if enabled(*t).is_some() => {}
                 Action::RefreshField(t) if live(*t) => {
                     changed = true;
                     continue;

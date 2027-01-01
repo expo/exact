@@ -13,6 +13,8 @@ use browser::Browser;
 #[cfg(feature = "providers")]
 #[path = "account_linked.rs"]
 mod linked;
+#[path = "account_pictures.rs"]
+mod pictures;
 #[path = "account_product.rs"]
 mod product;
 #[cfg(feature = "event-streams")]
@@ -29,6 +31,8 @@ use exact_origin_state::time::{launching_with, Launch, WallPoll};
 use exact_secrets::LeasedBackend;
 use gtk4::gio::{prelude::CancellableExt, Cancellable};
 pub use product::run as run_product;
+#[cfg(feature = "app-code")]
+pub use product::run_app_code;
 #[cfg(feature = "providers")]
 pub(super) use product::run_linked as run_linked_product;
 #[cfg(feature = "script")]
@@ -73,6 +77,9 @@ enum Answer {
     Exchange(SignInTicket, Exchanged),
     Refresh(RefreshTicket, Refreshing),
     Profile(DoorCapability, Reply),
+    Picture(DoorCapability, Reply),
+    /// A picture that is not kept, so the server has to answer.
+    Unkept(exact_auth_door::DoorWork),
 }
 
 fn profile(reply: Reply, subject: &str) -> Reply {
@@ -93,25 +100,148 @@ fn profile(reply: Reply, subject: &str) -> Reply {
 /// What answers the calls of the app.
 #[derive(Default)]
 struct Answers {
+    images: api::Images,
+    /// Opens what fetches the pictures of an app that shows some.
+    pictures: Option<pictures::Open>,
     #[cfg(feature = "script")]
     script: Option<(exact_plan::Plan, Vec<u8>)>,
-    /// The packages that the program links. They also run app.ts.
+    /// Compiled app code (`app.rs` / `app.c`), re-opened fresh on each login generation.
+    #[cfg(feature = "app-code")]
+    app_code: Option<(
+        exact_plan::Plan,
+        std::path::PathBuf,
+        [u8; 32],
+        bool,
+        crate::app_code::AppIdentity,
+    )>,
+    /// The packages that the program links. They also run app.ts and compiled app code.
     #[cfg(feature = "providers")]
     services: Option<crate::providers::Services>,
+}
+
+#[cfg(feature = "app-code")]
+struct AccountAppCode {
+    plan: exact_plan::Plan,
+    path: std::path::PathBuf,
+    digest: [u8; 32],
+    http: bool,
+    identity: crate::app_code::AppIdentity,
+    #[cfg(feature = "app-code-direct")]
+    module: Option<Vec<u8>>,
+    active: Option<(u64, script::CollectionCalls<DoorCapability>)>,
+}
+
+#[cfg(feature = "app-code")]
+impl AccountAppCode {
+    fn dispatch(
+        &mut self,
+        generation: u64,
+        calls: Vec<exact_engine_api::Call<DoorCapability>>,
+        input: &Sender<Action>,
+    ) -> Result<(), String> {
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|(id, _)| *id != generation)
+        {
+            self.active = None;
+        }
+        if calls.is_empty() {
+            return Ok(());
+        }
+        if self.active.is_none() {
+            let app_code = crate::app_code::AppCode::open_file(
+                &self.path,
+                Some(self.digest),
+                &self.plan,
+                self.http,
+                self.identity.clone(),
+            )?;
+            #[cfg(feature = "app-code-direct")]
+            let carrier: Box<dyn crate::Calls + Send> = if let Some(module) = &self.module {
+                Box::new(crate::app_code::ScriptWithAppCode::open(
+                    app_code,
+                    self.plan.clone(),
+                    module.clone(),
+                    (),
+                )?)
+            } else {
+                Box::new(app_code)
+            };
+            #[cfg(not(feature = "app-code-direct"))]
+            let carrier: Box<dyn crate::Calls + Send> = Box::new(app_code);
+            self.active = Some((
+                generation,
+                script::CollectionCalls::app_code(carrier, input.clone()),
+            ));
+        }
+        if let Some((_, current)) = &mut self.active {
+            current.dispatch(calls, |_| false, |_| None);
+        }
+        Ok(())
+    }
+
+    fn drain(&mut self, generation: u64, deliver: impl FnMut(DoorCapability, Reply)) {
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|(id, _)| *id != generation)
+        {
+            self.active = None;
+        }
+        if let Some((_, calls)) = &mut self.active {
+            calls.drain(deliver);
+        }
+    }
 }
 
 impl Answers {
     #[cfg_attr(not(feature = "providers"), allow(unused_variables))]
     fn open(self, input: &Sender<Action>) -> Result<Calls, String> {
         #[cfg(feature = "providers")]
-        #[cfg_attr(not(feature = "script"), allow(unused_mut))]
+        #[cfg_attr(not(any(feature = "script", feature = "app-code")), allow(unused_mut))]
         if let Some(mut services) = self.services {
+            #[cfg(feature = "app-code")]
+            if let Some((plan, path, digest, http, identity)) = self.app_code {
+                let app_code = crate::app_code::AppCode::open_file(
+                    &path,
+                    Some(digest),
+                    &plan,
+                    http,
+                    identity,
+                )?;
+                #[cfg(feature = "script")]
+                if let Some((_, module)) = self.script {
+                    #[cfg(feature = "app-code-direct")]
+                    services.run_script_with_libraries(&plan, module, app_code.libraries())?;
+                    #[cfg(not(feature = "app-code-direct"))]
+                    services.run_script(&plan, module)?;
+                }
+                services.run_app_code(app_code);
+                let calls = linked::Linked::new(services, input.clone());
+                return Ok(Calls::Linked(Box::new(calls)));
+            }
             #[cfg(feature = "script")]
             if let Some((plan, module)) = self.script {
                 services.run_script(&plan, module)?;
             }
             let calls = linked::Linked::new(services, input.clone());
             return Ok(Calls::Linked(Box::new(calls)));
+        }
+        #[cfg(feature = "app-code")]
+        if let Some((plan, path, digest, http, identity)) = self.app_code {
+            #[cfg(feature = "app-code-direct")]
+            let module = self.script.map(|(_, module)| module);
+            return Ok(Calls::AppCode(Box::new(AccountAppCode {
+                plan,
+                path,
+                digest,
+                http,
+                identity,
+                #[cfg(feature = "app-code-direct")]
+                module,
+                active: None,
+            })));
         }
         #[cfg(feature = "script")]
         if let Some((plan, module)) = self.script {
@@ -125,6 +255,8 @@ enum Calls {
     None,
     #[cfg(feature = "script")]
     Script(script::AccountCalls<DoorCapability>),
+    #[cfg(feature = "app-code")]
+    AppCode(Box<AccountAppCode>),
     #[cfg(feature = "providers")]
     Linked(Box<linked::Linked>),
 }
@@ -156,6 +288,8 @@ struct Session<'a, B: LeasedBackend + 'static> {
     transport: Arc<ServiceTransport>,
     issuer: String,
     agent: ureq::Agent,
+    /// What fetches the pictures of an app that shows some.
+    pictures: Option<reads::Reads>,
     dev: bool,
     prompt: u64,
     retry_generation: Option<u64>,
@@ -179,7 +313,7 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
         #[cfg_attr(not(feature = "providers"), allow(unused_variables))] cancelled: Vec<Ticket>,
         #[cfg_attr(not(feature = "providers"), allow(unused_variables))] withheld: bool,
     ) -> Result<(), String> {
-        #[cfg(any(feature = "script", feature = "providers"))]
+        #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
         {
             let generation = self.door.generation();
             // Dispatching a credentialed request can retire the same batch.
@@ -188,6 +322,8 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
         match &mut self.calls {
             #[cfg(feature = "script")]
             Calls::Script(calls) => calls.dispatch(self.door.generation(), work, &self.input),
+            #[cfg(feature = "app-code")]
+            Calls::AppCode(calls) => calls.dispatch(self.door.generation(), work, &self.input)?,
             #[cfg(feature = "providers")]
             Calls::Linked(calls) => calls.dispatch(&mut self.door, work, cancelled, withheld),
             Calls::None if !work.is_empty() => return Err("Unsupported account source".into()),
@@ -200,12 +336,19 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
         if let Some(engine) = self.door.engine() {
             while engine.run() != exact_engine_api::Verdict::Idle {}
         }
-        for answer in self.answers.try_iter() {
+        while let Ok(answer) = self.answers.try_recv() {
             match answer {
                 Answer::Proof(ticket, proof) => self.door.proved(&ticket, proof),
                 Answer::Exchange(ticket, reply) => self.door.exchanged(&ticket, reply),
                 Answer::Refresh(ticket, reply) => self.door.refreshed(&ticket, reply),
-                Answer::Profile(cap, reply) => self.door.deliver(&cap, reply),
+                Answer::Profile(cap, reply) | Answer::Picture(cap, reply) => {
+                    self.door.deliver(&cap, reply)
+                }
+                // What the door holds back or answers here goes out with `release` below.
+                Answer::Unkept(work) => {
+                    self.fetch(work);
+                    continue;
+                }
             };
         }
         match &mut self.calls {
@@ -213,6 +356,13 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
             Calls::Script(calls) => calls.drain(|capability, reply| {
                 self.door.deliver(&capability, reply);
             }),
+            #[cfg(feature = "app-code")]
+            Calls::AppCode(calls) => {
+                let generation = self.door.generation();
+                calls.drain(generation, |capability, reply| {
+                    self.door.deliver(&capability, reply);
+                });
+            }
             #[cfg(feature = "providers")]
             Calls::Linked(calls) => calls.receive(&mut self.door),
             Calls::None => {}
@@ -227,6 +377,7 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
     /// Send what the shown engine asks for.
     fn release(&mut self) -> Result<(), String> {
         let outbound = self.door.take_outbound();
+        self.follow_account()?;
         let withheld = self.door.contended();
         let attempt = self.door.attempt();
         if let Some((_, ended)) = self.asking.take_if(|(asked, _)| Some(&*asked) != attempt) {
@@ -245,7 +396,7 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
             // The outside engine may still say signed in. Its controls must never
             // represent a partition that failed to open.
             self.born = None;
-            self.view = origin::Display::default();
+            self.view = origin::Display::showing(self.pictures.is_some());
             return self.dispatch_calls(Vec::new(), Vec::new(), withheld);
         }
         // The engine tells once which calls ended, and stops their streams as it does.
@@ -277,6 +428,10 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
         }
         let mut again = false;
         for work in outbound.requests {
+            if work.picture().is_some() {
+                again |= !self.show(work);
+                continue;
+            }
             if work.method() != "GET"
                 || !api::account::at_issuer(&self.issuer, work.url())
                 || !work.body().is_empty()
@@ -318,7 +473,7 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
             || self.door.engine_ref().is_none()
         {
             self.born = None;
-            self.view = origin::Display::default();
+            self.view = origin::Display::showing(self.pictures.is_some());
         }
         // Mount only once the first read can accompany the account. Later writes
         // leave the current editor mounted while their replies are outstanding.
@@ -378,7 +533,7 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
     }
 
     fn provider(&self) -> &impl Http {
-        &()
+        &self.pictures
     }
 
     fn aim(&mut self) -> Vec<(u32, crate::host::Aimed)> {
@@ -407,6 +562,11 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
     #[cfg(feature = "videos")]
     fn take_seeks(&mut self) -> Vec<(u32, f64)> {
         std::mem::take(&mut self.view.seeks)
+    }
+
+    #[cfg(feature = "sounds")]
+    fn sounds(&mut self) -> &mut crate::sounds::Sounds {
+        &mut self.view.sounds
     }
 
     fn take_screen(&mut self) -> Option<bool> {
@@ -679,9 +839,10 @@ fn start<'a, B: LeasedBackend + 'static>(
     channels: &mut worker::Channels,
     size: (u32, u32),
     dev: bool,
-    answers: Answers,
+    mut answers: Answers,
 ) -> Result<Session<'a, B>, String> {
     Transport::for_issuer(&config.auth.issuer)?;
+    let pictures = answers.pictures.take().map(|open| open()).transpose()?;
     let calls = answers.open(&channels.input)?;
     let transport = Arc::new(ServiceTransport::new(&config.auth));
     let issuer = config.auth.issuer.clone();
@@ -715,7 +876,8 @@ fn start<'a, B: LeasedBackend + 'static>(
         calls,
         door,
         born: None,
-        view: Default::default(),
+        view: origin::Display::showing(pictures.is_some()),
+        pictures,
         window,
         wall,
         timed: false,
@@ -745,9 +907,10 @@ fn run<B: LeasedBackend + 'static>(
     mut channels: worker::Channels,
     size: (u32, u32),
     dev: bool,
-    answers: Answers,
+    mut answers: Answers,
 ) -> Result<(), String> {
     let row = font.row;
+    let images = std::mem::take(&mut answers.images);
     let session = start(
         config,
         store,
@@ -763,7 +926,7 @@ fn run<B: LeasedBackend + 'static>(
         session,
         Default::default(),
         Default::default(),
-        api::Images::default(),
+        images,
         row,
         zero,
         channels,

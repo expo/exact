@@ -6,18 +6,25 @@ pub mod activity;
 #[cfg(feature = "app-code")]
 pub mod app_code;
 mod artwork;
+#[cfg(feature = "app-code")]
+pub mod bg_names;
 #[cfg(feature = "facts")]
 pub mod delivery;
 #[cfg(feature = "documents")]
 pub mod documents;
+mod drawn;
 mod format;
 mod frames;
 mod heif;
 pub mod hints;
 mod images;
 mod local;
+mod panels;
+pub use panels::panels;
 mod metadata;
 mod motion;
+#[cfg(feature = "popover-commands")]
+mod popovers;
 pub use motion::unplayed;
 #[cfg(feature = "bundled-page")]
 pub mod page;
@@ -30,6 +37,7 @@ pub use picture_cache::PictureCache;
 mod remote;
 #[cfg(feature = "wall-clock")]
 pub mod services;
+pub mod sounds;
 mod streams;
 pub mod surfaces;
 pub use metadata::{check_dataset, check_dataset_for};
@@ -43,6 +51,7 @@ pub mod script;
 #[cfg(feature = "transfers")]
 mod transfers;
 pub mod videos;
+mod vocabulary;
 pub mod workspace;
 mod world;
 pub use world::{Descriptor, World};
@@ -96,6 +105,10 @@ pub struct App {
     /// replaces it with the row that the engine reads (LLP 1016.000 D11).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub streams: String,
+    /// The sources of app.ts that share the client of `dataActor` (LLP 1192 D1).
+    #[cfg(feature = "data-actor")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub data_actor: Vec<String>,
     /// The `fs.read` lines of app.ts, for the app files that a link drags out.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub drag_reads: String,
@@ -118,6 +131,10 @@ pub struct App {
     /// Whether the app chose the uniform renderer, which is in a program linked for it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub uniform: bool,
+    /// Set in an app with updates at the next launch that has `decorations`. Its window draws them
+    /// without the commands of other windows. Only the decoder of updates takes a package with it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub updated_ranges: bool,
 }
 #[derive(Clone, Debug)]
 pub enum Payload {
@@ -180,6 +197,9 @@ pub enum Provider {
     /// As `Script`, for an app.ts that sends requests.
     #[cfg(feature = "script")]
     ScriptHttp,
+    /// An app.ts whose `dataActor` keeps a client, with whatever its window needs.
+    #[cfg(feature = "data-actor")]
+    ScriptActor,
     #[cfg(feature = "app-code")]
     AppCode,
     #[cfg(feature = "app-code")]
@@ -202,13 +222,14 @@ pub enum Provider {
     /// As `OriginScript`, for an app.ts that sends requests.
     #[cfg(feature = "script")]
     OriginScriptHttp,
+    /// As `OriginScript`, for an app.ts whose `dataActor` keeps a client.
+    #[cfg(feature = "data-actor")]
+    OriginScriptActor,
     OriginCommands,
     Motion,
     MotionWindow(MotionWindow),
     Local,
     Reads,
-    #[cfg(feature = "picture-cache")]
-    CachedReads,
     Sends,
     LocalCommands,
     ReadsCommands,
@@ -219,24 +240,24 @@ mod window;
 #[cfg(any(feature = "activities", feature = "signed-live"))]
 pub(crate) use window::recolours;
 pub use window::{
-    before_unload, desktop_links, keydown, opens_browser, reads_page, status_item, window_links,
-    without_browser,
+    before_unload, desktop_links, keydown, opened, opens_browser, reads_page, status_item,
+    window_links,
 };
 use window::{command_control, interactions, key_routes, Interactions};
 
 pub use presenter::{
-    clock, context_menus, context_part, field_groups, menus, module_commands, reads_formats,
-    sidebar, unsupported, DataWindow, MotionWindow, CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR,
-    DROP_REPAIR, HIDE_REPAIR, LINKS, LINKS_REPAIR, OPEN_REPAIR, ORIENTATION, ORIENTATION_REPAIR,
-    READER, READER_REPAIR, SIDEBAR, SIDEBAR_REPAIR, TRAY, TRAY_REPAIR,
+    clock, context_menus, context_part, context_presenter, field_groups, keeps_pictures, menus,
+    module_commands, opens_windows, popover_actions, reads_formats, sidebar, unsupported,
+    DataWindow, MotionWindow, CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR, DECORATIONS,
+    DECORATIONS_REPAIR, DROP_REPAIR, HIDE_REPAIR, LINKS, LINKS_REPAIR, OPEN_REPAIR, ORIENTATION,
+    ORIENTATION_REPAIR, PICTURES, PICTURES_REPAIR, POPOVERS, POPOVERS_REPAIR, READER,
+    READER_REPAIR, REFRESH, REFRESH_REPAIR, SIDEBAR, SIDEBAR_REPAIR, TRAY, TRAY_REPAIR,
 };
 use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;
 
-/// The folder for an installed app or development session below the Exact data root.
-pub fn app_dir(root: &Path, id: &str, dev: bool) -> std::path::PathBuf {
-    root.join(if dev { "dev" } else { "apps" }).join(id)
-}
+mod folders;
+pub use folders::{app_dir, desktop_app_dir, xdg_root};
 
 pub fn describe(root: &Path, plan: &Plan, dev: bool) -> Result<App, Refusals> {
     describe_inner(root, plan, dev, None)
@@ -270,7 +291,7 @@ fn describe_inner(
     #[cfg(feature = "app-code")]
     return describe_with_app_code(root, plan, dev, payload, None);
     #[cfg(not(feature = "app-code"))]
-    describe_build(root, plan, dev, payload)
+    describe_build(root, plan, dev, payload, false)
 }
 
 #[cfg(feature = "app-code")]
@@ -281,7 +302,7 @@ fn describe_with_app_code(
     payload: Option<Payload>,
     app_code: Option<app_code::AppCode>,
 ) -> Result<App, Refusals> {
-    describe_build(root, plan, dev, payload, app_code)
+    describe_build(root, plan, dev, payload, false, app_code)
 }
 
 fn describe_build(
@@ -289,6 +310,7 @@ fn describe_build(
     plan: &Plan,
     dev: bool,
     payload: Option<Payload>,
+    updated_ranges: bool,
     #[cfg(feature = "app-code")] app_code: Option<app_code::AppCode>,
 ) -> Result<App, Refusals> {
     let mut documents = std::collections::BTreeMap::new();
@@ -338,18 +360,22 @@ fn describe_build(
             vectors.insert(item.site, item.encode()?);
         }
     }
+    let uniform = json["renderer"] == "uniform";
     let mut app = App {
         world: world::binding(&json)?,
         surfaces: surfaces::Surfaces::declared(&json, plan),
         #[cfg(feature = "app-code")]
         app_code,
         streams: streams::names(&json, plan),
+        #[cfg(feature = "data-actor")]
+        data_actor: strings(&json["dataActor"]["sources"]),
         drag_reads: String::new(),
         regions: regions::request(&json)?,
-        images: Images::collect(root, plan, payload.as_ref())?,
+        images: Images::collect(root, plan, (payload.as_ref(), uniform))?,
         vectors,
         hint_delays: hints::delays(&json, plan)?,
-        uniform: json["renderer"] == "uniform",
+        uniform,
+        updated_ranges,
         id,
         name,
         workspace: workspace::Workspace::read(&json)?,
@@ -372,6 +398,13 @@ fn describe_build(
     admit::<true, true>(&mut app, plan)?;
     videos::held(root, plan)?;
     Ok(app)
+}
+
+#[cfg(feature = "data-actor")]
+fn strings(rows: &serde_json::Value) -> Vec<String> {
+    let rows = rows.as_array().into_iter().flatten();
+    rows.filter_map(|row| row.as_str().map(str::to_owned))
+        .collect()
 }
 
 /// Prefer the GTK theme for these roles. Other portable symbols use their baked paths.
@@ -398,13 +431,6 @@ pub fn symbol(source: &str) -> Option<&'static str> {
     })
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Gesture {
-    Drag,
-    /// Recognizers that need every contact.
-    Photo,
-}
-
 mod refusal;
 use refusal::{desktop_cursor, plain_border, BORDER_REPAIR, CURSOR_REPAIR};
 pub use refusal::{navigation_split, Refusal, Refusals};
@@ -414,22 +440,10 @@ use gestures::gesture_kind;
 use gestures::sheet_transitions;
 pub use gestures::*;
 
-/// A window without commands has already refused an app with `decorations`.
-#[cfg(feature = "commands")]
-fn decorations(p: &Plan) -> Result<(), Refusals> {
-    use exact_core_plan::AdmissionHost::Gtk;
-    if !exact_core_plan::field_decorations(p) {
-        return Ok(());
-    }
-    let mut refusals = Refusals::default();
-    for (i, n) in p.nodes.iter().enumerate() {
-        let site = AdmissionSite::Node(exact_plan::NodesId(i as u32));
-        refusals.check(site, exact_core_link::check_node_decorations(p, &n, Gtk));
-    }
-    refusals.finish()
-}
-
 fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Result<(), Refusals> {
+    if exact_core_plan::host_facts::navigation_reader(p).is_some() {
+        return Err(format!("Linux {}", exact_core_plan::host_facts::NAVIGATION_REMEDY).into());
+    }
     presenter::check_geometry(p)?;
     if app.id.len() > 120
         || !app.id.contains('.')
@@ -455,7 +469,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             );
         }
     }
-    app.images.check(p, app.payload.as_ref())?;
+    app.images.check(p, (app.payload.as_ref(), app.uniform))?;
     #[cfg(feature = "photos")]
     app.images.photos.check(p)?;
     let presenter = app.provider(p);
@@ -464,10 +478,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         if app.id == "local.exact.app" {
             return Err("Set a unique app.id in app.json for pictureCache.".into());
         }
-        cache.check(p)?;
-        if presenter != Provider::CachedReads {
-            return Err("host.linux.pictureCache needs a single window with declared GET sources. Remove pictureCache for other presenters.".into());
-        }
+        app.keeps(cache, p, presenter)?;
     }
     if exact_core_plan::native_tables::root_before_unload(p).map_err(|e| format!("Linux {e}"))? {
         let ordinary = presenter.before_unload();
@@ -477,6 +488,13 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         if !ordinary {
             return Err(presenter::BEFORE_UNLOAD_REFUSAL.into());
         }
+    }
+    #[cfg(feature = "data-actor")]
+    if !app.data_actor.is_empty() {
+        if !presenter.keeps_client() {
+            return Err("This Linux window has no place for the client of `dataActor`. Remove `dataActor` from app.json for this Linux app.".into());
+        }
+        script::names_sources(app, p)?;
     }
     streams::admit(app, presenter)?;
     if cfg!(not(feature = "wall-clock")) && clock(app, p) {
@@ -498,12 +516,22 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     let drawing = presenter.has_drawing();
     #[cfg(not(feature = "drawing-activities"))]
     let drawing = false;
+    if cfg!(not(feature = "pull-refresh")) && exact_core_link::plan_uses_refresh(p) {
+        return Err(presenter::REFRESH_REPAIR.into());
+    }
+    let ranges = app.draws_ranges(p);
+    if cfg!(not(feature = "field-decorations")) && ranges {
+        return Err(presenter::DECORATIONS_REPAIR.into());
+    }
     let Interactions {
         motion,
         drags,
         collection_commands,
         other_commands,
-    } = interactions(p, drawing);
+    } = match ranges {
+        true => window::beside_decorations(p, drawing),
+        false => interactions(p, drawing),
+    };
     #[cfg(feature = "query-clock")]
     if cfg!(not(feature = "query-motion")) && motion && presenter.query_window() {
         return Err(live::MOTION_REPAIR.into());
@@ -537,7 +565,17 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     if context_menus(p) && (collection && !COLLECTION_MENUS || !presenter.context_menus()) {
         return Err("This Linux window has no context menus. Remove contextmenu and contextPopover and put the actions on buttons.".into());
     }
-    if cfg!(not(feature = "context-menus")) && context_menus(p) && presenter.queries() {
+    if panels(p) && (collection && !COLLECTION_MENUS || !presenter.context_menus()) {
+        return Err(panels::REFUSAL.into());
+    }
+    #[cfg(feature = "popover-commands")]
+    if popovers::used(p) {
+        if collection || !presenter.context_menus() {
+            return Err(popovers::REFUSAL.into());
+        }
+        popovers::check(p, &hints::named(p))?;
+    }
+    if cfg!(not(feature = "context-menus")) && context_presenter(p) && presenter.queries() {
         return Err(CONTEXT_REPAIR.into());
     }
     if status_item(p) {
@@ -576,7 +614,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             Provider::AppCode => {}
             #[cfg(all(feature = "script", feature = "app-code"))]
             Provider::ScriptAppCode => {}
-            _ if exact_core_plan::field_decorations(p) => {
+            _ if !ranges && exact_core_plan::field_decorations(p) => {
                 return Err(presenter::DECORATIONS_REFUSAL.into())
             }
             _ => return Err("Linux commands require a command or TypeScript presenter".into()),
@@ -617,7 +655,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     let linked = presenter == Provider::Providers;
     #[cfg(not(feature = "providers"))]
     let linked = false;
-    let shows_remote = linked || presenter.query_window();
+    let shows_remote = linked || presenter.query_window() || presenter.signs_in();
     if app.payload.is_some()
         && (app.id != p.app_id || app.binding.is_some() || (!shows_remote && app.images.remote()))
     {
@@ -630,15 +668,15 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         return Err("a Linux local binding cannot open a network image".into());
     }
     surfaces::admit(app, p)?;
-    let window = |links| match opens {
-        true => links,
-        false => without_browser(p, links),
-    };
+    sounds::admit(app, p)?;
+    let window = |links| window::opened(p, links, opens, app.uniform);
     let links = match &app.payload {
         #[cfg(feature = "signed-live")]
-        Some(Payload::Live(_)) => delivery::live_links(),
+        Some(Payload::Live(_)) => delivery::live_links(app.uniform),
         #[cfg(all(feature = "signed-live", feature = "drawing-activities"))]
-        Some(Payload::ActivityQueries(_, r)) if r.live_drawing() => delivery::live_links(),
+        Some(Payload::ActivityQueries(_, r)) if r.live_drawing() => {
+            delivery::live_links(app.uniform)
+        }
         #[cfg(feature = "account")]
         Some(Payload::Account(_)) => window(account::links(p)),
         #[cfg(feature = "providers")]
@@ -649,8 +687,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     if !missing.is_empty() {
         return Err(unsupported(&missing).into());
     }
-    #[cfg(feature = "commands")]
-    decorations(p)?;
+    #[cfg(feature = "field-decorations")]
+    presenter::decorations(p)?;
     videos::admit(app, p)?;
     #[cfg(feature = "transfers")]
     if uses_transfers {
@@ -662,11 +700,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     }
     if !p.tools.is_empty()
         || (app.world.is_none() && app.surfaces.is_none() && !drawing && !p.surfaces.is_empty())
-        || !p.sounds.is_empty()
     {
         return Err(
-            "Linux alpha supports static controls without tools, embedded surfaces or sounds"
-                .into(),
+            "Linux alpha supports static controls without tools or embedded surfaces".into(),
         );
     }
     if MOTION {
@@ -720,7 +756,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             && text(PropId::Id).is_some_and(|id| hints.contains(id))
             && (literal(PropId::Popover, "hint")
                 || (literal(PropId::Popover, "manual")
-                    && literal(PropId::AccessibilityRole, "tooltip")));
+                    && text(PropId::AccessibilityRole)
+                        .is_some_and(|role| exact_core_plan::has_role_token(role, "tooltip"))));
         let root = !hint && prop_value(PropId::Popover).is_some();
         let target = prop_value(PropId::Popovertarget).is_some();
         let action = prop_value(PropId::Popovertargetaction).is_some();
@@ -770,8 +807,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         if hint && named {
             return Err("A Linux hint opens at its element. Remove position-anchor".into());
         }
-        if hint {
-            // The popover around a hint draws the platform's surface.
+        if hint || root {
+            // The window draws the platform's surface of a hint or a panel.
             let surface = |k: &exact_plan::BindingsId| {
                 let b = p.binding(*k);
                 b.kind == BindingKind::Prop && b.id == PropId::DefaultSurface as u16
@@ -783,24 +820,22 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 return Err("Use buttons without popover menus in a Linux collection.".into());
             }
             if presenter == Provider::Regions
-                || (root
-                    && (!matches!(kind, NodeType::View | NodeType::ScrollView)
-                        || !literal(PropId::Popover, "auto")
-                        || !literal(PropId::AccessibilityRole, "menu")
-                        || prop_value(PropId::Id).is_none()))
+                || root && !panels::opens(p, &n, kind)
                 || !root && !target
                 || (area.is_some() && !(root && placed))
                 || (target
                     && (!button
                         || prop_value(PropId::Href).is_some()
                         || prop_value(PropId::Command).is_some()))
-                || (action && (!target || !literal(PropId::Popovertargetaction, "hide")))
+                || (action
+                    && (!target
+                        || !literal(PropId::Popovertargetaction, "hide")
+                            && !(cfg!(feature = "popover-commands")
+                                && (literal(PropId::Popovertargetaction, "show")
+                                    || literal(PropId::Popovertargetaction, "toggle")))))
                 || (popup && (!target || !literal(PropId::AccessibilityHasPopup, "menu")))
             {
-                return Err(
-                    "Linux needs automatic menus with a button target and toggle or hide action"
-                        .into(),
-                );
+                return Err(panels::REPAIR.into());
             }
         }
         let has = |prop| {
@@ -826,13 +861,16 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             }
             match PropId::from_wire(prop.id) {
                 Some(PropId::TabIndex) => {
-                    if kind != NodeType::View
-                        || literal(PropId::SemanticTag, "dialog")
-                        || has(PropId::Popover)
-                        || exact_core_plan::binding_literal_value(p, &prop)
-                            != Some(exact_plan::Value::Number(0.))
+                    let presses = button
+                        || kind == NodeType::View && exact_core_plan::has_press_action(p, &n);
+                    if !(presses && refusal::button_stop(p, &prop))
+                        && (kind != NodeType::View
+                            || literal(PropId::SemanticTag, "dialog")
+                            || has(PropId::Popover)
+                            || exact_core_plan::binding_literal_value(p, &prop)
+                                != Some(exact_plan::Value::Number(0.)))
                     {
-                        return Err("On Linux, put literal `tabindex=0` on an ordinary view or remove `tabindex`.".into());
+                        return Err("On Linux, put literal `tabindex=0` on an ordinary view, `0` or `-1` on a button or a view with `press`, or remove `tabindex`.".into());
                     }
                     checked_bindings.insert(id.0);
                 }
@@ -908,6 +946,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             surfaces::ignores(app, kind, &b)
                 || videos::takes(p, &n, &b)
                 || exact_core_plan::presentation::optional_sidebar(p, &n, &b)
+                || app.uniform && drawn::draws(p, kind, control, &b)
         };
         checked_bindings.extend(n.bindings.iter().filter(ignored).map(|id| id.0));
         if kind == NodeType::Control
@@ -990,6 +1029,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             .filter(|&id| exact_core_plan::BindingKey::is_prop(&p.binding(id), PropId::Rows))
             .map(|id| id.0),
     );
+    checked_bindings.extend(exact_core_plan::spin_values(p).map(|id| id.0));
     let admit_binding = |index: usize, b: exact_plan::BindingsRow| -> Result<(), String> {
         if checked_bindings.contains(&(index as u32)) {
             return Ok(());
@@ -1059,120 +1099,12 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 {
                     return Ok(());
                 }
-                if !matches!(
-                    style,
-                    Width
-                        | Height
-                        | PaddingTop
-                        | PaddingLeft
-                        | PaddingInlineStart
-                        | PaddingInlineEnd
-                        | PaddingBottom
-                        | PaddingRight
-                        | FlexDirection
-                        | ZIndex
-                        | ObjectFit
-                        | GlassTint
-                        | TintColor
-                        | ColorScheme
-                        | Mode
-                        | AccentColor
-                        | CaretColor
-                        | PositionType
-                        | Top
-                        | Right
-                        | Left
-                        | InsetInlineStart
-                        | InsetInlineEnd
-                        | Bottom
-                        | RowGap
-                        | ColumnGap
-                        | GridTemplateColumns
-                        | GridTemplateRows
-                        | AspectRatio
-                        | Display
-                        | SafeArea
-                        | BoxSizing
-                        | BackgroundColor
-                        | PressBackgroundColor
-                        | PressOpacity
-                        | PressOpacityTo
-                        | PressScale
-                        | FontSize
-                        | FontFamily
-                        | FontStyle
-                        | LineHeight
-                        | LetterSpacing
-                        | LineClamp
-                        | Fit
-                        | TextOverflow
-                        | TextDecorationLine
-                        | TextDecorationColor
-                        | Direction
-                        | TextWrapStyle
-                        | PointerEvents
-                        | TouchCallout
-                        | ScrollPaddingTop
-                        | ScrollPaddingRight
-                        | ScrollPaddingBottom
-                        | ScrollPaddingLeft
-                        | ScrollMarginTop
-                        | ScrollMarginRight
-                        | ScrollMarginBottom
-                        | ScrollMarginLeft
-                        | ScrollbarWidth
-                        | BorderColorTop
-                        | BorderColorRight
-                        | BorderColorBottom
-                        | BorderColorLeft
-                        | BorderWidthTop
-                        | BorderWidthRight
-                        | BorderWidthBottom
-                        | BorderWidthLeft
-                        | ScrollSnapType
-                        | ScrollSnapAlign
-                        | FontWeight
-                        | TextAlign
-                        | TextColor
-                        | Appearance
-                        | ControlSize
-                        | AlignItems
-                        | AlignSelf
-                        | Order
-                        | JustifyContent
-                        | FlexGrow
-                        | FlexShrink
-                        | FlexBasis
-                        | FlexWrap
-                        | MinWidth
-                        | MinHeight
-                        | MaxWidth
-                        | MaxHeight
-                        | MarginTop
-                        | MarginBottom
-                        | MarginLeft
-                        | MarginInlineStart
-                        | MarginInlineEnd
-                        | MarginRight
-                        | BorderRadiusTopLeft
-                        | BorderRadiusTopRight
-                        | BorderRadiusBottomLeft
-                        | BorderRadiusBottomRight
-                        | FontVariantNumeric
-                        | PlaceholderColor
-                        | Opacity
-                        | WhiteSpace
-                        | OverflowX
-                        | OverflowY
-                        | Hyphens
-                        | OverflowWrap
-                        | PositionArea
-                        | ViewThatFits
-                ) {
+                if !vocabulary::style(style) {
                     let name = style.name().replace('_', "-");
-                    return Err(format!(
-                        "Linux does not support the style `{name}`. Remove it from the Linux entry."
-                    ));
+                    let why = app.uniform.then(|| drawn::refusal(style, &name)).flatten();
+                    return Err(why.unwrap_or_else(|| {
+                        format!("Linux does not support the style `{name}`. Remove it from the Linux entry.")
+                    }));
                 }
             }
             BindingKind::Prop => {
@@ -1243,108 +1175,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                     }
                     return Err(r#"Linux opens a link with `target="_blank"` in the person's browser. Start its `href` with https://, or remove `target` or `window`"#.into());
                 }
-                if !matches!(
-                    prop,
-                    Text | Placeholder
-                        | Checked
-                        | Min
-                        | Max
-                        | Step
-                        | Editable
-                        | AccessibilityInvalid
-                        | AccessibilityLabel
-                        | Disabled
-                        | Inert
-                        | DisabledStyled
-                        | TestId
-                        | Type
-                        | Value
-                        | AccessibilityRole
-                        | Popover
-                        | AnchorName
-                        | PositionAnchor
-                        | Popovertarget
-                        | Popovertargetaction
-                        | ContextPopover
-                        | AccessibilityHasPopup
-                        | AccessibilityDescribedBy
-                        | AccessibilityActions
-                        | AccessibilityDetails
-                        | Interestfor
-                        | AccessibilityHeadingLevel
-                        | SemanticTag
-                        | ViewportFit
-                        | RetainFocus
-                        | FocusGuide
-                        | NavigationScroll
-                        | NavigationSource
-                        | NavigationBar
-                        | NavigationKey
-                        | NavigationBack
-                        | FontShorthand
-                        | MenuRemove
-                        | MenuKeys
-                        | MenuPlacement
-                        | AccessibilityKeyShortcuts
-                        | Title
-                        | HeadTitle
-                        | HeadDescription
-                        | HeadStatus
-                        | Loading
-                        | Fetchpriority
-                        | Lang
-                        | Markup
-                        | AccessibilityLive
-                        | Scope
-                        | ImageSource
-                        | ImagePlaceholder
-                        | FadeDuration
-                        | Href
-                        | Id
-                        | AccessibilityExpanded
-                        | AccessibilitySelected
-                        | AccessibilityChecked
-                        | AccessibilityPressed
-                        | AccessibilityBusy
-                        | AccessibilityControls
-                        | AccessibilityElementsHidden
-                        | AccessibilityOrientation
-                        | Command
-                        | Commandfor
-                        | Closedby
-                        | AlertPart
-                        | Destructive
-                        | ButtonStyle
-                        | TextReservation
-                        | GlassGroup
-                        | Autocorrect
-                        | Autofocus
-                        | Spellcheck
-                        | Autocapitalize
-                        | Autocomplete
-                        | Maxlength
-                        | Decorations
-                        | DecorationStyles
-                        | InputMode
-                        | EnterKeyHint
-                        | HidesNavigationBar
-                        | GroupedAction
-                        | GroupedRowSeparator
-                        | ListStyle
-                        | KeyboardDismissMode
-                        | ScrollDocument
-                        | EstimatedItemHeight
-                        | EstimatedItemWidth
-                        | ScrollStart
-                        | ScrollFollowEnd
-                        | Virtualized
-                        | KeepMounted
-                        | ListRows
-                        | ListItemKey
-                        | ReachMargin
-                        | IntersectMargin
-                ) && prop.widget_aria().is_none()
-                {
+                if !vocabulary::property(prop) && prop.widget_aria().is_none() {
+                    if let Some(why) = exact_core_plan::spin_value_refusal(&b, "Linux") {
+                        return Err(why);
+                    }
                     let name = prop.name();
                     return Err(format!(
                         "Linux does not support the property `{name}`. Remove it from the Linux entry."

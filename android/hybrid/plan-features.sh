@@ -56,6 +56,7 @@ read_plan_features() {
         has_full_size_sheets:--has-full-size-sheets \
         has_gradients:--has-gradients \
         has_haptics:--has-haptic-commands \
+        has_hint_size:--has-hint-size \
         has_head:--has-head \
         has_hit_slop:--has-hit-slop \
         has_hover_look:--has-hover-look \
@@ -73,11 +74,13 @@ read_plan_features() {
         has_keyboard_dismissal:--has-keyboard-dismissal \
         has_animation_start:--has-animation-start \
         has_keyframes:--has-keyframes \
+        has_kept_mutations:--has-kept-mutations \
         has_layout_motion:--has-layout-motion \
         has_line_room:--has-line-room \
         has_link_role:--has-link-role \
         has_load_sizes:--has-load-sizes \
         has_pinch:--has-pinch \
+        has_list_pins:--has-list-pins \
         has_placement:--has-list-placement \
         has_list_reveals:--has-list-reveals \
         has_list_strip:--has-list-strip \
@@ -119,7 +122,9 @@ read_plan_features() {
         has_route_sheets:--has-route-sheets \
         has_route_zoom:--has-route-zoom \
         has_routes:--has-routes \
+        has_rtl_strip:--has-rtl-strip \
         has_scene_overflow:--has-scene-overflow \
+        has_large_text:--has-large-text \
         has_screen_turn:--has-screen-turn \
         has_scroll_clip:--has-scroll-clip \
         has_scroll_drags:--has-scroll-drags \
@@ -159,6 +164,7 @@ read_plan_features() {
         has_video:--has-video \
         has_video_alpha:--has-video-alpha \
         has_video_controls:--has-video-controls \
+        has_video_cuts:--has-video-cuts \
         has_video_part:--has-video-part \
         has_video_picture:--has-video-picture \
         has_video_policy:--has-video-policy \
@@ -196,6 +202,8 @@ read_plan_features() {
 read_plan_features
 has_field_toolbar=$has_markdown_field
 if [ "$has_set_range_text" = 1 ]; then has_field_toolbar=1; fi
+# A kept request is sent again and settled by the clock.
+if [ "$has_kept_mutations" = 1 ]; then has_clock=1; fi
 # The paragraph's measurer takes the language of a plain text too.
 if [ "$has_text_language" = 1 ]; then has_paragraphs=1; fi
 # A font file in the app counts, whether or not a style names its family.

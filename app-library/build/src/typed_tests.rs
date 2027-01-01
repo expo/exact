@@ -80,6 +80,36 @@ fn refuses_colliding_source_method_names_and_colliding_enum_variants() {
 }
 
 #[test]
+fn stream_bytes_requires_string_contract_type_at_build_time() {
+    let mut b = PlanBuilder::new(0, 0);
+    let num = b.primitive(TypeKind::Number);
+    let nums = b.list(num);
+    b.source("rawNums", &[], nums);
+    let plans = ContractPlans::from_plan(b.finish().unwrap());
+
+    let rs = r#"
+use exact_app::{Bytes, Error, Stream};
+exact_app::export!(App: rawNums);
+#[derive(Default)]
+struct App;
+impl App {
+    async fn raw_nums(&self, out: Stream<Bytes>) -> Result<(), Error> {
+        let _ = out;
+        Ok(())
+    }
+}
+"#;
+    let decl = direct::parse_export_header(rs).unwrap();
+    assert!(decl.stream_sources["rawNums"].is_bytes);
+    let err = ir::build(&plans, &decl, &direct::AppDirectSurface::default())
+        .expect_err("Stream<Bytes> backed by number[] must be refused at build time");
+    assert!(
+        err.contains("rawNums") && err.contains("string"),
+        "expected error naming rawNums and string, got: {err}"
+    );
+}
+
+#[test]
 fn compiles_goal_example_and_reports_all_four_signature_errors_with_app_rs_spans() {
     let app = tempfile::tempdir().unwrap();
     let work = tempfile::tempdir().unwrap();
