@@ -1102,3 +1102,39 @@ fn a_mac_update_must_open_the_installed_collection_before_it_can_run() {
     let reordered = clock_fixture(CLOCK_FIXTURE);
     assert!(check(&reordered.envelope).is_err());
 }
+
+#[cfg(not(feature = "header-secrets"))]
+#[test]
+fn public_requests_cannot_gain_a_secret_header_in_an_update() {
+    let source = CLOCK_FIXTURE
+        .replace("order (updatedAt desc)", "order (id)")
+        .replace(
+            "component App:",
+            r#"source profile() -> string:
+  url "https://chat.example.com/me"
+component App:
+  resource me = profile() as shape string else empty()"#,
+        );
+    let installed = clock_fixture(&source);
+    let candidate = clock_fixture(&source.replace(
+        "component App:",
+        r#"  header "Authorization" "Bearer {secret:chat.session}"
+component App:"#,
+    ));
+    let mut links = OriginRegistry::core();
+    links.select_lists();
+    links.select_requests();
+    let check = |bytes| {
+        accepts_update(
+            Product::for_plan(&installed.plan, links),
+            &installed.envelope,
+            bytes,
+        )
+    };
+    check(&installed.envelope).unwrap();
+    let reason = check(&candidate.envelope).unwrap_err();
+    assert!(
+        reason.contains("account resource classification"),
+        "{reason}"
+    );
+}

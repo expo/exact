@@ -16,6 +16,7 @@ final class LentBytes {
   }
 }
 final class CarrierCall {
+  var kept = false
   var destination = ""
   var reader: UnsafeMutableRawPointer?
   var headers: [(LentBytes, LentBytes)] = []

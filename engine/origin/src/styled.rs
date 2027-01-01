@@ -10,11 +10,7 @@ pub fn header_origins(plan: &Plan) -> Vec<(String, String)> {
         for (_, value) in plan.fetch_parts(row.headers) {
             for rest in value.split("{secret:").skip(1) {
                 if let Some((name, _)) = rest.split_once('}') {
-                    let url = plan.str(row.url);
-                    let authority = url.split_once("://").map_or("", |(_, rest)| {
-                        rest.split(['/', '?', '#']).next().unwrap_or("")
-                    });
-                    pairs.push((name.into(), format!("https://{authority}")));
+                    pairs.push((name.into(), plan.str(row.origin).to_owned()));
                 }
             }
         }

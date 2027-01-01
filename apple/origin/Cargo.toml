@@ -47,6 +47,7 @@ exact-scene = { path = "../../scene" }
 libc = "0.2"
 
 [dev-dependencies]
+exact-core-engine = { path = "../../engine/core-engine" }
 contract = { path = "../../contract/cli" }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
 tempfile = "3"

@@ -720,10 +720,9 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
           [Data(String(describing: key).utf8), Data(String(describing: value).utf8)]
         }
         if secrets.contains(where: { secret in
-          !secret.isEmpty
-            && (body.range(of: secret) != nil
-              || fields.contains(where: { field in field.range(of: secret) != nil }))
-        }) {
+          body.range(of: secret) != nil
+            || fields.contains(where: { field in field.range(of: secret) != nil })
+        }) || HeaderSecrets.echoes(secrets, in: body) {
           refusals[id] = "the reply contains a kept secret"
         } else if error != nil && refusals[id] == nil {
           failure = "the credentialed request failed"

@@ -154,7 +154,11 @@ mod headers {
         #[cfg(not(test))]
         let store = KeptStore::for_app(Security, app);
         #[cfg(test)]
-        let store = KeptStore::in_directory(Security, "example.rooms", std::path::Path::new(app));
+        let store = KeptStore::in_directory(
+            Security(app.into()),
+            "example.rooms",
+            std::path::Path::new(app),
+        );
         let Ok(reader) = store.and_then(KeptStore::headers) else {
             return ptr::null_mut();
         };
@@ -199,14 +203,41 @@ mod headers {
     }
 
     #[cfg(test)]
+    pub(super) fn lookup(dir: &std::path::Path) -> Option<String> {
+        let path = std::ffi::CString::new(dir.to_str().unwrap()).unwrap();
+        unsafe {
+            let reader = exact_header_open(path.as_ptr());
+            assert!(!reader.is_null());
+            let mut len = 0;
+            let value = exact_header_read(&mut *reader, c"chat.session".as_ptr(), &mut len);
+            let answer = if value.is_null() {
+                assert_eq!(len, 0);
+                None
+            } else {
+                Some(
+                    std::str::from_utf8(std::slice::from_raw_parts(value, len))
+                        .unwrap()
+                        .to_owned(),
+                )
+            };
+            exact_header_close(reader);
+            answer
+        }
+    }
+
+    #[cfg(test)]
     mod tests {
         use super::*;
         use exact_apple_keychain::{Item, SecOps};
         use std::ffi::CString;
 
-        pub(super) struct Security;
+        pub(super) struct Security(pub(super) std::path::PathBuf);
         impl SecOps for Security {
             fn copy(&self, item: Item) -> Result<Vec<u8>, i32> {
+                if item.account == "chat.session" {
+                    return std::fs::read(self.0.join(item.account))
+                        .map_err(|_| exact_apple_keychain::ITEM_NOT_FOUND);
+                }
                 Ok(item.account.as_bytes().to_vec())
             }
             fn add(&self, _: Item, _: &[u8]) -> Result<(), i32> {
@@ -278,6 +309,145 @@ component App:
         assert!(check("other.example.com").is_err());
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn kept_message_waits_for_its_owner_and_a_fresh_secret() {
+        use std::sync::mpsc;
+        use std::time::{Duration, Instant};
+        extern "C" fn start(context: *mut c_void, request: *mut c_void, _: u32) {
+            unsafe { (*context.cast::<Vec<*mut c_void>>()).push(request) }
+        }
+        extern "C" fn abort(_: *mut c_void, _: u64) {}
+        let source = CLOCK_FIXTURE
+            .replace("order (updatedAt desc)", "order (id)")
+            .replace(
+                "component App:",
+                r#"source postMessage() -> string:
+  url "https://chat.example.com/messages/{operation}"
+  method "POST"
+  header "Authorization" "Bearer {secret:chat.session}"
+component App:
+  state userId = "first"
+  state draft = ""
+  mutation sent as shape string
+    keep 5m for some(userId)
+  action submit(value: string):
+    draft = value
+    send sent = postMessage()
+  action login(value: string):
+    userId = value"#,
+            )
+            .replace(
+                "      button",
+                r#"      input aria-label="Message" value=draft input=submit testId="draft"
+      input aria-label="User" value=userId input=login testId="login"
+      button"#,
+            );
+        let app = clock_fixture(&source);
+        let store = tempfile::tempdir().unwrap();
+        let shared = exact_core_engine::ExactApp::new(app.plan.plan().clone());
+        shared.set_kept_folder(store.path().join("writes"));
+        let (refused, _) = started_with(
+            |e, p, s, pl, v, si, w, r| {
+                crate::start_with_registry(e, p, s, pl, v, si, w, move || r().as_flat())
+            },
+            &app.envelope,
+            || {
+                let mut registry = listing();
+                registry.select_account_requests();
+                registry
+            },
+            |live| unsafe {
+                let raw = Presentation::new(live);
+                let engine = || (&mut *raw.cast::<Presentation>()).shown().unwrap();
+                let (wake, wakes) = mpsc::channel();
+                engine().engine_mut().attach_app(shared, true, move || {
+                    let _ = wake.send(());
+                });
+                engine().engine_mut().set_kept_epoch(1_800_000_000_000);
+                assert!(exact_origin_view_open(raw, b"/".as_ptr(), 1));
+                let poll = || {
+                    let mut work = Vec::<*mut c_void>::new();
+                    let end = Instant::now() + Duration::from_secs(10);
+                    loop {
+                        while let Some(frame) = engine().take_revision().unwrap() {
+                            let h = frame.header;
+                            assert_eq!(
+                                engine().acknowledge(Acknowledgement::new(
+                                    h.session,
+                                    h.revision,
+                                    h.generation
+                                )),
+                                Verdict::Accepted
+                            );
+                        }
+                        exact_carrier_poll(raw, ptr::addr_of_mut!(work).cast(), start, abort);
+                        if !engine().engine().kept_storage_waits() {
+                            break;
+                        }
+                        wakes
+                            .recv_timeout(end.saturating_duration_since(Instant::now()))
+                            .unwrap();
+                    }
+                    work
+                };
+                let mut sent = Vec::new();
+                let keychain = tempfile::tempdir().unwrap();
+                let mut attempt = || {
+                    let work = poll();
+                    assert_eq!(work.len(), 1);
+                    let raw_request = work[0];
+                    let request =
+                        Box::from_raw(raw_request.cast::<CarrierRequest<Work<Exchange>>>());
+                    let handle = engine().sealed_handle("chat.session").unwrap();
+                    let (_, header) = request
+                        .1
+                        .headers
+                        .iter()
+                        .find(|(_, v)| v.contains(&handle))
+                        .unwrap();
+                    let reply = if let Some(value) = headers::lookup(keychain.path()) {
+                        sent.push(header.replace(&handle, &value));
+                        Reply::Response {
+                            status: 200,
+                            headers: vec![],
+                            body: br#""ok""#.to_vec(),
+                        }
+                    } else {
+                        assert!(exact_origin_kept_write(raw, raw_request));
+                        Reply::Failed {
+                            kind: exact_engine_api::FailureKind::Unsent,
+                            message: "is absent".into(),
+                        }
+                    };
+                    exact_carrier_deliver(
+                        raw,
+                        raw_request,
+                        Box::into_raw(Box::new(reply)).cast(),
+                        &mut 0,
+                    );
+                    request.1.url.clone()
+                };
+                assert!(poll().is_empty());
+                engine().type_from_host("draft", "hello".into()).unwrap();
+                let url = attempt();
+                assert!(poll().is_empty());
+                engine().type_from_host("login", "second".into()).unwrap();
+                std::fs::write(keychain.path().join("chat.session"), "other-user").unwrap();
+                engine().engine_mut().set_kept_epoch(1_800_000_010_000);
+                assert!(poll().is_empty());
+                std::fs::write(keychain.path().join("chat.session"), "renewed").unwrap();
+                engine().type_from_host("login", "first".into()).unwrap();
+                engine().engine_mut().set_kept_epoch(1_800_000_020_000);
+                assert_eq!(attempt(), url);
+                assert!(poll().is_empty());
+                assert_eq!(sent, ["Bearer renewed"]);
+                exact_origin_view_free(raw);
+            },
+        );
+        assert!(refused.is_none(), "{refused:?}");
+    }
+
     #[test]
     fn a_sealed_resource_keeps_an_offline_failure() {
         extern "C" fn start(context: *mut c_void, request: *mut c_void, _: u32) {
@@ -318,10 +488,9 @@ component App:
                 };
                 exact_carrier_deliver(raw, work, Box::into_raw(Box::new(reply)).cast(), &mut len);
                 assert_eq!(
-                    (*raw.cast::<Presentation>())
-                        .started
-                        .engine
-                        .0
+                    (&mut *raw.cast::<Presentation>())
+                        .shown()
+                        .unwrap()
                         .derive("offline"),
                     Some(&exact_plan::Value::Bool(true))
                 );

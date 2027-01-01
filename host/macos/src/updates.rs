@@ -567,6 +567,7 @@ component App:
             .collect::<Names>()
     };
     let installed = features("chat.session", "chat.example.com");
+    assert_eq!(installed, features("chat.session", "Chat.Example.com:443"));
     for (name, host) in [
         ("other", "chat.example.com"),
         ("chat.session", "other.example.com"),

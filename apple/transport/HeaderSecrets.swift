@@ -5,6 +5,24 @@ struct HeaderSecrets {
   var reader: UnsafeMutableRawPointer?
   var values: [String: String] = [:]
 
+  static func echoes(_ secrets: [Data], in body: Data) -> Bool {
+    func containsSecret(_ value: Any) -> Bool {
+      if let string = value as? String {
+        let bytes = Data(string.utf8)
+        return secrets.contains { bytes.range(of: $0) != nil }
+      }
+      if let array = value as? [Any] { return array.contains(where: containsSecret) }
+      if let object = value as? [String: Any] {
+        return object.contains { containsSecret($0.key) || containsSecret($0.value) }
+      }
+      return false
+    }
+    guard body.contains(0x5c),
+      let json = try? JSONSerialization.jsonObject(with: body, options: .fragmentsAllowed)
+    else { return false }
+    return containsSecret(json)
+  }
+
   private func permits(_ name: String, at url: URL) -> Bool {
     guard url.scheme?.lowercased() == "https", url.user == nil, url.password == nil else {
       return false
@@ -44,7 +62,9 @@ struct HeaderSecrets {
             return unavailable
           }
         }
-        guard let value = values[name] else { return "\(label) is absent, so nothing was sent" }
+        guard let value = values[name], !value.isEmpty else {
+          return "\(label) is absent, so nothing was sent"
+        }
         guard !value.unicodeScalars.contains(where: { $0.properties.generalCategory == .control })
         else { return "\(label) cannot be a header value, so nothing was sent" }
         parts[j] = value

@@ -748,6 +748,55 @@ impl Manifest {
     }
 }
 
+fn check_kept_header_owners(
+    file: &File,
+    sources: &crate::sources::Sources,
+) -> Result<(), Vec<CompileError>> {
+    use contract_syntax::Stmt;
+    fn sends(body: &[Stmt], mutation: &str, protected: &BTreeSet<&str>) -> bool {
+        body.iter().any(|stmt| match stmt {
+            Stmt::Send { target, source, .. } => {
+                target == mutation && protected.contains(source.as_str())
+            }
+            _ => stmt
+                .blocks()
+                .into_iter()
+                .any(|block| sends(block, mutation, protected)),
+        })
+    }
+    let protected: BTreeSet<_> = file
+        .sources
+        .iter()
+        .filter(|source| contract_lower::header_secrets(source).next().is_some())
+        .map(|source| source.name.as_str())
+        .collect();
+    for component in &file.components {
+        for mutation in &component.mutations {
+            let Some(keep) = &mutation.keep else { continue };
+            if keep.owner.is_none()
+                && (mutation
+                    .closes
+                    .as_ref()
+                    .is_some_and(|close| protected.contains(close.source.as_str()))
+                    || component
+                        .actions
+                        .iter()
+                        .any(|action| sends(&action.body, &mutation.name, &protected)))
+            {
+                return Err(vec![sources.resolve(CompileError {
+                    pass: "target",
+                    id: "type-keep-owner-required".into(),
+                    message: format!("A kept write to `{}` uses a secret header. Add `for some(userId)` after the duration, where `userId` identifies the signed-in user.", mutation.name),
+                    span: keep.span,
+                    file: None,
+                    related: Box::new([]),
+                })]);
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn check_unsealed_headers(
     host: &str,
     root: &Path,
@@ -761,6 +810,9 @@ pub(crate) fn check_unsealed_headers(
             .collections()
             .iter()
             .any(|c| c.served.is_none() && c.partition.is_none());
+    if local && plan.has_kept_mutations() {
+        check_kept_header_owners(file, sources)?;
+    }
     let declarations = std::cell::LazyCell::new(|| {
         #[cfg(feature = "ts-imports")]
         if let Ok(source) = std::fs::read_to_string(root.join("app.ts")) {

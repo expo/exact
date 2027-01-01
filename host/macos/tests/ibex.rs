@@ -742,6 +742,35 @@ component Notebook:
     .unwrap();
     let (plan, _) = check().unwrap();
     assert!(plan.needs_account_classification());
+    let write = source.replace(
+        "component Notebook:",
+        r#"source postMessage() -> string:
+  url "https://chat.example.com/messages/{operation}"
+  method "POST"
+  header "Authorization" "Bearer {secret:chat.session}"
+component Notebook:
+  state userId = "first"
+  mutation sent as shape string
+    keep 5m
+  action submit:
+    send sent = postMessage()"#,
+    );
+    fs::write(&entry, write.replace("keep 5m", "keep 5m for some(userId)")).unwrap();
+    check().unwrap();
+    fs::write(
+        &entry,
+        write.replace(
+            "  header \"Authorization\" \"Bearer {secret:chat.session}\"\ncomponent Notebook:",
+            "component Notebook:",
+        ),
+    )
+    .unwrap();
+    check().unwrap();
+    fs::write(&entry, write).unwrap();
+    assert!(check()
+        .err()
+        .expect("owner required")
+        .contains("for some(userId)"));
     let config = exact_macos::MacosAppConfig::defaults_for("Rooms");
     let mut selected = exact_macos::select::select_for_plan(&plan, &config, true);
     assert!(selected.archive_plan.clipboard_writer);
