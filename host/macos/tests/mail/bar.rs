@@ -2,6 +2,17 @@
 use super::exercise_list_fixture;
 
 #[test]
+#[ignore = "reads symbol sizes from a header in an AppKit window"]
+fn header_tab_symbol_sizes() {
+    exercise_list_fixture(
+        true,
+        "TabSymbols",
+        include_str!("tab-symbols.contract"),
+        include_str!("TabSymbolsWindow.swift"),
+    );
+}
+
+#[test]
 #[ignore = "pushes pages that hide the navigation bar in an AppKit window"]
 fn a_hidden_bar_removes_back_from_the_toolbar() {
     exercise_list_fixture(

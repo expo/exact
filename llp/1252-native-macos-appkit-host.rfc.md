@@ -1022,8 +1022,11 @@ The scene accepts the field through its own header cover. Keep that exception lo
 A header's first `role="tablist"` becomes one `NSSegmentedControl` in the middle of the
 toolbar (LLP 1172.007 E7). The engine publishes each tab as an item of the bar that
 names its list, so a segment has the tab's label, tooltip, disabled state and input
-target. A tab without text shows its symbol. The accessible name of a segment is the
-tab's own. Another button in the list becomes a segment too, because the page no longer
+target. A symbol appears alone or beside the tab's text. Use the symbol's point size
+(LLP 1069.011.001 D1) in either selection state. Without a size, leave the system image
+unconfigured. `mail::bar::header_tab_symbol_sizes` compares the segment images with
+AppKit's at 16 points, 24 points and the system size. The accessible name of a segment
+is the tab's own. Another button in the list becomes a segment too, because the page no longer
 shows it. The host sets the selection from the published `aria-selected` alone. A press
 that the app declines leaves it in place.
 

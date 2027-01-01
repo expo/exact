@@ -78,20 +78,28 @@ impl Lowerer<'_> {
         if self.menu_parent.is_some() || !self.platform_presents() {
             return Ok(None);
         }
-        let [Node::Element {
-            tag,
-            positional,
-            attrs,
-            ..
-        }] = children
-        else {
+        // AppKit can show a header tab's symbol alongside its text.
+        if children.len() != 1 {
+            let role = button.iter().rfind(|a| a.name == "role");
+            if self.cx.shortcut_platform != Some("macos")
+                || !self.in_header
+                || !matches!(role.map(|a| &a.value), Some(Expr::Str(s, _)) if s == "tab")
+            {
+                return Ok(None);
+            }
+        }
+        let symbol = children.iter().enumerate().find_map(|(index, node)| match node {
+            Node::Element { tag, positional, attrs, .. }
+                if tag == "image"
+                    && matches!(positional.as_slice(), [Expr::Str(s, _)] if s.starts_with("symbol:")) =>
+            {
+                Some((index, attrs))
+            }
+            _ => None,
+        });
+        let Some((index, attrs)) = symbol else {
             return Ok(None);
         };
-        if tag != "image"
-            || !matches!(positional.as_slice(), [Expr::Str(s, _)] if s.starts_with("symbol:"))
-        {
-            return Ok(None);
-        }
         let attr = |key: &str| attrs.iter().rfind(|a| a.name == key);
         let hidden = attr("aria-hidden").filter(|a| {
             matches!(a.value, Expr::Bool(true, _))
@@ -110,7 +118,7 @@ impl Lowerer<'_> {
             return Ok(None);
         }
         let mut face = children.to_vec();
-        let Node::Element { attrs, .. } = &mut face[0] else {
+        let Node::Element { attrs, .. } = &mut face[index] else {
             unreachable!()
         };
         attrs.retain_mut(|a| match a.name.as_str() {
@@ -124,7 +132,7 @@ impl Lowerer<'_> {
         });
         if let Some(a) = hidden {
             if !controls::button_labelled(button)
-                && self.check_native_face(button, &face, a.span).is_ok()
+                && matches!(self.check_native_face(button, &face, a.span), Ok(true))
             {
                 return err("lower-button-content", "An `image` with `aria-hidden=true` cannot name its bar button. Give the `button` an `aria-label` that is never empty.", a.span);
             }
