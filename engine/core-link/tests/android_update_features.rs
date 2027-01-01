@@ -249,8 +249,13 @@ fn a_popover_action_links_the_anchor_presenter() {
         let plain = source
             .replace("showPopover", name)
             .replace(", source=\"source\"", "");
-        assert!(!features_of(&plain)
-            .iter()
-            .any(|key| key == "--has-popover-anchor"));
+        // A panel that state names is centered too.
+        let computed = plain
+            .replace("  action open", "  state id = \"panel\"\n  action open")
+            .replace("(\"panel\")", "(id)");
+        for centered in [plain, computed] {
+            let linked = features_of(&centered);
+            assert!(!linked.iter().any(|key| key == "--has-popover-anchor"));
+        }
     }
 }
