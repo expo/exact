@@ -198,7 +198,7 @@ pub fn verdicts() -> u64 {
     exact_game_core::data::fnv1a(&bytes)
 }
 
-/// The three translations of the web preview, in the same order and in seconds.
+/// Give the triangle one translation per clip, with lengths in seconds.
 pub fn moving_triangle(clips: &[(&str, f32)]) -> Vec<u8> {
     let (json, mut bin) = split(&triangle("", ""));
     let mut views = String::new();

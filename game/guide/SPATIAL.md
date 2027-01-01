@@ -925,7 +925,7 @@ let models = worker.expect("a made world ran its preparation")?;
 
 Give the worker `models` once the mount is ready. The preview game reserves a rigid model. For a skinned model like Fox, use `animated_models` as above and return the animation state from the reservation. To load the converted file, call `let shown = models.read_model("stage", file, 96 << 20)?;` on the worker. This allows a file of up to 96 MiB. Dropping the world stops the stream before the next read. Set a timeout on the source so a read already in progress can finish.
 
-The [Android adapter check](../android/tests/models.rs) uses the preview’s own constructors. It loads a triangle with three animations into `stage`, replaces it with a still triangle and clears the place. Run it from the repository root. The second command also exercises the Android worker channel.
+The [Android adapter check](../android/tests/models.rs) uses the [animated preview’s](../fixtures/model-preview/animated/src/lib.rs) constructors. It loads a triangle with three animations into `stage`, replaces it with a still triangle and clears the place. Run it from the repository root. The second command also exercises the Android worker channel.
 
 ```sh
 cargo test --manifest-path game/Cargo.toml -p exact-game-android --test models
@@ -1039,13 +1039,13 @@ For example, to preview a converted Fox file on the worker, open it with `let fi
 
 **An Apple host with a C canvas handle.** Include `exact_world_models.h` with the same `models` feature. On the canvas thread, call `exact_world_model_begin(canvas, (const uint8_t *)"stage", 5, 96 << 20)`. A null result means the world or its places are unavailable. Give the request to one worker. For each chunk of `fox.model`, call `exact_world_model_append(request, bytes, count)`. Stop reading if it returns false.
 
-Call `exact_world_model_finish(request, true, context, answer)` on the worker to submit the file or report the size error. It waits for the result and calls `answer` once. To unload, begin a fresh request and finish with `false`. To discard a download before submission, stop reading and call `exact_world_model_cancel(request)` instead of finishing. Both operations consume the request.
+Call `exact_world_model_finish(request, true, context, answer)` on the worker to submit the file or report the size error. It waits for the result and calls `answer` once. To get the animations too, call `exact_world_model_finish_with_clips(request, true, context, clip, answer)`. Before `answer`, the worker calls `clip(context, name, length, seconds)` for each animation in file order. Copy the UTF-8 name before the callback returns. To unload, begin a fresh request and finish with `false`. To discard a download before submission, stop reading and call `exact_world_model_cancel(request)` instead of finishing. Both operations consume the request.
 
 **A Swift host with a canvas handle.** Compile [WorldModels.swift](../../apple/world/swift/WorldModels.swift) with the models header in your bridging header. On the main actor, keep one instance for the lifetime of each canvas. With `models`, serve the file returned by `Converted::bundle()`.
 
 For a 60 Hz game, enable the `glb` feature of `exact-apple-world` to accept both bundles and self-contained GLBs. The C worker recognizes the `glTF` header and converts the file with `Budget::default()`, including embedded PNG, JPEG and KTX2 pictures. The default picture limit is 1,024 pixels per side. For another tick rate or budget, convert the file yourself and send the bundle. Animated uploads such as Fox need a place set up with `Solids::animated_models`.
 
-Once the canvas is ready, use `sendWithClips` to read the animations of the model that drew. A still model and a clear both give an empty array. The `shown` flag distinguishes them. Use `send` if you only need the flag.
+Once the canvas is ready, use `sendWithClips` to read the animations of the model in the frame. A still model and a clear both give an empty array. The `shown` flag distinguishes them. Use `send` if you only need the flag.
 
 ```swift
 let models = WorldModels()

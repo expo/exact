@@ -143,6 +143,8 @@ object WorldMotionTest {
                 for ((clips, failure, text) in listOf(
                     Triple(null, "Too large", "Too large"),
                     Triple("""[["Down",3.0]]""", null, "clips: Down 3"),
+                    // Seven ticks at 60 Hz round to a different double with a lossy JSON reader.
+                    Triple("""[["Step",0.11666666666666667]]""", null, "clips: Step 0.11666666666666667"),
                     Triple("[]", null, "clips: "),
                 )) {
                     replace()
@@ -150,7 +152,7 @@ object WorldMotionTest {
                     drain()
                     target.reply!!.finish(clips, failure)
                     val result = drain()
-                    check(text in result && "Look up" !in result)
+                    check(text in result && "Look up" !in result) { "Expected $text in $result" }
                 }
                 replace()
                 val replies = activity.replies
