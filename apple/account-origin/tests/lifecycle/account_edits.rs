@@ -323,4 +323,12 @@ fn a_page_and_a_note_settle_in_their_own_account() {
     host.sign_in(ACCOUNTS[1]);
     assert_eq!(subjects(&mut host), ACCOUNTS[1]);
     assert!(host.notes().is_empty());
+    let sent = host.carrier.sent.lock().unwrap();
+    let cursors = sent
+        .iter()
+        .flat_map(|request| &request.headers)
+        .filter(|(name, _)| name.eq_ignore_ascii_case("X-After"))
+        .map(|(_, value)| value.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(cursors, ["", ACCOUNTS[0], ""]);
 }

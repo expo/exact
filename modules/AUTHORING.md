@@ -5013,7 +5013,7 @@ component App:
 ```
 
 ```contract-test
-test "Both pages stay live":
+test "A saved snapshot stays unchanged as both pages advance":
   answer events "packets" with [at 0 {"room":"any","body":"KQ=="}, at 100 {"room":"any","body":"Kg=="}]
   expect text "log" == "recent 41"
   tap "older"
