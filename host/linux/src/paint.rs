@@ -506,6 +506,14 @@ pub struct View<'a> {
     pub sidebar_host: Option<SidebarHost>,
 }
 
+#[cfg(feature = "field-ranges")]
+impl View<'_> {
+    /// The text of a field as the painter shows it.
+    pub fn field_text(&self, field: u32) -> &str {
+        field_value(self.snapshot, self.companion, self.typed, field)
+    }
+}
+
 /// High contrast keeps the host's dimming and skips the filter.
 pub(crate) fn veil(view: &View<'_>, id: u32, own: Palette, blur: impl FnOnce(f32)) -> Option<u32> {
     if own.contrast().is_some() {

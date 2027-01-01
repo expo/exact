@@ -652,7 +652,9 @@ fn check_node_features(
             .collect();
         errors.push(error);
     }
-    if !matches!(target, "ios" | "macos") && exact_core_plan::native_tables::popover_range(plan) {
+    if !matches!(target, "ios" | "macos" | "windows")
+        && exact_core_plan::native_tables::popover_range(plan)
+    {
         let site = map.and_then(|map| {
             let actions = (0..plan.actions.len() as u32).map(ActionsId);
             map.call_sites(plan, actions, |op, id| {

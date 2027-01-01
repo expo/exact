@@ -1204,7 +1204,7 @@ fn saved_web_plans_refuse_list_selection() {
 }
 
 #[test]
-fn popover_offsets_require_an_apple_editor() {
+fn popover_offsets_require_a_host_that_measures_its_fields() {
     let app = App::new();
     app.manifest(&json!({"app": {"id": "example.range", "name": "Reading"}}));
     app.write(
@@ -1221,10 +1221,10 @@ fn popover_offsets_require_an_apple_editor() {
 "#,
     );
     let path = app.0.join("app.contract");
-    for target in ["ios", "macos"] {
+    for target in ["ios", "macos", "windows"] {
         contract::compile_path_ported_for_target(&path, target).unwrap();
     }
-    for target in ["web", "linux", "windows", "android"] {
+    for target in ["web", "linux", "android"] {
         let errors = contract::compile_path_ported_for_target(&path, target)
             .err()
             .unwrap();

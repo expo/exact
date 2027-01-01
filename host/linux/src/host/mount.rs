@@ -131,6 +131,9 @@ impl<
             calls
         };
         let clicks = engine.plan().reads_mouse_record().then(Box::default);
+        #[cfg(feature = "field-ranges")]
+        let ranges =
+            exact_core_plan::native_tables::popover_range(engine.plan()).then(Box::default);
         Self {
             #[cfg(feature = "status-item")]
             placed: status::uses(engine.plan()).then(Default::default),
@@ -193,6 +196,8 @@ impl<
             menus: Default::default(),
             #[cfg(feature = "popover-actions")]
             told: Default::default(),
+            #[cfg(feature = "field-ranges")]
+            ranges,
             #[cfg(feature = "shortcut-menu")]
             shortcut: None,
             #[cfg(all(target_os = "linux", feature = "desktop"))]
