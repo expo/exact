@@ -843,6 +843,20 @@ fn a_system_menu_follows_its_rectangle_and_closes_without_it() {
     assert_eq!(said(&d), "closed>open open>closed ");
 }
 
+#[test]
+fn another_rectangle_moves_an_open_system_menu() {
+    let call = "sourceRect=DOMRect(x=x, y=5, width=w, height=6))\n";
+    let source = menu_page().replacen(call, &format!("{call}    x = 30\n"), 1);
+    let mut d = open(&source);
+    click(&mut d, "part");
+    let first = d.settle_popover(false).unwrap().unwrap();
+    click(&mut d, "part");
+    let moved = d.settle_popover(false).unwrap().unwrap();
+    assert_eq!((first.across.0, moved.across.0), (10, 30));
+    assert!(moved.resumes(&first, true));
+    assert_eq!(said(&d), "closed>open ");
+}
+
 /// A button's `command` opens and closes the dialog, with a menu's role too.
 #[test]
 fn a_dialog_tells_the_app_when_its_buttons_open_and_close_it() {
