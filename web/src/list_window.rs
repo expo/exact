@@ -79,6 +79,8 @@ pub(crate) struct Window {
     covered: bool,
     /// A modal visit can leave the page around the list in view. The list then stays up to date.
     presented: bool,
+    /// The browser can restore the window before the session places the embedded page.
+    embedded_presenter: bool,
     pub row_root: usize,
 }
 
@@ -584,7 +586,12 @@ fn admit(
         _ => None,
     };
     let options = role.as_deref() == Some("listbox");
+    let images = lazy && (image(&row, 0) || descendants(plan, parent, row.arm, 0, &image));
     let covered = document && crate::page_scroll::selected(plan) && crate::routes::layered(plan);
+    let presented = (covered || fixed.is_none() || images)
+        && !plan.facts.split_navigation
+        && crate::routes::layered(plan)
+        && crate::output::has_overlay(plan);
     Some(Window {
         widget,
         options,
@@ -625,9 +632,10 @@ fn admit(
         lazy,
         recycle,
         item_only_key,
-        images: lazy && (image(&row, 0) || descendants(plan, parent, row.arm, 0, &image)),
+        images,
         covered,
-        presented: covered && crate::page_scroll::modal_presenter(plan),
+        presented,
+        embedded_presenter: presented && covered && plan.facts.route_options.embedded,
         row_root: root,
     })
 }
@@ -1330,7 +1338,8 @@ window_flags! {
     fragment_children => window.fragment_children,
     images => window.images,
     covered => window.covered,
-    presented => window.presented,
+    pub presented => window.presented,
+    embedded_presenter => window.embedded_presenter,
     no_images => !window.images,
     pub edge_margin => window.edge_margin,
     no_edge_margin => !window.edge_margin,

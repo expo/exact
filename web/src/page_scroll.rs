@@ -299,6 +299,11 @@ fn headed(plan: &Plan) -> bool {
 pub(crate) fn session(plan: &Plan, source: &str) -> String {
     // The header's choice stands inside the document's.
     let source = select_template(source, "page-header", headed(plan));
+    let source = select_template(
+        &source,
+        "embed-presenter",
+        embedded(plan) && modal_presenter(plan),
+    );
     select(plan, "document-scroll", &source)
 }
 
@@ -319,17 +324,26 @@ pub(crate) fn publish(plan: &Plan, page: &mut Page) {
     page.run_fixed(&script);
 }
 
-/// What an embedded module needs before the app's script, and after it.
-pub(crate) fn embed_scripts(plan: &Plan) -> [String; 2] {
+/// Route placement alone needs only the conversion from a page offset to a window offset.
+/// Scroll commands and metrics use the port itself.
+pub(crate) fn embed_port(plan: &Plan, script: &str) -> String {
+    if !selected(plan) || !script.contains("__page") {
+        return String::new();
+    }
+    let port = script
+        .split("__page")
+        .skip(1)
+        .any(|use_site| !use_site.starts_with(".at("));
+    select_template(EMBED_PORT, "port", port)
+}
+
+pub(crate) fn embed_bar(plan: &Plan) -> String {
     let bar = HEADER_SCRIPT
         .replace("document.documentElement", "r")
         .replace("document.querySelectorAll", "r.querySelectorAll")
         .replace("$page", PAGE)
         .replace("/*added*/", &ADDED.replace(SCRIPT_ROOT, "r"));
-    [
-        pick(selected(plan), EMBED_PORT).into(),
-        optional(headed(plan), || presented(plan, bar)),
-    ]
+    optional(headed(plan), || presented(plan, bar))
 }
 
 /// A box that is always fixed to the window. It takes no space beside the page.

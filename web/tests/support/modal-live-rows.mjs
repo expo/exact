@@ -2,7 +2,7 @@ import {expect} from 'bun:test';
 import {join} from 'node:path';
 import {suiteBrowser} from '../../../tools/browser/launch.mjs';
 
-const source = (height, item) => `routes nav:
+const source = (height, item, box = false, size = 400) => `routes nav:
   feed "/" Feed
   viewer "/viewer" Viewer
   second "/second" Second
@@ -10,7 +10,7 @@ const source = (height, item) => `routes nav:
 
 component App:
   state price = 0
-  state size = 400
+  state size = ${size}
   state gone = -1
   derive items = range(size).filter(i => i != gone)
   action open(url: string):
@@ -49,11 +49,11 @@ component Feed:
     open: action(string)
   view:
     view width="100%" min-height="100dvh" testId="feed":
-      scroll document id="page" width="100%" height="100dvh":
+      ${box ? 'view' : 'scroll document'} id="page" width="100%" height="100dvh":
         button "Open Viewer" press=open("/viewer") position="fixed" top=0
         button "Open Full" press=open("/full") position="fixed" top=40
         button "Shorten" press=shorten position="fixed" top=80
-        list virtualized=true display="block" max-height="none"${height} testId="rows":
+        list virtualized=true display="block" ${box ? 'height="100dvh" overflow-y="auto"' : 'max-height="none"'}${height} testId="rows":
           for i in items key=i:
             ${item}
 
@@ -94,11 +94,13 @@ component Full:
 `;
 const ROW = 50;
 // Rows of a known height, and rows that the list measures. It keeps the measured heights for each visit.
+const measured = box => source(' estimated-item-height=40', `row testId="row":
+              row height=${ROW}:
+                text \`\${i}: \${price}\``, box);
+const engines = ['chromium', 'firefox', 'webkit'];
 const lists = {
   fixed: source('', `text \`\${i}: \${price}\` height=${ROW} testId="row"`),
-  measured: source(' estimated-item-height=40', `row testId="row":
-              row height=${ROW}:
-                text \`\${i}: \${price}\``),
+  measured: measured(false),
 };
 
 // What stands in the window, whichever page covers it.
@@ -125,12 +127,14 @@ const press = async (page, name) => {
   await settle(page);
 };
 // Measures every row on the way.
-const walk = async (page, from, to) => {
+const walk = async (page, from, to, box = false) => {
+  const move = y => box ? page.getByTestId('rows').evaluate((list, y) => list.scrollTo(0, y), y)
+    : page.evaluate(y => scrollTo(0, y), y);
   for (let y = from; y !== to; y += Math.sign(to - y) * Math.min(400, Math.abs(to - y))) {
-    await page.evaluate(y => scrollTo(0, y), y);
+    await move(y);
     await settle(page);
   }
-  await page.evaluate(y => scrollTo(0, y), to);
+  await move(to);
   await settle(page);
 };
 const filled = ({top, bottom, height}) => {
@@ -140,7 +144,39 @@ const filled = ({top, bottom, height}) => {
 
 /** A windowed list stays up to date while a modal stands over its page, and rests while its page is hidden. */
 export function modalLiveRows({publish, published, test}) {
-  for (const engine of ['chromium', 'firefox', 'webkit']) for (const [kind, app] of Object.entries(lists)) {
+  for (const engine of engines) {
+    published(`a measured list in its own box keeps its row under a modal in ${engine}`, `modal-box-${engine}`, measured(true), '/', async page => {
+      await walk(page, 0, 5020, true);
+      const place = async (inert, size) => {
+        expect(await reading(page)).toMatchObject({first: 100, top: -20, whole: true, inert});
+        const state = await page.getByTestId('rows').evaluate(list =>
+          [list.scrollTop, list.querySelector('[aria-setsize]')?.ariaSetSize]);
+        expect(state).toEqual([5020, String(size)]);
+      };
+      await place(false, 400);
+      await press(page, 'Open Viewer');
+      await press(page, 'Arrive');
+      await place(true, 401);
+      await press(page, 'Close Viewer');
+      await place(false, 401);
+    }, [], {}, engine);
+  }
+
+  for (const engine of engines) for (const port of ['document', 'box']) {
+    const pictures = source('', `column height=200 testId="row":
+              image \`/row.svg?i=\${i}\` width=10 height=10 alt=""
+              text \`\${i}: \${price}\``, port === 'box', 10);
+    published(`a ${port} list fetches the next picture under a modal in ${engine}`, `modal-images-${port}-${engine}`, pictures, '/', async page => {
+      await page.setViewportSize({width: 420, height: 400});
+      await press(page, 'Open Viewer');
+      // The new row fits in the next 2,500px but has no image element yet.
+      await Promise.all([page.waitForRequest('**/row.svg?i=10'), press(page, 'Arrive')]);
+      const {mounted, inert} = await reading(page);
+      expect(mounted).not.toContain(10);
+      expect(inert).toBe(true);
+    }, [], {}, engine);
+  }
+  for (const engine of engines) for (const [kind, app] of Object.entries(lists)) {
     published(`${kind} rows under a modal stay up to date in ${engine}`, `modal-rows-${kind}-${engine}`, app, '/', async page => {
       await walk(page, 0, 5020);
       const before = await reading(page);
@@ -229,8 +265,15 @@ export function modalLiveRows({publish, published, test}) {
           const repriced = await reading(page);
           expect(repriced.prices).toEqual(['1']);
           filled(repriced);
-          await press(page, 'Close Viewer');
-          filled(await reading(page));
+          if (shadow) await press(page, 'Close Viewer');
+          else {
+            await page.goBack();
+            await settle(page);
+          }
+          const closed = await reading(page);
+          filled(closed);
+          expect(closed.inert).toBe(false);
+          expect([closed.first, closed.top, closed.scroll]).toEqual([repriced.first, repriced.top, repriced.scroll]);
           expect(errors).toEqual([]);
           await page.close();
         }

@@ -483,12 +483,14 @@ pub(crate) fn bundle_module(
         let script = script.replace("/assets/", &format!("{BESIDE}assets/"));
         raw_body.to_mut().push_str(&script);
     }
-    let [page_port, page_bar] = crate::page_scroll::embed_scripts(plan);
-    raw_body.to_mut().push_str(&page_bar);
+    raw_body
+        .to_mut()
+        .push_str(&crate::page_scroll::embed_bar(plan));
     if let Some(press) = crate::press_keys::held(plan, true) {
         raw_body.to_mut().insert_str(0, &press);
     }
     let mut sanitized_body = sanitize_embed_body(&raw_body, &page.shape_data, embed.history)?;
+    let page_port = crate::page_scroll::embed_port(plan, &sanitized_body);
     // A mount that refuses its first address still holds listeners, and the hash of the window.
     let address = match embed.history {
         HistoryMode::Document => "location.pathname+location.search",

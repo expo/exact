@@ -143,6 +143,8 @@ pub(crate) fn entry_depth(plan: &Plan, code: Code) -> Option<u64> {
 // dialog or popover at the origin (LLP 1172.007.000 D5).
 // Hoist what routeMove needs before publication, when nav stands in for published.
 // Under an overlay the last uncovered visit in routePagesSeen owns the page's position.
+// An embedder can scroll the window while a modal is open. When Back exposes the same page,
+// restore its last visible position before the browser can show where the modal opened.
 // backFrame lets a pane yield before the first placement without starting retries.
 pub(crate) const SCROLL_RUNTIME: &str = r#"
 /*scroll-peers{*/let movedPanes/*pending-panes{*/,backFrame/*}else{*//*}pending-panes*/;/*}else{*//*}scroll-peers*/let routeScrollEpoch=0,routeScrollWaiting=null;/*split-top{*/let routeScrollPreserved,scrollOutside/*split-placement{*/,routeScrollKeep/*}else{*//*}split-placement*/;/*}else{*//*}split-top*/const routeScrollObserver=new MutationObserver(retryScroll);
@@ -160,7 +162,10 @@ function routePageLeave(){
     routePageSeen(stack);
     routePageVisit=(stack.findLast(([id])=>routePagesSeen?.has(id))??stack.at(-2)??stack.at(-1))[0];
   }
-  routePagesLeft=new WeakSet(routePages());
+  /*embed-presenter{*/const pages=routePages();
+  routePagesLeft=new WeakSet(pages);
+  if(pages[0]?.closest('[data-route-presenter]'))routePagesLeft.position=[scrollX,scrollY];
+  /*}else{*/routePagesLeft=new WeakSet(routePages());/*}embed-presenter*/
 }
 /*}else{*//*}document-scroll*//*split-top{*/function routeScrollFinishList(pane){
   if(!scrollWait())return;
@@ -187,7 +192,11 @@ function routeScrollers(/*capture-inert{*/skip,capture/*}else{*//*split-top{*/sk
   /*}single-scroller*/
 }
 function routeScrollRestore(restore/*scroll-task{*/,task/*}else{*//*}scroll-task*//*split-placement{*/,skip=routeScrollKeep/*}else{*//*}split-placement*/){/*startup{*/if(startupScroll!==undefined&&(!current().scroll||startupScroll))return;/*}else{*//*}startup*//*split-placement{*/routeScrollKeep=0;/*}else{*//*}split-placement*//*retained-scroll{*/const selection=routeScrollSelection;/*scroll-task{*//*}else{*/routeScrollSelection=undefined;/*}scroll-task*//*}else{*//*}retained-scroll*//*scroll-task{*/if(!task){/*}else{*//*}scroll-task*//*retained-scroll{*/routeScrollSelection=undefined;/*}else{*//*}retained-scroll*/routeScrollObserver.disconnect();if(!restore)routeScrollWaiting=null;/*native-pop{*/entry=historyEntry();/*}else{*//*}native-pop*//*scroll-task{*/}/*}else{*//*}scroll-task*/const epoch=/*scroll-task{*/task||/*}else{*//*}scroll-task*/++routeScrollEpoch,/*native-pop{*//*}else{*/key=/*scroll-task{*/task||/*}else{*//*}scroll-task*/historyEntry().key,/*}native-pop*/saved=restore&&/*private-rows{*/entryPaths/*}else{*/current/*}private-rows*/().scroll,live=published;/*continuation{*/if(restore==='same'&&!saved){routeScrollWaiting=null;return;}/*}else{*//*}continuation*//*split-top{*//*split-placement{*/skip||=/*}else{*/const skip=/*}split-placement*/restore?(routeScrollWaiting===historyEntry().key?routeScrollPreserved:routeSplitRetained):routeSplitPane?.dataset.routeTop==='false'?routeSplitPane:undefined;/*}else{*//*}split-top*/
-/*scroll-peers{*/if(!restore||!scrollWait())movedPanes=undefined;
+/*embed-presenter{*/if(saved&&routePagesLeft?.position&&routeTop()[0]===routePageVisit&&routePagesLeft.has(routePages()[0])){
+  saved.window=routePagesLeft.position;
+  routePagesLeft.placing=epoch;
+}
+/*}else{*//*}embed-presenter*//*scroll-peers{*/if(!restore||!scrollWait())movedPanes=undefined;
 /*}else{*//*}scroll-peers*//*scroll-task{*/let undo;
 function placeNow(apply){
  try{apply();}catch(error){
