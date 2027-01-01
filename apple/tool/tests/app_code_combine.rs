@@ -503,3 +503,90 @@ impl WorldApp {
 
     sim.finish()
 }
+
+#[path = "../../../app-library/fixtures/combined/cases.rs"]
+mod combined;
+
+#[test]
+#[ignore = "builds and runs Swift releases in a fresh iOS simulator"]
+fn swift_runs_with_collections_actors_delivery_and_activity_handlers() -> Result<()> {
+    let mut apps = Vec::new();
+    for (name, expected) in [
+        ("actor", "swift:ios:1:10"),
+        ("delivery", "swift:ios:1:10"),
+        ("activity", "score:ready"),
+        ("query", "swift:ios:1:42"),
+        ("collection", "note:tea"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path();
+        match name {
+            "collection" => combined::collection(app, "swift"),
+            "query" => combined::query(app, "swift"),
+            "activity" => {
+                let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../app-library/fixtures/activity");
+                for file in ["app.json", "app.contract", "app.swift"] {
+                    fs::copy(dir.join(file), app.join(file))?;
+                }
+            }
+            _ => combined::score(
+                app,
+                "swift",
+                (name == "delivery").then_some("ios-simulator"),
+            ),
+        }
+        let product = build::build_path(
+            Options {
+                simulator: true,
+                development: false,
+                reference: false,
+            },
+            &format!("swift-combine-{name}"),
+            &app.join("app.contract"),
+            true,
+        )?;
+        if name == "activity" {
+            let plist = fs::read_to_string(product.bundle.join("Info.plist"))?;
+            assert!(
+                plist.contains("dev.exact.swiftactivity.refresh")
+                    && plist.contains("NSSupportsLiveActivities")
+            );
+            http_symbols::check_js_engine(&product, false)?;
+        }
+        if name == "delivery" {
+            let boot: exact_delivery::DeliveryBootstrap =
+                serde_json::from_slice(&fs::read(product.bundle.join("delivery.json"))?)?;
+            assert!(boot
+                .linked_capabilities
+                .iter()
+                .any(|s| s.starts_with(exact_delivery::IOS_APP_CODE)));
+        }
+        apps.push((name, product, expected, tmp));
+    }
+
+    let mut sim = SimGuard(Some(Simulator::fresh_named("swift-combinations")?));
+    for (name, product, expected, _tmp) in apps {
+        let device = sim.get();
+        device.install(&product)?;
+        let file = format!("swift-combine-{name}.json");
+        let pid = device.start(&product, &["--tree", &file, "--main-stall-probe", expected])?;
+        let tree = device.tree(&product, &file, pid)?;
+        device.stop(pid)?;
+        if name == "collection" {
+            assert_eq!(tree["firstRowText"], expected, "{tree}");
+            continue;
+        }
+        let session = &tree["sessions"][0];
+        assert_eq!(session["refusal"], "", "{tree}");
+        assert!(
+            session["nodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|n| n["text"] == expected),
+            "{name}: {tree}"
+        );
+    }
+    sim.finish()
+}
