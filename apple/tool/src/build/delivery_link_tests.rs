@@ -335,7 +335,8 @@ fn signed_pictures_need_a_reader_and_keep_their_vectors() {
         r#"component App:
   view:
     column:
-      image "assets/mark.png" alt=""
+      image "./assets/mark.png" alt=""
+      image "./assets/icon.svg" alt=""
       svg width=24 height=24 viewBox="0 0 24 24":
         path d="M5 12h14"
 "#,
@@ -357,26 +358,83 @@ fn signed_pictures_need_a_reader_and_keep_their_vectors() {
     assert!(check_ios_update(None, &plan, &update)
         .unwrap_err()
         .contains("vectors.bin"));
-    assert!(
-        !ios_needs(&contract::compile("component App:\n  view:\n    text \"Hi\"\n").unwrap())
-            .contains(capability)
-    );
-    for (images, delivery) in [(true, true), (true, false), (false, true)] {
-        let mut swift = String::new();
-        swift_hooks::SwiftHooks {
-            images,
-            delivery: if delivery {
-                swift_hooks::DeliveryHooks::View
+}
+
+#[test]
+fn signed_pictures_ignore_unrelated_files() {
+    for (source, computed) in [(r#""assets/mark.png""#, false), ("(name)", true)] {
+        let (plan, mut update) = drawing(&format!(
+            r#"component App:
+  state name = ""
+  action edit(v: string):
+    name = v
+  view:
+    column:
+      input value=name input=edit aria-label="Image"
+      image {source}
+"#
+        ));
+        assert!(update.linked_capabilities.remove(PICTURES));
+        for path in [
+            "assets/greeting.txt",
+            "assets/theme.wav",
+            "assets/body.ttf",
+            "assets/other.png",
+        ] {
+            update.assets.insert(path.into(), blob(b"file"));
+            let result = check_ios_update(Some(&plan), &plan, &update);
+            if computed && path.ends_with(".png") {
+                assert!(result.unwrap_err().contains(PICTURES));
             } else {
-                swift_hooks::DeliveryHooks::None
-            },
-            ..Default::default()
+                result.unwrap();
+            }
         }
-        .emit(&mut swift);
-        assert_eq!(
-            swift.contains("func releasePictureReader("),
-            images && delivery
-        );
+    }
+}
+
+#[test]
+fn signed_pictures_need_no_reader_without_a_delivered_picture() {
+    for name in [
+        "symbol:star",
+        "https://example.com/mark.png",
+        "assets/mark.png",
+    ] {
+        let (plan, mut update) =
+            drawing(&format!("component App:\n  view:\n    image \"{name}\"\n"));
+        update.linked_capabilities.remove(PICTURES);
+        check_ios_update(None, &plan, &update).unwrap();
+    }
+}
+
+#[test]
+fn signed_pictures_select_only_page_assets() {
+    for (node, needed) in [
+        (r#"image "symbol:star""#, false),
+        (r#"image "https://example.com/mark.png""#, false),
+        (r#"text "Hi""#, false),
+        (r#"image "./assets/mark.png""#, true),
+    ] {
+        let (plan, mut update) = drawing(&format!("component App:\n  view:\n    {node}\n"));
+        let selected = update.linked_capabilities.remove(PICTURES);
+        assert_eq!(selected, needed, "{node}");
+        for delivery in [
+            swift_hooks::DeliveryHooks::View,
+            swift_hooks::DeliveryHooks::None,
+        ] {
+            let mut hooks = swift_hooks::SwiftHooks {
+                images: images::uses_images(&plan),
+                delivery,
+                ..Default::default()
+            };
+            hooks.select_image_readers(&plan, false);
+            let mut swift = String::new();
+            hooks.emit(&mut swift);
+            assert_eq!(
+                swift.contains("func releasePictureReader("),
+                needed && delivery == swift_hooks::DeliveryHooks::View,
+                "{node}"
+            );
+        }
     }
 }
 

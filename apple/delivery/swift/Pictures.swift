@@ -5,7 +5,11 @@ func attachPictureLoader(_ host: DeliveryHost?, to owner: AnyObject) {
 
 func releasePictureReader(_ loader: ImageLoader, _ name: String) -> (() throws -> (Data, CGFloat)?)?
 {
-  guard name.hasPrefix("assets/"), let host = DeliveryHost.attached(to: loader) else { return nil }
+  var name = name
+  while name.hasPrefix("./") { name.removeFirst(2) }
+  guard name.hasPrefix("assets/"), !name.split(separator: "/").contains(".."),
+    let host = DeliveryHost.attached(to: loader)
+  else { return nil }
   return {
     if name.suffix(4).lowercased() == ".svg" {
       for (suffix, scale) in [(".3x.png", 3), (".png", 1)] {

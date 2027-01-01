@@ -119,6 +119,7 @@ fn swift_delivery_host_streams_bounded_update_refuses_redirects_and_rolls_back()
     fs::write(
         &harness,
         SWIFT_HARNESS.replace("SIGNED_UPDATES", &format!("[{}]", updates.join(", ")))
+            + include_str!("../../swift/Pictures.swift")
             + include_str!("../../swift/SessionCheck.swift")
             + include_str!("../../swift/StageCheck.swift"),
     )
@@ -220,6 +221,12 @@ fn seeded_swift_host_mutations_are_refused() {
     let tmp = tempfile::tempdir().unwrap();
     let redirect = "    failure = Self.err(\"delivery fetch refused HTTP redirect (\\(response.statusCode))\")\n    completionHandler(nil)\n    task.cancel()\n";
     for (name, from, to, refused) in [
+        (
+            "keeps_reading_demoted_pictures",
+            "guard let h = raw, exact_delivery_launch_sequence(h) == planFiles.sequence else {",
+            "guard let h = raw else {",
+            Some(-94),
+        ),
         (
             "keeps_polling_when_blocked",
             "timer.schedule(deadline: .distantFuture)",
@@ -391,6 +398,13 @@ func verifySchedule() -> Bool { MacDeliverySchedule.verifySchedule() }
 /// post-first-pixel origin check streaming v2, a failed plan read falling back, deinit on the
 /// host's own queue, and two crash marks (one through a handle retained past close) rolling back.
 const SWIFT_HARNESS: &str = r#"import Foundation
+
+// The Rust harness owns these stand-ins on its test thread.
+final class ImageLoader: NSObject {}
+final class SessionView: NSObject { let imageLoader = ImageLoader() }
+private enum MainActor {
+  static func assumeIsolated(_ body: () -> Void) { body() }
+}
 
 // A refused constructor returns a session carrying the diagnostic.
 func createAppSession(_ bytes: UnsafePointer<UInt8>?, _ count: Int, _ id: UInt64,
@@ -570,12 +584,34 @@ public func exactSwiftVerifyDelivery(
     host.close()
     guard let release = try? DeliveryHost(configJSON: cfg) else { return -55 }
     defer { release.close() }
+    let page = SessionView()
+    DeliveryHost.attach(release, to: page)
+    guard DeliveryHost.loadPlan(attachedTo: page, name: "app.plan") != nil,
+      let read = releasePictureReader(page.imageLoader, "./assets/mark.png"),
+      let svg = releasePictureReader(page.imageLoader, "./assets/icon.svg"),
+      let small = releasePictureReader(page.imageLoader, "assets/small.svg"),
+      releasePictureReader(page.imageLoader, "assets/../app.plan") == nil
+    else { return -90 }
+    do {
+      if reason == "rollback" {
+        guard try read() == nil, try svg() == nil else { return -91 }
+      } else {
+        guard try read()?.0 == Data("swift-v4".utf8),
+          let (bytes, scale) = try svg(), bytes == Data("large".utf8), scale == 3,
+          let fallback = try small(), fallback.0 == Data("small".utf8), fallback.1 == 1
+        else { return -92 }
+      }
+    } catch { return -93 }
     var demotions: [Data] = []
     release.onDemoted = { demotions.append($0) }
     guard (try? release.reportUnhealthy("too early", nowMs: 100)) == nil, demotions.isEmpty,
       (try? release.markFirstPixel(nowMs: 200)) != nil
     else { return -56 }
     let result = try? release.reportUnhealthy(reason, nowMs: 300)
+    do {
+      _ = try read()
+      return -94
+    } catch {}
     if reason == "rollback" {
       guard let result, !result.isEmpty, demotions == [result] else { return -57 }
     } else {

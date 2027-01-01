@@ -414,7 +414,7 @@ pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> 
         .chain(routes)
         .chain(exact_core_plan::confirms_leave(plan).then(|| CONFIRM_LEAVE.into()))
         .chain(selection::glass_availability(plan).then(|| GLASS_AVAILABILITY.to_owned()))
-        .chain(super::images::uses_images(plan).then(|| PICTURES.into()))
+        .chain(super::images::release_pictures(plan, None).then(|| PICTURES.into()))
         .chain(selection::button_symbols(plan).then(|| BUTTON_SYMBOLS.into()))
         .chain(selection::menu_pictures(plan).then(|| MENU_PICTURES.into()))
         .chain(screen)
@@ -659,19 +659,16 @@ pub fn check_ios_update(
     use exact_apple_stamp::vectors::bake;
     use exact_delivery::{IOS_ROUTES, IOS_VECTORS, IOS_WORLDS, VECTORS};
     const COPY: &str = "Copy linked_capabilities from delivery.json and the assets from delivery-assets.json, both in the app that the candidate was built as.";
-    let needs = ios_needs(plan);
+    let mut needs = ios_needs(plan);
     let listed = &manifest.linked_capabilities;
     if !plan.declared_defaults().is_empty()
         && prior.is_some_and(|plan| plan.declared_defaults().is_empty())
     {
         return Err("The first field default needs a new iOS build with the field-default reader. Ship that build before this update.".into());
     }
-    if needs.contains(PICTURES)
+    if needs.remove(PICTURES)
         && !listed.contains(PICTURES)
-        && manifest
-            .assets
-            .keys()
-            .any(|name| name.starts_with("assets/") || name.starts_with("ExactImages/"))
+        && super::images::release_pictures(plan, Some(manifest))
     {
         return Err(format!("The update brings pictures without listing {PICTURES}. Ship an iOS build with the release picture reader. {COPY}"));
     }

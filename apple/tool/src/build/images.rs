@@ -229,6 +229,67 @@ pub fn uses_images(plan: &exact_plan::Plan) -> bool {
         || exact_core_plan::native_tables::video_poster(plan)
 }
 
+/// The build selects a reader for possible local sources. Publication needs it
+/// only for files the update supplies to those sources.
+pub(super) fn release_pictures(
+    plan: &exact_plan::Plan,
+    update: Option<&exact_delivery::BundleManifest>,
+) -> bool {
+    use exact_schema::PropId;
+    let sources = [
+        PropId::ImageSource,
+        PropId::ImagePlaceholder,
+        PropId::Poster,
+    ];
+    let mut dynamic = false;
+    for binding in plan.bindings.iter() {
+        if binding.is_prop(PropId::AtomFaces) {
+            dynamic = true;
+        } else if sources.iter().any(|&id| binding.is_prop(id)) {
+            let mut found = false;
+            dynamic |= !exact_core_plan::closed_string_words(plan, &binding, |source| {
+                found |= named_picture(source, update);
+            });
+            if found {
+                return true;
+            }
+        }
+    }
+    dynamic && update.is_none_or(|manifest| manifest.assets.keys().any(|name| picture_file(name)))
+}
+
+fn named_picture(source: &str, update: Option<&exact_delivery::BundleManifest>) -> bool {
+    let path = source.trim_start_matches("./");
+    if !path.starts_with("assets/") || !exact_plan::is_portable_asset_path(path) {
+        return false;
+    }
+    let Some(update) = update else { return true };
+    update.assets.contains_key(path)
+        || path.to_ascii_lowercase().ends_with(".svg")
+            && [".3x.png", ".png"].iter().any(|suffix| {
+                update
+                    .assets
+                    .contains_key(&format!("ExactImages/{path}{suffix}"))
+            })
+}
+
+fn picture_file(name: &str) -> bool {
+    if let Some(path) = name.strip_prefix("ExactImages/assets/") {
+        let path = path.to_ascii_lowercase();
+        return path.ends_with(".svg.png") || path.ends_with(".svg.3x.png");
+    }
+    const FORMATS: &[&str] = &[
+        "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "avif", "bmp", "tif", "tiff", "ico",
+        "svg",
+    ];
+    name.starts_with("assets/")
+        && name.rsplit_once('.').is_some_and(|(_, ext)| {
+            FORMATS
+                .iter()
+                .any(|format| ext.eq_ignore_ascii_case(format))
+        })
+}
+
 pub fn emit_edges(
     boxes: bool,
     images: bool,
@@ -368,6 +429,7 @@ impl swift_hooks::SwiftHooks {
     }
 
     pub(super) fn select_image_readers(&mut self, plan: &exact_plan::Plan, reloadable: bool) {
+        self.release_pictures = self.images && release_pictures(plan, None);
         self.image_data = self.images && (reloadable || uses_image_data(plan));
         self.image_fade = self.images && (reloadable || exact_core_plan::image_fade(plan));
         self.image_cache_only =

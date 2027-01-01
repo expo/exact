@@ -185,6 +185,11 @@ fn build_release(
     add("plan.bin", plan_bytes);
     if sequence != 3 {
         add("assets/mark.png", plan_bytes);
+        if sequence == 4 {
+            add("ExactImages/assets/small.svg.png", b"small");
+            add("ExactImages/assets/icon.svg.png", b"small");
+            add("ExactImages/assets/icon.svg.3x.png", b"large");
+        }
     }
     if let Some(bytes) = bytecode {
         add("app.ibc", bytes);
