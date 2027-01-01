@@ -1,6 +1,6 @@
 import UIKit
 
-// The probe changes only a line's colour. Neither its text nor its typography changes.
+// Keep the same glyphs while the line changes colour or moves.
 extension SessionView {
   func dynamicColor(_ light: UInt32, _ dark: UInt32) -> UIColor {
     UIColor { traits in
@@ -22,6 +22,8 @@ extension Revision {
   var raw: Revision { self }
 }
 
+struct ExactSceneClipRect {}
+extension SceneTable { static var cliprect: SceneTable { .paint } }
 struct ExactScenePaint { let top, bottom: Float }
 
 struct ExactTextStroke {
@@ -220,8 +222,7 @@ class SelectableParagraph: UITextView {}
     let dark = UITraitCollection(userInterfaceStyle: .dark)
     let adaptive = ExactSceneTextColour(light: 0x00ff_00ff, dark: 0x0000_ffff)
     let red = ExactSceneTextColour(light: 0xff00_00ff, dark: 0xff00_00ff)
-    let sample = PlainTypographyLabel(frame: CGRect(x: 0, y: 0, width: 140, height: 100))
-    sample.numberOfLines = 0
+    let sample = TypographyLabel(frame: CGRect(x: 0, y: 0, width: 140, height: 100))
     sample.font = UIFont(name: "ArialMT", size: 30)!
     sample.textColor = .black
     sample.overrideUserInterfaceStyle = .light
@@ -233,6 +234,40 @@ class SelectableParagraph: UITextView {}
     reader.isEditable = false
     reader.isSelectable = true
     reader.backgroundColor = .clear
+
+    func offsetPixels(selectable: Bool = false, night: Bool = false)
+      -> (letters: [Range<Int>], tops: [Int], columns: IndexSet)
+    {
+      let ctx = CGContext(
+        data: nil, width: 140, height: 100, bitsPerComponent: 8, bytesPerRow: 560,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+      ctx.translateBy(x: 0, y: 100)
+      ctx.scaleBy(x: 1, y: -1)
+      UIGraphicsPushContext(ctx)
+      if selectable {
+        let layout = reader.textLayoutManager!
+        layout.ensureLayout(for: layout.documentRange)
+        reader.draw(reader.bounds)
+      } else {
+        sample.drawText(in: sample.bounds)
+      }
+      UIGraphicsPopContext()
+      let bytes = ctx.data!.assumingMemoryBound(to: UInt8.self)
+      var ink = IndexSet()
+      var rows = IndexSet()
+      var columns = IndexSet()
+      for i in 0..<14000 where bytes[4 * i + 3] > 100 {
+        if bytes[4 * i + (night ? 2 : 1)] > 90 {
+          rows.insert(i / 140)
+          columns.insert(i % 140)
+        } else {
+          ink.insert(i / 140)
+        }
+      }
+      return (ink.rangeView.filter { $0.count > 10 }, rows.rangeView.map(\.lowerBound), columns)
+    }
+
     var zero: Int?
     for words in ["H H H", "H H H H H H H H", "inner", "reader", "שלום"] {
       for distance: Float in [0, 4, 3, -3] {
@@ -245,30 +280,8 @@ class SelectableParagraph: UITextView {}
             [.font: sample.font!, .foregroundColor: UIColor.black], range: NSRange(0..<2))
           sample.attributedText = part
         }
-        let ctx = CGContext(
-          data: nil, width: 140, height: 100, bitsPerComponent: 8, bytesPerRow: 560,
-          space: CGColorSpaceCreateDeviceRGB(),
-          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        ctx.translateBy(x: 0, y: 100)
-        ctx.scaleBy(x: 1, y: -1)
-        UIGraphicsPushContext(ctx)
-        if words == "reader" {
-          reader.attributedText = sample.attributedText
-          let layout = reader.textLayoutManager!
-          layout.ensureLayout(for: layout.documentRange)
-          reader.draw(reader.bounds)
-        } else {
-          sample.drawText(in: sample.bounds)
-        }
-        UIGraphicsPopContext()
-        let bytes = ctx.data!.assumingMemoryBound(to: UInt8.self)
-        var ink = IndexSet()
-        var green = IndexSet()
-        for i in 0..<14000 where bytes[4 * i + 3] > 100 {
-          if bytes[4 * i + 1] > 90 { green.insert(i / 140) } else { ink.insert(i / 140) }
-        }
-        let letters = ink.rangeView.filter { $0.count > 10 }
-        let tops = green.rangeView.map(\.lowerBound)
+        if words == "reader" { reader.attributedText = sample.attributedText }
+        let (letters, tops, _) = offsetPixels(selectable: words == "reader")
         if words == "reader" {
           if distance == 0 { zero = tops.first }
           precondition(tops == [zero! + Int(distance)], "reader \(distance) at \(tops)")
@@ -276,13 +289,96 @@ class SelectableParagraph: UITextView {}
         }
         precondition(
           letters.count == (words.count > 5 ? 2 : 1) && tops.count == letters.count,
-          "\(words) at \(distance), letters \(ink.rangeView), underline \(tops)")
+          "\(words) at \(distance), letters \(letters), underline \(tops)")
         for (row, top) in zip(letters, tops) {
           precondition(
             abs(top - row.upperBound - Int(distance)) <= 1,
             "offset \(distance) baseline \(row.upperBound) top \(top)")
         }
       }
+    }
+    scene.offsets[8] = 4
+    for words in ["שלום עולם", "H שלום H"] {
+      host.applyTypography(sample, 8, text: words)
+      let columns = offsetPixels().columns
+      let width = (words as NSString).size(withAttributes: [.font: sample.font!]).width
+      precondition(
+        columns.first == 0 && abs(CGFloat(columns.count) - width) <= 2, "RTL span \(columns)")
+    }
+    host.applyTypography(sample, 8, text: "H p H")
+    let spans = Array(offsetPixels().columns.rangeView)
+    precondition(
+      spans.count == 2 && spans[1].lowerBound - spans[0].upperBound >= 5, "descender \(spans)")
+
+    scene.styles[8] = ExactSceneTextStyle(
+      size: 20, line_height: 32, line_height_set: 1, decoration: 1)
+    sample.font = UIFont(name: "ArialMT", size: 20)!
+    host.applyTypography(sample, 8, text: "H H H")
+    let fixed = offsetPixels()
+    precondition(
+      fixed.tops.count == 1 && abs(fixed.tops[0] - fixed.letters[0].upperBound - 4) <= 1,
+      "fixed line height \(fixed)")
+
+    scene.lines[2] = (adaptive, red)
+    scene.offsets[2] = 4
+    host.applyTypography(sample, 2, text: "H H H")
+    let markdownPixels = offsetPixels()
+    precondition(
+      markdownPixels.tops.count == 1
+        && abs(markdownPixels.tops[0] - markdownPixels.letters[0].upperBound - 4) <= 1,
+      "Markdown \(markdownPixels)")
+    var base = textDecoration(3)
+    markLineInk(&base, host, 2)
+    let selected = selectableMarkdown(host, 2, "H H H", base)!
+    let attrs = selected.attributes(at: 0, effectiveRange: nil)
+    precondition(
+      attrs[.underlineStyle] == nil && attrs[.strikethroughStyle] != nil, "duplicate underline")
+    reader.attributedText = selected
+    precondition(offsetPixels(selectable: true).tops.count == 1)
+    scene.offsets[2] = nil
+
+    scene.insets[8] = ExactSceneFieldInsets(top: 0, right: 30, bottom: 0, left: 20)
+    sample.font = UIFont(name: "ArialMT", size: 30)!
+    for white: UInt32 in [0, 3, 2] {
+      scene.styles[8] = ExactSceneTextStyle(size: 30, spacing: 1, decoration: 1, whitespace: white)
+      host.applyTypography(sample, 8, text: white == 3 ? "H-H H H" : "H H H H")
+      let tracked = offsetPixels()
+      precondition(tracked.tops.count == (white == 2 ? 1 : 2), "projected breaks \(tracked)")
+      precondition(tracked.columns.first == 20 && tracked.columns.last! < 110, "insets \(tracked)")
+    }
+    if #available(iOS 17, *) {
+      for view in [sample as UIView, reader] {
+        view.traitOverrides.userInterfaceStyle = .dark
+        view.updateTraitsIfNeeded()
+      }
+      light.performAsCurrent {
+        precondition(!offsetPixels(night: true).columns.isEmpty, "dark label")
+        precondition(!offsetPixels(selectable: true, night: true).columns.isEmpty, "dark reader")
+      }
+    }
+    let sale = TypographyLabel(frame: CGRect(x: 0, y: 0, width: 100, height: 20))
+    sale.font = .systemFont(ofSize: 17)
+    sale.textColor = .black
+    scene.lines[9] = (adaptive, red)
+    scene.nodesMap[9] = ExactSceneNode(node: 9)
+    scene.styles[9] = ExactSceneTextStyle(size: 17, decoration: 1)
+    for offset: Float in [4, 0] {
+      scene.offsets[9] = offset
+      host.applyTypography(sale, 9, text: "Sale")
+      sale.setNeedsLayout()
+      sale.layoutIfNeeded()
+      let ctx = CGContext(
+        data: nil, width: 300, height: 90, bitsPerComponent: 8, bytesPerRow: 1200,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+      ctx.translateBy(x: 0, y: 90)
+      ctx.scaleBy(x: 3, y: -3)
+      sale.layer.render(in: ctx)
+      let bytes = ctx.data!.assumingMemoryBound(to: UInt8.self)
+      let outside = (18000..<27000).filter { bytes[$0 * 4 + 1] > 150 }.count
+      precondition(
+        offset == 4 ? outside > 50 : outside == 0,
+        "caption offset \(offset) painted \(outside) pixels below the label")
     }
     typealias Expected = (
       under: UIColor?, darkUnder: UIColor?, strike: UIColor?, darkStrike: UIColor?

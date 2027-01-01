@@ -250,7 +250,7 @@ class PlainTypographyLabel: UILabel {
       if let stroke = strokeLabel(shown, self) {
         normalLines(self, stroke, rect.width)?.draw(rect.origin)
       }
-      if drawOffsetLabel(shown, rect) { return }
+      if drawOffsetLabel(self, rect) { return }
       return lines.draw(rect.origin)
     }
     let offset = fitParagraph(shown, &rect)
@@ -262,7 +262,7 @@ class PlainTypographyLabel: UILabel {
     }
     defer { context?.restoreGState() }
     strokeLabel(shown, self)?.drawText(in: rect)
-    if drawOffsetLabel(shown, rect) { return }
+    if drawOffsetLabel(self, rect) { return }
     if let projected {
       projected.drawText(in: rect)
     } else {

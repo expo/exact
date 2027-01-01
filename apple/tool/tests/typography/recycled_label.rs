@@ -1226,6 +1226,7 @@ fn a_cached_label_tracks_its_line_colour() {
             root.join("swift/TextStyle.swift"),
             root.join("swift/Typography.swift"),
             root.join("fonts/MarkdownText.swift"),
+            root.join("fonts/LineHeight.swift"),
             root.join("fonts/UnderlinePosition.swift"),
             root.join("fonts/UnderlineReader.swift"),
             root.join("fonts/TextLineInk.swift"),

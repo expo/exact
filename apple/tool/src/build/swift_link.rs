@@ -303,7 +303,9 @@ pub(super) fn text_companions(
             "fonts/ShownWords",
         );
         sources.swift(
-            reloadable || needs_ink_edges(plan, &mounts),
+            reloadable
+                || needs_ink_edges(plan, &mounts)
+                || super::text_language::underline_offset(plan),
             "fonts/LineHeight",
         );
         let numerals = reloadable || selection::numerals(plan);

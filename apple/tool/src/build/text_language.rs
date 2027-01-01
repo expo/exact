@@ -1,10 +1,9 @@
 //! The functions through which the Swift code of both hosts reads the language and line colours of a text.
 
-pub const AUTO_UNDERLINE: &str = r#"struct DecorationMetrics: Hashable {
-  var width: Float = 0
-  @inline(__always) func read(_: ExactTextLineInk) {}
-  @inline(__always) func mark(_: inout [NSAttributedString.Key: Any]) {}
-}
+pub const AUTO_UNDERLINE: &str = r#"typealias DecorationMetrics = Float
+@inline(__always) func strokeWidth(_ width: Float) -> Float { width }
+@inline(__always) func readOffset(_: inout Float, _: ExactTextLineInk) {}
+@inline(__always) func markOffset(_: Float, _: inout [NSAttributedString.Key: Any]) {}
 "#;
 
 pub fn underline_offset(plan: &exact_plan::Plan) -> bool {

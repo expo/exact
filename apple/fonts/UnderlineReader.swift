@@ -2,17 +2,17 @@
   import UIKit
   extension SelectableParagraph {
     override func draw(_ rect: CGRect) {
-      super.draw(rect)
+      defer { super.draw(rect) }
       guard let layout = textLayoutManager, let ctx = UIGraphicsGetCurrentContext() else { return }
       let origin = CGPoint(x: textContainerInset.left, y: textContainerInset.top)
-      underlineReader(layout, ctx, origin, rect)
+      traitCollection.performAsCurrent { underlineReader(layout, ctx, origin, rect) }
     }
   }
 #else
   import AppKit
   extension MacParagraph {
     override func draw(_ rect: CGRect) {
-      super.draw(rect)
+      defer { super.draw(rect) }
       guard let ctx = NSGraphicsContext.current?.cgContext else { return }
       if let layout = textLayoutManager {
         underlineReader(layout, ctx, textContainerOrigin, rect)

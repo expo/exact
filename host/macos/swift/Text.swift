@@ -1098,7 +1098,6 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
       for i in 0..<limit {
         let (line, baseline) = (lines[i], bitmapHeight - origins[i].y)
         if i == limit - 1 && truncates {
-          drawTailUnderline(line, origins[i].x, baseline, rect, ctx)
           let start = CTLineGetStringRange(line).location
           let end =
             label.cutsMiddle
@@ -1166,7 +1165,9 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     ]
     if label.runs.joined != nil {
       let tail = shortenedLine(text, from: start, to: end, label)
-      tail.text.draw(with: lineRect(tail.ascent, tail.descent, tail.leading), options: options)
+      let rect = lineRect(tail.ascent, tail.descent, tail.leading)
+      if drawOffsetTail(tail.text, baseline, rect, context) { return }
+      tail.text.draw(with: rect, options: options)
       return
     }
     let paragraph = NSMutableParagraphStyle()
@@ -1179,9 +1180,13 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     let font = label.font
     var attrs = text.attributes(at: start, effectiveRange: nil)
     (attrs[.paragraphStyle], attrs[.foregroundColor]) = (paragraph, NSColor(cgColor: ink))
-    ((text.string as NSString).substring(with: range) as NSString).draw(
-      with: lineRect(font.ascender, -font.descender, font.leading), options: options,
-      attributes: attrs)
+    let words = (text.string as NSString).substring(with: range)
+    let rect = lineRect(font.ascender, -font.descender, font.leading)
+    if drawOffsetTail(NSAttributedString(string: words, attributes: attrs), baseline, rect, context)
+    {
+      return
+    }
+    (words as NSString).draw(with: rect, options: options, attributes: attrs)
   }
 
   override func isAccessibilityElement() -> Bool {
@@ -1289,9 +1294,9 @@ class SceneDrawingView: SceneIdentifiedView {
   }
 }
 
-@inline(__always) private func drawTailUnderline<T>(
-  _: T, _: CGFloat, _: CGFloat, _: CGRect, _: CGContext
-) {}
+@inline(__always) private func drawOffsetTail<T>(
+  _: @autoclosure () -> T, _: CGFloat, _: CGRect, _: CGContext
+) -> Bool { false }
 @inline(__always) private func drawUnderlines<T>(_: T, _: CGContext) {}
 @inline(__always) private func strokeTarget<T>(_: T, _: CGFloat) -> CALayer? { nil }
 @inline(__always) private func strokeRadius<T>(_: T) -> CGFloat { 0 }

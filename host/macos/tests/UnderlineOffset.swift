@@ -15,7 +15,7 @@
     withUnsafePointer(to: ExactTextLineInk(lines: 7, underline_offset: distance)) { row in
       scene.raw = row
       defer { scene.raw = nil }
-      for words in ["H H H", "H p H", "H H H H H H H H H", "שלום עולם", "inner"] {
+      for words in ["H H H", "H p H", "H H H H H H H H H", "שלום עולם", "H שלום H", "inner"] {
         scene.runs = words == "inner" ? [("H H ", font), ("H", font)] : []
         var fonts = MacUpdateFonts()
         let runs = MacInlineRuns(host, scene, 0, "", &fonts)
@@ -47,12 +47,19 @@
         let data = pixels(label, scale: 2, space: CGColorSpace(name: CGColorSpace.sRGB)!)
         for point in origins {
           let baseline = Int((2 * point.y).rounded())
-          if words == "H p H", distance == 4 {
+          if distance == 4 && (words == "H p H" || words.contains("שלום")) {
             let green = (0..<width).filter { x in
               let i = 4 * (width * (baseline + 9) + x)
               return Int(data[i + 1]) > 80 + Int(max(data[i], data[i + 2]))
             }
-            precondition(green.last! - green.first! - green.count > 5, "gap around the descender")
+            if words == "H p H" {
+              precondition(green.last! - green.first! - green.count > 5, "gap around the descender")
+            } else {
+              let width = (words as NSString).size(withAttributes: [.font: font]).width
+              precondition(
+                abs(CGFloat(green.first!) - 2 * point.x) <= 2
+                  && abs(CGFloat(green.count) - 2 * width) <= 2, "RTL span")
+            }
           }
           let rows = ((baseline - 16)...(baseline + 18)).filter { y in
             (0..<width).contains { x in
@@ -67,4 +74,46 @@
       }
     }
   }
+  withUnsafePointer(to: ExactTextLineInk(lines: 5, underline_offset: 4)) { row in
+    scene.raw = row
+    defer { scene.raw = nil }
+    let width = 2 * Int(label.bounds.width)
+    for middle in [false, true] {
+      label.configure(
+        text: "H pppppppppppp HH", font: font, lightInk: 255, darkInk: 255, hasInk: true,
+        alignment: .natural, decoration: 3, spacing: 0, lineHeight: 48, clamp: 1,
+        ellipsis: true, keepsEnd: middle, whitespace: 0, lineInk: TextLineInk(scene, 1))
+      label.updateLayer()
+      let data = pixels(label, scale: 2, space: CGColorSpace(name: CGColorSpace.sRGB)!)
+      var letters = IndexSet()
+      var green = IndexSet()
+      for i in 0..<(data.count / 4) where data[4 * i + 3] > 100 {
+        if data[4 * i + 1] > 100 { green.insert(i % width) } else { letters.insert(i % width) }
+      }
+      precondition(abs(green.last! - letters.last!) <= 5, "underline ends with the visible line")
+      // Each visible p cuts one gap. The middle ellipsis preserves the last two capitals.
+      precondition(green.rangeView.count == (middle ? 3 : 6), "gaps in the shortened line")
+    }
+  }
+  var attrs: [NSAttributedString.Key: Any] = [
+    .font: font, .foregroundColor: NSColor.black, .underlineColor: NSColor.green,
+    .underlineStyle: 1,
+  ]
+  var metrics = DecorationMetrics()
+  readOffset(&metrics, ExactTextLineInk(lines: 5, underline_offset: -12))
+  markOffset(metrics, &attrs)
+  reader.textStorage!.setAttributedString(
+    NSAttributedString(string: "H \u{1F534} H", attributes: attrs))
+  if let layout = reader.textLayoutManager { layout.ensureLayout(for: layout.documentRange) }
+  let data = pixels(reader, scale: 2, space: CGColorSpace(name: CGColorSpace.sRGB)!, direct: true)
+  var green = IndexSet()
+  var red = IndexSet()
+  let width = 2 * Int(label.bounds.width)
+  for i in 0..<(data.count / 4) where data[4 * i + 3] > 100 {
+    if data[4 * i + 1] > 150 && data[4 * i + 2] < 90 { green.insert(i % width) }
+    if data[4 * i + 2] > 150 && data[4 * i + 1] < 90 { red.insert(i % width) }
+  }
+  precondition(
+    !green.isEmpty && !red.isEmpty && green.intersection(red).count < 10,
+    "reader ink stays in front of the line")
 }
