@@ -2008,7 +2008,7 @@ test "A keyed jump keeps the left edge clear":
 
 For a fixed distance, replace the percentage padding with `scroll-padding-left=20`. **Jump** then leaves 25 points clear, including in `exact test`. For the same space above a row in a vertical list, use `block="start"`, `scroll-padding-top=20` on the list and `scroll-margin-top=5` on the row. You can also use a percentage like `scroll-padding-top="10%"` to reserve a tenth of the visible height.
 
-In a vertical list, the same offset counts down from the top of the row’s space. On the web, use `display="block" max-height="none"` to scroll the page. Use `height=300` instead to scroll inside the list on any host. In either case, **Restore** moves 7 points into row 40. With a 6-point top margin, the first point of the row is above the visible area.
+In a vertical list, the same offset counts down from the top of the row’s space. On the web, use `display="block" max-height="none"` to scroll the page. Use `height=300` instead to scroll inside the list on any host. In either case, **Restore** moves 7 points into row 40. With a 6-point top margin, the first point of the row is above the visible area. If the saved position is past the end of the scroll range, the list stops at the end.
 
 ```contract
 component App:

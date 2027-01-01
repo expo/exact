@@ -546,6 +546,30 @@ for (const height of [0, 300]) {
         }
       }
       if (!height) {
+        for (const nested of [true, false]) {
+          await page.reload();
+          await page.evaluate(nested => {
+            if (nested) {
+              // Visible overflow adds to scrollHeight but only the enclosing box can move the row.
+              const style = document.head.appendChild(document.createElement('style'));
+              style.textContent = `
+                button { height: 24px }
+                #rows { height: 300px !important; overflow: visible !important }
+                :has(> #rows) { display: block !important; height: 300px; overflow: auto; border: 5px solid; margin-top: 80px }`;
+            } else {
+              document.documentElement.style.overflow = 'clip visible';
+              document.body.style.cssText = 'height:300px;overflow:auto';
+            }
+          }, nested);
+          await page.getByRole('button', {name: 'Within'}).evaluate(button => button.click());
+          await page.waitForFunction(() => document.querySelector('[data-testid=result]').textContent);
+          expect(await page.getByTestId('row-40').evaluate((row, nested) => {
+            const port = nested ? document.querySelector('#rows').parentElement : document.body;
+            return row.getBoundingClientRect().top - port.getBoundingClientRect().top - port.clientTop;
+          }, nested)).toBe(-1);
+          expect(await page.getByTestId('result').textContent()).toBe('arrived');
+        }
+        await page.reload();
         await page.getByRole('button', {name: 'Glide'}).evaluate(button => {
           button.click();
           document.querySelector('[data-testid=row-60]').remove();
