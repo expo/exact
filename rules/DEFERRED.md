@@ -272,7 +272,8 @@ than the beta still needs that reason answered.
   actor in standalone iOS development apps and standalone macOS apps. The owner
   waiver of 2026-12-23 lets 1 to 32 sources share that actor, and
   `exact test` runs it. Under the same waiver the owner released retained
-  sources with grant-scoped HTTP in standalone Android APKs built from source.
+  sources with grant-scoped HTTP and awaited module calls in standalone
+  Android APKs built from source.
   In macOS account apps and iOS account development builds, the owner
   released per-window actors with shared in-memory state, grant-scoped requests with `exact:http`
   and incremental reads with `exact:fetch`, timers,
@@ -422,8 +423,8 @@ than the beta still needs that reason answered.
   `MouseEvent`, and `MouseEvent.pointerType`, on the web, macOS, iOS, Android, Linux and Windows.
   On the web and macOS it also covers `target`, `isPrimary`, the contact size, the
   movement and the lock keys of a `PointerEvent`, and a `PointerEvent` after
-  the boolean on `hover`. The owner released `pointerdowncapture` on the web,
-  iOS, macOS and Android under the same waiver. It also covers `PointerEvent.samples` on iOS
+  the boolean on `hover`. The owner released `pointerdowncapture` on all
+  six hosts under the same waiver. It also covers `PointerEvent.samples` on iOS
   and the web, and `target`, the contact size, the movement, the lock keys
   and the `PointerEvent` of `hover` on Linux. Under the same waiver the owner
   released the pointer record and its fields for `hover`, the four touch
@@ -572,6 +573,8 @@ than the beta still needs that reason answered.
   content-addressed publication still govern every file it loads.
 - **Sandboxed web previews** (owner waiver, LLP 1241). Editors may embed separately hosted
   preview documents and receive readiness messages from the current document in each frame.
+  The owner waiver of 2026-12-23 covers the separate framing policy for a gallery's
+  preview origin.
 
 - **Runtime-directed Vulkan creation and borrowed presentation** (owner waiver,
   LLP 1187.003). Each operation is a separate opt-in for the external OpenXR

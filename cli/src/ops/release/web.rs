@@ -27,11 +27,8 @@ pub(super) fn publish_web(
 }
 
 pub(super) fn build_web(request: &Request, profile: DistributionProfile, release: bool) -> Outcome {
-    let mode = match plan_host_target(
-        current_target(),
-        ReleasePlatform::Web,
-        HostEnvironment::default(),
-    ) {
+    let platform = ReleasePlatform::Web;
+    let mode = match plan_host_target(current_target(), platform, HostEnvironment::default()) {
         Ok(mode) => mode,
         Err(e) => return host_unavailable(e),
     };
@@ -90,6 +87,8 @@ pub(super) fn build_web(request: &Request, profile: DistributionProfile, release
         "head_policies",
         "permissions_policy",
         "reader_policies",
+        "web_previews",
+        "preview_policies",
         "reader_worker",
         "reader_wasm",
         "local_workers",

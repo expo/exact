@@ -958,7 +958,7 @@ pub(crate) fn prepare_with_expanded_tier(
                 census.as_deref_mut(),
                 &before,
                 &keep,
-                "nested-dag-pruned",
+                &around.scrolled,
             );
         }
     }
@@ -995,10 +995,14 @@ pub(crate) fn prepare_with_expanded_tier(
     let shares = mostly_repeats(expanded);
     let mut initial = None;
     let mut unfiltered = None;
+    let over = |pass| {
+        file.budget()
+            .is_some_and(|b| b.select(pass, expanded.root.span))
+    };
     let mut pass = 0;
     loop {
         pass += 1;
-        if keep.is_empty() {
+        if keep.is_empty() || over(pass) {
             return None;
         }
         let retain =
@@ -1048,12 +1052,12 @@ pub(crate) fn prepare_with_expanded_tier(
                 );
             crate::components_inputs::bind_nested_inputs(&mut called, &keep, &nested_inputs);
             phase.end(|| ex.counts());
-            (ex, called, errors)
+            file.excess().is_none().then_some((ex, called, errors))
         };
         // A pass reads only the contexts of the calls, which places that share nodes have too.
         let (mut ex, mut called, mut errors) = match reused {
             Some((ex, called)) => (ex, called, Vec::new()),
-            None => select(shares),
+            None => select(shares)?,
         };
         let mut chains = contract_syntax::inline::CallChainInterner::new();
         // An arm that left a body took its scrollers along.
@@ -1364,7 +1368,7 @@ pub(crate) fn prepare_with_expanded_tier(
                     census.as_deref_mut(),
                     &before,
                     &next_keep,
-                    "nested-dag-pruned",
+                    &around.scrolled,
                 );
             }
         }
@@ -1445,7 +1449,7 @@ pub(crate) fn prepare_with_expanded_tier(
         // Lowering gives each place its own nodes.
         if ex.repeats {
             drop((ex, called));
-            (ex, called, errors) = select(false);
+            (ex, called, errors) = select(false)?;
         }
         let same = errors.is_empty()
             && (allow_frames
