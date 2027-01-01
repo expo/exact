@@ -336,9 +336,10 @@ mod tests {
         let start = Instant::now();
         for second in 0..=2 {
             let edit = format!("component Card:\n  view:\n    text \"Save {second}\"\n");
-            fs::write(app.path().join("card.contract"), edit).unwrap();
+            server.wait_ios_after(&mut inputs, |_| {
+                fs::write(app.path().join("card.contract"), edit).unwrap();
+            });
             assert!(server.refresh().passed);
-            server.wait_ios(&mut inputs);
             server.advance_ios_at(start + Duration::from_secs(second));
             let active = server.state.active.lock().unwrap();
             assert_eq!(active.ios_revisions.len(), usize::from(second == 2));
