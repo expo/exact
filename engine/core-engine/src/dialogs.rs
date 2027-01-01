@@ -373,7 +373,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 (Show, Some(i)) if command.popover.is_some_and(|p| p.source_rect.is_some()) => {
                     open[i].1 = source
                 }
-                (Show, Some(i)) if open[i].1.is_none() || open[i].1 == source => return false,
+                // A presented panel has no source here. Android keeps it in the presenter.
+                (Show, Some(i))
+                    if open[i].1 == source
+                        || (open[i].1.is_none()
+                            && !cfg!(all(exact_android_canvas, exact_popover_anchor))) =>
+                {
+                    return false
+                }
                 (Show, Some(i)) => open[i].1 = source,
                 (_, None) => {
                     open.push((id, source, Some(command.action == DialogAction::ShowModal)))
