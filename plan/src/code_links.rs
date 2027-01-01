@@ -323,6 +323,9 @@ pub const GRID_ROWS: &str = "// grid row templates\n";
 /// Fixed products only need the `order` cascade when a box declares one.
 pub const ITEM_ORDER: &str = "// flex and grid item order\n";
 
+/// An inline flex container participates in its parent's line.
+pub const INLINE_FLEX: &str = "// inline flex boxes\n";
+
 /// Fixed products only need `safe` and `unsafe` alignment when a style can have it.
 pub const SAFE_ALIGNMENT: &str = "// safe alignment\n";
 

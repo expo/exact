@@ -15,6 +15,7 @@ const GROUPED: u8 = 3;
 
 pub(super) struct ElementStep<'n> {
     pub(super) id: NodesId,
+    pub(super) first_child: usize,
     pub(super) radio_group: bool,
     /// The rows that its children take where they have none: a group's control size, or how the
     /// caption of a button that Exact draws fits.
@@ -1288,8 +1289,10 @@ impl Lowerer<'_> {
         } else {
             None
         };
+        let container = self.text_container(tag, run, expanded, &mut bindings, &mut origins);
+        let items = container.as_ref().is_some_and(|c| c.items);
         let id = self.b.node(
-            t.node_type as u8,
+            container.as_ref().map_or(t.node_type, |c| c.kind) as u8,
             parent,
             arm,
             order,
@@ -1364,9 +1367,21 @@ impl Lowerer<'_> {
                 sites.required_segments.push((id.0, at));
             }
             sites.nodes.push(site);
+        }
+        let child = container
+            .and_then(|c| c.words)
+            .map(|w| self.word_node(id, arm, w, attrs, *span, *instance));
+        if let Some(sites) = &mut self.sites {
             for (row, choice) in row_choices {
+                let owner = child
+                    .filter(|_| {
+                        !bindings
+                            .iter()
+                            .any(|b| b.kind == BindingKind::Style && b.id == row)
+                    })
+                    .unwrap_or(id);
                 sites.pending.push(crate::selection::Pending {
-                    key: ((id.0 as u64) << 32) | row as u64,
+                    key: (u64::from(owner.0) << 32) | row as u64,
                     choice,
                     scope: scope.clone(),
                     locals,
@@ -1411,12 +1426,13 @@ impl Lowerer<'_> {
         let radio_group = self.radio_picker(expanded, &children, control_size.as_deref());
         carried.extend(control_size.map(|size| *size));
         Ok(ElementStep {
-            id,
+            id: if items { id } else { child.unwrap_or(id) },
+            first_child: usize::from(items && child.is_some()),
             radio_group,
             carried,
             group,
             children,
-            tag,
+            tag: if items { "view" } else { tag },
             enters: tag == "svg",
             positioned: parent_tag.is_none()
                 || expanded

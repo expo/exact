@@ -83,3 +83,156 @@ pub(super) fn check(
     }
     Ok(())
 }
+
+pub(super) struct Container {
+    pub kind: NodeType,
+    pub items: bool,
+    pub words: Option<Words>,
+}
+
+pub(super) struct Words {
+    rows: Vec<BindingsRow>,
+    origins: Vec<Origin>,
+}
+
+impl Lowerer<'_> {
+    /// CSS Flexbox §4 and Grid §6 give the words an anonymous item. A scrolling
+    /// paragraph keeps its runs together inside the scrollport.
+    pub(super) fn text_container(
+        &mut self,
+        tag: &str,
+        run: bool,
+        attrs: &[Attr],
+        bindings: &mut Vec<BindingsRow>,
+        origins: &mut Option<Vec<Origin>>,
+    ) -> Option<Container> {
+        if !self.cx.native_scene
+            || self.cx.web_target
+            || run
+            || !matches!(tag, "text" | "p" | "strong" | "em")
+        {
+            return None;
+        }
+        let items = attrs
+            .iter()
+            .rfind(|a| a.name == "display")
+            .is_some_and(|a| {
+                roles::results(values::style_input(&a.value)).any(|e| {
+                    ["flex", "inline-flex", "grid"]
+                        .iter()
+                        .any(|word| scroll_bounds::is_keyword(e, word))
+                })
+            });
+        let kind = if crate::overflow::declared_scroll(attrs, false) {
+            NodeType::ScrollView
+        } else if items {
+            NodeType::View
+        } else {
+            return None;
+        };
+        let words = self.take_words(bindings, origins, items);
+        Some(Container { kind, items, words })
+    }
+    /// Leave the identity, handlers and role on the authored box. The item
+    /// inherits its font and colour and owns the rows that draw a paragraph.
+    fn take_words(
+        &mut self,
+        bindings: &mut Vec<BindingsRow>,
+        origins: &mut Option<Vec<Origin>>,
+        items: bool,
+    ) -> Option<Words> {
+        use exact_kernel_style::PropId;
+        let mut words = Words {
+            rows: Vec::new(),
+            origins: Vec::new(),
+        };
+        // Hosts can clip a label at its frame even when its longest line contributes
+        // to scrollable overflow. Flex and grid items already have an automatic minimum.
+        if !items {
+            words.rows.push(style_row(
+                StyleId::MinWidth,
+                self.fixed(true, "min-content"),
+                IMPLIED,
+            ));
+            if origins.is_some() {
+                words.origins.push(Origin::Tag);
+            }
+        }
+        let mut role = false;
+        let mut has_text = false;
+        for i in (0..bindings.len()).rev() {
+            let b = &bindings[i];
+            let on_words = if b.kind == BindingKind::Prop {
+                role |= b.id == PropId::AccessibilityRole as u16;
+                has_text |= b.id == PropId::Text as u16;
+                b.id == PropId::Text as u16 || b.id == PropId::TextReservation as u16
+            } else {
+                matches!(
+                    StyleId::from_bit(b.id.into()),
+                    Some(
+                        StyleId::TextDecorationLine
+                            | StyleId::TextDecorationColor
+                            | StyleId::TextOverflow
+                            | StyleId::LineClamp
+                            | StyleId::UserSelect
+                            | StyleId::TextBoxTrim
+                    )
+                )
+            };
+            if on_words {
+                words.rows.push(bindings.remove(i));
+                if let Some(all) = origins {
+                    words.origins.push(all.remove(i));
+                }
+            }
+        }
+        words.rows.reverse();
+        words.origins.reverse();
+        if !role {
+            bindings.push(prop_row(
+                PropId::AccessibilityRole,
+                self.fixed(false, "text"),
+                IMPLIED,
+            ));
+            if let Some(all) = origins {
+                all.push(Origin::Tag);
+            }
+        }
+        (!items || has_text).then_some(words)
+    }
+
+    pub(super) fn word_node(
+        &mut self,
+        parent: NodesId,
+        arm: Option<ArmsId>,
+        words: Words,
+        attrs: &[Attr],
+        span: Span,
+        instance: u32,
+    ) -> NodesId {
+        let id = self.b.node(
+            NodeType::Text as u8,
+            Some(parent),
+            arm,
+            0,
+            &words.rows,
+            &[],
+            None,
+        );
+        if let Some(sites) = &mut self.sites {
+            sites.record_bindings(id, self.b.plan(), attrs, &words.rows, &words.origins);
+            let mut site = sites::node_site(
+                span,
+                self.components.active_instance.unwrap_or(0) + instance,
+                Some(parent.0),
+                None,
+                &words.rows,
+                &words.origins,
+                Vec::new(),
+            );
+            site.component_def = self.components.active_def;
+            sites.nodes.push(site);
+        }
+        id
+    }
+}

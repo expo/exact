@@ -188,6 +188,7 @@ fn lower_style(node: &StyleNodeRef<'_>, env: &Env, calc: &mut el::CalcTable) -> 
         Display::None => el::Display::None,
         Display::Block => el::Display::Block,
         Display::Flex => el::Display::Flex,
+        Display::InlineFlex => el::Display::InlineFlex,
         Display::Grid => el::Display::Grid,
     };
     let position = match s.position_type {

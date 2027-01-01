@@ -805,12 +805,17 @@ fn a_native_host_names_the_overflow_that_a_state_cannot_choose() {
         let out = run_app(command, &app("visible"));
         assert_eq!(out.exit_code, 0, "{command}: {:?}", out.findings);
         for scrolls in ["auto", "scroll"] {
-            let out = run_app(command, &app(scrolls));
-            let refused = finding(&out, "style-binding.computed").unwrap();
+            let text = format!(
+                "component App:\n  state open = false\n  view:\n    text \"Milk\" height=20 overflow=(open ? \"{scrolls}\" : \"hidden\")\n"
+            );
             let fix = format!(
                 "Take `{scrolls}` out of the choice and put content that scrolls in a `scroll`."
             );
-            assert!(refused.message.contains(&fix), "{command}: {refused:?}");
+            for source in [app(scrolls), text] {
+                let out = run_app(command, &source);
+                let refused = finding(&out, "style-binding.computed").unwrap();
+                assert!(refused.message.contains(&fix), "{command}: {refused:?}");
+            }
         }
         // What scrolls already needs no other scroll around it.
         let scroll =
