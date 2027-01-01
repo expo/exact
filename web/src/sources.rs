@@ -804,6 +804,26 @@ pub(crate) fn wire(
             .iter()
             .any(|r| !r.each.is_empty() && esm::resource(plan, r));
         if app_families {
+            // Every tab starts with a visit. Keep its member rows in order,
+            // but leave app.ts idle while a build route is on top.
+            if plan.facts.app_module.client.is_some() {
+                let built: Vec<_> = plan
+                    .routes
+                    .iter()
+                    .filter(|r| r.render == exact_plan::RenderPolicy::Build)
+                    .map(|r| plan.str(r.name))
+                    .collect();
+                if !built.is_empty() {
+                    gates.after(
+                        head,
+                        &format!(
+                            "const staticPage={}.includes(nav.stack.at(-1)?.[1]);",
+                            serde_json::json!(built)
+                        ),
+                    )?;
+                    gates.before("f.gate(item)", "(!f.appMember||!staticPage)&&")?;
+                }
+            }
             if plan
                 .resources
                 .iter()

@@ -12,6 +12,84 @@ use exact_plan::Plan;
 use serde_json::{json, Value};
 use std::path::Path;
 
+/// The source tree retains the component that owns each lifted route resource.
+/// Every branch and slot fill is possible. A provider's requests belong to
+/// its component even when a descendant reads the answers through inject.
+fn check_prerender(file: &File, plan: &Plan, actor: &[String]) -> Result<(), String> {
+    use contract_syntax::{Attr, Expr};
+    use std::collections::{BTreeMap, BTreeSet};
+
+    fn layouts(fields: &[Attr]) -> impl Iterator<Item = &str> {
+        fields
+            .iter()
+            .filter_map(|field| match (&*field.name, &field.value) {
+                ("shell" | "pending" | "empty", Expr::Ident(name, _)) => Some(name.as_str()),
+                _ => None,
+            })
+    }
+
+    let Some(routes) = &file.routes else {
+        return Ok(());
+    };
+    let mut built = plan
+        .routes
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.render == exact_plan::RenderPolicy::Build)
+        .peekable();
+    if built.peek().is_none() {
+        return Ok(());
+    }
+    let components: BTreeMap<_, _> = file
+        .components
+        .iter()
+        .map(|c| (c.name.as_str(), c))
+        .collect();
+    let app: BTreeSet<_> = exact_core_plan::app_source_names(plan).collect();
+    let mut checked = BTreeSet::new();
+    for (index, route) in built {
+        let name = plan.str(route.name);
+        let mut sources = BTreeSet::from([plan.str(route.pages).to_owned()]);
+        let mut pending = vec![file.components[0].name.as_str()];
+        pending.extend(layouts(&routes.fields));
+        let mut row = routes.rows.get(index).filter(|r| r.name == name);
+        if row.is_none() {
+            return Err(format!("Cannot determine whether route `{name}` reaches `{}` during render=build. Use render=client.", actor.join("`, `")));
+        }
+        while let Some(screen) = row {
+            pending.extend(screen.component.as_deref());
+            pending.extend(layouts(&screen.fields));
+            row = screen.parent.map(|i| &routes.rows[i]);
+        }
+        while let Some(next) = pending.pop() {
+            if !checked.insert(next) {
+                continue;
+            }
+            let Some(component) = components.get(next).copied() else {
+                return Err(format!("Cannot determine whether `{next}` on route `{name}` reaches `{}` during render=build. Use render=client.", actor.join("`, `")));
+            };
+            sources.extend(contract_syntax::scope::component_sources(
+                &mut component.clone(),
+            ));
+            pending.extend(
+                Node::walk_once(&component.view).filter_map(|node| match node {
+                    Node::Use { name, .. } => Some(name.as_str()),
+                    _ => None,
+                }),
+            );
+        }
+        if let Some(source) = actor.iter().find(|source| sources.contains(*source)) {
+            return Err(format!("Route `{name}` reaches session source `{source}` during render=build. Use render=client or move the request to a client route."));
+        }
+        // Loading any export can run the shared module initializer or call
+        // an actor export through an alias, callback or imported function.
+        if let Some(source) = sources.iter().find(|s| app.contains(s.as_str())) {
+            return Err(format!("Route `{name}` reaches `{source}` in app.ts during render=build. It may call session source `{}`. Use render=client or move the request to a client route.", actor.join("`, `")));
+        }
+    }
+    Ok(())
+}
+
 /// Read `app.json` beside the app, where there is one, into `plan`.
 pub(crate) fn from_manifest(
     path: &Path,
@@ -59,13 +137,7 @@ pub(crate) fn from_manifest(
         if !file.collections().is_empty() && !collection_actor {
             return Err(error("This target cannot use dataActor beside this collection. On iOS and macOS the collection must belong to an account, and on Linux it must stay on the device. Remove dataActor or the collection.".into()));
         }
-        if plan
-            .routes
-            .iter()
-            .any(|r| r.render == exact_plan::RenderPolicy::Build)
-        {
-            return Err(error("Remove dataActor or use runtime rendering. A session actor cannot run during render=build.".into()));
-        }
+        check_prerender(file, plan, &actor).map_err(error)?;
         for name in actor {
             let runs_closed = |rows: &str, key: &str| {
                 let rows = manifest.json[rows].as_array();

@@ -480,7 +480,7 @@ test('the build refuses what a client on the web cannot do', () => {
   refused('module', 'modules/web/index.mjs takes precedence', trusted, { 'modules/web/index.mjs': 'export const implementation = () => ({})' });
   mkdirSync(join(root, 'module-js/modules/web'), { recursive: true });
   refused('module-js', 'modules/web/index.js takes precedence', trusted, { 'modules/web/index.js': 'export const implementation = () => ({})' });
-  refused('baked', 'A session actor cannot run during render=build', {}, { 'app.contract': CONTRACT.replace('"/detail/:id" Detail', '"/detail/:id" Detail\n  notfound render=build') });
+  refused('baked', 'Route `notfound` reaches session source `add`', {}, { 'app.contract': CONTRACT.replace('"/detail/:id" Detail', '"/detail/:id" Detail\n  notfound render=build') });
   refused('network', 'local network', {}, { 'app.ts': words });
   refused('empty-label', 'empty DNS label', {}, { 'app.ts': words.replace('local-network', 'wss://*..a.example') });
   refused('undeclared', 'WebSocket', { dataActor: undefined }, { 'app.ts': words.replace('net.websocket local-network', 'clock').replace("return ''", "return new WebSocket('wss://a.example').url") });
@@ -1392,5 +1392,48 @@ component App:
     expect(asked.filter(source => source === 'mail').length).toBe(50);
     expect(pages).toBe('');
     await until('the page of the next client', async () => await page.getByTestId('pages').textContent() === 'page');
+  });
+}, 15000);
+
+test('a prerendered landing page leaves the session actor to the feed', async () => {
+  const manifest = { modules: ['app-sources'], dataActor: { scope: 'session-reset', sources: ['loadFeed'] } };
+  const result = build(app('static-landing', manifest, {
+    'app.ts': 'export async function loadFeed(): Promise<string> { return "actor reply" }',
+    'app.contract': `routes nav:
+  tab home "/" render=build Landing
+  tab feed "/feed" render=client Feed
+
+component App():
+  view:
+    main:
+      outlet
+
+component Landing():
+  view:
+    text "Static landing"
+
+component Feed():
+  resource feed = loadFeed() as shape string
+  view:
+    text feed
+`,
+  }), '--json');
+  expect(result.ok, result.text).toBe(true);
+  writeFileSync(result.site + '.json', result.text);
+  await withPublicationHost(result.site, async url => {
+    const page = await browser.newPage();
+    const requests = [];
+    page.on('request', request => requests.push(request.url()));
+    try {
+      const home = await page.goto(url, { waitUntil: 'networkidle' });
+      expect(await home.text()).toContain('Static landing');
+      const actorRequests = () => requests.filter(path => path.startsWith(url + 'exact-app-modules/'));
+      expect(actorRequests()).toEqual([]);
+      await page.goto(url + 'feed');
+      await page.getByText('actor reply').waitFor({ timeout: 5000 });
+      expect(actorRequests().length).toBeGreaterThan(0);
+    } finally {
+      await page.close();
+    }
   });
 }, 15000);

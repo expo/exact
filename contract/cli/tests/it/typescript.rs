@@ -458,3 +458,80 @@ fn field_defaults_type_nullable_tool_inputs() {
         "readonly [infer T, 'null'] } ? SchemaInput<Omit<S, 'type'> & { type: T }, D> | null"
     ));
 }
+
+#[test]
+fn prerender_checks_the_actor_sources_of_each_route() {
+    let app = Folder::new();
+    app.write("app.json", r#"{"app":{"id":"dev.exact.feed","name":"Feed"},"modules":["app-sources"],"dataActor":{"scope":"session-reset","sources":["loadFeed"]}}"#);
+    let feed = "export async function loadFeed() { return 'ok' }";
+    app.write("app.ts", feed);
+    let source = r#"routes nav:
+  tab home "/" render=build Landing
+  tab feed "/feed" render=client Feed
+
+component App():
+  view:
+    main:
+      outlet
+
+component Landing():
+  view:
+    text "Landing"
+
+component Feed():
+  view:
+    Items()
+
+component Items():
+  resource items = loadFeed() as shape string
+  view:
+    text items
+"#;
+    let compile = |text: &str| {
+        app.write("app.contract", text);
+        contract::compile_path(&app.join("app.contract"))
+    };
+    compile(source).unwrap();
+    let refuse = |text: String, route: &str| {
+        let error = compile(&text)
+            .err()
+            .expect("actor reached during prerender");
+        assert_eq!(error.id, "app-manifest", "{error:?}");
+        for word in [route, "loadFeed", "render=client"] {
+            assert!(error.message.contains(word), "{error:?}");
+        }
+    };
+    refuse(
+        source.replace(
+            "  tab home \"/\" render=build Landing\n  tab feed \"/feed\" render=client Feed",
+            "  tab feed \"/\" render=client Feed\n    home \"/home\" render=build Landing",
+        ),
+        "home",
+    );
+    refuse(source.replace("render=client", "render=build"), "feed");
+    refuse(source.replace("text \"Landing\"", "Items()"), "home");
+    app.write(
+        "app.ts",
+        &format!("{feed}\nexport async function indirect() {{ return loadFeed() }}"),
+    );
+    refuse(
+        source
+            .replace(
+                "component Landing():",
+                "component Landing():\n  resource label = indirect() as shape string",
+            )
+            .replace("text \"Landing\"", "text label"),
+        "home",
+    );
+    let provided = source
+        .replace(
+            "component App():",
+            "component App():\n  resource label = indirect() as shape string else loadFeed()\n  provide:\n    title = label",
+        )
+        .replace("component Landing():", "component Landing():\n  inject:\n    title: string")
+        .replace("text \"Landing\"", "text title");
+    refuse(provided, "Route `home` reaches session source `loadFeed`");
+    app.write("app.ts", feed);
+    let shell = source.replace("routes nav:", "routes nav shell=Frame:");
+    refuse(format!("{shell}\ncomponent Frame():\n  slot\n  view:\n    column:\n      Items()\n      children\n"), "home");
+}

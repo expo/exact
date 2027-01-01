@@ -710,6 +710,9 @@ impl Modules {
         runtime = select_template(&runtime, "reads", reads);
         runtime = select_template(&runtime, "pastes", pastes_pictures(plan));
         runtime = select_template(&runtime, "named", account_named);
+        // A static route can share the module host with a client route.
+        // The actor loads on its first call, even when the host primes other modules.
+        runtime = select_template(&runtime, "actor", !manifest["dataActor"].is_null());
         runtime = select_template(&runtime, "login", account);
         runtime = select_template(&runtime, "waits", !waits.is_empty())
             .replace("extension === \"location\"", &waits.join(" || "));
