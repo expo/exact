@@ -467,7 +467,8 @@ let package = Package(
     fs::write(app_dir.join("app.ts"), APP_TS).unwrap();
     fs::write(app_dir.join("app.swift"), APP_SWIFT).unwrap();
 
-    let ts_tools_dir = dir.path().join("ts-tools");
+    let cache = dir.path().join("cache");
+    let ts_tools_dir = cache.join("exact/ts-tools");
     fs::create_dir_all(ts_tools_dir.join("bin")).unwrap();
     let cached_ts_tools =
         PathBuf::from(std::env::var_os("HOME").expect("HOME")).join(".cache/exact/ts-tools");
@@ -504,7 +505,7 @@ let package = Package(
         ])
         .arg(&out_apk)
         .env("EXACT_APP_CODE_WORK", &work_dir)
-        .env("EXACT_TS_TOOLS_DIR", &ts_tools_dir);
+        .env("XDG_CACHE_HOME", &cache);
     if let Some(p) = extra_gradle.as_deref() {
         let cur = std::env::var("PATH").unwrap_or_default();
         build_cmd.env("PATH", format!("{}:{cur}", p.display()));
