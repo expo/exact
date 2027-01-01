@@ -340,7 +340,8 @@ pub fn build_shared(
 
     if mingw {
         if langs.contains(&Language::Rust) {
-            link_flags.push("-lntdll".into());
+            // Resolve WaitOnAddress and its wakes through the Windows synchronization API set.
+            link_flags.extend(["-lsynchronization".into(), "-lntdll".into()]);
         }
         let tools = crate::kotlin_native::find_kotlin_native_tools(env)?;
         let objects: Vec<_> = archives.into_iter().map(|(_, lib)| lib).collect();
