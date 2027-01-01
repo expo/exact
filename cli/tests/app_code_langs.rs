@@ -1269,80 +1269,8 @@ fn score() -> f64 { POINTS.0 }
     }
 }
 
-#[test]
-#[ignore = "compiles streams on the host and on the web"]
-fn compiled_stream_events_follow_the_resource() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = dir.path();
-    let module = app.join("modules/deck");
-    fs::create_dir_all(&module).unwrap();
-    fs::write(
-        app.join("app.json"),
-        r#"{"app":{"id":"dev.exact.events","name":"Events"},"packages":["local/deck"]}"#,
-    )
-    .unwrap();
-    fs::write(
-        module.join("module.contract"),
-        "module:\n  stream ticks: number lossless(4)\n",
-    )
-    .unwrap();
-    let code = r#"use exact_app::{Error, EveryStream};
-#[derive(Default)]
-struct App;
-exact_app::export!(App: ticks);
-impl App {
-    async fn ticks(&self, out: EveryStream<f64>) -> Result<(), Error> {
-        out.send(99.0).await?;
-        std::future::pending().await
-    }
-}
-"#;
-    fs::write(module.join("app.rs"), code).unwrap();
-    fs::write(app.join("app.rs"), code.replace("ticks", "points")).unwrap();
-    fs::write(
-        app.join("app.c"),
-        r#"#include "exact_types.h"
-typedef struct { int unused; } App;
-static void bids(App *app, exact_call *call) {
-    (void)app;
-    exact_stream_open(call, EXACT_STREAM_LATEST, 1u);
-    exact_stream_end(call);
-}
-EXACT_EXPORT(App, bids);
-"#,
-    )
-    .unwrap();
-    fs::write(
-        app.join("app.contract"),
-        r#"use ticks from "local/deck"
-component App:
-  resource first = ticks() as shape number else empty()
-  resource second = points() as shape number else empty()
-  resource third = bids() as shape number else empty()
-  view:
-    text `${first} / ${second} / ${third}` testId="values"
-"#,
-    )
-    .unwrap();
-    fs::write(
-        app.join("app.test.contract"),
-        r#"test "the test supplies the module and both app streams":
-  answer events "first" with [at 1 31, at 2 32]
-  answer events "second" with [at 1 42, at 2 43]
-  answer events "third" with [at 1 53, at 2 54] close at 3
-  clock +1
-  expect text "values" == "31 / 42 / 53"
-  clock +1
-  expect text "values" == "32 / 43 / 54"
-  clock +1
-  expect no failures
-"#,
-    )
-    .unwrap();
-    for args in [&["test"][..], &["test", "web"]] {
-        assert_all_tests_passed(&exact(args, app), &args.join(" "));
-    }
-}
+#[path = "app_code_streams.rs"]
+mod streams;
 
 #[cfg(all(windows, target_env = "msvc"))]
 #[test]

@@ -388,7 +388,7 @@ fn calls<'a>(
 
 /// The package and the exported name of a call that the package's compiled code answers. See
 /// `exact_library_build::qualified_source`.
-fn compiled_call(source: &str) -> Option<(&str, &str)> {
+pub(crate) fn compiled_call(source: &str) -> Option<(&str, &str)> {
     let (package, exported) = source.split_once('.')?;
     package.contains('/').then_some((package, exported))
 }

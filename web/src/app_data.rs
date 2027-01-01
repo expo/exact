@@ -129,6 +129,7 @@ pub(crate) fn specialize(
             app,
             manifest,
             &names,
+            test_hooks,
             development,
             check_only,
             code_cache,
@@ -289,6 +290,7 @@ fn specialize_app_code(
     app: &Path,
     manifest: &serde_json::Value,
     names: &[String],
+    test_hooks: bool,
     development: bool,
     check_only: bool,
     mut code_cache: Option<&mut code::Cache>,
@@ -620,7 +622,7 @@ fn specialize_app_code(
             })?;
             built_mods.push((m, used.clone()));
         }
-        let mut module = code::combine_all_modules(None, built_mods, use_factory)
+        let mut module = code::combine_all_modules(None, built_mods, use_factory, test_hooks)
             .map_err(|why| refuse(diagnostic::INPUT, why, "Check compiled app code modules"))?;
         if !owned_sources.is_empty() {
             module.owned_sources = true;
@@ -757,7 +759,7 @@ fn specialize_app_code(
             })?;
             built_mods.push((m, used.clone()));
         }
-        let module = code::combine_all_modules(None, built_mods, account)
+        let module = code::combine_all_modules(None, built_mods, account, test_hooks)
             .map_err(|why| refuse(diagnostic::INPUT, why, "Check compiled app code modules"))?;
         return Ok(Some(Input::AppCode {
             ts_inputs: esm::Inputs::new(),
@@ -844,9 +846,13 @@ fn specialize_app_code(
         })?;
         built_mods.push((m, used.clone()));
     }
-    let module =
-        code::combine_all_modules(Some((ts_module, ts_sources.clone())), built_mods, account)
-            .map_err(|why| refuse(diagnostic::INPUT, why, "Check app.ts and compiled app code"))?;
+    let module = code::combine_all_modules(
+        Some((ts_module, ts_sources.clone())),
+        built_mods,
+        account,
+        test_hooks,
+    )
+    .map_err(|why| refuse(diagnostic::INPUT, why, "Check app.ts and compiled app code"))?;
     Ok(Some(Input::AppCode {
         ts_inputs,
         ts_sources,

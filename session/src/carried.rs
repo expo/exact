@@ -1163,7 +1163,14 @@ fn script(
         names.insert(key, plan.str(plan.source(m.source).name).to_owned());
     }
     let table = faults.cloned();
-    let streams = crate::scripts::loops::streams(plan);
+    let mut streams = crate::scripts::loops::streams(plan);
+    if let Some(table) = &table {
+        for name in table.lock().loops.keys() {
+            if let Some((package, operation)) = crate::test_faults::compiled_call(name) {
+                streams.insert((package.into(), operation.into()), name.clone());
+            }
+        }
+    }
     let local = (!names.is_empty() || !streams.is_empty()).then(|| {
         Box::new(move |request: exact_js_ibex::LocalRequest| {
             let key = (request.package, request.operation);

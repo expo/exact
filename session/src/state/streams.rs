@@ -75,8 +75,15 @@ impl Table {
         for (name, spec) in map.event_streams()? {
             add(name, Provider::Http(spec.resolve(plan, name)?), false);
         }
+        let streams = if self.event_resources.is_empty() && !map.imports_module_stream() {
+            Default::default()
+        } else {
+            map.compiled_streams()?
+        };
         for name in &self.event_resources {
-            if let Some((_, row)) = app_stream(plan, name) {
+            if let Some((_, row)) =
+                app_stream(plan, name).filter(|(_, row)| streams.contains(plan.str(row.source)))
+            {
                 add(name, Provider::App(Shape::from_plan(plan, row.ty)?), false);
             }
         }
@@ -90,7 +97,7 @@ impl Table {
         }
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
-            self.loops = crate::scripts::loops::fixtures(plan)?;
+            self.loops = crate::scripts::loops::fixtures(plan, &streams)?;
         }
         self.set_hinge(None);
         Ok(())

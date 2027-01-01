@@ -70,6 +70,7 @@ pub struct SourceMap {
     sources: std::sync::Arc<Sources>,
     snapshot_input: Option<std::sync::Arc<(std::path::PathBuf, contract_syntax::File)>>,
     graph_base: std::sync::Arc<crate::sources::GraphBase>,
+    compiled_streams: Vec<String>,
     event_streams: Result<Vec<(String, crate::EventStream)>, String>,
     wrote_notfound: bool,
     language_routes: std::collections::BTreeSet<String>,
@@ -302,6 +303,14 @@ impl SourceMap {
             collection,
             unpruned: None,
             sites: sites.into(),
+            compiled_streams: file
+                .modules
+                .iter()
+                .filter(|m| {
+                    m.compiled_provider && m.live && m.kind == contract_syntax::ModuleKind::Source
+                })
+                .map(|m| m.name.clone())
+                .collect(),
             event_streams: sources.manifest.as_ref().map_or_else(
                 || Ok(Vec::new()),
                 |manifest| manifest.event_streams(file.components.first()),
@@ -355,6 +364,14 @@ impl SourceMap {
     /// their program-wide names. Different files can reuse a local name.
     pub fn module_aliases(&self) -> &[(String, String)] {
         &self.sources.module_aliases
+    }
+
+    /// Compiled streams are opened by a library reply. They have no fetch
+    /// subscription row in the plan. Tests need their names before that reply.
+    pub fn compiled_streams(&self) -> Result<std::collections::BTreeSet<String>, String> {
+        let mut names = exact_library_build::app_streams(self.compiled_app_root())?;
+        names.extend(self.compiled_streams.iter().cloned());
+        Ok(names)
     }
 
     /// Whether TypeScript imports a stream from an app-owned module.

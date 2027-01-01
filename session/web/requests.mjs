@@ -376,12 +376,13 @@ export function holdRequests(){
     }};
   };
   self.__exactSourceCall=(name,args,run,entry)=>{
-    const {calls:held,eventResources}=exactRequests;
-    if(eventResources?.includes(entry?.resource)){
+    const {calls:held,eventResources,eventLoops}=exactRequests;
+    const loop=entry?.imported&&eventLoops?.[name];
+    if(loop||eventResources?.includes(entry?.resource)){
       const cancel=new AbortController();
       return new ReadableStream({
         start(controller){
-          rows.push({method:'call',url:name,body:'',headers:[],record:{ticket:calls++},
+          rows.push({method:'call',url:loop||name,body:'',headers:[],record:{ticket:calls++},
             stream:()=>entry.resource,at:exactClock.now(),signal:cancel.signal,
             open:()=>({
               value:text=>controller.enqueue(JSON.parse(text)),

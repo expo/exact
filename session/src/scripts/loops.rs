@@ -34,10 +34,17 @@ pub(crate) struct Fixture {
 }
 
 /// The fixtures by the source of the stream.
-pub(crate) fn fixtures(plan: &exact_plan::Plan) -> Result<HashMap<String, Fixture>, String> {
+pub(crate) fn fixtures(
+    plan: &exact_plan::Plan,
+    compiled: &std::collections::BTreeSet<String>,
+) -> Result<HashMap<String, Fixture>, String> {
     crate::test_faults::module_streams(plan)
-        .map(|m| {
-            let source = plan.source(m.source);
+        .map(|m| plan.source(m.source))
+        .chain(plan.sources.iter().filter(|s| {
+            let name = plan.str(s.name);
+            name.contains('/') && compiled.contains(name)
+        }))
+        .map(|source| {
             let shape = Shape::from_plan(plan, source.ty)?;
             let events = Arc::default();
             Ok((plan.str(source.name).into(), Fixture { events, shape }))

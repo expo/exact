@@ -49,6 +49,8 @@ mod laser;
 mod random_tests;
 pub mod rust_naming;
 mod services;
+mod streams;
+pub use streams::app_streams;
 mod swift;
 #[cfg(test)]
 mod swift_android_tests;

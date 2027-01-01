@@ -427,9 +427,19 @@ impl Requests {
                 table.observe_fetch(&work);
                 let held = table.before_data;
                 drop(table);
-                if let Some(index) = request.stream.flatten().filter(|_| request.live) {
-                    self.streams
-                        .open(browser, work.capability.ticket, index, held)?;
+                if request.live {
+                    let name = match request.stream.flatten() {
+                        Some(i) => {
+                            let plan = browser.plan().map_err(Problem::Incomplete)?;
+                            plan.resources.get(i).map(|r| plan.str(r.name))
+                        }
+                        None if call => Some(work.url.as_str()),
+                        None => None,
+                    };
+                    if let Some(name) = name.map(str::to_owned) {
+                        self.streams
+                            .open(browser, work.capability.ticket, &name, held)?;
+                    }
                 }
                 continue;
             }
@@ -667,8 +677,12 @@ impl Streams {
         events: &[(u32, StreamEvent)],
     ) -> Result<(), Problem> {
         let plan = browser.plan().map_err(Problem::Incomplete)?;
-        if !browser.streams().iter().any(|stream| stream == name)
-            && crate::state::streams::app_stream(plan, name).is_none()
+        let names = call_names(plan, browser.module_aliases());
+        let source = names.get(name).and_then(|n| n.as_ref().ok()).copied();
+        if !browser
+            .streams()
+            .iter()
+            .any(|stream| stream == name || Some(stream.as_str()) == source)
         {
             let mut resources = plan.resources.iter();
             let source = resources.find(|r| plan.str(r.name) == name);
@@ -695,12 +709,10 @@ impl Streams {
         &mut self,
         browser: &mut dyn Browser,
         ticket: Ticket,
-        index: usize,
+        name: &str,
         held: bool,
     ) -> Result<(), Problem> {
-        let plan = browser.plan().map_err(Problem::Incomplete)?;
-        let name = plan.resources.get(index).map(|row| plan.str(row.name));
-        if let Some(events) = name.and_then(|name| self.rules.get(name)) {
+        if let Some(events) = self.rules.get(name) {
             (self.held).push(json!({"play_stream":{"ticket":ticket,"events":events}}));
         }
         match held {
@@ -993,13 +1005,23 @@ pub(super) fn run(
                 }
                 if let Ok(plan) = browser.plan() {
                     let table = requests.faults.lock();
-                    let resources: Vec<_> = table
-                        .event_resources
-                        .iter()
-                        .filter_map(|name| {
-                            crate::state::streams::app_stream(plan, name).map(|(i, _)| i)
-                        })
-                        .collect();
+                    let mut resources = Vec::new();
+                    let mut loops = BTreeMap::new();
+                    for name in &table.event_resources {
+                        if browser.streams().contains(name) {
+                            if let Some((i, _)) = crate::state::streams::app_stream(plan, name) {
+                                resources.push(i);
+                            }
+                        } else {
+                            let source = table.plan_name(name);
+                            if browser.streams().contains(&source) {
+                                loops.insert(source, name);
+                            }
+                        }
+                    }
+                    if !loops.is_empty() {
+                        settings["eventLoops"] = json!(loops);
+                    }
                     if !resources.is_empty() {
                         settings["eventResources"] = json!(resources);
                     }

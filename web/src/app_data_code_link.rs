@@ -486,6 +486,7 @@ pub(crate) fn combine_all_modules(
     ts: Option<(AppModule, Vec<String>)>,
     compiled: Vec<(AppModule, Vec<String>)>,
     account: bool,
+    test_hooks: bool,
 ) -> Result<AppModule, String> {
     if ts.is_none() && compiled.len() == 1 {
         return Ok(compiled.into_iter().next().unwrap().0);
@@ -558,6 +559,13 @@ pub(crate) fn combine_all_modules(
         .unwrap();
         bindings.push(format!("[{}]:$allWith", quote(WITH)));
         bindings.push(format!("[{}]:$allHost", quote(HOST)));
+        let invoke = if test_hooks {
+            "op.startsWith('@stream ')&&globalThis.__exactSourceCall?\
+             globalThis.__exactSourceCall(name,args,()=>$allWith(signal,()=>run(args),false),{imported:true}):\
+             $allWith(signal,()=>run(args),false)"
+        } else {
+            "$allWith(signal,()=>run(args),false)"
+        };
         // Each app.ts invocation owns its signal, including across await.
         // A compiled stream keeps the same lease until the iterator closes.
         writeln!(
@@ -566,7 +574,7 @@ pub(crate) fn combine_all_modules(
              export function bind(c,signal){{return Object.assign($b((pkg,op,args)=>{{\
                const name=(pkg.includes('/')?pkg:'@exact/'+pkg)+'.'+op.replace(/^@stream /,'');\
                const run=$compiled[name];\
-               return run?$allWith(signal,()=>run(args),false):c(pkg,op,args);\
+               return run?{invoke}:c(pkg,op,args);\
              }}),$compiled);}}",
             bindings.join(",")
         )
