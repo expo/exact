@@ -196,6 +196,17 @@ pub(super) fn activate(
         } else {
             adoption.patch("view()", "publishedView()")?;
         }
+    } else if !cold_patch
+        && !controls.ordinary
+        && (page.cold.reader || page.cold.choice_reader || page.cold.actions())
+        && pending_placement(plan)
+    {
+        // Until the gates run, pending() is false even for a read the document shows
+        // as pending. Adopt the first turn's rows before patching can overwrite an edit.
+        adoption.patch(
+            "adopt(r,view());",
+            "{const commit=commitView;commitView=()=>{commitView=commit;adopt(r,prepared);commit();};}",
+        )?;
     }
     if guards {
         adoption = crate::routes::requests::unless_refused(&adoption, development);
@@ -350,4 +361,21 @@ pub(super) fn activate(
         asks,
         adopt,
     })
+}
+
+fn pending_placement(plan: &Plan) -> bool {
+    if plan.resources.is_empty() {
+        return false;
+    }
+    let mut pending = false;
+    crate::active::view_inputs(
+        plan,
+        crate::active::placement(plan).collect(),
+        true,
+        |op, id| {
+            pending |= op == Opcode::PendingResource
+                && !sources::platform(plan, &plan.resources[id as usize]);
+        },
+    );
+    pending
 }

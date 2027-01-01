@@ -148,6 +148,22 @@ fn publish_request_adoption() {
     let origin = std::env::var("EXACT_REQUEST_ADOPTION_ORIGIN");
     let origin = origin.unwrap_or_else(|_| "https://shop.example".into());
     let long = "long ".repeat(110_000);
+    let submitted = |source: &str| source.replace("input=edit", "input=edit submit=keep");
+    let draft = |source: &str| drafts(source, "").replace("kept = draft", "kept = kept + draft");
+    let pending = replace(
+        &draft(FIXTURE),
+        &[
+            ("  state draft", "  state note = \"\"\n  state draft"),
+            (
+                r#"        SaveButton()
+        button press=again testId="again":
+          text "Refresh""#,
+                r#"        input bind=note aria-label="Note"
+        text note testId="note""#,
+            ),
+            ("if item.name != \"\":", "if !pending(item):"),
+        ],
+    );
     for (name, source) in [
         ("component", FIXTURE.to_owned()),
         ("words", FIXTURE.to_owned()),
@@ -167,11 +183,20 @@ fn publish_request_adoption() {
         ),
         ("root", root_state()),
         ("controls", controls()),
+        ("pending", submitted(&pending)),
+        (
+            "disabled",
+            replace(
+                &pending,
+                &[
+                    ("if !pending(item):", "column:"),
+                    ("press=keep", "press=keep disabled=pending(item)"),
+                ],
+            ),
+        ),
         (
             "shared-edits",
-            drafts(&mutation(FIXTURE), "")
-                .replace("input=edit", "input=edit submit=keep")
-                .replace("kept = draft", "kept = kept + draft")
+            submitted(&draft(&mutation(FIXTURE)))
                 .replace(r#"button press=see testId="see":"#, "column:"),
         ),
         ("stored", drafts(FIXTURE, " persist")),
