@@ -22,7 +22,6 @@ function seek([id,item,block,inline,behavior,,offset],key){
     const asked={block:block??'start',inline:inline??'nearest',behavior:offset?'instant':behavior??'auto'};
     if(state.across){block=asked.inline;behavior=asked.behavior;}
     /*}else{*//*}across*/windowBand(node,state);
-    /*across{*/if(!state.across)/*}else{*//*}across*/state.goal=undefined;
     const {port,rail,offsetAt}=state;
     // An offset counts from the row itself. Any other reveal keeps the scroll padding clear.
     const edges=at=>{
@@ -138,6 +137,7 @@ function seek([id,item,block,inline,behavior,,offset],key){
       /*holds-end{*/if(state.hold)windowReveal(state,top);/*}else{*//*}holds-end*/
       windowBand(node,state);
     }
+    /*across{*/if(!state.across)/*}else{*//*}across*/state.goal=undefined;
     place();
     // Measure the rows that the jump mounts now, so that the next focus command finds the row in its
     // place. Rows shorter than their estimate make room for more, and each pass measures those.

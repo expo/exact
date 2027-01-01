@@ -60,6 +60,30 @@ const checkRow = async (page, id, top) => {
   expect(actual, id).toBe(top);
 };
 
+published('a smooth reveal keeps a distant measured row mounted', 'measured-goal',
+  `component App:
+  action jump:
+    scrollIntoView("rows", 700, block="start", behavior="smooth")
+  view:
+    column width=300:
+      list id="rows" testId="rows" virtualized=true listStyle="none" height=200 scroll-padding-top=20 estimated-item-height=48:
+        for i in range(1000) key=i:
+          view testId=\`row-\${i}\` height=42 margin-top=6 scroll-margin-top=5
+      button "Jump" press=jump
+`, '/', async page => {
+    expect(await page.getByTestId('row-700').count()).toBe(0);
+    const mounted = await page.getByRole('button', {name: 'Jump'}).evaluate(async button => {
+      const list = document.querySelector('[data-testid=rows]');
+      const moved = new Promise(resolve => list.addEventListener('scroll', resolve, {once: true}));
+      button.click();
+      await moved;
+      await new Promise(requestAnimationFrame);
+      return !!list.querySelector('[data-testid=row-700]');
+    });
+    expect(mounted).toBe(true);
+    await checkRow(page, 'row-700', 25);
+  });
+
 published('a remounted list restores a measured row or its surviving neighbor', 'restore-row',
   `use RestoringList, RestoringRow from "exact:lists"
 component App:

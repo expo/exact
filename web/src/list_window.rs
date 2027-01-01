@@ -65,7 +65,7 @@ pub(crate) struct Window {
     patch_items: bool,
     /// A command can scroll smoothly to a row across rows of unknown height.
     glides: bool,
-    /// A command can build an item before the strip scrolls to it.
+    /// A command can build an item before the list scrolls to it.
     goals: bool,
     fragment_children: bool,
     pub edge_margin: bool,

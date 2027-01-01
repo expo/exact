@@ -366,6 +366,7 @@ ${edges.map(edge => `  action ${edge}:
           view width=100 height=100 margin-${near}=${m} margin-${far}=${n} scroll-margin-${near}=${a} scroll-margin-${far}=${b} testId=\`row-\${i}\`
 ${edges.map(edge => `      button "${edge}" press=${edge}`).join('\n')}
 `, '/', async page => {
+      expect(await page.getByTestId('row-700').count()).toBe(0);
       const seen = [], native = [];
       for (const edge of edges) {
         await press(page, edge);

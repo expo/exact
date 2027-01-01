@@ -70,8 +70,10 @@ the scroll margin of the item. On either axis, align the item's border box.
 Ordinary margins affect the distance between items. They add no clearance.
 On native hosts and in the test runner a key names a wrapper, so subtract
 the distance from each wrapper edge to the item from that edge's scroll margin.
-On the web a vertical list uses the mounted item's bounds once it reaches the
-estimated row. A strip first builds the item and
+The test runner still bypasses this adjustment for `start` when it moves the
+window itself. On the web a vertical list mounts the target before the jump
+and keeps it mounted while a smooth scroll follows its measurements.
+A strip first builds the item and
 puts it in its measured place. Then it calls the item's own `scrollIntoView` with
 the arguments that the app gave, so scroll padding, scroll margins and the
 scrollers around the strip count as for any element.
