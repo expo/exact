@@ -1,4 +1,4 @@
-//! Build-time native evaluation of compiled app code (`app.rs`, `app.c`, `app.swift`) with
+//! Build-time native evaluation of compiled app code with
 //! deterministic purity checks (LLP 1279, LLP 1279.000).
 //!
 //! Each call runs on a fresh opening of the native library with a build-time [`Services`] that
@@ -471,7 +471,7 @@ fn in_time_use_group(tokens: &[Tok], idx: usize) -> bool {
 }
 
 fn find_clock_symbol(lang_id: &str, src: &str) -> Option<&'static str> {
-    let tokens = tokenize(src, lang_id == "rust");
+    let tokens = tokenize(src, matches!(lang_id, "rust" | "kotlin" | "swift"));
     match lang_id {
         "rust" => {
             for i in 0..tokens.len() {
@@ -589,6 +589,19 @@ fn find_clock_symbol(lang_id: &str, src: &str) -> Option<&'static str> {
             }
             None
         }
+        "kotlin" => tokens.windows(4).find_map(|call| {
+            let [Tok::Ident(owner), Tok::Dot, Tok::Ident(method), Tok::LParen] = call else {
+                return None;
+            };
+            match (owner.as_str(), method.as_str()) {
+                ("System", "currentTimeMillis") => Some("System.currentTimeMillis"),
+                ("System", "nanoTime") => Some("System.nanoTime"),
+                ("System", "now") => Some("Clock.System.now"),
+                ("Instant", "now") => Some("Instant.now"),
+                ("Monotonic", "markNow") => Some("TimeSource.Monotonic.markNow"),
+                _ => None,
+            }
+        }),
         "swift" => {
             for i in 0..tokens.len() {
                 if let Tok::Ident(id) = &tokens[i] {

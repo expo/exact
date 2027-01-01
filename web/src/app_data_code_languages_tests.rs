@@ -544,6 +544,26 @@ fn multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_b
 
     let cases: &[(Language, &str, &str)] = &[
         (
+            Language::Kotlin,
+            r#"import exact.app.*
+class Hero {
+    fun hero(): String = "kotlin-hero"
+}
+val exactApp = exactExport(::Hero, "hero")
+"#,
+            "kotlin-hero",
+        ),
+        (
+            Language::Swift,
+            r#"import ExactApp
+final class Hero {
+  func hero() -> String { "swift-hero" }
+}
+let exactApp = exactExport(Hero.self, "hero")
+"#,
+            "swift-hero",
+        ),
+        (
             Language::Cpp,
             r#"#include "exact_types.hpp"
 struct App {
@@ -680,6 +700,35 @@ component App:
             "{}: render=build HTML must contain {expected_hero}: {html}",
             lang.file_name()
         );
+
+        if matches!(lang, Language::Kotlin | Language::Swift) {
+            let closed = temp.path().join("closed");
+            fs::create_dir(&closed).unwrap();
+            fs::write(closed.join(lang.file_name()), code).unwrap();
+            fs::write(
+                closed.join("app.json"),
+                json!({
+                    "app": { "id": "dev.exact.closed", "name": "Closed" },
+                    "web": { "url_states": ["/"], "snapshots": {} }
+                })
+                .to_string(),
+            )
+            .unwrap();
+            fs::write(closed.join("app.contract"), "routes nav:\n  home \"/\" render=build\ncomponent App:\n  resource title = hero() as shape string\n  view:\n    text title\n").unwrap();
+            let site = temp.path().join("closed-site");
+            let baked = crate::build(&Build {
+                app: closed,
+                out: site.clone(),
+                development: false,
+                fragment: None,
+            });
+            assert_eq!(baked.verdict, Verdict::Pass, "{baked:?}");
+            let html = fs::read_to_string(site.join("index.html")).unwrap();
+            assert!(
+                html.contains(expected_hero) && !html.contains(".wasm"),
+                "{html}"
+            );
+        }
 
         // 2. dataActor in app.ts beside compiled app code + canvas.
         let actor_app = temp.path().join("actor");

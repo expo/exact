@@ -185,4 +185,20 @@ fn clock_scanner_catches_real_clock_reads_and_ignores_comments_and_strings() {
         find_clock_symbol("swift", "func f() -> Date { Date() }"),
         Some("Date")
     );
+    for clock in [
+        "System.currentTimeMillis()",
+        "System.nanoTime()",
+        "Clock.System.now()",
+        "Instant.now()",
+        "TimeSource.Monotonic.markNow()",
+    ] {
+        assert!(find_clock_symbol("kotlin", clock).is_some(), "{clock}");
+    }
+    assert_eq!(
+        find_clock_symbol(
+            "kotlin",
+            r#"/* /* clock */ System.nanoTime() */ "Clock.System.now()""#
+        ),
+        None
+    );
 }

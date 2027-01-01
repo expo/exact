@@ -1,4 +1,4 @@
-//! Build-time native evaluation of compiled app code (`app.rs`, `app.c`, `app.swift`) for static
+//! Build-time native evaluation of compiled app code for static
 //! web pages (`render=build`, `web.url_states`) and pure fixed-answer apps across hosts (LLP 1279).
 
 use super::{code, fold, resource_steps, rust_plan::known_at_entry};
@@ -311,7 +311,6 @@ pub(super) fn specialize_build_time(
             .get(source)
             .map_or(files_label.as_str(), |l| l.file_name())
     };
-    let has_kotlin = langs.contains(&Language::Kotlin);
     let refuse = |source: Option<&str>, message: String, fix: &str| {
         let mut d = diagnostic::refusal(diagnostic::STATIC, message, fix);
         if let Some(src) = source {
@@ -447,21 +446,12 @@ pub(super) fn specialize_build_time(
         && !has_direct
         && grants.rules.is_empty()
         && compiled.mutations.is_empty()
-        && !has_kotlin
         && all_rust_fixable
         && fixable.iter().any(|&f| f);
 
     if !strict && !closed_pure {
         return Ok(());
     }
-    if strict && has_kotlin {
-        return Err(refuse(
-            None,
-            "Build-time rendering cannot run app.kt natively on the build host yet; render the route on the client or use app.rs or app.c.".into(),
-            "Render the route on the client or switch to app.rs",
-        ));
-    }
-
     let selected = if strict {
         (0..compiled.resources.len())
             .map(|i| {

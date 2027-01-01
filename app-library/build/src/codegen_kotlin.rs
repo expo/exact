@@ -914,7 +914,9 @@ fn emit_record(out: &mut String, r: &RecordIr, ir: &AppIr) {
                 ctor_fields.push(format!("val {kf}: {kty}"));
             }
         }
-        let _ = writeln!(out, "data class {ty}({}) {{", ctor_fields.join(", "));
+        // Kotlin requires a data class to have at least one constructor property.
+        let data = if ctor_fields.is_empty() { "" } else { "data " };
+        let _ = writeln!(out, "{data}class {ty}({}) {{", ctor_fields.join(", "));
     }
 
     let companion_supers = if r.table.is_some() {
