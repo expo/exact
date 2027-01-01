@@ -10,18 +10,20 @@ extension ExactMacAppDelegate {
       }
     }
     until("mount") { host.firstFrameTime != nil }
-    let dialogs = host.dialogHostStorage as! MacDialogHost
-    func press(_ name: String, mouse: NSEvent? = nil) {
-      let id = host.testIds.first { $0.value == name }!.key
-      precondition(host.performAccessiblePress(id, mouse: mouse), name)
-    }
+    var dialogs = host.dialogHostStorage as! MacDialogHost
     let said = host.testIds.first { $0.value == "said" }!.key
     var expected = "Said"
-    func check(_ name: String, _ event: String) {
-      press(name)
+    func expect(_ name: String, _ event: String) {
       if event != "-" { expected += " " + event }
       until("\(name) expected \(expected)") { host.snapshot?.text(said) == expected }
-      precondition(dialogs.openDialogIds.count == (expected.hasSuffix(" open") ? 1 : 0), name)
+      guard dialogs.openDialogIds.count == (expected.hasSuffix(" open") ? 1 : 0) else {
+        fatalError("\(name) left \(dialogs.openDialogIds.count) open after \(event)")
+      }
+    }
+    func check(_ name: String, _ event: String, mouse: NSEvent? = nil, nativeButton: Bool = false) {
+      let id = host.testIds.first { $0.value == name }!.key
+      precondition(host.performAccessiblePress(id, mouse: mouse, nativeButton: nativeButton), name)
+      expect(name, event)
     }
     let cases = CASES
     for line in cases.split(separator: "\n") where !line.hasPrefix("#") {
@@ -44,22 +46,45 @@ extension ExactMacAppDelegate {
           dequeue: true)!
       }
       func dismiss(_ number: Int) {
-        _ = mouse(.leftMouseDown, number)
-        dialogs.popoverClosedByPlatform(dialogs.openDialogIds.first!)
+        let down = mouse(.leftMouseDown, number)
+        dialogs.popoverClosedByPlatform(dialogs.openDialogIds.first!, mouseDown: down.eventNumber)
       }
       dismiss(1)
-      press("Second", mouse: mouse(.leftMouseUp, 1))
-      precondition(dialogs.openDialogIds.isEmpty, "dismissal click reopened the popover")
-      press("First")
+      check("Second", "closed", mouse: mouse(.leftMouseUp, 1))
+      check("First", "open")
+      let target = dialogs.openDialogIds.first!
       dismiss(2)
+      // The status item allows a new opening before sending the native button action.
+      dialogs.allowStatusReopen(target)
       _ = mouse(.leftMouseUp, 2)
-      _ = mouse(.leftMouseDown, 3)
-      press("Second", mouse: mouse(.leftMouseUp, 3))
-      precondition(!dialogs.openDialogIds.isEmpty, "a new click failed to reopen the popover")
-      dismiss(4)
-      press("First")
-      precondition(
-        !dialogs.openDialogIds.isEmpty, "an independent press failed to reopen the popover")
+      check("Second", "closed", nativeButton: true)
+      check("First", "open")
+      dismiss(3)
+      _ = mouse(.leftMouseUp, 3)
+      expect("outside dismissal", "closed")
+      _ = mouse(.leftMouseDown, 4)
+      check("First", "open", mouse: mouse(.leftMouseUp, 4))
+      dismiss(5)
+      _ = mouse(.leftMouseUp, 5)
+      expect("independent dismissal", "closed")
+      check("Second", "open")
+      check("Hide", "closed")
+
+      // Finish the native close after AppKit has advanced to mouse-up.
+      let window = host.window!
+      window.orderFront(nil)
+      defer { window.orderOut(nil) }
+      dialogs = MacDialogHost(background: false)
+      dialogs.host = host
+      host.dialogHostStorage = dialogs
+      check("First", "open")
+      let panel = dialogs.nativePopovers.popovers.first!
+      precondition(panel.behavior == .transient)
+      _ = mouse(.leftMouseDown, 6)
+      let up = mouse(.leftMouseUp, 6)
+      panel.delegate?.popoverDidClose?(
+        Notification(name: NSPopover.didCloseNotification, object: panel))
+      check("Second", "closed", mouse: up)
     }
   }
 }

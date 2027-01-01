@@ -491,12 +491,15 @@ final class MacDialogHost {
     if handlePageMenu(host, current, buttonId, tgt, cmd) { return true }
     if cmd == 6 {
       // AppKit can dismiss on mouse-down before the button receives the matching mouse-up.
-      if let mouse, mouse.type == .leftMouseUp, let lastDismissal,
-        lastDismissal.mouseDown == mouse.eventNumber, lastDismissal.popover.dialog == tgt,
+      if let lastDismissal, lastDismissal.popover.dialog == tgt,
         lastDismissal.popover.generation == targetGeneration
       {
         self.lastDismissal = nil
-        return true
+        if let mouse, mouse.type == .leftMouseUp || mouse.type == .leftMouseDown,
+          lastDismissal.mouseDown == mouse.eventNumber
+        {
+          return true
+        }
       }
       cmd = isOpenDialog(tgt) ? 5 : 4
     }
@@ -688,8 +691,8 @@ final class MacDialogHost {
           edge: macPopoverEdge(snapshot, dialogId, placer, anchor.view) ?? .maxY,
           transient: spec.closedBy == 2
         ) {
-          [weak self] id in
-          self?.popoverClosedByPlatform(id)
+          [weak self] id, mouseDown in
+          self?.popoverClosedByPlatform(id, mouseDown: mouseDown)
         }
         guard shown else { return dismissDialog(dialogId, notifyClose: false) }
         MainActor.assumeIsolated { trackPopover(page, opening) }
@@ -790,14 +793,13 @@ final class MacDialogHost {
   }
 
   func allowStatusReopen(_ id: UInt32) {
-    if lastDismissal?.popover.dialog == id { lastDismissal = nil }
+    // Waive the delay but keep the click for a status button that toggles the panel.
+    if lastDismissal?.popover.dialog == id { lastDismissal?.time = -.infinity }
   }
 
-  func popoverClosedByPlatform(_ dialogId: UInt32) {
+  func popoverClosedByPlatform(_ dialogId: UInt32, mouseDown: Int? = nil) {
     guard let popover = openPopovers[dialogId] else { return }
-    let event = NSApp.currentEvent
-    let down = event?.type == .leftMouseDown ? event?.eventNumber : nil
-    lastDismissal = (popover, ProcessInfo.processInfo.systemUptime, down)
+    lastDismissal = (popover, ProcessInfo.processInfo.systemUptime, mouseDown)
     dismissDialog(dialogId, notifyClose: true)
   }
 
