@@ -132,7 +132,7 @@ impl Motion {
 
     #[cfg(test)]
     pub fn timeline(&self) -> Option<NamedTimeline> {
-        self.timeline.drag().map(|f| f.timeline)
+        self.timeline.drag().map(Follow::binding)
     }
 
     pub fn read(
@@ -227,7 +227,7 @@ pub(super) trait Play {
     fn plays(&self) -> Rc<dyn uniform::Plays>;
 }
 
-pub(super) type Dragged = Rc<dyn Fn(Target, [f64; 2])>;
+pub(super) type Dragged = Rc<dyn Fn(Target, [f64; 2], f64)>;
 
 pub(super) struct Moved {
     widget: Widget,
@@ -687,6 +687,26 @@ impl State {
         }
     }
 
+    /// Hide each menu that a box around it hides now. The style answers for a box without a record.
+    fn veil_menus(&self) {
+        for menu in &self.menus {
+            // `veil` has hidden or emptied a menu that nests.
+            if (self.boxes.get(&menu.key)).is_some_and(|m| m.nest.is_some()) {
+                menu.surface(!menu.widget.is_child_visible());
+                continue;
+            }
+            // A nested box already carries the visibility it inherits, even when hollow.
+            let visible = menu.around.iter().find_map(|(key, style)| {
+                let Some(moved) = self.boxes.get(key) else {
+                    return *style;
+                };
+                (moved.nest.is_some() || style.is_some() || !moved.visible())
+                    .then(|| moved.visible())
+            });
+            menu.hide(visible == Some(false));
+        }
+    }
+
     fn show(&mut self, key: u64) {
         let Some(moved) = self.boxes.get_mut(&key) else {
             return;
@@ -890,12 +910,18 @@ impl Player {
     }
 
     /// The animations that follow this element go where its drag is, without the clock.
+    #[cfg(test)]
     pub(super) fn drag(&self, source: Target, translation: [f64; 2]) {
+        self.drag_at(source, translation, 0.);
+    }
+
+    fn drag_at(&self, source: Target, translation: [f64; 2], percent: f64) {
         let source = key(source);
         let mut state = self.state.borrow_mut();
         if !state.sources.contains(&source) {
             return;
         }
+        state.engine.set_swipe_percent(source, percent);
         state.drag(source, translation);
         if state.draw() {
             self.request_pose();
@@ -1176,6 +1202,7 @@ impl Player {
             state.sources.insert(source);
             state.engine.set_drag_timeline(source, Some(horizontal));
             // A frame ends the drag. A change of the setting does not.
+            state.engine.set_swipe_percent(source, 0.);
             state.drag(source, rest);
         }
         state.animate(key, restart);
@@ -1327,7 +1354,23 @@ impl Play for Rc<Player> {
     }
 
     fn lift(&self, menus: Vec<Lifted>, widgets: &HashMap<Target, Native>) {
-        self.state.borrow_mut().lift(menus, widgets);
+        let mut state = self.state.borrow_mut();
+        let menus = menus.into_iter().filter_map(|menu| {
+            let native = widgets.get(&menu.root)?;
+            Some(Veiled {
+                key: key(menu.root),
+                widget: native.widget.clone(),
+                surface: native.widget.ancestor(gtk4::Popover::static_type()),
+                around: menu.around,
+                unread: native.unread(),
+            })
+        });
+        let last = std::mem::replace(&mut state.menus, menus.collect());
+        for old in last {
+            if state.menus.iter().all(|menu| menu.widget != old.widget) {
+                old.hide(false);
+            }
+        }
     }
 
     fn commit(&self, revision: u64) {
@@ -1390,9 +1433,9 @@ impl Play for Rc<Player> {
 
     fn dragged(&self) -> Dragged {
         let player = Rc::downgrade(self);
-        Rc::new(move |source, translation| {
+        Rc::new(move |source, translation, percent| {
             if let Some(player) = player.upgrade() {
-                player.drag(source, translation);
+                player.drag_at(source, translation, percent);
             }
         })
     }
