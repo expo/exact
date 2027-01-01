@@ -73,13 +73,16 @@ enum Seed {
     OldScale,
 }
 
+/// Whether it is an alert, its title, its message and its buttons.
+type Dialog = (bool, String, String, Vec<(u32, String)>);
+
 /// What the shell was told, and what it shows.
 struct Shell {
     seed: Option<Seed>,
     wake: Sender<()>,
     asked: Vec<(char, u16)>,
     field: Option<(u32, String, ExactOhosRect)>,
-    dialog: Option<(bool, String, String, Vec<(u32, String)>)>,
+    dialog: Option<Dialog>,
 }
 
 fn string(text: ExactOhosText) -> String {
@@ -214,7 +217,8 @@ impl Phone {
             }
         }
         if drew == 1 && self.shell().seed == Some(Seed::BlueFirst) {
-            self.pixels.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+            let pixels = self.pixels.as_chunks_mut::<4>().0;
+            pixels.iter_mut().for_each(|p| p.swap(0, 2));
         }
         drew
     }

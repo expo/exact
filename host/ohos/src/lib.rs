@@ -260,8 +260,8 @@ impl App {
         }
         let rows = frame.pixels.chunks_exact(frame.width as usize);
         for (from, to) in rows.zip(pixels.chunks_mut(stride)) {
-            for (argb, rgba) in from.iter().zip(to.chunks_exact_mut(4)) {
-                rgba.copy_from_slice(&argb.rotate_left(8).to_be_bytes());
+            for (argb, rgba) in from.iter().zip(to.as_chunks_mut().0) {
+                *rgba = argb.rotate_left(8).to_be_bytes();
             }
         }
         self.spare = self.host.present_recycling(painted)?;
