@@ -18,6 +18,9 @@ pub(super) struct Dialogs {
     /// The popovers that were last told that they are open, by node and generation.
     #[cfg(feature = "status-item")]
     pub(super) popovers: Vec<Mount>,
+    /// The `id` of each popover or dialog that an action opened or closed since then, in order.
+    #[cfg(feature = "status-item")]
+    pub(super) moved: Vec<String>,
 }
 
 /// An element that has or had the focus, and its place in the page.
@@ -240,6 +243,13 @@ impl<
                 .closed
                 .push(id.to_owned());
         }
+    }
+
+    /// An action opened or closed the popover or the dialog with this `id`.
+    #[cfg(feature = "status-item")]
+    pub(super) fn note_moved(&mut self, id: &str) {
+        let dialogs = self.dialogs.get_or_insert_default();
+        dialogs.moved.push(id.to_owned());
     }
 
     /// A dialog that an action closed and opened again is a new opening: it takes the focus

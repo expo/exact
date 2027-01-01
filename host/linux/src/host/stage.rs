@@ -552,11 +552,21 @@ impl<
                 // The commit has already closed it, and a later command can have opened it again.
                 #[cfg(feature = "dialogs")]
                 self.note_closed(_dialog);
+                #[cfg(all(feature = "status-item", feature = "dialogs"))]
+                self.note_moved(_dialog);
             }
             #[cfg(feature = "dialogs")]
-            ("showModal", Some(dialog)) => self.note_opened(dialog),
+            ("showModal", Some(dialog)) => {
+                self.note_opened(dialog);
+                #[cfg(feature = "status-item")]
+                self.note_moved(dialog);
+            }
             #[cfg(all(feature = "status-item", feature = "dialogs"))]
-            ("showPopover" | "hidePopover" | "togglePopover", Some(_)) => {
+            ("showPopover" | "hidePopover" | "togglePopover", _) => {
+                let part = matches!(arguments.first(), Some(Value::Record(_)));
+                if let Some(id) = arguments.get(usize::from(part)).and_then(Value::as_str) {
+                    self.note_moved(id);
+                }
                 self.aimed
                     .push(Aim::Popover(name.into(), arguments.to_vec()));
             }

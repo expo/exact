@@ -64,7 +64,9 @@ fn commands(plan: &Plan) -> Vec<Command<'_>> {
             let first = stack.len().checked_sub(taken)?;
             let text = || plan.str(StrId(ins.args[0] as u32));
             if ins.op == Opcode::Command && popover(text()) {
-                let argument = |at: usize| stack.get(first + at).copied().flatten();
+                // A `sourceRect` comes before the target.
+                let target = first + usize::from(taken == 3);
+                let argument = |at: usize| stack.get(target + at).copied().flatten();
                 found.push(Command {
                     hides: text() == "hidePopover",
                     target: argument(0),
@@ -272,7 +274,12 @@ impl Report<'_> {
                 _ if shared(id) => Some(SHARED),
                 _ if nested && !submenu => Some(NESTED),
                 _ if system && menus.opens(plan, node) => None,
-                _ if panel && !submenu && !menus.icon(plan, node) && menus.opens(plan, node) => {
+                _ if panel
+                    && !submenu
+                    && !menus.icon(plan, node)
+                    // `showModal` can be all that opens a dialog.
+                    && (menus.opens(plan, node) || text(PropId::SemanticTag) == Some("dialog")) =>
+                {
                     None
                 }
                 _ => Some(POPOVER),
@@ -334,11 +341,11 @@ const TARGET: &str =
 const SOURCE: &str =
     "No element has the `id` that `source` names. Give the element beside which the popover opens that `id`.";
 
-pub(super) const PART_OF_SOURCE: &str =
-    "Windows opens a popover beside the whole element that `source` names. Remove `sourceRect`, `selectionStart` and `selectionEnd`, or put the `id` on a smaller element.";
+pub(super) const RANGE_OF_SOURCE: &str =
+    "Windows does not open a popover at a range of a field's text. Remove `selectionStart` and `selectionEnd`, or pass `sourceRect` with a rectangle in the field.";
 
 pub(super) const TOGGLE: &str =
-    "Windows delivers `toggle` from a panel or a menu that the page opens. Remove it from a `dialog`, a hint and the menu of a status icon.";
+    "Windows delivers `toggle` from a panel or a menu that the page opens. Remove it from a hint and the menu of a status icon.";
 
 const SUBMENU: &str =
     "On Windows, a submenu needs a button without a `press` in a page menu. Give its `popovertarget` the literal id of another `role=\"menu\"` popover. Keep the menu of a status icon flat.";
