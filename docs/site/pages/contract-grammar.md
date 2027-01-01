@@ -746,6 +746,8 @@ section    = "props" block( param [ "=" expr ] NL )
            | "collect" block( NAME ":" "bool" "=" "any" NL )
            | "report" block( NAME "=" expr NL )
            | "inject" block( NAME ":" type-expr [ "=" expr ] NL )
+           | "collect" block( NAME ":" "bool" "=" "any" NL )
+           | "report" block( NAME "=" expr NL )
            | "fragment" NAME [ "(" [ frag-param { "," frag-param } [ "," ] ] ")" ] block( node )
            | "chrome" block( chrome-row NL )
            | "parts" block( NAME ":" NAME { NAME } NL )
@@ -796,6 +798,9 @@ component Choice(label: string, chosen: action(string)):
 - Draw each declared slot in the component’s view with a placeholder such as `@footer` (`type-undrawn-slot`).
 - Put `@footer:` directly under the use. For a conditional fill, write `@footer when shown:`. Indent content under either form, even for an optional slot. A bare `@footer` under the use goes to `children`. To forward a slot, put its placeholder inside the fill. The compiler refuses unknown names (`type-unknown-slot`) and misplaced fills (`type-misplaced-slot`).
 - `provide:` supplies a value to components below it. An `inject:` row reads the nearest binding by name. A default such as `compact: bool = true` applies only when no binding supplies that name.
+- `collect:` in the root declares a Boolean, as in `saving: bool = any`. `report:` in a component below supplies a value for it, as in `saving = pending(saved)`. Only the action bound to `beforeunload` can read `saving`. When that event runs the action, `saving` is true if any mounted component reports true. If a button runs the same action, `saving` is false. [Finish work before a window closes](windows.md#finish-work-before-a-window-closes) has an example for macOS and Linux.
+- The web refuses `collect:`. Keep the pending state in the root there.
+- A component inside a `for` row cannot report, except in a navigation's tab panels (outside any inner data loop). For other rows, report `items.some(…)` from the component around the loop.
 - In `component WordField(value: string, edit: action(string))`, declare `bind value = edit` to let the caller write `WordField(bind=draft.front)`. This passes `draft.front` as `value` and supplies an `edit` action that updates the field.
 - `params:` rows accept optional `range`, `step`, `control`, `options`, `label`, `help`, `group` and `priority` fields.
 - Data goes down as props and comes back through actions. Two-way bindings (`in-out`) and `out` members are refused (`syntax-no-two-way-binding`, `syntax-no-out-member`).
@@ -3223,7 +3228,7 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 | `togglePopover(id[, source=])` | Opens a closed popover, or closes an open one. | Web, iOS, Android, macOS, Windows, Linux |
 | `showPopover(id, source=, sourceRect=)`, `togglePopover(id, source=, sourceRect=)` | Points at a [rectangle in the source](interactions.md#popovers). Pass a `DOMRect` in points from the view's top left. | iOS, iPadOS, macOS, Windows |
 | `showPopover(id, source=, selectionStart=, selectionEnd=)` | Points at [words in a plain text field](interactions.md#popovers). Pass UTF-16 offsets. | iOS, iPadOS, macOS, Windows |
-| `openWindow(location[, reuse=])` | Opens a route in a window. It needs `routes`. | All five |
+| `openWindow(location[, reuse=])` | Opens a route in a window. It needs `routes`. | All five, Windows |
 | `close()` | Closes the window [that calls it](windows.md#what-each-host-does). | iOS, macOS, Android, Linux, Windows |
 | `showPane(route)`, `hidePane(route)` | Shows and [hides the list](navigation.md#hide-the-list) of a route with `split`. `route` is the literal name of that route, as in `hidePane("library")`. With three columns, only the first can hide. | Standalone iOS, macOS |
 | `cancelClose()` | Declines a [pending quit](windows.md#finish-work-before-a-window-closes) and keeps the window open. | macOS |
