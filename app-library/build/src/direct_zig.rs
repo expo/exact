@@ -83,6 +83,7 @@ pub(crate) fn parse_zig_export_header(text: &str) -> Result<ExportDecl, String> 
     }
 
     Ok(ExportDecl {
+        package: None,
         app_type: (!sources.is_empty()).then(|| "App".to_owned()),
         sources,
         direct,

@@ -133,7 +133,7 @@ pub fn render_zig_entry(ir: &AppIr, export: &ExportDecl) -> String {
         let _ = writeln!(
             out,
             "    .{{ .name = {}, .digest = {}, .ptr = @ptrCast(&exact_zig_direct_{zfn}) }},",
-            zig_str_lit(&f.name),
+            zig_str_lit(&f.export),
             zig_str_lit(&f.digest),
         );
     }

@@ -69,7 +69,7 @@ pub fn render_swift_entry(ir: &AppIr, direct_labels: &SwiftDirectLabels) -> Stri
         let _ = writeln!(
             out,
             "      .function({}, digest: {}),",
-            swift_str(&f.name),
+            swift_str(&f.export),
             swift_str(&f.digest)
         );
     }

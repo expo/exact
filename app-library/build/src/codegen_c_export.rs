@@ -288,7 +288,7 @@ pub(super) fn emit_sources_and_exports(out: &mut String, ir: &AppIr) -> Result<(
     if has_direct {
         writeln!(out, "static const char *const exact_c_direct_names_[] = {{").unwrap();
         for f in &ir.direct_functions {
-            writeln!(out, "    {},", c_str_lit(&f.name)).unwrap();
+            writeln!(out, "    {},", c_str_lit(&f.export)).unwrap();
         }
         writeln!(
             out,

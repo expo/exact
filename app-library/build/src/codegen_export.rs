@@ -553,7 +553,7 @@ fn emit_direct_macro(out: &mut String, ir: &AppIr) {
             "            ::exact_app::__private::Function(__exact_direct_{name} as ::exact_app::abi::DirectFn as *const ::core::ffi::c_void),"
         )
         .unwrap();
-        write!(digests, "({:?}, {:?}), ", name, func.digest).unwrap();
+        write!(digests, "({:?}, {:?}), ", func.export, func.digest).unwrap();
     }
 
     writeln!(

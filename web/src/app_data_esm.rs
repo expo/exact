@@ -200,6 +200,8 @@ pub(crate) fn prepare_with_direct(
         };
         let source =
             std::str::from_utf8(&bytes).map_err(|_| format!("{name} must be valid UTF-8"))?;
+        let lowered = exact_js_ts_build::direct::module_imports(source);
+        let source = lowered.as_ref();
         let parent = file.parent().expect("canonical app file");
         let allocator = oxc_allocator::Allocator::default();
         let parsed = oxc_parser::Parser::new(&allocator, source, SourceType::ts()).parse();
@@ -318,6 +320,10 @@ pub(crate) fn prepare_with_direct(
                 types.insert(relative_module(root, parent, specifier, resolve)?);
             }
         }
+        let bytes = match lowered {
+            std::borrow::Cow::Borrowed(_) => bytes,
+            std::borrow::Cow::Owned(code) => code.into_bytes(),
+        };
         inputs.insert(name, bytes);
     }
     let account = crate::admission::auth::declared(plan);

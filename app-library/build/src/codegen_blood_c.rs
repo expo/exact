@@ -370,7 +370,7 @@ pub(super) fn render_bridge_c(
         if i > 0 {
             out.push_str(", ");
         }
-        out.push_str(&c_str_lit(&f.name));
+        out.push_str(&c_str_lit(&f.export));
     }
     if n_dir == 0 {
         out.push_str("NULL");

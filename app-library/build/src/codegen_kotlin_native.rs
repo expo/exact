@@ -33,7 +33,7 @@ pub fn render_kotlin_native_entry_kt(ir: &AppIr) -> String {
         let _ = writeln!(
             out,
             "        Export.function({}, {}),",
-            kt_str(&f.name),
+            kt_str(&f.export),
             kt_str(&f.digest)
         );
     }

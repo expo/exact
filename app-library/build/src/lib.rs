@@ -491,7 +491,7 @@ fn collect_ts_direct_imports(
     let root_canon = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     for spec in parsed.module_record.requested_modules.keys() {
         let spec = spec.as_str();
-        if matches!(spec, "exact:app" | "exact:table") {
+        if matches!(spec, "exact:app" | "exact:table") || spec.starts_with("exact:app/") {
             return Ok(true);
         }
         if !(spec.starts_with("./") || spec.starts_with("../")) {

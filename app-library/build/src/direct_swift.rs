@@ -104,6 +104,7 @@ pub(crate) fn parse_swift_export_header(text: &str) -> Result<ExportDecl, String
     }
     let stream_sources = detect_swift_stream_sources(text, app_type.as_deref(), &sources);
     Ok(ExportDecl {
+        package: None,
         app_type,
         sources,
         direct,

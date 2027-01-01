@@ -116,6 +116,7 @@ pub(crate) fn parse_kotlin_export_header(text: &str) -> Result<ExportDecl, Strin
         return Err("app.kt exports no source. Name one in exactExport, or remove app.kt.".into());
     }
     Ok(ExportDecl {
+        package: None,
         app_type,
         sources,
         direct,

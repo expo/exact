@@ -559,7 +559,8 @@ impl Stager<'_> {
         }
         let dest = self.stage.join(rel);
         if let Ok(source_type) = SourceType::from_path(&dest) {
-            let mut text = fs::read_to_string(&canonical)?;
+            let mut text =
+                crate::direct::module_imports(&fs::read_to_string(&canonical)?).into_owned();
             let refs = if let (Some(cache), Some(digests)) = (&mut self.cache, &mut self.digests) {
                 let (hash, refs) =
                     cache.scan(&mut self.arena, canonical, &mut text, source_type)?;
@@ -1453,7 +1454,6 @@ fn scan_module(
 
 impl ModuleRefs {
     fn strip_maps(&self, text: &mut String) {
-        // Erasing one comment marker preserves offsets and all other references.
         for &at in &self.map_markers {
             text.replace_range(at..at + 1, " ");
         }

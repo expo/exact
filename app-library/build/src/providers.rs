@@ -290,4 +290,34 @@ mod tests {
             library_work(app, &other.join("app.rs"))
         );
     }
+
+    #[test]
+    fn direct_exports_are_local_to_the_package() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path();
+        stock(
+            app,
+            "",
+            "exact_app::export!(direct: score);\nfn score() -> f64 { 1.0 }",
+        );
+        let deck = app.join("modules/deck");
+        fs::create_dir_all(&deck).unwrap();
+        for file in ["app.rs", "module.contract"] {
+            fs::copy(app.join("modules/stock").join(file), deck.join(file)).unwrap();
+        }
+        fs::write(
+            app.join("app.json"),
+            r#"{"packages":["local/stock","local/deck"]}"#,
+        )
+        .unwrap();
+        fs::write(
+            app.join("app.contract"),
+            "component App:\n  view:\n    text \"ok\"\n",
+        )
+        .unwrap();
+        let surface = direct::inspect(app, Host::Web).unwrap();
+        assert_eq!(surface.owners, [0, 1]);
+        assert_eq!(surface.functions[0].name, "$local$stock$score");
+        assert_eq!(surface.functions[1].name, "$local$deck$score");
+    }
 }

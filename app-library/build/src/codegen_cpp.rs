@@ -1160,7 +1160,7 @@ fn emit_direct_macro(out: &mut String, ir: &AppIr, has_sources: bool) {
     let names: Vec<String> = ir
         .direct_functions
         .iter()
-        .map(|f| c_str_lit(&f.name))
+        .map(|f| c_str_lit(&f.export))
         .collect();
     let digests: Vec<String> = ir
         .direct_functions

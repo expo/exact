@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ExportDecl {
+    pub(crate) package: Option<String>,
     pub app_type: Option<String>,
     pub sources: Vec<String>,
     pub direct: Vec<String>,
@@ -34,6 +35,7 @@ pub struct AppDirectSurface {
 impl ExportDecl {
     pub(crate) fn for_entry(mut self, file: &Path) -> Self {
         if let Some(package) = crate::provider_package(file) {
+            self.package = Some(package.clone());
             for name in &mut self.sources {
                 *name = crate::qualified_source(&package, name);
             }
@@ -99,6 +101,7 @@ pub(crate) fn parse_export_header(text: &str) -> Result<ExportDecl, String> {
     crate::rust_naming::check_source_methods(sources.iter().map(String::as_str))?;
     let stream_sources = detect_rust_stream_sources(text, app_type.as_deref(), &sources);
     Ok(ExportDecl {
+        package: None,
         app_type,
         sources,
         direct,
@@ -591,7 +594,7 @@ pub fn inspect(app: &Path, host: crate::Host) -> Result<AppDirectSurface, String
             .owned_table_params
             .into_iter()
             .chain(std::iter::repeat_with(Vec::new));
-        for ((func, fall), owned_params) in surface
+        for ((mut func, fall), owned_params) in surface
             .functions
             .into_iter()
             .zip(surface.fallible)
@@ -599,6 +602,9 @@ pub fn inspect(app: &Path, host: crate::Host) -> Result<AppDirectSurface, String
         {
             if func.name == exact_library_abi::IMAGE_DECODER {
                 continue;
+            }
+            if let Some(package) = crate::provider_package(file) {
+                func.name = exact_js_api::direct::module_function(&package, &func.name);
             }
             if let Some(prev) = seen.insert(func.name.clone(), *lang) {
                 return Err(format!(

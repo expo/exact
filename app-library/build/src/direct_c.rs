@@ -137,6 +137,7 @@ pub(crate) fn parse_c_export_header(text: &str) -> Result<ExportDecl, String> {
     }
 
     Ok(ExportDecl {
+        package: None,
         app_type,
         sources,
         direct,

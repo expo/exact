@@ -244,6 +244,7 @@ pub enum DirectReturnIr {
 /// One exported synchronous direct function (`exact:app`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DirectFnIr {
+    pub export: String,
     pub name: String,
     pub digest: String,
     pub params: Vec<DirectParamIr>,
@@ -574,6 +575,12 @@ pub fn build(
             DirectReturn::String => DirectReturnIr::String,
         };
         direct_functions.push(DirectFnIr {
+            export: match &decl.package {
+                Some(id) if func.name != exact_library_abi::IMAGE_DECODER => {
+                    exact_js_api::direct::module_function(id, &func.name)
+                }
+                _ => func.name.clone(),
+            },
             name: func.name.clone(),
             digest: if func.name == exact_library_abi::IMAGE_DECODER {
                 exact_library_abi::IMAGE_DIGEST.to_owned()

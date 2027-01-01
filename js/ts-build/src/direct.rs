@@ -11,6 +11,72 @@ use std::fmt::Write as _;
 pub(crate) const APP_CAPABILITY: &str = "exact:app";
 pub(crate) const TABLE_CAPABILITY: &str = "exact:table";
 
+/// Bind module imports to the identifiers shared by the bytecode trailer and
+/// WebAssembly. Change only imported names, preserving aliases and re-exports.
+pub fn module_imports(source: &str) -> std::borrow::Cow<'_, str> {
+    use oxc_ast::ast::{ImportDeclarationSpecifier, Statement};
+    use oxc_span::{GetSpan, SourceType};
+    if !source.contains("exact:app/") {
+        return source.into();
+    }
+    let arena = oxc_allocator::Allocator::default();
+    let parsed = oxc_parser::Parser::new(&arena, source, SourceType::ts()).parse();
+    let mut edits = Vec::new();
+    for stmt in &parsed.program.body {
+        let mut names = Vec::new();
+        let spec = match stmt {
+            Statement::ImportDeclaration(import) => {
+                if !import.source.value.starts_with("exact:app/") {
+                    continue;
+                }
+                for row in import.specifiers.iter().flatten() {
+                    if let ImportDeclarationSpecifier::ImportSpecifier(item) = row {
+                        names.push((item.imported.span(), item.imported.name(), item.local.span));
+                    }
+                }
+                &import.source
+            }
+            Statement::ExportFromDeclaration(export) => {
+                for item in &export.specifiers {
+                    names.push((item.local.span(), item.local.name(), item.exported.span()));
+                }
+                &export.source
+            }
+            _ => continue,
+        };
+        let Some(package) = spec
+            .value
+            .as_str()
+            .and_then(|s| s.strip_prefix("exact:app/"))
+        else {
+            continue;
+        };
+        let Some(("local" | "@exact", slug)) = package.split_once('/') else {
+            continue;
+        };
+        if slug.is_empty()
+            || !slug
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+        {
+            continue;
+        }
+        for (span, name, alias) in names {
+            let mut binding = exact_js_api::direct::module_function(package, name.as_str());
+            if span == alias {
+                write!(binding, " as {}", span.source_text(source)).unwrap();
+            }
+            edits.push((span, binding));
+        }
+        edits.push((spec.span, "\"exact:app\"".to_owned()));
+    }
+    let mut output = source.to_owned();
+    for (span, value) in edits.into_iter().rev() {
+        output.replace_range(span.start as usize..span.end as usize, &value);
+    }
+    output.into()
+}
+
 /// Direct functions and flat Contract tables available to `app.ts` during compilation.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DirectSurface {
@@ -257,6 +323,34 @@ mod tests {
             &Reservations::default(),
             surface,
         )
+    }
+
+    #[test]
+    fn direct_imports_bind_the_same_name_from_two_modules() {
+        let dir = temp_app(
+            "modules",
+            r#"import { score as hand } from "exact:app/local/hand";
+import { score as deck } from "exact:app/local/deck";
+export function score(): number { return hand() + deck(); }
+"#,
+        );
+        let surface = DirectSurface {
+            tables: vec![],
+            functions: ["$local$deck$score", "$local$hand$score"]
+                .map(|name| DirectFunction {
+                    name: name.into(),
+                    params: vec![],
+                    ret: DirectReturn::Number,
+                })
+                .to_vec(),
+        };
+        let ibc = compile(&dir, Some(&surface)).unwrap();
+        let payload = exact_js_api::CompiledModule::payload(&ibc).unwrap();
+        let pos = payload.windows(4).rposition(|w| w == b"XD01").unwrap();
+        let grants = StatelessGrants::decode(&payload[pos..]).unwrap();
+        let trailer = DirectTrailer::decode(&grants.direct).unwrap();
+        assert_eq!(trailer.functions, surface.functions);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
