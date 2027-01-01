@@ -36,6 +36,45 @@ impl Provided {
     }
 }
 
+/// Providers bypass view placement. Share repeated reads before substitution,
+/// including a derive that gives an injected record a local name.
+pub(super) fn place(
+    c: &Component,
+    subst: &mut Subst<'_, Expr>,
+    shared: &BTreeSet<String>,
+    ctx: &Ctx<'_>,
+) -> Result<Vec<Provided>, SyntaxError> {
+    let inputs = std::cell::OnceCell::new();
+    c.provides
+        .iter()
+        .map(|b| {
+            if !matches!(&b.expr, Expr::Call(n, ..) if ctx.records.contains(n))
+                && !matches!(&b.expr, Expr::RecordUpdate { .. })
+            {
+                return Ok(Provided::new(b, subst, Origin::View));
+            }
+            let names = inputs.get_or_init(|| {
+                let mut names = shared.clone();
+                for d in &c.derives {
+                    if let Some(e) = subst.map().get(&d.name) {
+                        if computed(e) && shared_reads::shareable(e, ctx) {
+                            names.insert(d.name.clone());
+                        }
+                    }
+                }
+                names
+            });
+            let expr = derives::share_props(&b.expr, names, &c.name)?;
+            Ok(Provided {
+                name: b.name.clone(),
+                value: subst_expr(&expr, subst),
+                origin: Origin::View,
+                request: status::request(subst, &b.expr),
+            })
+        })
+        .collect()
+}
+
 pub(in crate::inline) fn root_providers(
     ctx: &mut Ctx<'_>,
     subst: &mut Subst<'_, Expr>,

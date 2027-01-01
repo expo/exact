@@ -251,3 +251,33 @@ fn repacking_visits_each_stage_once() {
         }
     }
 }
+
+#[test]
+fn each_computed_record_read_grows_linearly() {
+    for (form, from, to) in [
+        (Form::Record, "f0=s", "f0=\"first\""),
+        (Form::Record, "f0=r.f0", "f0=r.f0 + \"!\""),
+        (Form::Prop, "f0=r.f0", "f0=r.f0 + \"!\""),
+        (Form::Update, "f0: r.f9", "f0: r.f9 + \"!\""),
+    ] {
+        let visits = |depth| {
+            let source = chain(depth, form, false).replace(from, to);
+            let file = contract_syntax::parse(&source).unwrap();
+            let checked = super::check_all_expanded(&file, false, |_| false, None).unwrap();
+            [checked.expanded, contract_syntax::expand(&file).unwrap()].map(|view| {
+                Node::walk(&view.root.view)
+                    .flat_map(Node::exprs)
+                    .chain(view.thunks.iter().map(|t| &t.expr))
+                    .map(|e| e.walk().count())
+                    .max()
+                    .unwrap()
+            })
+        };
+        let small = visits(4);
+        assert!(small.iter().all(|&n| n < 5000), "{form:?} {to} {small:?}");
+        let large = visits(12);
+        for (a, b) in small.into_iter().zip(large) {
+            assert!(b <= 3 * a + 100, "{form:?} {to} {a} -> {b}");
+        }
+    }
+}

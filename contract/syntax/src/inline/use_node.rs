@@ -1201,6 +1201,13 @@ fn prepare_use<'a>(
             path: ctx.path.clone(),
         })
     });
+    let provides = match providers::place(c, &mut child, &shared, ctx) {
+        Ok(values) => values,
+        Err(e) => {
+            ctx.errors.push(e);
+            return None;
+        }
+    };
     let reusable = !rename && !shared.is_empty();
     let cached = ctx.placed_views.get(&index).filter(|v| {
         reusable
@@ -1247,11 +1254,6 @@ fn prepare_use<'a>(
         }
         view
     };
-    let provides = c
-        .provides
-        .iter()
-        .map(|b| Provided::new(b, &mut child, Origin::View))
-        .collect();
     Some(Prepared {
         view,
         subst: child_subst,

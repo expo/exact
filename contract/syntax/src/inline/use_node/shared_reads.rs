@@ -13,10 +13,7 @@ pub(super) fn shared_props(
         .chain(&c.injects)
         .filter(|p| !p.ty.as_ref().is_some_and(is_action))
         .filter(|p| computed(&child_subst[&p.name]))
-        .filter(|p| {
-            let readers = ctx.clock_readers.get_or_init(|| clock_readers(ctx.file));
-            !reads(&child_subst[&p.name]).any(|r| readers.contains(&r))
-        })
+        .filter(|p| shareable(&child_subst[&p.name], ctx))
         .map(|p| p.name.clone())
         .collect()
 }
@@ -122,6 +119,11 @@ pub(super) fn computed(mut e: &Expr) -> bool {
 pub(in super::super) enum Reader<'a> {
     Call(&'a str),
     Derive(&'a str),
+}
+
+pub(super) fn shareable(e: &Expr, ctx: &Ctx<'_>) -> bool {
+    let readers = ctx.clock_readers.get_or_init(|| clock_readers(ctx.file));
+    !reads(e).any(|r| readers.contains(&r))
 }
 
 fn reads(e: &Expr) -> impl Iterator<Item = Reader<'_>> {
