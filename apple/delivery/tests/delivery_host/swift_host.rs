@@ -121,6 +121,7 @@ fn swift_delivery_host_streams_bounded_update_refuses_redirects_and_rolls_back()
         SWIFT_HARNESS.replace("SIGNED_UPDATES", &format!("[{}]", updates.join(", ")))
             // The test view has no UIKit state and runs on the test thread.
             + &include_str!("../../swift/Pictures.swift").replace("MainActor.assumeIsolated", "onTestThread")
+            + include_str!("../../../scene/MenuPicture.swift")
             + include_str!("../../swift/SessionCheck.swift")
             + include_str!("../../swift/StageCheck.swift"),
     )
@@ -170,7 +171,6 @@ fn swift_delivery_host_streams_bounded_update_refuses_redirects_and_rolls_back()
         .args(["-import-objc-header", &s(&header)])
         .args(["-module-cache-path", &s(&cache), "-o", &s(&library)])
         .args([s(&swift_host), s(&harness)])
-        .arg(manifest.join("../scene/MenuPicture.swift"))
         .arg(manifest.join("../image-pipeline/ImagePixels.swift"))
         .output()
         .expect("xcrun swiftc runs");
@@ -508,7 +508,8 @@ public func exactSwiftVerifyDelivery(
   else { return -10 }
   let loader = mounted.imageLoader
   guard let read = releasePictureReader(loader, "./assets/mark.png"),
-    (try? read()?.0) == Data("swift-v2".utf8) else { return -90 }
+    (try? read()?.0) == Data("swift-v2".utf8),
+    (try? releaseIcon(mounted, "assets/mark.png")) == Data("swift-v2".utf8) else { return -90 }
   guard let icon = menuPicture(mounted, "assets/icon.png", pixels: 32),
     icon.width == 32, icon.height == 8 else { return -97 }
   guard releasePictureReader(loader, "assets/../app.plan") == nil,
