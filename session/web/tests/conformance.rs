@@ -162,3 +162,29 @@ events = [{ text = ["pin", "0731"] }]
     let failures = conform(&mut observed, &app, scratch.path()).unwrap();
     assert_eq!(observed.secure_types, [false, true], "{failures:?}");
 }
+
+#[test]
+fn closing_a_browser_does_not_recreate_a_deleted_app() {
+    use exact_session_host::{Answered, Host, Record};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let app = scratch.path().join("app");
+    std::fs::create_dir(&app).unwrap();
+    let hello = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/hello");
+    for file in ["app.contract", "app.json"] {
+        std::fs::copy(hello.join(file), app.join(file)).unwrap();
+    }
+    std::fs::create_dir(app.join(".exact")).unwrap();
+    let mut host = Web::launch(&app, &app.join(".exact"), "web").unwrap();
+    host.send(Record::Open("/".into())).result.unwrap();
+    let resources: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(app.join(".exact/web/resources.json")).unwrap())
+            .unwrap();
+    let profile = Path::new(resources["profile"].as_str().unwrap());
+    assert!(profile.is_dir());
+    std::fs::remove_dir_all(&app).unwrap();
+    let closed = host.send(Record::Close).result.unwrap();
+    assert!(matches!(closed, Answered::Closed));
+    assert!(!app.exists());
+    assert!(!profile.exists());
+}

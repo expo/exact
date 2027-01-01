@@ -128,7 +128,7 @@ impl Web {
             .ok_or("the web copy needs a name")?;
         Self::launch(app, parent, id)
     }
-    /// `scratch/session_id` is an exclusive lease containing publication, profile and port.
+    /// `scratch/session_id` is an exclusive lease for the publication and browser.
     /// The browser starts blank; the first Open boots the app, as the engine host does.
     pub fn launch(app: &Path, scratch: &Path, session_id: &str) -> Result<Self, String> {
         Self::start(app, scratch, session_id, &installed_helper()?)
@@ -1312,11 +1312,15 @@ impl Web {
                             format!("Reap web helper: {e}"),
                         );
                     }
-                    if let Err(e) = std::fs::remove_dir_all(&self.dir) {
-                        return self.refused(
-                            exact_diag::ids::CLI_INTERNAL,
-                            format!("Release session lease: {e}"),
-                        );
+                    match std::fs::remove_dir_all(&self.dir) {
+                        Ok(()) => {}
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(e) => {
+                            return self.refused(
+                                exact_diag::ids::CLI_INTERNAL,
+                                format!("Release session lease: {e}"),
+                            )
+                        }
                     }
                     self.leases.clear();
                 }

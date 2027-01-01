@@ -167,7 +167,8 @@ unsafe extern "C" fn changed(
         let path = Path::new(OsStr::from_bytes(path.to_bytes()));
         let flags = unsafe { *flags.add(i) };
         const MUST_SCAN_SUBDIRS: u32 = 1;
-        if flags & MUST_SCAN_SUBDIRS != 0 || wake.saved(path) {
+        const ITEM_IS_DIR: u32 = 0x20000;
+        if flags & MUST_SCAN_SUBDIRS != 0 || wake.saved(path, flags & ITEM_IS_DIR != 0) {
             let _ = (&wake.sender).write(&[1]);
             break;
         }
@@ -175,7 +176,7 @@ unsafe extern "C" fn changed(
 }
 
 impl Wake {
-    fn saved(&self, path: &Path) -> bool {
+    fn saved(&self, path: &Path, directory: bool) -> bool {
         let Ok(relative) = path.strip_prefix(&self.app) else {
             return false;
         };
@@ -191,8 +192,11 @@ impl Wake {
             return false;
         }
         // Editors can move the old file away before writing the new one.
-        path.symlink_metadata()
-            .is_ok_and(|meta| Some((meta.dev(), meta.ino())) != self.stderr)
+        // A directory rename can report only the old path. Scan the tree for its new name.
+        match path.symlink_metadata() {
+            Ok(meta) => Some((meta.dev(), meta.ino())) != self.stderr,
+            Err(e) => (directory || path == self.app) && e.kind() == io::ErrorKind::NotFound,
+        }
     }
 }
 
@@ -291,8 +295,8 @@ mod tests {
             stderr: Some((meta.dev(), meta.ino())),
             sender: UnixStream::pair().unwrap().0,
         };
-        assert!(wake.saved(&source));
-        assert!(!wake.saved(&db));
-        assert!(!wake.saved(&log));
+        assert!(wake.saved(&source, false));
+        assert!(!wake.saved(&db, false));
+        assert!(!wake.saved(&log, false));
     }
 }
