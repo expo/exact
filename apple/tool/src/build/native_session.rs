@@ -819,8 +819,8 @@ impl Host {
             || composition
             || answers
             || hooks.paste;
-        captured_inputs::add_event_sources(files, plan, hooks.field, false, native);
-        files.swift(hooks.focus_pairs && hooks.field, "focus/FocusPairs");
+        captured_inputs::add_event_sources(files, plan, hooks.field, hooks.control_events, native);
+        hooks.link_focus_pairs(files, key_surface);
         if hooks.field {
             files.swift(hooks.field_length, "controls/FieldLength");
             files.swift(editor_find, "keyboard/TextAreaFind");

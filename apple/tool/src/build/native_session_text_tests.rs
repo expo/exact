@@ -400,3 +400,39 @@ fn only_keyboard_controls_with_a_listener_link_the_focus_observer() {
         }
     }
 }
+
+#[test]
+fn a_button_can_name_a_key_box_as_the_other_element_without_an_editor() {
+    for (other, pairs) in [
+        ("text \"Note\"", false),
+        ("view tabindex=0 keydown=hear", true),
+    ] {
+        let page = contract::compile(&format!(
+            r#"component App:
+  state last = ""
+  action left(e: FocusEvent):
+    last = e.relatedTarget ?? ""
+  action hear(key: string):
+    last = key
+  view:
+    column focusout=left:
+      button "Open"
+      {other}
+"#
+        ))
+        .unwrap();
+        let bindings = super::Host::default()
+            .heading()
+            .button()
+            .native_hints()
+            .accessibility()
+            .field_keys()
+            .command_drain()
+            .emit(&page)
+            .unwrap();
+        let linked = |name: &str| bindings.required_sources.iter().any(|s| s.ends_with(name));
+        assert!(linked("ControlEvents.swift"));
+        assert_eq!(linked("KeySurface.swift"), pairs);
+        assert_eq!(linked("FocusPairs.swift"), pairs);
+    }
+}

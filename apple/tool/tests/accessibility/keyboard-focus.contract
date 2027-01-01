@@ -42,7 +42,7 @@ component Home(visitId: string):
   action exitPane(e: FocusEvent):
     visits = visits + " -" + e.target + ">" + (e.relatedTarget ?? "?") + (e.within ? "*" : "")
   action outer(e: FocusEvent):
-    if e.target == "c":
+    if e.target == "c" || e.target == "edit" || e.relatedTarget == some("pad"):
       visits = visits + (e.within ? " inside" : " outside")
   action lose:
     missing = true
@@ -111,6 +111,8 @@ component Home(visitId: string):
           button "Top" id="d" press=next
           button "Middle" press=next
           button "Bottom" press=next
+        input id="edit" aria-label="Search" width=60 focusin=enter focusout=exitPane
+        view id="pad" role="group" aria-label="Keys" width=28 height=30 tabindex=0 keydown=hear
       column role="grid" aria-label="Files" direction="rtl":
         row role="row":
           row role="gridcell":
@@ -172,10 +174,10 @@ component Home(visitId: string):
           :focus-visible:
             outline="thin solid #ff00ff"
       dialog id="sheet" aria-label="Choices" width="100%" height=280:
-        row padding=40 gap=16 color="#00ffff":
-          button "Cancel" press=leave
+        row padding=40 gap=16 color="#00ffff" focusout=exitPane:
+          button "Cancel" id="cancel" press=leave
           if !hide:
-            button "Remove" appearance="none" width=96 height=44 press=hideButton:
+            button "Remove" id="remove" appearance="none" width=96 height=44 press=hideButton:
               :focus-visible:
                 background-color="light-dark(#00ff00, #0000ff)"
                 outline="4px solid light-dark(#ff00ff, #ffff00)"

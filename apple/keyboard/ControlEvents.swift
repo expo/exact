@@ -24,9 +24,7 @@ extension SessionView {
       let id = target.target.node
       let flag = event == .focus ? SceneFlag.fieldFocus : SceneFlag.fieldBlur
       let heard = (scene.node(id)?.flags ?? 0) & flag != 0
-      // An editor reports its side through the editing callbacks. Even an
-      // unobserved control can be the other element of that field's event.
-      if pairs, other == nil, pairFocus(self, id, heard ? target : nil, event) { return }
+      if pairFocus(self, id, heard ? target : nil, event) { return }
       guard heard else { return }
       if pairs, let other = other?.target {
         nativeInput(target, event, value: "\(other.node) \(other.generation)")
@@ -41,3 +39,10 @@ extension SessionView {
 
 @inline(__always)
 private func pairFocus<T>(_: T, _: UInt32, _: NativeTarget?, _: SceneNativeEvent) -> Bool { false }
+
+@MainActor func keyboardDestination(_ host: SessionView) -> NativeTarget? {
+  guard let scene = host.snapshot, let stop = host.focusedControl(scene),
+    host.focusView(stop, scene) != nil
+  else { return nil }
+  return scene.nativeTarget(stop.id)
+}

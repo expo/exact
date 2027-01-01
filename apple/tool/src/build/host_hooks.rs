@@ -21,6 +21,17 @@ impl SwiftHooks {
         self.press_caps = reads("MouseEvent", caps);
     }
 
+    pub(in crate::build) fn link_focus_pairs(
+        &self,
+        files: &mut Vec<std::path::PathBuf>,
+        key_surface: bool,
+    ) {
+        // UIKit can announce a field's gain before the old control's loss.
+        let mixed = self.control_events && self.field;
+        let pairs = self.focus_pairs && (self.field || self.control_events && key_surface);
+        files.swift(mixed || pairs, "focus/FocusPairs");
+    }
+
     pub(in crate::build) fn link_control_focus(
         &self,
         files: &mut Vec<std::path::PathBuf>,

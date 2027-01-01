@@ -431,15 +431,15 @@ pub(super) fn link(
         hooks.shaders = has_shader(&plan);
         hooks.surface_events =
             hooks.surfaces && (reloadable || hooks.canvas_capture || hears_surfaces(&plan));
-        sources.swift(
-            hooks.focus_pairs && hooks.field && origin.is_none(),
-            "focus/FocusPairs",
-        );
+        let observe_fields = origin.is_none() || hooks.control_events;
+        if observe_fields {
+            hooks.link_focus_pairs(&mut sources, key_surface);
+        }
         let native_input = captured_inputs::add_event_sources(
             &mut sources,
             &plan,
-            hooks.field && origin.is_none(),
-            reloadable || canvas_field_events,
+            hooks.field && observe_fields,
+            reloadable || canvas_field_events || hooks.control_events,
             hooks.needs_native_input()
                 || own.config.uikit.title_editor
                 || own.config.list_selection
