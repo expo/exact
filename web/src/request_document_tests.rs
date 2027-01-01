@@ -619,7 +619,7 @@ fn a_served_api_uses_the_deployment_origin_only_for_relative_reads() {
         let server = prepare_at(dir.path(), origin).unwrap();
         let stock = format!("{origin}/api/stock/7");
         let page = render_interactive(&server, "/products/7", LIMITS, |get| {
-            assert!(get.headers.is_empty());
+            assert_eq!(get.headers, &[("Accept".into(), "application/json".into())]);
             let body = if get.url == stock {
                 json!({"left": 3}).to_string()
             } else {
