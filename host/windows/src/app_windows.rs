@@ -59,8 +59,8 @@ pub fn uses(plan: &exact_plan::Plan) -> bool {
 }
 
 /// Open the app at `url` and return when its last window has closed, with the result of the first
-/// one. `window` runs one window on a thread of its own, and drops the seat when its page has ended. `failed`
-/// hears why a later window ended early, while the others go on.
+/// one. `window` runs one window on a thread of its own, and drops the seat when its page has
+/// ended. `failed` hears why a later window ended early, while the others go on.
 pub fn run(
     app: &Arc<ExactApp>,
     url: &str,

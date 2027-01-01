@@ -47,7 +47,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// itself. False for a link that stays in its window.
     #[cfg(not(exact_core_no_std))]
     pub fn open_link_window(&mut self, node: u32, url: &str) -> bool {
-        let target = self.properties(node).as_ref().and_then(carried::target_prop);
+        let target = self
+            .properties(node)
+            .as_ref()
+            .and_then(carried::target_prop);
         target.is_some_and(|target| self.open_link_target(url, &target).is_some())
     }
 
