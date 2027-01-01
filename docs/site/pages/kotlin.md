@@ -393,10 +393,11 @@ In `base.zip`, look for `assets/org/threeten/bp/TZDB.dat`, `lib/arm64-v8a/libpl_
 
 Play builds accept JNI libraries from Kotlin dependencies only for `arm64-v8a`. If a dependency ships native code, keep the default `host.android.abis` value of `["arm64-v8a"]`.
 
-An AAR can have a `classes.jar` with no classes. Exact combines service providers from `classes.jar` and every JAR under `libs/`. For example, if two JARs register `demo.First` and `demo.Second` in `META-INF/services/demo.Spi`, this call in `app.kt` loads both providers.
+An AAR can have a `classes.jar` with no classes. Exact combines service providers from `classes.jar` and every JAR under `libs/`. For example, if two JARs register `demo.First` and `demo.Second` in `META-INF/services/demo.Spi`, use the interface’s class loader to find both providers from `app.kt`. The calling thread’s default loader may lack access to the APK.
 
 ```kotlin
-java.util.ServiceLoader.load(demo.Spi::class.java).map { it.name() }.sorted()
+java.util.ServiceLoader.load(demo.Spi::class.java, demo.Spi::class.java.classLoader)
+    .map { it.name() }.sorted()
 ```
 
 Here `demo.Spi` declares a `String name()` method. Exact limits a dependency’s `-keep class **` to its own classes. If a dependency disables obfuscation, optimisation or shrinking for the app, the Android build reports the dependency, rule file and line. Choose a version that uses a scoped keep rule instead.
