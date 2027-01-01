@@ -123,7 +123,18 @@ pub(in super::super) enum Reader<'a> {
 
 pub(super) fn shareable(e: &Expr, ctx: &Ctx<'_>) -> bool {
     let readers = ctx.clock_readers.get_or_init(|| clock_readers(ctx.file));
-    !reads(e).any(|r| readers.contains(&r))
+    // Placement can bind a prop with the same name as a root clock derive.
+    // Only matching value names need a second walk that tracks their scope.
+    let mut derives = BTreeSet::new();
+    for read in reads(e).filter(|r| readers.contains(r)) {
+        match read {
+            Reader::Call(_) => return false,
+            Reader::Derive(name) => {
+                derives.insert(name);
+            }
+        }
+    }
+    !expr_mentions_free(e, &derives)
 }
 
 fn reads(e: &Expr) -> impl Iterator<Item = Reader<'_>> {

@@ -972,6 +972,8 @@ component Label:
       text(entry.subtitle)
 ```
 
+If several providers update the record in turn, keep the calculation inside the update as above. The compiler can then share both reads of `row`. Moving `row.title + "!"` into a separate `derive` can double the work at each step.
+
 Write `dense: bool = false` under `inject:` to give `Label` 12 points of padding when no ancestor provides `dense`. This also works in a standalone preview. A supplied value always wins, including `false` or, for an optional type, `none`.
 
 Defaults can read only file-level names, just like prop defaults. The compiler checks the default even if every use has a provider. Without a default, every use needs a provider. Injected actions take no default.
