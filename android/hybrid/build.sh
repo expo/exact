@@ -636,6 +636,7 @@ for option in \
     "$has_interest:--cfg exact_interest" \
     "$has_invokers:--cfg exact_invokers" \
     "$has_focus_groups:--cfg exact_focus_groups" \
+    "$has_choice_keys:--cfg exact_choice_keys" \
     "$has_reminder_clicks:--cfg exact_reminder_clicks" \
     "$has_key_shortcuts:--cfg exact_android_shortcuts" \
     "$has_access_actions:--cfg exact_access_actions" \
@@ -674,18 +675,14 @@ for option in \
     "$has_page_keyframes:--cfg exact_page_keyframes" \
     "$has_context:--cfg exact_context_events" \
     "$has_dialogs:--cfg exact_dialogs" \
+    "$has_popovers:--cfg exact_popovers" \
+    "$has_date_picker:--cfg exact_date_input" \
     "$has_route_sheets:--cfg exact_route_sheets"
 do
     if [ "${option%:*}" = 1 ]; then
         rustflags="${option#*:} $rustflags"
     fi
 done
-if [ "$has_popovers" = 1 ]; then
-    rustflags="--cfg exact_popovers $rustflags"
-fi
-if [ "$has_date_picker" = 1 ]; then
-    rustflags="--cfg exact_date_input $rustflags"
-fi
 if [ "$has_inputs" = "1" ]; then
     rustflags="--cfg exact_single_line_inputs $rustflags"
 fi
@@ -916,6 +913,7 @@ for option in \
     "$has_atoms:atoms:Java_exact_android_AtomNative_tokens;" \
     "$has_markdown_field:markdown:Java_exact_android_MarkdownNative_*;" \
     "$has_focus_groups:focus-groups:Java_exact_android_FocusNative_order;" \
+    "$has_choice_keys:choice-keys:Java_exact_android_ChoiceNative_choose;" \
     "$has_key_routes:keys:Java_exact_android_KeyNative_send;" \
     "$has_image_sizes:images:Java_exact_android_images_ImageNative_report;" \
     "$has_placement:placement:Java_exact_android_PlacementNative_*;" \
@@ -1196,7 +1194,7 @@ if [ "${app_code_kotlin:-0}" = 1 ] && { [ -f "$app_code_work/kotlin/kotlin-deps.
     if [ -f "$nv_stage/src/AndroidManifest.xml" ]; then
         kotlin_base_manifest="$nv_stage/src/AndroidManifest.xml"
     fi
-    EXACT_AAPT2="$build_tools/aapt2" EXACT_ANDROID_JAR="$android_jar" \
+    R8_JAR="$r8_jar" EXACT_AAPT2="$build_tools/aapt2" EXACT_ANDROID_JAR="$android_jar" \
         host_tool exact-android-tool merge-kotlin-aars \
         "$app_code_work/kotlin" "$nv_stage/src" "$stage" "$kotlin_base_manifest" \
         "$pkg" "$api_level" "$abis" "${app_code_secrets:-0}" "${app_code_background:-0}" \
@@ -1469,10 +1467,6 @@ else
             while IFS= read -r kpro; do
                 [ -z "$kpro" ] || [ ! -f "$kpro" ] || set -- "$@" --pg-conf "$kpro"
             done < "$stage/kotlin-aars/proguard.list"
-        elif [ "$app_code_kotlin" = 1 ] && [ -d "$app_code_work/kotlin/proguard" ]; then
-            for kpro in "$app_code_work/kotlin/proguard"/*.pro; do
-                [ ! -f "$kpro" ] || set -- "$@" --pg-conf "$kpro"
-            done
         fi
         if [ -f "$nv_stage/src/consumer-marker" ]; then
             python3 -I "$root/android/hybrid/consumer_rules.py" "$nv_stage/src" \
