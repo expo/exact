@@ -1029,16 +1029,6 @@ impl Lowerer<'_> {
                     });
                     continue;
                 }
-                if self.cx.android_target
-                    && (tag == "textarea" || attrs.iter().any(|a| a.name == "-exact-text-axis"))
-                {
-                    self.errors.push(LowerError {
-                        id: "lower-attr-tag",
-                        message: "On Android, use `::placeholder font-size` on a single-line text input. Remove it to use the field’s size.".into(),
-                        span: a.span,
-                    });
-                    continue;
-                }
                 if let Some(message) = crate::fields::placeholder_refusal(&a.name, tag, attrs) {
                     self.errors.push(LowerError {
                         id: "lower-attr-tag",

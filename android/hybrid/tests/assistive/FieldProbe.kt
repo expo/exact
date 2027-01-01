@@ -26,7 +26,7 @@ internal fun checkInputInk(context: Context, errors: MutableList<String>) {
     }
     val host = ExactFieldHost(
         context, context.packageName, root, scene, null,
-        onDispatchText = { _, _, _, _, _, _ -> error("unexpected edit") },
+        onDispatchText = { _, _, _, value, _, _ -> node.text = value },
         onDispatchEnd = { _, _, _, _, _, _ -> error("unexpected submit") },
         onDispatchFocus = { _, _, _, _ -> },
     )
@@ -239,5 +239,54 @@ internal fun checkInputInk(context: Context, errors: MutableList<String>) {
         }
         actual.recycle()
         background.recycle()
+    }
+
+    node.radiusTL = 0f
+    node.borderTop = 0f
+    node.placeholder = "Hint"
+    node.fontSize = windowFont(context.resources.displayMetrics, null)
+    for ((flags, traits) in listOf(
+        FLAG_FIELD_MULTILINE to 0,
+        FLAG_FIELD_MULTILINE to CONTENT_SIZING_BIT,
+        0 to CONTENT_SIZING_BIT,
+    )) {
+        node.flags = flags
+        val plain = FieldHints(traits, 0)
+        val sized = plain.copy(traits = traits or (12 shl 25))
+        val edit = layout(plain, 64f)
+        check(edit.requestFocus())
+        edit.isCursorVisible = false
+        fun caret() = listOf(edit.baseline, edit.layout.getLineTop(0), edit.layout.getLineBottom(0),
+            edit.layout.getPrimaryHorizontal(0).roundToInt(), edit.height)
+        val origin = caret()
+        val ime = checkNotNull(edit.onCreateInputConnection(android.view.inputmethod.EditorInfo()))
+        checkLine(sized, 64f, 12)
+        check(caret() == origin)
+        check(ime.setComposingText("H", 1))
+        layout(sized, 64f)
+        check(edit.text.toString() == "H" && caret() == origin)
+        check(android.view.inputmethod.BaseInputConnection.getComposingSpanStart(edit.text) == 0)
+        check(ime.finishComposingText())
+        checkLine(sized, 64f, 12)
+        check(ime.deleteSurroundingText(1, 0))
+        checkLine(sized, 64f, 12)
+        check(edit.text.isEmpty() && edit.selectionStart == 0 && caret() == origin)
+        if (traits == CONTENT_SIZING_BIT) {
+            node.lineHeight = 16f
+            layout(plain, 64f)
+            val tight = caret()
+            layout(sized, 64f)
+            check(caret() == tight)
+            val hint = edit.hint as android.text.Spanned
+            val heights = hint.getSpans(0, hint.length, android.text.style.LineHeightSpan.Standard::class.java)
+            check(heights.single().height == (16 * density).roundToInt())
+            val reference = android.text.TextPaint(edit.paint).apply { textSize = 12 * density }
+            check(abs(android.text.Layout.getDesiredWidth(hint, edit.paint) -
+                android.text.Layout.getDesiredWidth(node.placeholder, reference)) < 0.01f)
+            node.lineHeight = 0f
+            checkLine(sized, 64f, 12)
+        }
+        edit.clearFocus()
+        edit.isCursorVisible = true
     }
 }

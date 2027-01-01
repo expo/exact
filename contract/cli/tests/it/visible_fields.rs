@@ -661,7 +661,7 @@ fn a_placeholder_part_colours_a_text_field_and_nothing_else() {
 }
 
 #[test]
-fn android_accepts_only_fixed_single_line_hint_sizes() {
+fn android_accepts_fixed_hint_sizes_for_text_editors() {
     let dir = crate::folder::Folder::new();
     let path = dir.join("app.contract");
     let check = |tag, size| {
@@ -672,16 +672,18 @@ fn android_accepts_only_fixed_single_line_hint_sizes() {
     for size in ["1", "16", r#""127px""#] {
         assert!(check("input", size).is_ok(), "{size}");
     }
+    for tag in [
+        "textarea",
+        r#"textarea field-sizing="content""#,
+        r#"input -exact-text-axis="vertical" field-sizing="content""#,
+    ] {
+        assert!(check(tag, "16").is_ok(), "{tag}");
+    }
     for (tag, size) in [
         ("input", "0"),
         ("input", "128"),
         ("input", "12.5"),
         ("input", r#""1rem""#),
-        ("textarea", "16"),
-        (
-            r#"input -exact-text-axis="vertical" field-sizing="content""#,
-            "16",
-        ),
     ] {
         let errors = check(tag, size).err().unwrap();
         assert!(
