@@ -199,7 +199,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
     let part =
       sourceChanged ? nil : changePart(self, paused: playback.paused || previous.paused)
     if let place {
-      seek(to: place.time, on: nil, notify: place.notify)
+      seek(to: place.time, notify: place.notify)
     } else if fileChanged ? position > 0 : positioned {
       seek(to: Double(position))
     } else if let part {
@@ -323,11 +323,13 @@ final class SceneVideoView: NSView, MacBorderSurface {
 
   /// Moves the player each time it is asked.
   func seek(to seconds: Double, notify: Bool = true) {
+    seek(to: CMTime(seconds: max(0, seconds), preferredTimescale: 600), notify: notify)
+  }
+
+  private func seek(to time: CMTime, notify: Bool) {
     if notify { movePoster(self) }
     guard let player else { return }
-    seek(
-      to: CMTime(seconds: max(0, seconds), preferredTimescale: 600), on: player.currentItem,
-      notify: notify)
+    seek(to: time, on: player.currentItem, notify: notify)
     videoMoves(self, arrived: false, seeked: false)
   }
 
