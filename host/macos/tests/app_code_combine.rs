@@ -47,6 +47,11 @@ fn run_probe(exec: &Path, probe: &Path, script: Option<&str>, extra: &[&str]) ->
     json
 }
 
+/// The hourly guard refuses a compiler wrapper outside the checkout's target directory.
+fn build_folder() -> tempfile::TempDir {
+    tempfile::tempdir_in(exact_apple_tool::root().join("target")).unwrap()
+}
+
 fn collect_texts(value: &serde_json::Value, out: &mut Vec<String>) {
     match value {
         serde_json::Value::Object(map) => {
@@ -197,7 +202,7 @@ impl ColApp {
 "#,
         )
         .unwrap();
-        let out = tempfile::tempdir().unwrap();
+        let out = build_folder();
         let product = build_app(
             app,
             &MacosBuildOptions {
@@ -277,7 +282,7 @@ export function actorScore(n: number): string {
 "#,
         )
         .unwrap();
-        let out = tempfile::tempdir().unwrap();
+        let out = build_folder();
         let product = build_app(
             app,
             &MacosBuildOptions {
@@ -351,7 +356,7 @@ impl UpdApp {
 "#,
         )
         .unwrap();
-        let out = tempfile::tempdir().unwrap();
+        let out = build_folder();
         let product = build_app(
             app,
             &MacosBuildOptions {
@@ -420,7 +425,7 @@ impl StoreCombo {
         )
         .unwrap();
         write_store(app);
-        let out = tempfile::tempdir().unwrap();
+        let out = build_folder();
         let product = build_app(
             app,
             &MacosBuildOptions {
@@ -508,7 +513,7 @@ component App:
         .replace("ADDRESS", &address.to_string()),
     )
     .unwrap();
-    let out = tempfile::tempdir().unwrap();
+    let out = build_folder();
     let product = build_app(
         app,
         &MacosBuildOptions {
@@ -622,7 +627,7 @@ component App:
 #[test]
 #[ignore = "builds a Mac collection app with TypeScript and an app-owned Swift module"]
 fn a_local_collection_receives_swift_and_typescript_replies() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = build_folder();
     let app = dir.path();
     let module = app.join("modules/recorder");
     fs::create_dir_all(module.join("macos")).unwrap();
@@ -805,7 +810,12 @@ fn compiled_releases_run_with_collections_actors_and_signed_updates() {
                 "store" => {
                     combined::score(app, ext, None);
                     fs::remove_file(app.join("app.ts")).unwrap();
-                    fs::write(app.join("app.json"),r#"{"app":{"id":"dev.exact.combined","name":"Combined"},"packages":["@exact/device"],"host":{"macos":{"store":true,"storeSources":["fromStore"]}}}"#).unwrap();
+                    let json = app.join("app.json");
+                    let mut config: serde_json::Value =
+                        serde_json::from_slice(&fs::read(&json).unwrap()).unwrap();
+                    config.as_object_mut().unwrap().remove("dataActor");
+                    config["host"] = serde_json::json!({"macos": {"store": true, "storeSources": ["fromStore"]}});
+                    fs::write(json, config.to_string()).unwrap();
                     let contract = fs::read_to_string(app.join("app.contract")).unwrap();
                     fs::write(
                         app.join("app.contract"),
@@ -893,7 +903,7 @@ mod socket;
 fn local_rows_between_actor_frames() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = build_folder();
     let app = dir.path();
     fs::write(app.join("app.json"), r#"{"app":{"id":"org.example.live","name":"Live"},"dataActor":{"scope":"session-reset","sources":["connect","next"]}}"#).unwrap();
     fs::write(
@@ -1101,7 +1111,7 @@ let exactApp = exactExport(Counts.self, "updates")
 "#,
     )
     .unwrap();
-    let out = tempfile::tempdir().unwrap();
+    let out = build_folder();
     let product = build_app(
         app,
         &MacosBuildOptions {

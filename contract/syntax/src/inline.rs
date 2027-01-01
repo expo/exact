@@ -33,7 +33,7 @@ pub fn visible_prop<'a>(c: &'a Component, name: &str, locals: &[&str]) -> Option
 
 mod ahead;
 mod arms;
-mod ascribe;
+pub(crate) mod ascribe;
 pub mod calls;
 mod counts;
 mod derives;
@@ -53,6 +53,7 @@ mod shared_calls;
 pub(crate) mod status;
 #[cfg(test)]
 mod status_tests;
+pub(crate) mod store;
 mod subst;
 #[cfg(test)]
 mod tests;
@@ -65,7 +66,8 @@ use arms::{inline_match, inline_when, Expansion, Places};
 pub use derives::resolved_derives;
 use owned::Gate;
 pub use owned::{
-    draws_window_rows, inlines_shared_calls, or_shared, switches_window_rows, Refusal, COPIES,
+    draws_window_rows, inlines_shared_calls, or_shared, switches_window_rows, window_body, Refusal,
+    COPIES,
 };
 pub use rename::attribute_values;
 pub(crate) use rename::map_attr_value;
@@ -502,6 +504,7 @@ fn expand_once<'a>(
         params: source.params.clone(),
         anatomy: source.anatomy.clone(),
         members: Default::default(),
+        stores: Default::default(),
         span: source.span,
     };
     let app_root = !matches!(root_kind, Root::Body(_));
@@ -544,6 +547,7 @@ fn expand_once<'a>(
     }
     let mut counter = 0u32;
     let records = record_constructors(file);
+    let store_calls = file.store_function_calls().map(|(_, span)| span).collect();
     let discarded_slots = use_node::discarded_slots(file);
     let mut component_index: HashMap<&str, usize> = HashMap::with_capacity(file.components.len());
     for (idx, c) in file.components.iter().enumerate() {
@@ -580,6 +584,7 @@ fn expand_once<'a>(
         resolved_derives_cache: HashMap::new(),
         placed_views: HashMap::new(),
         records: &records,
+        store_calls: &store_calls,
         discarded_slots: &discarded_slots,
         counter: &mut counter,
         depth: 0,
@@ -769,6 +774,8 @@ struct Ctx<'a> {
     resolved_derives_cache: HashMap<&'a str, Rc<Vec<(&'a Binding, Expr)>>>,
     /// The file's record constructors (`record_constructors`).
     records: &'a BTreeSet<String>,
+    /// The calls in stores that no action of an owner takes (`File::store_function_calls`).
+    store_calls: &'a BTreeSet<crate::Span>,
     /// Slot components whose views cannot reach their supplied fill.
     discarded_slots: &'a BTreeSet<String>,
     counter: &'a mut u32,

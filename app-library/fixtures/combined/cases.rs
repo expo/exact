@@ -39,24 +39,18 @@ pub fn query(app: &Path, ext: &str) {
     let mut config: serde_json::Value = serde_json::from_str(include_str!("app.json")).unwrap();
     config.as_object_mut().unwrap().remove("dataActor");
     config["rust"] = serde_json::json!({"module":{"package":"score-logic"}});
-    config["packages"] = serde_json::json!(["@exact/device", "@exact/shader"]);
+    config["packages"]
+        .as_array_mut()
+        .unwrap()
+        .push("@exact/shader".into());
     let contract = include_str!("app.contract");
+    let shader = include_str!("shader.contract");
     fs::write(app.join("app.contract"), format!(
-        r#"use shader, ShaderState from "@exact/shader"
-{contract}      canvas surface=shader(src="assets/score.wgsl", level=step, tint=[0, 0.5, 1]) height=80
+        r#"{shader}{contract}      canvas surface=shader(src="assets/score.wgsl", level=step, tint=[0, 0.5, 1]) height=80
 "#
     )).unwrap();
     fs::create_dir(app.join("assets")).unwrap();
-    fs::write(
-        app.join("assets/score.wgsl"),
-        r#"struct Uniforms { time: f32, level: f32, tint: vec3f }
-@group(0) @binding(0) var<uniform> u: Uniforms;
-@fragment fn main() -> @location(0) vec4f {
-    return vec4f(u.tint * u.level, 1);
-}
-"#,
-    )
-    .unwrap();
+    fs::write(app.join("assets/score.wgsl"), include_str!("score.wgsl")).unwrap();
     fs::write(app.join("app.json"), config.to_string()).unwrap();
 
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
