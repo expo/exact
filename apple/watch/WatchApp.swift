@@ -3,6 +3,10 @@ import SwiftUI
 import UIKit
 import WatchKit
 
+#if WATCH_PUSH
+  import WatchExactNotifications
+#endif
+
 @MainActor
 private final class WatchModel: ObservableObject {
   @Published private(set) var frame: WatchFrame?
@@ -235,8 +239,18 @@ private struct WatchContent: View {
   }
 }
 
-#if WATCH_APP_SERVICES || WATCH_APP_TRANSFERS
+#if WATCH_APP_SERVICES || WATCH_APP_TRANSFERS || WATCH_PUSH
   final class WatchAppDelegate: NSObject, WKApplicationDelegate {
+    #if WATCH_PUSH
+      func didRegisterForRemoteNotifications(withDeviceToken token: Data) {
+        exactWatchRegistration(.success(token))
+      }
+
+      func didFailToRegisterForRemoteNotificationsWithError(_ error: Error) {
+        exactWatchRegistration(.failure(error))
+      }
+    #endif
+
     func handle(_ backgroundTasks: Set<WKRefreshBackgroundTask>) {
       for task in backgroundTasks {
         #if WATCH_APP_TRANSFERS
@@ -289,7 +303,7 @@ private struct WatchContent: View {
 
 @main
 struct WatchApp: App {
-  #if WATCH_APP_SERVICES || WATCH_APP_TRANSFERS
+  #if WATCH_APP_SERVICES || WATCH_APP_TRANSFERS || WATCH_PUSH
     @WKApplicationDelegateAdaptor(WatchAppDelegate.self) private var delegate
   #endif
 
