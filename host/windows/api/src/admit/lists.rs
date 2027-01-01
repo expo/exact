@@ -308,4 +308,5 @@ pub(super) const STANDARD: &[&str] = &[
     "drags with pan",
     "toggle on a popover",
     "web pages that ask the app before each step",
+    "web pages whose step waits for the app",
 ];

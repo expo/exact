@@ -25,3 +25,30 @@ fn search_and_widget_roles_pass_without_landmarks() {
     );
     assert!(!crate::selection::accessibility(&native_dialog));
 }
+
+#[test]
+fn combobox_needs_a_single_line_text_field() {
+    for (tag, accepted) in [
+        ("input", true),
+        ("input type=\"text\"", true),
+        ("input type=\"password\"", false),
+        ("textarea", false),
+        (
+            r#"input -exact-text-axis="vertical" field-sizing="content" bind=text"#,
+            false,
+        ),
+        ("row", false),
+    ] {
+        let (dir, plan) = compile_ios_plan(&format!(
+            "component App:\n  state text = \"\"\n  view:\n    {tag} role=\"combobox\" aria-label=\"Command\"\n"
+        ));
+        let result = admit_ios_plan(&plan, dir.path(), false);
+        if accepted {
+            result.unwrap();
+            assert!(selection::accessibility(&plan));
+        } else {
+            assert!(result.unwrap_err().iter().any(|error| error.key.as_deref()
+                == Some("host.ios.unpresented-role.combobox")), "{tag}");
+        }
+    }
+}

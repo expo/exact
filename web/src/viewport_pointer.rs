@@ -474,12 +474,13 @@ pub(crate) fn literal(plan: &mut exact_plan::Plan, value: &Value) -> Code {
 }
 
 /// `templates` keeps tints live, because a tinted template needs more than a color.
-pub(crate) fn lower(plan: &mut exact_plan::Plan, templates: bool) -> Sheet {
+pub(crate) fn lower(plan: &mut exact_plan::Plan, templates: bool, embedded: bool) -> Sheet {
     let mut sheet = Sheet::default();
     if !declared(plan) {
         return sheet;
     }
-    let view = Plan::new(plan);
+    let mut view = Plan::new(plan);
+    view.facts.route_options.embedded = embedded;
     let mut inputs = Inputs::new(plan);
     for row in &plan.derives {
         let choices = row.owner.is_none().then(|| inputs.read(row.body)).flatten();
