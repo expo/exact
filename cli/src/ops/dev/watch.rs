@@ -306,12 +306,12 @@ impl Data {
         paths.map(|path| (path.clone(), probe(&path))).collect()
     }
 
-    fn update(&mut self, found: Result<BTreeSet<PathBuf>, String>) {
-        // A manifest that is wrong now can be repaired in any file of before.
-        if let Ok(paths) = found {
+    fn find(&mut self, root: &Path) -> BTreeMap<PathBuf, Option<Stamp>> {
+        // Keep the old paths on failure so a repair to any of them wakes the watcher.
+        if let Ok(paths) = (self.find)(root) {
             self.paths[0] = paths;
         }
-        self.seen = self.read();
+        self.read()
     }
 }
 
@@ -419,7 +419,8 @@ impl InputWatch {
             self.data_dir.as_deref(),
         );
         // A file that was written again with the same contents replaces nothing.
-        let newer = self.differing().iter().any(|path| {
+        let data = self.data.as_ref().map(Data::read);
+        let newer = self.differing(data.as_ref()).iter().any(|path| {
             let known = self.contents.get(path).and_then(|(_, digest)| *digest);
             known.is_none() || path.is_symlink() || digest(path) != known
         });
@@ -438,7 +439,7 @@ impl InputWatch {
     }
 
     /// The inputs that are not as the last build found them.
-    fn differing(&self) -> BTreeSet<PathBuf> {
+    fn differing(&self, data: Option<&BTreeMap<PathBuf, Option<Stamp>>>) -> BTreeSet<PathBuf> {
         fn between<T: PartialEq>(old: &[(PathBuf, T)], new: &[(PathBuf, T)]) -> Vec<PathBuf> {
             let [old, new] = [old, new].map(|all| {
                 let all = all.iter().map(|(path, stamp)| (path, stamp));
@@ -454,8 +455,7 @@ impl InputWatch {
         let typescript = self.ts_imports.iter().flatten();
         let typescript = typescript.filter(|(path, stamp)| probe(path) != *stamp);
         paths.extend(typescript.map(|(path, _)| path.clone()));
-        if let Some(data) = &self.data {
-            let now = data.read();
+        if let (Some(data), Some(now)) = (&self.data, data) {
             let all = data.seen.keys().chain(now.keys());
             let all = all.filter(|path| data.seen.get(*path) != now.get(*path));
             paths.extend(all.cloned());
@@ -615,7 +615,7 @@ impl InputWatch {
         self.captured = SystemTime::now();
         let (paths, seen) = Default::default();
         let mut data = Data { find, paths, seen };
-        data.update(find(&self.root));
+        data.seen = data.find(&self.root);
         self.data = Some(data);
         self.remember();
     }
@@ -751,11 +751,11 @@ impl InputWatch {
             }
             // Check the old dependencies after discovery, before replacing their stamps.
             let scripts = self.ts_imports.is_some().then(|| self.typescript_inputs());
-            let found = self.data.as_ref().map(|data| (data.find)(&self.root));
-            let mut changed = (!manual).then(|| self.differing());
+            let found = self.data.as_mut().map(|data| data.find(&self.root));
+            let mut changed = (!manual).then(|| self.differing(found.as_ref()));
             self.ts_imports = scripts;
             if let (Some(data), Some(found)) = (&mut self.data, found) {
-                data.update(found);
+                data.seen = found;
             }
             if self.app_dirs.is_none() {
                 self.app_dirs = directory_ids(&self.root);
