@@ -3,6 +3,7 @@
 //! such a panel by `navigation.tab-panel`. Beside it, the navigation choices a product's
 //! links hold: whether the plan declares a tab, and whether it sets a native bar.
 use crate::{
+    closed_words,
     sites::{enclosing, node_bindings, BindingKey},
     vocab::PropId,
 };
@@ -69,7 +70,6 @@ pub fn visit_native_tab_bars<const SELECT: u32>(
     include: impl Fn(NodesId) -> bool,
     mut visit: impl FnMut(NodesId, bool),
 ) {
-    use crate::any_word;
     use crate::native_tables::{bundled_tab_icon, remote_tab_icon};
     use crate::vocab::{NodeType, StyleId};
     use alloc::collections::BTreeMap;
@@ -108,10 +108,10 @@ pub fn visit_native_tab_bars<const SELECT: u32>(
                 }
                 let (mut local, mut remote) = (false, false);
                 for b in node_bindings(p, &image).filter(|b| b.is_prop(PropId::ImageSource)) {
-                    mounts.visit_sources(id, b, |b| {
+                    mounts.visit_sources(id, b, |word| {
                         local |=
-                            any_word(p, b, |s| s.starts_with("symbol:") || bundled_tab_icon(s));
-                        remote |= photos && any_word(p, b, remote_tab_icon);
+                            word.is_none_or(|s| s.starts_with("symbol:") || bundled_tab_icon(s));
+                        remote |= photos && word.is_none_or(remote_tab_icon);
                     });
                 }
                 if !local && !remote {
@@ -135,40 +135,49 @@ impl<const SELECT: u32> crate::Mounts<'_, SELECT> {
         self.ancestors_until(parent, arm, None, |_, _, _| true)
     }
 
-    /// Visits `binding` of a child of `tab`. Where it is a prop of a component, visits instead what
-    /// each call in `tab` passes, so that the same component elsewhere has no say.
+    /// Visits each word that `binding` of a child of `tab` can take, and `None` where it can take
+    /// others. A prop of a component takes what the calls in `tab` pass, so that the same component
+    /// elsewhere has no say.
     fn visit_sources(
         &self,
         tab: NodesId,
         binding: BindingsRow,
-        mut visit: impl FnMut(&BindingsRow),
+        mut visit: impl FnMut(Option<&str>),
     ) {
-        if SELECT & crate::COMPONENTS == 0 {
-            return visit(&binding);
-        }
         let p = self.plan;
-        let mut props = BTreeSet::new();
+        let mut seen = BTreeSet::new();
         let mut pending = Vec::from([binding]);
         while let Some(binding) = pending.pop() {
-            let derive = crate::direct(&p.code_at(binding.expr), Opcode::LoadDerive);
-            let Some((id, (def, prop))) = derive.and_then(|id| Some((id, p.component_prop(id)?)))
-            else {
-                visit(&binding);
-                continue;
-            };
-            if !props.insert(id) {
-                continue;
+            let (mut props, mut closed) = (Vec::new(), false);
+            if SELECT & crate::COMPONENTS != 0 {
+                let results = crate::code::results::<true>(p, binding.expr, |id| {
+                    props.extend(p.component_prop(id).map(|prop| (id, prop)));
+                    true
+                });
+                closed = results.iter().all(Option::is_some);
+                let words = results.iter().flatten().filter_map(|v| v.as_str());
+                words.for_each(|s| visit(Some(s)));
             }
-            for call in p.component_uses.iter().filter(|u| u.def == def) {
-                if !self.nearest(call.parent, call.arm).contains(&tab) {
+            // The values of a state slot are known where the whole binding reads it.
+            closed = closed || props.is_empty() && closed_words(p, &binding, |s| visit(Some(s)));
+            if !closed {
+                visit(None);
+            }
+            for (id, (def, prop)) in props {
+                if !seen.insert(id) {
                     continue;
                 }
-                match call.args.iter().nth(prop as usize) {
-                    Some(arg) => pending.push(BindingsRow {
-                        expr: p.arg(arg).expr,
-                        ..binding
-                    }),
-                    None => visit(&binding),
+                for call in p.component_uses.iter().filter(|u| u.def == def) {
+                    if !self.nearest(call.parent, call.arm).contains(&tab) {
+                        continue;
+                    }
+                    match call.args.iter().nth(prop as usize) {
+                        Some(arg) => pending.push(BindingsRow {
+                            expr: p.arg(arg).expr,
+                            ..binding
+                        }),
+                        None => visit(None),
+                    }
                 }
             }
         }

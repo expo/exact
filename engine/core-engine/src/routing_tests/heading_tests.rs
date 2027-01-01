@@ -701,27 +701,28 @@ component App:
           Icon(src="assets/saved.png")
           text "Saved"
 component Icon(src: string):
+  derive url = src
   view:
-    image src alt="" width=22 height=22
+    image url alt="" width=22 height=22
 "#;
-    let plan = contract::compile(source).unwrap();
-    assert_eq!(plan.component_uses.len(), 2);
-    assert!(exact_core_link::plan_uses_native_tab_bar(&plan));
-    let mut h = Host::new(&plan);
-    h.apply(&Op::Open("/"));
-    h.apply(&Op::Present);
-    let specs = ["home", "saved"].map(|id| {
-        let tab = h.node(id);
-        h.scene
-            .row::<exact_scene::TabBarItem>(tab)
-            .unwrap()
-            .1
-            .to_owned()
-    });
-    assert_eq!(
-        specs,
-        ["4:Home15:assets/home.png0:", "5:Saved16:assets/saved.png0:"]
-    );
+    for (folder, bundled) in [("assets/", true), ("https://example.com/", false)] {
+        let plan = contract::compile(&source.replace("assets/", folder)).unwrap();
+        assert_eq!(plan.component_uses.len(), 2);
+        assert!(exact_core_link::native_tabs(&plan, true).bar);
+        assert_eq!(exact_core_link::plan_uses_native_tab_bar(&plan), bundled);
+        if !bundled && cfg!(not(exact_tab_images)) {
+            continue;
+        }
+        let mut h = Host::new(&plan);
+        h.apply(&Op::Open("/"));
+        h.apply(&Op::Present);
+        for (id, title) in [("home", "4:Home"), ("saved", "5:Saved")] {
+            let tab = h.node(id);
+            let (_, spec) = h.scene.row::<exact_scene::TabBarItem>(tab).unwrap();
+            let src = format!("{folder}{id}.png");
+            assert_eq!(*spec, format!("{title}{}:{src}0:", src.len()));
+        }
+    }
 }
 
 #[test]

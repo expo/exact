@@ -329,6 +329,7 @@ component App:
           Icon(src="FIND", on=(nav.tab == "search"))
           text "Search"
 component Icon(src: string, on: bool):
+  derive url = on ? src : src
   view:
 ICON
 component Picture(src: string):
@@ -342,6 +343,8 @@ component Picture(src: string):
       image src alt="" width=20 height=20 opacity=0.5"#;
     let boxed = r#"    view:
       image src alt="" width=20 height=20"#;
+    let derived = r#"    image url alt="" width=20 height=20"#;
+    let nested_choice = "    Picture(src=(on ? src : src))";
     let (tab, search) = (
         r#"role="tab""#,
         r#"role="tab button" rel="search" tabPlacement="separate""#,
@@ -361,6 +364,12 @@ component Picture(src: string):
         ("bundled", image, tab, bundled, Some(false)),
         ("not an icon", image, tab, other, None),
         ("boxed", boxed, tab, https, None),
+        ("derived", derived, tab, https, remote),
+        ("derived bundled", derived, tab, bundled, Some(false)),
+        ("derived, not an icon", derived, tab, other, None),
+        ("choice", nested_choice, tab, https, remote),
+        ("choice bundled", nested_choice, tab, bundled, Some(false)),
+        ("choice, not an icon", nested_choice, tab, other, None),
     ] {
         let source = source
             .replace("ICON", icon)
@@ -373,6 +382,18 @@ component Picture(src: string):
             let tabs = exact_core_link::native_tabs(plan, true);
             let found = tabs.bar.then_some(tabs.remote_icons);
             assert_eq!(found, bar, "{name}, {sharing}");
+            let bundled = exact_core_link::plan_uses_native_tab_bar(plan);
+            assert_eq!(bundled, bar == Some(false), "{name}, {sharing}");
+            let mut index = exact_core_plan::ComponentCache::default();
+            let mounts: exact_core_plan::Mounts<'_> =
+                exact_core_plan::Mounts::new(plan, &mut index);
+            let can_hide = mounts.apple_visibility(true);
+            let list = plan.nodes.iter().position(|n| {
+                exact_core_plan::node_bindings(plan, &n)
+                    .any(|b| exact_core_plan::BindingKey::direct_text(&b, plan) == Some("tablist"))
+            });
+            let list = exact_plan::NodesId(list.unwrap() as u32);
+            assert_eq!(can_hide(list), bar.is_none(), "{name}, {sharing}");
         }
     }
 }
