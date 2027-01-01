@@ -10,7 +10,7 @@ mod pairs;
 mod shaper;
 
 pub use outline::{
-    ANYWHERE, GlyphKey, Line, Mask, Point, Rule, bounds, crossing, fill, lines, rasterize,
+    ANYWHERE, GlyphKey, Line, Mask, Point, Rule, bounds, contours, crossing, fill, lines, rasterize,
 };
 pub use shaper::BundledShaper;
 
@@ -154,6 +154,13 @@ impl Face {
             _ => SANS,
         };
         Self(u32::from(weight.clamp(100, 900)) | absent << 16)
+    }
+
+    /// The face in place of the platform's system font or its monospaced one, if a bundled font has it.
+    pub fn system(weight: u16, italic: bool, fixed: bool) -> Option<Self> {
+        let family = if fixed { MONO_FAMILY } else { 0 };
+        let face = Self::requested(FontId::generic(family, italic), weight);
+        face.absent().is_none().then_some(face)
     }
 
     pub fn of(index: u32) -> Self {

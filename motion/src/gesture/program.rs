@@ -300,6 +300,8 @@ pub struct SingleProgram {
     /// Whether a swipe takes the press under it when it reaches its knee, and not only when it
     /// commits.
     pub press_ends_at_knee: bool,
+    /// A horizontal swipe also presents vertical travel after recognition.
+    pub follow_y: bool,
 }
 
 /// Paired `(Translate, Scale)` Gesture Program for photo pan+pinch (`LLP 1215.001` D1, D3).
@@ -429,6 +431,7 @@ impl GestureProgram {
             scroll: ScrollPolicy::DirectionalLock,
             knee_percent: None,
             press_ends_at_knee: false,
+            follow_y: false,
         })
     }
 
@@ -479,6 +482,7 @@ impl GestureProgram {
             scroll: ScrollPolicy::DirectionalLock,
             knee_percent: None,
             press_ends_at_knee: false,
+            follow_y: false,
         })
     }
 
@@ -516,6 +520,7 @@ impl GestureProgram {
             scroll: ScrollPolicy::DirectionalLock,
             knee_percent: None,
             press_ends_at_knee: false,
+            follow_y: false,
         })
     }
 
@@ -574,6 +579,11 @@ impl SingleProgram {
         ) {
             return Err(GestureError::InvalidSpec(
                 "GestureProgram property must be Translate, Scale, Rotate, Opacity, or Height",
+            ));
+        }
+        if self.follow_y && !(self.is_swipe() && self.channel == InputChannel::PanX) {
+            return Err(GestureError::InvalidSpec(
+                "follow=both needs a horizontal swipe",
             ));
         }
         if self.channel == InputChannel::PanXY && self.property != Property::Translate {

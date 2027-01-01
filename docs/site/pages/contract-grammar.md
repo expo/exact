@@ -1479,7 +1479,7 @@ Its timers and requests do not wait for the tab to be selected, and they continu
 
 #### A read per keyed row
 
-Keep a screen's read in the component that shows the answer. Give each live screen a unique key. Swapping two screens keeps both requests. Removing a key cancels its request and discards its answer. Opening that key again starts a fresh read.
+Give each row a unique key. In the component that owns the request, use `match` to show the answer or a retry button. If the rows move after a failure, **Retry 2** still asks for item 2 alone.
 
 ```contract
 source load(id: number) -> string:
@@ -1488,21 +1488,33 @@ source load(id: number) -> string:
 component App:
   state ids = [1, 2]
   view:
-    column:
+    scroll width="100%" height="100%":
       for id in ids key=id:
         Item(id=id)
 
 component Item(id: number):
   resource name = load(id) as shape string
+  action reload:
+    refresh name
   view:
-    text name
+    match name:
+      case Ok(value):
+        text value
+      case Pending:
+        text "Loading"
+      case Failed(error):
+        button `Retry ${id}` press=reload
 ```
+
+Swapping two rows keeps both requests. Removing a key cancels its request and discards its answer. Adding that key again starts a fresh read. If the resource has a `when` condition, add `case Idle` for when the condition is false. While it is false, `refresh name` sends no request.
 
 The child must stay mounted for the whole row. Use one `for` outside other branches and loops, without virtualization. The key, request arguments and `when` condition can use the item, values available at the root and a view `let` made from them. Keep the index, row state and other row answers out of them.
 
 A row read starts with the shape's empty value. Pass all inputs in the source call. Each input identifies the answer, so a row read cannot use `with`. Keep `pages`, `keep` and custom placeholders outside the row.
 
-`pending(name)`, `failed(name)`, `failure(name)` and `current(name)` follow the key when rows move. A child that receives `name` sees the same status. To show when a read is idle, test its `when` condition in the view. For shared status, outcome matching or refresh, declare a list resource in the root. Device facts such as `exactViewport()` are shared across rows. Declare them without `when` and put the condition in the view.
+`pending(name)`, `failed(name)`, `failure(name)` and `current(name)` follow the key when rows move. A child that receives `name` sees the same status. Pass it the `reload` action too if it draws the retry button. To refresh all rows together, declare a list resource in the root.
+
+Device facts such as `exactViewport()` are shared across rows. Declare them without `when` and put the condition in the view.
 
 ### Accessible controls
 
@@ -1802,6 +1814,8 @@ component App:
 ```
 
 On iOS, macOS, Android, Linux and Windows, `pathLength` takes a literal above 0. On the web it can also follow state. [Animate a drawing](motion.md#animate-a-drawing) shows a ring and a line that fill up.
+
+Outside the web, a `path`, `polygon` or `polyline` whose `d` or `points` follows state can have up to 2,048 segments. Moves and closes count. The text and the encoded outline must each fit in 64 KiB. A shape that exceeds either limit draws nothing. On iOS, Android and macOS, the development log names the shape, its `testId` if set, and the limit it exceeded. Split a long drawing into several shapes.
 
 Outside the web, a shape whose `d` or dashes follow state gets at most 1,000 dashes and gaps. With `stroke-dasharray="6 4"` that is an outline 5,000 units long. A stroke that needs more is drawn solid, and the log says so. Use longer dashes, or leave out the part of the outline that is out of sight. `exact check` refuses such a list on a shape that never changes.
 
@@ -3270,7 +3284,7 @@ On Android, only a file input opens while it has `display="none"`.
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `haptic(kind)` | Plays a haptic: `"selection"`, `"impact"`, `"impact-light"`, `"impact-medium"`, `"impact-heavy"`, `"impact-soft"`, `"impact-rigid"`, `"success"`, `"warning"` or `"error"`. | All six |
-| `motion(transition="none")` | Shows the changes of this action [without their transitions](motion.md#skip-the-transitions-of-one-update). | Web, iOS, macOS, Android |
+| `motion(transition="none")` | Shows the changes of this action [without their transitions](motion.md#skip-the-transitions-of-one-update). | All six |
 | `motion(id, then=action)` | Runs `action` once the element [has finished the motion](motion.md#run-an-action-when-a-motion-ends) that this action starts. | Web, Android, Linux, Windows, and standalone iOS and macOS without a `collection` or, on iOS, a `canvas` drawer |
 | `setScheme(scheme)` | Uses `"light"`, `"dark"` or `"system"` colours. | All five, Windows |
 | `setRootFontSize(size)` | Sets the size that `rem` follows: a number of pixels, a percentage such as `"125%"`, or `"medium"` for the host's own. | All five |

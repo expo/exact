@@ -4516,7 +4516,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "tz-rs",
  "tzdb",
  "ureq",
 ]

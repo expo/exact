@@ -509,6 +509,8 @@ const EFFECTS: &[StyleId] = &[
     StyleId::BoxShadow,
     StyleId::Filter,
     StyleId::TextShadow,
+    StyleId::TextStrokeWidth,
+    StyleId::TextStrokeColor,
 ];
 
 /// Why a window would not play a transition.
