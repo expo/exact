@@ -321,4 +321,5 @@ pub(super) const STANDARD: &[&str] = &[
     "toggle on a dialog with popover",
     "a rectangle in the source of a popover",
     "files, text and links from another application",
+    "a switch in a grouped row",
 ];
