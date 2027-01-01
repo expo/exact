@@ -113,7 +113,7 @@ pub(crate) fn upper_camel_name(name: &str) -> String {
 pub(crate) fn contract_only_option(package: &str, option: &str) -> bool {
     match package {
         "@exact/clipboard" => matches!(option, "sensitive" | "expiresIn" | "localOnly"),
-        "@exact/notifications" => matches!(option, "tapUrl" | "actions" | "at" | "daily"),
+        "@exact/notifications" => matches!(option, "tapUrl" | "at" | "daily"),
         _ => false,
     }
 }
@@ -654,7 +654,12 @@ pub(crate) fn parse_package(
             .as_str()
             .ok_or_else(|| format!("{package_id}: operation missing name"))?
             .to_owned();
-        let options = parse_fields(&op["options"])?;
+        let mut options = parse_fields(&op["options"])?;
+        // The plain reminder provider omits the entire actions field (see
+        // modules/schema::local::reminder_provider). Other optional fields keep their slots.
+        if package_id == "@exact/notifications" && wire_name == "scheduleLocal" {
+            options.retain(|field| field.wire_name != "actions");
+        }
         let result = WireType::from_json(&op["result"])?;
         operations.push(PkgOp {
             wire_name,
@@ -1385,6 +1390,37 @@ mod tests {
         assert!(
             c.contains("exact_pkg_local_auth_authenticate"),
             "local_auth authenticate must be generated for C"
+        );
+    }
+
+    #[test]
+    fn plain_reminders_use_the_host_provider_record() {
+        let id = "@exact/notifications";
+        let pkg = parse_package(id, "notifications", declaration_json(id).unwrap()).unwrap();
+        let schedule = pkg
+            .operations
+            .iter()
+            .find(|op| op.wire_name == "scheduleLocal")
+            .unwrap();
+        let fields: Vec<_> = schedule
+            .options
+            .iter()
+            .map(|f| f.wire_name.as_str())
+            .collect();
+        assert_eq!(
+            fields,
+            [
+                "at",
+                "body",
+                "channelId",
+                "daily",
+                "group",
+                "groupSummary",
+                "id",
+                "requestPermission",
+                "tapUrl",
+                "title"
+            ]
         );
     }
 }
