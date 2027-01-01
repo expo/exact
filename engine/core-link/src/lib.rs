@@ -190,6 +190,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         action_calls: calls_actions(plan),
         bottom_bar: exact_core_plan::has_bottom_bar(plan),
         fenced_sends: fenced_sends(plan),
+        inline_flex: layout::inline_flex(plan),
     }
 }
 
@@ -431,7 +432,7 @@ fn link_product<const EMIT: bool>(
     if any || has("style.order") {
         out.push_str(exact_plan::code_links::ITEM_ORDER);
     }
-    let inline_flex = any || layout::inline_flex(p);
+    let inline_flex = layout::inline_flex(p);
     if inline_flex {
         out.push_str(exact_plan::code_links::INLINE_FLEX);
     }

@@ -57,7 +57,7 @@ fn inline_driver(flex: FlexMode, grid: bool) -> &'static str {
     }
 }
 
-/// A replacement can introduce a table or put an existing flex box in a line.
+/// A replacement can introduce a table. Keep the original product's inline capability.
 pub(super) fn enable_updates(links: &mut String) {
     use exact_core_layout::solver_link;
     for flex in [FlexMode::Off, FlexMode::Rows, FlexMode::Full] {
@@ -73,16 +73,11 @@ pub(super) fn enable_updates(links: &mut String) {
         }
     }
     for flex in [FlexMode::Rows, FlexMode::Full] {
-        for old in [
-            inline_driver(flex, false),
-            solver_link(flex, true, false, false),
-            solver_link(flex, true, true, false),
-        ] {
-            if links.contains(old) {
-                *links = links
-                    .replace(old, inline_driver(flex, true))
-                    .replace("grid: false", "grid: true");
-            }
+        let old = inline_driver(flex, false);
+        if links.contains(old) {
+            *links = links
+                .replace(old, inline_driver(flex, true))
+                .replace("grid: false", "grid: true");
         }
     }
 }

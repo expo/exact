@@ -1261,10 +1261,6 @@ impl Lowerer<'_> {
             &mut origins,
             self.authored_choices.is_some(),
         );
-        let handler_refs: Vec<(EventKind, exact_plan::ActionsId, &[Code])> = handlers
-            .iter()
-            .map(|(e, a, c)| (*e, *a, c.as_slice()))
-            .collect();
         self.check_holds_children(tag, &t, children)?;
         if t.node_type.is_text_leaf() {
             text_children::check(
@@ -1300,7 +1296,19 @@ impl Lowerer<'_> {
         } else {
             None
         };
-        let container = self.text_container(tag, run, expanded, &mut bindings, &mut origins);
+        let container = self.text_container(
+            (tag, t.node_type),
+            run,
+            expanded,
+            &mut bindings,
+            &mut origins,
+            (scope, locals),
+        )?;
+        let has_words = container.as_ref().is_some_and(|c| c.words.is_some());
+        let (word_handlers, handler_refs): (Vec<_>, Vec<_>) = handlers
+            .iter()
+            .map(|(e, a, c)| (*e, *a, c.as_slice()))
+            .partition(|(e, _, _)| has_words && text_children::observes_words(*e));
         let items = container.as_ref().is_some_and(|c| c.items);
         let id = self.b.node(
             container.as_ref().map_or(t.node_type, |c| c.kind) as u8,
@@ -1379,9 +1387,18 @@ impl Lowerer<'_> {
             }
             sites.nodes.push(site);
         }
-        let child = container
-            .and_then(|c| c.words)
-            .map(|w| self.word_node(id, arm, w, attrs, *span, *instance, &competing));
+        let child = container.and_then(|c| c.words).map(|w| {
+            self.word_node(
+                id,
+                arm,
+                w,
+                &word_handlers,
+                attrs,
+                *span,
+                *instance,
+                &competing,
+            )
+        });
         if let Some(sites) = &mut self.sites {
             for (row, choice) in row_choices {
                 let owner = child

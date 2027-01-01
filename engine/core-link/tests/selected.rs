@@ -969,3 +969,26 @@ fn kept_mutation_rows_select_only_their_product_reader() {
         );
     }
 }
+
+#[test]
+fn plan_updates_keep_inline_layout_only_where_linked() {
+    for display in ["block", "flex", "inline-flex"] {
+        let source = format!("component App:\n  view:\n    view:\n      text \"A\" display=\"{display}\"\n      button \"B\" appearance=\"none\"\n");
+        let plan = contract::compile(&source).unwrap();
+        let mut links = exact_core_link::emit(&plan).unwrap();
+        assert!(links.contains("buttons: true"));
+        exact_core_link::enable_plan_updates(&mut links);
+        let inline = display == "inline-flex";
+        assert_eq!(
+            exact_core_link::archive_code(&plan).links(exact_plan::code_links::INLINE_FLEX),
+            inline,
+            "{display}"
+        );
+        assert_eq!(
+            links.contains(exact_plan::code_links::INLINE_FLEX),
+            inline,
+            "{display}"
+        );
+        assert_eq!(links.contains("driver_inline_flex"), inline, "{display}");
+    }
+}

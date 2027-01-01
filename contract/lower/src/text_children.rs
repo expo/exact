@@ -100,18 +100,20 @@ impl Lowerer<'_> {
     /// paragraph keeps its runs together inside the scrollport.
     pub(super) fn text_container(
         &mut self,
-        tag: &str,
+        (tag, node): (&str, NodeType),
         run: bool,
         attrs: &[Attr],
         bindings: &mut Vec<BindingsRow>,
         origins: &mut Option<Vec<Origin>>,
-    ) -> Option<Container> {
+        (scope, locals): (&Scope, u16),
+    ) -> Result<Option<Container>, LowerError> {
         if !self.cx.native_scene
             || self.cx.web_target
+            || node != NodeType::Text
             || run
             || !matches!(tag, "text" | "p" | "strong" | "em")
         {
-            return None;
+            return Ok(None);
         }
         let items = attrs
             .iter()
@@ -128,25 +130,66 @@ impl Lowerer<'_> {
         } else if items {
             NodeType::View
         } else {
-            return None;
+            return Ok(None);
         };
-        // A line that shrinks fits the scrollport instead of scrolling. Flex and grid items
-        // already have an automatic minimum.
-        let shrinks = attrs
-            .iter()
-            .rfind(|a| a.name == "text-fit")
-            .is_some_and(|a| !scroll_bounds::is_keyword(&a.value, "none"));
-        let words = self.take_words(bindings, origins, items, !items && !shrinks);
-        Some(Container { kind, items, words })
+        // Flex and grid supply an automatic minimum. A scrolling paragraph
+        // needs its longest line unless text-fit shrinks it to the scrollport.
+        let minimum = if items {
+            None
+        } else {
+            let fit = attrs
+                .iter()
+                .rfind(|a| a.name == "text-fit")
+                .map(|a| values::style_input(&a.value));
+            match fit {
+                Some(Expr::Str(s, _)) if !s.trim().eq_ignore_ascii_case("none") => None,
+                None | Some(Expr::Str(..)) => Some(self.fixed(true, "min-content")),
+                Some(value) => {
+                    let at = value.span();
+                    let none = Expr::Binary(
+                        contract_syntax::BinOp::Eq,
+                        Box::new(value.clone()),
+                        Box::new(Expr::Str("none".into(), at)),
+                        at,
+                    );
+                    let width = Expr::Ternary(
+                        Box::new(none),
+                        Box::new(Expr::Str("min-content".into(), at)),
+                        Box::new(Expr::Str("auto".into(), at)),
+                        at,
+                    );
+                    Some(self.expr_code(&width, scope, locals)?)
+                }
+            }
+        };
+        let words = self.take_words(bindings, origins, items, minimum);
+        if words.is_none() {
+            if let Some(a) = attrs.iter().find(|a| {
+                matches!(
+                    a.name.as_str(),
+                    "markup" | "decorations" | "truncationchange" | "selectionchange" | "atompress"
+                ) || tags::style_rows(&a.name, &a.value)
+                    .iter()
+                    .any(|id| *id != StyleId::UserSelect && paragraph_style(*id))
+            }) {
+                return err(
+                    "lower-attr-tag",
+                    format!("Move `{}` to the child that holds the words. Each child of a flex or grid text is a separate item.", a.name),
+                    a.span,
+                );
+            }
+        }
+        Ok(Some(Container { kind, items, words }))
     }
-    /// Leave the identity, handlers and role on the authored box. The item
-    /// inherits its font and colour and owns the rows that draw a paragraph.
+
+    /// The authored box owns the identity and role. Its label inherits the
+    /// font and colour and owns the rows that draw the paragraph.
     fn take_words(
         &mut self,
         bindings: &mut Vec<BindingsRow>,
         origins: &mut Option<Vec<Origin>>,
         items: bool,
-        widen: bool,
+        minimum: Option<Code>,
     ) -> Option<Words> {
         use exact_kernel_style::PropId;
         let mut words = Words {
@@ -155,12 +198,10 @@ impl Lowerer<'_> {
         };
         // Hosts can clip a label at its frame even when its longest line contributes
         // to scrollable overflow.
-        if widen {
-            words.rows.push(style_row(
-                StyleId::MinWidth,
-                self.fixed(true, "min-content"),
-                IMPLIED,
-            ));
+        if let Some(width) = minimum {
+            words
+                .rows
+                .push(style_row(StyleId::MinWidth, width, IMPLIED));
             if origins.is_some() {
                 words.origins.push(Origin::Tag);
             }
@@ -175,22 +216,21 @@ impl Lowerer<'_> {
             let b = &bindings[i];
             let on_words = if b.kind == BindingKind::Prop {
                 role |= b.id == PropId::AccessibilityRole as u16;
-                b.id == PropId::Text as u16 || b.id == PropId::TextReservation as u16
-            } else {
                 matches!(
-                    StyleId::from_bit(b.id.into()),
+                    PropId::from_wire(b.id),
                     Some(
-                        StyleId::TextDecorationLine
-                            | StyleId::TextDecorationColor
-                            | StyleId::TextOverflow
-                            | StyleId::LineClamp
-                            | StyleId::UserSelect
-                            | StyleId::TextBoxTrim
-                            | StyleId::Fit
-                            | StyleId::AllowsTightening
-                            | StyleId::ContentTransition
+                        PropId::Text
+                            | PropId::TextReservation
+                            | PropId::Markup
+                            | PropId::Decorations
+                            | PropId::DecorationStyles
+                            | PropId::Atoms
+                            | PropId::AtomStyles
+                            | PropId::AtomFaces
                     )
                 )
+            } else {
+                StyleId::from_bit(b.id.into()).is_some_and(paragraph_style)
             };
             if on_words && has_words {
                 words.rows.push(bindings.remove(i));
@@ -232,6 +272,7 @@ impl Lowerer<'_> {
         parent: NodesId,
         arm: Option<ArmsId>,
         words: Words,
+        handlers: &[(EventKind, exact_plan::ActionsId, &[Code])],
         attrs: &[Attr],
         span: Span,
         instance: u32,
@@ -243,7 +284,7 @@ impl Lowerer<'_> {
             arm,
             0,
             &words.rows,
-            &[],
+            handlers,
             None,
         );
         if let Some(sites) = &mut self.sites {
@@ -276,4 +317,30 @@ impl Lowerer<'_> {
         }
         id
     }
+}
+
+pub(super) fn observes_words(event: EventKind) -> bool {
+    matches!(
+        event,
+        EventKind::Selectionchange | EventKind::Truncationchange | EventKind::Atompress
+    )
+}
+
+fn paragraph_style(id: StyleId) -> bool {
+    use StyleId::*;
+    matches!(
+        id,
+        TextDecorationLine
+            | TextDecorationColor
+            | TextOverflow
+            | LineClamp
+            | UserSelect
+            | TextBoxTrim
+            | Fit
+            | AllowsTightening
+            | ContentTransition
+            | TextShadow
+            | TextStrokeWidth
+            | TextStrokeColor
+    )
 }

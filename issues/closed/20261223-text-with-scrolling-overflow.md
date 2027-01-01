@@ -2,8 +2,9 @@
 
 **Status** Closed · 2027-01-01
 
-**Resolution** The text's own box scrolls its paragraph with the padding. The ID, handlers
-and role stay on that box. The layout tests in `contract/cli/tests/it/overflow.rs` check both axes.
+**Resolution** The text's own box scrolls its paragraph with the padding. The ID, role and
+input handlers stay on that box. The label reports selection, truncation and presses on atoms.
+The layout tests in `contract/cli/tests/it/overflow.rs` check both axes.
 
 **Systems** Contract, Native hosts
 

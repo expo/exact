@@ -562,7 +562,7 @@ fn text_containers_place_their_words_and_scroll_the_padding() {
 }
 
 #[test]
-fn text_containers_keep_the_authored_target_and_name() {
+fn text_containers_keep_the_authored_target_and_name_in_the_engine() {
     use exact_core_plan::{node_bindings, BindingKey};
     use exact_kernel_style::PropId;
     use exact_scene::{Kind, Role};
@@ -595,9 +595,8 @@ fn text_containers_keep_the_authored_target_and_name() {
             _ => Role::Text,
         };
         assert_eq!(scene.role(id), Some(role), "{tag}");
-        if tag != "p" {
-            assert_eq!(scene.name(id).as_deref(), Some("Hello"), "{tag}");
-        }
+        let name = if tag == "p" { "" } else { "Hello" };
+        assert_eq!(scene.name(id).as_deref(), Some(name), "{tag}");
     }
 }
 
@@ -697,9 +696,17 @@ fn text_containers_shrink_a_line_to_the_scrollport() {
     for (style, width) in [
         (r#"overflow-x="auto" text-fit="shrink 50%""#, 80.),
         (r#"overflow-x="auto" text-fit="none""#, 144.),
+        (
+            r#"overflow-x="auto" text-fit=(on ? "shrink 50%" : "none")"#,
+            144.,
+        ),
+        (
+            r#"overflow-x="auto" text-fit=(on ? "none" : "shrink 50%")"#,
+            80.,
+        ),
         (r#"display="flex" text-fit="shrink 50%""#, 144.),
     ] {
-        let source = format!("component App:\n  view:\n    column:\n      text \"abcdefghijklmno\" testId=\"fit\" width=80 height=40 white-space=\"nowrap\" {style}\n");
+        let source = format!("component App:\n  state on = false\n  view:\n    column:\n      text \"abcdefghijklmno\" testId=\"fit\" width=80 height=40 white-space=\"nowrap\" {style}\n");
         let (snapshot, scene) =
             crate::exact_runner::first_scene(native(&source, "macos"), 320., 480.);
         let outer = scene
@@ -708,4 +715,92 @@ fn text_containers_shrink_a_line_to_the_scrollport() {
         let words = scene.item(outer.children[0]).unwrap().node;
         assert_eq!(words.width, width, "{style}");
     }
+}
+
+#[test]
+fn text_containers_draw_and_observe_the_inner_text() {
+    use exact_core_plan::{node_bindings, BindingKey};
+    use exact_kernel_style::{PropId, StyleId};
+    use exact_plan::EventKind;
+    let source = r##"decoration found background-color="#ffe08a"
+atom note link="note:" color="#006600"
+
+component App:
+  state cut = false
+  state selected = ""
+  action check(truncated: bool):
+    cut = truncated
+  action remember(e: Selection):
+    selected = e.text
+  action open(e: AtomEvent):
+    selected = e.href
+  view:
+    column:
+      text "**Words**" display="flex" markup="markdown" decorations=TextDecorations(value="Words", spans=[TextDecorationSpan(name="found", start=0, end=2)])
+      text "Words" overflow="auto" text-shadow="0 1px 2px #000000" -webkit-text-stroke="2px #000000"
+      text "Words Words Words" display="grid" line-clamp=1 truncationchange=check
+      text "Words" overflow="auto" user-select="text" selectionchange=remember
+      text "[Words](note:1)" display="grid" markup="markdown" atoms="note" atomFaces=[] atompress=open
+"##;
+    let p = native(source, "macos");
+    for (node, prop) in [
+        (2, PropId::Markup),
+        (2, PropId::Decorations),
+        (2, PropId::DecorationStyles),
+        (10, PropId::Atoms),
+        (10, PropId::AtomStyles),
+        (10, PropId::AtomFaces),
+    ] {
+        assert!(
+            node_bindings(&p, &p.node(NodesId(node))).any(|b| b.is_prop(prop)),
+            "{prop:?}"
+        );
+    }
+    for row in [
+        StyleId::TextShadow,
+        StyleId::TextStrokeWidth,
+        StyleId::TextStrokeColor,
+    ] {
+        assert!(
+            node_bindings(&p, &p.node(NodesId(4))).any(|b| b.is_style(row)),
+            "{row:?}"
+        );
+    }
+    for (node, event) in [
+        (6, EventKind::Truncationchange),
+        (8, EventKind::Selectionchange),
+        (10, EventKind::Atompress),
+    ] {
+        assert!(
+            p.node(NodesId(node))
+                .handlers
+                .iter()
+                .any(|h| p.handler(h).event == event),
+            "{event:?}"
+        );
+    }
+}
+
+#[test]
+fn a_flex_or_grid_text_with_only_children_names_where_to_style_the_words() {
+    for (display, attr) in [
+        ("flex", r#"text-decoration="underline""#),
+        ("grid", "line-clamp=2"),
+        ("flex", r#"text-fit="shrink 50%""#),
+    ] {
+        let source = format!("component App:\n  view:\n    text display=\"{display}\" overflow=\"auto\" {attr}:\n      strong \"A\"\n");
+        let error = contract::compile(&source).err().expect(attr);
+        assert_eq!(error.id, "lower-attr-tag");
+        assert!(
+            error.message.contains(attr.split('=').next().unwrap())
+                && error.message.contains("child"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn svg_text_keeps_its_kind_with_a_display() {
+    let p = native("component App:\n  view:\n    svg width=100 height=50:\n      text \"A\" x=1 y=2 display=\"flex\"\n", "macos");
+    assert_eq!(p.node(NodesId(1)).node_type, NodeType::SvgText as u8);
 }
