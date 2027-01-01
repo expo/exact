@@ -638,6 +638,8 @@ fn text_containers_inline_flex_shares_a_line_in_block_flow() {
     let (a, b) = (item("a"), item("b"));
     assert!(a.width > 0. && a.width < 20.);
     assert_eq!((b.x, b.y), (a.x + a.width, a.y));
+    // The build's check of the first frame has a layout of its own.
+    contract::check(&contract::compile(source).unwrap()).unwrap();
 }
 
 #[test]

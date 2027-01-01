@@ -1316,26 +1316,6 @@ component App:
         assert_eq!((frame.width, frame.height), (24., 130.));
     }
 
-    #[test]
-    fn inline_flex_boxes_share_a_line_in_hostless_layout() {
-        let plan = crate::compile(
-            r#"component App:
-  view:
-    view width=250:
-      text "A" testId="a" display="inline-flex"
-      view testId="b" display="inline-flex" width=30 height=20
-"#,
-        )
-        .unwrap();
-        let mut session = BakedSession::boot(plan, NoData, BootOptions::default()).unwrap();
-        session
-            .compute_layout(session.roots()[0], 300., 600.)
-            .unwrap();
-        let [a, b] = ["a", "b"].map(|id| session.frame(session.tree().find_by_test_id(id)[0]));
-        assert!(a.width > 0. && a.width < 30.);
-        assert_eq!((b.x, b.width), (a.x + a.width, 30.));
-    }
-
     /// A box between two opposing insets passes the start edge only where its own `align-self`
     /// is `unsafe`.
     #[test]
