@@ -28,149 +28,123 @@ class Unfit extends Error {}
 
 type Turn = RequestInit & { signal: AbortSignal }
 
+/** What `resume` passes for a token. The page has none. */
+const ASK = "?"
+const LIMIT = 15_000
+
 /**
  * A client like that of `convexAccount` whose sign-in lives in a cookie. Use a distinct name for each
  * app on the origin.
  *
- * The entry in localStorage tells the other tabs who is signed in:
+ * The cookie belongs to the browser, so `signOut` ends whichever session it has now. A call stops the
+ * one before it. It asks the server once that one has ended and the page has the lock of all tabs.
  *
- * - "+A": A is signed in.
- * - "-A": A has signed out, and the server has not confirmed it. The next start completes it, unless
- *   the cookie is somebody else's by then.
- * - "-": the same for whoever owns the cookie, because the page did not know who that is.
- * - none: nobody.
+ * | the page is | a start, `resume` | the next token | `signIn`              | `signOut`        |
+ * |-------------|-------------------|----------------|-----------------------|------------------|
+ * | idle        | asks              | -              | asks                  | marks, asks      |
+ * | asking      | asks again        | -              | stops it, asks        | stops it, marks  |
+ * | signed in   | asks              | asks           | asks                  | marks, asks      |
+ * | leaving     | signs out first   | -              | signs out first, asks | asks again       |
  *
- * No error and no `null` of `refresh` removes a "-". Only a `signOut` that resolves, a sign-in, or the
- * session of somebody other than A does.
+ * The mark of an unfinished sign-out goes only when the server has confirmed one or accepted a later
+ * sign-in. Other tabs follow the entry of the session. A tab that finds the mark restores nobody.
  */
 export function cookieAccount<Login extends unknown[]>(
   url: string | undefined, name: string, server: CookieServer<Login>
 ) {
-  const item = "exact.convex " + name
+  // Has the identifier of the session, for the other tabs.
+  const session = "exact.convex " + name
+  // Any text in it is the mark.
+  const left = "exact.convex-left " + name
   const { signal } = __exactLogin
   let page: Parameters<NonNullable<Kept["share"]>>[1]
   // The session that this page follows.
   let own = ""
-  let entering: Promise<unknown> | undefined
-  // The requests of this page that run or wait for the lock.
   let turn: AbortController | undefined
-  let departing: Promise<unknown> | undefined
-  // The entry if localStorage refuses it. Then only the channel has it for the other tabs.
-  let unkept: string | undefined
-  const channel = typeof BroadcastChannel === "undefined" ? undefined : new BroadcastChannel(item)
+  let entering = false
+  // Settles with the last request of this page.
+  let last: Promise<unknown> | undefined
+  // The mark if localStorage refuses it.
+  let unwritten: string | null = null
   // Why the last restore failed.
-  let unfit: Unfit | undefined
+  let unfit: unknown
 
-  function entry(): string {
-    if (unkept !== undefined) return unkept
-    try { return localStorage.getItem(item) ?? "" } catch { return "" }
+  function stored(item: string) {
+    try { return localStorage.getItem(item) } catch { return null }
   }
-  const signedIn = (text = entry()) => text[0] === "+" ? text.slice(1) : ""
+  const mark = () => unwritten ?? stored(left)
 
-  function put(text: string) {
-    if (entry() === text) return
-    try {
-      if (text) localStorage.setItem(item, text)
-      else localStorage.removeItem(item)
-      unkept = undefined
-    } catch {
-      unkept = text
-      try { localStorage.removeItem(item) } catch {}
-    }
-    channel?.postMessage(unkept)
-  }
-
-  const unheard = () => new Unfit("This browser cannot write localStorage and has no BroadcastChannel, "
-    + "so a sign-out would not reach the other tabs. `cookieAccount` needs one of them")
-
-  /** Refuses a sign-in whose end would not reach the other tabs. */
-  function connected() {
-    if (channel) return
-    // Without the space after "convex", so that it is no app's entry.
-    const probe = "exact.convex-probe"
-    try {
-      localStorage.setItem(probe, "")
-      localStorage.removeItem(probe)
-    } catch { throw unheard() }
-  }
-
-  /** Sessions without an identifier would all look like the same person's. */
-  function named<Answer extends CookieSession | { refused: string } | null>(answer: Answer): Answer {
-    if (answer && !("refused" in answer) && (typeof answer.id !== "string" || !answer.id)) {
-      throw new Unfit("The session of `cookieAccount` has no `id`. Better Auth puts it in the "
-        + "`sessionId` claim of the token for Convex")
-    }
-    return answer
-  }
-
-  function enter({ accessToken, id }: CookieSession) {
-    put("+" + id)
-    // Storage can have room for the probe but not for the entry.
-    if (unkept && !channel) {
-      unkept = undefined
-      throw unheard()
-    }
-    own = id
-    return { accessToken, refreshToken: "+" + id }
+  /** Nobody is signed in, and no sign-out is unfinished. */
+  function clear() {
+    unwritten = null
+    try { for (const item of [session, left]) localStorage.removeItem(item) } catch {}
   }
 
   function leave() {
-    put("")
+    clear()
     own = ""
+    // A sign-in of another tab that still runs must not take this one for an older mark.
+    const text = crypto.getRandomValues(new Uint32Array(2)).join()
+    try { localStorage.setItem(left, text) } catch { unwritten = text }
   }
 
-  /** Completes the sign-out of the entry. Resolves to the cookie's owner if that is somebody else. */
-  async function finish(init: Turn): Promise<CookieSession | undefined> {
-    const id = entry().slice(1)
-    if (id) {
-      const now = named(await server.refresh(init))
-      init.signal.throwIfAborted()
-      if (now && now.id !== id) return now
+  function enter({ accessToken, id }: CookieSession) {
+    if (typeof id !== "string" || !id) {
+      throw new Unfit("The session of `cookieAccount` has no `id`. Better Auth puts it in the "
+        + "`sessionId` claim of the token for Convex")
     }
-    await server.signOut(init)
-    init.signal.throwIfAborted()
-    leave()
+    try { localStorage.setItem(session, id) } catch {
+      throw new Unfit("This browser cannot write localStorage, so a sign-out would not reach the "
+        + "other tabs. `cookieAccount` needs it")
+    }
+    own = id
+    return { accessToken, refreshToken: id }
   }
 
-  /** Shows somebody who has signed in meanwhile, for example on another site of this server. */
-  function turnTo({ id }: CookieSession) {
-    put("+" + id)
-    look()
-  }
-
-  /**
-   * Runs the requests of one tab at a time. It gives up the lock when the sign-in or the actor ends,
-   * or fails after `ms`, and aborts the requests then. A sign-out also aborts them, and the package
-   * then ends what waits for them.
-   */
-  async function locked<T>(run: (init: Turn) => Promise<T>, ms = 15_000) {
+  /** Runs after the one before has settled, or reached its limit. One tab at a time has the lock. */
+  async function operate<T>(run: (init: Turn) => Promise<T>, enters = false): Promise<T> {
+    unfit = undefined
     if (!navigator.locks) {
       throw new Unfit("This page has no Web Locks (`navigator.locks`), so two tabs could change the "
         + "cookie at once. `cookieAccount` needs them. Browsers have them on HTTPS and localhost")
     }
+    turn?.abort()
     const mine = turn = new AbortController()
+    entering = enters
+    const stop = () => mine.abort()
+    signal.addEventListener("abort", stop)
+    if (signal.aborted) stop()
     const init: Turn = {
       credentials: "include", cache: "no-store", redirect: "error", signal: mine.signal,
     }
-    const over = new Promise<undefined>(resolve => {
-      mine.signal.addEventListener("abort", () => resolve(undefined))
+    const work = navigator.locks.request(session, { signal: mine.signal },
+      () => page.within(LIMIT, run(init)))
+    last = work.catch(() => {}).then(() => {
+      signal.removeEventListener("abort", stop)
+      if (turn === mine) entering = false
     })
-    const quit = () => mine.abort()
-    signal.addEventListener("abort", quit)
-    const take = async () =>
-      mine.signal.aborted ? undefined : Promise.race([run(init), over])
-    const work = page.until(navigator.locks.request(item, take)
-      // The package would take an answer for the end of the session.
-      .then(answer => mine.signal.aborted ? new Promise<never>(() => {}) : answer))
-    try { return await page.within(ms, work) } finally {
-      quit()
-      signal.removeEventListener("abort", quit)
+    try {
+      const answer = await page.within(LIMIT, work)
+      if (!mine.signal.aborted) return answer
+    } catch (error) {
+      if (!mine.signal.aborted) {
+        stop()
+        throw error
+      }
     }
+    // The package has ended what waited for this, and would take an answer for that of the next.
+    return new Promise(() => {})
+  }
+
+  async function finish(init: Turn) {
+    await server.signOut(init)
+    init.signal.throwIfAborted()
+    clear()
   }
 
   /** Follows a sign-in or a sign-out of another tab, or of the client before a reset. */
   function look() {
-    const id = signedIn()
+    const id = stored(session) ?? ""
     if (entering || id === own) return
     own = id
     page.end("")
@@ -178,99 +152,73 @@ export function cookieAccount<Login extends unknown[]>(
     if (id) void page.resume().then(signedIn => signedIn || page.resume()).catch(() => {})
   }
 
-  /**
-   * Signs out the person of this page. During a sign-in, or if the page knows nobody, that is
-   * whoever owns the cookie. The entry has the sign-out before anything else happens.
-   */
-  async function depart() {
-    const text = entry(), person = entering ? "" : own || text.slice(1)
-    // An entry of somebody who has signed in since stays.
-    if (entering || !text || text === "+" + person) put("-" + person)
-    own = ""
-    turn?.abort()
-    // The package now ends what waits for the sign-in before.
-    await null
-    await locked(async init => {
-      // A tab that had not heard of the sign-out can have written its answer since.
-      if (person && signedIn() === person) put("-" + person)
-      if (entry()[0] !== "-") return look()
-      const now = await finish(init)
-      if (now) turnTo(now)
-    }, 3000)
-  }
-
   const auth: Auth<Login> = {
-    signIn(_, ...login) {
-      own = ""
-      const run = locked(async init => {
-        connected()
-        if (entry()[0] === "-") await finish(init).catch(() => {})
-        init.signal.throwIfAborted()
-        // Its cookie replaces the one before, whoever owns that. A refusal leaves it alone.
-        const answer = await server.signIn(init, ...login)
-        init.signal.throwIfAborted()
-        if ("refused" in answer) return answer
-        try { return enter(named(answer)) } catch (error) {
-          put("-")
-          await finish(init).catch(() => {})
-          throw error
-        }
-      }).finally(() => { if (entering === run) entering = undefined })
-      entering = run
-      return run as ReturnType<typeof auth.signIn>
-    },
+    signIn: (_, ...login) => operate(async init => {
+      const before = mark()
+      if (before !== null) await finish(init).catch(() => {})
+      init.signal.throwIfAborted()
+      // Its cookie replaces the one before, whoever owns that. A refusal leaves it alone.
+      const answer = await server.signIn(init, ...login)
+      init.signal.throwIfAborted()
+      if ("refused" in answer) return answer
+      const now = mark()
+      // Another tab has signed out since, and waits for the lock.
+      if (now !== null && now !== before) return undefined!
+      clear()
+      try { return enter(answer) } catch (error) {
+        leave()
+        await finish(init).catch(() => {})
+        throw error
+      }
+    }, true),
 
     async refresh(_, token) {
-      const connection = token[0] === "+"
-      return (await locked(async init => {
-        connected()
-        const left = entry()[0] === "-"
-        // The person can sign in meanwhile, so a `resume` does not wait for it.
-        const now = left ? await finish(init).catch(error => {
-          throw new Unfit("An earlier sign-out is not finished. " + error)
-        }) : named(await server.refresh(init))
-        init.signal.throwIfAborted()
-        // Another tab has signed out since and waits for the lock.
-        if (!left && entry()[0] === "-") return
-        if (!now) {
-          // A first visit has no session that could have ended.
-          const known = !left && (connection || signedIn())
-          leave()
-          return known ? null : undefined
-        }
-        if (connection && "+" + now.id !== token) return turnTo(now)
-        return enter(now)
-      }).catch(error => {
+      try {
+        return (await operate(async init => {
+          if (mark() !== null) return void await finish(init)
+          const now = await server.refresh(init)
+          init.signal.throwIfAborted()
+          if (mark() !== null) return
+          if (!now) {
+            // A first visit has no session that could have ended.
+            const known = own
+            clear()
+            own = ""
+            return known ? null : undefined
+          }
+          const next = enter(now)
+          if (token === ASK || token === now.id) return next
+          // Somebody else has signed in on another site of this server.
+          own = ""
+          look()
+        }))!
+      } catch (error) {
+        const unfinished = mark() !== null
         // The package asks again after a rejection.
-        if (!(error instanceof Unfit)) throw error
-        unfit = error
-      }))!
+        if (!unfinished && !(error instanceof Unfit)) throw error
+        unfit = unfinished ? Error("An earlier sign-out is not finished. " + error) : error
+        return undefined!
+      }
     },
 
-    signOut: async () => departing,
+    // `signOut` below asks the server.
+    async signOut() {},
   }
 
   const client = convexAccount(url, auth, {
     async read() {
-      unfit = undefined
       if (entering) return null
-      own = signedIn()
-      return "?"
+      own = stored(session) ?? ""
+      return ASK
     },
-    // The calls above change the cookie under the lock.
     async write() {},
-    async remove() {
-      await departing
-      if (entry()[0] === "-") throw Error("The browser may still have the cookie of the sign-in")
-    },
+    async remove() { turn?.abort() },
     share(_, shared) {
       page = shared
       addEventListener("storage", look, { signal })
       addEventListener("pageshow", look, { signal })
-      channel?.addEventListener("message", ({ data }) => { unkept = data; look() }, { signal })
-      signal.addEventListener("abort", () => channel?.close())
       // A reset asks a new client for `account` again, but not for a `resume` that has answered.
-      queueMicrotask(look)
+      queueMicrotask(() => mark() === null ? look() : void page.resume())
       return auth as Auth<any>
     },
   })
@@ -283,9 +231,14 @@ export function cookieAccount<Login extends unknown[]>(
       return signedIn
     },
     /** As that of `convexAccount`. Rejects until the server says that the session has ended. */
-    signOut() {
-      departing ??= depart().catch(() => {}).finally(() => { departing = undefined })
-      return client.signOut()
+    async signOut() {
+      leave()
+      page.end("")
+      void operate(finish).catch(() => {})
+      // A later call of the page finishes the sign-out first.
+      for (let seen; seen !== last;) await (seen = last)
+      if (mark() !== null) throw Error("The browser may still have the cookie of the sign-in")
+      return !!own
     },
   }
 }

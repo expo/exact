@@ -10,11 +10,9 @@ import { access, blocks, connect, message, publish, swap } from './support.mjs';
 
 const KEEP = 'Keep the Convex sign-in in a cookie';
 const COOKIE = 'better-auth.session_token';
-const ENTRY = 'exact.convex messages';
+const ENTRY = 'exact.convex messages', MARK = 'exact.convex-left messages';
 const root = mkdtempSync(join(tmpdir(), 'exact-convex-cookie-'));
 const places = ['own', 'sibling'];
-// The server of 'sibling' can show a second app there, whose name begins like that of the first.
-const sites = [...places, 'other'];
 const host = place => place === 'own' ? 'own.site.localhost' : 'app.site.localhost';
 const page = place => `http://${host(place)}:${server.port}`;
 const auth = place => place === 'own' ? page(place) : `http://auth.site.localhost:${doors.port}`;
@@ -22,9 +20,13 @@ let browser, server, doors, context, play;
 
 const TOKEN = 'convex/token', SIGN_IN = 'sign-in/email', SIGN_OUT = 'sign-out';
 
-/** What the servers know. `deaf` refuses each sign-out with a 401. `held` has a promise for each path whose answer waits, and others take `delay` ms. */
+/**
+ * What the servers know. `deaf` refuses each sign-out with a 401. `held` has a promise for each path
+ * whose answer waits, and others take `delay` ms. `ill` replaces every answer, and the server does
+ * nothing then.
+ */
 const fresh = () => ({
-  site: 'sibling', life: 3600, delay: 0, named: true, deaf: false, serial: 0, access: new Map(), sessions: new Map(), heard: [], revoked: [], running: 0, most: 0, held: {},
+  ill: undefined, life: 3600, delay: 0, named: true, deaf: false, serial: 0, access: new Map(), sessions: new Map(), heard: [], revoked: [], running: 0, most: 0, held: {},
 });
 
 /** Starts a session and returns the value of its cookie. */
@@ -45,6 +47,7 @@ async function answer(request) {
   const secret = new Bun.CookieMap(request.headers.get('cookie') ?? '').get(COOKIE), known = play.sessions.get(secret);
   const json = (status, body) => Response.json(body, { status, headers });
   play.heard.push(path);
+  if (play.ill) return await play.ill() ?? json(500, null);
   // The answer can come after the test, and must not count in the next one.
   const asked = play;
   asked.most = Math.max(asked.most, ++asked.running);
@@ -78,14 +81,14 @@ beforeAll(async () => {
       const { pathname, hostname } = new URL(request.url);
       if (pathname.startsWith('/api/auth/')) return answer(request);
       if (pathname.startsWith('/api/')) return connect(request, server);
-      const site = join(root, hostname === host('own') ? 'own' : play.site, 'site'), file = Bun.file(join(site, pathname));
+      const site = join(root, hostname === host('own') ? 'own' : 'sibling', 'site'), file = Bun.file(join(site, pathname));
       return new Response(await file.exists() ? file : Bun.file(join(site, 'index.html')));
     },
     websocket: { message: (socket, text) => message(play, socket, text) },
   });
   const [source] = blocks(KEEP, 'ts app.ts'), [file] = blocks(KEEP, 'ts cookie-auth.ts');
-  for (const place of sites) publish(join(root, place), join(root, place, 'site'), server, {
-    'app.ts': place === 'other' ? swap(source, '"messages"', '"messages check"') : source,
+  for (const place of places) publish(join(root, place), join(root, place, 'site'), server, {
+    'app.ts': source,
     // A server can also reject without an error.
     'cookie-auth.ts': swap(file, 'https://auth.example.com', auth(place)) + `
 const { refresh: fetched } = cookieAuth
@@ -145,7 +148,14 @@ function hold(path) {
   };
   return wait;
 }
-const entry = tab => tab.evaluate(name => localStorage.getItem(name), ENTRY);
+const entry = (tab, name = ENTRY) => tab.evaluate(name => localStorage.getItem(name), name);
+const marked = async tab => await entry(tab, MARK) !== null;
+const unmarked = tab => tab.waitForFunction(name => localStorage.getItem(name) === null, MARK);
+/** No tab asks the server or waits to. */
+const idle = tab => tab.waitForFunction(async () => {
+  const { held, pending } = await navigator.locks.query();
+  return !held.length && !pending.length;
+});
 /** The cookie's owner, as the server sees it. */
 async function owner(place = 'sibling') {
   const cookie = (await context.cookies(auth(place))).find(({ name }) => name === COOKIE);
@@ -179,7 +189,7 @@ for (const place of places) {
     expect(cookie).toMatchObject({ name: COOKIE, httpOnly: true });
     const seen = await first.evaluate(() => JSON.stringify([document.cookie, { ...localStorage }, { ...sessionStorage }, document.documentElement.outerHTML]));
     for (const secret of ['SECRET', 'SIGNATURE']) expect(seen).not.toContain(secret);
-    expect(await entry(first)).toBe('+session-kit');
+    expect(await entry(first)).toBe('session-kit');
 
     // A reset starts a new client, which finds the sign-in.
     const before = count(TOKEN);
@@ -215,26 +225,6 @@ for (const place of places) {
   }, 60_000);
 }
 
-test('an old tab leaves the session of a newer person alone', async () => {
-  const errors = await start();
-  const page = await tab();
-  await signIn(page, 'kit');
-  await shows(page, 'for kit');
-  await elsewhere('robin');
-  await press(page, 'Sign out');
-  await shows(page, 'for robin');
-  expect(play.revoked).toEqual([]);
-  expect(await owner()).toBe('robin');
-
-  await elsewhere('sam');
-  await page.reload();
-  await shows(page, 'for sam');
-  await press(page, 'Sign out');
-  await signedOut(page);
-  expect(play.revoked).toEqual(['sam']);
-  expect(errors).toEqual([]);
-}, 60_000);
-
 test('the next token of somebody else replaces the account', async () => {
   const errors = await start({ life: 12 });
   const page = await tab();
@@ -245,108 +235,84 @@ test('the next token of somebody else replaces the account', async () => {
   expect(errors).toEqual([]);
 }, 60_000);
 
-test('a sign-out during a restore ends the session', async () => {
+test('a sign-out ends the session that the cookie has now', async () => {
   const errors = await start();
   const page = await tab();
   await signIn(page, 'kit');
   await shows(page, 'for kit');
-  // Also without the entry, as after a sign-in on another site of the server.
-  for (const known of [true, false]) {
-    if (!known) {
-      await elsewhere('kit');
-      await page.evaluate(() => localStorage.clear());
-    }
-    play.revoked = [];
-    const wait = hold(TOKEN);
-    await page.reload();
-    await wait.heard;
-    delete play.held[TOKEN];
-    await press(page, 'Leave');
-    await signedOut(page);
-    await page.waitForFunction(name => localStorage.getItem(name) === null, ENTRY);
-    expect(play.revoked).toEqual(['kit']);
-    wait.release();
-    await page.reload();
-    await signedOut(page);
-    expect(await owner()).toBe(undefined);
-  }
+  await elsewhere('robin');
+  await press(page, 'Sign out');
+  await signedOut(page);
+  await idle(page);
+  expect(play.revoked).toEqual(['robin']);
+  expect(await owner()).toBe(undefined);
+
+  // Nobody is known here, and the page asks nothing.
+  await elsewhere('sam');
+  await press(page, 'Leave');
+  await heard(SIGN_OUT, 2);
+  await idle(page);
+  expect(play.revoked).toEqual(['robin', 'sam']);
+  expect(await marked(page)).toBe(false);
   expect(errors).toEqual([]);
 }, 60_000);
 
-test('a sign-out without an answer warns, and the next start completes it', async () => {
-  await start();
+test('a start with any mark signs out, and an entry of `keptInStorage` is none', async () => {
+  const errors = await start();
+  const page = await tab();
+  await signedOut(page);
+  await idle(page);
+  await elsewhere('kit');
+  await page.evaluate(name => localStorage.setItem(name, '["1,2,3,4","REFRESH1"]'), ENTRY);
+  const wait = hold(TOKEN);
+  await page.reload();
+  await wait.heard;
+  play.held = {};
+  await press(page, 'Leave');
+  await heard(SIGN_OUT, 1);
+  await idle(page);
+  expect(play.revoked).toEqual(['kit']);
+  expect([await entry(page), await marked(page)]).toEqual([null, false]);
+
+  await elsewhere('robin');
+  await page.evaluate(name => localStorage.setItem(name, ''), MARK);
+  await page.reload();
+  await signedOut(page);
+  await unmarked(page);
+  expect(play.revoked).toEqual(['kit', 'robin']);
+  wait.release();
+  expect(errors).toEqual([]);
+}, 60_000);
+
+test('a request starts once the one before it has ended', async () => {
+  const errors = await start({}, () => {
+    globalThis.order = [];
+    const plain = fetch;
+    // A request that takes a moment to stop.
+    globalThis.fetch = (url, init) => {
+      const path = new URL(url).pathname.slice('/api/auth/'.length);
+      order.push(path);
+      return plain(url, init).catch(async error => {
+        await new Promise(resolve => setTimeout(resolve, 300));
+        order.push('end of ' + path);
+        throw error;
+      });
+    };
+  });
   const page = await tab();
   await signIn(page, 'kit');
   await shows(page, 'for kit');
-  await context.route(REQUESTS, route => route.abort());
-  await press(page, 'Sign out');
-  await shows(page, WARNING);
-  await signedOut(page);
-  expect(await entry(page)).toBe('-session-kit');
-  expect(await owner()).toBe('kit');
-
-  await context.unroute(REQUESTS);
-  const connections = [];
-  page.on('websocket', socket => connections.push(socket.url()));
-  await page.reload();
-  await signedOut(page);
-  expect(play.revoked).toEqual(['kit']);
-  expect(await owner()).toBe(undefined);
-  expect(await entry(page)).toBe(null);
-  expect(connections).toEqual([]);
-}, 60_000);
-
-test('the late answer to a sign-out leaves the cookie of the next sign-in', async () => {
-  await start();
-  const first = await tab(), second = await tab();
-  await signIn(first, 'kit');
-  await shows(first, 'for kit');
-  await shows(second, 'for kit');
+  await page.evaluate(() => { order = []; });
   const wait = hold(SIGN_OUT);
-  await press(first, 'Sign out');
+  await press(page, 'Leave');
   await wait.heard;
-  delete play.held[SIGN_OUT];
-  await signedOut(second);
-  await signIn(second, 'robin');
-  await shows(second, 'for robin');
+  play.held = {};
+  await press(page, 'Enter again');
+  await shows(page, 'for robin');
+  expect(await page.evaluate(() => order)).toEqual([SIGN_OUT, 'end of ' + SIGN_OUT, SIGN_OUT, SIGN_IN, TOKEN]);
   wait.release();
-  await shows(first, 'for robin');
-  await second.reload();
-  await shows(second, 'for robin');
-  expect(await owner()).toBe('robin');
-}, 60_000);
-
-test('a sign-out of an unknown person ends before the next sign-in, or at the next start', async () => {
-  const errors = await start();
-  await elsewhere('kit');
-  const offline = async page => {
-    await context.route(REQUESTS, route => route.abort());
-    await press(page, 'Leave');
-    await shows(page, WARNING);
-    expect(await entry(page)).toBe('-');
-    await context.unroute(REQUESTS);
-  };
-  await context.route(REQUESTS, route => route.abort());
-  const page = await tab();
-  await offline(page);
-  await signIn(page, 'robin');
-  await shows(page, 'for robin');
-  expect(play.revoked).toEqual(['kit']);
   await page.reload();
   await shows(page, 'for robin');
-  expect(await entry(page)).toBe('+session-robin');
-
-  // The page cannot know that it is somebody else, and ends the session that it finds.
-  await page.evaluate(() => localStorage.clear());
-  await context.route(REQUESTS, route => route.abort());
-  await page.reload();
-  await offline(page);
-  await elsewhere('sam');
-  await page.reload();
-  await page.waitForFunction(name => localStorage.getItem(name) === null, ENTRY);
-  await signedOut(page);
-  expect(play.revoked).toEqual(['kit', 'sam']);
-  expect(await owner()).toBe(undefined);
   expect(errors).toEqual([]);
 }, 60_000);
 
@@ -357,7 +323,6 @@ test('a tab that has not heard of a sign-out does not undo it', async () => {
   await shows(first, 'for kit');
   // As if the events came after the answer.
   await second.addInitScript(() => {
-    delete globalThis.BroadcastChannel;
     const add = globalThis.addEventListener;
     globalThis.addEventListener = (type, ...rest) => { if (type !== 'storage') add(type, ...rest); };
   });
@@ -366,13 +331,13 @@ test('a tab that has not heard of a sign-out does not undo it', async () => {
   await wait.heard;
   delete play.held[TOKEN];
   await press(first, 'Sign out');
-  await first.waitForFunction(name => localStorage.getItem(name) === '-session-kit', ENTRY);
+  await first.waitForFunction(name => localStorage.getItem(name) !== null, MARK);
   wait.release();
   await signedOut(first);
   await idle(first);
   expect(play.revoked).toEqual(['kit']);
   expect(await owner()).toBe(undefined);
-  expect(await entry(first)).toBe(null);
+  expect([await entry(first), await marked(first)]).toEqual([null, false]);
   expect(errors).toEqual([]);
 }, 60_000);
 
@@ -386,14 +351,14 @@ test('a sign-out that the server refuses stays unfinished', async () => {
   for (const times of [1, 2]) {
     await signedOut(page);
     expect(count(SIGN_OUT)).toBe(times);
-    expect(await entry(page)).toBe('-session-kit');
+    expect(await marked(page)).toBe(true);
     expect(await owner()).toBe('kit');
     await page.reload();
     await page.getByText('An earlier sign-out is not finished.').waitFor();
   }
   play.deaf = false;
   await page.reload();
-  await page.waitForFunction(name => localStorage.getItem(name) === null, ENTRY);
+  await unmarked(page);
   await signedOut(page);
   expect(play.revoked).toEqual(['kit']);
   expect(await owner()).toBe(undefined);
@@ -435,57 +400,30 @@ test('only a sign-in that succeeds replaces the one before', async () => {
   expect(errors).toEqual([]);
 }, 60_000);
 
-const full = () => { Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); }; };
-
-test('a sign-out reaches the other tab when the browser keeps no entry', async () => {
-  const errors = await start({}, full);
-  const first = await tab();
-  await signIn(first, 'kit');
-  await shows(first, 'for kit');
-  const second = await tab();
-  await shows(second, 'for kit');
-  await press(first, 'Sign out');
-  for (const tab of [first, second]) await signedOut(tab);
-  expect(await owner()).toBe(undefined);
-  await signIn(second, 'robin');
-  for (const tab of [first, second]) await shows(tab, 'for robin');
-  expect(errors).toEqual([]);
-}, 60_000);
-
-test('tabs that cannot reach each other do not share a sign-in', async () => {
-  await start({}, `(${full})(); delete globalThis.BroadcastChannel`);
-  await elsewhere('kit');
-  const page = await tab(), reasons = page.getByText('a sign-out would not reach the other tabs');
-  await reasons.waitFor();
-  await signIn(page, 'robin');
-  await reasons.nth(1).waitFor();
-  await signedOut(page);
-  expect(play.heard).toEqual([]);
-}, 60_000);
-
-test('a browser that keeps only short entries refuses a sign-in that the other tabs would not hear of', async () => {
-  await start({}, () => {
-    delete globalThis.BroadcastChannel;
-    const set = Storage.prototype.setItem;
-    Storage.prototype.setItem = function (name, text) {
-      if (text.length > 8) throw new DOMException('full', 'QuotaExceededError');
-      set.call(this, name, text);
-    };
-  });
-  const page = await tab(), reason = page.getByText('a sign-out would not reach the other tabs');
+test('a browser that refuses localStorage signs nobody in', async () => {
+  await start({}, () => { Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); }; });
+  const page = await tab(), reason = page.getByText('This browser cannot write localStorage');
   await signIn(page, 'robin');
   await reason.waitFor();
   await signedOut(page);
   expect(play.revoked).toEqual(['robin']);
   expect(await owner()).toBe(undefined);
 
-  // The page did not start this session, so it leaves it alone.
+  // The page did not start this session, so only a sign-out ends it.
   await elsewhere('kit');
   await page.reload();
   await reason.waitFor();
   await signedOut(page);
-  expect(play.revoked).toEqual(['robin']);
   expect(await owner()).toBe('kit');
+  play.deaf = true;
+  await press(page, 'Leave');
+  await shows(page, WARNING);
+  play.deaf = false;
+  await press(page, 'Leave');
+  await heard(SIGN_OUT, 3);
+  await idle(page);
+  expect(await page.getByText(WARNING).count()).toBe(0);
+  expect(play.revoked).toEqual(['robin', 'kit']);
 }, 60_000);
 
 test('a token without a session identifier signs nobody in', async () => {
@@ -525,208 +463,6 @@ test('a session that the server has ended asks for the sign-in', async () => {
   expect(errors).toEqual([]);
 }, 60_000);
 
-/**
- * What a page does with the cookie. Each row starts with an entry of the page and an owner of the
- * cookie: KIT left the entry, and SAM signed in on another site of the server. The steps happen while
- * the page waits for the answer to its first question:
- *
- * - `start`: the answer comes, also after a reload or a reset.
- * - `leave`: the person leaves. Without a name in the entry, that is whoever owns the cookie.
- * - `cut`: the person leaves without a network, and the next start has one.
- * - `enter`: ROBIN signs in.
- *
- * A cell has who is shown, whose session the page ended, its entry, and the cookie's owner.
- */
-const NOBODY = 'nobody | - | none | nobody', ROBIN = 'robin | - | +robin | robin', SAM = 'sam | - | +sam | sam';
-const KIT = 'kit | - | +kit | kit', KIT_LEFT = 'nobody | kit | none | nobody', KIT_THEN_ROBIN = 'robin | kit | +robin | robin';
-const SAM_LEFT = 'nobody | sam | none | nobody', SAM_THEN_ROBIN = 'robin | sam | +robin | robin';
-const STATES = {
-  'no entry': {
-    nobody: { start: NOBODY, leave: NOBODY, cut: NOBODY, enter: ROBIN },
-    kit: { start: KIT, leave: KIT_LEFT, cut: KIT_LEFT, enter: ROBIN },
-    sam: { start: SAM, leave: SAM_LEFT, cut: SAM_LEFT, enter: ROBIN },
-  },
-  '+kit': {
-    nobody: { start: NOBODY, leave: NOBODY, cut: NOBODY, enter: ROBIN },
-    kit: { start: KIT, leave: KIT_LEFT, cut: KIT_LEFT, enter: ROBIN },
-    sam: { start: SAM, leave: SAM, cut: SAM, enter: ROBIN },
-  },
-  '-kit': {
-    nobody: { start: NOBODY, leave: NOBODY, cut: NOBODY, enter: ROBIN },
-    kit: { start: KIT_LEFT, leave: KIT_LEFT, cut: KIT_LEFT, enter: KIT_THEN_ROBIN },
-    sam: { start: SAM, leave: SAM, cut: SAM, enter: ROBIN },
-  },
-  '-': {
-    nobody: { start: NOBODY, leave: NOBODY, cut: NOBODY, enter: ROBIN },
-    kit: { start: KIT_LEFT, leave: KIT_LEFT, cut: KIT_LEFT, enter: KIT_THEN_ROBIN },
-    sam: { start: SAM_LEFT, leave: SAM_LEFT, cut: SAM_LEFT, enter: SAM_THEN_ROBIN },
-  },
-};
-/** No tab asks the server or waits to. */
-const idle = tab => tab.waitForFunction(async () => {
-  const { held, pending } = await navigator.locks.query();
-  return !held.length && !pending.length;
-});
-const during = {
-  async start() {},
-  reload: page => page.reload({ waitUntil: 'commit' }),
-  reset: page => press(page, 'Start over'),
-  leave: page => press(page, 'Leave'),
-  enter: page => press(page, 'Enter again'),
-  async cut(page) {
-    await context.route(REQUESTS, route => route.abort());
-    await press(page, 'Leave');
-    await shows(page, WARNING);
-    await idle(page);
-    await context.unroute(REQUESTS);
-    await page.reload();
-  },
-};
-
-/** Runs one cell in a browser of its own, and returns what it ends with. */
-async function cell(stored, person, step) {
-  play = fresh();
-  const cookies = person === 'nobody' ? [] : [cookieOf(person)];
-  const localStorage = stored === 'no entry' ? [] : [{ name: ENTRY, value: stored.replace('kit', 'session-kit') }];
-  context = await browser.newContext({ storageState: { cookies, origins: [{ origin: page('sibling'), localStorage }] } });
-  // An unfinished sign-out without a name comes before every question.
-  const question = stored === '-' ? SIGN_OUT : TOKEN, wait = hold(question), screen = await tab();
-  await wait.heard;
-  delete play.held[question];
-  await during[step](screen);
-  // The first answer is still held, so a second request is that of the step.
-  if (step !== 'start') await heard('', 2);
-  wait.release();
-  await idle(screen);
-  const expected = STATES[stored][person][step === 'reload' || step === 'reset' ? 'start' : step];
-  const [shown] = expected.split(' | ');
-  await (shown === 'nobody' ? signedOut(screen) : shows(screen, 'for ' + shown));
-  await idle(screen);
-  const text = await entry(screen), people = await screen.getByText(/^for /).allTextContents();
-  const result = [people.join().replace('for ', '') || 'nobody', play.revoked.join() || '-', text?.replace('session-', '') ?? 'none', await owner() ?? 'nobody'];
-  await context.close();
-  return [result.join(' | '), expected].map(end => `${person}, ${step}: ${end}`);
-}
-
-for (const stored of Object.keys(STATES)) {
-  test(`a page acts only on the person of its entry (${stored})`, async () => {
-    const cells = [];
-    for (const person of Object.keys(STATES[stored])) {
-      for (const step of Object.keys(during)) cells.push(await cell(stored, person, step));
-    }
-    expect(cells.map(([result]) => result)).toEqual(cells.map(([, expected]) => expected));
-  }, 60_000);
-}
-
-/**
- * What runs while the person leaves, and whose session that must end. Each resolves once the server
- * has the request, whose answer waits.
- */
-const MOMENTS = {
-  'a sign-in without an answer': [undefined, async page => {
-    const wait = hold(SIGN_IN);
-    await press(page, 'Enter again');
-    await wait.heard;
-    expect(await owner()).toBe(undefined);
-  }],
-  'a sign-in without an answer on top of another': ['kit', async page => {
-    await signIn(page, 'kit');
-    await shows(page, 'for kit');
-    const wait = hold(SIGN_IN);
-    await press(page, 'Enter again');
-    await wait.heard;
-  }],
-  'a sign-in between its cookie and its token': ['robin', async page => {
-    const wait = hold(TOKEN);
-    await press(page, 'Enter again');
-    await wait.heard;
-    expect(await owner()).toBe('robin');
-  }],
-  'the restore of an unknown person': ['kit', async page => {
-    await elsewhere('kit');
-    const wait = hold(TOKEN);
-    await page.reload();
-    await wait.heard;
-  }],
-  'a request for the next token': ['kit', async page => {
-    play.life = 12;
-    await signIn(page, 'kit');
-    await shows(page, 'for kit');
-    await hold(TOKEN).heard;
-  }],
-  'no request, and nobody is known': ['kit', () => elsewhere('kit')],
-};
-/** How the sign-out goes on. */
-const ENDS = {
-  async 'with a network'(page) {
-    await press(page, 'Leave');
-    await heard(SIGN_OUT, 1);
-    await idle(page);
-    expect(await page.getByText(WARNING).count()).toBe(0);
-  },
-  async 'without a network until the next start'(page) {
-    await context.route(REQUESTS, route => route.abort());
-    await press(page, 'Leave');
-    await shows(page, WARNING);
-    expect(await entry(page)).toStartWith('-');
-    expect(play.revoked).toEqual([]);
-    await context.unroute(REQUESTS);
-    await page.reload();
-  },
-  async 'through a reload before the answer'(page) {
-    const wait = hold(SIGN_OUT);
-    await press(page, 'Leave');
-    await wait.heard;
-    expect(await entry(page)).toStartWith('-');
-    await page.reload({ waitUntil: 'commit' });
-    wait.release();
-  },
-};
-for (const [moment, [person, begin]] of Object.entries(MOMENTS)) {
-  test(`a sign-out during ${moment} ends the session`, async () => {
-    for (const [how, end] of Object.entries(ENDS)) {
-      const errors = await start();
-      const page = await tab();
-      await signedOut(page);
-      await idle(page);
-      await begin(page);
-      // The first answer still waits. Later ones do not.
-      const waiting = Object.values(play.held);
-      play.held = {};
-      await end(page);
-      await page.waitForFunction(name => localStorage.getItem(name) === null, ENTRY);
-      for (const wait of waiting) wait.release();
-      await idle(page);
-      const connections = [];
-      page.on('websocket', socket => connections.push(socket.url()));
-      await page.reload();
-      await signedOut(page);
-      await idle(page);
-      expect([how, play.revoked, await owner(), await entry(page)]).toEqual([how, person ? [person] : [], undefined, null]);
-      expect(count(SIGN_OUT)).toBeGreaterThan(0);
-      expect(connections).toEqual([]);
-      expect(errors).toEqual([]);
-      await context.close();
-    }
-  }, 60_000);
-}
-
-test('an app leaves the entry of one whose name begins like its own', async () => {
-  const errors = await start({ site: 'other' }, () => { delete globalThis.BroadcastChannel; });
-  const page = await tab();
-  await signIn(page, 'kit');
-  await shows(page, 'for kit');
-  const kept = () => page.evaluate(() => localStorage.getItem('exact.convex messages check'));
-  expect(await kept()).toBe('+session-kit');
-
-  play.site = 'sibling';
-  await page.reload();
-  await shows(page, 'for kit');
-  expect(await entry(page)).toBe('+session-kit');
-  expect(await kept()).toBe('+session-kit');
-  expect(errors).toEqual([]);
-}, 60_000);
-
 test('a request for a token that rejects without an error is tried again', async () => {
   const errors = await start({}, () => { globalThis.refusals = 0; });
   await elsewhere('kit');
@@ -736,3 +472,160 @@ test('a request for a token that rejects without an error is tried again', async
   await shows(page, 'for kit');
   expect(errors).toEqual([]);
 }, 60_000);
+
+/** What the page does when a step begins. The answer to the request that a state names waits. */
+const BEFORE = {
+  async idle() {},
+  async asking(page) {
+    await BEFORE['signed in'](page);
+    await during(TOKEN, () => page.reload());
+  },
+  entering: page => during(SIGN_IN, () => signIn(page, 'sam')),
+  entered: page => during(TOKEN, () => signIn(page, 'sam')),
+  async 'signed in'(page) {
+    await signIn(page, 'kit');
+    await shows(page, 'for kit');
+  },
+  async leaving(page) {
+    await BEFORE['signed in'](page);
+    await during(SIGN_OUT, () => press(page, 'Leave'));
+  },
+};
+/** Later requests for `path` do not wait. */
+async function during(path, begin) {
+  const wait = hold(path);
+  await begin();
+  await wait.heard;
+  play.late = wait;
+  play.held = {};
+}
+const STEPS = {
+  reset: page => press(page, 'Start over'),
+  reload: page => page.reload({ waitUntil: 'commit' }),
+  // The client asks ten seconds before the token expires.
+  async 'next token'() {},
+  'sign-in': page => press(page, 'Enter again'),
+  'sign-out': page => press(page, 'Leave'),
+  'sign-in of a tab': (_, other) => press(other, 'Enter again'),
+  'sign-out of a tab': (_, other) => press(other, 'Leave'),
+};
+/** How the server answers the requests of the step. */
+const SERVERS = {
+  'at once': {},
+  late: { delay: 300 },
+  'an error': { ill: () => {} },
+  never: { ill: () => new Promise(() => {}) },
+};
+/** Who is on the screen, or `form`, or `waits`. A star is for the mark, and a `!` for the warning. */
+const screen = tab => tab.evaluate(([mark, warning]) => {
+  const text = document.body.innerText, form = [...document.querySelectorAll('button')].some(({ innerText }) => innerText === 'Sign in');
+  return (/^for (.*)$/m.exec(text)?.[1] ?? (form ? 'form' : 'waits')) + (localStorage.getItem(mark) === null ? '' : '*') + (text.includes(warning) ? '!' : '');
+}, [MARK, WARNING]);
+/** Waits for `expected`, and returns what there is in the end. */
+async function settles(tab, expected) {
+  let seen;
+  for (const end = Date.now() + 8000; Date.now() < end; await Bun.sleep(25)) {
+    // A step can load the page again.
+    seen = await screen(tab).catch(() => 'loads');
+    if (seen === expected) break;
+  }
+  return seen;
+}
+/**
+ * For each state and step: the screen after an answer, the screen after an error or no answer, the
+ * owner of the cookie after a reload with a server that is well again, and whose session has ended.
+ * The owner has one column for answers and one for errors.
+ */
+const TABLE = {
+  idle: {
+    reset: 'form | waits | nobody | nobody | -',
+    reload: 'form | waits | nobody | nobody | -',
+    'sign-in': 'robin | form | robin | nobody | -',
+    'sign-out': 'form | form*! | nobody | nobody | -',
+    'sign-in of a tab': 'robin | form | robin | nobody | -',
+    'sign-out of a tab': 'form | form* | nobody | nobody | -',
+  },
+  asking: {
+    reset: 'kit | waits | kit | kit | -',
+    reload: 'kit | waits | kit | kit | -',
+    'sign-in': 'robin | form | robin | kit | -',
+    'sign-out': 'form | form*! | nobody | nobody | kit',
+    'sign-in of a tab': 'robin | kit | robin | kit | -',
+    'sign-out of a tab': 'form | form* | nobody | nobody | kit',
+  },
+  entering: {
+    reset: 'form | waits | nobody | nobody | -',
+    reload: 'form | waits | nobody | nobody | -',
+    'sign-in': 'robin | form | robin | nobody | -',
+    'sign-out': 'form | form*! | nobody | nobody | -',
+    // Without its token, the sign-in of this page fails too. The cookie has it at the next start.
+    'sign-in of a tab': 'robin | form | robin | sam | -',
+    'sign-out of a tab': 'form | form* | nobody | nobody | sam',
+  },
+  entered: {
+    reset: 'sam | waits | sam | sam | -',
+    reload: 'sam | waits | sam | sam | -',
+    'sign-in': 'robin | form | robin | sam | -',
+    'sign-out': 'form | form*! | nobody | nobody | sam',
+    'sign-in of a tab': 'robin | sam | robin | sam | -',
+    'sign-out of a tab': 'form | form* | nobody | nobody | sam',
+  },
+  'signed in': {
+    reset: 'kit | waits | kit | kit | -',
+    reload: 'kit | waits | kit | kit | -',
+    'next token': 'kit | kit | kit | kit | -',
+    'sign-in': 'robin | form | robin | kit | -',
+    'sign-out': 'form | form*! | nobody | nobody | kit',
+    'sign-in of a tab': 'robin | kit | robin | kit | -',
+    'sign-out of a tab': 'form | form* | nobody | nobody | kit',
+  },
+  leaving: {
+    reset: 'form | form* | nobody | nobody | kit',
+    reload: 'form | form* | nobody | nobody | kit',
+    'sign-in': 'robin | form*! | robin | nobody | kit',
+    'sign-out': 'form | form*! | nobody | nobody | kit',
+    'sign-in of a tab': 'robin | form | robin | nobody | kit',
+    'sign-out of a tab': 'form | form* | nobody | nobody | kit',
+  },
+};
+for (const [state, steps] of Object.entries(TABLE)) {
+  test(`a page that is ${state} takes each step with each server`, async () => {
+    const seen = [], expected = [];
+    for (const [step, row] of Object.entries(steps)) for (const [how, server] of Object.entries(SERVERS)) {
+      const well = !server.ill, [answered, failed, then, otherwise, ended] = row.split(' | ');
+      const now = well ? answered : failed, last = well ? then : otherwise;
+      const errors = await start({ life: step === 'next token' ? 12 : 3600 });
+      if (how === 'never') await context.clock.install();
+      const page = await tab(), other = step.endsWith('of a tab') && await tab();
+      for (const each of [page, other].filter(Boolean)) {
+        await signedOut(each);
+        await idle(each);
+      }
+      await BEFORE[state](page);
+      const before = count();
+      Object.assign(play, server);
+      await STEPS[step](page, other);
+      // The other tab waits for the lock of this request.
+      if (other) play.late?.release();
+      await heard('', before + 1);
+      if (how === 'never') await context.clock.fastForward(15_000);
+      const result = [await settles(page, now)];
+      // An answer that comes long after its request changes nothing.
+      play.late?.release();
+      Object.assign(play, { ill: undefined, delay: 0 });
+      if (well) await idle(page);
+      const sockets = [];
+      page.on('websocket', socket => sockets.push(socket.url()));
+      await page.reload();
+      result.push(await settles(page, last === 'nobody' ? 'form' : last));
+      await idle(page);
+      result.push(await owner() ?? 'nobody', play.revoked.join() || '-', String(sockets.length > 0));
+      seen.push([step, how, ...result].join(' | '));
+      expected.push([step, how, now, last === 'nobody' ? 'form' : last, last, ended, String(last !== 'nobody')].join(' | '));
+      expect(errors).toEqual([]);
+      await context.close();
+    }
+    if (process.env.SHOW) console.log(state + '\n' + seen.join('\n'));
+    expect(seen).toEqual(expected);
+  }, 120_000);
+}

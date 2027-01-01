@@ -260,6 +260,24 @@ test('a sign-out ends the session whose token another tab has exchanged', async 
   expect(play.revoked).toEqual([play.newest]);
 }, 60_000);
 
+test('a sign-out during a restore ends the session whose token another tab exchanges', async () => {
+  const errors = await start();
+  const first = await tab(), second = await tab();
+  await signIn(first, 'kit');
+  for (const page of [first, second]) await shows(page, 'for kit');
+  await during('refresh', async answer => {
+    await first.reload();
+    await first.waitForFunction(async () => (await navigator.locks.query()).pending.length === 1);
+    await press(first, 'Leave');
+    answer();
+    await revoked(1);
+  }, () => press(second, 'Start over'));
+  for (const page of [first, second]) await signedOut(page);
+  expect(play.revoked).toEqual([play.newest]);
+  await removed(first);
+  expect(errors).toEqual([]);
+}, 60_000);
+
 for (const answers of [true, false]) {
   test(`a sign-in during a slow sign-out ${answers ? 'with' : 'without'} an answer decides`, async () => {
     const errors = await start();
@@ -424,29 +442,50 @@ test('a browser without Web Locks keeps and shares the sign-in', async () => {
   expect(errors).toEqual([]);
 }, 60_000);
 
-test('an interrupted exchange leaves nothing behind', async () => {
-  const app = join(root, 'alone'), sets = [], { Set: Plain, setTimeout } = globalThis;
+/** The package alone, with connections that open and never answer. `open` has those not closed. */
+async function alone(name, run) {
+  const app = join(root, name), open = new Set(), { WebSocket } = globalThis;
   mkdirSync(app);
   cpSync(join(import.meta.dir, '../index.ts'), join(app, 'index.ts'));
   symlinkSync(join(process.env.SDK_MATRIX, 'node_modules'), join(app, 'node_modules'));
   const { convexAccount } = await import(join(app, 'index.ts'));
-  let interrupted = false, exchanges = 0;
-  try {
-    globalThis.Set = class extends Plain { constructor(...items) { super(...items); sets.push(this); } };
-    globalThis.setTimeout = run => setTimeout(run, 0);
-    const { resume } = convexAccount('https://example.com', {
-      async refresh() {
-        exchanges++;
-        interrupted = !interrupted;
-        if (interrupted) throw Error('offline');
-      },
-    }, { read: async () => 'token', write: async () => {}, remove: async () => {} });
-    for (let times = 0; times < 100; times++) expect(await resume()).toBe(false);
-  } finally {
-    Object.assign(globalThis, { Set: Plain, setTimeout });
-  }
-  expect(exchanges).toBe(200);
-  // What waits for a server is a set of callbacks.
-  expect(sets.length).toBeGreaterThan(0);
-  expect(sets.flatMap(set => [...set])).toEqual([]);
-}, 60_000);
+  globalThis.WebSocket = class extends EventTarget {
+    constructor() {
+      super();
+      open.add(this);
+      setTimeout(() => this.onopen?.(), 0);
+    }
+    send() {}
+    close() { open.delete(this); setTimeout(() => this.onclose?.({ code: 1000 }), 0); }
+  };
+  try { await run(auth => convexAccount('https://example.com', auth), open); } finally { Object.assign(globalThis, { WebSocket }); }
+}
+
+test('a request that throws at once leaves no connection open', () => alone('throws', async (account, open) => {
+  let opened;
+  const { signIn } = account({
+    signIn(mutate) {
+      void mutate('auth:start', {}).catch(() => {});
+      opened = open.size;
+      throw Error('The second request was not ready');
+    },
+  });
+  await expect(signIn()).rejects.toThrow('not ready');
+  await Bun.sleep(100);
+  expect([opened, open.size]).toEqual([1, 0]);
+}), 60_000);
+
+test('a sign-out reaches the connection before a sign-in of the same turn closes it', () => alone('turn', async (account, open) => {
+  const heard = [];
+  const { signIn, signOut } = account({
+    async signIn() { heard.push('sign-in'); return { accessToken: 'ACCESS', refreshToken: 'REFRESH' }; },
+    async signOut(_, token) { heard.push(`sign-out of ${token} with ${open.size} open`); },
+  });
+  void signIn();
+  while (!open.size) await Bun.sleep(5);
+  const left = signOut();
+  void signIn();
+  expect(await left).toBe(true);
+  expect(heard).toEqual(['sign-in', 'sign-out of REFRESH with 1 open', 'sign-in']);
+  await signOut();
+}), 60_000);
