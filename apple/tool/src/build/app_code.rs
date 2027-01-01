@@ -658,7 +658,7 @@ impl<'a> Build<'a> {
     fn package<T>(
         &self,
         plans: Option<&exact_library_build::ContractPlans>,
-        act: impl Fn(Package) -> Result<T, String>,
+        act: impl FnOnce(Package) -> Result<T, String>,
     ) -> Result<T, String> {
         act(Package {
             app: self.app,
