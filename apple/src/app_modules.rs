@@ -45,7 +45,7 @@ struct Reader {
     // The provider can finish while the script is still handling a sample.
     end: Option<ModuleResult>,
     #[cfg(feature = "data-actor")]
-    actor: Option<crate::mac_calls::actor::Lease>,
+    actor: Option<crate::mac_calls::actor::Owner>,
 }
 
 struct Live<C> {
@@ -243,15 +243,14 @@ pub(crate) struct Completion {
     #[cfg(feature = "script-streams")]
     pub(crate) id: u64,
     #[cfg(feature = "data-actor")]
-    pub(crate) actor: Option<crate::mac_calls::actor::Lease>,
+    pub(crate) actor: Option<crate::mac_calls::actor::Owner>,
     pub(crate) send: Finish,
 }
 
 fn live(engine: &CoreEngine, cap: &Ticket, _finish: Option<&Completion>, _stream: bool) -> bool {
     #[cfg(feature = "data-actor")]
-    if let Some(lease) = _finish.and_then(|f| f.actor.as_ref()) {
-        // Shared promises can outlive a caller. Subscriptions end with their reader.
-        return lease.live(engine.navigation_epoch()) && (!_stream || engine.accepts_reply(cap));
+    if let Some(owner) = _finish.and_then(|f| f.actor.as_ref()) {
+        return owner.live(engine, _stream);
     }
     engine.accepts_reply(cap)
 }
@@ -351,12 +350,9 @@ impl Live<Ticket> {
                 complete,
             } => {
                 #[cfg(all(feature = "script-streams", feature = "data-actor"))]
-                if let Some(reader) = &self.reader {
-                    // Between pulls there is no pending completion to carry the lease.
-                    if let Some(lease) = &reader.actor {
-                        return lease.live(engine.navigation_epoch())
-                            && engine.accepts_reply(capability);
-                    }
+                // Between pulls there is no pending completion to carry the owner.
+                if let Some(owner) = self.reader.as_ref().and_then(|r| r.actor.as_ref()) {
+                    return owner.live(engine, true);
                 }
                 live(engine, capability, complete.as_ref(), self.stream)
             }
@@ -483,13 +479,7 @@ impl Pending<Ticket> {
         let mut changes = Vec::new();
         // Taking the calls can replace the call of a shared stream.
         let calls = engine.take_module_calls(activated);
-        self.live.retain(|ticket, request| {
-            let live = request.live(engine);
-            if !live && !request.ended() {
-                changes.push(Notice::Cancel(*ticket));
-            }
-            live
-        });
+        self.cancel_left(engine, &mut changes);
         let mut ready: Vec<(_, _, _, Option<Completion>, _, _)> = Vec::new();
         for (call, activated, origin) in calls {
             let plan = engine.plan();
@@ -758,6 +748,17 @@ impl Pending<Ticket> {
         changes
     }
 
+    /// End the work whose caller is gone.
+    fn cancel_left(&mut self, engine: &CoreEngine, changes: &mut Vec<Notice>) {
+        self.live.retain(|ticket, request| {
+            let live = request.live(engine);
+            if !live && !request.ended() {
+                changes.push(Notice::Cancel(*ticket));
+            }
+            live
+        });
+    }
+
     #[cfg(feature = "script-streams")]
     fn control(
         &mut self,
@@ -771,14 +772,15 @@ impl Pending<Ticket> {
             request,
             complete,
         } = nested;
-        if !engine.accepts_reply(&capability) {
+        if !live(engine, &capability, Some(&complete), false) {
             return (complete.send)(None);
         }
         if request.operation == YIELD {
             let sequence = request.id;
             if sequence == 0 {
                 engine.finish_actor_read(&capability);
-                return;
+                // The function can return before the provider ends.
+                return self.cancel_left(engine, changes);
             }
             let accepted = (sequence != 1
                 || engine.open_actor_read(&capability) == Verdict::Accepted)
@@ -788,7 +790,8 @@ impl Pending<Ticket> {
             let pull = accepted && engine.accepts_reply(&capability);
             return (complete.send)(pull.then(|| Ok(Vec::new())));
         }
-        // A stream number belongs to one invocation. Two readers can both start at one.
+        #[cfg(feature = "data-actor")]
+        let owner = complete.actor.as_ref().map(|owner| &owner.lease);
         let Ok(Value::Number(opened)) = Value::from_bytes(&request.args) else {
             return (complete.send)(None);
         };
@@ -799,14 +802,22 @@ impl Pending<Ticket> {
                     LiveOwner::Engine {
                         capability: cap,
                         complete,
-                    } if cap.ticket() == capability.ticket() => {
-                        let reader = entry
-                            .reader
-                            .as_mut()
-                            .filter(|reader| reader.id == opened as u64)?;
-                        Some((id, complete, reader))
+                    } => {
+                        let reader = entry.reader.as_mut()?;
+                        // An actor numbers the streams of all its calls. Any other call
+                        // numbers its own, so two readers can both start at one.
+                        let same = cap.ticket() == capability.ticket();
+                        #[cfg(feature = "data-actor")]
+                        let same = match (&reader.actor, owner) {
+                            (Some(a), Some(b)) => a.lease.same(b),
+                            (None, None) => same,
+                            _ => false,
+                        };
+                        let found = same && reader.id == opened as u64;
+                        found.then_some((id, complete, reader))
                     }
-                    _ => None,
+                    #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
+                    LiveOwner::CompiledCall { .. } | LiveOwner::CompiledSub { .. } => None,
                 })
         else {
             if request.operation != CLOSE {

@@ -4811,6 +4811,9 @@ add `dataActor` to `app.json` and list the functions that share the state.
 
 Each call to `received` opens its own subscription. Keep the connection in
 the Rust provider and use `sender.on_close` to unsubscribe just that reader.
+If a reader waits for a timer or a shared promise before its loop starts, and
+another call waits too, its subscription can stay open until the next value
+after the reader closes.
 On sign-out, reset navigation to discard the shared state and close all its
 subscriptions. Closing the window also ends the session.
 

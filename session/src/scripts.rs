@@ -14,7 +14,7 @@ use actor::{Actor, Exchange, Input, Turn};
 use exact_engine_api::{CallFailure, CallFailureKind, Kind, Reply, Ticket, Work};
 use exact_engine_carrier::{Answered, Asked, Heard};
 use exact_js_ibex::actor::http::FetchReply;
-use exact_js_ibex::actor::{ActorRead, ActorTicket};
+use exact_js_ibex::actor::{ActorOperation, ActorRead, ActorTicket};
 use exact_js_ibex::carrier::HostlessCarrier;
 use exact_js_ibex::{upload as js_upload, JsHttpTransport};
 use exact_service_http::{upload, CarrierError, HttpRequest, HttpResponse, HttpTransport};
@@ -442,8 +442,21 @@ struct Session {
     /// When its next timer is due.
     timer: Option<f64>,
     sockets: Sockets,
+    /// Each stream that it opened, with the calls that can have opened it. The stream ends with
+    /// the last of them.
+    streams: Vec<(Vec<Call>, Loops)>,
     /// What the requests of a timer or a socket are reported under: the last call of this module.
     caller: Option<Cause>,
+}
+
+impl Session {
+    /// End the streams of the calls that are not `live`.
+    fn end_streams(&mut self, live: impl Fn(&Call) -> bool) {
+        self.streams.retain_mut(|(calls, _)| {
+            calls.retain(&live);
+            !calls.is_empty()
+        });
+    }
 }
 
 /// The calls of one session. Its commands or test steps answer the requests.
@@ -511,12 +524,13 @@ impl Scripts {
         }
         self.loops.retain(|&key, (call, _)| {
             let live = live(call.ticket());
-            if !live && !self.actor.calls.contains_key(&key) {
+            if !live {
                 self.script.resume(key, Next::End);
                 self.cancelled.push(key);
             }
             live
         });
+        self.actor.end_streams(|call| live(call.ticket()));
         self.actor.calls.retain(|&key, (call, reader)| {
             if let Some(reader) = reader.take_if(|_| !live(call.ticket())) {
                 self.queue
@@ -555,27 +569,18 @@ impl Scripts {
                     let call = call.clone();
                     if budget == 0 {
                         let reply = loops::endless(&call.issued.target, faults);
-                        if matches!(next, Next::Actor(..)) {
-                            self.settle(key, reply, faults);
-                            self.reset_actor(faults);
-                        } else {
-                            self.script.resume(key, Next::End);
-                            self.finish(call, reply, faults);
-                        }
+                        self.script.resume(key, Next::End);
+                        self.finish(call, reply, faults);
                         continue;
                     }
                     budget -= 1;
-                    if let Next::Actor(op, reply) = next {
-                        let cause = Cause {
-                            call,
-                            refused: reply.is_err(),
-                            any_refused: Arc::default(),
-                        };
-                        self.turn(Some(cause), Input::Sample(op, reply), door, faults);
-                    } else {
-                        self.script.resume(key, next);
-                        self.follow(call, door, faults);
-                    }
+                    self.script.resume(key, next);
+                    self.follow(call, door, faults);
+                }
+                Some(Job::Actor(Some(cause), Input::Sample(..))) if budget == 0 => {
+                    let reply = loops::endless(&cause.call.issued.target, faults);
+                    self.settle(cause.call.key, reply, faults);
+                    self.reset_actor(faults);
                 }
                 Some(Job::Actor(cause, Input::Read(key, reader))) => {
                     if budget == 0 {
@@ -590,13 +595,30 @@ impl Scripts {
                         self.turn(cause, Input::Read(key, reader), door, faults);
                     }
                 }
-                Some(Job::Actor(cause, input)) => self.turn(cause, input, door, faults),
+                Some(Job::Actor(cause, input)) => {
+                    budget -= usize::from(matches!(input, Input::Sample(..)));
+                    self.turn(cause, input, door, faults);
+                }
                 None => {
                     let now = door.now_ms();
                     let mut loops = self.loops.iter_mut();
                     if let Some(job) = loops.find_map(|(&key, (_, streams))| {
                         Some(Job::Resume(key, streams.deliver(now, faults)?))
                     }) {
+                        self.queue.push_back(job);
+                        continue;
+                    }
+                    let mut streams = self.actor.streams.iter_mut();
+                    if let Some((call, Next::Actor(op, reply))) = streams.find_map(|(calls, s)| {
+                        let next = s.deliver(now, faults)?;
+                        Some((calls[0].clone(), next))
+                    }) {
+                        let cause = Cause {
+                            call,
+                            refused: reply.is_err(),
+                            any_refused: Arc::default(),
+                        };
+                        let job = Job::Actor(Some(cause), Input::Sample(op, reply));
                         self.queue.push_back(job);
                         continue;
                     }
@@ -630,8 +652,7 @@ impl Scripts {
 
     /// Drop the requests of the actor, and fail the calls it has not started.
     fn end_actor(&mut self, faults: Option<&Faults>) {
-        self.loops
-            .retain(|key, _| !self.actor.calls.contains_key(key));
+        self.actor.streams.clear();
         self.actor.fetches.clear();
         self.actor.timer = None;
         self.actor.sockets = Sockets::default();
@@ -706,7 +727,7 @@ impl Scripts {
                     self.settle(key, failed("dataActor", "Invalid iterator result"), faults);
                 } else {
                     self.actor.calls.remove(&key);
-                    self.loops.remove(&key);
+                    self.actor.end_streams(|call| call.key != key);
                     self.cancelled.push(key);
                 }
             }
@@ -735,18 +756,8 @@ impl Scripts {
         let Some(cause) = cause else {
             return;
         };
-        if self.actor.calls.contains_key(&cause.call.key) {
-            for (op, ask) in turn.asks {
-                let call = &cause.call;
-                if let Ask::Open { source, args, .. } = &ask {
-                    door.reads(call.ticket(), source.clone(), args.clone());
-                }
-                let (_, streams) = self
-                    .loops
-                    .entry(call.key)
-                    .or_insert_with(|| (call.clone(), Loops::default()));
-                streams.ask(ask, Some(op), door.now_ms(), faults);
-            }
+        for (op, ask, keys) in turn.asks {
+            self.read(&cause, (op, ask, keys), door, faults);
         }
         // Its modules answer after the calls that already wait, as on a device.
         for (operation, request) in turn.operations {
@@ -763,6 +774,40 @@ impl Scripts {
                 ..cause.clone()
             };
             self.exchange(cause, exchange, door, faults);
+        }
+    }
+
+    /// Follow what the actor asks of a stream, in whichever turn it asks.
+    fn read(
+        &mut self,
+        cause: &Cause,
+        (op, ask, keys): (ActorOperation, Ask, Vec<u64>),
+        door: &mut dyn Door,
+        faults: Option<&Faults>,
+    ) {
+        let streams = &mut self.actor.streams;
+        let stream = match &ask {
+            Ask::Open { source, args, .. } => {
+                let calls = keys.iter().filter_map(|key| self.actor.calls.get(key));
+                let calls: Vec<_> = calls.map(|(call, _)| call.clone()).collect();
+                calls.first().map(Call::ticket).and_then(|ticket| {
+                    door.reads(ticket, source.clone(), args.clone());
+                    streams.push((calls, Loops::default()));
+                    streams.last_mut()
+                })
+            }
+            Ask::Next { stream, .. } | Ask::Close(stream) => {
+                streams.iter_mut().find(|(_, s)| s.reads(*stream))
+            }
+        };
+        if let Some((_, stream)) = stream {
+            stream.ask(ask, Some(op), door.now_ms(), faults);
+        } else if !matches!(ask, Ask::Close(_)) {
+            // Its reader is gone.
+            let why = "module operation cancelled".to_owned();
+            let failure = CallFailure::new(CallFailureKind::Unavailable, why);
+            let input = Input::Sample(op, Err(failure));
+            self.queue.push_back(Job::Actor(Some(cause.clone()), input));
         }
     }
 
@@ -807,11 +852,14 @@ impl Scripts {
     }
 
     fn finish(&mut self, call: Call, reply: Reply, faults: Option<&Faults>) {
-        let streams = self.loops.remove(&call.key);
-        if let (Some((_, streams)), Some(faults)) = (streams, faults) {
-            if streams.arranged(&reply) {
-                faults.lock().settled.insert(call.ticket(), true);
-            }
+        let own = self.loops.remove(&call.key).map(|(_, streams)| streams);
+        let shared = self.actor.streams.iter();
+        let mut shared = shared.filter(|(calls, _)| calls.iter().any(|c| c.key == call.key));
+        let arranged = own.is_some_and(|streams| streams.arranged(&reply))
+            || shared.any(|(_, streams)| streams.arranged(&reply));
+        self.actor.end_streams(|c| c.key != call.key);
+        if let Some(faults) = faults.filter(|_| arranged) {
+            faults.lock().settled.insert(call.ticket(), true);
         }
         if let (Reply::Called(result), Some(faults)) = (&reply, faults) {
             faults.lock().called(call.issued.target, result);
@@ -928,7 +976,9 @@ impl Scripts {
         let parked = self.parked.as_ref().map(|(_, id, _)| *id);
         let requests = self.actor.fetches.keys().copied().chain(parked).collect();
         let actor = &self.actor;
-        let loops = self.loops.values().filter_map(|(_, streams)| streams.due());
+        let functions = self.loops.values().map(|(_, streams)| streams);
+        let shared = self.actor.streams.iter().map(|(_, streams)| streams);
+        let loops = functions.chain(shared).filter_map(Loops::due);
         // A function that waits in `fetch` keeps the timers, the sockets and the loops waiting too.
         let timer = loops
             .chain(actor.timer)

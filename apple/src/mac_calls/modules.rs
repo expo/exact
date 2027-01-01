@@ -6,13 +6,13 @@ use exact_js_ibex::LocalCall;
 use std::{collections::BTreeMap, sync::mpsc};
 
 #[cfg(feature = "data-actor")]
-use super::actor::{Actor, Lease};
+use super::actor::{Actor, Lease, Owner};
 #[cfg(feature = "data-actor")]
 use exact_js_ibex::actor::ActorOperation;
 
 pub(super) struct Dispatch {
     #[cfg(feature = "data-actor")]
-    pub(super) actor: Option<(ActorOperation, Lease)>,
+    pub(super) actor: Option<(ActorOperation, Owner)>,
     pub(super) capability: Ticket,
     pub(super) request: exact_js_ibex::LocalRequest,
 }
@@ -32,9 +32,11 @@ impl Dispatch {
         #[cfg(feature = "script-streams")]
         let pull = self.request.operation == crate::app_modules::YIELD;
         #[cfg(feature = "data-actor")]
-        let actor = self
-            .actor
-            .map(|(op, lease)| (op, lease, self.capability.clone()));
+        let (op, owner) = self.actor.unzip();
+        #[cfg(feature = "data-actor")]
+        let actor = op
+            .zip(owner.as_ref())
+            .map(|(op, owner)| (op, owner.lease.clone(), self.capability.clone()));
         Nested {
             capability: self.capability,
             request: self.request,
@@ -42,7 +44,7 @@ impl Dispatch {
                 #[cfg(feature = "script-streams")]
                 id,
                 #[cfg(feature = "data-actor")]
-                actor: actor.as_ref().map(|(_, lease, _)| lease.clone()),
+                actor: owner,
                 send: Box::new(move |result| {
                     let _ = worker.send(Request::Complete(Completion {
                         ticket,

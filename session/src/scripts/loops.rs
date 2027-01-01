@@ -201,6 +201,10 @@ pub(super) struct Loops {
 }
 
 impl Loops {
+    pub fn reads(&self, stream: u64) -> bool {
+        self.readings.iter().any(|r| r.id == stream)
+    }
+
     pub fn ask(
         &mut self,
         ask: Ask,

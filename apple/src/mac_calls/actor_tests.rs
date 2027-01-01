@@ -275,7 +275,7 @@ fn seeded_data_actor_replacement_retires_calls_on_reload_update_and_rollback() {
         .unwrap();
         if let Some(nested) = late.take() {
             let nested: crate::app_modules::Nested<Ticket> = nested;
-            assert!(!nested.complete.actor.as_ref().unwrap().current());
+            assert!(!nested.complete.actor.as_ref().unwrap().lease.current());
             (nested.complete.send)(Some(Ok(Value::Number(10.).to_bytes())));
         }
         let send = |calls| {
@@ -858,6 +858,8 @@ fn a_waiting_worker_runs_the_timers_of_its_actor() {
 }
 
 mod sockets;
+#[cfg(feature = "script-streams")]
+mod streams;
 
 fn actor_worker(plan: &[u8], bytes: Vec<u8>) -> (Session, Worker, mpsc::Receiver<bool>) {
     let engine = crate::core_engine(plan, 1, Box::new(Fixed), crate::DEFAULT_VIEWPORT).unwrap();
@@ -1364,131 +1366,4 @@ fn reset_alone_retires_an_open_from_an_earlier_epoch() {
         requests.try_recv().is_err(),
         "reset already retires this reader"
     );
-}
-
-#[cfg(feature = "script-streams")]
-#[test]
-fn actor_streams_belong_to_the_reader_until_reset_or_close() {
-    use crate::app_modules::Notice;
-    use exact_engine_api::{Answered, Question, Verdict};
-    let mut plan = PlanBuilder::from_plan(
-        contract::compile(
-            r#"
-routes nav:
-  home "/"
-component App:
-  resource line = notes() as shape number else empty()
-  resource other = count() as shape number else empty()
-  action signOut:
-    nav = reset(nav, path("home"))
-  view:
-    column:
-      text `${line} ${other}` testId="reading"
-      button "Sign out" press=signOut testId="reset"
-"#,
-        )
-        .unwrap(),
-    );
-    let number = plan.primitive(TypeKind::Number);
-    let frames = plan.source("frames", &[], number);
-    plan.module(
-        frames,
-        ("link", "local/link"),
-        "frames",
-        false,
-        true,
-        "",
-        "",
-        "",
-    );
-    let plan = plan.finish().unwrap().encode();
-    let code = compile_module(
-        "app.ts",
-        r#"
-        let done;
-        export function __exactLocalPump() {
-            const reply = __exact_turn_host("poll", "");
-            if (!reply) return false;
-            done(JSON.parse(reply.slice(reply.indexOf(":") + 2))[0]);
-            return true;
-        }
-        export async function* notes() {
-            const id = __exact_turn_host("@stream local/link#frames", "{}");
-            for (;;) {
-                yield await new Promise(ok => { done = ok; });
-                __exact_turn_host("@next", id);
-            }
-        }
-        export function count() { return 1; }
-    "#,
-    )
-    .unwrap()
-    .bytes;
-    for reset in [true, false] {
-        let engine =
-            crate::core_engine(&plan, 1, Box::new(Fixed), crate::DEFAULT_VIEWPORT).unwrap();
-        let mut session = Session::prepared::<true>(engine).unwrap();
-        let (wake, rx) = signal();
-        let mut worker = Worker::start(
-            BootBytes::from(plan.as_slice()),
-            code.clone(),
-            String::new(),
-            wake,
-            actor::Sources("notes\ncount"),
-        )
-        .unwrap();
-        let collect = |s: &mut Session| {
-            let engine = &mut s.engine.as_mut().unwrap().engine;
-            s.modules.get_or_insert_default().collect(engine, false)
-        };
-        let pump = |s: &mut Session, w: &mut Worker| loop {
-            assert_eq!(
-                rx.recv_timeout(std::time::Duration::from_secs(10)),
-                Ok(false)
-            );
-            w.pump(s, false).unwrap();
-            let changes = collect(s);
-            if !changes.is_empty() {
-                break changes;
-            }
-        };
-        assert!(collect(&mut session).is_empty());
-        let calls = &mut session.modules.as_mut().unwrap().ordinary;
-        calls.sort_by_key(|c| c.source != "notes");
-        let ticket = calls[0].capability.ticket();
-        worker.pump(&mut session, false).unwrap();
-        let notices = pump(&mut session, &mut worker);
-        let [Notice::Start { id, stamp, .. }, Notice::Pull(pull)] = notices.as_slice() else {
-            panic!("reader did not open")
-        };
-        assert_eq!(stamp.ticket, ticket);
-        assert_eq!(pull, id);
-        let publish = |s: &mut Session, n: i32| {
-            let engine = &mut s.engine.as_mut().unwrap().engine;
-            s.modules
-                .as_mut()
-                .unwrap()
-                .publish(engine, *id, n.to_string().as_bytes())
-        };
-        for n in 1..=2 {
-            assert_eq!(publish(&mut session, n), Verdict::Accepted);
-            let notices = pump(&mut session, &mut worker);
-            assert!(matches!(&notices[..], [Notice::Pull(next)] if next == id));
-            let node = read_node(&mut session, "reading");
-            let Ok(Answered::Texts(text)) = session.engine().unwrap().sync(Question::Text { node })
-            else {
-                panic!()
-            };
-            assert_eq!(text.join(""), format!("{n} 1"));
-        }
-        if reset {
-            press_read(&mut session, "reset");
-            worker.pump(&mut session, false).unwrap();
-        } else {
-            drop(worker);
-        }
-        assert!(matches!(&collect(&mut session)[..], [Notice::Cancel(old)] if old == id));
-        assert_eq!(publish(&mut session, 3), Verdict::Dropped);
-        assert!(collect(&mut session).is_empty());
-    }
 }

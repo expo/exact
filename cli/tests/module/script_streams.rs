@@ -188,6 +188,95 @@ test "A function that answers once":
     passes(dir.path(), &format!("{suite}{reset}"));
 }
 
+/// A reader of the shared session goes on in a turn that another call or a timer began.
+#[test]
+fn readers_of_a_shared_session_keep_their_streams_across_turns() {
+    let page = r#"component App:
+  state shown = true
+  resource notes = received("notes") when shown as shape number else empty()
+  resource tasks = received("tasks") as shape number else empty()
+  mutation poked as shape number
+  action poke:
+    send poked = touch()
+  action hide:
+    shown = false
+  view:
+    column:
+      text `${notes} ${tasks} ${failed(notes) || failed(tasks)}` testId="read"
+      text `${poked ?? 0}` testId="poked"
+      button "Poke" press=poke testId="poke"
+      button "Hide" press=hide testId="hide"
+"#;
+    let script = r#"import { packets } from "local/link";
+
+const sleep = () => new Promise<void>((resolve) => setTimeout(resolve, 10));
+let ready: Promise<void> | undefined;
+
+export async function* received(room: string) {
+  await (ready ??= sleep());
+  for (;;) {
+    try {
+      for await (const { body } of packets({ room })) {
+        yield body[0];
+        await sleep();
+      }
+      return;
+    } catch {
+      await sleep();
+    }
+  }
+}
+
+export function touch(): number {
+  return 1;
+}
+"#;
+    let dir = app(page, script, MODULE);
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.link","name":"Link"},"packages":["local/link"],
+            "dataActor":{"scope":"session-reset","sources":["received","touch"]}}"#,
+    )
+    .unwrap();
+    let suite = r#"test "each reader goes on after a timer":
+  answer events "packets" with [at 0 {"room":"any","body":"AQ=="}, at 20 {"room":"any","body":"Ag=="}, at 40 {"room":"any","body":"Aw=="}]
+  tap "poke"
+  expect text "poked" == "1"
+  clock +10
+  expect text "read" == "1 1 false"
+  expect sent packets times == 2
+  clock +20
+  expect text "read" == "2 2 false"
+  tap "hide"
+  clock +20
+  expect text "read" == "0 3 false"
+  expect sent packets times == 2
+  expect no failures
+test "each reader subscribes again after an error":
+  answer events "packets" with [at 0 {"room":"any","body":"AQ=="}] error at 15
+  tap "poke"
+  clock +10
+  expect text "read" == "1 1 false"
+  answer events "packets" with [at 0 {"room":"any","body":"Bw=="}]
+  clock +30
+  expect text "read" == "7 7 false"
+  expect sent packets times == 4
+  expect no failures
+"#;
+    passes(dir.path(), suite);
+    // Now each reader opens its stream in its own turn, and the other one began last.
+    let script = script.replace("  await (ready ??= sleep());\n", "");
+    fs::write(dir.path().join("app.ts"), script).unwrap();
+    let suite = r#"test "a timer lets both readers go on":
+  answer events "packets" with [at 0 {"room":"any","body":"AQ=="}, at 20 {"room":"any","body":"Ag=="}]
+  expect text "read" == "1 1 false"
+  clock +20
+  expect text "read" == "2 2 false"
+  expect no failures
+"#;
+    passes(dir.path(), suite);
+}
+
 #[test]
 fn the_guides_example_shows_three_packets() {
     let guide = include_str!("../../../modules/AUTHORING.md");

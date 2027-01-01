@@ -4,6 +4,7 @@
 pub mod http;
 mod reads;
 pub mod sockets;
+mod streams;
 mod timers;
 pub use reads::ActorRead;
 use reads::Reader;
@@ -23,7 +24,7 @@ use exact_plan::Value as PlanValue;
 use ibex_vm::{HostRoot, Vm, VmError};
 use std::{
     cell::{Cell, OnceCell, RefCell},
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     rc::Rc,
     sync::Arc,
 };
@@ -67,7 +68,8 @@ pub struct ActorOperation(ActorInstance, u64);
 
 enum Input<'a> {
     Start(&'a str, &'a [u8], &'a CallSignature),
-    Module,
+    /// The reply to a request, and the call that waits for it if that is known.
+    Module(Option<u64>),
     Read(usize),
     Cancel(usize),
     Close,
@@ -121,6 +123,10 @@ pub struct IbexActorRuntime {
     /// The pulls that `replies` have waited for.
     pulls: usize,
     reads: Vec<(ActorTicket, ActorRead)>,
+    /// The calls that each open stream belongs to.
+    streams: BTreeMap<u64, Vec<ActorTicket>>,
+    /// The call whose turn ran last, if it is known.
+    subject: Option<u64>,
     diagnostics: Diagnostics,
     allowed_origins: BTreeSet<Origin>,
     timers: Rc<RefCell<Timers>>,
@@ -160,6 +166,8 @@ impl IbexActorRuntime {
             replies: Vec::new(),
             pulls: 0,
             reads: Vec::new(),
+            streams: BTreeMap::new(),
+            subject: None,
             diagnostics: Diagnostics::default(),
             allowed_origins: normalized_origins,
             timers: Rc::default(),
@@ -209,6 +217,7 @@ impl IbexActorRuntime {
     }
 
     fn discard_vm(&mut self) {
+        self.streams.clear();
         self.timers.borrow_mut().clear();
         self.sockets.borrow_mut().end();
         if let Some(engine) = &mut self.engine {
@@ -388,8 +397,10 @@ impl IbexActorRuntime {
         let Some(host) = self.realm.as_ref().and_then(|r| r.local.as_ref()) else {
             return Vec::new();
         };
-        host.borrow_mut()
-            .requests
+        let host = host.clone();
+        self.claim_streams(&host.borrow());
+        let mut host = host.borrow_mut();
+        host.requests
             .drain(..)
             .map(|r| (ActorOperation(self.instance(), r.id), r))
             .collect()
@@ -424,10 +435,11 @@ impl IbexActorRuntime {
             return;
         }
         let host = self.realm.as_ref().unwrap().local.as_ref().unwrap();
+        let call = self.answered(&host.borrow(), *id);
         if host.borrow_mut().complete(*id, result).is_err() {
             return;
         }
-        self.run_local(Input::Module);
+        self.run_local(Input::Module(call));
     }
 
     /// Keep the first 64 diagnostics within the console byte limit. Drop the
@@ -477,6 +489,12 @@ impl IbexActorRuntime {
         // Once a ticket is issued, even a trap is delivered through take_replies.
         let _ = self.guarded(|a| {
             let realm = a.realm.as_mut().unwrap();
+            a.subject = match input {
+                Input::Start(..) => Some(a.last_ticket),
+                Input::Read(i) => Some(realm.pending[i].ticket.id),
+                Input::Module(call) => call,
+                _ => None,
+            };
             let host = realm.local.as_ref().unwrap();
             let engine = a.engine.as_mut().unwrap();
             if !matches!(input, Input::Start(..)) {

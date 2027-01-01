@@ -131,8 +131,30 @@ impl Lease {
         self.0.epoch == epoch && self.current()
     }
 
+    /// Two requests with one lease have one realm, which numbers its streams.
+    #[cfg(feature = "script-streams")]
+    pub fn same(&self, other: &Self) -> bool {
+        self.1 == other.1 && Arc::ptr_eq(&self.0.generation, &other.0.generation)
+    }
+
     pub fn current(&self) -> bool {
         self.0.generation.load(Ordering::Acquire) == self.1
+    }
+}
+
+/// What a request of the actor lasts for.
+#[derive(Clone)]
+pub(crate) struct Owner {
+    pub lease: Lease,
+    /// The calls that can have opened the stream. Shared promises can outlive their callers, so
+    /// another request names none.
+    readers: Vec<Ticket>,
+}
+
+impl Owner {
+    pub fn live(&self, engine: &crate::CoreEngine, stream: bool) -> bool {
+        let reads = || self.readers.iter().any(|cap| engine.accepts_reply(cap));
+        self.lease.live(engine.navigation_epoch()) && (!stream || reads())
     }
 }
 
@@ -335,11 +357,17 @@ impl Actor {
     ) -> (Answers, bool) {
         let mut dispatched = false;
         for (op, request) in self.vm.take_requests() {
+            let calls = self.vm.stream_callers(&op).iter();
+            let readers: Vec<_> = calls
+                .filter_map(|call| Some(self.calls.get(&call.id)?.1.clone()))
+                .collect();
+            let capability = readers.first().unwrap_or(&cap).clone();
+            let lease = lease.clone();
             if dispatch
                 .send(Dispatch {
-                    capability: cap.clone(),
+                    capability,
                     request,
-                    actor: Some((op, lease.clone())),
+                    actor: Some((op, Owner { lease, readers })),
                 })
                 .is_err()
             {

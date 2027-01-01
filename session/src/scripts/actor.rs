@@ -45,7 +45,8 @@ pub(super) struct Turn {
     /// The calls that ended in this turn, and what they threw. Their answers can come later.
     pub settled: Vec<(u64, Option<String>)>,
     pub fetches: Vec<Fetch>,
-    pub asks: Vec<(ActorOperation, Ask)>,
+    /// What it asks of streams, and the calls that can have opened a new one.
+    pub asks: Vec<(ActorOperation, Ask, Vec<u64>)>,
     pub operations: Vec<(ActorOperation, LocalRequest)>,
     pub sockets: Vec<(u64, SocketRequest)>,
     /// Errors that belong to no call.
@@ -114,7 +115,10 @@ impl Actor {
         turn.sockets = self.vm.take_sockets();
         for (op, request) in self.vm.take_requests() {
             if let Some(ask) = Ask::from_request(&request, streams) {
-                turn.asks.push((op, ask));
+                let calls = self.vm.stream_callers(&op).iter();
+                let keys = calls.filter_map(|call| self.calls.get(&call.id).copied());
+                let keys = keys.collect();
+                turn.asks.push((op, ask, keys));
             } else {
                 turn.operations.push((op, request));
             }
