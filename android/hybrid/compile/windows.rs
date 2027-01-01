@@ -1102,7 +1102,11 @@ fn images(app: &Path, plan: &Plan, dest: Option<&Path>) -> Result<()> {
         .iter()
         .filter(|b| b.is_prop(PropId::ImageSource) || b.is_prop(PropId::ImagePlaceholder))
     {
-        if let Some(src) = binding.direct_text(plan) {
+        let Some(paths) = link::android_image_literals(plan, binding) else {
+            dynamic = true;
+            continue;
+        };
+        for src in paths {
             if let Some(path) = src.trim_start_matches("./").strip_prefix("assets/") {
                 if !binding.is_prop(PropId::ImageSource)
                     || !path.to_ascii_lowercase().ends_with(".svg")
@@ -1110,8 +1114,6 @@ fn images(app: &Path, plan: &Plan, dest: Option<&Path>) -> Result<()> {
                     required.insert(path);
                 }
             }
-        } else {
-            dynamic = true;
         }
     }
     if required.is_empty() && (!dynamic || dest.is_none()) {

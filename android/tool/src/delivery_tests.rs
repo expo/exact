@@ -397,7 +397,7 @@ component App:
         r#"component Badge(icon: string = "assets/home.svg"):
   view:
     row:
-      image icon alt=""
+      image icon alt=icon
       image "assets/star.svg" alt=""
 "#,
     )
