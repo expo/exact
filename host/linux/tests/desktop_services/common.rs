@@ -10,7 +10,7 @@ use super::exact_linux::{
     host::Host,
     Calls,
 };
-use exact_library_build::{build_shared, Host as BuildHost};
+use exact_library_build::{build_shared, Host as BuildHost, Language};
 use exact_plan::{Plan, Value};
 use std::{
     fs,
@@ -43,24 +43,45 @@ pub struct BuiltSuiteApp {
     pub app_id: String,
 }
 
-pub fn build_suite_row(
-    row: &str,
-    lang: &str,
-    host: BuildHost,
-    target_name: &str,
-    release: bool,
-) -> BuiltSuiteApp {
+// Linux arm64 has a Kotlin/Native target but no host compiler.
+fn cross_built_kotlin() -> Option<PathBuf> {
+    if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+        std::env::var_os("EXACT_KN_SUITE_DIR").map(PathBuf::from)
+    } else {
+        None
+    }
+}
+
+pub fn suite_languages() -> Vec<Language> {
+    let mut langs = vec![Language::Rust, Language::C];
+    if cfg!(target_os = "linux") && exact_library_build::test_compiler(Language::Alien) {
+        langs.push(Language::Alien);
+    }
+    if exact_library_build::test_compiler(Language::Swift) {
+        langs.push(Language::Swift);
+    }
+    if cross_built_kotlin().is_some() {
+        langs.push(Language::Kotlin);
+    } else {
+        match exact_library_build::check_kotlin_native_tools(&[]) {
+            Ok(()) => langs.push(Language::Kotlin),
+            Err(why) if std::env::var("EXACT_REQUIRE_ALL_LANGS").as_deref() == Ok("1") => {
+                panic!("{why}")
+            }
+            Err(why) => eprintln!("without app.kt: {why}"),
+        }
+    }
+    langs
+}
+
+pub fn build_suite_row(row: &str, lang: Language, host: BuildHost, release: bool) -> BuiltSuiteApp {
     let src = workspace_root().join("app-library/suite").join(row);
     let tmp = tempfile::tempdir().expect("suite temp dir");
     let (app_dir, work_dir) = (tmp.path().join("app"), tmp.path().join("work"));
     fs::create_dir_all(&app_dir).unwrap();
     fs::create_dir_all(&work_dir).unwrap();
-    let code_file = match lang {
-        "rust" => "app.rs",
-        "c" => "app.c",
-        "alien" => "app.aln",
-        _ => panic!("no suite program for {lang}"),
-    };
+    let target_name = host.id();
+    let code_file = lang.file_name();
     for f in ["app.contract", "app.json", code_file] {
         fs::copy(src.join(f), app_dir.join(f)).unwrap();
     }
@@ -78,18 +99,26 @@ pub fn build_suite_row(
     };
     let plans = contract::app_code_plans(&app_dir, Some(&plan), Some(target_name)).unwrap();
     let lib_path = work_dir.join(exact_library_build::library_file(host));
-    build_shared(
-        &app_dir,
-        &workspace_root(),
-        &work_dir.join("build"),
-        host,
-        exact_toolchain_api::TARGET,
-        &manifest,
-        Some(&plans),
-        release,
-        &lib_path,
-    )
-    .unwrap_or_else(|e| panic!("build_shared {row}/{lang} failed: {e}"));
+    if let Some(dir) = cross_built_kotlin().filter(|_| lang == Language::Kotlin) {
+        fs::copy(
+            dir.join(row).join(exact_library_build::library_file(host)),
+            &lib_path,
+        )
+        .unwrap();
+    } else {
+        build_shared(
+            &app_dir,
+            &workspace_root(),
+            &work_dir.join("build"),
+            host,
+            exact_toolchain_api::TARGET,
+            &manifest,
+            Some(&plans),
+            release,
+            &lib_path,
+        )
+        .unwrap_or_else(|e| panic!("build_shared {row}/{code_file} failed: {e}"));
+    }
     BuiltSuiteApp {
         _dir: tmp,
         lib_path,

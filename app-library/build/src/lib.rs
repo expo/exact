@@ -1060,6 +1060,8 @@ impl Package<'_> {
                 }
                 Language::Swift => {
                     if self.target.contains("android")
+                        || self.target.contains("linux")
+                        || self.target.contains("windows")
                         || self.target.starts_with("wasm32")
                         || (cfg!(target_os = "macos") && apple_target(self.target).is_ok())
                     {

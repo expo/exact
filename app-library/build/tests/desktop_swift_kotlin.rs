@@ -440,6 +440,25 @@ let exactApp = exactExport(
     assert_eq!(checked.file_name(), "app.swift");
 
     let work = dir.path().join("work");
+    fs::write(
+        app.join("app.swift"),
+        "import ExactApp\n#error(\"desktop type check\")\n",
+    )
+    .unwrap();
+    let package = exact_library_build::Package {
+        app: &app,
+        root: &repo_root(),
+        work: &work,
+        target: &target,
+        crate_type: exact_library_build::CrateType::StaticLib,
+        env: &[],
+        plans: Some(&plans),
+    };
+    package
+        .check_all(false)
+        .expect_err("an invalid app.swift must fail exact check");
+    fs::write(app.join("app.swift"), app_swift).unwrap();
+    package.check_all(false).expect("check the desktop package");
     let out_dir = dir.path().join("stage-release");
     let out_lib = out_dir.join(desktop::library_file(host));
     desktop::build_shared(
