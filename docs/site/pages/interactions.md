@@ -49,7 +49,7 @@ component Signup:
 
 ## Focus and selection
 
-`focus` and `blur` fire when a control gains and loses focus, and `autofocus=true` focuses a control when it appears. The `focus("id")` action moves focus to the element with that `id`, and `blur()` removes it. An action can also [read what someone pastes](contract-grammar.md#clipboard).
+`focus` and `blur` fire when a control gains and loses focus, and `autofocus=true` focuses a control when it appears. The `focus("id")` action moves focus to the element with that `id`, and `blur()` removes it. Without an ID, `focus()` asks to bring the window forward. On the web this calls [`window.focus()`](https://developer.mozilla.org/en-US/docs/Web/API/Window/focus). An action can also [read what someone pastes](contract-grammar.md#clipboard).
 
 ```contract
 component Search:
@@ -109,6 +109,8 @@ On iOS, a `textarea` can take the attribute itself. The web accepts it there too
 ## Keyboard
 
 `keydown` and `keyup` call an action with the key's name and an optional `KeyboardEvent` with the modifier keys. On the web, `preventDefault()` stops the browser's default handling of the key.
+
+On macOS, put `-exact-return-presses="descendants"` on a container to let Return press the focused button. A nested container can reset this with `-exact-return-presses="none"`. On the web both settings leave keyboard handling alone. Return already activates a focused button, link, disclosure summary or focusable box with a `press` action. For a button, put the setting on its container. A text field keeps Return for editing or submission.
 
 On macOS, `preventDefault()` in a field's `keydown` action stops Up, Down, Home, End, Page Up and Page Down from moving the caret, and Tab and Shift+Tab from moving the focus. A list of suggestions under the field can then use those keys.
 
@@ -2141,7 +2143,7 @@ component Groceries:
 
 ### Run a strip from right to left
 
-On the web, in Windows apps and in `exact test`, a strip follows the direction of the layout. In an app with a [strings table](contract.md#translated-text) for a language such as Arabic, the first card stands at the right edge, and the next ones follow to its left.
+On the web, in Android and Windows apps and in `exact test`, a strip follows the direction of the layout. In an app with a [strings table](contract.md#translated-text) for a language such as Arabic, the first card stands at the right edge, and the next ones follow to its left.
 
 ```contract
 component App:
@@ -2169,9 +2171,11 @@ component App:
 
 In an app built with `--embed` or `--fragment`, a strip without a written `direction` follows the page that shows the app. On a right-to-left page it starts at the right edge.
 
+On Android, TalkBack’s forward action follows the cards to the left. To put card 700 at the right edge in the example above, call `scrollIntoView("shelf", 699, inline="start")`. The keys start at 0.
+
 To keep a strip running from left to right in every language, such as a timeline, write `direction="ltr"` on the list.
 
-Standalone iOS, macOS and Android apps and Linux apps window a strip only if it always runs from left to right. If the app has a strings table for a language that reads from right to left, or the nearest `direction` around the strip can be `"rtl"`, `exact check` reports `list.window-axis`. In an app with components, a `direction` anywhere counts if the list has none of its own. There, do one of these:
+Standalone iOS and macOS apps and Linux apps window a strip only if it always runs from left to right. If the app has a strings table for a language that reads from right to left, or the nearest `direction` around the strip can be `"rtl"`, `exact check` reports `list.window-axis`. In an app with components, a `direction` anywhere counts if the list has none of its own. There, do one of these:
 
 - Write `direction="ltr"` on the list.
 - Omit `virtualized=true`, `estimated-item-width` and whatever else only a virtualized list accepts, such as `reachend` and `scroll-start`. The list then builds every item, so keep it short.
