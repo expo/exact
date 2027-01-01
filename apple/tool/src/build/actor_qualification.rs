@@ -19,8 +19,28 @@ fn required(key: &str) -> String {
         .unwrap_or_else(|| panic!("Set {key}"))
 }
 
-fn sign_phone(product: &Product, app: &Path, device: &str) {
-    let out = tempfile::tempdir().unwrap();
+fn signing_bundle(unsigned: &Path, out: &Path) -> PathBuf {
+    let bundle = out.join(unsigned.file_name().unwrap());
+    resident::copy_dir(unsigned, &bundle, false).unwrap();
+    bundle
+}
+
+#[test]
+fn actor_signing_leaves_the_unsigned_bundle_reusable() {
+    let build = tempfile::tempdir().unwrap();
+    let unsigned = build.path().join("Actor.app");
+    fs::create_dir(&unsigned).unwrap();
+    fs::write(unsigned.join("Actor"), b"unsigned").unwrap();
+    for _ in 0..2 {
+        let out = tempfile::tempdir().unwrap();
+        let bundle = signing_bundle(&unsigned, out.path());
+        assert_eq!(fs::read(bundle.join("Actor")).unwrap(), b"unsigned");
+        fs::File::create_new(bundle.join("embedded.mobileprovision")).unwrap();
+        assert!(!unsigned.join("embedded.mobileprovision").exists());
+    }
+}
+
+fn sign_phone(product: &Product, app: &Path, device: &str, out: &Path) -> PathBuf {
     let manifest = contract::Manifest::read(app).unwrap();
     let needs = Entitlements::new(
         &manifest,
@@ -32,23 +52,25 @@ fn sign_phone(product: &Product, app: &Path, device: &str) {
     );
     let driver = |input| sign::run_driver(sign::development_driver(), input).unwrap();
     let snapshot = driver(json!({
-        "out": out.path(), "unsigned": product.bundle,
+        "out": out, "unsigned": product.bundle,
         "identity": required("EXACT_SIGN_IDENTITY"),
         "profiles": [required("EXACT_PROVISIONING_PROFILE")],
         "device": device, "required": needs, "extensions": {}
     }));
+    let bundle = signing_bundle(&product.bundle, out);
     assert_eq!(
-        driver(json!({"bundle":product.bundle,"frameworks":[],"snapshot":snapshot})),
+        driver(json!({"bundle":bundle,"frameworks":[],"snapshot":snapshot})),
         true
     );
+    bundle
 }
 
-fn run(product: &Product, device: &str, simulator: bool) -> String {
+fn run(bundle: &Path, identifier: &str, device: &str, simulator: bool) -> String {
     let mut install = Command::new("xcrun");
     let mut launch = Command::new("xcrun");
     if simulator {
         install.args(["simctl", "install", device]);
-        launch.args(["simctl", "launch", "--console-pty", device]);
+        launch.args(["simctl", "launch", "--console", device]);
     } else {
         install.args(["devicectl", "device", "install", "app", "--device", device]);
         launch.args([
@@ -62,10 +84,10 @@ fn run(product: &Product, device: &str, simulator: bool) -> String {
             "--console",
         ]);
     }
-    assert!(install.arg(&product.bundle).status().unwrap().success());
+    assert!(install.arg(bundle).status().unwrap().success());
     let log = tempfile::NamedTempFile::new().unwrap();
     let mut child = launch
-        .arg(&product.identifier)
+        .arg(identifier)
         .stdin(Stdio::null())
         .stdout(log.as_file().try_clone().unwrap())
         .stderr(log.as_file().try_clone().unwrap())
@@ -88,47 +110,88 @@ fn run(product: &Product, device: &str, simulator: bool) -> String {
     text
 }
 
-fn readings(log: &str) -> [f64; 5] {
+fn readings(log: &str) -> Option<[f64; 5]> {
     let mut mark = None;
     let mut turns = Vec::new();
-    let mut pauses = Vec::new();
+    let mut longest_pause = 0;
     let mut peak = 0;
     let mut resets = 0;
     for line in log.lines() {
         let parts = line.split_whitespace().collect::<Vec<_>>();
         match parts.as_slice() {
-            ["exact-launch-mark", size, ms] => {
-                assert!(mark
-                    .replace((size.parse().unwrap(), ms.parse().unwrap()))
-                    .is_none());
+            ["exact-launch-mark", size, ms] if mark.is_none() => {
+                mark = Some((size.parse::<u64>().ok()?, ms.parse().ok()?));
             }
             ["actor-ns", elapsed, pause] => {
-                turns.push(elapsed.parse::<u64>().unwrap());
-                pauses.push(pause.parse::<u64>().unwrap());
+                turns.push(elapsed.parse::<u64>().ok()?);
+                longest_pause = longest_pause.max(pause.parse::<u64>().ok()?);
             }
             ["actor-footprint", epoch, bytes, high] => {
-                assert_eq!(epoch.parse::<u32>().unwrap(), resets);
-                let current = bytes.parse::<u64>().unwrap();
-                let high = high.parse::<u64>().unwrap();
-                assert!(current > 0 && high >= current && high >= peak);
+                let current = bytes.parse::<u64>().ok()?;
+                let high = high.parse::<u64>().ok()?;
+                if epoch.parse::<usize>().ok()? != resets
+                    || turns.len() != 16 * resets + 1
+                    || current == 0
+                    || high < current.max(peak)
+                {
+                    return None;
+                }
                 peak = high;
                 eprintln!("After {resets} resets: {current} bytes");
                 resets += 1;
             }
+            ["exact-launch-mark" | "actor-ns" | "actor-footprint", ..] => return None,
             _ => {}
         }
     }
-    assert_eq!((resets, turns.len()), (5, 65), "{log}");
-    let (size, frame) = mark.expect("missing first display-link reading");
+    if (resets, turns.len()) != (5, 65) {
+        return None;
+    }
+    let (size, frame) = mark?;
     turns.sort_unstable();
     let p95 = turns[(turns.len() * 95).div_ceil(100) - 1];
-    [
-        size,
+    Some([
+        size as f64,
         frame,
         p95 as f64 / 1e6,
-        *pauses.iter().max().unwrap() as f64 / 1e6,
+        longest_pause as f64 / 1e6,
         peak as f64,
-    ]
+    ])
+}
+
+#[test]
+fn actor_readings_require_one_complete_run() {
+    let mark = "exact-launch-mark 4096 100.5\n";
+    let mut log = format!("  Device connected  \r\n  {mark}");
+    for i in 0..65 {
+        let n = 65 - i;
+        log.push_str(&format!("actor-ns {n}000000 {n}00000\n"));
+        if i % 16 == 0 {
+            let epoch = i / 16;
+            log.push_str(&format!("actor-footprint {epoch} 100 20{epoch}\n"));
+        }
+    }
+    assert_eq!(readings(&log), Some([4096., 100.5, 62., 6.5, 204.]));
+    for (from, to) in [
+        (mark, ""),
+        ("actor-ns 65000000 6500000", ""),
+        ("actor-footprint 2", "actor-footprint 3"),
+        ("100 202", "100 200"),
+        ("100 202", "205 202"),
+        ("actor-footprint 4 100 204", "actor-footprint 4"),
+    ] {
+        assert!(readings(&log.replace(from, to)).is_none(), "{from} -> {to}");
+    }
+    let early = log.replace("actor-footprint 0 100 200\n", "");
+    assert!(readings(&format!("actor-footprint 0 100 200\n{early}")).is_none());
+    for extra in [
+        mark,
+        "exact-launch-mark 4096",
+        "actor-ns 1",
+        "actor-footprint",
+    ] {
+        assert!(readings(&format!("{log}{extra}")).is_none(), "{extra}");
+    }
 }
 
 fn passed(sample: [f64; 5]) -> bool {
@@ -204,9 +267,14 @@ fn qualify_ios_actor() {
         product.bundle.display(),
         product.executable_bytes
     );
-    if !simulator {
-        sign_phone(&product, &app, &device);
-    }
-    let log = run(&product, &device, simulator);
-    assert!(passed(readings(&log)));
+    let stage;
+    let bundle = if simulator {
+        product.bundle
+    } else {
+        stage = tempfile::tempdir().unwrap();
+        sign_phone(&product, &app, &device, stage.path())
+    };
+    let log = run(&bundle, &product.identifier, &device, simulator);
+    let sample = readings(&log).unwrap_or_else(|| panic!("Incomplete actor run\n{log}"));
+    assert!(passed(sample));
 }

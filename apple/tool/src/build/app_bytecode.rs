@@ -65,6 +65,10 @@ pub fn admit_kept(host: &str, bytes: &[u8], reserved: &Reservations) -> Result<(
 
 pub fn admit_release_sockets(module: &Path, bytes: &[u8]) -> Result<(), String> {
     let lines = exact_js_ibex::socket_grants(bytes).map_err(|why| format!("{why:?}"))?;
+    // Only an authored module can declare a grant that compilation dropped.
+    if lines.is_empty() && module.ends_with("app.ibc") {
+        return Ok(());
+    }
     contract::Manifest::admit_release_sockets(module, lines)
 }
 
@@ -116,6 +120,7 @@ pub(super) fn resolve_for_host(
     let authored = !resident && dir.join("app.ts").is_file();
     let manifest = map.admitted_manifest().map(|(m, _)| m);
     let actor = manifest.map_or_else(Vec::new, |m| m.data_actor());
+    let release_actor = target == "ios" && !development && !actor.is_empty();
     // The account door keeps its own secrets. `exact:secrets` keeps the other names.
     let reserved = || -> Result<_, String> {
         let auth = manifest.map(|m| m.auth()).transpose()?.flatten();
@@ -157,7 +162,7 @@ pub(super) fn resolve_for_host(
             &reserved,
             direct_surface.as_ref(),
         )?;
-        if target == "ios" && !development && !actor.is_empty() {
+        if release_actor {
             admit_release_sockets(&dir.join("app.ts"), &bytes)?;
         }
         admit_kept(store, &bytes, &reserved).map_err(|why| format!("app.ts: {why}"))?;
@@ -172,6 +177,9 @@ pub(super) fn resolve_for_host(
         } else {
             fs::read(&sidecar).map_err(|e| format!("read {}: {e}", sidecar.display()))?
         };
+        if release_actor {
+            admit_release_sockets(&sidecar, &bytes)?;
+        }
         admit_kept(store, &bytes, &reserved()?)
             .map_err(|why| format!("app.ibc keeps a secret this app cannot give it. {why}"))?;
         return Ok(Some(bytes));

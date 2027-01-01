@@ -494,7 +494,7 @@ export async function connect() {{
     author("ws", true);
     let (plan, map) = contract::compile_path_mapped(&entry).unwrap();
     let compile = |dev| resolve(app, &plan, &map, dev, false).map(Option::unwrap);
-    compile(true).unwrap();
+    let cleartext = compile(true).unwrap();
     for active in [true, false] {
         author("ws", active);
         assert!(compile(false).is_err_and(|why| why.contains("wss://")));
@@ -508,4 +508,17 @@ export async function connect() {{
             "net.websocket wss://example.org"
         ]
     );
+    author("ws", false);
+    let unused = compile(true).unwrap();
+    assert!(exact_js_ibex::socket_grants(&unused).unwrap().is_empty());
+    fs::remove_file(app.join("app.ts")).unwrap();
+    // The source can disappear after Contract has admitted the actor.
+    let sidecar = |code: &[u8], development| {
+        fs::write(app.join("app.ibc"), code).unwrap();
+        compile(development)
+    };
+    assert_eq!(sidecar(&bytes, false).unwrap(), bytes);
+    assert_eq!(sidecar(&unused, false).unwrap(), unused);
+    assert_eq!(sidecar(&cleartext, true).unwrap(), cleartext);
+    assert!(sidecar(&cleartext, false).is_err_and(|why| why.contains("wss://")));
 }

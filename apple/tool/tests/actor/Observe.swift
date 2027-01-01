@@ -27,11 +27,19 @@ extension FrameObserver {
 
   init(_ session: SessionView) { self.session = session }
 
+  private func report(_ line: String) {
+    do {
+      try FileHandle.standardOutput.write(contentsOf: Data((line + "\n").utf8))
+    } catch {
+      exit(1)
+    }
+  }
+
   func start(_ ms: Double) {
     guard let url = Bundle.main.executableURL,
       let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
     else { exit(1) }
-    print("exact-launch-mark \(size) \(ms)")
+    report("exact-launch-mark \(size) \(ms)")
     CADisplayLink(target: self, selector: #selector(step)).add(to: .main, forMode: .common)
   }
 
@@ -56,7 +64,7 @@ extension FrameObserver {
     guard views.contains(where: { ($0 as? UILabel)?.text == "task 127 revision \(visit)" })
     else { return }
     if visit == 0 {
-      print("actor-footprint \(resets) \(bytes) \(peak)")
+      report("actor-footprint \(resets) \(bytes) \(peak)")
       if resets == 4 { exit(0) }
     }
     let reset = visit == 15
