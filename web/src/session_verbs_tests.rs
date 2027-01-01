@@ -281,7 +281,7 @@ component App:
     let plain = source.replace("replaceCovered(nav, visit, url)", "replace(nav, url)");
     let (_, other) = session(&plain);
     assert!(
-        !other.contains("cover") && !other.contains(".was"),
+        !other.contains("cover") && !other.contains("replaceCovered") && !other.contains(".was"),
         "{other}"
     );
     let (codec, js) = session(source);
@@ -312,10 +312,13 @@ const before=nav;
 console.log(JSON.stringify({cases}.map(([visit,url])=>{{
   let next=before,refused=false;
   try{{next=routeMove('replaceCovered',before,[visit,url]);}}catch{{refused=true;}}
-  return [refused,next===before,next.stack.map(e=>[e[0],e[1],e[2],e[5],e.length]),next.was||[]];
+  const visits=e=>[e[0],e[1],e[2],e[5],e.length];
+  const was=(next.was||[]).map(([id,url,to,hash])=>[id,url,hash,visits(to)]);
+  return [refused,next===before,next.stack.map(visits),was];
 }})));
 // A history entry of the visit opens its new address only from the address that it replaced.
 const changed=routeMove('replaceCovered',before,[1,'/notes/1?q=b']);
+record={{scope:routeScope}};
 console.log(JSON.stringify(['/notes/1','/notes/1?q=z'].map(url=>
   routeMove('go',changed,url,undefined,{{tab:'home',stack:[[0,'home','/'],[1,'note',url]]}}).stack.at(-1)[2])));
 // After a sign-out, no later history entry names an address that was replaced.
@@ -348,11 +351,18 @@ console.log(JSON.stringify([changed.was.length,routeMove('reset',changed,'/').wa
                 let visit = |e: &exact_route::Entry| json!([e.id, e.name, e.url, e.fragment, 6]);
                 stack.iter().map(visit).collect()
             };
-            // The old ID and address of the changed visit, and the ID in its place.
+            // The old ID and address and the complete visit in its place.
             let (old, new) = (exact_route::stack(&start), exact_route::stack(&next));
             let was: Vec<_> = (old.iter().zip(new))
                 .filter(|(old, new)| old != new)
-                .map(|(old, new)| json!([old.id, old.url, new.id]))
+                .map(|(old, new)| {
+                    json!([
+                        old.id,
+                        old.url,
+                        old.fragment,
+                        [new.id, new.name, new.url, new.fragment, 6]
+                    ])
+                })
                 .collect();
             json!([
                 refusal.is_some(),
